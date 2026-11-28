@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.37 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Histórico de 24 horas na placa:** o Lumen publica, cifrado, os encerramentos de turno do Claude e do Codex das últimas 24 horas. Não envia texto, caminho nem identificador bruto. O Antigravity continua só no status ao vivo. Se a leitura local não cobrir a janela inteira, o snapshot avisa.
+
 ## Windows 0.7.36 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Google Agenda só para leitura:** a agenda principal aparece ao lado do Cal.com, com a conta, o fuso do evento e os estados não conectado, reconectar, sem conexão e sem eventos. Sem rede, a última agenda desta execução continua visível. Não cria, não convida e não envia a agenda para a placa.

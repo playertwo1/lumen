@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.37",
+      "items": [
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Histórico de 24 horas na placa" },
+          "detail": { "pt-BR": "A placa recebe os turnos encerrados do Claude e do Codex nas últimas 24 horas, sem o texto." }
+        }
+      ]
+    },
+    {
       "version": "0.7.36",
       "items": [
         {
