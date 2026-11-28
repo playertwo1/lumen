@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "windows/design/personagens/whatsapp-propostas/prancha.html"
+        ],
+        "createdAt": "2026-11-23T21:37:50.869Z",
+        "reason": "Revisão do projeto: DESIGN.md define Inter para títulos e texto; a prancha segue a tipografia do Lumen."
+      }
+    ]
+  }
+}
