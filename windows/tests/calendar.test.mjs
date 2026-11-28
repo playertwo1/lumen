@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readBookings, dayKey, monthDays } from "../src/core/calendar.ts";
-import { calendarDetail } from "../src/views/calendar.ts";
+import { calendarDetail, googleAgendaCard } from "../src/views/calendar.ts";
 import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
@@ -74,6 +74,51 @@ test("weeks, a day's calls and a call's details scroll between the card's header
   assert.equal(check("day").body.find(".cal-booking").length, 6, "every call of the day is inside the scrolling area");
   root.querySelector(".cal-booking").fire("click");
   assert.match(check("booking").body.textContent, /Line 4/);
+});
+
+test("google agenda stays a read-only source with its own states", () => {
+  const cal = calendarDetail({ rangeStart: new Date(2026, 9, 1).getTime(), rangeEnd: new Date(2026, 10, 30).getTime(), bookings: [] }, () => {}, () => {});
+  assert.equal(cal.textContent.includes("Google Agenda"), false);
+  assert.equal(cal.querySelector(".google-agenda-card"), null);
+
+  const base = { accountEmail: "ana@exemplo.test", calendarName: "principal", stale: false, events: [] };
+  const event = { id: "serie_20261116T130000Z", summary: "Standup", start: "2026-11-16T10:00:00-03:00", allDay: false, timeZone: "America/Sao_Paulo" };
+  const allDay = { id: "dia-1", summary: "Folga", start: "2026-11-20", allDay: true, timeZone: "America/Sao_Paulo" };
+
+  const disconnected = googleAgendaCard({ ...base, accountEmail: null, state: "not_connected" });
+  assert.match(disconnected.textContent, /Não conectado/);
+  assert.equal(disconnected.textContent.includes("Sem conexão"), false);
+  assert.equal(disconnected.textContent.includes("ana@exemplo.test"), false);
+  assert.equal(disconnected.querySelector("button"), null);
+
+  const reconnect = googleAgendaCard({ ...base, state: "reconnect", events: [event] });
+  assert.match(reconnect.textContent, /Reconectar/);
+  assert.match(reconnect.textContent, /ana@exemplo.test/);
+  assert.match(reconnect.textContent, /principal/);
+  assert.equal(reconnect.textContent.includes("Standup"), false);
+
+  const offline = googleAgendaCard({ ...base, state: "offline", stale: true, events: [event, allDay] });
+  assert.match(offline.textContent, /Sem conexão/);
+  assert.equal(offline.textContent.includes("Sem eventos"), false);
+  assert.match(offline.textContent, /16\/11 10:00 · America\/Sao_Paulo/);
+  assert.match(offline.textContent, /20\/11 · Dia inteiro · America\/Sao_Paulo/);
+  assert.match(offline.textContent, /Standup/);
+
+  const offlineEmpty = googleAgendaCard({ ...base, state: "offline", stale: false, events: [] });
+  assert.match(offlineEmpty.textContent, /Sem conexão/);
+  assert.equal(offlineEmpty.textContent.includes("Sem eventos"), false);
+
+  const empty = googleAgendaCard({ ...base, state: "empty" });
+  assert.match(empty.textContent, /Sem eventos/);
+  assert.equal(empty.textContent.includes("Sem conexão"), false);
+  assert.equal(empty.textContent.includes("Não conectado"), false);
+
+  const ready = googleAgendaCard({ ...base, state: "ready", events: [event] });
+  assert.match(ready.textContent, /Google Agenda/);
+  assert.match(ready.textContent, /Standup/);
+  assert.equal(ready.textContent.includes("Sem eventos"), false);
+  assert.equal(ready.querySelector("button"), null);
+  assert.equal(ready.textContent.toLowerCase().includes("convid"), false);
 });
 
 test("a late call sits on its local day, whatever day it is in UTC", () => {

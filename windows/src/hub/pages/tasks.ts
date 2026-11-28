@@ -8,6 +8,7 @@ import {
   GoogleBridge,
   TasksBridge,
   onEvent,
+  type GoogleAgendaSnapshot,
   type GoogleCalendarEvent,
   type GoogleStatus,
 } from "../../core/bridge";
@@ -595,6 +596,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   const workspaceEl = h("div", { class: "tasks-workspace" });
   let syncNowBtn: HTMLButtonElement | null = null;
   let googleStatus: GoogleStatus | null = null;
+  let googleAgenda: GoogleAgendaSnapshot | null = null;
   let googleEvents: GoogleCalendarEvent[] = [];
   let googleBusy = false;
   let googleNotice = "";
@@ -602,17 +604,14 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   let googleConfirmRestore = false;
 
   function formatCalendarTime(ev: GoogleCalendarEvent): string {
+    const zone = ev.timeZone ? ` · ${ev.timeZone}` : "";
     if (ev.allDay) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ev.start);
-      return m ? `${m[3]}/${m[2]} · Dia inteiro` : `${ev.start} · Dia inteiro`;
+      const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(ev.start);
+      return day ? `${day[3]}/${day[2]} · Dia inteiro${zone}` : `${ev.start} · Dia inteiro${zone}`;
     }
-    const parsed = new Date(ev.start);
-    if (Number.isNaN(parsed.getTime())) return ev.start;
-    const d = String(parsed.getDate()).padStart(2, "0");
-    const mo = String(parsed.getMonth() + 1).padStart(2, "0");
-    const hh = String(parsed.getHours()).padStart(2, "0");
-    const mm = String(parsed.getMinutes()).padStart(2, "0");
-    return `${d}/${mo} · ${hh}:${mm}`;
+    const clock = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(ev.start);
+    if (!clock) return `${ev.start}${zone}`;
+    return `${clock[3]}/${clock[2]} · ${clock[4]}:${clock[5]}${zone}`;
   }
 
   function renderGooglePanel() {
@@ -688,9 +687,19 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     });
 
     const eventsWrap = h("div", { class: "tasks-google-events" });
-    if (googleEvents.length === 0) {
-      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Nenhum evento próximo nos próximos 14 dias." }));
+    const agendaState = googleAgenda?.state ?? "offline";
+    const calendarLabel = `Agenda ${googleAgenda?.calendarName || "principal"}`;
+    eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: calendarLabel }));
+    if (agendaState === "reconnect") {
+      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Reconecte o Google Agenda." }));
+    } else if (agendaState === "offline" && googleEvents.length === 0) {
+      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem conexão com o Google Agenda." }));
+    } else if (googleEvents.length === 0) {
+      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem eventos no calendário principal." }));
     } else {
+      if (agendaState === "offline") {
+        eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem conexão. Mostrando a última agenda salva neste computador." }));
+      }
       for (const ev of googleEvents) {
         eventsWrap.append(
           h(
@@ -759,8 +768,25 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       const st = await GoogleBridge.status();
       googleStatus = st;
       if (st.connected) {
-        googleEvents = await GoogleBridge.listCalendarEvents({ maxResults: 6 });
+        try {
+          googleAgenda = await GoogleBridge.agendaSnapshot();
+          googleEvents = googleAgenda.state === "reconnect" || googleAgenda.state === "not_connected"
+            ? []
+            : googleAgenda.events;
+        } catch {
+          googleAgenda = {
+            state: "offline",
+            accountEmail: st.email,
+            calendarId: "primary",
+            calendarName: "principal",
+            stale: false,
+            events: [],
+            message: "Sem conexão com o Google Agenda.",
+          };
+          googleEvents = [];
+        }
       } else {
+        googleAgenda = null;
         googleEvents = [];
       }
       renderGooglePanel();

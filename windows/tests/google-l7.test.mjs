@@ -159,20 +159,29 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   responder = async (cmd) => {
     if (cmd === "tasks_state") return makeSnapshot([sampleItem]);
     if (cmd === "google_status") return connectedGoogleStatus();
-    if (cmd === "google_calendar_list_events") {
-      return [
-        {
-          id: "ev-upcoming",
-          summary: "Alinhamento semanal",
-          description: null,
-          location: null,
-          start: "2026-11-18T10:00:00-03:00",
-          end: "2026-11-18T11:00:00-03:00",
-          allDay: false,
-          htmlLink: null,
-          status: "confirmed",
-        },
-      ];
+    if (cmd === "google_agenda_snapshot") {
+      return {
+        state: "ready",
+        accountEmail: "usuario@exemplo.test",
+        calendarId: "primary",
+        calendarName: "principal",
+        stale: false,
+        message: null,
+        events: [
+          {
+            id: "ev-upcoming",
+            summary: "Alinhamento semanal",
+            description: null,
+            location: null,
+            start: "2026-11-18T10:00:00-03:00",
+            end: "2026-11-18T11:00:00-03:00",
+            allDay: false,
+            htmlLink: null,
+            status: "confirmed",
+            timeZone: "America/Sao_Paulo",
+          },
+        ],
+      };
     }
     if (cmd === "google_restore_backup") {
       return {

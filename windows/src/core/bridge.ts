@@ -1049,6 +1049,19 @@ export interface GoogleCalendarEvent {
   allDay: boolean;
   htmlLink: string | null;
   status: string | null;
+  timeZone?: string | null;
+}
+
+export type GoogleAgendaState = "not_connected" | "reconnect" | "offline" | "empty" | "ready";
+
+export interface GoogleAgendaSnapshot {
+  state: GoogleAgendaState;
+  accountEmail: string | null;
+  calendarId: string;
+  calendarName: string;
+  stale: boolean;
+  events: GoogleCalendarEvent[];
+  message: string | null;
 }
 
 export interface GoogleCreateEventInput {
@@ -1079,6 +1092,11 @@ export const GoogleBridge = {
       timeMin: opts?.timeMin ?? null,
       timeMax: opts?.timeMax ?? null,
       maxResults: opts?.maxResults ?? null,
+    }),
+  agendaSnapshot: (opts?: { timeMin?: string; timeMax?: string }) =>
+    callOrThrow<GoogleAgendaSnapshot>("google_agenda_snapshot", {
+      timeMin: opts?.timeMin ?? null,
+      timeMax: opts?.timeMax ?? null,
     }),
   createEventFromTask: (input: GoogleCreateEventInput) => {
     if (!input.confirmed) {
