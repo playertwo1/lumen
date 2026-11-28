@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-11-28 · **Última release:** [`windows-v0.7.36`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.36) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
+**Atualizado:** 2026-11-28 · **Última release:** [`windows-v0.7.37`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.37) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -23,6 +23,7 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 
 ## Pendências do dono (validação real)
 
+- **Histórico de 24 horas (`0.7.37`, 2026-11-28)**: instalar a `0.7.37` e conferir na placa os turnos encerrados do Claude e do Codex nas últimas 24 horas, no horário local, sem texto nem caminho. O Antigravity continua só no status ao vivo. Sem a placa e o broker reais, este aceite fica aberto.
 - **Google Agenda (`0.7.36`, 2026-11-28)**: instalar a `0.7.36`, conectar a conta e ver a agenda principal ao lado do Cal.com, com o fuso do evento. Conferir reconexão se o Google revogar o acesso, e uma leitura real depois do oitavo dia. O cache some ao fechar o Lumen. A F13-05 continua aberta.
 - **Antigravity na placa (`0.7.35`, 2026-11-28)**: atualizar para a `0.7.35`, rodar uma tarefa no Antigravity e conferir que o número verde aparece ao lado da bateria e some ao fim do turno; duas sessões contam 2; abrir o Antigravity sem tarefa não acende nada.
 - **Placa por MQTT e agentes (`0.7.34`, 2026-11-28; a `0.7.33` corrigiu o pareamento e a `0.7.34` reduziu o tráfego MQTT de ~44 para 4 msg/min)**: atualizar para a `0.7.34`, conferir visualmente na tela da placa que os agentes ficam > 2 min seguidos sem sumir e voltar, e seguir a L10 (tarefas e mídia) e a L11.7 (agentes) com a placa e o celular.

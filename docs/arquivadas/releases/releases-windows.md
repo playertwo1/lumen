@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.37 — histórico de 24 horas do Claude e do Codex na placa
+
+- [x] Pedido do dono em 2026-11-28 ("trabalhe em toda as prs do lumen apos acabar faca o exe release"). As PRs 2 e 3 já estavam no código das `0.7.35` e `0.7.36`; esta versão traz as specs delas e o histórico cifrado de 24 horas (PR 4, `d0d37e5a`). O snapshot vai em `pc/agentes/historico-24h`, só com encerramentos explícitos de Claude e Codex, sem texto, caminho ou identificador bruto. O Antigravity continua no status ao vivo. Release em `c027b81a`.
+- [x] Validações locais: `python scripts/test-whats-new.py windows` (`0.7.37: 1 items in 1 languages`), `npx tsc --noEmit`, `npm test` (796/796), `npm run build` e `cargo test --lib --locked` (1065 passaram, 0 falhas, 10 ignorados).
+- [x] Workflow `Windows` da tag [run 46200426042](https://github.com/playertwo1/lumen/actions/runs/46200426042): testes, empacotamento, upgrade sintético MSI/NSIS, publicação da release e atualização de `windows-latest`. Windows CI [run 46200421870](https://github.com/playertwo1/lumen/actions/runs/46200421870) verde. Defender nos instaladores baixados: `found no threats`. O workflow não assina; a leitura local do Authenticode não carregou o módulo do PowerShell.
+- [x] Tags [`windows-v0.7.37`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.37) e [`windows-latest`](https://github.com/playertwo1/lumen/releases/tag/windows-latest) em `c027b81a`. Os instaladores baixados batem com o digest do GitHub e com os arquivos de `windows-latest`. Cópias da `0.7.36` que ainda estavam em `windows-latest` foram retiradas de lá; continuam na release `windows-v0.7.36`.
+  - `Lumen-Windows-0.7.37-setup.exe` / `Lumen-Windows-setup.exe`: `74289a634745d9d6d9f4f250d487961646d775d40fc2858c626e567a737b61f0`
+  - `Lumen-Windows-0.7.37.msi` / `Lumen-Windows.msi`: `2cafea8e833848a86be3f24ee2641e13a1ee785ca1d6862beea8d9f8b0cc8c95`
+- [ ] **NOT_RUN:** fumaça do `lumen.exe` instalado, placa física e broker real. Sem isso, o histórico na tela da placa não está aceito.
+- [ ] **NOT_RUN:** leitura real da Google Agenda, inclusive depois do oitavo dia, e a tarefa do Antigravity na placa. A F13-05 continua aberta e o projeto no Google Cloud não foi alterado.
+
 ### Windows 0.7.36 — Google Agenda só para leitura, ao lado do Cal.com
 
 - [x] Pedido do dono em 2026-11-28 ("faca o lumen 3", depois "faca o exe release agora"). A agenda principal do Google entra como fonte só de leitura, separada do Cal.com: paginação, fuso do evento, cache em memória e os estados não conectado, reconectar, sem conexão e sem eventos. Não cria, não convida e não envia a agenda para a placa. Código em `ba1b7003`, release em `b097d607`.
