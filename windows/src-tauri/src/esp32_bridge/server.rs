@@ -770,7 +770,7 @@ async fn handle_api_route(req: HttpRequest, rt: &Arc<Esp32Runtime>) -> HttpRespo
                 super::build_agent_status_snapshot(&rt_bg)
             })
             .await
-            .unwrap_or_else(|_| json!({ "v": 2, "seq": 0, "agents": { "claude": { "active_count": 0, "jobs": [] }, "codex": { "active_count": 0, "jobs": [] } } }));
+            .unwrap_or_else(|_| json!({ "v": 2, "seq": 0, "agents": { "claude": { "active_count": 0, "jobs": [] }, "codex": { "active_count": 0, "jobs": [] }, "antigravity": { "active_count": 0, "jobs": [] } } }));
             HttpResponse::json(200, "OK", &snap)
         }
         ("GET", "/api/max-tracker") => {

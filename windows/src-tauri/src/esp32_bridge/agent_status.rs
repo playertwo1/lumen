@@ -216,6 +216,8 @@ pub struct AgentStatusMonitor {
     seq: AtomicU64,
     claude_store: Mutex<ProviderStore>,
     codex_store: Mutex<ProviderStore>,
+    /// Antigravity não grava JSONL: alimentado pelos hooks (pipe.rs).
+    antigravity_store: Mutex<ProviderStore>,
 }
 
 impl Default for AgentStatusMonitor {
@@ -230,6 +232,7 @@ impl AgentStatusMonitor {
             seq: AtomicU64::new(0),
             claude_store: Mutex::new(ProviderStore::default()),
             codex_store: Mutex::new(ProviderStore::default()),
+            antigravity_store: Mutex::new(ProviderStore::default()),
         }
     }
 
@@ -256,12 +259,15 @@ impl AgentStatusMonitor {
             store.snapshot(now_ms)
         };
 
+        let antigravity_status = self.antigravity_store.lock().unwrap().snapshot(now_ms);
+
         json!({
             "v": 2,
             "seq": seq,
             "agents": {
                 "claude": claude_status,
-                "codex": codex_status
+                "codex": codex_status,
+                "antigravity": antigravity_status
             }
         })
     }
@@ -275,6 +281,10 @@ impl AgentStatusMonitor {
             }
             "codex" => {
                 let mut store = self.codex_store.lock().unwrap();
+                store.apply(event);
+            }
+            "antigravity" => {
+                let mut store = self.antigravity_store.lock().unwrap();
                 store.apply(event);
             }
             _ => {}
@@ -603,6 +613,67 @@ fn classify_claude_tool(tool: &Value) -> Option<(String, Option<String>)> {
         return Some(("working".to_string(), Some("running".to_string())));
     }
     None
+}
+
+/// Classifica um evento de hook do Antigravity (já normalizado pelo relay:
+/// `hook_event_name` canônico, `session_id`, `cwd`, `tool_name`, `tool_input`).
+pub fn classify_antigravity_hook(payload: &Value, event: &str, now_ms: i64) -> Option<Event> {
+    let session_id = payload
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())?;
+    let (state, activity) = match event {
+        // PreInvocation chega como UserPromptSubmit. Abrir a sessão não conta.
+        "UserPromptSubmit" => ("working".to_string(), Some("thinking".to_string())),
+        "PreToolUse" | "PostToolUse" => {
+            // PostInvocation chega como PostToolUse sem ferramenta: é o fim de uma
+            // chamada do modelo, não do turno, e não pode reabrir um job já parado.
+            let tool = payload
+                .get("tool_name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())?;
+            let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+            classify_antigravity_tool(tool, &input)
+        }
+        "Notification" => ("waiting".to_string(), Some("waiting_input".to_string())),
+        "Stop" | "SessionEnd" => ("done".to_string(), None),
+        "StopFailure" | "PostToolUseFailure" => ("error".to_string(), None),
+        _ => return None,
+    };
+    Some(Event {
+        state,
+        activity,
+        task_id: sha256_hex(session_id),
+        project: payload.get("cwd").and_then(|v| v.as_str()).and_then(clean_project),
+        model: payload.get("model").and_then(|v| v.as_str()).and_then(normalize_model),
+        effort: None,
+        order_at_ms: now_ms,
+    })
+}
+
+fn classify_antigravity_tool(tool: &str, input: &Value) -> (String, Option<String>) {
+    let lower = tool.to_ascii_lowercase();
+    let working = |a: &str| ("working".to_string(), Some(a.to_string()));
+    if lower.contains("write") || lower.contains("replace") || lower.contains("edit") {
+        return working("editing");
+    }
+    if lower.contains("view") || lower.contains("read") || lower == "list_dir" {
+        return working("reading");
+    }
+    if lower.contains("search") || lower.contains("find") || lower.contains("grep") {
+        return working("searching");
+    }
+    if lower.contains("command") || lower.contains("terminal") || lower == "bash" || lower == "shell" {
+        let cmd = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
+        if is_test_command(cmd) {
+            return working("testing");
+        }
+        if is_build_command(cmd) {
+            return working("building");
+        }
+        return working("running");
+    }
+    ("working".to_string(), None)
 }
 
 /// Classifica um registro do Codex seguindo as regras do VibePulse.
@@ -1079,6 +1150,57 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let doy = (153 * (m_i + if m_i > 2 { -3 } else { 9 }) + 2) / 5 + d as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod antigravity_tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_hooks_feed_the_snapshot() {
+        let m = AgentStatusMonitor::new();
+        let none = Path::new("Z:/nao-existe");
+        let now = 1_000_000_000;
+        let p = json!({"session_id":"c1","cwd":"C:/x/meu-projeto","tool_name":"view_file"});
+        let ev = classify_antigravity_hook(&p, "PreToolUse", now).unwrap();
+        assert_eq!(ev.activity.as_deref(), Some("reading"));
+        m.apply_external_event("antigravity", ev);
+        let s = m.snapshot(none, none, now + 1000);
+        let a = &s["agents"]["antigravity"];
+        assert_eq!(a["active_count"], 1);
+        assert_eq!(a["jobs"][0]["project"], "meu-projeto");
+        assert_eq!(a["jobs"][0]["state"], "working");
+
+        let stop = classify_antigravity_hook(&p, "Stop", now + 2000).unwrap();
+        m.apply_external_event("antigravity", stop);
+        let s = m.snapshot(none, none, now + 3000);
+        assert_eq!(s["agents"]["antigravity"]["active_count"], 0);
+
+        // Duas sessões são independentes: o fim de uma não apaga a outra.
+        let outra = json!({"session_id":"c2","cwd":"C:/x/outro","tool_name":"run_command"});
+        let ev = classify_antigravity_hook(&outra, "PreToolUse", now + 4000).unwrap();
+        m.apply_external_event("antigravity", ev);
+        let s = m.snapshot(none, none, now + 5000);
+        assert_eq!(s["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(s["agents"]["claude"]["active_count"], 0);
+    }
+
+    #[test]
+    fn antigravity_hook_without_session_is_ignored() {
+        assert!(classify_antigravity_hook(&json!({"cwd":"C:/x"}), "PreToolUse", 1).is_none());
+        assert!(classify_antigravity_hook(&json!({"session_id":"a"}), "Outro", 1).is_none());
+        // Abrir a sessão e o PostInvocation (PostToolUse sem ferramenta) não mudam nada.
+        assert!(classify_antigravity_hook(&json!({"session_id":"a"}), "SessionStart", 1).is_none());
+        assert!(classify_antigravity_hook(&json!({"session_id":"a"}), "PostToolUse", 1).is_none());
+    }
+
+    #[test]
+    fn antigravity_commands_map_to_activities() {
+        let t = |name: &str, cmd: &str| classify_antigravity_tool(name, &json!({ "command": cmd })).1;
+        assert_eq!(t("run_command", "cargo test").as_deref(), Some("testing"));
+        assert_eq!(t("write_to_file", "").as_deref(), Some("editing"));
+        assert_eq!(t("grep_search", "").as_deref(), Some("searching"));
+    }
 }
 
 #[cfg(test)]

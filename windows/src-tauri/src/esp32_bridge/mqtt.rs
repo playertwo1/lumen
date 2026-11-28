@@ -534,7 +534,7 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                                 )
                                 .await;
                             // 2) Publica status com active_count: 0 cifrado e retido
-                            let empty_status = r#"{"v":2,"seq":0,"agents":{"claude":{"active_count":0,"jobs":[]},"codex":{"active_count":0,"jobs":[]}}}"#;
+                            let empty_status = r#"{"v":2,"seq":0,"agents":{"claude":{"active_count":0,"jobs":[]},"codex":{"active_count":0,"jobs":[]},"antigravity":{"active_count":0,"jobs":[]}}}"#;
                             if let Ok(env) = seal_mqtt_envelope(&key, "lumen", empty_status) {
                                 let _ = client
                                     .publish(

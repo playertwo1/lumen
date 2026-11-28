@@ -581,7 +581,7 @@ fn has_important_status_change(
     if prev_norm.get("pending") != now_norm.get("pending") {
         return true;
     }
-    for prov in ["claude", "codex"] {
+    for prov in ["claude", "codex", "antigravity"] {
         let prev_p = prev_norm.get("agents").and_then(|a| a.get(prov));
         let now_p = now_norm.get("agents").and_then(|a| a.get(prov));
         if prev_p.and_then(|p| p.get("active_count")) != now_p.and_then(|p| p.get("active_count"))
@@ -1227,6 +1227,25 @@ pub fn note_claude_plan_usage(
         }
     }
     guard.updated_at = Esp32Runtime::now_secs();
+}
+
+/// Hooks do Antigravity viram jobs no status dos agentes (ele não grava JSONL).
+pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) {
+    let agent = payload
+        .get("agent")
+        .or_else(|| payload.get("coucou_agent"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if !agent.eq_ignore_ascii_case("antigravity") {
+        return;
+    }
+    let Some(rt) = app.try_state::<Arc<Esp32Runtime>>() else {
+        return;
+    };
+    let now_ms = crate::tasks::now_utc_ms_pub();
+    if let Some(ev) = agent_status::classify_antigravity_hook(payload, event, now_ms) {
+        rt.agent_monitor.apply_external_event("antigravity", ev);
+    }
 }
 
 pub fn note_agent_turn(app: &AppHandle, agent: &str, cwd: &str) {
