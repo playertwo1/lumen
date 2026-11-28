@@ -2,6 +2,19 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.36 — Google Agenda só para leitura, ao lado do Cal.com
+
+- [x] Pedido do dono em 2026-11-28 ("faca o lumen 3", depois "faca o exe release agora"). A agenda principal do Google entra como fonte só de leitura, separada do Cal.com: paginação, fuso do evento, cache em memória e os estados não conectado, reconectar, sem conexão e sem eventos. Não cria, não convida e não envia a agenda para a placa. Código em `ba1b7003`, release em `b097d607`.
+- [x] Validações locais: `python scripts/test-whats-new.py windows` (`0.7.36: 1 items in 1 languages`), `npx tsc --noEmit`, `npm test` (796/796), `npm run build` (dentro do `npm run pack`) e `cargo test --lib --locked` (1062 passaram, 0 falhas, 10 ignorados — inclui paginação, contas separadas, refresh e revogação).
+- [x] Empacotamento local (`npm run pack`, `LTO=thin`, `CODEGEN_UNITS=4`). Microsoft Defender em `windows/release/` e nos instaladores baixados (`found no threats`). O commit tem `[skip ci]`; o push da tag não disparou o workflow. Tag [`windows-v0.7.36`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.36) (`--latest=false`) e [`windows-latest`](https://github.com/playertwo1/lumen/releases/tag/windows-latest) publicados.
+- [x] Instaladores baixados das duas releases: SHA-256 igual aos digests do GitHub.
+  - `Lumen-Windows-0.7.36-setup.exe` / `Lumen-Windows-setup.exe`: `6fd0a36e86321c9275b9fd493c38f4a70303034e12d5a604d1b9016214506e8e`
+  - `Lumen-Windows-0.7.36.msi` / `Lumen-Windows.msi`: `aa2f188f4fa7f154b7c99086dba5ba39ca67e4c6378e4c75a52183b076a07e41`
+  - `lumen.exe`: `b52c6baed03831771348253ceb389ad955dbccf3b1c982538b7ff89e0896a817`
+  - `lumen-hook.exe`: `256207236fc72a34170dac84c7886ccc26fe24e72afd3f84f4c6ce1ce213919b`
+- [ ] **NOT_RUN:** script sintético de upgrade MSI/NSIS (`scripts/test-lumen-upgrade.ps1`) e fumaça do `lumen.exe` novo (o Lumen já estava aberto).
+- [ ] **NOT_RUN:** leitura real no calendário de teste, inclusive depois do oitavo dia. O cliente OAuth em modo de teste ainda pode perder o refresh token em 7 dias. A agenda guardada some quando o processo fecha. A F13-05 não foi fechada e o projeto no Google Cloud não foi alterado.
+
 ### Windows 0.7.35 — Antigravity no status dos agentes da placa
 
 - [x] Pedido do dono em 2026-11-28 ("faz o Lumen mandar o antigravity no status", depois "commita e gera"). O Antigravity não grava JSONL; os hooks que o Lumen já recebe (`pipe.rs`) passam por `note_agent_hook` e viram jobs em `agents.antigravity` do snapshot v2 (`pc/agentes/status`, `/api/agent-status`, status vazio do desligamento). PreInvocation e ferramentas contam como trabalho, `Stop` encerra o turno e falha vira erro; abrir a sessão e o PostInvocation não mudam o estado, conforme a [spec](../../superpowers/specs/2026-11-28-antigravity-status-esp32.md) da branch `docs/antigravity-status-esp32`. Código em `b793dd90` e `74207ddb`, release em `4e67d298`.
