@@ -2,6 +2,20 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.35 — Antigravity no status dos agentes da placa
+
+- [x] Pedido do dono em 2026-11-28 ("faz o Lumen mandar o antigravity no status", depois "commita e gera"). O Antigravity não grava JSONL; os hooks que o Lumen já recebe (`pipe.rs`) passam por `note_agent_hook` e viram jobs em `agents.antigravity` do snapshot v2 (`pc/agentes/status`, `/api/agent-status`, status vazio do desligamento). PreInvocation e ferramentas contam como trabalho, `Stop` encerra o turno e falha vira erro; abrir a sessão e o PostInvocation não mudam o estado, conforme a [spec](../../superpowers/specs/2026-11-28-antigravity-status-esp32.md) da branch `docs/antigravity-status-esp32`. Código em `b793dd90` e `74207ddb`, release em `4e67d298`.
+- [x] Validações locais: `python scripts/test-whats-new.py windows` (`0.7.35: 1 items in 1 languages`), `npx tsc --noEmit`, `npm test` (795/795), `npm run build` e `cargo test --lib` (1059 passaram, 0 falhas, 10 ignorados — inclui 3 testes novos do Antigravity).
+- [x] Preflight: workflow `Windows` por `workflow_dispatch` na branch da release ([run 46190789453](https://github.com/playertwo1/lumen/actions/runs/46190789453)), com testes, empacotamento e upgrade sintético MSI/NSIS verdes. Microsoft Defender nos artefatos: `found no threats`.
+- [x] O commit da release tem `[skip ci]`, então o push da tag não disparou o workflow. Release [`windows-v0.7.35`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.35) (`--latest=false`) e [`windows-latest`](https://github.com/playertwo1/lumen/releases/tag/windows-latest) publicados com os artefatos do preflight, pelos mesmos passos do workflow.
+- [x] Instaladores baixados das duas releases: SHA-256 igual aos digests do GitHub e Defender `found no threats`.
+  - `Lumen-Windows-0.7.35-setup.exe` / `Lumen-Windows-setup.exe`: `0dddf0d4c3e8c1180a148e7b930e1c7769ab4ffac42a848d992110cc8018de3f`
+  - `Lumen-Windows-0.7.35.msi` / `Lumen-Windows.msi`: `95c154fe5e8da5ce273199609792ec4aa7097b76850d9703c44b340de93d2e79`
+  - `lumen.exe`: `0f27f9913962e18b735b19fe11a57d606f98b15c3b98dc82a449997531c28a86`
+  - `lumen-hook.exe`: `1c489467f987f61a103a69f4d5f561fc8a266719196f62408c16da875b0378dc`
+- [ ] **NOT_RUN:** fumaça real com o `lumen.exe` e medição na COM7.
+- [ ] **NOT_RUN:** com a 0.7.35 instalada, uma tarefa no Antigravity acende o número verde ao lado da bateria na placa e ele some ao fim do turno; duas sessões contam 2; abrir o Antigravity sem tarefa não acende nada.
+
 ### Windows 0.7.34 — menos tráfego MQTT do status de agentes e uso
 
 - [x] Pedido do dono em 2026-11-28 para reduzir o tráfego MQTT de `pc/agentes/status` dentro da cota grátis de 1 GB/mês do EMQX Serverless. Causa: `spawn_telemetry_loop` em `windows/src-tauri/src/esp32_bridge/mod.rs` mantinha `agents.*.jobs[].updated_ms` na normalização, fazendo cada tique de 500 ms contar como mudança. Correção em `cfcc8ae6`: funções puras `normalize_agent_status` (remove `seq`, `pending.expires_in_*` e `jobs[].updated_ms`) e `status_publish_decision` (imediato >= 1 s em `active_count`/`task_id`/`state`/`pending`, >= 10 s em `activity`/`model`/`effort`, refresh a cada 60 s apenas com jobs ativos); `pc/uso` documentado (`hub.c` não desconta o tempo localmente) e limitado a <= 1 msg / 60 s. Release em `33b659a7`.
