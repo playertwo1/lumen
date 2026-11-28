@@ -88,3 +88,17 @@ Movida para a [L11 — Agentes e cotas para a placa](l11-agentes-vibepulse.md) (
 - Tarefas, mídia e presença funcionando com placa, Lumen e celular ao mesmo tempo, em redes diferentes, sem duplicar.
 - Nenhuma rota de pareamento por código nem sala de bridge no Lumen.
 - `cargo test --lib`, `npm test`, `npx tsc --noEmit` e `npm run build` verdes; validação real registrada pelo dono.
+
+
+## Sessão real de 28/11/2026
+
+- Lumen Windows 0.7.33 em execução. O responsável confirmou “Placa online” depois da etapa de pareamento. A COM7 confirmou conexão ao broker, e o responsável confirmou a presença retida `1` da placa no monitor do EMQX.
+- Claude Code 2.1.332, Codex CLI 0.172.0. Firmware local `8f757a5-dirty` (ESP-IDF 6.1.1), identificação da imagem ativa ainda pendente. Versão instalada do Segunda Mente a conferir no S25.
+- Latência e convergência de tarefas, faixa de música fora da LAN e inspeção de logs ficam em aberto nesta etapa da sessão.
+
+- Em 28/11/2026, o responsável confirmou “Conectado” no Segunda Mente após ler o QR com o S25. A COM7 voltou a responder após um acesso negado inicial e informou 23 tarefas e 12 memórias. O responsável informou que a tarefa mencionada foi criada pelo Claude ao investigar outro problema e que não mediu a latência. O título de teste solicitado não foi encontrado na placa. A rodada cronometrada entre os três dispositivos segue NOT_RUN.
+
+- Rodada controlada em 28/11/2026, tarefa sintética 01. S25 → Lumen: PASS por confirmação do responsável em até 5 s, sem cronometragem independente. S25 → placa: FAIL nesta tentativa. Título ausente na leitura da COM7 após o relato de entrega ao Lumen. A placa respondeu `connected=1`, tinha 23 tarefas e 15 alterações locais por enviar. A causa não foi investigada durante a validação.
+- Rodada inversa em 28/11/2026, tarefa sintética 02. Lumen → S25: PASS por confirmação do responsável em até 5 s, sem cronometragem independente. Lumen → placa: FAIL nesta tentativa. Título ausente na leitura da COM7 após o relato de entrega ao S25. A lista da placa permaneceu com 23 tarefas.
+- Saída da placa em 28/11/2026, tarefa sintética 03 criada por voz. O responsável a viu na placa, no Lumen e no S25. A COM7 conferiu uma ocorrência no filtro do título e 24 tarefas ao todo. Entrega funcional placa → Lumen e S25: PASS. Limite de 5 s nesses dois sentidos: NOT_RUN, pois não houve medição.
+- Tentativa de preparar a placa no hotspot em 28/11/2026: FAIL na preparação. O responsável relatou travamento e reinícios da placa. A ligação ao hotspot não foi confirmada e o comando de voz “próxima faixa” ficou NOT_RUN. Causa em investigação separada, sem alteração de código nesta validação.
