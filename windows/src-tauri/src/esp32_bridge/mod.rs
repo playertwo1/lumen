@@ -4,6 +4,7 @@
 //! armazenamento de chaves no cofre do Windows (`secrets.rs`), ponte de voz, sync de tarefas,
 //! relay Cloudflare criptografado (AES-256-GCM), controle nativo de mídia e painel de cotas/agentes.
 
+mod agent_history;
 pub mod agent_status;
 pub mod audio_wav;
 pub mod crypto;
@@ -630,10 +631,48 @@ pub fn normalize_usage_payload(usage: &serde_json::Value) -> serde_json::Value {
     norm
 }
 
+#[cfg(not(test))]
+fn spawn_agent_history(rt: Arc<Esp32Runtime>, mut shutdown: watch::Receiver<bool>) {
+    tauri::async_runtime::spawn(async move {
+        let mut last = None;
+        let mut last_refresh = None;
+        let mut timer = tokio::time::interval(Duration::from_secs(20));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = shutdown.changed() => break,
+                _ = timer.tick() => {}
+            }
+            if *shutdown.borrow() { break; }
+            let handle = rt.mqtt_handle.lock().unwrap().clone();
+            let Some(handle) = handle.filter(|_| rt.mqtt_state.snapshot().connected) else {
+                last = None;
+                last_refresh = None;
+                continue;
+            };
+            let at = crate::tasks::now_utc_ms_pub();
+            let history = tokio::task::spawn_blocking(move || {
+                agent_history::scan(&agent_status::default_claude_projects_dir(),
+                                    &agent_status::default_codex_sessions_dir(), at)
+            }).await;
+            let Ok(history) = history else { continue; };
+            let refresh = last_refresh.map_or(true, |t: Instant| t.elapsed() >= Duration::from_secs(21_600));
+            if (last.as_ref() != Some(&history) || refresh)
+                && handle.publish_agent_history(agent_history::payload(&history, at)).await.is_ok()
+            {
+                last = Some(history);
+                last_refresh = Some(Instant::now());
+            }
+        }
+    });
+}
+
 pub fn spawn_telemetry_loop(
     rt: Arc<Esp32Runtime>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
+    #[cfg(not(test))]
+    spawn_agent_history(rt.clone(), shutdown_rx.clone());
     tauri::async_runtime::spawn(async move {
         let mut last_request_key: Option<(String, String, bool)> = None;
         let mut last_status_normalized: Option<serde_json::Value> = None;

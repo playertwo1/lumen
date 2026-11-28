@@ -198,6 +198,9 @@ pub enum MqttCommand {
     PublishMaxTracker {
         plain_json: String,
     },
+    PublishAgentHistory {
+        plain_json: String,
+    },
     SyncNow,
     Shutdown {
         done: Option<tokio::sync::oneshot::Sender<()>>,
@@ -260,6 +263,13 @@ impl MqttHandle {
             .send(MqttCommand::PublishMaxTracker { plain_json })
             .await
             .map_err(|e| format!("Failed to send PublishMaxTracker command: {e}"))
+    }
+
+    pub async fn publish_agent_history(&self, plain_json: String) -> Result<(), String> {
+        self.sender
+            .send(MqttCommand::PublishAgentHistory { plain_json })
+            .await
+            .map_err(|e| format!("Failed to send PublishAgentHistory command: {e}"))
     }
 
     pub async fn sync_now(&self) -> Result<(), String> {
@@ -338,6 +348,7 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
         let agent_request_topic = format!("sm/{room}/pc/agentes/pedido");
         let usage_topic = format!("sm/{room}/pc/uso");
         let max_tracker_topic = format!("sm/{room}/pc/max-tracker");
+        let agent_history_topic = format!("sm/{room}/pc/agentes/historico-24h");
         let task_topic_prefix = format!("sm/{room}/tarefas/");
 
         let mut suback_tasks_ok = false;
@@ -486,7 +497,13 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                                 }
                             }
                         }
-                        Some(MqttCommand::PublishMaxTracker { plain_json }) => {
+                        Some(cmd @ (MqttCommand::PublishMaxTracker { .. }
+                                  | MqttCommand::PublishAgentHistory { .. })) => {
+                            let (plain_json, topic) = match cmd {
+                                MqttCommand::PublishMaxTracker { plain_json } => (plain_json, &max_tracker_topic),
+                                MqttCommand::PublishAgentHistory { plain_json } => (plain_json, &agent_history_topic),
+                                _ => unreachable!(),
+                            };
                             if !is_connected {
                                 continue;
                             }
@@ -494,7 +511,7 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                                 Ok(envelope) => {
                                     if let Err(e) = client
                                         .publish(
-                                            max_tracker_topic.clone(),
+                                            topic.clone(),
                                             QoS::AtLeastOnce,
                                             true,
                                             envelope.into_bytes(),
@@ -502,13 +519,13 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                                         .await
                                     {
                                         state.set_last_error(Some(format!(
-                                            "Erro ao publicar max-tracker: {e}"
+                                            "Erro ao publicar histórico MQTT: {e}"
                                         )));
                                     }
                                 }
                                 Err(e) => {
                                     state.set_last_error(Some(format!(
-                                        "Erro ao cifrar max-tracker: {e}"
+                                        "Erro ao cifrar histórico MQTT: {e}"
                                     )));
                                 }
                             }
@@ -1058,6 +1075,49 @@ mod tests {
         let opened = decrypt_incoming_envelope(new_key, &env_from_new, &state);
         assert!(opened.is_some());
         assert_eq!(state.snapshot().last_error, None);
+    }
+
+    #[tokio::test]
+    async fn mqtt_agent_history_is_retained_and_encrypted() {
+        use crate::esp32_bridge::{Esp32Runtime, RuntimeMqttCallbacks};
+        let port = start_embedded_broker();
+        let room = "historytest1";
+        let key = "synthetic-history-key";
+        let rt = Esp32Runtime::new(None);
+        let cb = Arc::new(RuntimeMqttCallbacks { rt: rt.clone() });
+        let cfg = MqttConfig {
+            uri: format!("mqtt://127.0.0.1:{port}"),
+            user: String::new(), pass: String::new(),
+            room: room.into(), key: key.into(),
+        };
+        let state = rt.mqtt_state.clone();
+        let handle = spawn_mqtt_loop(cfg, cb, state.clone(), Duration::from_millis(100)).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !state.connected.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap();
+        let topic = format!("sm/{room}/pc/agentes/historico-24h");
+        let plain = serde_json::json!({"v":1, "generated_at":1800000000, "partial":false, "records":[]}).to_string();
+        let options = MqttOptions::new(format!("history-observer-{room}"), "127.0.0.1", port);
+        let (client, mut events) = AsyncClient::new(options, 16);
+        // Subscribe after the publishing worker has sent the retained payload.
+        handle.publish_agent_history(plain.clone()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.subscribe(&topic, QoS::AtLeastOnce).await.unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                if let Event::Incoming(Incoming::Publish(p)) = events.poll().await.unwrap() {
+                    if p.topic == topic { break p; }
+                }
+            }
+        }).await.unwrap();
+        assert!(message.retain);
+        let data = std::str::from_utf8(&message.payload).unwrap();
+        assert!(!data.contains("generated_at"));
+        assert!(open_mqtt_envelope("wrong-key", data).is_err());
+        assert_eq!(open_mqtt_envelope(key, data).unwrap(), ("lumen".into(), plain));
+        handle.shutdown().await.unwrap();
     }
 
     #[tokio::test]
