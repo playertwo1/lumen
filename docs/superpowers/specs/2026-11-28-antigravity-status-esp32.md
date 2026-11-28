@@ -20,3 +20,18 @@ Instalar OpenTelemetry, adicionar um serviço ou broker, mudar firmware, redesen
 - [L11 do Lumen](../../roadmap/l11-agentes-vibepulse.md)
 - [Hooks oficiais do Antigravity](https://antigravity.google/docs/hooks)
 - [Lumen Windows 0.7.34](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.34)
+
+## Os quatro eventos e o que aparece para o usuário
+
+| Evento | Quando aceitar | Efeito no produto |
+| --- | --- | --- |
+| Começou a trabalhar | Primeiro sinal confiável de um turno ativo. Abrir ou retomar uma sessão não basta. | Lumen e ESP32 mostram trabalho em andamento de forma silenciosa. No Agent Habitat, o mascote sai da cabana. |
+| Precisa de você | O agente realmente pediu resposta ou permissão. Não inferir por silêncio, pelo simples uso de ferramenta ou por pausa longa. | Um aviso por pedido. Remover o destaque ao responder, cancelar ou expirar. Sem aprovar, negar ou encaminhar comandos automaticamente. |
+| Acabou o turno | O agente confirmou o fim da rodada. Interrupção e erro não são sucesso. | Mostrar “turno concluído” brevemente, sem bloquear a continuação da sessão. O mascote pode comemorar uma vez e recolher se não houver outro trabalho. |
+| Acabou a sessão | Existe encerramento explícito da sessão naquela superfície e versão. | Retirar a sessão da lista de ativas em silêncio. Se o turno já acabou, não tocar outro aviso; sem evento de sessão, não inventar encerramento. |
+
+**Exemplo:** Antigravity inicia uma revisão, pede confirmação, retoma e termina a rodada. O projeto fica aberto: não houve fim de sessão. Outra tarefa na mesma sessão é um novo turno, não uma sessão recém-aberta.
+
+**Sem sinal é um estado separado.** Desconexão, suspensão do PC ou estado vencido não emitem evento de conclusão. Quando a origem voltar, uma republicação do estado antigo não reabre um turno encerrado nem refaz uma notificação. Manter progresso por sessão/turno e deduplicar pedidos por identificador; não usar o estado agregado de um provedor para atribuir pedidos à sessão errada.
+
+**Escopo desta entrega:** atividade e fim de turno do Antigravity no MQTT da ESP32. Validar atenção humana e encerramento de sessão separadamente por superfície; se não houver sinal confiável, não publicar esses eventos. Agent Habitat é referência de apresentação, sem mudança neste PR. Usar `Stop` como fim do loop/turno somente após confirmar na versão instalada; `PostInvocation` não é conclusão.
