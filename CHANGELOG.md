@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.35 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Antigravity na placa:** a placa passa a mostrar quantas tarefas o Antigravity tem em andamento, com o número verde ao lado da bateria, como já fazia com o Claude e o Codex.
+
 ## Windows 0.7.34 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Menos tráfego MQTT com a placa:** o status dos agentes deixa de ser reenviado a cada segundo quando nada importante mudou, cabendo na cota grátis do broker sem fazer os agentes sumirem da placa.

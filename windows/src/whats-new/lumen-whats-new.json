@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.35",
+      "items": [
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Antigravity na placa" },
+          "detail": { "pt-BR": "A placa mostra quantas tarefas o Antigravity tem em andamento, ao lado das do Claude e do Codex." }
+        }
+      ]
+    },
+    {
       "version": "0.7.34",
       "items": [
         {
