@@ -19,7 +19,8 @@ import {
 } from "./usage";
 import { buildDiffCard } from "./diff";
 import { lastTextStep } from "../core/diff";
-import { Bridge } from "../core/bridge";
+import { Bridge, GoogleBridge } from "../core/bridge";
+import { googleAgendaCard } from "./calendar";
 import { buildRecap } from "./recap";
 import { buildWardrobe } from "./wardrobe";
 import { buildUpdate } from "./update";
@@ -246,6 +247,31 @@ export function buildHeader(actions: ViewActions): ViewHost {
 }
 
 // ── Overview ──────────────────────────────────────────────────────────────────
+
+async function paintGoogleAgenda(slot: HTMLElement): Promise<void> {
+  clear(slot);
+  slot.append(h("div", { class: "int-status", text: "Google Agenda" }));
+  try {
+    const snap = await GoogleBridge.agendaSnapshot();
+    clear(slot);
+    slot.append(googleAgendaCard({
+      state: snap.state,
+      accountEmail: snap.accountEmail,
+      calendarName: snap.calendarName,
+      stale: snap.stale,
+      events: snap.events,
+    }));
+  } catch {
+    clear(slot);
+    slot.append(googleAgendaCard({
+      state: "offline",
+      accountEmail: null,
+      calendarName: "principal",
+      stale: false,
+      events: [],
+    }));
+  }
+}
 
 function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHost {
   /** The diff open in the left card (a FileDiff id), as activeDiffId on macOS. */
@@ -494,6 +520,11 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           mode = "card";
           clear(leftBody);
           leftBody.append(renderIntegrationCard(task, hooks));
+          if (task.id === "integration_calcom") {
+            const slot = h("div", { class: "google-agenda-slot" });
+            leftBody.append(slot);
+            void paintGoogleAgenda(slot);
+          }
         }
       }
 

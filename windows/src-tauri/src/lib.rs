@@ -1293,6 +1293,7 @@ pub fn run() {
             google::google_backup_now,
             google::google_restore_backup,
             google::google_calendar_list_events,
+            google::google_agenda_snapshot,
             google::google_calendar_create_from_task,
             claude_api_models,
             local_connect,

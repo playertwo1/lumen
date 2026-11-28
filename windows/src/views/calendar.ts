@@ -70,3 +70,53 @@ export function calendarDetail(data: Record<string, unknown>, close: () => void,
   render();
   return root;
 }
+
+export interface GoogleAgendaCardModel {
+  state: "not_connected" | "reconnect" | "offline" | "empty" | "ready";
+  accountEmail: string | null;
+  calendarName: string;
+  stale: boolean;
+  events: Array<{ id: string; summary: string; start: string; allDay: boolean; timeZone?: string | null }>;
+}
+
+const AGENDA_STATE_TEXT = {
+  not_connected: "Não conectado",
+  reconnect: "Reconectar",
+  offline: "Sem conexão",
+  empty: "Sem eventos",
+  ready: "",
+} as const;
+
+function agendaWhen(event: GoogleAgendaCardModel["events"][number]): string {
+  const zone = event.timeZone ? ` · ${event.timeZone}` : "";
+  if (event.allDay) {
+    const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(event.start);
+    return day ? `${day[3]}/${day[2]} · Dia inteiro${zone}` : `${event.start} · Dia inteiro${zone}`;
+  }
+  const clock = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(event.start);
+  if (!clock) return `${event.start}${zone}`;
+  return `${clock[3]}/${clock[2]} ${clock[4]}:${clock[5]}${zone}`;
+}
+
+/** Cartão só de leitura. Não cria, edita nem convida. */
+export function googleAgendaCard(model: GoogleAgendaCardModel): HTMLElement {
+  const root = h("div", { class: "int-card google-agenda-card", "data-state": model.state });
+  root.append(h("div", { class: "int-head" }, h("b", { text: "Google Agenda" })));
+  if (model.state !== "not_connected") {
+    const who = [model.accountEmail, model.calendarName || "principal"].filter((part) => part && part.length > 0).join(" · ");
+    if (who) root.append(h("div", { class: "int-status google-agenda-account", text: who }));
+  }
+  const label = AGENDA_STATE_TEXT[model.state];
+  if (label) root.append(h("div", { class: "int-empty google-agenda-state", text: label }));
+  const showEvents = model.state === "ready" || (model.state === "offline" && model.stale && model.events.length > 0);
+  if (showEvents) {
+    const rows = h("div", { class: "int-rows tight google-agenda-events" });
+    for (const event of model.events.slice(0, 4)) {
+      rows.append(h("div", { class: "int-row", "data-event-id": event.id },
+        h("span", { class: "int-time", text: agendaWhen(event) }),
+        h("span", { class: "int-name", text: event.summary })));
+    }
+    root.append(rows);
+  }
+  return root;
+}

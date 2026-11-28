@@ -71,6 +71,7 @@ const SCHEDULER_POLL_SECS: u64 = 60 * 60;
 
 static REFRESH_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 static BACKUP_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
+static AGENDA_CACHE: LazyLock<Mutex<Option<AgendaCacheEntry>>> = LazyLock::new(|| Mutex::new(None));
 
 trait CredentialStore {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
@@ -203,6 +204,22 @@ pub struct GoogleCalendarEvent {
     pub all_day: bool,
     pub html_link: Option<String>,
     pub status: Option<String>,
+    /// Fuso do próprio evento, quando o Calendar informa. A hora em `start` permanece a do evento.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+}
+
+/// Leitura da agenda principal. Não carrega token, e os estados não se misturam com o Cal.com.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleAgendaSnapshot {
+    pub state: String,
+    pub account_email: Option<String>,
+    pub calendar_id: String,
+    pub calendar_name: String,
+    pub stale: bool,
+    pub events: Vec<GoogleCalendarEvent>,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -397,11 +414,13 @@ pub fn google_clear_client_config() -> Result<GoogleStatus, String> {
     clear_auth_secrets(&SystemCredentialStore)?;
     SystemCredentialStore.clear(KEY_CLIENT_ID)?;
     SystemCredentialStore.clear(KEY_CLIENT_SECRET)?;
+    clear_agenda_cache(&AGENDA_CACHE);
     build_status(&SystemCredentialStore)
 }
 
 #[tauri::command]
 pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
+    clear_agenda_cache(&AGENDA_CACHE);
     let status = sign_in_with(
         &SystemCredentialStore,
         &GoogleEndpoints::default(),
@@ -414,7 +433,12 @@ pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
 
 #[tauri::command]
 pub async fn google_sign_out() -> Result<GoogleStatus, String> {
-    sign_out_with(&SystemCredentialStore, &GoogleEndpoints::default()).await
+    disconnect_google(
+        &SystemCredentialStore,
+        &GoogleEndpoints::default(),
+        &AGENDA_CACHE,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -475,6 +499,22 @@ pub async fn google_calendar_list_events(
         now_utc_ms(),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn google_agenda_snapshot(
+    time_min: Option<String>,
+    time_max: Option<String>,
+) -> Result<GoogleAgendaSnapshot, String> {
+    Ok(agenda_snapshot_with(
+        &SystemCredentialStore,
+        &GoogleEndpoints::default(),
+        &AGENDA_CACHE,
+        time_min.as_deref(),
+        time_max.as_deref(),
+        now_utc_ms(),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -1600,6 +1640,8 @@ struct CalendarEventDateTime {
     #[serde(rename = "dateTime")]
     date_time: Option<String>,
     date: Option<String>,
+    #[serde(rename = "timeZone")]
+    time_zone: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1619,6 +1661,8 @@ struct CalendarEventRaw {
 struct CalendarListRaw {
     #[serde(default)]
     items: Vec<CalendarEventRaw>,
+    #[serde(default, rename = "nextPageToken")]
+    next_page_token: Option<String>,
 }
 
 fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
@@ -1632,6 +1676,11 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         (None, Some(d)) => (d.clone(), true),
         (None, None) => return None,
     };
+    let time_zone = start_obj
+        .time_zone
+        .clone()
+        .or_else(|| raw.end.as_ref().and_then(|e| e.time_zone.clone()))
+        .filter(|s| !s.trim().is_empty());
     let end = raw
         .end
         .and_then(|e| e.date_time.or(e.date))
@@ -1649,6 +1698,7 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         all_day,
         html_link: raw.html_link,
         status: raw.status,
+        time_zone,
     })
 }
 
@@ -1660,40 +1710,219 @@ async fn list_calendar_events_with(
     max_results: Option<u8>,
     now_ms: i64,
 ) -> Result<Vec<GoogleCalendarEvent>, String> {
+    let limit = usize::from(max_results.unwrap_or(20).clamp(1, 50));
+    list_primary_events(store, endpoints, time_min, time_max, limit, now_ms).await
+}
+
+const AGENDA_EVENT_CAP: usize = 100;
+// shortcut: 8 páginas de 50, aumentar se a agenda principal passar de 400 eventos na janela.
+const CALENDAR_PAGE_CAP: usize = 8;
+
+#[derive(Clone)]
+struct AgendaCacheEntry {
+    email: Option<String>,
+    events: Vec<GoogleCalendarEvent>,
+}
+
+fn clear_agenda_cache(cache: &Mutex<Option<AgendaCacheEntry>>) {
+    if let Ok(mut slot) = cache.lock() {
+        *slot = None;
+    }
+}
+
+fn cached_agenda(
+    cache: &Mutex<Option<AgendaCacheEntry>>,
+    email: &Option<String>,
+) -> Option<Vec<GoogleCalendarEvent>> {
+    let slot = cache.lock().ok()?;
+    let entry = slot.as_ref()?;
+    if entry.email != *email {
+        return None;
+    }
+    Some(entry.events.clone())
+}
+
+fn remember_agenda(
+    cache: &Mutex<Option<AgendaCacheEntry>>,
+    email: Option<String>,
+    events: Vec<GoogleCalendarEvent>,
+) {
+    if let Ok(mut slot) = cache.lock() {
+        *slot = Some(AgendaCacheEntry { email, events });
+    }
+}
+
+fn agenda_view(
+    state: &str,
+    email: Option<String>,
+    stale: bool,
+    events: Vec<GoogleCalendarEvent>,
+) -> GoogleAgendaSnapshot {
+    let message = match state {
+        "not_connected" => Some("Não conectado.".into()),
+        "reconnect" => Some("Reconecte o Google Agenda.".into()),
+        "offline" => Some("Sem conexão com o Google Agenda.".into()),
+        "empty" => Some("Sem eventos.".into()),
+        _ => None,
+    };
+    GoogleAgendaSnapshot {
+        state: state.into(),
+        account_email: email,
+        calendar_id: "primary".into(),
+        calendar_name: "principal".into(),
+        stale,
+        events,
+        message,
+    }
+}
+
+fn classify_agenda_error(err: &str) -> &'static str {
+    if err.contains("não configurada") || err.contains("desconectada") {
+        "not_connected"
+    } else if err.contains("revogada")
+        || err.contains("Entre novamente")
+        || err.contains("Faça login novamente")
+        || err.contains("(401")
+        || err.contains("(403")
+    {
+        "reconnect"
+    } else {
+        "offline"
+    }
+}
+
+async fn list_primary_events(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    time_min: Option<&str>,
+    time_max: Option<&str>,
+    limit: usize,
+    now_ms: i64,
+) -> Result<Vec<GoogleCalendarEvent>, String> {
     let token = ensure_valid_access_token(store, endpoints).await?;
-    let mut url = Url::parse(&endpoints.calendar_events_url)
-        .map_err(|_| "URL do Google Calendar inválida.".to_string())?;
-    let min_str = clean_opt(time_min)
-        .unwrap_or_else(|| iso_utc(now_ms.saturating_sub(6 * 60 * 60 * 1000)));
+    let min_str =
+        clean_opt(time_min).unwrap_or_else(|| iso_utc(now_ms.saturating_sub(6 * 60 * 60 * 1000)));
     let max_str = clean_opt(time_max)
         .unwrap_or_else(|| iso_utc(now_ms.saturating_add(14 * 24 * 60 * 60 * 1000)));
-    let limit = max_results.unwrap_or(20).clamp(1, 50).to_string();
+    let page_size = limit.clamp(1, 50).to_string();
+    let mut page_token: Option<String> = None;
+    let mut out = Vec::new();
 
-    url.query_pairs_mut()
-        .append_pair("singleEvents", "true")
-        .append_pair("orderBy", "startTime")
-        .append_pair("timeMin", &min_str)
-        .append_pair("timeMax", &max_str)
-        .append_pair("maxResults", &limit);
+    for _ in 0..CALENDAR_PAGE_CAP {
+        if out.len() >= limit {
+            break;
+        }
+        let mut url = Url::parse(&endpoints.calendar_events_url)
+            .map_err(|_| "URL do Google Calendar inválida.".to_string())?;
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("singleEvents", "true")
+                .append_pair("orderBy", "startTime")
+                .append_pair("timeMin", &min_str)
+                .append_pair("timeMax", &max_str)
+                .append_pair("maxResults", &page_size);
+            if let Some(token) = page_token.as_deref() {
+                query.append_pair("pageToken", token);
+            }
+        }
 
-    let http = net::client(&url, REQUEST_TIMEOUT)?;
-    let resp = http
-        .get(url)
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|e| format!("Falha ao consultar Google Calendar: {e}"))?;
-    let status = resp.status();
-    let body = net::read_capped(resp, net::MAX_BODY).await?;
-    if !status.is_success() {
-        return Err(format!(
-            "Google Calendar retornou erro ({status}): {}",
-            net::error_detail(&body)
-        ));
+        let http = net::client(&url, REQUEST_TIMEOUT)?;
+        let resp = http
+            .get(url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| format!("Falha ao consultar Google Calendar: {e}"))?;
+        let status = resp.status();
+        let body = net::read_capped(resp, net::MAX_BODY).await?;
+        if !status.is_success() {
+            return Err(format!(
+                "Google Calendar retornou erro ({status}): {}",
+                net::error_detail(&body)
+            ));
+        }
+        let parsed: CalendarListRaw = serde_json::from_slice(&body)
+            .map_err(|_| "Resposta inválida do Google Calendar.".to_string())?;
+        for item in parsed.items {
+            if let Some(event) = map_calendar_event(item) {
+                out.push(event);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        let Some(next) = parsed.next_page_token.filter(|s| !s.trim().is_empty()) else {
+            break;
+        };
+        if out.len() >= limit || page_token.as_deref() == Some(next.as_str()) {
+            break;
+        }
+        page_token = Some(next);
     }
-    let parsed: CalendarListRaw = serde_json::from_slice(&body)
-        .map_err(|_| "Resposta inválida do Google Calendar.".to_string())?;
-    Ok(parsed.items.into_iter().filter_map(map_calendar_event).collect())
+    Ok(out)
+}
+
+async fn disconnect_google(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    cache: &Mutex<Option<AgendaCacheEntry>>,
+) -> Result<GoogleStatus, String> {
+    let status = sign_out_with(store, endpoints).await?;
+    clear_agenda_cache(cache);
+    Ok(status)
+}
+
+async fn agenda_snapshot_with(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    cache: &Mutex<Option<AgendaCacheEntry>>,
+    time_min: Option<&str>,
+    time_max: Option<&str>,
+    now_ms: i64,
+) -> GoogleAgendaSnapshot {
+    let status = match build_status(store) {
+        Ok(status) => status,
+        Err(_) => return agenda_view("offline", None, false, Vec::new()),
+    };
+    if !status.configured || read_account_meta(store).is_none() {
+        clear_agenda_cache(cache);
+        return agenda_view("not_connected", None, false, Vec::new());
+    }
+    if !status.connected {
+        clear_agenda_cache(cache);
+        return agenda_view("reconnect", status.email, false, Vec::new());
+    }
+
+    let email = status.email.clone();
+    match list_primary_events(
+        store,
+        endpoints,
+        time_min,
+        time_max,
+        AGENDA_EVENT_CAP,
+        now_ms,
+    )
+    .await
+    {
+        Ok(events) => {
+            let state = if events.is_empty() { "empty" } else { "ready" };
+            remember_agenda(cache, email.clone(), events.clone());
+            agenda_view(state, email, false, events)
+        }
+        Err(err) => {
+            let kind = classify_agenda_error(&err);
+            if kind == "offline" {
+                if let Some(events) = cached_agenda(cache, &email) {
+                    return agenda_view("offline", email, true, events);
+                }
+                return agenda_view("offline", email, false, Vec::new());
+            }
+            clear_agenda_cache(cache);
+            let shown_email = if kind == "not_connected" { None } else { email };
+            agenda_view(kind, shown_email, false, Vec::new())
+        }
+    }
 }
 
 fn format_offset_rfc3339(offset_minutes: i64) -> String {
@@ -2543,5 +2772,314 @@ mod tests {
         };
         let encoded = serde_json::to_string(&payload).unwrap();
         assert!(!encoded.contains("attendees"));
+    }
+
+    fn agenda_store(email: &str, access: &str, refresh: &str, expires_at_ms: i64) -> MemoryStore {
+        let store = MemoryStore::default();
+        save_client_config(
+            &store,
+            &ClientConfig {
+                client_id: "cid".into(),
+                client_secret: None,
+            },
+        )
+        .unwrap();
+        store.set(KEY_ACCESS_TOKEN, access).unwrap();
+        store.set(KEY_REFRESH_TOKEN, refresh).unwrap();
+        store
+            .set(
+                KEY_ACCOUNT_META,
+                &serde_json::to_string(&GoogleAccountMeta {
+                    email: Some(email.into()),
+                    expires_at_ms,
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn google_callback_rejects_denied_consent() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let _ = client
+                .get(format!(
+                    "http://127.0.0.1:{port}{CALLBACK_PATH}?error=access_denied&state=expected-state"
+                ))
+                .send()
+                .await;
+        });
+        let err = read_callback_code(
+            listener,
+            "expected-state".into(),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("access_denied"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn agenda_paginates_reads_only_and_keeps_accounts_apart() {
+        let store = agenda_store(
+            "ana@exemplo.test",
+            "super-secret-access",
+            "super-secret-refresh",
+            now_utc_ms() + 3_600_000,
+        );
+        let queries = Arc::new(Mutex::new(Vec::<String>::new()));
+        let methods = Arc::new(Mutex::new(Vec::<String>::new()));
+        let queries_srv = queries.clone();
+        let methods_srv = methods.clone();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let queries_srv = queries_srv.clone();
+                let methods_srv = methods_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let first = req.lines().next().unwrap_or("");
+                    let mut parts = first.split_ascii_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let target = parts.next().unwrap_or("").to_string();
+                    methods_srv.lock().unwrap().push(method);
+                    queries_srv.lock().unwrap().push(target.clone());
+                    let body = if target.contains("pageToken=p2") {
+                        r#"{"items":[{"id":"dia-1","summary":"Folga","start":{"date":"2026-11-20","timeZone":"America/Sao_Paulo"},"end":{"date":"2026-11-21"},"status":"confirmed"},{"id":"cancelado","summary":"Ignorar","status":"cancelled","start":{"date":"2026-11-21"}}]}"#
+                    } else {
+                        r#"{"nextPageToken":"p2","items":[{"id":"serie_20261116T130000Z","summary":"Standup","start":{"dateTime":"2026-11-16T10:00:00-03:00","timeZone":"America/Sao_Paulo"},"end":{"dateTime":"2026-11-16T10:15:00-03:00","timeZone":"America/Sao_Paulo"},"status":"confirmed"}]}"#
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+
+        let endpoints = GoogleEndpoints {
+            calendar_events_url: format!(
+                "http://127.0.0.1:{port}/calendar/v3/calendars/primary/events"
+            ),
+            token_url: format!("http://127.0.0.1:{port}/token"),
+            revoke_url: format!("http://127.0.0.1:{port}/revoke"),
+            ..Default::default()
+        };
+        let cache = Mutex::new(None);
+        let snap = agenda_snapshot_with(
+            &store,
+            &endpoints,
+            &cache,
+            Some("2026-11-01T00:00:00Z"),
+            Some("2026-11-30T00:00:00Z"),
+            1_763_200_000_000,
+        )
+        .await;
+        assert_eq!(snap.state, "ready");
+        assert_eq!(snap.account_email.as_deref(), Some("ana@exemplo.test"));
+        assert_eq!(snap.calendar_id, "primary");
+        assert_eq!(snap.calendar_name, "principal");
+        assert!(!snap.stale);
+        assert_eq!(snap.events.len(), 2);
+        assert_eq!(snap.events[0].id, "serie_20261116T130000Z");
+        assert_eq!(
+            snap.events[0].time_zone.as_deref(),
+            Some("America/Sao_Paulo")
+        );
+        assert!(!snap.events[0].all_day);
+        assert!(snap.events[1].all_day);
+        assert_eq!(snap.events[1].start, "2026-11-20");
+        let got = queries.lock().unwrap().clone();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            got.iter().all(|url| url.contains("singleEvents=true")),
+            "{got:?}"
+        );
+        assert!(got[1].contains("pageToken=p2"), "{got:?}");
+        assert!(methods.lock().unwrap().iter().all(|method| method == "GET"));
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(!encoded.contains("super-secret-access"), "{encoded}");
+        assert!(!encoded.contains("super-secret-refresh"), "{encoded}");
+
+        let dead = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let offline_eps = GoogleEndpoints {
+            calendar_events_url: format!("http://127.0.0.1:{dead_port}/calendar"),
+            token_url: format!("http://127.0.0.1:{dead_port}/token"),
+            revoke_url: format!("http://127.0.0.1:{dead_port}/revoke"),
+            ..Default::default()
+        };
+        let offline =
+            agenda_snapshot_with(&store, &offline_eps, &cache, None, None, 1_763_200_000_000).await;
+        assert_eq!(offline.state, "offline");
+        assert!(offline.stale);
+        assert_eq!(offline.events.len(), 2);
+        let offline_text = serde_json::to_string(&offline).unwrap();
+        assert!(!offline_text.contains("super-secret-access"));
+
+        store
+            .set(
+                KEY_ACCOUNT_META,
+                &serde_json::to_string(&GoogleAccountMeta {
+                    email: Some("bia@exemplo.test".into()),
+                    expires_at_ms: now_utc_ms() + 3_600_000,
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let switched =
+            agenda_snapshot_with(&store, &offline_eps, &cache, None, None, 1_763_200_000_000).await;
+        assert_eq!(switched.state, "offline");
+        assert!(switched.events.is_empty(), "{:?}", switched.events);
+        assert_eq!(switched.account_email.as_deref(), Some("bia@exemplo.test"));
+        assert!(!switched.stale);
+
+        let status = disconnect_google(&store, &offline_eps, &cache)
+            .await
+            .unwrap();
+        assert!(!status.connected);
+        assert!(store.get(KEY_ACCESS_TOKEN).unwrap().is_none());
+        assert!(store.get(KEY_REFRESH_TOKEN).unwrap().is_none());
+        assert!(store.get(KEY_ACCOUNT_META).unwrap().is_none());
+        assert!(cache.lock().unwrap().is_none());
+        let gone =
+            agenda_snapshot_with(&store, &offline_eps, &cache, None, None, 1_763_200_000_000).await;
+        assert_eq!(gone.state, "not_connected");
+        assert!(gone.events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn agenda_refreshes_expired_access_and_reconnects_when_revoked() {
+        let store = agenda_store(
+            "ana@exemplo.test",
+            "expired-access",
+            "super-secret-refresh",
+            now_utc_ms() - 120_000,
+        );
+        let phase = Arc::new(Mutex::new("refresh"));
+        let phase_srv = phase.clone();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let phase_srv = phase_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let target = req
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .split_ascii_whitespace()
+                        .nth(1)
+                        .unwrap_or("");
+                    let phase = *phase_srv.lock().unwrap();
+                    let (status, body) = if target.starts_with("/token") {
+                        if phase == "revoke" {
+                            (
+                                "400 Bad Request",
+                                r#"{"error":"invalid_grant"}"#.to_string(),
+                            )
+                        } else {
+                            (
+                                "200 OK",
+                                r#"{"access_token":"fresh-access","expires_in":3600}"#.to_string(),
+                            )
+                        }
+                    } else if phase == "empty" {
+                        ("200 OK", r#"{"items":[]}"#.to_string())
+                    } else {
+                        (
+                            "200 OK",
+                            r#"{"items":[{"id":"ev-1","summary":"Depois do refresh","start":{"dateTime":"2026-11-16T10:00:00-03:00"},"end":{"dateTime":"2026-11-16T10:30:00-03:00"},"status":"confirmed"}]}"#.to_string(),
+                        )
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        let endpoints = GoogleEndpoints {
+            calendar_events_url: format!(
+                "http://127.0.0.1:{port}/calendar/v3/calendars/primary/events"
+            ),
+            token_url: format!("http://127.0.0.1:{port}/token"),
+            revoke_url: format!("http://127.0.0.1:{port}/revoke"),
+            ..Default::default()
+        };
+        let cache = Mutex::new(None);
+        let fresh =
+            agenda_snapshot_with(&store, &endpoints, &cache, None, None, now_utc_ms()).await;
+        assert_eq!(fresh.state, "ready");
+        assert_eq!(fresh.events[0].summary, "Depois do refresh");
+        assert_eq!(
+            store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(),
+            Some("fresh-access")
+        );
+        assert_eq!(
+            store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(),
+            Some("super-secret-refresh")
+        );
+        let encoded = serde_json::to_string(&fresh).unwrap();
+        assert!(!encoded.contains("fresh-access"));
+        assert!(!encoded.contains("super-secret-refresh"));
+
+        store
+            .set(
+                KEY_ACCOUNT_META,
+                &serde_json::to_string(&GoogleAccountMeta {
+                    email: Some("ana@exemplo.test".into()),
+                    expires_at_ms: now_utc_ms() - 120_000,
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        *phase.lock().unwrap() = "revoke";
+        let revoked =
+            agenda_snapshot_with(&store, &endpoints, &cache, None, None, now_utc_ms()).await;
+        assert_eq!(revoked.state, "reconnect");
+        assert!(revoked.events.is_empty());
+        assert!(!revoked.stale);
+        assert!(cache.lock().unwrap().is_none());
+        assert!(store.get(KEY_ACCESS_TOKEN).unwrap().is_none());
+
+        store.set(KEY_ACCESS_TOKEN, "fresh-access").unwrap();
+        store
+            .set(
+                KEY_ACCOUNT_META,
+                &serde_json::to_string(&GoogleAccountMeta {
+                    email: Some("ana@exemplo.test".into()),
+                    expires_at_ms: now_utc_ms() + 3_600_000,
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        *phase.lock().unwrap() = "empty";
+        let empty =
+            agenda_snapshot_with(&store, &endpoints, &cache, None, None, now_utc_ms()).await;
+        assert_eq!(empty.state, "empty");
+        assert!(empty.events.is_empty());
+        assert!(!empty.stale);
+        assert_eq!(empty.calendar_name, "principal");
     }
 }
