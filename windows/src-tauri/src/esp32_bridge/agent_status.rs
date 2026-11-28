@@ -1196,10 +1196,10 @@ mod antigravity_tests {
 
     #[test]
     fn antigravity_commands_map_to_activities() {
-        let t = |name: &str, cmd: &str| classify_antigravity_tool(name, &json!({ "command": cmd })).1;
-        assert_eq!(t("run_command", "cargo test").as_deref(), Some("testing"));
-        assert_eq!(t("write_to_file", "").as_deref(), Some("editing"));
-        assert_eq!(t("grep_search", "").as_deref(), Some("searching"));
+        let atividade = |name: &str, cmd: &str| classify_antigravity_tool(name, &json!({ "command": cmd })).1;
+        assert_eq!(atividade("run_command", "cargo test").as_deref(), Some("testing"));
+        assert_eq!(atividade("write_to_file", "").as_deref(), Some("editing"));
+        assert_eq!(atividade("grep_search", "").as_deref(), Some("searching"));
     }
 }
 
