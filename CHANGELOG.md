@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.36 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Google Agenda só para leitura:** a agenda principal aparece ao lado do Cal.com, com a conta, o fuso do evento e os estados não conectado, reconectar, sem conexão e sem eventos. Sem rede, a última agenda desta execução continua visível. Não cria, não convida e não envia a agenda para a placa.
+
 ## Windows 0.7.35 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Antigravity na placa:** a placa passa a mostrar quantas tarefas o Antigravity tem em andamento, com o número verde ao lado da bateria, como já fazia com o Claude e o Codex.
