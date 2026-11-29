@@ -5,13 +5,14 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct,
-  parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restorePlanUsage,
+  agyBucketView, agyGroupLabel, agyPlanAt, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle,
+  dominantPct, effectivePct, parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restorePlanUsage,
 } from "../src/core/plan.ts";
-import { emit } from "./tauri.mjs";
+import { installFakeDom } from "./fakedom.mjs";
+import { emit, internals } from "./tauri.mjs";
 import { registerHookHandlers } from "../src/island/hooks.ts";
 import {
-  agyPillVisible, claudeCompactPillVisible, claudePillVisible, codexPillVisible, openPlanColor, planCardOpen,
+  PlanCard, refreshAgyPlanUsage, agyPillVisible, claudeCompactPillVisible, claudePillVisible, codexPillVisible, openPlanColor, planCardOpen,
 } from "../src/views/usage.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 
@@ -305,13 +306,234 @@ test("a disabled Antigravity bucket is left out, and junk is nothing", () => {
   assert.equal(u.fiveHour, undefined);
   assert.equal(u.sevenDay.usedPct, 75);
   assert.equal(parseAgyPlan(null, NOW), null);
-  assert.equal(parseAgyPlan({ groups: [{ buckets: [agyBucket("monthly", 0.5), agyBucket("5h", "x"), agyBucket("5h", 0.5, "no date")] }] }, NOW), null);
+  // No recognised window at all is not an answer; a 5 h bucket nobody can read is one (see below).
+  assert.equal(parseAgyPlan({ groups: [{ buckets: [agyBucket("monthly", 0.5)] }] }, NOW), null);
+  assert.equal(parseAgyPlan({ groups: "x" }, NOW), null);
 });
 
-test("Antigravity fractions are clamped to 0-100 % used", () => {
-  const u = parseAgyPlan({ groups: [{ buckets: [agyBucket("5h", -0.5), agyBucket("weekly", 2)] }] }, NOW);
-  assert.equal(u.fiveHour.usedPct, 100);
-  assert.equal(u.sevenDay.usedPct, 0);
+test("uma fração finita fora de 0..1 é indisponível: nem 0 % nem 100 %", () => {
+  const u = parseAgyPlan({
+    groups: [{ buckets: [agyBucket("5h", -0.5), agyBucket("weekly", 2), agyBucket("weekly", 0.75, "2026-10-09T00:00:00Z")] }],
+  }, NOW);
+  assert.equal(u.fiveHour, undefined);
+  assert.equal(u.sevenDay.usedPct, 25); // só a leitura válida entra no resumo
+  const [low, high] = u.groups[0].buckets;
+  assert.equal(agyBucketView(low, NOW).state, "unavailable");
+  assert.equal(agyBucketView(high, NOW).state, "unavailable");
+  // Os extremos válidos continuam valendo.
+  const edge = parseAgyPlan({ groups: [{ buckets: [agyBucket("5h", 0), agyBucket("weekly", 1)] }] }, NOW);
+  assert.equal(edge.fiveHour.usedPct, 100);
+  assert.equal(edge.sevenDay.usedPct, 0);
+  // Uma única fração fora da faixa não vira 100 %/0 % no resumo nem na pílula.
+  const only = parseAgyPlan({ groups: [{ buckets: [agyBucket("5h", 7)] }] }, NOW);
+  assert.equal(dominantPct(only, NOW), null);
+  assert.equal(pillLabel("Antigravity", only, NOW), "Antigravity —");
+});
+
+test("snapshot válido sem bucket utilizável é uma leitura nova e mostra os estados", () => {
+  installFakeDom();
+  const u = parseAgyPlan({
+    groups: [
+      { name: "Gemini", buckets: [agyBucket("5h", 1, undefined, { disabled: true }), agyBucket("weekly", "x")] },
+      { buckets: [agyBucket("5h", 0.5, "sem data")] },
+    ],
+  }, NOW);
+  assert.ok(u, "uma resposta bem formada não é falha");
+  assert.equal(u.updatedAt, NOW);
+  assert.equal(u.fiveHour, undefined);
+  assert.equal(u.sevenDay, undefined);
+  assert.equal(dominantPct(u, NOW), null);
+  assert.equal(planColor(dominantPct(u, NOW)), "#6B7079"); // neutro, sem cor de saldo cheio
+  State.planDetailIsAgy = true;
+  State.agyPlanUsage = u;
+  const card = new PlanCard();
+  card.sync(NOW);
+  const text = card.el.textContent;
+  assert.ok(text.includes("Não se aplica") && text.includes("Indisponível"));
+  assert.ok(!/(?:^|\D)\d+%/.test(text), "nenhum percentual inventado");
+});
+
+// ── Antigravity por grupo: a janela vencida de um grupo não zera os outros ─────
+
+const T0 = Date.parse("2026-11-29T00:00:00Z");
+const MIN = 60_000;
+/** A fixture da spec: duas janelas de 5 h, a do primeiro grupo vence às 00:01. */
+const twoGroups = () => ({
+  groups: [
+    { buckets: [agyBucket("5h", 0.1, "2026-11-29T00:01:00Z")] },
+    { buckets: [agyBucket("5h", 0.4, "2026-11-29T00:30:00Z")] },
+  ],
+});
+
+test("regressão: a janela vencida de um grupo não zera o indicador enquanto outro grupo ainda consome", () => {
+  const u = parseAgyPlan(twoGroups(), T0); // um único snapshot, sem nova leitura
+  assert.equal(dominantPct(u, T0), 90);
+  assert.equal(dominantPct(u, T0 + 2 * MIN), 60); // antes do patch: 0
+  assert.equal(pillLabel("Antigravity", u, T0 + 2 * MIN), "Antigravity 60%");
+});
+
+test("a fronteira exata do reset já é vencida (00:01), e o reset exibido é o do mesmo grupo", () => {
+  const u = parseAgyPlan(twoGroups(), T0);
+  assert.equal(dominantPct(u, T0 + MIN - 1), 90);
+  assert.equal(dominantPct(u, T0 + MIN), 60);
+  assert.equal(agyPlanAt(u, T0).fiveHour.resetsAt, Date.parse("2026-11-29T00:01:00Z"));
+  assert.equal(agyPlanAt(u, T0 + 2 * MIN).fiveHour.usedPct, 60);
+  assert.equal(agyPlanAt(u, T0 + 2 * MIN).fiveHour.resetsAt, Date.parse("2026-11-29T00:30:00Z"));
+});
+
+test("5 h e semanal com vencimentos distintos: a semana não é zerada pela janela curta", () => {
+  const u = parseAgyPlan({
+    groups: [{ name: "Gemini", buckets: [agyBucket("5h", 0.2, "2026-11-29T00:01:00Z"), agyBucket("weekly", 0.5, "2026-12-02T00:00:00Z")] }],
+  }, T0);
+  const later = agyPlanAt(u, T0 + 5 * MIN);
+  assert.equal(later.fiveHour, undefined); // vencida: aguarda leitura, não vira 0 %
+  assert.equal(later.sevenDay.usedPct, 50);
+  assert.equal(dominantPct(u, T0 + 5 * MIN), 50);
+});
+
+test("todas as janelas vencidas: estado neutro, sem cor de saldo cheio", () => {
+  const u = parseAgyPlan(twoGroups(), T0);
+  const late = T0 + 31 * MIN;
+  assert.equal(dominantPct(u, late), null);
+  assert.equal(pillLabel("Antigravity", u, late), "Antigravity —");
+  assert.equal(planColor(dominantPct(u, late)), "#6B7079");
+  assert.deepEqual(agyBucketView(u.groups[0].buckets[0], late), { state: "waiting" });
+});
+
+test("estados do bucket: ausente, desabilitado, ilegível e aguardando nunca viram 0 %", () => {
+  const u = parseAgyPlan({
+    groups: [{
+      buckets: [
+        agyBucket("5h", 1, undefined, { disabled: true }),
+        agyBucket("weekly", "x"),
+        agyBucket("weekly", 0.5, "sem data"),
+        agyBucket("weekly", 0.3, "2026-11-29T00:10:00Z"),
+      ],
+    }],
+  }, T0);
+  const [fiveHour, , , weekly] = u.groups[0].buckets;
+  assert.equal(agyBucketView(fiveHour, T0).state, "disabled");
+  assert.equal(agyBucketView(u.groups[0].buckets[1], T0).state, "unavailable"); // fração inválida
+  assert.equal(agyBucketView(u.groups[0].buckets[2], T0).state, "unavailable"); // reset inválido
+  assert.equal(agyBucketView(undefined, T0).state, "unavailable"); // janela ausente no grupo
+  assert.equal(agyBucketView(weekly, T0).state, "ok");
+  assert.equal(agyBucketView(weekly, T0 + 10 * MIN).state, "waiting");
+  assert.equal(agyPlanAt(u, T0).fiveHour, undefined); // desabilitada fica fora do máximo
+  assert.equal(agyPlanAt(u, T0).sevenDay.usedPct, 70);
+});
+
+test("um 0 % confirmado pela CLI continua sendo 0 %, e não 'sem dados'", () => {
+  const u = parseAgyPlan({ groups: [{ buckets: [agyBucket("5h", 1, "2026-11-29T05:00:00Z")] }] }, T0);
+  assert.equal(dominantPct(u, T0), 0);
+  assert.equal(pillLabel("Antigravity", u, T0), "Antigravity 0%");
+  assert.equal(agyBucketView(u.groups[0].buckets[0], T0).state, "ok");
+});
+
+test("empate: o percentual e o reset exibidos são do mesmo bucket, com regra fixa", () => {
+  const groups = [
+    { buckets: [agyBucket("5h", 0.5, "2026-11-29T01:00:00Z")] },
+    { buckets: [agyBucket("5h", 0.5, "2026-11-29T03:00:00Z")] },
+    { buckets: [agyBucket("5h", 0.5, "2026-11-29T03:00:00Z")] },
+  ];
+  const forward = agyPlanAt(parseAgyPlan({ groups }, T0), T0).fiveHour;
+  assert.equal(forward.usedPct, 50);
+  assert.equal(forward.resetsAt, Date.parse("2026-11-29T03:00:00Z")); // vence o reset mais tardio
+  const reversed = agyPlanAt(parseAgyPlan({ groups: [...groups].reverse() }, T0), T0).fiveHour;
+  assert.deepEqual(reversed, forward); // a ordem dos grupos não muda o resultado
+});
+
+test("nomes: o da CLI é mantido; sem nome (ou vazio) o rótulo é neutro; nomes iguais não se fundem", () => {
+  const u = parseAgyPlan({
+    groups: [
+      { name: "  Gemini ", buckets: [agyBucket("5h", 0.5)] },
+      { buckets: [agyBucket("5h", 0.5)] },
+      { name: "   ", buckets: [agyBucket("5h", 0.5)] },
+      { name: "Gemini", buckets: [agyBucket("weekly", 0.5)] },
+      { name: 7, buckets: [] }, // sem bucket reconhecido: não vira seção
+    ],
+  }, T0);
+  assert.deepEqual(u.groups.map((g, i) => agyGroupLabel(g, i)), ["Gemini", "Grupo 2", "Grupo 3", "Gemini"]);
+});
+
+test("uma leitura nova atualiza os grupos; uma falha não renova nada", () => {
+  const first = parseAgyPlan(twoGroups(), T0);
+  const second = parseAgyPlan({ groups: [{ buckets: [agyBucket("5h", 0.9, "2026-11-29T05:00:00Z")] }] }, T0 + 40 * MIN);
+  assert.equal(second.updatedAt, T0 + 40 * MIN);
+  assert.equal(second.groups.length, 1);
+  assert.equal(dominantPct(second, T0 + 41 * MIN), 10);
+  assert.equal(dominantPct(first, T0 + 41 * MIN), null); // o antigo segue vencido, com a idade antiga
+  assert.equal(first.updatedAt, T0);
+  // Falha de transporte ou resposta inválida (sem grupos, sem janela reconhecida): nada para guardar.
+  assert.equal(parseAgyPlan(null, T0 + 40 * MIN), null);
+  assert.equal(parseAgyPlan({}, T0), null);
+  assert.equal(parseAgyPlan({ groups: [] }, T0), null);
+  assert.equal(parseAgyPlan({ groups: [{ buckets: [{ window: "monthly" }] }, { buckets: [] }] }, T0), null);
+});
+
+test("refresh: resposta bem formada renova a idade; falha ou resposta inválida preserva a anterior", async () => {
+  const wait = () => new Promise((r) => setTimeout(r, 5));
+  const original = internals.invoke;
+  let answer;
+  internals.invoke = async (cmd, args) => (cmd === "agy_plan_usage" ? answer : original(cmd, args));
+  try {
+    State.paused = false;
+    // 1. Bem formada, mas só com buckets desabilitados: vira o estado, com idade nova.
+    answer = { groups: [{ buckets: [agyBucket("5h", 1, undefined, { disabled: true })] }] };
+    refreshAgyPlanUsage();
+    await wait();
+    const first = State.agyPlanUsage;
+    assert.ok(first && first.groups[0].buckets[0].disabled);
+    // 2. Fica velha; falha de transporte (null) e resposta inválida não a renovam nem a apagam.
+    first.updatedAt = Date.now() - 10 * 60_000;
+    const oldAge = first.updatedAt;
+    for (answer of [null, { groups: "x" }, { groups: [] }]) {
+      refreshAgyPlanUsage();
+      await wait();
+      assert.equal(State.agyPlanUsage, first);
+      assert.equal(State.agyPlanUsage.updatedAt, oldAge);
+    }
+    // 3. Uma leitura nova substitui os grupos e a idade.
+    answer = { groups: [{ name: "Novo", buckets: [agyBucket("5h", 0.5, new Date(Date.now() + 3600_000).toISOString())] }] };
+    refreshAgyPlanUsage();
+    await wait();
+    assert.equal(State.agyPlanUsage.groups[0].name, "Novo");
+    assert.ok(State.agyPlanUsage.updatedAt > oldAge);
+  } finally {
+    internals.invoke = original;
+  }
+});
+
+test("sem grupos no estado (snapshot legado, Claude, Codex) nada muda no cálculo compartilhado", () => {
+  const legacy = { fiveHour: win(80, past), sevenDay: win(30, future), updatedAt: NOW };
+  assert.equal(agyPlanAt(legacy, NOW), legacy);
+  assert.equal(agyPlanAt(null, NOW), null);
+  assert.equal(dominantPct(legacy, NOW), 30);
+  assert.equal(effectivePct(legacy.fiveHour, NOW), 0);
+});
+
+test("o cartão do Antigravity mostra uma seção por grupo, com o estado de cada bucket", () => {
+  installFakeDom();
+  State.planDetailIsAgy = true;
+  State.agyPlanUsage = parseAgyPlan({
+    groups: [
+      { name: "Gemini", buckets: [agyBucket("5h", 0.1, "2026-11-29T00:01:00Z"), agyBucket("weekly", 0.5, "2026-12-02T00:00:00Z")] },
+      { buckets: [agyBucket("5h", 1, undefined, { disabled: true })] },
+    ],
+  }, T0);
+  const card = new PlanCard();
+  card.sync(T0);
+  assert.equal(card.el.find(".plan-group").length, 2);
+  assert.deepEqual(card.el.find(".plan-group-name").map((e) => e.textContent), ["Gemini", "Grupo 2"]);
+  let text = card.el.textContent;
+  assert.ok(text.includes("90%") && text.includes("50%"));
+  assert.ok(text.includes("Não se aplica")); // 5 h desabilitada do grupo 2
+  assert.ok(text.includes("Indisponível")); // semanal ausente do grupo 2: nunca 0 %
+  // Depois do reset, sem leitura nova: aguardando, sem inventar o próximo reset nem zerar.
+  card.sync(T0 + 2 * MIN);
+  text = card.el.textContent;
+  assert.ok(text.includes("Aguardando atualização"));
+  assert.ok(!text.includes("90%") && !/(?:^|\D)0%/.test(text)); // nem 90 % velho, nem um 0 % inventado
+  assert.ok(text.includes("50%")); // a semana segue valendo
 });
 
 test("the Antigravity pill needs only its switch, on the overview, and reads like the others", () => {

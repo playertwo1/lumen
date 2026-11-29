@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.38 — 29 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Cota do Antigravity por grupo:** o cartão mostra cada grupo de modelos que o `agy /usage` devolve, com 5 h e semana, percentual usado e próximo reset de cada um. A pílula continua compacta, com o maior consumo válido, e o reset exibido é o do mesmo grupo. Quando a janela de um grupo vira sem leitura nova, ela aparece como "Aguardando atualização" e não esconde nem zera os outros grupos (antes o indicador caía para 0%). Fração fora de 0 a 1 é "Indisponível", e uma resposta bem formada sem bucket utilizável mostra "Não se aplica" ou "Indisponível". Falha da CLI ou resposta inválida mantém a leitura anterior e a idade dela. Só o Windows: a placa ESP32, o Claude e o Codex não mudam.
+
 ## Windows 0.7.37 — 28 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Histórico de 24 horas na placa:** o Lumen publica, cifrado, os encerramentos de turno do Claude e do Codex das últimas 24 horas. Não envia texto, caminho nem identificador bruto. O Antigravity continua só no status ao vivo. Se a leitura local não cobrir a janela inteira, o snapshot avisa.

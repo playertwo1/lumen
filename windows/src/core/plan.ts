@@ -45,6 +45,11 @@ export const PLAN_TEXT = {
   get agyTitle() { return t("Antigravity plan"); },
   get agyPillTitle() { return t("Antigravity plan usage"); },
   get askingAgy() { return t("Asking Antigravity…"); },
+  // Frases novas do fork: só em português (AGENTS.md, regras do fork).
+  agyGroup: (n: number) => `Grupo ${n}`,
+  agyWaiting: "Aguardando atualização",
+  agyDisabled: "Não se aplica",
+  agyUnavailable: "Indisponível",
   get waiting() { return t("Waiting for a response from Claude Code"); },
   get askingCodex() { return t("Asking Codex…"); },
   get justNow() { return t("just now"); },
@@ -131,28 +136,133 @@ export function parseCodexPlan(result: unknown, now = Date.now()): CodexPlanUsag
 
 // ── Antigravity ───────────────────────────────────────────────────────────────
 
+export type AgyWindowKey = "5h" | "weekly";
+
 /**
- * The result of `agy /usage` (see agy_plan.rs): groups of models, each with 5-hour and
- * weekly buckets. Each window shows the group closest to its limit; a disabled bucket
- * (the 5-hour limit does not apply once the week is spent) is left out.
+ * One bucket of `agy /usage`. `usedPct` and `resetsAt` are there only when the CLI gave a
+ * usable reading (a fraction and a reset date); a disabled bucket keeps whatever it carried.
  */
-export function parseAgyPlan(result: unknown, now = Date.now()): PlanUsage | null {
-  const groups = asObj(result)?.groups;
-  if (!Array.isArray(groups)) return null;
-  const usage: PlanUsage = { updatedAt: now };
+export interface AgyBucket {
+  window: AgyWindowKey;
+  disabled: boolean;
+  usedPct?: number;
+  resetsAt?: number;
+}
+
+/** A group of models that share one quota; `name` is absent when the CLI did not name it. */
+export interface AgyGroup {
+  name?: string;
+  buckets: AgyBucket[];
+}
+
+/**
+ * Antigravity's answer with every group kept. `fiveHour` and `sevenDay` are only the
+ * compact summary as of `updatedAt`; read them at another time through `agyPlanAt`.
+ */
+export interface AgyPlanUsage extends PlanUsage {
+  groups: AgyGroup[];
+}
+
+/** The groups of an Antigravity usage, or null for any other usage (Claude, Codex, a legacy snapshot). */
+export const agyGroups = (u: PlanUsage | null | undefined): AgyGroup[] | null => {
+  const groups = (u as Partial<AgyPlanUsage> | null | undefined)?.groups;
+  return Array.isArray(groups) ? groups : null;
+};
+
+export type AgyBucketState = "ok" | "waiting" | "disabled" | "unavailable";
+
+/**
+ * What one bucket is worth at `now`: its window when valid; "waiting" once its reset has
+ * passed with no new reading (the next reset is not guessed); "disabled" when the CLI says
+ * the limit does not apply; "unavailable" when it is missing or unreadable (never 0 %).
+ * A reset at exactly `now` has already happened, like `effectivePct`.
+ */
+export function agyBucketView(b: AgyBucket | undefined, now = Date.now()): { state: AgyBucketState; window?: PlanWindow } {
+  if (!b) return { state: "unavailable" };
+  if (b.disabled) return { state: "disabled" };
+  if (!isNum(b.usedPct) || !isNum(b.resetsAt)) return { state: "unavailable" };
+  if (b.resetsAt <= now) return { state: "waiting" };
+  return { state: "ok", window: { usedPct: b.usedPct, resetsAt: b.resetsAt } };
+}
+
+/** The bucket of `window` in a group (the first one, should the CLI repeat it). */
+export const agyBucketOf = (g: AgyGroup, window: AgyWindowKey): AgyBucket | undefined =>
+  g.buckets.find((b) => b.window === window);
+
+/** The group's name, or a neutral "Grupo N": the model is never guessed. */
+export const agyGroupLabel = (g: AgyGroup, index: number): string => g.name || PLAN_TEXT.agyGroup(index + 1);
+
+/**
+ * The window the pill shows: states first (as of `now`), then the highest usage among the
+ * valid buckets, so a window that rolled over cannot hide a group that is still spending.
+ * On a tie the later reset wins (that bucket stays constrained longer), then the first group.
+ */
+function agyWindowAt(groups: AgyGroup[], window: AgyWindowKey, now: number): PlanWindow | undefined {
+  let best: PlanWindow | undefined;
   for (const g of groups) {
-    const buckets = asObj(g)?.buckets;
-    if (!Array.isArray(buckets)) continue;
-    for (const raw of buckets) {
-      const b = asObj(raw);
-      const key = b?.window === "5h" ? "fiveHour" : b?.window === "weekly" ? "sevenDay" : null;
-      const resetsAt = typeof b?.reset_time === "string" ? Date.parse(b.reset_time) : NaN;
-      if (!b || !key || b.disabled === true || !isNum(b.remaining_fraction) || !Number.isFinite(resetsAt)) continue;
-      const usedPct = Math.min(100, Math.max(0, Math.round((1 - b.remaining_fraction) * 100)));
-      if (!usage[key] || usedPct > usage[key]!.usedPct) usage[key] = { usedPct, resetsAt };
+    for (const b of g.buckets) {
+      if (b.window !== window) continue;
+      const w = agyBucketView(b, now).window;
+      if (w && (!best || w.usedPct > best.usedPct || (w.usedPct === best.usedPct && w.resetsAt > best.resetsAt))) best = w;
     }
   }
-  return usage.fiveHour || usage.sevenDay ? usage : null;
+  return best;
+}
+
+/**
+ * The compact summary of an Antigravity usage as of `now`, with the used percentage and the
+ * reset of the same bucket. Anything that is not a per-group Antigravity usage comes back as is.
+ */
+export function agyPlanAt<T extends PlanUsage>(u: T | null | undefined, now = Date.now()): PlanUsage | null {
+  if (!u) return null;
+  const groups = agyGroups(u);
+  if (!groups) return u;
+  const summary: PlanUsage = { updatedAt: u.updatedAt };
+  const fiveHour = agyWindowAt(groups, "5h", now);
+  const sevenDay = agyWindowAt(groups, "weekly", now);
+  if (fiveHour) summary.fiveHour = fiveHour;
+  if (sevenDay) summary.sevenDay = sevenDay;
+  return summary;
+}
+
+/**
+ * The result of `agy /usage` (see agy_plan.rs): groups of models, each with 5-hour and weekly
+ * buckets. Every group stays in the state so the summary can be worked out again at any time;
+ * `null` when the answer is not structurally valid (the last numbers and their age then stay).
+ */
+export function parseAgyPlan(result: unknown, now = Date.now()): AgyPlanUsage | null {
+  const raw = asObj(result)?.groups;
+  if (!Array.isArray(raw)) return null;
+  const groups: AgyGroup[] = [];
+  for (const g of raw) {
+    const obj = asObj(g);
+    const buckets: AgyBucket[] = [];
+    for (const rb of Array.isArray(obj?.buckets) ? obj.buckets : []) {
+      const b = asObj(rb);
+      const window = b?.window === "5h" ? "5h" : b?.window === "weekly" ? "weekly" : null;
+      if (!b || !window) continue;
+      const bucket: AgyBucket = { window, disabled: b.disabled === true };
+      const resetsAt = typeof b.reset_time === "string" ? Date.parse(b.reset_time) : NaN;
+      // A fraction outside 0..1 is not a reading: it stays unavailable instead of becoming 0 % or 100 %.
+      if (isNum(b.remaining_fraction) && b.remaining_fraction >= 0 && b.remaining_fraction <= 1 && Number.isFinite(resetsAt)) {
+        bucket.usedPct = Math.round((1 - b.remaining_fraction) * 100);
+        bucket.resetsAt = resetsAt;
+      }
+      buckets.push(bucket);
+    }
+    if (!buckets.length) continue;
+    const name = typeof obj?.name === "string" ? obj.name.trim() : "";
+    groups.push(name ? { name, buckets } : { buckets });
+  }
+  // No group with a recognised 5 h or weekly bucket is not an answer (transport failure or
+  // invalid response): null, so the last reading and its age stay. A well-formed answer whose
+  // buckets are all disabled or unreadable is a fresh reading and shows those states.
+  if (!groups.length) return null;
+  const usage: AgyPlanUsage = { updatedAt: now, groups };
+  const summary = agyPlanAt(usage, now);
+  if (summary?.fiveHour) usage.fiveHour = summary.fiveHour;
+  if (summary?.sevenDay) usage.sevenDay = summary.sevenDay;
+  return usage;
 }
 
 // ── Shared ────────────────────────────────────────────────────────────────────
@@ -160,9 +270,14 @@ export function parseAgyPlan(result: unknown, now = Date.now()): PlanUsage | nul
 /** What to show for a window: 0 once its reset time has passed. */
 export const effectivePct = (w: PlanWindow, now = Date.now()): number => (w.resetsAt <= now ? 0 : w.usedPct);
 
-/** The higher of the two effective percentages; null when there are no windows. */
+/**
+ * The higher of the two effective percentages; null when there are no windows. An Antigravity
+ * usage is first summarised as of `now` (agyPlanAt), so a group whose window rolled over
+ * does not zero the groups still spending.
+ */
 export function dominantPct(u: PlanUsage | null | undefined, now = Date.now()): number | null {
-  const pcts = [u?.fiveHour, u?.sevenDay].filter((w): w is PlanWindow => !!w).map((w) => effectivePct(w, now));
+  const at = agyPlanAt(u, now);
+  const pcts = [at?.fiveHour, at?.sevenDay].filter((w): w is PlanWindow => !!w).map((w) => effectivePct(w, now));
   return pcts.length ? Math.max(...pcts) : null;
 }
 

@@ -2444,6 +2444,28 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--dim-3);
 }
 
+/* Antigravity: one section per group of models; scrolls instead of growing the card. */
+.plan-groups {
+  gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.plan-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.plan-group-name {
+  font: 600 11px var(--font);
+  color: var(--dim-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .plan-credits {
   font-weight: 600;
   color: #c5c8cd;
