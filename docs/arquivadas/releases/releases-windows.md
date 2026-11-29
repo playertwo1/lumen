@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.40 — testes para a projeção das traduções
+
+- [x] [PR #7](https://github.com/playertwo1/lumen/pull/7), merge `9ed7a879`. A projeção existente ganhou testes. O chunk Windows projetado permanece em 133,99 kB (42,27 kB gzip), frente a 1.206,18 kB (432,73 kB gzip) sem projeção.
+- [x] TypeScript, build, notas da versão, 829 testes JavaScript e 1.071 testes Rust aprovados. O CI Linux repetiu as falhas de diretório de sessão e energia.
+- [x] [Preflight](https://github.com/playertwo1/lumen/actions/runs/46301210305) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/46303399796) verdes, com upgrades sintéticos EXE/MSI.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.40) e `windows-latest` com os mesmos instaladores. Digests conferidos, Defender sem detecções e instaladores sem assinatura Authenticode.
+  - EXE: `024fc93575671f47cff5c95f9589180a4fc5637dcabdf5c5bc5db9bc4e153753`
+  - MSI: `f6197df156372339e34eb4d6ee7756c92f9fe401d1f5519f278c3e7018e4112c`
+- [ ] **NOT_RUN:** revisão visual do português no app instalado e medição de abertura a frio.
+
 ### Windows 0.7.39 — filtros no histórico de agentes
 
 - [x] [PR #6](https://github.com/playertwo1/lumen/pull/6), merge `e0a549ca`. Agrupa por projeto e combina busca, filtros e janela de 24 horas.
