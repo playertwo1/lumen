@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-11-28 · **Última release:** [`windows-v0.7.37`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.37) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
+**Atualizado:** 2026-11-29 · **Última release:** [`windows-v0.7.38`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.38) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -22,6 +22,8 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 2. M2.7: os 10 comandos estão fechados (3º relato, `0.7.17`). Falta o dono testar retomar da suspensão (pedir "volume 20%" depois de acordar o notebook), app ausente ("abre o xyzzy" deve dizer que não encontrou) e troca de dispositivo de áudio (trocar a saída e pedir "volume 20%"). Depois disso: atualizar o `windows/README.md` e arquivar a M2. O relato fecha ou reabre os checkpoints em [m2-windows-nativo.md](roadmap/m2-windows-nativo.md).
 
 ## Pendências do dono (validação real)
+
+- **Cotas do Antigravity por grupo (0.7.38)**: conferir os percentuais e horários de renovação do cartão no app instalado com uma leitura recente de `agy /usage`.
 
 - **Histórico de 24 horas (`0.7.37`, 2026-11-28)**: instalar a `0.7.37` e conferir na placa os turnos encerrados do Claude e do Codex nas últimas 24 horas, no horário local, sem texto nem caminho. O Antigravity continua só no status ao vivo. Sem a placa e o broker reais, este aceite fica aberto.
 - **Google Agenda (`0.7.36`, 2026-11-28)**: instalar a `0.7.36`, conectar a conta e ver a agenda principal ao lado do Cal.com, com o fuso do evento. Conferir reconexão se o Google revogar o acesso, e uma leitura real depois do oitavo dia. O cache some ao fechar o Lumen. A F13-05 continua aberta.

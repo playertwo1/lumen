@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.38 — cotas do Antigravity por grupo
+
+- [x] [PR #5](https://github.com/playertwo1/lumen/pull/5), merge `d01d1f05`. Corrige o resumo na virada da janela e exibe cotas e renovações por grupo.
+- [x] Validações locais: notas da versão, TypeScript, build, 809 testes JavaScript e 1.068 testes Rust aprovados.
+- [x] [Preflight](https://github.com/playertwo1/lumen/actions/runs/46288091213) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/46290313706) verdes, com upgrade sintético MSI/NSIS da 0.7.10 preservando os dados. O CI Linux teve três falhas fora dos arquivos da correção.
+- [x] Release [windows-v0.7.38](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.38) publicada e `windows-latest` atualizado com os mesmos arquivos. Digests confirmados e Defender sem detecções nos instaladores finais.
+  - EXE: `58fc20364bf49e7b071c51e33a188530c68c94478c211fab3e6ad27b87dd7ab5`
+  - MSI: `cd6cb7eda5376945b9622aa783b658b6a8c5ed2bb4b281ce95f91839d3d07d3e`
+- [ ] **NOT_RUN:** conferir no app instalado a correspondência do cartão por grupo com uma leitura real de `agy /usage`.
+
 ### Windows 0.7.37 — histórico de 24 horas do Claude e do Codex na placa
 
 - [x] Pedido do dono em 2026-11-28 ("trabalhe em toda as prs do lumen apos acabar faca o exe release"). As PRs 2 e 3 já estavam no código das `0.7.35` e `0.7.36`; esta versão traz as specs delas e o histórico cifrado de 24 horas (PR 4, `d0d37e5a`). O snapshot vai em `pc/agentes/historico-24h`, só com encerramentos explícitos de Claude e Codex, sem texto, caminho ou identificador bruto. O Antigravity continua no status ao vivo. Release em `c027b81a`.
