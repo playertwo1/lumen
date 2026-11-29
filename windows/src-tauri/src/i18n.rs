@@ -326,7 +326,32 @@ mod tests {
     fn every_extra_string_has_every_language() {
         let Value::Object(root) = serde_json::from_str::<Value>(EXTRA).unwrap() else { panic!() };
         let Some(Value::Object(strings)) = root.get("strings") else { panic!("no strings") };
+        // Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so these phrases carry just
+        // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
+        const PT_BR_ONLY: &[&str] = &[
+            "Session in progress",
+            "Session completed",
+            "Ended with an error",
+            "Interrupted",
+            "Unknown state",
+            "Unknown time",
+            "Project not identified",
+            "All agents",
+            "All states",
+            "Filter by agent",
+            "Filter by state",
+            "Last 24 h",
+            "All time",
+            "Clear filters",
+            "{agent} · no local history",
+            "{agent} has no local history on this computer.",
+            "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.",
+        ];
         for (key, entry) in strings {
+            if PT_BR_ONLY.contains(&key.as_str()) {
+                assert!(entry.get("pt-BR").is_some(), "{key:?} has no pt-BR");
+                continue;
+            }
             for lang in LANGUAGES.iter().filter(|l| **l != "en") {
                 assert!(entry.get(*lang).is_some(), "{key:?} has no {lang}");
             }

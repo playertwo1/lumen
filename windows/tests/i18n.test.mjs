@@ -24,6 +24,30 @@ const MAC = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/strings.json"), "utf
 const EXTRA = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/extra.json"), "utf8"));
 const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
 
+/**
+ * Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so new phrases carry just their
+ * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
+ */
+const LUMEN_PT_BR_ONLY = new Set([
+  "Session in progress",
+  "Session completed",
+  "Ended with an error",
+  "Interrupted",
+  "Unknown state",
+  "Unknown time",
+  "Project not identified",
+  "All agents",
+  "All states",
+  "Filter by agent",
+  "Filter by state",
+  "Last 24 h",
+  "All time",
+  "Clear filters",
+  "{agent} · no local history",
+  "{agent} has no local history on this computer.",
+  "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them."
+]);
+
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
 function inLanguage(lang, fn) {
   setLanguage(lang);
@@ -340,6 +364,11 @@ const placeholders = (s) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
 for (const [name, table] of [["strings.json", MAC.strings], ["extra.json", EXTRA.strings]]) {
   test(`${name}: every string in every language, with the key's placeholders`, () => {
     for (const [key, entry] of Object.entries(table)) {
+      if (table === EXTRA.strings && LUMEN_PT_BR_ONLY.has(key)) {
+        assert.deepEqual(Object.keys(entry), ["pt-BR"], `${key}: only pt-BR`);
+        assert.deepEqual(placeholders(entry["pt-BR"]), placeholders(key), `${key}: pt-BR placeholders`);
+        continue;
+      }
       for (const lang of OTHERS) {
         const value = entry[lang];
         assert.ok(value !== undefined, `${name}: ${JSON.stringify(key)} has no ${lang}`);
@@ -436,7 +465,7 @@ function usedKeys() {
 test("every string the code shows is translated in every language", () => {
   const keys = usedKeys();
   assert.ok(keys.size > 300, `only ${keys.size} keys found — has the scan broken?`);
-  const missing = [...keys].filter(([key]) => !isComplete(key)).map(([key, path]) => `${path}: ${JSON.stringify(key)}`);
+  const missing = [...keys].filter(([key]) => !isComplete(key) && !LUMEN_PT_BR_ONLY.has(key)).map(([key, path]) => `${path}: ${JSON.stringify(key)}`);
   assert.deepEqual(missing, []);
   // And the hand-written table carries nothing the code no longer uses.
   const unused = Object.keys(EXTRA.strings).filter((key) => !keys.has(key));

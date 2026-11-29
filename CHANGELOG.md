@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.39 — 29 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Histórico de agentes por projeto:** em Estatística, as sessões recentes do Codex aparecem agrupadas por projeto, do mais recente ao mais antigo, com filtros de agente e de estado (em andamento, concluído, com erro, interrompido ou desconhecido, sempre a partir dos marcadores de turno e do `turn_id`), janela de 24 horas ou tudo e o botão Limpar filtros. A busca, a abertura por clique e o aviso de histórico parcial continuam. Quando falta o projeto, o estado ou o horário, o Lumen mostra "não identificado" ou "desconhecido" em vez de inventar. Claude, Antigravity e Hermes seguem sem histórico local e aparecem assim nos filtros. Nada novo é gravado em disco e nenhum texto de prompt, caminho completo ou token é lido para isso.
+
 ## Windows 0.7.38 — 29 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Cota do Antigravity por grupo:** o cartão mostra cada grupo de modelos que o `agy /usage` devolve, com 5 h e semana, percentual usado e próximo reset de cada um. A pílula continua compacta, com o maior consumo válido, e o reset exibido é o do mesmo grupo. Quando a janela de um grupo vira sem leitura nova, ela aparece como "Aguardando atualização" e não esconde nem zera os outros grupos (antes o indicador caía para 0%). Fração fora de 0 a 1 é "Indisponível", e uma resposta bem formada sem bucket utilizável mostra "Não se aplica" ou "Indisponível". Falha da CLI ou resposta inválida mantém a leitura anterior e a idade dela. Só o Windows: a placa ESP32, o Claude e o Codex não mudam.
