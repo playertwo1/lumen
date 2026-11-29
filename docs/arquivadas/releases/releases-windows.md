@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.39 — filtros no histórico de agentes
+
+- [x] [PR #6](https://github.com/playertwo1/lumen/pull/6), merge `e0a549ca`. Agrupa por projeto e combina busca, filtros e janela de 24 horas.
+- [x] TypeScript, build, notas da versão, 822 testes JavaScript e 1.071 testes Rust aprovados.
+- [x] [Preflight](https://github.com/playertwo1/lumen/actions/runs/46295271605) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/46298118352) verdes, com upgrade sintético EXE/MSI. O CI Linux repetiu as três falhas da versão anterior.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.39) e `windows-latest` com os mesmos instaladores. Digests conferidos e Defender sem detecções.
+  - EXE: `8591c4a548a35be01e80b881c024b3080f856f58a6762fcd7f5cb8b563a586fb`
+  - MSI: `4143ff4b2a903ecab0335d62403a3f8c847d86552b1b1d7c82fe3a8fe93c8430`
+- [ ] **NOT_RUN:** testar filtros e navegação por teclado no Windows instalado.
+
 ### Windows 0.7.38 — cotas do Antigravity por grupo
 
 - [x] [PR #5](https://github.com/playertwo1/lumen/pull/5), merge `d01d1f05`. Corrige o resumo na virada da janela e exibe cotas e renovações por grupo.
