@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.39",
+      "items": [
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Histórico de agentes por projeto" },
+          "detail": { "pt-BR": "As sessões do Codex ficam agrupadas por projeto, com filtros de agente, estado e as últimas 24 horas." }
+        }
+      ]
+    },
+    {
       "version": "0.7.38",
       "items": [
         {

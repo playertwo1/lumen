@@ -7957,6 +7957,57 @@
     "Could not open session.": {
       "zh-Hans": "无法打开会话。", "hi": "सत्र नहीं खोला जा सका।", "es": "No se pudo abrir la sesión.", "ar": "تعذر فتح الجلسة.", "fr": "Impossible d’ouvrir la session.", "bn": "সেশন খোলা যায়নি।", "pt-BR": "Não foi possível abrir a sessão.", "ru": "Не удалось открыть сессию.", "id": "Sesi tidak dapat dibuka.", "de": "Sitzung konnte nicht geöffnet werden.", "tr": "Oturum açılamadı.", "ko": "세션을 열 수 없습니다.", "ja": "セッションを開けませんでした。"
     },
+    "Session in progress": {
+      "pt-BR": "Em andamento"
+    },
+    "Session completed": {
+      "pt-BR": "Concluído"
+    },
+    "Ended with an error": {
+      "pt-BR": "Com erro"
+    },
+    "Interrupted": {
+      "pt-BR": "Interrompido"
+    },
+    "Unknown state": {
+      "pt-BR": "Estado desconhecido"
+    },
+    "Unknown time": {
+      "pt-BR": "Horário desconhecido"
+    },
+    "Project not identified": {
+      "pt-BR": "Projeto não identificado"
+    },
+    "All agents": {
+      "pt-BR": "Todos os agentes"
+    },
+    "All states": {
+      "pt-BR": "Todos os estados"
+    },
+    "Filter by agent": {
+      "pt-BR": "Filtrar por agente"
+    },
+    "Filter by state": {
+      "pt-BR": "Filtrar por estado"
+    },
+    "Last 24 h": {
+      "pt-BR": "Últimas 24 h"
+    },
+    "All time": {
+      "pt-BR": "Tudo"
+    },
+    "Clear filters": {
+      "pt-BR": "Limpar filtros"
+    },
+    "{agent} · no local history": {
+      "pt-BR": "{agent} · sem histórico local"
+    },
+    "{agent} has no local history on this computer.": {
+      "pt-BR": "{agent} não tem histórico local neste computador."
+    },
+    "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.": {
+      "pt-BR": "Sessões ocultas (com mais de 24 h ou sem horário): {count}. Escolha Tudo para vê-las."
+    },
     "Tokens": {
       "zh-Hans": "令牌", "hi": "टोकन", "es": "Tokens", "ar": "رموز", "fr": "Jetons", "bn": "টোকেন", "pt-BR": "Tokens", "ru": "Токены", "id": "Token", "de": "Tokens", "tr": "Token", "ko": "토큰", "ja": "トークン"
     },

@@ -5,10 +5,13 @@ import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { FlowBridge, type FlowStats, type Totals } from "../../core/flow";
 import { Bridge } from "../../core/bridge";
-import { searchAgentHistory, type AgentUsageSnapshot, type HistorySession } from "../../core/agent-usage";
+import {
+  AGENTS_WITHOUT_HISTORY, DEFAULT_HISTORY_FILTER, HISTORY_STATES, filterAgentHistory, groupAgentHistoryByProject, nextHistoryExpiry,
+  type AgentUsageSnapshot, type HistoryFilter, type HistorySession, type HistoryState,
+} from "../../core/agent-usage";
 import type { HubContext } from "../shell";
 import { emptyState } from "../hero";
-import { button, number, row, segmented, shortCount } from "../ui";
+import { button, number, row, segmented, select, shortCount } from "../ui";
 
 type Period = "week" | "month" | "all";
 
@@ -123,39 +126,122 @@ export function agentUsageCard(usage: AgentUsageSnapshot | null): HTMLElement {
   return card;
 }
 
-export function sessionHistoryCard(sessions: HistorySession[], onOpen: (sessionId: string) => Promise<boolean>): HTMLElement {
+const STATE_LABELS: Record<HistoryState, () => string> = {
+  active: () => t("Session in progress"),
+  done: () => t("Session completed"),
+  error: () => t("Ended with an error"),
+  interrupted: () => t("Interrupted"),
+  unknown: () => t("Unknown state"),
+};
+
+const AGENT_NAMES: Record<string, string> = { codex: "Codex" };
+
+function sessionTime(session: HistorySession): string {
+  const ms = session.lastActiveAt ? Date.parse(session.lastActiveAt) : NaN;
+  if (!Number.isFinite(ms)) return t("Unknown time");
+  return new Date(ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+export function sessionHistoryCard(
+  sessions: HistorySession[],
+  onOpen: (sessionId: string) => Promise<boolean>,
+  now: () => number = Date.now,
+  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = {
+    set: (fn, ms) => setTimeout(fn, ms),
+    clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  },
+): HTMLElement {
+  const filter: HistoryFilter = { ...DEFAULT_HISTORY_FILTER };
   const search = h("input", { class: "hub-input", type: "search", placeholder: t("Search"), "aria-label": t("Search") }) as HTMLInputElement;
+  const controls = h("div", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" });
   const results = h("div", { style: "display:flex;flex-direction:column;gap:8px" });
   const status = h("div", { class: "hub-note", hidden: true });
   const card = h("div", { class: "hub-card" },
     h("div", { class: "title", style: "font:700 13px var(--font)", text: t("Recent sessions") }),
     search,
+    controls,
     results,
     status,
   );
+
+  function drawControls() {
+    clear(controls);
+    const agentOptions: [string, string][] = [
+      ["all", t("All agents")],
+      ...Object.entries(AGENT_NAMES),
+      ...AGENTS_WITHOUT_HISTORY.map((name): [string, string] => [name.toLocaleLowerCase(), t("{agent} · no local history", { agent: name })]),
+    ];
+    const agent = select<string>(agentOptions, filter.agent, (value) => { filter.agent = value; draw(); });
+    agent.setAttribute("aria-label", t("Filter by agent"));
+    const stateOptions: [string, string][] = [["all", t("All states")], ...HISTORY_STATES.map((state): [string, string] => [state, STATE_LABELS[state]()])];
+    const state = select<string>(stateOptions, filter.state, (value) => { filter.state = value as HistoryFilter["state"]; draw(); });
+    state.setAttribute("aria-label", t("Filter by state"));
+    const windowPicker = segmented<HistoryFilter["window"]>([["day", t("Last 24 h")], ["all", t("All time")]], filter.window, (value) => { filter.window = value; draw(); });
+    controls.append(agent, state, windowPicker, button(t("Clear filters"), () => {
+      Object.assign(filter, DEFAULT_HISTORY_FILTER);
+      search.value = "";
+      drawControls();
+      draw();
+      search.focus();
+    }, "", true));
+  }
+
+  let expiry: unknown = null;
+
+  /** The 24 h window keeps moving while the card stays open: redraw when the next visible session expires. */
+  function scheduleExpiry(visible: HistorySession[]) {
+    if (filter.window !== "day") return;
+    const wait = nextHistoryExpiry(visible, now());
+    if (wait === null) return;
+    expiry = timers.set(() => {
+      expiry = null;
+      if ((card as { isConnected?: boolean }).isConnected === false) return;
+      draw();
+    }, Math.min(wait, 2_147_483_647));
+  }
+
   function draw() {
+    if (expiry !== null) timers.clear(expiry);
+    expiry = null;
+    filter.query = search.value;
     clear(results);
-    const matches = searchAgentHistory(sessions, search.value);
+    const { sessions: matches, hidden } = filterAgentHistory(sessions, filter, now());
     if (matches.length === 0) {
-      results.append(h("div", { class: "hub-note", text: t("No sessions found.") }));
-      return;
+      const noHistory = AGENTS_WITHOUT_HISTORY.find((name) => name.toLocaleLowerCase() === filter.agent);
+      results.append(h("div", {
+        class: "hub-note",
+        text: noHistory ? t("{agent} has no local history on this computer.", { agent: noHistory }) : t("No sessions found."),
+      }));
     }
-    for (const session of matches) {
-      const project = session.project ?? t("Unknown project");
-      const open = button(t("Open {name}", { name: project }), () => {
-        open.disabled = true;
-        void onOpen(session.sessionId).then((ok) => {
-          status.textContent = ok ? "" : t("Could not open session.");
-          status.hidden = ok;
-        }).catch(() => {
-          status.textContent = t("Could not open session.");
-          status.hidden = false;
-        }).finally(() => { open.disabled = false; });
-      }, "", true);
-      results.append(row(`${session.date} · ${project} · Codex`, null, open));
+    for (const group of groupAgentHistoryByProject(matches)) {
+      const project = group.project ?? t("Project not identified");
+      const list = h("div", { role: "group", "aria-label": project, style: "display:flex;flex-direction:column;gap:4px" },
+        h("div", { class: "title", style: "font:600 13px var(--font)", text: `${project} · ${group.sessions.length}` }));
+      for (const session of group.sessions) {
+        const open = button(t("Open {name}", { name: project }), () => {
+          open.disabled = true;
+          void onOpen(session.sessionId).then((ok) => {
+            status.textContent = ok ? "" : t("Could not open session.");
+            status.hidden = ok;
+          }).catch(() => {
+            status.textContent = t("Could not open session.");
+            status.hidden = false;
+          }).finally(() => { open.disabled = false; });
+        }, "", true);
+        list.append(row(`${sessionTime(session)} · ${STATE_LABELS[session.state]?.() ?? t("Unknown state")} · ${AGENT_NAMES[session.agent] ?? session.agent}`, null, open));
+      }
+      results.append(list);
     }
+    if (hidden > 0) {
+      results.append(h("div", {
+        class: "hub-note",
+        text: t("Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.", { count: hidden }),
+      }));
+    }
+    scheduleExpiry(matches);
   }
   search.addEventListener("input", draw);
+  drawControls();
   draw();
   return card;
 }
