@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.40",
+      "items": [
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Testes para textos da interface" },
+          "detail": { "pt-BR": "Os testes agora verificam a seleção de traduções e o fallback dos plurais." }
+        }
+      ]
+    },
+    {
       "version": "0.7.39",
       "items": [
         {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.40 — 29 de novembro de 2026 *(Lumen; sem mudança visível; validação real pendente)*
+
+- **Testes para o pacote de traduções do Windows:** o build do Lumen no Windows já embutia só o pt-BR (mais o inglês dos plurais) no pacote de textos da interface. A projeção virou uma função própria com teste, que garante todas as chaves, plurais e variáveis, a precedência do `extra.json` e os arquivos originais intactos. No mesmo commit e na mesma configuração, o pacote `i18n` mede 133,99 kB (42,27 kB gzip) contra 1.206,18 kB (432,73 kB gzip) sem a projeção; os demais pacotes não mudam. O build fora do Windows segue com os 14 idiomas, e o Rust e a bandeja nativa não mudam. Não foram medidos o instalador nem a abertura a frio.
+
 ## Windows 0.7.39 — 29 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Histórico de agentes por projeto:** em Estatística, as sessões recentes do Codex aparecem agrupadas por projeto, do mais recente ao mais antigo, com filtros de agente e de estado (em andamento, concluído, com erro, interrompido ou desconhecido, sempre a partir dos marcadores de turno e do `turn_id`), janela de 24 horas ou tudo e o botão Limpar filtros. A busca, a abertura por clique e o aviso de histórico parcial continuam. Quando falta o projeto, o estado ou o horário, o Lumen mostra "não identificado" ou "desconhecido" em vez de inventar. Claude, Antigravity e Hermes seguem sem histórico local e aparecem assim nos filtros. Nada novo é gravado em disco e nenhum texto de prompt, caminho completo ou token é lido para isso.

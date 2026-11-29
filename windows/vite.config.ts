@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, copyFileSync, createReadStream } from "node:fs";
 import { dirname, resolve, join, extname } from "node:path";
+import { projectCatalog } from "./scripts/i18n-projection.mjs";
 
 // ───────────────────────────────────────────────────────────────────────────────
 // THE one and only place the shared sound folder is declared.
@@ -61,11 +62,7 @@ export default defineConfig({
       // the 14 languages. "en" stays for the English plural forms tn() falls back to.
       load(id) {
         if (process.platform !== "win32" || !/[\\/]src[\\/]i18n[\\/](strings|extra)\.json$/.test(id)) return null;
-        const json = JSON.parse(readFileSync(id, "utf8"));
-        for (const entry of Object.values(json.strings) as Record<string, unknown>[]) {
-          for (const lang of Object.keys(entry)) if (lang !== "pt-BR" && lang !== "en") delete entry[lang];
-        }
-        return JSON.stringify(json);
+        return JSON.stringify(projectCatalog(JSON.parse(readFileSync(id, "utf8"))));
       },
       transformIndexHtml(html) {
         return process.platform === "win32" ? html.replace(/<title>.*?<\/title>/i, "<title>Lumen</title>") : html;
