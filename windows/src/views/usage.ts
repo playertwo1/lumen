@@ -11,9 +11,9 @@
 
 import { Bridge } from "../core/bridge";
 import {
-  PLAN_TEXT, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
+  PLAN_TEXT, agyBucketOf, agyBucketView, agyGroupLabel, agyGroups, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseAgyPlan, parseCodexPlan, pillLabel, planColor, resetLabel,
-  type CodexPlanUsage, type PlanUsage, type PlanWindow,
+  type AgyGroup, type AgyWindowKey, type CodexPlanUsage, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import {
   PlanThresholdTracker,
@@ -280,10 +280,10 @@ export function buildPlanPill(kind: PlanKind): PlanPill {
 
 // ── Card ──────────────────────────────────────────────────────────────────────
 
-function gaugeRow(label: string, w: PlanWindow | undefined, weekly: boolean, now: number): HTMLElement {
+function gaugeRow(label: string, w: PlanWindow | undefined, weekly: boolean, now: number, noneText = PLAN_TEXT.none): HTMLElement {
   const row = h("div", { class: "plan-row" }, h("span", { class: "plan-label", text: label }));
   if (!w) {
-    row.append(h("span", { class: "plan-none", text: PLAN_TEXT.none }));
+    row.append(h("span", { class: "plan-none", text: noneText }));
     return row;
   }
   const pct = effectivePct(w, now);
@@ -301,6 +301,27 @@ function gaugeRow(label: string, w: PlanWindow | undefined, weekly: boolean, now
     h("span", { class: "plan-reset", text: resetLabel(w, weekly, now) }),
   );
   return row;
+}
+
+const AGY_STATE_TEXT = {
+  ok: PLAN_TEXT.none,
+  waiting: PLAN_TEXT.agyWaiting,
+  disabled: PLAN_TEXT.agyDisabled,
+  unavailable: PLAN_TEXT.agyUnavailable,
+};
+
+/** One Antigravity group: its name (or "Grupo N"), then its 5-hour and weekly buckets as of `now`. */
+function agyGroupSection(group: AgyGroup, index: number, now: number): HTMLElement {
+  const row = (label: string, window: AgyWindowKey) => {
+    const view = agyBucketView(agyBucketOf(group, window), now);
+    return gaugeRow(label, view.window, window === "weekly", now, AGY_STATE_TEXT[view.state]);
+  };
+  const name = agyGroupLabel(group, index);
+  return h("div", { class: "plan-group" },
+    h("span", { class: "plan-group-name", text: name, title: name }),
+    row(PLAN_TEXT.fiveHours, "5h"),
+    row(PLAN_TEXT.week, "weekly"),
+  );
 }
 
 function head(color: string, title: string, subtitle: string): HTMLElement {
@@ -340,13 +361,17 @@ export class PlanCard {
     );
   }
 
+  /** One section per group the CLI returned; the compact summary stays on the pill. */
   private drawAgy(u: PlanUsage | null, now: number) {
+    const groups = agyGroups(u);
     this.el.append(
       head(agyColor(now), PLAN_TEXT.agyTitle, agySubtitle(u, now)),
-      h("div", { class: "plan-rows" },
-        gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
-        gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
-      ),
+      groups
+        ? h("div", { class: "plan-rows plan-groups" }, ...groups.map((g, i) => agyGroupSection(g, i, now)))
+        : h("div", { class: "plan-rows" },
+          gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
+          gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
+        ),
     );
   }
 
