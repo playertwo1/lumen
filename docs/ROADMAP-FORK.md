@@ -33,6 +33,12 @@ Em ordem de execução. Uma etapa por vez; etapas pausadas só voltam com decis�
 
 As fases M vêm depois da L8 e seguem a ordem M1 → M10; uma não começa antes do fechamento da anterior, salvo onde o arquivo dela disser. Origem das fases M: [questionário de 2026-11-09](questionario/2026-11-09-mochi-assistant-roadmap.md).
 
+## Definições concluídas com implementação pendente
+
+| Definição | Fechada em | Próxima etapa |
+|---|---|---|
+| [Integração Google e histórico de sessões do Bento](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | 2026-11-29 | Implementar a integração Google, a revisão de conflitos e o histórico por sessão. Validar com o Segunda Mente e o Bento. |
+
 ## Concluídas e arquivadas — `docs/arquivadas/etapas/`
 
 | Etapa | Fechada em | Resumo do que fez |
