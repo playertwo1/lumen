@@ -587,11 +587,21 @@ mod tests {
 
     #[test]
     fn session_directory_is_resolved_only_from_matching_safe_metadata() {
-        let rollout = r#"{"timestamp":"2026-11-13T12:00:00Z","type":"session_meta","payload":{"id":"synthetic-a","cwd":"C:\\Synthetic\\Garden"}}"#.to_string();
-        assert_eq!(session_directory_from_texts("synthetic-a", [rollout.clone()]), Some(PathBuf::from(r"C:\Synthetic\Garden")));
+        // A drive path is absolute only on Windows; Linux needs a rooted path or `is_absolute` rejects it.
+        let cwd = if cfg!(windows) { r"C:\Synthetic\Garden" } else { "/tmp/Synthetic/Garden" };
+        let rollout = format!(
+            r#"{{"timestamp":"2026-11-13T12:00:00Z","type":"session_meta","payload":{{"id":"synthetic-a","cwd":{}}}}}"#,
+            serde_json::to_string(cwd).unwrap()
+        );
+        assert_eq!(session_directory_from_texts("synthetic-a", [rollout.clone()]), Some(PathBuf::from(cwd)));
         assert_eq!(session_directory_from_texts("other-session", [rollout.clone()]), None);
         assert_eq!(session_directory_from_texts("--help", [rollout]), None);
         assert!(!valid_history_id("--help"));
+        let relative = format!(
+            r#"{{"timestamp":"2026-11-13T12:00:00Z","type":"session_meta","payload":{{"id":"synthetic-a","cwd":{}}}}}"#,
+            serde_json::to_string("Synthetic/Garden").unwrap()
+        );
+        assert_eq!(session_directory_from_texts("synthetic-a", [relative]), None);
     }
 
     #[test]

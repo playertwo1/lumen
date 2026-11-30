@@ -635,12 +635,22 @@ mod tests {
         }
         assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), 4);
 
-        // Bloquear é médio: o "sempre permitir" fica gravado e a próxima chamada não pede clique.
+        // Bloquear é médio e exclusivo do Windows. Lá, "sempre permitir" fica gravado.
+        // Fora do Windows a ferramenta nem pede clique e o backend não é chamado.
+        let antes = FALSO.chamadas.load(Ordering::SeqCst);
         let sempre = resposta(UserApprovalReply::AllowAlways);
-        let out = chama(&rt, "bloquear_tela", &ctx, &sempre).await.unwrap();
-        assert_eq!(out.decision, PermissionDecision::AllowedAlways);
-        let lembrado = chama(&rt, "bloquear_tela", &ctx, &DefaultDenyRequester).await.unwrap();
-        assert_eq!(lembrado.decision, PermissionDecision::AlreadyAlwaysAllowed);
-        assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), 6);
+        let bloqueio = chama(&rt, "bloquear_tela", &ctx, &sempre).await;
+        if cfg!(windows) {
+            let out = bloqueio.unwrap();
+            assert_eq!(out.decision, PermissionDecision::AllowedAlways);
+            let lembrado = chama(&rt, "bloquear_tela", &ctx, &DefaultDenyRequester).await.unwrap();
+            assert_eq!(lembrado.decision, PermissionDecision::AlreadyAlwaysAllowed);
+            assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), antes + 2);
+        } else {
+            assert_eq!(bloqueio.unwrap_err(), ToolError::PrerequisiteMissing("exclusivo do Windows".into()));
+            assert_eq!(sempre.pedidos.load(Ordering::SeqCst), 0);
+            assert!(!rt.permissions().status().always_allow.iter().any(|x| x == "bloquear_tela"));
+            assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), antes);
+        }
     }
 }
