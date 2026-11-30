@@ -237,6 +237,16 @@ struct MqttEnvelopeJson {
     tag: String,
 }
 
+pub fn sealed_mqtt_envelope_len(from: &str, plain_len: usize) -> usize {
+    // {"v":1,"from":<json(from)>,"iv":"<16>","ct":"<b64(ct)>","tag":"<24>"}
+    // AES-256-GCM preserves plaintext byte length in ct; Base64 uses standard padding without JSON escapes.
+    let from_json_len = serde_json::to_string(from)
+        .map(|s| s.len())
+        .unwrap_or(from.len() + 2);
+    let ct_b64_len = plain_len.div_ceil(3) * 4;
+    80 + from_json_len + ct_b64_len
+}
+
 pub fn seal_mqtt_envelope(
     key_text: &str,
     from: &str,
@@ -476,6 +486,20 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(&env_json).unwrap();
         v["ct"] = serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode(b"corrupted"));
         assert!(open_mqtt_envelope(key, &v.to_string()).is_err());
+    }
+
+    #[test]
+    fn test_sealed_mqtt_envelope_len_matches_actual_output() {
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for len in [0usize, 1, 2, 3, 4, 5, 100, 7614, 7615] {
+            let plain = "x".repeat(len);
+            let actual = seal_mqtt_envelope(key, "lumen", &plain).unwrap();
+            assert_eq!(
+                sealed_mqtt_envelope_len("lumen", plain.len()),
+                actual.len(),
+                "len={len}"
+            );
+        }
     }
 
     #[test]

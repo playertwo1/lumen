@@ -655,13 +655,31 @@ fn spawn_agent_history(rt: Arc<Esp32Runtime>, mut shutdown: watch::Receiver<bool
                 agent_history::scan(&agent_status::default_claude_projects_dir(),
                                     &agent_status::default_codex_sessions_dir(), at)
             }).await;
-            let Ok(history) = history else { continue; };
+            let Ok(mut history) = history else { continue; };
             let refresh = last_refresh.map_or(true, |t: Instant| t.elapsed() >= Duration::from_secs(21_600));
-            if (last.as_ref() != Some(&history) || refresh)
-                && handle.publish_agent_history(agent_history::payload(&history, at)).await.is_ok()
-            {
-                last = Some(history);
-                last_refresh = Some(Instant::now());
+            match agent_history::prepare_publish(&mut history, at) {
+                Ok((plain, stats)) => {
+                    if (last.as_ref() != Some(&history) || refresh)
+                        && handle.publish_agent_history(plain).await.is_ok()
+                    {
+                        last = Some(history);
+                        last_refresh = Some(Instant::now());
+                        crate::log::line(format!(
+                            "esp32_bridge: historico-24h elegiveis={} enriquecidos={} sem_evidencia={} omitidos={} bytes={}",
+                            stats.eligible,
+                            stats.enriched,
+                            stats.without_evidence,
+                            stats.omitted_for_budget,
+                            stats.envelope_bytes
+                        ));
+                    }
+                }
+                Err(stats) => {
+                    crate::log::line(format!(
+                        "esp32_bridge: erro operacional historico-24h bytes={} elegiveis={}",
+                        stats.envelope_bytes, stats.eligible
+                    ));
+                }
             }
         }
     });
