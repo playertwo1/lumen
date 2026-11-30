@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.41 — 30 de novembro de 2026 *(Lumen; validação real pendente)*
+
+- **Resumos privados do trabalho no Bento:** o histórico de turnos encerrados do Claude e do Codex inclui resumos curtos derivados de ações confirmadas. O Lumen limita o tamanho da mensagem cifrada e omite resumos quando necessário para manter o histórico dentro desse limite. Prompts, caminhos e identificadores brutos ficam fora dos resumos.
+
 ## Windows 0.7.40 — 29 de novembro de 2026 *(Lumen; sem mudança visível; validação real pendente)*
 
 - **Testes para o pacote de traduções do Windows:** o build do Lumen no Windows já embutia só o pt-BR (mais o inglês dos plurais) no pacote de textos da interface. A projeção virou uma função própria com teste, que garante todas as chaves, plurais e variáveis, a precedência do `extra.json` e os arquivos originais intactos. No mesmo commit e na mesma configuração, o pacote `i18n` mede 133,99 kB (42,27 kB gzip) contra 1.206,18 kB (432,73 kB gzip) sem a projeção; os demais pacotes não mudam. O build fora do Windows segue com os 14 idiomas, e o Rust e a bandeja nativa não mudam. Não foram medidos o instalador nem a abertura a frio.

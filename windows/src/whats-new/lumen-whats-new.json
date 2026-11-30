@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "0.7.41",
+      "items": [
+        {
+          "icon": "terminal",
+          "title": {
+            "pt-BR": "Resumos privados do trabalho"
+          },
+          "detail": {
+            "pt-BR": "O Bento mostra resumos curtos e cifrados do trabalho dos agentes quando há evidência suficiente."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.7.40",
       "items": [
         {
