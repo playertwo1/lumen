@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.41 — resumos privados do trabalho no Bento
+
+- [x] Commit/tag `130aa054c2667a89e0cddc5bb2a41b82c6d8bdea`: resumos curtos do trabalho dos agentes, enviados cifrados e omitidos quando necessário.
+- [x] Preflight Windows [run 46460273917](https://github.com/playertwo1/lumen/actions/runs/46460273917), no commit `130aa054c2667a89e0cddc5bb2a41b82c6d8bdea`: workflow aprovado; upgrade sintético MSI/NSIS PASS, preservando os dados sintéticos; Defender sem ameaças nos instaladores.
+- [x] Release [windows-v0.7.41](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.41), com instaladores preflight e `windows-latest`. SHA-256 dos artefatos:
+  - MSI `Lumen-Windows-0.7.41.msi`: `2e5197af585a7a251265f98756e4e4f9a4ad3a3b3c190f09a803e015374741f3`
+  - Setup `Lumen-Windows-0.7.41-setup.exe`: `4c69bb9d852c5e676f36638feea671541d216b7b30c222a41693b7a554894f5b`
+- [ ] **NOT_RUN:** instalação e validação real no Windows; hardware, firmware e broker real.
+
 ### Windows 0.7.40 — testes para a projeção das traduções
 
 - [x] [PR #7](https://github.com/playertwo1/lumen/pull/7), merge `9ed7a879`. A projeção existente ganhou testes. O chunk Windows projetado permanece em 133,99 kB (42,27 kB gzip), frente a 1.206,18 kB (432,73 kB gzip) sem projeção.
