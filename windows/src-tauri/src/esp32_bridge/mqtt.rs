@@ -499,9 +499,15 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                         }
                         Some(cmd @ (MqttCommand::PublishMaxTracker { .. }
                                   | MqttCommand::PublishAgentHistory { .. })) => {
-                            let (plain_json, topic) = match cmd {
-                                MqttCommand::PublishMaxTracker { plain_json } => (plain_json, &max_tracker_topic),
-                                MqttCommand::PublishAgentHistory { plain_json } => (plain_json, &agent_history_topic),
+                            let (plain_json, topic, max_bytes) = match cmd {
+                                MqttCommand::PublishMaxTracker { plain_json } => {
+                                    (plain_json, &max_tracker_topic, None)
+                                }
+                                MqttCommand::PublishAgentHistory { plain_json } => (
+                                    plain_json,
+                                    &agent_history_topic,
+                                    Some(super::agent_history::MAX_ENVELOPE_BYTES),
+                                ),
                                 _ => unreachable!(),
                             };
                             if !is_connected {
@@ -509,6 +515,16 @@ pub fn spawn_mqtt_loop<C: MqttCallbacks>(
                             }
                             match seal_mqtt_envelope(&key, "lumen", &plain_json) {
                                 Ok(envelope) => {
+                                    if let Some(limit) = max_bytes {
+                                        if envelope.len() > limit {
+                                            state.set_last_error(Some(format!(
+                                                "Histórico de agentes excedeu limite ({} > {} B)",
+                                                envelope.len(),
+                                                limit
+                                            )));
+                                            continue;
+                                        }
+                                    }
                                     if let Err(e) = client
                                         .publish(
                                             topic.clone(),
@@ -1098,7 +1114,7 @@ mod tests {
             }
         }).await.unwrap();
         let topic = format!("sm/{room}/pc/agentes/historico-24h");
-        let plain = serde_json::json!({"v":1, "generated_at":1800000000, "partial":false, "records":[]}).to_string();
+        let plain = super::super::agent_history::synthetic_mqtt_payload(1_800_000_000_000);
         let options = MqttOptions::new(format!("history-observer-{room}"), "127.0.0.1", port);
         let (client, mut events) = AsyncClient::new(options, 16);
         // Subscribe after the publishing worker has sent the retained payload.
@@ -1116,7 +1132,51 @@ mod tests {
         let data = std::str::from_utf8(&message.payload).unwrap();
         assert!(!data.contains("generated_at"));
         assert!(open_mqtt_envelope("wrong-key", data).is_err());
-        assert_eq!(open_mqtt_envelope(key, data).unwrap(), ("lumen".into(), plain));
+        let (sender, opened) = open_mqtt_envelope(key, data).unwrap();
+        assert_eq!(sender, "lumen");
+        assert_eq!(opened, plain);
+        let parsed: serde_json::Value = serde_json::from_str(&opened).unwrap();
+        let records = parsed["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["summary"], "Leu 1 arquivo");
+        assert_eq!(
+            records[1]["summary"],
+            "Executou testes; resultado não confirmado"
+        );
+        assert!(!opened.contains("private"));
+        eprintln!("METRICS mqtt: enriched=2/2 envelope_bytes={}", data.len());
+
+        // Tentativa acima de 10.240 bytes não publica nem sobrescreve o snapshot retido válido.
+        let oversized = serde_json::json!({"v":1, "generated_at":1800000001, "partial":false, "records":[{"id":"x","pad":"a".repeat(8000)}]}).to_string();
+        handle.publish_agent_history(oversized).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(state
+            .snapshot()
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("excedeu limite")));
+
+        let (c2, mut ev2) = AsyncClient::new(
+            MqttOptions::new(format!("history-observer2-{room}"), "127.0.0.1", port),
+            16,
+        );
+        c2.subscribe(&topic, QoS::AtLeastOnce).await.unwrap();
+        let retained = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                if let Event::Incoming(Incoming::Publish(p)) = ev2.poll().await.unwrap() {
+                    if p.topic == topic {
+                        break p;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let retained_str = std::str::from_utf8(&retained.payload).unwrap();
+        assert_eq!(
+            open_mqtt_envelope(key, retained_str).unwrap(),
+            ("lumen".into(), plain)
+        );
         handle.shutdown().await.unwrap();
     }
 
