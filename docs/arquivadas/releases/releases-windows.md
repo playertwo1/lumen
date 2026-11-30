@@ -5,7 +5,7 @@
 ### Windows 0.7.41 — resumos privados do trabalho no Bento
 
 - [x] Commit/tag `130aa054c2667a89e0cddc5bb2a41b82c6d8bdea`: resumos curtos do trabalho dos agentes, enviados cifrados e omitidos quando necessário.
-- [x] Preflight Windows [run 46460273917](https://github.com/playertwo1/lumen/actions/runs/46460273917), no commit `130aa054c2667a89e0cddc5bb2a41b82c6d8bdea`: workflow aprovado; upgrade sintético MSI/NSIS PASS, preservando os dados sintéticos; Defender sem ameaças nos instaladores.
+- [x] Preflight Windows [run 46460273917](https://github.com/playertwo1/lumen/actions/runs/46460273917), no commit `130aa054c2667a89e0cddc5bb2a41b82c6d8bdea`: workflow aprovado; upgrade sintético MSI/NSIS PASS, preservando os dados sintéticos; varredura local do Defender nos instaladores baixados do preflight sem ameaças.
 - [x] Release numerada [windows-v0.7.41](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.41) contém os instaladores MSI e setup; o rolling pointer `windows-latest` não foi alterado. SHA-256 dos artefatos:
   - MSI `Lumen-Windows-0.7.41.msi`: `2e5197af585a7a251265f98756e4e4f9a4ad3a3b3c190f09a803e015374741f3`
   - Setup `Lumen-Windows-0.7.41-setup.exe`: `4c69bb9d852c5e676f36638feea671541d216b7b30c222a41693b7a554894f5b`
