@@ -1,6 +1,6 @@
 //! Adaptado de VibePulse (https://github.com/niclasvestlund-YT/vibepulse), MIT, (c) 2026 Niclas Vestlund
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ pub fn state_priority(state: &str) -> i32 {
         "waiting" => 5,
         "error" => 4,
         "working" => 3,
-        "done" => 2,
+        "done" | "interrupted" => 2,
         "idle" => 1,
         _ => 0, // "unknown" ou desconhecido
     }
@@ -88,6 +88,10 @@ struct ProviderStore {
 }
 
 impl ProviderStore {
+    fn remove_job(&mut self, task_id: &str) {
+        self.jobs.remove(task_id);
+    }
+
     fn apply(&mut self, event: Event) {
         if let Some(existing) = self.jobs.get_mut(&event.task_id) {
             if event.order_at_ms < existing.order_at_ms {
@@ -211,6 +215,59 @@ impl ProviderStore {
     }
 }
 
+/// Estado de rastreamento por conversa do Antigravity para distinguir rodadas,
+/// evitar trabalhos fantasmas e descartar reentregas/atrasos.
+#[derive(Debug, Default)]
+struct AntigravityConvState {
+    active_task_id: String,
+    last_terminal_task_id: Option<String>,
+    highest_finalized_exec_num: Option<u64>,
+    finalized_exec_nums: BTreeSet<u64>,
+    turn_active: bool,
+    turn_generation: u64,
+    unnumbered_finalized_gen: Option<u64>,
+    last_seen_ms: i64,
+}
+
+const MAX_TRACKED_AGY_CONVS: usize = 128;
+const MAX_FINALIZED_EXEC_NUMS: usize = 64;
+
+/// Classificação do evento `Stop` do Antigravity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AntigravityStopKind {
+    Success,
+    Failure,
+    Interrupted,
+    Background,
+    Inconclusive,
+}
+
+/// Fim terminal confirmado pronto para o histórico de 24h.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AntigravityConfirmedEnd {
+    pub id: String,
+    pub state: &'static str,
+    pub ended_at_ms: i64,
+}
+
+/// Resultado da aplicação de um hook do Antigravity no monitor ao vivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AntigravityHookOutcome {
+    pub stop_kind: Option<AntigravityStopKind>,
+    pub should_notify_turn: bool,
+    pub history_record: Option<AntigravityConfirmedEnd>,
+    pub duplicate_or_stale: bool,
+}
+
+fn is_stale_or_finalized_exec_num(conv: &AntigravityConvState, exec_num: Option<u64>) -> bool {
+    let Some(n) = exec_num else {
+        return false;
+    };
+    conv.finalized_exec_nums.contains(&n)
+        || conv.highest_finalized_exec_num.is_some_and(|h| n < h)
+        || (conv.turn_active && conv.highest_finalized_exec_num.is_some_and(|h| n <= h))
+}
+
 /// Monitor de status de agentes para a ponte ESP32 / MQTT.
 pub struct AgentStatusMonitor {
     seq: AtomicU64,
@@ -218,6 +275,7 @@ pub struct AgentStatusMonitor {
     codex_store: Mutex<ProviderStore>,
     /// Antigravity não grava JSONL: alimentado pelos hooks (pipe.rs).
     antigravity_store: Mutex<ProviderStore>,
+    antigravity_tracker: Mutex<HashMap<String, AntigravityConvState>>,
 }
 
 impl Default for AgentStatusMonitor {
@@ -233,6 +291,7 @@ impl AgentStatusMonitor {
             claude_store: Mutex::new(ProviderStore::default()),
             codex_store: Mutex::new(ProviderStore::default()),
             antigravity_store: Mutex::new(ProviderStore::default()),
+            antigravity_tracker: Mutex::new(HashMap::new()),
         }
     }
 
@@ -288,6 +347,240 @@ impl AgentStatusMonitor {
                 store.apply(event);
             }
             _ => {}
+        }
+    }
+
+    /// Processa um evento de hook do Antigravity com controle de rodada, deduplicação
+    /// de reentregas/atrasos e limpeza de job ativo ao encerrar com ID de rodada.
+    pub fn apply_antigravity_hook(
+        &self,
+        payload: &Value,
+        event: &str,
+        now_ms: i64,
+    ) -> Option<AntigravityHookOutcome> {
+        let session_id = antigravity_session_id(payload)?;
+        let exec_num = antigravity_execution_num(payload);
+        let fully_idle = payload.get("fullyIdle").and_then(Value::as_bool);
+        let is_stop_family = matches!(
+            event,
+            "Stop" | "StopFailure" | "Interrupt" | "StopPending" | "StopInconclusive"
+        );
+
+        let ev = classify_antigravity_hook(payload, event, now_ms)?;
+        let stop_kind = if is_stop_family {
+            Some(classify_antigravity_event_stop(payload, event))
+        } else {
+            None
+        };
+
+        let mut tracker = self.antigravity_tracker.lock().unwrap();
+        if !tracker.contains_key(session_id) && tracker.len() >= MAX_TRACKED_AGY_CONVS {
+            if let Some(oldest_key) = tracker
+                .iter()
+                .min_by_key(|(_, st)| st.last_seen_ms)
+                .map(|(k, _)| k.clone())
+            {
+                tracker.remove(&oldest_key);
+            }
+        }
+        let conv = tracker
+            .entry(session_id.to_string())
+            .or_insert_with(|| AntigravityConvState {
+                active_task_id: sha256_hex(session_id),
+                ..Default::default()
+            });
+        conv.last_seen_ms = conv.last_seen_ms.max(now_ms);
+
+        match event {
+            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => {
+                if is_stale_or_finalized_exec_num(conv, exec_num) {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: None,
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
+                }
+                conv.turn_active = true;
+                conv.turn_generation = conv.turn_generation.saturating_add(1);
+                let old_terminal = conv.last_terminal_task_id.take();
+                let mut store = self.antigravity_store.lock().unwrap();
+                if let Some(old_id) = old_terminal {
+                    store.remove_job(&old_id);
+                }
+                store.apply(ev);
+                Some(AntigravityHookOutcome {
+                    stop_kind: None,
+                    should_notify_turn: false,
+                    history_record: None,
+                    duplicate_or_stale: false,
+                })
+            }
+            "PostToolUseFailure" => {
+                if (!conv.turn_active && conv.last_terminal_task_id.is_some())
+                    || is_stale_or_finalized_exec_num(conv, exec_num)
+                {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: None,
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
+                }
+                conv.turn_active = true;
+                let mut store = self.antigravity_store.lock().unwrap();
+                store.apply(ev);
+                Some(AntigravityHookOutcome {
+                    stop_kind: None,
+                    should_notify_turn: false,
+                    history_record: None,
+                    duplicate_or_stale: false,
+                })
+            }
+            "Notification" => {
+                let mut store = self.antigravity_store.lock().unwrap();
+                store.apply(ev);
+                Some(AntigravityHookOutcome {
+                    stop_kind: None,
+                    should_notify_turn: false,
+                    history_record: None,
+                    duplicate_or_stale: false,
+                })
+            }
+            "SessionEnd" => {
+                conv.turn_active = false;
+                let old_terminal = conv.last_terminal_task_id.take();
+                let active_id = conv.active_task_id.clone();
+                let mut store = self.antigravity_store.lock().unwrap();
+                store.remove_job(&active_id);
+                if let Some(old_id) = old_terminal {
+                    store.remove_job(&old_id);
+                }
+                Some(AntigravityHookOutcome {
+                    stop_kind: None,
+                    should_notify_turn: false,
+                    history_record: None,
+                    duplicate_or_stale: false,
+                })
+            }
+            _ if is_stop_family => {
+                let kind = stop_kind.unwrap_or(AntigravityStopKind::Inconclusive);
+                if is_stale_or_finalized_exec_num(conv, exec_num) {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: Some(kind),
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
+                }
+
+                match kind {
+                    AntigravityStopKind::Background => {
+                        conv.turn_active = true;
+                        let old_terminal = conv.last_terminal_task_id.take();
+                        let mut store = self.antigravity_store.lock().unwrap();
+                        if let Some(old_id) = old_terminal {
+                            store.remove_job(&old_id);
+                        }
+                        store.apply(ev);
+                        Some(AntigravityHookOutcome {
+                            stop_kind: Some(kind),
+                            should_notify_turn: false,
+                            history_record: None,
+                            duplicate_or_stale: false,
+                        })
+                    }
+                    AntigravityStopKind::Inconclusive => {
+                        conv.turn_active = false;
+                        let old_terminal = conv.last_terminal_task_id.take();
+                        let active_id = conv.active_task_id.clone();
+                        let mut store = self.antigravity_store.lock().unwrap();
+                        store.remove_job(&active_id);
+                        if let Some(old_id) = old_terminal {
+                            store.remove_job(&old_id);
+                        }
+                        Some(AntigravityHookOutcome {
+                            stop_kind: Some(kind),
+                            should_notify_turn: false,
+                            history_record: None,
+                            duplicate_or_stale: false,
+                        })
+                    }
+                    AntigravityStopKind::Success
+                    | AntigravityStopKind::Failure
+                    | AntigravityStopKind::Interrupted => {
+                        if exec_num.is_none()
+                            && kind == AntigravityStopKind::Success
+                            && !conv.turn_active
+                            && conv.unnumbered_finalized_gen == Some(conv.turn_generation)
+                        {
+                            return Some(AntigravityHookOutcome {
+                                stop_kind: Some(kind),
+                                should_notify_turn: false,
+                                history_record: None,
+                                duplicate_or_stale: true,
+                            });
+                        }
+
+                        conv.turn_active = false;
+                        let finalized_state = match kind {
+                            AntigravityStopKind::Success => "done",
+                            AntigravityStopKind::Failure => "error",
+                            AntigravityStopKind::Interrupted => "interrupted",
+                            _ => unreachable!(),
+                        };
+
+                        let confirmed_terminal = exec_num.is_some() && fully_idle == Some(true);
+                        let history_record = if confirmed_terminal {
+                            Some(AntigravityConfirmedEnd {
+                                id: ev.task_id.clone(),
+                                state: finalized_state,
+                                ended_at_ms: now_ms,
+                            })
+                        } else {
+                            None
+                        };
+
+                        if let Some(n) = exec_num {
+                            if kind == AntigravityStopKind::Success || fully_idle != Some(false) {
+                                conv.finalized_exec_nums.insert(n);
+                                while conv.finalized_exec_nums.len() > MAX_FINALIZED_EXEC_NUMS {
+                                    if let Some(first) = conv.finalized_exec_nums.iter().next().copied() {
+                                        conv.finalized_exec_nums.remove(&first);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                conv.highest_finalized_exec_num =
+                                    Some(conv.highest_finalized_exec_num.map_or(n, |h| h.max(n)));
+                            }
+                        } else if kind == AntigravityStopKind::Success {
+                            conv.unnumbered_finalized_gen = Some(conv.turn_generation);
+                        }
+
+                        let old_terminal = conv.last_terminal_task_id.replace(ev.task_id.clone());
+                        let active_id = conv.active_task_id.clone();
+                        let mut store = self.antigravity_store.lock().unwrap();
+                        if active_id != ev.task_id {
+                            store.remove_job(&active_id);
+                        }
+                        if let Some(old_id) = old_terminal {
+                            if old_id != ev.task_id {
+                                store.remove_job(&old_id);
+                            }
+                        }
+                        store.apply(ev);
+
+                        Some(AntigravityHookOutcome {
+                            stop_kind: Some(kind),
+                            should_notify_turn: kind == AntigravityStopKind::Success,
+                            history_record,
+                            duplicate_or_stale: false,
+                        })
+                    }
+                }
+            }
+            _ => None,
         }
     }
 }
@@ -615,13 +908,95 @@ fn classify_claude_tool(tool: &Value) -> Option<(String, Option<String>)> {
     None
 }
 
+fn antigravity_session_id(payload: &Value) -> Option<&str> {
+    payload
+        .get("session_id")
+        .or_else(|| payload.get("conversationId"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn antigravity_execution_num(payload: &Value) -> Option<u64> {
+    payload.get("executionNum").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+    })
+}
+
+pub fn antigravity_round_id(session_id: &str, execution_num: u64) -> String {
+    sha256_hex(&format!("antigravity\0{session_id}\0{execution_num}"))[..24].to_string()
+}
+
+/// Classifica o payload `Stop` do Antigravity em sucesso, falha, interrupção,
+/// trabalho em segundo plano ou inconclusivo.
+pub fn classify_antigravity_stop(payload: &Value) -> AntigravityStopKind {
+    let reason = payload
+        .get("terminationReason")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    let fully_idle = payload.get("fullyIdle").and_then(Value::as_bool);
+    let continuation_active = payload
+        .get("continuationActive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || payload
+            .get("isContinuation")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let has_error_indicator = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "error" | "failed" | "failure"))
+        || payload.get("is_error").and_then(Value::as_bool) == Some(true)
+        || payload.get("error").is_some_and(|e| {
+            !e.is_null()
+                && e != &Value::Bool(false)
+                && e.as_str().map_or(true, |s| !s.trim().is_empty())
+        });
+
+    match reason.as_deref() {
+        Some("user_canceled" | "user_cancelled") => {
+            if has_error_indicator {
+                AntigravityStopKind::Failure
+            } else {
+                AntigravityStopKind::Interrupted
+            }
+        }
+        _ if has_error_indicator => AntigravityStopKind::Failure,
+        Some(
+            "error"
+            | "max_steps_exceeded"
+            | "max_invocations"
+            | "max_forced_invocations"
+            | "max_token_budget_exceeded",
+        ) => AntigravityStopKind::Failure,
+        _ if continuation_active => AntigravityStopKind::Background,
+        Some("no_tool_call" | "model_stop") => match fully_idle {
+            Some(true) => AntigravityStopKind::Success,
+            Some(false) => AntigravityStopKind::Background,
+            None => AntigravityStopKind::Inconclusive,
+        },
+        _ if fully_idle == Some(false) => AntigravityStopKind::Background,
+        _ => AntigravityStopKind::Inconclusive,
+    }
+}
+
+fn classify_antigravity_event_stop(payload: &Value, event: &str) -> AntigravityStopKind {
+    match event {
+        "StopFailure" => AntigravityStopKind::Failure,
+        "Interrupt" => AntigravityStopKind::Interrupted,
+        "StopPending" => AntigravityStopKind::Background,
+        "StopInconclusive" => AntigravityStopKind::Inconclusive,
+        _ => classify_antigravity_stop(payload),
+    }
+}
+
 /// Classifica um evento de hook do Antigravity (já normalizado pelo relay:
 /// `hook_event_name` canônico, `session_id`, `cwd`, `tool_name`, `tool_input`).
 pub fn classify_antigravity_hook(payload: &Value, event: &str, now_ms: i64) -> Option<Event> {
-    let session_id = payload
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())?;
+    let session_id = antigravity_session_id(payload)?;
+    let exec_num = antigravity_execution_num(payload);
+    let mut task_id = sha256_hex(session_id);
     let (state, activity) = match event {
         // PreInvocation chega como UserPromptSubmit. Abrir a sessão não conta.
         "UserPromptSubmit" => ("working".to_string(), Some("thinking".to_string())),
@@ -635,15 +1010,41 @@ pub fn classify_antigravity_hook(payload: &Value, event: &str, now_ms: i64) -> O
             let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
             classify_antigravity_tool(tool, &input)
         }
+        // Erro de ferramenta no meio do turno não encerra o turno sozinho.
+        "PostToolUseFailure" => ("working".to_string(), None),
         "Notification" => ("waiting".to_string(), Some("waiting_input".to_string())),
-        "Stop" | "SessionEnd" => ("done".to_string(), None),
-        "StopFailure" | "PostToolUseFailure" => ("error".to_string(), None),
+        // Fechar sessão limpa atividade silenciosamente sem comemorar sucesso.
+        "SessionEnd" => ("idle".to_string(), None),
+        "Stop" | "StopFailure" | "Interrupt" | "StopPending" | "StopInconclusive" => {
+            match classify_antigravity_event_stop(payload, event) {
+                AntigravityStopKind::Success => {
+                    if let Some(n) = exec_num {
+                        task_id = antigravity_round_id(session_id, n);
+                    }
+                    ("done".to_string(), None)
+                }
+                AntigravityStopKind::Failure => {
+                    if let Some(n) = exec_num {
+                        task_id = antigravity_round_id(session_id, n);
+                    }
+                    ("error".to_string(), None)
+                }
+                AntigravityStopKind::Interrupted => {
+                    if let Some(n) = exec_num {
+                        task_id = antigravity_round_id(session_id, n);
+                    }
+                    ("interrupted".to_string(), None)
+                }
+                AntigravityStopKind::Background => ("working".to_string(), None),
+                AntigravityStopKind::Inconclusive => ("unknown".to_string(), None),
+            }
+        }
         _ => return None,
     };
     Some(Event {
         state,
         activity,
-        task_id: sha256_hex(session_id),
+        task_id,
         project: payload.get("cwd").and_then(|v| v.as_str()).and_then(clean_project),
         model: payload.get("model").and_then(|v| v.as_str()).and_then(normalize_model),
         effort: None,
@@ -1172,9 +1573,11 @@ mod antigravity_tests {
         assert_eq!(a["jobs"][0]["state"], "working");
 
         let stop = classify_antigravity_hook(&p, "Stop", now + 2000).unwrap();
+        assert_eq!(stop.state, "unknown");
         m.apply_external_event("antigravity", stop);
         let s = m.snapshot(none, none, now + 3000);
         assert_eq!(s["agents"]["antigravity"]["active_count"], 0);
+        assert!(s["agents"]["antigravity"]["jobs"].as_array().unwrap().is_empty());
 
         // Duas sessões são independentes: o fim de uma não apaga a outra.
         let outra = json!({"session_id":"c2","cwd":"C:/x/outro","tool_name":"run_command"});
@@ -1183,6 +1586,334 @@ mod antigravity_tests {
         let s = m.snapshot(none, none, now + 5000);
         assert_eq!(s["agents"]["antigravity"]["active_count"], 1);
         assert_eq!(s["agents"]["claude"]["active_count"], 0);
+    }
+
+    #[test]
+    fn antigravity_stop_fixtures_and_all_four_outcomes() {
+        let none = Path::new("Z:/nao-existe");
+        let now = 1_700_000_000_000;
+
+        // 1. Sucesso confirmado
+        let ok_payload = json!({
+            "conversationId": "conv-ok",
+            "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true,
+            "cwd": "C:/proj/lumen"
+        });
+        let m = AgentStatusMonitor::new();
+        m.apply_antigravity_hook(
+            &json!({"session_id": "conv-ok", "cwd": "C:/proj/lumen"}),
+            "UserPromptSubmit",
+            now,
+        );
+        let out_ok = m.apply_antigravity_hook(&ok_payload, "Stop", now + 1000).unwrap();
+        assert_eq!(out_ok.stop_kind, Some(AntigravityStopKind::Success));
+        assert!(out_ok.should_notify_turn);
+        assert_eq!(out_ok.history_record.as_ref().unwrap().state, "done");
+        let snap = m.snapshot(none, none, now + 1000);
+        let jobs = snap["agents"]["antigravity"]["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["state"], "done");
+        assert_eq!(snap["agents"]["antigravity"]["active_count"], 0);
+
+        // 2. Fixture A: erro sem campo `status` -> error (nunca done)
+        let m_err = AgentStatusMonitor::new();
+        let fixture_a = json!({
+            "conversationId": "fixture-a",
+            "executionNum": 1,
+            "terminationReason": "error",
+            "fullyIdle": true
+        });
+        m_err.apply_antigravity_hook(
+            &json!({"session_id": "fixture-a"}),
+            "UserPromptSubmit",
+            now,
+        );
+        let out_a = m_err.apply_antigravity_hook(&fixture_a, "Stop", now + 1000).unwrap();
+        assert_eq!(out_a.stop_kind, Some(AntigravityStopKind::Failure));
+        assert!(!out_a.should_notify_turn);
+        assert_eq!(out_a.history_record.as_ref().unwrap().state, "error");
+        let snap_a = m_err.snapshot(none, none, now + 1000);
+        assert_eq!(snap_a["agents"]["antigravity"]["jobs"][0]["state"], "error");
+        assert_ne!(snap_a["agents"]["antigravity"]["jobs"][0]["state"], "done");
+
+        // Limite de passos -> error (nunca done)
+        for reason in ["max_steps_exceeded", "MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"] {
+            let ev = classify_antigravity_hook(
+                &json!({"conversationId": "lim", "executionNum": 1, "terminationReason": reason, "fullyIdle": true}),
+                "Stop",
+                now,
+            )
+            .unwrap();
+            assert_eq!(ev.state, "error", "{reason}");
+        }
+
+        // 3. Fixture B: model_stop com fullyIdle: false -> working e expira para unknown sem fabricar done
+        let m_bg = AgentStatusMonitor::new();
+        let fixture_b = json!({
+            "conversationId": "fixture-b",
+            "executionNum": 2,
+            "terminationReason": "model_stop",
+            "fullyIdle": false
+        });
+        let out_b = m_bg.apply_antigravity_hook(&fixture_b, "Stop", now).unwrap();
+        assert_eq!(out_b.stop_kind, Some(AntigravityStopKind::Background));
+        assert!(!out_b.should_notify_turn);
+        assert!(out_b.history_record.is_none());
+        let snap_b = m_bg.snapshot(none, none, now + 10_000);
+        assert_eq!(snap_b["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(snap_b["agents"]["antigravity"]["jobs"][0]["state"], "working");
+        // Sem sinal posterior, expira como indisponível (removido de jobs)
+        let snap_b_exp = m_bg.snapshot(none, none, now + WORKING_LEASE_MS + 1);
+        assert_eq!(snap_b_exp["agents"]["antigravity"]["active_count"], 0);
+        assert!(snap_b_exp["agents"]["antigravity"]["jobs"].as_array().unwrap().is_empty());
+
+        // Se o mesmo executionNum depois chegar com fullyIdle: true, pode concluir normalmente
+        let out_b_fin = m_bg
+            .apply_antigravity_hook(
+                &json!({"conversationId": "fixture-b", "executionNum": 2, "terminationReason": "model_stop", "fullyIdle": true}),
+                "Stop",
+                now + 20_000,
+            )
+            .unwrap();
+        assert_eq!(out_b_fin.stop_kind, Some(AntigravityStopKind::Success));
+        assert!(out_b_fin.should_notify_turn);
+        assert_eq!(out_b_fin.history_record.as_ref().unwrap().state, "done");
+
+        // 4. Interrupção (cancelamento explícito) -> interrupted (nunca done)
+        let m_int = AgentStatusMonitor::new();
+        m_int.apply_antigravity_hook(&json!({"session_id": "conv-int"}), "UserPromptSubmit", now);
+        let out_int = m_int
+            .apply_antigravity_hook(
+                &json!({"conversationId": "conv-int", "executionNum": 1, "terminationReason": "USER_CANCELED", "fullyIdle": true}),
+                "Stop",
+                now + 1000,
+            )
+            .unwrap();
+        assert_eq!(out_int.stop_kind, Some(AntigravityStopKind::Interrupted));
+        assert!(!out_int.should_notify_turn);
+        assert_eq!(out_int.history_record.as_ref().unwrap().state, "interrupted");
+        let snap_int = m_int.snapshot(none, none, now + 1000);
+        assert_eq!(snap_int["agents"]["antigravity"]["active_count"], 0);
+        assert_eq!(snap_int["agents"]["antigravity"]["jobs"][0]["state"], "interrupted");
+
+        // 5. Inconclusivo (terminador desconhecido, campos críticos ausentes, continuação)
+        for p in [
+            json!({"conversationId": "inc-1", "executionNum": 1, "terminationReason": "TERMINAL_CUSTOM_HOOK", "fullyIdle": true}),
+            json!({"conversationId": "inc-2", "executionNum": 1}),
+            json!({"conversationId": "inc-3", "executionNum": 1, "terminationReason": "NO_TOOL_CALL"}),
+        ] {
+            let m_inc = AgentStatusMonitor::new();
+            m_inc.apply_antigravity_hook(&json!({"session_id": p["conversationId"]}), "UserPromptSubmit", now);
+            let out_inc = m_inc.apply_antigravity_hook(&p, "Stop", now + 1000).unwrap();
+            assert_eq!(out_inc.stop_kind, Some(AntigravityStopKind::Inconclusive));
+            assert!(!out_inc.should_notify_turn);
+            assert!(out_inc.history_record.is_none());
+            let snap_inc = m_inc.snapshot(none, none, now + 1000);
+            assert!(snap_inc["agents"]["antigravity"]["jobs"].as_array().unwrap().is_empty());
+        }
+
+        // 6. Erro de ferramenta no meio do turno e SessionEnd não viram done nem error terminal
+        let m_mid = AgentStatusMonitor::new();
+        m_mid.apply_antigravity_hook(&json!({"session_id": "mid-1"}), "UserPromptSubmit", now);
+        let mid_err = m_mid
+            .apply_antigravity_hook(
+                &json!({"session_id": "mid-1", "tool_name": "run_command"}),
+                "PostToolUseFailure",
+                now + 500,
+            )
+            .unwrap();
+        assert!(!mid_err.should_notify_turn);
+        assert!(mid_err.history_record.is_none());
+        let snap_mid = m_mid.snapshot(none, none, now + 500);
+        assert_eq!(snap_mid["agents"]["antigravity"]["jobs"][0]["state"], "working");
+
+        let end_sess = m_mid
+            .apply_antigravity_hook(&json!({"session_id": "mid-1"}), "SessionEnd", now + 1000)
+            .unwrap();
+        assert!(!end_sess.should_notify_turn);
+        assert!(end_sess.history_record.is_none());
+        let snap_end = m_mid.snapshot(none, none, now + 1000);
+        assert_eq!(snap_end["agents"]["antigravity"]["active_count"], 0);
+        assert!(snap_end["agents"]["antigravity"]["jobs"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn antigravity_two_rounds_dedup_and_delayed_delivery() {
+        let m = AgentStatusMonitor::new();
+        let none = Path::new("Z:/nao-existe");
+        let now = 1_700_000_000_000;
+
+        // Rodada 1
+        m.apply_antigravity_hook(&json!({"session_id": "same-conv"}), "UserPromptSubmit", now);
+        let stop1 = json!({
+            "conversationId": "same-conv",
+            "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true
+        });
+        let r1 = m.apply_antigravity_hook(&stop1, "Stop", now + 1000).unwrap();
+        assert!(r1.should_notify_turn);
+        let id1 = r1.history_record.as_ref().unwrap().id.clone();
+
+        // Reentrega duplicada da rodada 1 não notifica novamente nem gera segundo registro
+        let r1_dup = m.apply_antigravity_hook(&stop1, "Stop", now + 1500).unwrap();
+        assert!(r1_dup.duplicate_or_stale);
+        assert!(!r1_dup.should_notify_turn);
+        assert!(r1_dup.history_record.is_none());
+
+        // Rodada 2 na mesma conversa: limpa a anterior, fica working, depois celebra com ID distinto
+        m.apply_antigravity_hook(
+            &json!({"session_id": "same-conv", "tool_name": "view_file"}),
+            "PreToolUse",
+            now + 2000,
+        );
+        let snap_r2_work = m.snapshot(none, none, now + 2000);
+        assert_eq!(snap_r2_work["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(snap_r2_work["agents"]["antigravity"]["jobs"][0]["state"], "working");
+
+        // Entrega atrasada da rodada 1 enquanto a rodada 2 está rodando NÃO pode encerrar a rodada 2
+        let delayed = m.apply_antigravity_hook(&stop1, "Stop", now + 2500).unwrap();
+        assert!(delayed.duplicate_or_stale);
+        assert!(!delayed.should_notify_turn);
+        let snap_still_work = m.snapshot(none, none, now + 2500);
+        assert_eq!(snap_still_work["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(snap_still_work["agents"]["antigravity"]["jobs"][0]["state"], "working");
+
+        // Fim da rodada 2
+        let stop2 = json!({
+            "conversationId": "same-conv",
+            "executionNum": 2,
+            "terminationReason": "model_stop",
+            "fullyIdle": true
+        });
+        let r2 = m.apply_antigravity_hook(&stop2, "Stop", now + 3000).unwrap();
+        assert!(r2.should_notify_turn);
+        let id2 = r2.history_record.as_ref().unwrap().id.clone();
+        assert_ne!(id1, id2);
+        let snap_r2_done = m.snapshot(none, none, now + 3000);
+        assert_eq!(snap_r2_done["agents"]["antigravity"]["active_count"], 0);
+        let jobs = snap_r2_done["agents"]["antigravity"]["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["task_id"], id2);
+        assert_eq!(jobs[0]["state"], "done");
+    }
+
+    #[test]
+    fn antigravity_delayed_tool_from_finalized_round_is_ignored_without_phantom_working() {
+        let m = AgentStatusMonitor::new();
+        let none = Path::new("Z:/nao-existe");
+        let now = 1_700_000_000_000;
+
+        // Rodada 1 inicia e termina
+        m.apply_antigravity_hook(
+            &json!({"conversationId": "conv-late", "executionNum": 1}),
+            "UserPromptSubmit",
+            now,
+        );
+        let stop1 = json!({
+            "conversationId": "conv-late",
+            "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true
+        });
+        let r1 = m.apply_antigravity_hook(&stop1, "Stop", now + 1000).unwrap();
+        assert!(r1.should_notify_turn);
+        let id1 = r1.history_record.as_ref().unwrap().id.clone();
+
+        // PreToolUse e PostToolUse atrasados da rodada 1 (ja finalizada) devem ser ignorados:
+        // nao reabrem turn_active, nao removem o job terminal e nao criam working fantasma.
+        for event in ["PostToolUse", "PreToolUse", "PostToolUseFailure"] {
+            let late = m
+                .apply_antigravity_hook(
+                    &json!({
+                        "conversationId": "conv-late",
+                        "executionNum": 1,
+                        "tool_name": "run_command",
+                        "tool_input": { "command": "cargo test" }
+                    }),
+                    event,
+                    now + 1500,
+                )
+                .unwrap();
+            assert!(late.duplicate_or_stale, "{event}");
+            assert!(!late.should_notify_turn, "{event}");
+            assert!(late.history_record.is_none(), "{event}");
+
+            let snap = m.snapshot(none, none, now + 1500);
+            assert_eq!(snap["agents"]["antigravity"]["active_count"], 0, "{event}");
+            let jobs = snap["agents"]["antigravity"]["jobs"].as_array().unwrap();
+            assert_eq!(jobs.len(), 1, "{event}");
+            assert_eq!(jobs[0]["task_id"], id1, "{event}");
+            assert_eq!(jobs[0]["state"], "done", "{event}");
+        }
+
+        // Rodada 2 (executionNum 2) abre normalmente e um PostToolUse atrasado da rodada 1
+        // nao sobrescreve a atividade da rodada 2.
+        let r2_pre = m
+            .apply_antigravity_hook(
+                &json!({
+                    "conversationId": "conv-late",
+                    "executionNum": 2,
+                    "tool_name": "write_to_file"
+                }),
+                "PreToolUse",
+                now + 2000,
+            )
+            .unwrap();
+        assert!(!r2_pre.duplicate_or_stale);
+
+        let late_r1_during_r2 = m
+            .apply_antigravity_hook(
+                &json!({
+                    "conversationId": "conv-late",
+                    "executionNum": 1,
+                    "tool_name": "view_file"
+                }),
+                "PostToolUse",
+                now + 2500,
+            )
+            .unwrap();
+        assert!(late_r1_during_r2.duplicate_or_stale);
+        let snap_r2 = m.snapshot(none, none, now + 2500);
+        assert_eq!(snap_r2["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(snap_r2["agents"]["antigravity"]["jobs"][0]["state"], "working");
+        assert_eq!(snap_r2["agents"]["antigravity"]["jobs"][0]["activity"], "editing");
+    }
+
+    #[test]
+    fn antigravity_duplicate_failure_and_interrupt_mark_duplicate_or_stale() {
+        let m = AgentStatusMonitor::new();
+        let now = 1_700_000_000_000;
+
+        let fail = json!({
+            "conversationId": "conv-err",
+            "executionNum": 1,
+            "terminationReason": "error",
+            "fullyIdle": true
+        });
+        let first_fail = m.apply_antigravity_hook(&fail, "StopFailure", now).unwrap();
+        assert!(!first_fail.should_notify_turn);
+        assert!(!first_fail.duplicate_or_stale);
+
+        let dup_fail = m.apply_antigravity_hook(&fail, "StopFailure", now + 500).unwrap();
+        assert!(!dup_fail.should_notify_turn);
+        assert!(dup_fail.duplicate_or_stale);
+
+        let intr = json!({
+            "conversationId": "conv-intr",
+            "executionNum": 1,
+            "terminationReason": "USER_CANCELED",
+            "fullyIdle": true
+        });
+        let first_intr = m.apply_antigravity_hook(&intr, "Interrupt", now).unwrap();
+        assert!(!first_intr.should_notify_turn);
+        assert!(!first_intr.duplicate_or_stale);
+
+        let dup_intr = m.apply_antigravity_hook(&intr, "Interrupt", now + 500).unwrap();
+        assert!(!dup_intr.should_notify_turn);
+        assert!(dup_intr.duplicate_or_stale);
     }
 
     #[test]

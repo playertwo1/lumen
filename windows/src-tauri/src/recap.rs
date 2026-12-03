@@ -227,7 +227,7 @@ impl Recap {
             }
             // Unlike the Mac, SessionEnd closes the turn instead of dropping it:
             // a session quit mid-turn still worked.
-            "Stop" | "StopFailure" | "Interrupt" | "SessionEnd" => {
+            "Stop" | "StopFailure" | "Interrupt" | "StopInconclusive" | "SessionEnd" => {
                 if let Some(draft) = self.drafts.remove(&key) {
                     self.history.turns.push(draft.into_turn(now));
                     self.prune(now);

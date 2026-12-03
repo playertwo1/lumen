@@ -1053,3 +1053,36 @@ test("Antigravity questions without usable text still alert with a translated la
   assert.equal(asked.length, 5);
   assert.ok(asked.every((request) => request === "alert:overview"));
 });
+
+test("Antigravity StopPending and StopInconclusive never celebrate finished", () => {
+  const sound = mock.method(Sound, "play", () => {});
+  try {
+    hook({
+      hook_event_name: "PreToolUse",
+      coucou_agent: "antigravity",
+      session_id: "agy-1",
+      tool_name: "view_file",
+    });
+    assert.equal(task("agent_antigravity").state, "working");
+
+    hook({
+      hook_event_name: "StopPending",
+      coucou_agent: "antigravity",
+      session_id: "agy-1",
+    });
+    assert.equal(task("agent_antigravity").state, "working");
+    assert.ok(!asked.includes("alert:finished"));
+    assert.ok(!sound.mock.calls.some((c) => c.arguments[0] === "finish"));
+
+    hook({
+      hook_event_name: "StopInconclusive",
+      coucou_agent: "antigravity",
+      session_id: "agy-1",
+    });
+    assert.equal(task("agent_antigravity").state, "idle");
+    assert.ok(!asked.includes("alert:finished"));
+    assert.ok(!sound.mock.calls.some((c) => c.arguments[0] === "finish"));
+  } finally {
+    sound.mock.restore();
+  }
+});

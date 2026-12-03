@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::agent_status::{is_build_command, parse_iso_timestamp_ms, sha256_hex};
@@ -1302,6 +1303,207 @@ pub(super) fn scan(claude: &Path, codex: &Path, now: i64) -> History {
     result
 }
 
+pub fn default_antigravity_history_path() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        PathBuf::from(local)
+            .join("Lumen")
+            .join("antigravity-history.json")
+    } else {
+        std::env::temp_dir().join("lumen-antigravity-history.json")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredAntigravityRecord {
+    id: String,
+    state: String,
+    ended_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct AntigravityHistoryDisk {
+    v: u32,
+    #[serde(default)]
+    partial: bool,
+    #[serde(default)]
+    records: Vec<StoredAntigravityRecord>,
+}
+
+#[derive(Default)]
+struct AntigravityHistoryInner {
+    partial: bool,
+    records: Vec<StoredAntigravityRecord>,
+}
+
+/// Armazenamento local durável de fins confirmados do Antigravity (janela de 24h,
+/// limite de 64 registros, apenas IDs opacos e estado confirmado).
+pub struct AntigravityHistoryStore {
+    path: PathBuf,
+    inner: Mutex<AntigravityHistoryInner>,
+}
+
+fn is_valid_hex_24(id: &str) -> bool {
+    id.len() == 24
+        && id
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn canonical_history_state(state: &str) -> Option<&'static str> {
+    match state {
+        "done" => Some("done"),
+        "error" => Some("error"),
+        "interrupted" => Some("interrupted"),
+        _ => None,
+    }
+}
+
+impl AntigravityHistoryStore {
+    pub fn new(path: PathBuf) -> Self {
+        let mut inner = AntigravityHistoryInner::default();
+        match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<AntigravityHistoryDisk>(&bytes) {
+                Ok(disk) if disk.v == 1 => {
+                    inner.partial = disk.partial;
+                    let mut seen = HashSet::new();
+                    for rec in disk.records {
+                        if is_valid_hex_24(&rec.id)
+                            && canonical_history_state(&rec.state).is_some()
+                            && seen.insert(rec.id.clone())
+                        {
+                            inner.records.push(rec);
+                        } else {
+                            inner.partial = true;
+                        }
+                    }
+                }
+                _ => {
+                    inner.partial = true;
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                inner.partial = true;
+            }
+        }
+        Self {
+            path,
+            inner: Mutex::new(inner),
+        }
+    }
+
+    /// Grava um fim de rodada confirmado se ainda não estiver registrado.
+    /// Retorna `true` quando inseriu um novo registro.
+    pub fn record_confirmed_end(
+        &self,
+        id: &str,
+        state: &str,
+        ended_at_ms: i64,
+        now_ms: i64,
+    ) -> bool {
+        if !is_valid_hex_24(id) {
+            return false;
+        }
+        let Some(canonical_state) = canonical_history_state(state) else {
+            return false;
+        };
+        let ended_at = ended_at_ms / 1000;
+        let now_sec = now_ms / 1000;
+        let start_sec = now_sec - (WINDOW_MS / 1000);
+        if ended_at <= start_sec || ended_at > now_sec {
+            return false;
+        }
+
+        let mut guard = self.inner.lock().unwrap();
+        if guard.records.iter().any(|r| r.id == id) {
+            return false;
+        }
+
+        guard.records.push(StoredAntigravityRecord {
+            id: id.to_owned(),
+            state: canonical_state.to_owned(),
+            ended_at,
+            summary: None,
+        });
+        guard.records.retain(|r| r.ended_at > start_sec);
+        guard
+            .records
+            .sort_unstable_by(|a, b| b.ended_at.cmp(&a.ended_at).then_with(|| a.id.cmp(&b.id)));
+        if guard.records.len() > RECORD_LIMIT {
+            guard.partial = true;
+            guard.records.truncate(RECORD_LIMIT);
+        }
+
+        self.save_locked(&guard);
+        true
+    }
+
+    /// Mescla os registros válidos na janela de 24h no snapshot `History`,
+    /// mantendo a ordenação, deduplicação por ID, o limite de 64 e a flag `partial`.
+    pub(super) fn merge_into(&self, history: &mut History, now_ms: i64) {
+        let now_sec = now_ms / 1000;
+        let start_sec = now_sec - (WINDOW_MS / 1000);
+
+        let guard = self.inner.lock().unwrap();
+        history.partial |= guard.partial;
+
+        let mut by_id: HashMap<String, Record> = HashMap::with_capacity(history.records.len() + guard.records.len());
+        for r in history.records.drain(..) {
+            upsert_record(&mut by_id, r);
+        }
+        for r in &guard.records {
+            if r.ended_at <= start_sec || r.ended_at > now_sec {
+                continue;
+            }
+            let Some(state) = canonical_history_state(&r.state) else {
+                continue;
+            };
+            upsert_record(
+                &mut by_id,
+                Record {
+                    id: r.id.clone(),
+                    provider: "antigravity",
+                    state,
+                    ended_at: r.ended_at,
+                    summary: r.summary.clone(),
+                },
+            );
+        }
+
+        history.records = by_id.into_values().collect();
+        history
+            .records
+            .sort_unstable_by(|a, b| b.ended_at.cmp(&a.ended_at).then_with(|| a.id.cmp(&b.id)));
+        history.partial |= history.records.len() > RECORD_LIMIT;
+        history.records.truncate(RECORD_LIMIT);
+    }
+
+    fn save_locked(&self, inner: &AntigravityHistoryInner) {
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let disk = AntigravityHistoryDisk {
+            v: 1,
+            partial: inner.partial,
+            records: inner.records.clone(),
+        };
+        let Ok(json) = serde_json::to_vec(&disk) else {
+            return;
+        };
+        let tmp = self.path.with_extension("json.tmp");
+        if let Ok(mut f) = File::create(&tmp) {
+            if f.write_all(&json).is_ok() && f.sync_all().is_ok() {
+                drop(f);
+                let _ = fs::rename(&tmp, &self.path);
+                return;
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
 pub(super) fn payload(history: &History, at: i64) -> String {
     serde_json::json!({
         "v": 1,
@@ -1927,5 +2129,60 @@ mod tests {
             Some("2 testes falharam")
         );
         assert_eq!(hist.records[3].summary.as_deref(), Some("1 teste passou"));
+    }
+
+    #[test]
+    fn antigravity_history_records_only_confirmed_ends_persists_dedups_and_prunes() {
+        let root = TempDir::new("agy-history");
+        let path = root.0.join("antigravity-history.json");
+        let now = 1_800_000_000_000;
+
+        let id1 = super::super::agent_status::antigravity_round_id("conv-1", 1);
+        let id2 = super::super::agent_status::antigravity_round_id("conv-1", 2);
+        let id3 = super::super::agent_status::antigravity_round_id("conv-1", 3);
+        let id_old = super::super::agent_status::antigravity_round_id("conv-old", 1);
+
+        let store = AntigravityHistoryStore::new(path.clone());
+        assert!(store.record_confirmed_end(&id1, "done", now - 60_000, now));
+        // Duplicata exata (reentrega) não grava novamente nem altera o carimbo
+        assert!(!store.record_confirmed_end(&id1, "done", now - 10_000, now));
+        // Segunda rodada na mesma conversa é gravada com ID distinto
+        assert!(store.record_confirmed_end(&id2, "error", now - 30_000, now));
+        assert!(store.record_confirmed_end(&id3, "interrupted", now - 10_000, now));
+        // Estado não confirmado ou ID inválido nunca entram
+        assert!(!store.record_confirmed_end(&id_old, "working", now - 5_000, now));
+        assert!(!store.record_confirmed_end(&id_old, "unknown", now - 5_000, now));
+        assert!(!store.record_confirmed_end("not-hex", "done", now - 5_000, now));
+        // Expirado (> 24h) nunca entra
+        assert!(!store.record_confirmed_end(&id_old, "done", now - WINDOW_MS - 1000, now));
+
+        // Reinício: recarrega do disco e mantém deduplicação
+        let reloaded = AntigravityHistoryStore::new(path.clone());
+        assert!(!reloaded.record_confirmed_end(&id1, "done", now - 1_000, now));
+
+        let mut hist = scan(&root.0.join("claude"), &root.0.join("codex"), now);
+        reloaded.merge_into(&mut hist, now);
+        assert_eq!(hist.records.len(), 3);
+        assert!(!hist.partial);
+        assert!(hist.records.iter().all(|r| r.provider == "antigravity"));
+        assert_eq!(hist.records[0].id, id3);
+        assert_eq!(hist.records[0].state, "interrupted");
+        assert_eq!(hist.records[1].id, id2);
+        assert_eq!(hist.records[1].state, "error");
+        assert_eq!(hist.records[2].id, id1);
+        assert_eq!(hist.records[2].state, "done");
+        assert_eq!(hist.records[2].ended_at, (now - 60_000) / 1000);
+
+        // Nenhum identificador bruto ou segredo no disco ou no payload MQTT
+        let disk_txt = fs::read_to_string(&path).unwrap();
+        assert!(!disk_txt.contains("conv-1"));
+        let (plain, _) = prepare_publish(&mut hist, now).unwrap();
+        assert!(!plain.contains("conv-1"));
+
+        // Avanço de 24h poda registros expirados do snapshot
+        let later = now + WINDOW_MS;
+        let mut hist_later = scan(&root.0.join("claude"), &root.0.join("codex"), later);
+        reloaded.merge_into(&mut hist_later, later);
+        assert!(hist_later.records.is_empty());
     }
 }
