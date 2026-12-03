@@ -38,6 +38,8 @@ use self::tokens_agents::ClaudeQuotaCache;
 
 pub const DEFAULT_BRIDGE_PORT: u16 = 8787;
 pub const DEFAULT_USAGE_PORT: u16 = 8737;
+/// Etapa 2 (histórico 24h do Antigravity) permanece desligada até validação em Windows real.
+pub const ANTIGRAVITY_HISTORY_ENABLED: bool = false;
 
 const SECRET_RELAY_KEY: &str = "esp32-relay-key";
 pub(crate) const SECRET_MQTT_URI: &str = "esp32-mqtt-uri";
@@ -86,6 +88,7 @@ pub struct Esp32Runtime {
     pub usage_running: AtomicBool,
     pub agent_panel_enabled: AtomicBool,
     pub respond_agents_enabled: AtomicBool,
+    pub antigravity_history_enabled: AtomicBool,
     pub playing: AtomicBool,
     pub claude_quota: Mutex<ClaudeQuotaCache>,
     pub claude_model_week: Mutex<usage_history::ClaudeModelWeekQuota>,
@@ -159,6 +162,7 @@ impl Esp32Runtime {
             usage_running: AtomicBool::new(false),
             agent_panel_enabled: AtomicBool::new(false),
             respond_agents_enabled: AtomicBool::new(test_mode),
+            antigravity_history_enabled: AtomicBool::new(ANTIGRAVITY_HISTORY_ENABLED),
             playing: AtomicBool::new(false),
             claude_quota: Mutex::new(ClaudeQuotaCache::default()),
             claude_model_week: Mutex::new(usage_history::ClaudeModelWeekQuota::default()),
@@ -665,15 +669,14 @@ fn spawn_agent_history(rt: Arc<Esp32Runtime>, mut shutdown: watch::Receiver<bool
                 continue;
             };
             let at = crate::tasks::now_utc_ms_pub();
-            let agy_history = rt.antigravity_history.clone();
+            let rt_hist = rt.clone();
             let history = tokio::task::spawn_blocking(move || {
-                let mut hist = agent_history::scan(
+                scan_agent_history_for_runtime(
+                    &rt_hist,
                     &agent_status::default_claude_projects_dir(),
                     &agent_status::default_codex_sessions_dir(),
                     at,
-                );
-                agy_history.merge_into(&mut hist, at);
-                hist
+                )
             }).await;
             let Ok(mut history) = history else { continue; };
             let refresh = last_refresh.map_or(true, |t: Instant| t.elapsed() >= Duration::from_secs(21_600));
@@ -1306,41 +1309,86 @@ pub fn note_claude_plan_usage(
     guard.updated_at = Esp32Runtime::now_secs();
 }
 
-/// Processa um hook do Antigravity no `Esp32Runtime` (Agora + Histórico 24h)
-/// e devolve `true` somente quando um turno deve ser notificado como concluído.
+/// Decisão ao processar um hook de agente para o relay e o painel ESP32.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentHookOutcome {
+    pub notify_turn: bool,
+    pub duplicate_or_stale: bool,
+}
+
+/// Monta o histórico de 24h e só mescla o Antigravity quando a etapa 2 estiver habilitada.
+fn scan_agent_history_for_runtime(
+    rt: &Esp32Runtime,
+    claude_dir: &std::path::Path,
+    codex_dir: &std::path::Path,
+    at: i64,
+) -> agent_history::History {
+    let mut hist = agent_history::scan(claude_dir, codex_dir, at);
+    if rt.antigravity_history_enabled.load(Ordering::Relaxed) {
+        rt.antigravity_history.merge_into(&mut hist, at);
+    }
+    hist
+}
+
+/// Processa um hook do Antigravity no `Esp32Runtime` (Agora + Histórico 24h quando habilitado)
+/// e devolve se o turno deve ser notificado e se o evento é duplicado ou atrasado.
 pub(crate) fn record_antigravity_hook_in_runtime(
     rt: &Esp32Runtime,
     payload: &serde_json::Value,
     event: &str,
     now_ms: i64,
-) -> bool {
+) -> AgentHookOutcome {
     let Some(outcome) = rt.agent_monitor.apply_antigravity_hook(payload, event, now_ms) else {
-        return false;
+        return AgentHookOutcome {
+            notify_turn: false,
+            duplicate_or_stale: false,
+        };
     };
-    if let Some(rec) = outcome.history_record {
-        rt.antigravity_history
-            .record_confirmed_end(&rec.id, rec.state, rec.ended_at_ms, now_ms);
+    if rt.antigravity_history_enabled.load(Ordering::Relaxed) {
+        if let Some(rec) = outcome.history_record {
+            rt.antigravity_history
+                .record_confirmed_end(&rec.id, rec.state, rec.ended_at_ms, now_ms);
+        }
     }
-    outcome.should_notify_turn
+    AgentHookOutcome {
+        notify_turn: outcome.should_notify_turn,
+        duplicate_or_stale: outcome.duplicate_or_stale,
+    }
 }
 
-/// Hooks do Antigravity viram jobs no status dos agentes (ele não grava JSONL).
-/// Para o Antigravity, retorna `true` apenas quando o fim de turno foi confirmado
-/// como sucesso pela primeira vez nesta rodada; para demais agentes, mantém `true`.
-pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) -> bool {
+pub(crate) fn note_agent_hook_with_runtime(
+    rt: Option<&Esp32Runtime>,
+    payload: &serde_json::Value,
+    event: &str,
+    now_ms: i64,
+) -> AgentHookOutcome {
     let agent = payload
         .get("agent")
         .or_else(|| payload.get("coucou_agent"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
     if !agent.eq_ignore_ascii_case("antigravity") {
-        return true;
+        return AgentHookOutcome {
+            notify_turn: true,
+            duplicate_or_stale: false,
+        };
     }
-    let Some(rt) = app.try_state::<Arc<Esp32Runtime>>() else {
-        return false;
+    let Some(rt) = rt else {
+        return AgentHookOutcome {
+            notify_turn: false,
+            duplicate_or_stale: false,
+        };
     };
+    record_antigravity_hook_in_runtime(rt, payload, event, now_ms)
+}
+
+/// Hooks do Antigravity viram jobs no status dos agentes (ele não grava JSONL).
+/// Para o Antigravity, sinaliza `notify_turn` apenas no primeiro fim de turno com sucesso
+/// e `duplicate_or_stale` para reentregas ou eventos de rodadas antigas; demais agentes seguem inalterados.
+pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) -> AgentHookOutcome {
+    let rt = app.try_state::<Arc<Esp32Runtime>>();
     let now_ms = crate::tasks::now_utc_ms_pub();
-    record_antigravity_hook_in_runtime(&rt, payload, event, now_ms)
+    note_agent_hook_with_runtime(rt.as_deref().map(Arc::as_ref), payload, event, now_ms)
 }
 
 pub fn note_agent_turn(app: &AppHandle, agent: &str, cwd: &str) {

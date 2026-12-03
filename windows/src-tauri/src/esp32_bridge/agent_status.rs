@@ -259,6 +259,15 @@ pub struct AntigravityHookOutcome {
     pub duplicate_or_stale: bool,
 }
 
+fn is_stale_or_finalized_exec_num(conv: &AntigravityConvState, exec_num: Option<u64>) -> bool {
+    let Some(n) = exec_num else {
+        return false;
+    };
+    conv.finalized_exec_nums.contains(&n)
+        || conv.highest_finalized_exec_num.is_some_and(|h| n < h)
+        || (conv.turn_active && conv.highest_finalized_exec_num.is_some_and(|h| n <= h))
+}
+
 /// Monitor de status de agentes para a ponte ESP32 / MQTT.
 pub struct AgentStatusMonitor {
     seq: AtomicU64,
@@ -384,6 +393,14 @@ impl AgentStatusMonitor {
 
         match event {
             "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => {
+                if is_stale_or_finalized_exec_num(conv, exec_num) {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: None,
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
+                }
                 conv.turn_active = true;
                 conv.turn_generation = conv.turn_generation.saturating_add(1);
                 let old_terminal = conv.last_terminal_task_id.take();
@@ -400,8 +417,15 @@ impl AgentStatusMonitor {
                 })
             }
             "PostToolUseFailure" => {
-                if !conv.turn_active && conv.last_terminal_task_id.is_some() {
-                    return None;
+                if (!conv.turn_active && conv.last_terminal_task_id.is_some())
+                    || is_stale_or_finalized_exec_num(conv, exec_num)
+                {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: None,
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
                 }
                 conv.turn_active = true;
                 let mut store = self.antigravity_store.lock().unwrap();
@@ -441,18 +465,13 @@ impl AgentStatusMonitor {
             }
             _ if is_stop_family => {
                 let kind = stop_kind.unwrap_or(AntigravityStopKind::Inconclusive);
-                if let Some(n) = exec_num {
-                    if conv.finalized_exec_nums.contains(&n)
-                        || conv.highest_finalized_exec_num.is_some_and(|h| n < h)
-                        || (conv.turn_active && conv.highest_finalized_exec_num.is_some_and(|h| n <= h))
-                    {
-                        return Some(AntigravityHookOutcome {
-                            stop_kind: Some(kind),
-                            should_notify_turn: false,
-                            history_record: None,
-                            duplicate_or_stale: true,
-                        });
-                    }
+                if is_stale_or_finalized_exec_num(conv, exec_num) {
+                    return Some(AntigravityHookOutcome {
+                        stop_kind: Some(kind),
+                        should_notify_turn: false,
+                        history_record: None,
+                        duplicate_or_stale: true,
+                    });
                 }
 
                 match kind {
@@ -1779,6 +1798,122 @@ mod antigravity_tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0]["task_id"], id2);
         assert_eq!(jobs[0]["state"], "done");
+    }
+
+    #[test]
+    fn antigravity_delayed_tool_from_finalized_round_is_ignored_without_phantom_working() {
+        let m = AgentStatusMonitor::new();
+        let none = Path::new("Z:/nao-existe");
+        let now = 1_700_000_000_000;
+
+        // Rodada 1 inicia e termina
+        m.apply_antigravity_hook(
+            &json!({"conversationId": "conv-late", "executionNum": 1}),
+            "UserPromptSubmit",
+            now,
+        );
+        let stop1 = json!({
+            "conversationId": "conv-late",
+            "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true
+        });
+        let r1 = m.apply_antigravity_hook(&stop1, "Stop", now + 1000).unwrap();
+        assert!(r1.should_notify_turn);
+        let id1 = r1.history_record.as_ref().unwrap().id.clone();
+
+        // PreToolUse e PostToolUse atrasados da rodada 1 (ja finalizada) devem ser ignorados:
+        // nao reabrem turn_active, nao removem o job terminal e nao criam working fantasma.
+        for event in ["PostToolUse", "PreToolUse", "PostToolUseFailure"] {
+            let late = m
+                .apply_antigravity_hook(
+                    &json!({
+                        "conversationId": "conv-late",
+                        "executionNum": 1,
+                        "tool_name": "run_command",
+                        "tool_input": { "command": "cargo test" }
+                    }),
+                    event,
+                    now + 1500,
+                )
+                .unwrap();
+            assert!(late.duplicate_or_stale, "{event}");
+            assert!(!late.should_notify_turn, "{event}");
+            assert!(late.history_record.is_none(), "{event}");
+
+            let snap = m.snapshot(none, none, now + 1500);
+            assert_eq!(snap["agents"]["antigravity"]["active_count"], 0, "{event}");
+            let jobs = snap["agents"]["antigravity"]["jobs"].as_array().unwrap();
+            assert_eq!(jobs.len(), 1, "{event}");
+            assert_eq!(jobs[0]["task_id"], id1, "{event}");
+            assert_eq!(jobs[0]["state"], "done", "{event}");
+        }
+
+        // Rodada 2 (executionNum 2) abre normalmente e um PostToolUse atrasado da rodada 1
+        // nao sobrescreve a atividade da rodada 2.
+        let r2_pre = m
+            .apply_antigravity_hook(
+                &json!({
+                    "conversationId": "conv-late",
+                    "executionNum": 2,
+                    "tool_name": "write_to_file"
+                }),
+                "PreToolUse",
+                now + 2000,
+            )
+            .unwrap();
+        assert!(!r2_pre.duplicate_or_stale);
+
+        let late_r1_during_r2 = m
+            .apply_antigravity_hook(
+                &json!({
+                    "conversationId": "conv-late",
+                    "executionNum": 1,
+                    "tool_name": "view_file"
+                }),
+                "PostToolUse",
+                now + 2500,
+            )
+            .unwrap();
+        assert!(late_r1_during_r2.duplicate_or_stale);
+        let snap_r2 = m.snapshot(none, none, now + 2500);
+        assert_eq!(snap_r2["agents"]["antigravity"]["active_count"], 1);
+        assert_eq!(snap_r2["agents"]["antigravity"]["jobs"][0]["state"], "working");
+        assert_eq!(snap_r2["agents"]["antigravity"]["jobs"][0]["activity"], "editing");
+    }
+
+    #[test]
+    fn antigravity_duplicate_failure_and_interrupt_mark_duplicate_or_stale() {
+        let m = AgentStatusMonitor::new();
+        let now = 1_700_000_000_000;
+
+        let fail = json!({
+            "conversationId": "conv-err",
+            "executionNum": 1,
+            "terminationReason": "error",
+            "fullyIdle": true
+        });
+        let first_fail = m.apply_antigravity_hook(&fail, "StopFailure", now).unwrap();
+        assert!(!first_fail.should_notify_turn);
+        assert!(!first_fail.duplicate_or_stale);
+
+        let dup_fail = m.apply_antigravity_hook(&fail, "StopFailure", now + 500).unwrap();
+        assert!(!dup_fail.should_notify_turn);
+        assert!(dup_fail.duplicate_or_stale);
+
+        let intr = json!({
+            "conversationId": "conv-intr",
+            "executionNum": 1,
+            "terminationReason": "USER_CANCELED",
+            "fullyIdle": true
+        });
+        let first_intr = m.apply_antigravity_hook(&intr, "Interrupt", now).unwrap();
+        assert!(!first_intr.should_notify_turn);
+        assert!(!first_intr.duplicate_or_stale);
+
+        let dup_intr = m.apply_antigravity_hook(&intr, "Interrupt", now + 500).unwrap();
+        assert!(!dup_intr.should_notify_turn);
+        assert!(dup_intr.duplicate_or_stale);
     }
 
     #[test]
