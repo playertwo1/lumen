@@ -909,3 +909,61 @@ fn status_publish_decision_pending_appeared_or_removed_publishes_immediately() {
         t0 + super::STATUS_IMMEDIATE_MIN_INTERVAL,
     ));
 }
+
+#[test]
+fn antigravity_runtime_records_only_confirmed_ends_and_never_duplicates_turns() {
+    let rt = Esp32Runtime::new(None);
+    let none = std::path::Path::new("Z:/nao-existe");
+    let now = 1_800_000_000_000;
+
+    // Fixture B (fullyIdle: false) -> working, sem notificação de turno, sem histórico
+    let bg = json!({
+        "coucou_agent": "antigravity",
+        "session_id": "conv-rt-1",
+        "executionNum": 1,
+        "terminationReason": "model_stop",
+        "fullyIdle": false
+    });
+    assert!(!super::record_antigravity_hook_in_runtime(&rt, &bg, "StopPending", now));
+
+    // Fixture A (erro sem status) -> error em Agora, sem notificação de concluído, grava error no histórico
+    let err = json!({
+        "coucou_agent": "antigravity",
+        "session_id": "conv-rt-err",
+        "executionNum": 1,
+        "terminationReason": "error",
+        "fullyIdle": true
+    });
+    assert!(!super::record_antigravity_hook_in_runtime(&rt, &err, "StopFailure", now + 1000));
+
+    // Inconclusivo -> não notifica, não grava histórico
+    let inc = json!({
+        "coucou_agent": "antigravity",
+        "session_id": "conv-rt-inc",
+        "executionNum": 1
+    });
+    assert!(!super::record_antigravity_hook_in_runtime(&rt, &inc, "StopInconclusive", now + 2000));
+
+    // Sucesso confirmado + reentrega duplicada -> notifica apenas uma vez, grava apenas 1 vez
+    let ok = json!({
+        "coucou_agent": "antigravity",
+        "session_id": "conv-rt-1",
+        "executionNum": 1,
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": true
+    });
+    assert!(super::record_antigravity_hook_in_runtime(&rt, &ok, "Stop", now + 3000));
+    assert!(!super::record_antigravity_hook_in_runtime(&rt, &ok, "Stop", now + 3500));
+
+    let mut hist = super::agent_history::scan(none, none, now + 4000);
+    rt.antigravity_history.merge_into(&mut hist, now + 4000);
+    let (plain, stats) = super::agent_history::prepare_publish(&mut hist, now + 4000).unwrap();
+    assert_eq!(stats.eligible, 2); // somente conv-rt-err (error) e conv-rt-1 (done)
+    let parsed: Value = serde_json::from_str(&plain).unwrap();
+    let recs = parsed["records"].as_array().unwrap();
+    assert_eq!(recs.len(), 2);
+    assert_eq!(recs[0]["provider"], "antigravity");
+    assert_eq!(recs[0]["state"], "done");
+    assert_eq!(recs[1]["provider"], "antigravity");
+    assert_eq!(recs[1]["state"], "error");
+}

@@ -888,4 +888,55 @@ mod tests {
             assert!(v.get("coucou_kind").is_none(), "{agent} {event}");
         }
     }
+
+    #[test]
+    fn antigravity_stop_fixtures_are_classified_and_error_text_dropped() {
+        let (v_ok, ev_ok) = run(
+            r#"{"conversationId":"c1","executionNum":1,"terminationReason":"NO_TOOL_CALL","fullyIdle":true}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_ok.name, "Stop");
+        assert_eq!(v_ok["session_id"], "c1");
+        assert_eq!(v_ok["executionNum"], 1);
+        assert_eq!(v_ok["fullyIdle"], true);
+
+        let (v_a, ev_a) = run(
+            r#"{"conversationId":"fixture-a","executionNum":1,"terminationReason":"error","fullyIdle":true}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_a.name, "StopFailure");
+        assert_eq!(v_a["session_id"], "fixture-a");
+
+        let (v_b, ev_b) = run(
+            r#"{"conversationId":"fixture-b","executionNum":2,"terminationReason":"model_stop","fullyIdle":false}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_b.name, "StopPending");
+        assert_eq!(v_b["session_id"], "fixture-b");
+
+        let (_, ev_cancel) = run(
+            r#"{"conversationId":"c1","executionNum":3,"terminationReason":"USER_CANCELED","fullyIdle":true}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_cancel.name, "Interrupt");
+
+        let (v_contra, ev_contra) = run(
+            r#"{"conversationId":"c1","executionNum":4,"terminationReason":"NO_TOOL_CALL","fullyIdle":true,"error":"secret error"}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_contra.name, "StopFailure");
+        assert!(v_contra.get("error").is_none());
+
+        let (_, ev_inc) = run(
+            r#"{"conversationId":"c1","executionNum":5}"#,
+            "antigravity",
+            "Stop",
+        );
+        assert_eq!(ev_inc.name, "StopInconclusive");
+    }
 }

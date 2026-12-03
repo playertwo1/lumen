@@ -121,11 +121,75 @@ pub fn fields(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Option<String>
     }
 }
 
-/// The event once the payload is known: a stop that reports an error (Cursor's
-/// `status: "error"`) is a StopFailure.
+/// Classifies an Antigravity `Stop` payload from `terminationReason`, `fullyIdle`,
+/// continuation flags, and contradictory error indicators. Never treats error,
+/// step limits, background work, cancellation, or unknown signals as `Stop`.
+pub fn classify_antigravity_stop(map: &Map<String, Value>) -> &'static str {
+    let reason = map
+        .get("terminationReason")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    let fully_idle = map.get("fullyIdle").and_then(Value::as_bool);
+    let continuation_active = map
+        .get("continuationActive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || map
+            .get("isContinuation")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let has_error_indicator = map
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "error" | "failed" | "failure"))
+        || map.get("is_error").and_then(Value::as_bool) == Some(true)
+        || map.get("error").is_some_and(|e| {
+            !e.is_null()
+                && e != &Value::Bool(false)
+                && e.as_str().map_or(true, |s| !s.trim().is_empty())
+        });
+
+    match reason.as_deref() {
+        Some("user_canceled" | "user_cancelled") => {
+            if has_error_indicator {
+                "StopFailure"
+            } else {
+                "Interrupt"
+            }
+        }
+        _ if has_error_indicator => "StopFailure",
+        Some(
+            "error"
+            | "max_steps_exceeded"
+            | "max_invocations"
+            | "max_forced_invocations"
+            | "max_token_budget_exceeded",
+        ) => "StopFailure",
+        _ if continuation_active => "StopPending",
+        Some("no_tool_call" | "model_stop") => match fully_idle {
+            Some(true) => "Stop",
+            Some(false) => "StopPending",
+            None => "StopInconclusive",
+        },
+        _ if fully_idle == Some(false) => "StopPending",
+        _ => "StopInconclusive",
+    }
+}
+
+/// The event once the payload is known: Antigravity's `Stop` is classified from
+/// its structured fields; other agents keep the Cursor `status: "error"` rule.
 pub fn refine(event: &str, map: &Map<String, Value>) -> String {
-    if event == "Stop" && map.get("status").and_then(Value::as_str) == Some("error") {
-        return "StopFailure".into();
+    if event == "Stop" {
+        if map
+            .get("coucou_agent")
+            .and_then(Value::as_str)
+            .is_some_and(|a| a.eq_ignore_ascii_case("antigravity"))
+        {
+            return classify_antigravity_stop(map).into();
+        }
+        if map.get("status").and_then(Value::as_str) == Some("error") {
+            return "StopFailure".into();
+        }
     }
     event.to_string()
 }
@@ -279,5 +343,151 @@ mod tests {
             assert_eq!(refine("Stop", &obj(json!({ "status": status }))), "Stop");
         }
         assert_eq!(refine("PreToolUse", &obj(json!({ "status": "error" }))), "PreToolUse");
+    }
+
+    #[test]
+    fn antigravity_stop_classifies_success_failure_interrupt_and_inconclusive() {
+        // Success: NO_TOOL_CALL or model_stop with fullyIdle: true and no error/continuation
+        for reason in ["NO_TOOL_CALL", "model_stop"] {
+            assert_eq!(
+                refine(
+                    "Stop",
+                    &obj(json!({
+                        "coucou_agent": "antigravity",
+                        "conversationId": "conv-1",
+                        "executionNum": 1,
+                        "terminationReason": reason,
+                        "fullyIdle": true
+                    }))
+                ),
+                "Stop",
+                "{reason}"
+            );
+        }
+
+        // Spec fixture-a: error without status -> StopFailure
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "conversationId": "fixture-a",
+                    "executionNum": 1,
+                    "terminationReason": "error",
+                    "fullyIdle": true
+                }))
+            ),
+            "StopFailure"
+        );
+
+        // Step / invocation / budget limits -> StopFailure
+        for reason in [
+            "ERROR",
+            "max_steps_exceeded",
+            "MAX_INVOCATIONS",
+            "MAX_FORCED_INVOCATIONS",
+            "MAX_TOKEN_BUDGET_EXCEEDED",
+        ] {
+            assert_eq!(
+                refine(
+                    "Stop",
+                    &obj(json!({
+                        "coucou_agent": "antigravity",
+                        "executionNum": 1,
+                        "terminationReason": reason,
+                        "fullyIdle": true
+                    }))
+                ),
+                "StopFailure",
+                "{reason}"
+            );
+        }
+
+        // Contradictory error indicators override a success terminationReason
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": true,
+                    "error": "boom"
+                }))
+            ),
+            "StopFailure"
+        );
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "terminationReason": "model_stop",
+                    "fullyIdle": true,
+                    "status": "error"
+                }))
+            ),
+            "StopFailure"
+        );
+
+        // Spec fixture-b: background work (fullyIdle: false) or continuationActive -> StopPending
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "conversationId": "fixture-b",
+                    "executionNum": 2,
+                    "terminationReason": "model_stop",
+                    "fullyIdle": false
+                }))
+            ),
+            "StopPending"
+        );
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": true,
+                    "continuationActive": true
+                }))
+            ),
+            "StopPending"
+        );
+
+        // Explicit cancellation -> Interrupt
+        assert_eq!(
+            refine(
+                "Stop",
+                &obj(json!({
+                    "coucou_agent": "antigravity",
+                    "executionNum": 3,
+                    "terminationReason": "USER_CANCELED",
+                    "fullyIdle": true
+                }))
+            ),
+            "Interrupt"
+        );
+
+        // Unknown terminator or missing critical fields -> StopInconclusive
+        for payload in [
+            json!({ "coucou_agent": "antigravity", "executionNum": 4 }),
+            json!({ "coucou_agent": "antigravity", "terminationReason": "NO_TOOL_CALL" }),
+            json!({ "coucou_agent": "antigravity", "terminationReason": "SOMETHING_UNKNOWN", "fullyIdle": true }),
+            json!({ "coucou_agent": "antigravity", "terminationReason": "TERMINAL_CUSTOM_HOOK", "fullyIdle": true }),
+        ] {
+            assert_eq!(refine("Stop", &obj(payload.clone())), "StopInconclusive", "{payload}");
+        }
+
+        // Other providers (Claude, Codex, Cursor) are unaffected
+        assert_eq!(
+            refine("Stop", &obj(json!({ "session_id": "claude-1" }))),
+            "Stop"
+        );
+        assert_eq!(
+            refine("Stop", &obj(json!({ "coucou_agent": "codex", "session_id": "cx-1" }))),
+            "Stop"
+        );
     }
 }

@@ -242,7 +242,7 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     crate::herdr::observe(&payload, &event);
     // Counts for the weekly recap — never the command, path or prompt itself.
     crate::recap::observe(&app, &payload);
-    crate::esp32_bridge::note_agent_hook(&app, &payload, &event);
+    let notify_turn = crate::esp32_bridge::note_agent_hook(&app, &payload, &event);
 
     // Antigravity's PreToolUse: its relay waits for one line (agy_approvals.rs).
     if event == "PreToolUse" && payload.get("coucou_kind").and_then(Value::as_str) == Some(agy_approvals::KIND) {
@@ -264,7 +264,7 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
                 .and_then(Value::as_str)
                 .unwrap_or("Claude");
             let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
-            if matches!(event.as_str(), "Stop" | "Notification") {
+            if (event == "Stop" && notify_turn) || event == "Notification" {
                 crate::esp32_bridge::note_agent_turn(&app, agent, cwd);
             } else if matches!(event.as_str(), "UserPromptSubmit" | "SessionEnd") {
                 crate::esp32_bridge::note_agent_clear(&app);

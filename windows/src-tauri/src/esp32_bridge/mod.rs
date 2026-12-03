@@ -92,6 +92,7 @@ pub struct Esp32Runtime {
     pub agy_quota: Mutex<ClaudeQuotaCache>,
     pub usage_history: Arc<usage_history::UsageHistoryStore>,
     pub max_tracker: Arc<max_tracker::MaxTrackerStore>,
+    pub antigravity_history: Arc<agent_history::AntigravityHistoryStore>,
     pub interactions: Arc<interactions::InteractionStore>,
     pub agent_monitor: Arc<agent_status::AgentStatusMonitor>,
     pub mqtt_state: Arc<mqtt::MqttRuntimeState>,
@@ -139,6 +140,16 @@ impl Esp32Runtime {
                 std::process::id()
             ))
         };
+        let agy_history_path = if app.is_some() {
+            agent_history::default_antigravity_history_path()
+        } else {
+            static AGY_HIST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = AGY_HIST_SEQ.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir().join(format!(
+                "lumen-esp32-rt-agy-history-{}-{n}.json",
+                std::process::id()
+            ))
+        };
         let test_mode = app.is_none();
         Arc::new(Self {
             app,
@@ -154,6 +165,9 @@ impl Esp32Runtime {
             agy_quota: Mutex::new(ClaudeQuotaCache::default()),
             usage_history: Arc::new(usage_history::UsageHistoryStore::new(history_path)),
             max_tracker: Arc::new(max_tracker::MaxTrackerStore::new(max_tracker_path)),
+            antigravity_history: Arc::new(agent_history::AntigravityHistoryStore::new(
+                agy_history_path,
+            )),
             interactions: Arc::new(interactions::InteractionStore::new(true)),
             agent_monitor: Arc::new(agent_status::AgentStatusMonitor::new()),
             mqtt_state,
@@ -651,9 +665,15 @@ fn spawn_agent_history(rt: Arc<Esp32Runtime>, mut shutdown: watch::Receiver<bool
                 continue;
             };
             let at = crate::tasks::now_utc_ms_pub();
+            let agy_history = rt.antigravity_history.clone();
             let history = tokio::task::spawn_blocking(move || {
-                agent_history::scan(&agent_status::default_claude_projects_dir(),
-                                    &agent_status::default_codex_sessions_dir(), at)
+                let mut hist = agent_history::scan(
+                    &agent_status::default_claude_projects_dir(),
+                    &agent_status::default_codex_sessions_dir(),
+                    at,
+                );
+                agy_history.merge_into(&mut hist, at);
+                hist
             }).await;
             let Ok(mut history) = history else { continue; };
             let refresh = last_refresh.map_or(true, |t: Instant| t.elapsed() >= Duration::from_secs(21_600));
@@ -1286,23 +1306,41 @@ pub fn note_claude_plan_usage(
     guard.updated_at = Esp32Runtime::now_secs();
 }
 
+/// Processa um hook do Antigravity no `Esp32Runtime` (Agora + Histórico 24h)
+/// e devolve `true` somente quando um turno deve ser notificado como concluído.
+pub(crate) fn record_antigravity_hook_in_runtime(
+    rt: &Esp32Runtime,
+    payload: &serde_json::Value,
+    event: &str,
+    now_ms: i64,
+) -> bool {
+    let Some(outcome) = rt.agent_monitor.apply_antigravity_hook(payload, event, now_ms) else {
+        return false;
+    };
+    if let Some(rec) = outcome.history_record {
+        rt.antigravity_history
+            .record_confirmed_end(&rec.id, rec.state, rec.ended_at_ms, now_ms);
+    }
+    outcome.should_notify_turn
+}
+
 /// Hooks do Antigravity viram jobs no status dos agentes (ele não grava JSONL).
-pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) {
+/// Para o Antigravity, retorna `true` apenas quando o fim de turno foi confirmado
+/// como sucesso pela primeira vez nesta rodada; para demais agentes, mantém `true`.
+pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) -> bool {
     let agent = payload
         .get("agent")
         .or_else(|| payload.get("coucou_agent"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
     if !agent.eq_ignore_ascii_case("antigravity") {
-        return;
+        return true;
     }
     let Some(rt) = app.try_state::<Arc<Esp32Runtime>>() else {
-        return;
+        return false;
     };
     let now_ms = crate::tasks::now_utc_ms_pub();
-    if let Some(ev) = agent_status::classify_antigravity_hook(payload, event, now_ms) {
-        rt.agent_monitor.apply_external_event("antigravity", ev);
-    }
+    record_antigravity_hook_in_runtime(&rt, payload, event, now_ms)
 }
 
 pub fn note_agent_turn(app: &AppHandle, agent: &str, cwd: &str) {

@@ -113,7 +113,7 @@ function cancelStopTimer(id: string): boolean {
  * that goes takes its sessions with it.
  */
 const busySessions = new WeakMap<object, Map<string, number>>();
-const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending"]);
 // shortcut: a session killed without Stop or SessionEnd counts as busy for 10 min; upgrade to a liveness check if that shows.
 const BUSY_STALE_MS = 10 * 60_000;
 
@@ -735,6 +735,21 @@ function handleHook(island: Island, payload: HookPayload) {
       );
       break;
     }
+
+    case "StopPending":
+      // Background work is still running (e.g. Antigravity fullyIdle: false): stay working, never celebrate.
+      ensurePill();
+      supersedeStop();
+      State.updateTask(agentId, "working");
+      break;
+
+    case "StopInconclusive":
+      // Unknown or incomplete stop signal: return to idle quietly without celebrating or erroring.
+      supersedeStop();
+      if (othersBusy(agentId, sessionId)) break;
+      State.updateTask(agentId, "idle");
+      State.setPillBadge(agentId, null);
+      break;
 
     case "Interrupt":
       // Codex: the user stopped the turn. Back to idle, nothing to celebrate.
