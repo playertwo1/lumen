@@ -4,7 +4,7 @@
 
 ## Relato e comportamento esperado
 
-No campo de conversa do ChatGPT no Windows, com cursor na caixa: segurar o **Alt configurado**, falar, soltar e ver a frase inserida como rascunho na posição do cursor, mantendo o restante do texto. O Lúmen não pressiona Enter, não envia o chat e não precisa de integração com o ChatGPT para colar. Não mudar o atalho por padrão. O relato não estabelece versão instalada, tipo de cliente, nem se a transcrição entrou na área de transferência; confirmar antes de fechar causa.
+No campo de conversa do ChatGPT no Windows, com cursor na caixa: segurar o **Alt configurado**, falar, soltar e ver a frase inserida como rascunho na posição do cursor, mantendo o restante do texto. O Lúmen não pressiona Enter, não envia o chat e não precisa de integração com o ChatGPT para colar. Não mudar o atalho por padrão. **Confirmação do Rafael:** a frase nova aparece ao pressionar Ctrl+V manualmente no campo. Portanto, no caso relatado, captura, transcrição, escrita no clipboard e colagem manual funcionam; falha somente o disparo automático da colagem. O processo Lúmen 0.7.41 foi identificado no Windows. A leitura filtrada do log não permitiu associar um resultado da colagem automática ao episódio, então a causa específica (atalho injetado, modificador ou foco) continua em aberto.
 
 ## Evidência de código
 
@@ -16,7 +16,7 @@ No campo de conversa do ChatGPT no Windows, com cursor na caixa: segurar o **Alt
 ## Primeiro: separar as causas no Windows
 
 1. Em um campo de teste local `textarea` e `contenteditable`, digitar texto fictício antes/depois do cursor. Ditar frase única, soltar, observar estado e resultado; repetir na janela do ChatGPT usada pelo dono, sem enviar. Comparar navegador e desktop se ambos estiverem disponíveis. Não ler conteúdo de uma conversa real para diagnosticar.
-2. Caso a frase não entre, colar manualmente no mesmo campo de teste: **Ctrl+V contém a frase nova** indica transcrição/cópia funcionaram e isola colagem automática/foco; **não contém** pede separar áudio vazio, modelo indisponível ou erro de clipboard. Se o Bloco de Notas funciona e ChatGPT não, seguir o caminho específico do foco/editor, sem reescrever motor de voz.
+2. O teste de Ctrl+V manual já fechou a primeira triagem. Agora comparar o **Ctrl+V automático** no Bloco de Notas/campo web local versus o cliente ChatGPT. Instrumentar somente a liberação real do modificador, estabilidade do foco e o envio do atalho. No campo sintético, observar a ocorrência do evento paste e o valor final do rascunho; assim se distingue tecla enfileirada, paste entregue e texto inserido. Não fazer o usuário repetir Ctrl+V como solução e não alterar o motor de voz.
 3. Registrar somente tempos e códigos de fase (`key_up`, captura, transcrição não vazia, espera liberada/expirada, foco alterado, clipboard ok/falhou, combinação enviada/rejeitada). Sem texto, URL, título de janela, identificador persistente ou conteúdo da área de transferência. Confirmar cliente e atalho usado (Alt esquerdo ou AltGr) apenas se mudarem o diagnóstico.
 
 ## Correção mínima a partir do resultado
@@ -30,4 +30,4 @@ No campo de conversa do ChatGPT no Windows, com cursor na caixa: segurar o **Alt
 
 - Em Windows, 20 ditados de teste com atalho configurado, divididos entre o campo do ChatGPT, editor simples e campo web de teste. Frase entra uma vez, no ponto do cursor, sem Enter, sem perder árvore de foco ou texto que já estava lá. Cobrir português com acentos, trecho selecionado, atalho pressionado durante outra tarefa, dois ditados próximos, atalho sem soltar, AltGr quando aplicável e troca de janela/aba durante a limpeza do texto.
 - Sem captura/resultado ou clipboard recusado: aviso coerente em vez de sucesso falso. Com janela trocada: nenhum texto no destino errado, frase recuperável quando a cópia funcionou. Regressão do atalho de combinação e modo mãos livres. Rodar testes existentes de `KeyLogic` e novos testes com injeção fictícia para decisões de foco/modificadores.
-- Esta revisão é estática. Reproduzir no cliente real antes de atribuir causa ou declarar o bug corrigido. Não mesclar/publicar automaticamente; não enviar mensagens de teste.
+- A falha está confirmada pelo relato e seu teste manual; o mecanismo exato ainda precisa de reprodução instrumentada. Reproduzir no cliente real antes de atribuir causa ou declarar o bug corrigido. Não mesclar/publicar automaticamente; não enviar mensagens de teste.
