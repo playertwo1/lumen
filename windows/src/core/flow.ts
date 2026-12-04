@@ -76,7 +76,8 @@ export interface FlowPrefs {
   speechModel: SpeechModel;
 }
 
-export type SpeechModel = "parakeet" | "whisper";
+export type SpeechModelWeights = "parakeet" | "whisper";
+export type SpeechModel = SpeechModelWeights | "arara_pt_br";
 
 export type ModelState =
   | { state: "missing" }
@@ -92,9 +93,11 @@ export interface ModelsStatus {
   whisperMb?: number;
 }
 
-/** The model dictation listens with: Whisper when chosen and downloaded, else Parakeet (speech::dictation_ready in Rust). */
-export const dictationModel = (s: Pick<FlowStatus, "prefs" | "models">): ModelState =>
-  s.prefs.speechModel === "whisper" && s.models.whisper?.state === "ready" ? s.models.whisper : s.models.parakeet;
+/** Arara shares Whisper weights but never falls back silently to Parakeet. */
+export const dictationModel = (s: (Pick<FlowStatus, "prefs" | "models"> & Partial<Pick<FlowStatus, "platform">>)): ModelState => {
+  if (s.prefs.speechModel === "arara_pt_br" && s.platform !== "linux") return s.models.whisper ?? { state: "missing" };
+  return s.prefs.speechModel === "whisper" && s.models.whisper?.state === "ready" ? s.models.whisper : s.models.parakeet;
+};
 
 export interface FlowStatus {
   prefs: FlowPrefs;
@@ -325,8 +328,8 @@ export const FlowBridge = {
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
   pasteAgain: () => call<void>("flow_paste_again"),
-  download: (model: SpeechModel = "parakeet") => call<void>("flow_models_download", { model }),
-  removeModels: (model: SpeechModel = "parakeet") => call<void>("flow_models_remove", { model }),
+  download: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_download", { model }),
+  removeModels: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_remove", { model }),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),

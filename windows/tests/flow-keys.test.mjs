@@ -40,4 +40,10 @@ test("dictation is ready with Whisper chosen and downloaded, even without Parake
   assert.equal(dictationModel(s("whisper", ready, missing)).state, "ready", "Whisper missing: Parakeet, as in Rust");
   assert.equal(dictationModel(s("parakeet", missing, ready)).state, "missing", "Parakeet chosen: Whisper doesn't count");
   assert.equal(dictationModel(s("whisper", missing, undefined)).state, "missing");
+  assert.equal(dictationModel(s("arara_pt_br", missing, ready)), ready, "Arara shares installed Whisper");
+  assert.equal(dictationModel(s("arara_pt_br", ready, missing)), missing, "Arara does not silently fall back");
+  const downloading = { state: "downloading", fraction: 0.5 };
+  assert.equal(dictationModel(s("arara_pt_br", ready, downloading)), downloading);
+  assert.equal(dictationModel(s("arara_pt_br", ready, undefined)).state, "missing");
+  assert.equal(dictationModel({ ...s("arara_pt_br", ready, missing), platform: "linux" }), ready);
 });
