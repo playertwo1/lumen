@@ -130,7 +130,7 @@ pub struct Prefs {
     pub voice_gender: String,
     /// One short press of the key starts hands-free dictation, instead of two.
     pub one_tap_hands_free: bool,
-    /// The dictation model: "parakeet" or "whisper" (Whisper Large v3 Turbo).
+    /// Desktop dictation: "parakeet", "whisper" or "arara_pt_br" (local PT-BR profile).
     pub speech_model: String,
     /// The pill's command buttons (mochi/buttons.rs), by id, in order. `None` shows them all; an empty list, none.
     pub command_buttons: Option<Vec<String>>,

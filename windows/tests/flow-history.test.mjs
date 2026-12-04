@@ -58,7 +58,7 @@ async function fixture(t, render) {
   await render(page, ctx);
   t.after(() => ctx.onLeave?.());
   await flush();
-  return { page, write: fn => { write = fn; } };
+  return { page, status, write: fn => { write = fn; } };
 }
 
 test("a failed history deletion retains the entry and supports retry", async t => {
@@ -169,4 +169,16 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
   summarySelect.fire("change");
   assert.equal(status.prefs.summaryEngine, "gemini");
   assert.match(page.textContent, /Pronto via Antigravity CLI/);
+});
+
+test("Windows recognition settings show and save the Arara PT-BR choice", async t => {
+  const { page, status } = await fixture(t, flowSettingsPage);
+  const select = page.find("select").find(el => el.textContent.includes("Arara PT-BR"));
+  assert.ok(select, "the third choice is exposed in the existing selector");
+  assert.match(select.textContent, /Parakeet/);
+  assert.match(select.textContent, /Whisper/);
+  select.value = "arara_pt_br";
+  select.fire("change");
+  await flush();
+  assert.equal(status.prefs.speechModel, "arara_pt_br");
 });

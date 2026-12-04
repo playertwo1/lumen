@@ -137,7 +137,41 @@ pub static WHISPER: ModelSet = ModelSet {
     ],
 };
 
-/// Dictation uses Whisper instead of Parakeet (Flow prefs `speechModel`).
+/// The selectable desktop dictation profiles; only Windows exposes Arara.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DictationProfile {
+    Parakeet,
+    Whisper,
+    AraraPtBr,
+}
+
+impl DictationProfile {
+    pub fn from_pref(value: &str) -> Self {
+        match value {
+            "whisper" => Self::Whisper,
+            "arara_pt_br" if cfg!(windows) => Self::AraraPtBr,
+            _ => Self::Parakeet,
+        }
+    }
+
+    pub fn requires_whisper(self) -> bool {
+        self == Self::AraraPtBr
+    }
+
+    pub fn permits_cleanup(self) -> bool {
+        self != Self::AraraPtBr
+    }
+
+    fn uses_whisper(self) -> bool {
+        self != Self::Parakeet
+    }
+
+    fn language_override(self) -> Option<&'static str> {
+        self.requires_whisper().then_some("pt")
+    }
+}
+
+/// Shared voice commands retain the existing standard Whisper or Parakeet choice.
 static DICTATE_WITH_WHISPER: AtomicBool = AtomicBool::new(false);
 
 /// Picks the dictation model; the one no longer used frees its memory.
@@ -387,8 +421,11 @@ pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
     r
 }
 
-fn whisper_slot() -> &'static Mutex<Option<Arc<OfflineRecognizer>>> {
-    static W: OnceLock<Mutex<Option<Arc<OfflineRecognizer>>>> = OnceLock::new();
+// Same model files, with at most one cached recognizer tagged by language.
+type CachedWhisper = Option<(String, Arc<OfflineRecognizer>)>;
+
+fn whisper_slot() -> &'static Mutex<CachedWhisper> {
+    static W: OnceLock<Mutex<CachedWhisper>> = OnceLock::new();
     W.get_or_init(|| Mutex::new(None))
 }
 
@@ -398,24 +435,30 @@ fn whisper_language() -> String {
     if lang.len() == 2 { lang } else { String::new() }
 }
 
-/// The loaded Whisper, loading it on first use.
-fn whisper_recognizer() -> Option<Arc<OfflineRecognizer>> {
+fn cached_whisper(language: &str) -> Option<Arc<OfflineRecognizer>> {
+    let cache = whisper_slot().lock().unwrap();
+    cache.as_ref().filter(|(lang, _)| lang == language).map(|(_, r)| Arc::clone(r))
+}
+
+/// The loaded Whisper for this language, loading it on first use.
+fn whisper_recognizer(language: String) -> Option<Arc<OfflineRecognizer>> {
     touch();
-    if let Some(r) = whisper_slot().lock().unwrap().clone() {
-        return Some(r);
-    }
     if !WHISPER.is_present() {
         return None;
     }
-    let _guard = load_lock().lock().unwrap();
-    if let Some(r) = whisper_slot().lock().unwrap().clone() {
+    if let Some(r) = cached_whisper(&language) {
         return Some(r);
     }
+    let _guard = load_lock().lock().unwrap();
+    if let Some(r) = cached_whisper(&language) {
+        return Some(r);
+    }
+    *whisper_slot().lock().unwrap() = None;
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.whisper = OfflineWhisperModelConfig {
         encoder: Some(WHISPER.path("turbo-encoder.int8.onnx")),
         decoder: Some(WHISPER.path("turbo-decoder.int8.onnx")),
-        language: Some(whisper_language()),
+        language: Some(language.clone()),
         task: Some("transcribe".into()),
         tail_paddings: -1,
         ..Default::default()
@@ -428,19 +471,41 @@ fn whisper_recognizer() -> Option<Arc<OfflineRecognizer>> {
         Some(_) => crate::log::line(format!("Whisper loaded in {:?}", started.elapsed())),
         None => crate::log::line("Whisper could not be loaded"),
     }
-    *whisper_slot().lock().unwrap() = r.clone();
+    *whisper_slot().lock().unwrap() = r.as_ref().map(|r| (language, Arc::clone(r)));
     r
 }
 
-/// Loads the dictation model in the background, so the first dictation is not slowed down.
+fn shared_profile() -> DictationProfile {
+    if whisper_chosen() { DictationProfile::Whisper } else { DictationProfile::Parakeet }
+}
+
+fn profile_language(profile: DictationProfile) -> String {
+    profile.language_override().map(str::to_owned).unwrap_or_else(whisper_language)
+}
+
+/// The desktop Flow profile picked at the start of the recording.
+pub fn profile_ready(profile: DictationProfile) -> bool {
+    (profile.uses_whisper() && WHISPER.is_present())
+        || (!profile.requires_whisper() && PARAKEET.is_present())
+}
+
 pub fn preload() {
+    preload_profile(shared_profile());
+}
+
+/// Loads the selected model while the user is speaking.
+pub fn preload_profile(profile: DictationProfile) {
     touch();
-    if whisper_chosen() {
-        if whisper_slot().lock().unwrap().is_none() {
-            std::thread::spawn(|| {
-                let _ = whisper_recognizer();
+    if profile.uses_whisper() && WHISPER.is_present() {
+        let language = profile_language(profile);
+        if cached_whisper(&language).is_none() {
+            std::thread::spawn(move || {
+                let _ = whisper_recognizer(language);
             });
         }
+        return;
+    }
+    if profile.requires_whisper() {
         return;
     }
     if !PARAKEET.is_present() || recognizer_slot().lock().unwrap().is_some() {
@@ -471,9 +536,11 @@ fn touch() {
                 std::thread::sleep(Duration::from_secs(20));
                 let loaded = recognizer_slot().lock().unwrap().is_some() || whisper_slot().lock().unwrap().is_some();
                 // strong_count 1: only the slot holds it, so no transcription is running.
-                let busy = [recognizer_slot(), whisper_slot()]
-                    .iter()
-                    .any(|s| s.lock().unwrap().as_ref().is_some_and(|r| Arc::strong_count(r) > 1));
+                let parakeet_busy = recognizer_slot().lock().unwrap().as_ref()
+                    .is_some_and(|r| Arc::strong_count(r) > 1);
+                let whisper_busy = whisper_slot().lock().unwrap().as_ref()
+                    .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
+                let busy = parakeet_busy || whisper_busy;
                 if loaded && !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
                     unload();
                     crate::log::line("speech models freed (idle)");
@@ -491,12 +558,16 @@ pub fn unload() {
 
 /// A dictation into text, with the model picked for dictation.
 pub fn transcribe_dictation(samples: &[f32]) -> Option<Transcript> {
-    if whisper_chosen() {
-        if let Some(rec) = whisper_recognizer() {
+    transcribe_profile(shared_profile(), samples)
+}
+
+pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
+    if profile.uses_whisper() {
+        if let Some(rec) = whisper_recognizer(profile_language(profile)) {
             return Some(transcribe_with(&rec, samples));
         }
     }
-    transcribe(samples)
+    if profile.requires_whisper() { None } else { transcribe(samples) }
 }
 
 /// What was said, and each word with its place in the audio.
@@ -627,6 +698,20 @@ pub fn diarize(samples: &[f32]) -> Vec<Turn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arara_is_opt_in_and_does_not_use_shared_whisper_policy() {
+        assert_eq!(DictationProfile::from_pref("whisper"), DictationProfile::Whisper);
+        assert_eq!(DictationProfile::from_pref("unknown"), DictationProfile::Parakeet);
+        assert_eq!(DictationProfile::from_pref("arara_pt_br"),
+            if cfg!(windows) { DictationProfile::AraraPtBr } else { DictationProfile::Parakeet });
+        assert_eq!(DictationProfile::AraraPtBr.language_override(), Some("pt"));
+        assert!(DictationProfile::AraraPtBr.requires_whisper());
+        assert!(!DictationProfile::AraraPtBr.permits_cleanup());
+        assert_eq!(DictationProfile::Whisper.language_override(), None);
+        assert!(!DictationProfile::Whisper.requires_whisper());
+        assert!(DictationProfile::Whisper.permits_cleanup());
+    }
 
     fn toks(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
