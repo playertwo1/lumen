@@ -8,9 +8,13 @@ import {
   FlowBridge,
   clock,
   noteMatches,
+  notesForView,
+  reviewCount,
   speakerColor,
   type CommentSettings,
   type Note,
+  type NotesView,
+  type ReviewAction,
   type NotesState,
   type PersonasState,
 } from "../../core/flow";
@@ -126,6 +130,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let personasState: PersonasState = (await FlowBridge.personasState()) ?? defaultPersonasState();
   let selected: string | null = state.recording ?? state.notes[0]?.id ?? null;
   let tab: "summary" | "transcript" = "summary";
+  // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
+  let view: NotesView = reviewCount(state.notes) > 0 ? "review" : "all";
+  let taskDraft: { id: string; title: string; busy: boolean; error: string } | null = null;
+  let reviewBusy = false;
   let showPersonas = false;
   let startError = "";
   let quickError = "";
@@ -312,6 +320,24 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     );
 
     if (state.notes.length > 0) {
+      listEl.append(
+        h(
+          "div",
+          { class: "notes-view-switch", role: "group", "aria-label": "Filtro de notas" },
+          segmented<NotesView>(
+            [
+              ["review", `Revisar (${reviewCount(state.notes)})`],
+              ["all", "Todas"],
+              ["archived", "Arquivadas"],
+            ],
+            view,
+            (v) => {
+              view = v;
+              drawList();
+            },
+          ),
+        ),
+      );
       listEl.append(h("div", { class: "notes-search-wrap" }, icon("search"), search));
     }
     if (typing) search.focus();
@@ -327,9 +353,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
     } else {
       let day = "";
-      const filtered = state.notes.filter((x) => noteMatches(x, query));
+      const inView = notesForView(state.notes, view);
+      const filtered = inView.filter((x) => noteMatches(x, query));
       if (filtered.length === 0) {
-        itemsWrap.append(h("div", { class: "hub-note", text: "Nenhuma anotação corresponde à busca." }));
+        const empty = query.trim()
+          ? "Nenhuma anotação corresponde à busca."
+          : view === "review"
+            ? "Nada para revisar. Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas."
+            : view === "archived"
+              ? "Nenhuma nota arquivada."
+              : "Nenhuma anotação.";
+        itemsWrap.append(h("div", { class: "hub-note", text: empty }));
       }
       for (const n of filtered) {
         const d = new Date(n.start).toDateString();
@@ -352,6 +386,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               : n.status === "failed"
                 ? t("failed")
                 : `${new Date(n.start).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" })} · ${commentCount} coment.`;
+        const reviewText = n.review === "pending" ? "Para revisar · " : n.review === "archived" ? "Arquivada · " : "";
         const isCurrent = n.id === selected && !showPersonas;
         const item = h(
           "button",
@@ -369,7 +404,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             },
           },
           h("span", { class: "t" }, h("span", { class: "t-label", text: n.title })),
-          h("span", { class: "m", text: meta }),
+          h("span", { class: "m", text: reviewText + meta }),
         );
         if (n.status === "recording") item.querySelector(".m")!.prepend(h("span", { class: "hub-rec inline" }));
         itemsWrap.append(item);
@@ -938,6 +973,34 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         }
       }
     }
+    if (note.status === "ready" || note.status === "failed") {
+      const noteId = note.id;
+      const act = (action: ReviewAction) => () => void runReview(noteId, action);
+      const review = note.review ?? "none";
+      if (review === "pending") {
+        tools.append(button("Manter", act("keep"), "", true));
+      } else if (review !== "archived") {
+        tools.append(button("Enviar para revisão", act("send"), "", true));
+      }
+      if (review === "archived") {
+        tools.append(button("Restaurar", act("restore"), "", true));
+      } else {
+        tools.append(button("Arquivar", act("archive"), "", true));
+      }
+      if (note.status === "ready" && !note.taskId) {
+        tools.append(
+          button(
+            "Virar tarefa…",
+            () => {
+              taskDraft = { id: noteId, title: note.title, busy: false, error: "" };
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+        );
+      }
+    }
     if (note.status !== "recording") {
       tools.append(
         iconButton("trash", t("Delete"), () => {
@@ -955,6 +1018,56 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     tools.append(copied);
+
+    const reviewStatus =
+      note.review === "pending"
+        ? "Esta nota está em Revisar."
+        : note.review === "archived"
+          ? "Esta nota está arquivada: fora da lista padrão, com texto e exportação preservados."
+          : "";
+    if (reviewStatus) confirm.append(h("div", { class: "hub-note", role: "status", text: reviewStatus }));
+    if (note.taskId) {
+      confirm.append(
+        h(
+          "div",
+          { class: "hub-note", role: "status" },
+          "Tarefa criada a partir desta nota. ",
+          button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
+        ),
+      );
+    }
+    if (taskDraft && taskDraft.id === note.id && !note.taskId) {
+      const draft = taskDraft;
+      const input = h("input", {
+        class: "hub-input",
+        type: "text",
+        maxlength: "200",
+        "aria-label": "Título da tarefa",
+      }) as HTMLInputElement;
+      input.value = draft.title;
+      input.addEventListener("input", () => (draft.title = input.value));
+      const ok = button(draft.busy ? "Criando…" : "Criar tarefa", () => void confirmTask(draft), "", true);
+      ok.disabled = draft.busy;
+      confirm.append(
+        h(
+          "div",
+          { class: "hub-note notes-confirm-banner", role: "group", "aria-label": "Confirmar tarefa" },
+          h("span", { class: "notes-confirm-text", text: "Criar uma tarefa com este título?" }),
+          input,
+          ok,
+          button(
+            "Cancelar",
+            () => {
+              taskDraft = null;
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+        ),
+      );
+      if (draft.error) confirm.append(h("div", { class: "hub-warn", role: "alert", text: draft.error }));
+    }
 
     docSheet.append(
       h(
@@ -1051,6 +1164,45 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   let todoTaskError = "";
+
+  /** Manter / Arquivar / Restaurar / Enviar: só atualiza a tela com o que o disco confirmou. */
+  async function runReview(id: string, action: ReviewAction): Promise<void> {
+    if (reviewBusy) return;
+    reviewBusy = true;
+    actionError = "";
+    try {
+      const next = await FlowBridge.setNoteReview(id, action);
+      state.notes = state.notes.map((n) => (n.id === id ? next : n));
+    } catch (err) {
+      actionError = String(err).replace(/^Error:\s*/, "");
+    } finally {
+      reviewBusy = false;
+      if (!left) {
+        drawList();
+        drawDetail();
+      }
+    }
+  }
+
+  /** Cria a tarefa uma única vez: o botão fica travado até a resposta; erro mantém a nota pendente. */
+  async function confirmTask(draft: { id: string; title: string; busy: boolean; error: string }): Promise<void> {
+    if (draft.busy) return;
+    draft.busy = true;
+    draft.error = "";
+    drawDetail();
+    try {
+      const next = await FlowBridge.noteToTask(draft.id, draft.title);
+      state.notes = state.notes.map((n) => (n.id === draft.id ? next : n));
+      taskDraft = null;
+    } catch (err) {
+      draft.busy = false;
+      draft.error = String(err).replace(/^Error:\s*/, "");
+    }
+    if (!left) {
+      drawList();
+      drawDetail();
+    }
+  }
 
   function convertTodo(noteId: string, todoId: string): void {
     todoTaskError = "";
