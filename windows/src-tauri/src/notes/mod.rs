@@ -1667,6 +1667,8 @@ pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, t
     let excerpt = taker.note(&id).map(|n| n.title).unwrap_or_default();
     let note = {
         // Lock preso durante a criação: clique duplo não cria duas tarefas.
+        // Ordem de locks: `notes` -> `tasks.local`. O módulo de tarefas nunca toca em `notes`
+        // (nem os eventos que ele emite têm ouvinte em Rust), então não há inversão nem reentrada.
         let mut notes = taker.notes.lock().unwrap();
         note_to_task(
             &mut notes,
@@ -2316,3 +2318,115 @@ mod review_tests {
         assert!(note_to_task(&mut notes, "zzz", "ok", || None, ok, |_| Ok(())).is_err());
     }
 }
+
+/// Baseline sintético da A0 (docs/roadmap/anotador-inbox-busca.md). Não roda no
+/// `cargo test` normal: `cargo test --lib --release notes::baseline_tests -- --ignored --nocapture`.
+/// Usa só notas fictícias numa pasta temporária.
+#[cfg(test)]
+mod baseline_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn synthetic(i: usize) -> Note {
+        let lines: Vec<serde_json::Value> = (0..12)
+            .map(|k| {
+                serde_json::json!({
+                    "id": format!("l{i}-{k}"), "speaker": "Eu", "start": k as f64 * 5.0, "end": k as f64 * 5.0 + 4.0,
+                    "text": format!("Ideia fictícia número {i}, trecho {k}: revisar o plano do projeto exemplo e comprar café.")
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": format!("nota-{i:05}"), "title": format!("Anotação fictícia {i}"), "start": 1_000_000 + i as u64,
+            "status": "ready", "summary": format!("Resumo fictício da nota {i} sobre o projeto exemplo."),
+            "key_points": ["ponto um", "ponto dois"], "lines": lines, "origin": "text"
+        }))
+        .unwrap()
+    }
+
+    fn pct(v: &mut [f64], p: f64) -> f64 {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[((v.len() as f64 * p).ceil() as usize).saturating_sub(1).min(v.len() - 1)]
+    }
+
+    #[test]
+    #[ignore]
+    fn baseline_100_1000_5000() {
+        for n in [100usize, 1000, 5000] {
+            let root = std::env::temp_dir().join(format!("lumen-notes-baseline-{n}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let t = Instant::now();
+            for i in 0..n {
+                let note = synthetic(i);
+                persist_note(&root.join(&note.id), &note).unwrap();
+            }
+            let write_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+            // Abertura lógica: o mesmo laço de `setup` (read_dir + parse + ordenação).
+            // Não limpa o cache de arquivos do SO, então é o melhor caso de disco.
+            let t = Instant::now();
+            let mut notes: Vec<Note> = Vec::new();
+            for entry in std::fs::read_dir(&root).unwrap().flatten() {
+                let text = std::fs::read_to_string(entry.path().join("note.json")).unwrap();
+                notes.push(serde_json::from_str::<Note>(&text).unwrap());
+            }
+            notes.sort_by(|a, b| b.start.cmp(&a.start));
+            let load_ms = t.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(notes.len(), n);
+
+            // `notes_state`: clone da lista + serialização para o front.
+            let mut state = Vec::new();
+            let mut bytes = 0;
+            for _ in 0..20 {
+                let t = Instant::now();
+                let copy = notes.clone();
+                let json = serde_json::to_string(&copy).unwrap();
+                bytes = json.len();
+                state.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            // Varredura textual ingênua (referência para a busca da A2), 50 consultas após aquecimento.
+            let queries = ["projeto exemplo", "café", "número 777", "resumo fictício da nota 42", "inexistente"];
+            let mut scan = Vec::new();
+            for round in 0..60 {
+                let q = queries[round % queries.len()].to_lowercase();
+                let t = Instant::now();
+                let hits = notes
+                    .iter()
+                    .filter(|n| {
+                        n.title.to_lowercase().contains(&q)
+                            || n.summary.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                            || n.lines.iter().any(|l| l.text.to_lowercase().contains(&q))
+                    })
+                    .count();
+                std::hint::black_box(hits);
+                if round >= 10 {
+                    scan.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+
+            // Uma mudança de revisão (gravação atômica de uma nota).
+            let mut review = Vec::new();
+            for i in 0..30 {
+                let t = Instant::now();
+                persist_note(&root.join(&notes[i].id), &notes[i]).unwrap();
+                review.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            println!(
+                "BASELINE n={n}: escrita_total={write_ms:.0}ms carga_setup={load_ms:.1}ms estado_json={:.2}MB \
+                 estado(clone+serde) p50={:.1}ms p95={:.1}ms | varredura p50={:.2}ms p95={:.2}ms | salvar_1_nota p50={:.2}ms p95={:.2}ms",
+                bytes as f64 / 1e6,
+                pct(&mut state.clone(), 0.5),
+                pct(&mut state, 0.95),
+                pct(&mut scan.clone(), 0.5),
+                pct(&mut scan, 0.95),
+                pct(&mut review.clone(), 0.5),
+                pct(&mut review, 0.95),
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
