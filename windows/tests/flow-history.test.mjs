@@ -171,6 +171,24 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
   assert.match(page.textContent, /Pronto via Antigravity CLI/);
 });
 
+test("the Windows settings preview a chosen bird and save the independent preference", async t => {
+  const f = await fixture(t, flowSettingsPage);
+  const select = f.page.find("select").find(el => el.getAttribute("aria-label") === "Mascote da pílula");
+  assert.ok(select);
+  assert.match(select.textContent, /Sem mascote.*Canindé.*Azul.*Vermelha.*De-lear.*Maracanã/);
+  assert.equal(f.page.find(".pill-mascot").length, 0);
+  select.value = "maracana";
+  select.fire("change");
+  await flush();
+  assert.equal(f.status?.prefs?.pillMascot, "maracana");
+  assert.equal(f.page.find(".pill-mascot")[0].dataset.mascot, "maracana");
+  select.value = "none";
+  select.fire("change");
+  await flush();
+  assert.equal(f.status?.prefs?.pillMascot, "none");
+  assert.equal(f.page.find(".pill-mascot").length, 0);
+});
+
 test("Windows recognition settings show and save the Arara PT-BR choice", async t => {
   const { page, status } = await fixture(t, flowSettingsPage);
   const select = page.find("select").find(el => el.textContent.includes("Arara PT-BR"));

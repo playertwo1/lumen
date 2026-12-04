@@ -1,0 +1,190 @@
+//! A local, best-effort preview. Nothing here touches the final transcript.
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
+
+use tauri::AppHandle;
+
+use super::pill::{self, LivePreview};
+use crate::speech::{self, DictationProfile, SAMPLE_RATE};
+
+const SECOND: usize = SAMPLE_RATE as usize;
+const MAX_PCM: usize = 5 * SECOND;
+const MIN_PCM: usize = SECOND * 12 / 10;
+const TAIL: usize = SECOND * 55 / 100;
+const GROWTH: usize = SECOND * 11 / 10;
+const LEVEL: f32 = 0.008;
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+struct Permit;
+impl Permit {
+    fn try_acquire() -> Option<Self> {
+        BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self)
+    }
+}
+impl Drop for Permit {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Default)]
+struct Session {
+    closed: bool,
+    disabled: bool,
+    cursor: usize,
+    requested: usize,
+    probe: Option<Instant>,
+    stable: String,
+}
+
+/// The preview listens with the profile picked when the recording began.
+pub struct Preview {
+    session: Arc<Mutex<Session>>,
+    profile: DictationProfile,
+}
+
+impl Preview {
+    pub fn new(profile: DictationProfile) -> Self {
+        Self { session: Arc::default(), profile }
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let mut session = self.session.lock().unwrap();
+        session.closed = true;
+        session.stable.clear();
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Slice {
+    Wait,
+    Skip(usize),
+    Text { end: usize, boundary: bool },
+}
+
+fn select(samples: &[f32], cursor: usize, requested: usize) -> Slice {
+    let end = samples.len().min(cursor.saturating_add(MAX_PCM));
+    if end.saturating_sub(cursor) < MIN_PCM {
+        return Slice::Wait;
+    }
+    let part = &samples[cursor..end];
+    let ready = part.len() == MAX_PCM;
+    // Short RMS frames avoid treating a single click as continued speech.
+    let frame = SECOND / 50;
+    let speech_end = part.chunks_exact(frame).rposition(|chunk| {
+        chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= LEVEL * LEVEL
+    }).map(|i| (i + 1) * frame);
+    let Some(last_voice) = speech_end else { return Slice::Skip(end) };
+    let boundary = ready || part.len() - last_voice >= TAIL;
+    if !boundary && end.saturating_sub(requested.max(cursor)) < GROWTH {
+        return Slice::Wait;
+    }
+    Slice::Text { end, boundary }
+}
+
+fn tail(text: &str, max: usize) -> String {
+    let mut chars = text.char_indices().rev().skip(max);
+    let Some((i, _)) = chars.next() else { return text.trim().into() };
+    text[i..].chars().skip(1).collect::<String>().trim_start().into()
+}
+
+impl Preview {
+    pub fn tick(&self, app: &AppHandle, samples: &[f32]) {
+        if BUSY.load(Ordering::Acquire) {
+            return;
+        }
+        let (permit, pcm, end, boundary) = {
+            let Ok(mut session) = self.session.try_lock() else { return };
+            if session.closed || session.disabled
+                || session.probe.is_some_and(|last| last.elapsed() < Duration::from_millis(220))
+            {
+                return;
+            }
+            session.probe = Some(Instant::now());
+            match select(samples, session.cursor, session.requested) {
+                Slice::Wait => return,
+                Slice::Skip(end) => {
+                    session.cursor = end;
+                    return;
+                }
+                Slice::Text { end, boundary } => {
+                    let Some(permit) = Permit::try_acquire() else { return };
+                    session.requested = end;
+                    (permit, samples[session.cursor..end].to_vec(), end, boundary)
+                }
+            }
+        };
+        let session = Arc::clone(&self.session);
+        let profile = self.profile;
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("lumen-dictation-preview".into()).spawn(move || {
+            let _permit = permit;
+            // Check once before and again after inference: cancellation never revives old text.
+            if session.lock().unwrap().closed {
+                return;
+            }
+            let start = Instant::now();
+            let result = speech::transcribe_profile_exact(profile, &pcm);
+            let mut session = session.lock().unwrap();
+            if session.closed {
+                return;
+            }
+            if start.elapsed() > Duration::from_millis(1800) || result.is_none() {
+                session.disabled = true;
+                pill::update(&app, |s| s.live_preview = None);
+                return;
+            }
+            let text = tail(&result.unwrap().text, 230);
+            let mut provisional = text;
+            if boundary {
+                if !provisional.is_empty() {
+                    if !session.stable.is_empty() {
+                        session.stable.push(' ');
+                    }
+                    session.stable.push_str(&provisional);
+                    session.stable = tail(&session.stable, 360);
+                    provisional.clear();
+                }
+                session.cursor = end;
+            }
+            let confirmed = session.stable.clone();
+            let show = !confirmed.is_empty() || !provisional.is_empty();
+            pill::update(&app, |s| {
+                if matches!(s.phase.as_str(), "listening" | "locked") && s.edge != "hidden" {
+                    s.live_preview = show.then_some(LivePreview { confirmed, provisional });
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_waits_then_marks_a_pause_as_a_confirmed_boundary() {
+        let mut audio = vec![0.1; SECOND];
+        assert_eq!(select(&audio, 0, 0), Slice::Wait);
+        audio.extend(vec![0.1; SECOND / 2]);
+        assert_eq!(select(&audio, 0, 0), Slice::Text { end: audio.len(), boundary: false });
+        assert_eq!(select(&audio, 0, audio.len()), Slice::Wait);
+        audio.extend(vec![0.0; TAIL]);
+        assert_eq!(select(&audio, 0, SECOND * 3 / 2), Slice::Text { end: audio.len(), boundary: true });
+        assert_eq!(select(&audio, audio.len(), audio.len()), Slice::Wait);
+    }
+
+    #[test]
+    fn silence_skips_and_long_speech_never_copies_unbounded_audio() {
+        assert_eq!(select(&vec![0.0; SECOND * 3], 0, 0), Slice::Skip(SECOND * 3));
+        assert_eq!(select(&vec![0.1; SECOND * 60], 0, 0), Slice::Text { end: MAX_PCM, boundary: true });
+        assert_eq!(tail("Olá, João!", 5), "João!");
+    }
+}

@@ -9,6 +9,7 @@ import { CommandButtons, FlowBridge, flowKeyId, type Edge, type FlowKey, type Mo
 import { comboFromKeys } from "../keys";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
+import { drawPillMascot, knownPillMascot, pillMascots } from "../../pill/mascot";
 import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, segmented, select, toggle } from "../ui";
 
 const modelState = (models: ModelsStatus, which: SpeechModelWeights): ModelState =>
@@ -187,6 +188,28 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Recognition ──
   page.append(label(t("Recognition")));
+  const mascotSample = h("span", { class: "mascot-sample", "aria-hidden": "true" });
+  const showMascot = (choice: unknown) => {
+    const sprite = drawPillMascot(choice);
+    mascotSample.replaceChildren(...(sprite ? [sprite] : []));
+    mascotSample.hidden = !sprite;
+  };
+  const mascotSelect = select(pillMascots.map(([id, text]) => [id, text]), knownPillMascot(prefs.pillMascot), (id) => {
+    showMascot(id);
+    void ctx.setPrefs(p => (p.pillMascot = id));
+  });
+  mascotSelect.setAttribute("aria-label", "Mascote da pílula");
+  showMascot(prefs.pillMascot);
+  const previewSetting = status.platform === "windows" ? [
+    divider(),
+    row("Texto ao vivo na pílula",
+      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
+      toggle(prefs.livePreview ?? false, (on) => void ctx.setPrefs(p => (p.livePreview = on)))),
+    divider(),
+    row("Mascote da pílula",
+      "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
+      h("span", { class: "mascot-setting" }, mascotSample, mascotSelect)),
+  ] : [];
   const speechModels: [SpeechModel, string][] = [["parakeet", "Parakeet (rápido)"], ["whisper", "Whisper Large v3 Turbo (mais preciso)"]];
   const supportsArara = status.platform === "windows";
   if (supportsArara) speechModels.push(["arara_pt_br", "Arara PT-BR (Whisper local)"]);
@@ -203,6 +226,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima. Só o Whisper padrão volta para Parakeet se o modelo faltar."
         : "Se o Whisper não estiver baixado, o ditado usa o Parakeet.",
       select(speechModels, selectedModel, (model) => void ctx.setPrefs((p) => (p.speechModel = model)))),
+    ...previewSetting,
     h("div", { class: "hub-note", text: t("Your voice never leaves this computer: Parakeet turns it into text here, and the recording is dropped as soon as it is pasted.") }),
     h("div", { class: "hub-note", text: "O texto ditado é colado no campo em que você está digitando e também fica na área de transferência, então Ctrl+V cola de novo." }),
   )));

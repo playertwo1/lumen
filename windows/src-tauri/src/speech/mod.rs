@@ -137,6 +137,12 @@ pub static WHISPER: ModelSet = ModelSet {
     ],
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Parakeet,
+    Whisper,
+}
+
 /// The selectable desktop dictation profiles; only Windows exposes Arara.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DictationProfile {
@@ -164,6 +170,11 @@ impl DictationProfile {
 
     fn uses_whisper(self) -> bool {
         self != Self::Parakeet
+    }
+
+    /// The only engine this profile may run on; nothing stands in for it.
+    pub fn exact_engine(self) -> Engine {
+        if self.uses_whisper() { Engine::Whisper } else { Engine::Parakeet }
     }
 
     fn language_override(self) -> Option<&'static str> {
@@ -570,6 +581,18 @@ pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<
     if profile.requires_whisper() { None } else { transcribe(samples) }
 }
 
+/// Like `transcribe_profile`, but never swaps the engine: None when the
+/// profile's own model is missing or fails to load (used by the live preview).
+pub fn transcribe_profile_exact(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
+    if !profile_ready(profile) {
+        return None;
+    }
+    match profile.exact_engine() {
+        Engine::Whisper => whisper_recognizer(profile_language(profile)).map(|rec| transcribe_with(&rec, samples)),
+        Engine::Parakeet => transcribe(samples),
+    }
+}
+
 /// What was said, and each word with its place in the audio.
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
@@ -711,6 +734,13 @@ mod tests {
         assert_eq!(DictationProfile::Whisper.language_override(), None);
         assert!(!DictationProfile::Whisper.requires_whisper());
         assert!(DictationProfile::Whisper.permits_cleanup());
+    }
+
+    #[test]
+    fn each_profile_has_one_exact_engine() {
+        assert_eq!(DictationProfile::Parakeet.exact_engine(), Engine::Parakeet);
+        assert_eq!(DictationProfile::Whisper.exact_engine(), Engine::Whisper);
+        assert_eq!(DictationProfile::AraraPtBr.exact_engine(), Engine::Whisper);
     }
 
     fn toks(list: &[&str]) -> Vec<String> {

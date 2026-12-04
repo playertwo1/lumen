@@ -74,6 +74,8 @@ export interface FlowPrefs {
   commandButtons: string[] | null;
   /** The dictation model. */
   speechModel: SpeechModel;
+  livePreview: boolean;
+  pillMascot?: import("../pill/mascot").PillMascot;
 }
 
 export type SpeechModelWeights = "parakeet" | "whisper";
@@ -299,6 +301,8 @@ export interface PillState {
   /** "wayland" where the desktop holds the shortcut. */
   key: FlowKeyId;
   noteStartedAt: number | null;
+  livePreview?: { confirmed: string; provisional: string } | null;
+  mascot?: import("../pill/mascot").PillMascot;
   announcement: Announcement | null;
   enabled: boolean;
   /** « OK Coucou » is talking with you. */
