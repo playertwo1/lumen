@@ -23,6 +23,8 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 
 ## Pendências do dono (validação real)
 
+- **Relato do dono sobre a 0.7.42 (2026-12-04, instalada por cima da 0.7.41)**: (1) a prévia ao vivo na pílula **não apareceu**; (2) o mascote apareceu e o perfil Arara PT-BR foi escolhido, mas não pediu nenhum download, o que o dono achou estranho: o perfil usa o motor Whisper (`requires_whisper`), então pode estar reaproveitando um modelo já baixado; confirmar de onde vem o modelo; (3) o Alt insere o texto de forma irregular: na primeira vez não foi ao campo, na segunda foi; (4) imagem e arquivo na área de transferência ok. Os itens 1 e 3 estão abertos.
+
 - **Ditado, Anotador e persistência (0.7.42, 2026-12-04)**: instalar a `0.7.42` e conferir no Windows o ditado Arara PT-BR com prévia ao vivo na pílula (e as ararinhas), o Alt inserindo no campo ativo com o clipboard restaurado (imagem ou arquivo na área de transferência não pode virar texto vazio), Revisar no Anotador (manter, arquivar, restaurar e virar tarefa só depois de confirmar) e que falha de escrita não descarta gravações nem tarefas. A release saiu sem preflight em branch; o upgrade sintético MSI/NSIS passou no workflow da tag.
 
 - **Traduções do Windows (0.7.40)**: conferir Configurações, Ilha, erros e plurais em português no app instalado. A abertura a frio ficou sem medição.
