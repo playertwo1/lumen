@@ -727,11 +727,12 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
         return Err(t("The recording of this call is gone."));
     }
     let me = t("Me");
-    // No system sound recorded: it is an idea, one voice.
-    let profile = if system_path.exists() { None } else { idea_profile(app) };
+    // An idea is one voice (its empty system.wav is created anyway): the note says which it is.
+    let idea = taker.notes.lock().unwrap().iter().any(|n| n.id == id && n.origin.as_deref() == Some("voice"));
+    let profile = if idea { idea_profile(app) } else { None };
     let (mine, mic_samples) = words_in(&mic_path, profile)?;
-    let (theirs, system_samples) = words_in(&system_path, None)?;
-    let built = if !system_path.exists() {
+    let (theirs, system_samples) = if idea { (Vec::new(), Vec::new()) } else { words_in(&system_path, None)? };
+    let built = if idea || !system_path.exists() {
         // Anotador por voz: apenas a fala do usuário no microfone.
         builder::build(&mine, &[], &[], &me, person_name)
     } else if theirs.len() >= 5 {

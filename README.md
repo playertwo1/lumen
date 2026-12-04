@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.44`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) | 4 dez. 2026 | Ditar ideia termina sem erro com o modelo do ditado |
 | [`windows-v0.7.43`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.43) | 4 dez. 2026 | Anotador dita ideias com o modelo do ditado; logs de diagnóstico da prévia e do Alt |
 | [`windows-v0.7.42`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.42) | 4 dez. 2026 | Ditado Arara PT-BR com prévia ao vivo e Alt no campo ativo; Anotador com Revisar |
 | [`windows-v0.7.41`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.41) | 30 nov. 2026 | Resumos privados do trabalho dos agentes no Bento |

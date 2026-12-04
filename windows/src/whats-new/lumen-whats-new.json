@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.44",
+      "items": [
+        {
+          "icon": "bug",
+          "title": { "pt-BR": "Ditar ideia termina sem erro" },
+          "detail": { "pt-BR": "Ao parar, a ideia é transcrita com o modelo do ditado. Gravações que falharam podem usar Tentar novamente." }
+        }
+      ]
+    },
+    {
       "version": "0.7.43",
       "items": [
         {

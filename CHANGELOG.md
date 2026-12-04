@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.44 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Ditar ideia termina sem erro:** na 0.7.43 a escuta usava o modelo do ditado, mas ao parar a transcrição final ainda caía no Parakeet e falhava com "Baixe primeiro o modelo de voz". Toda ideia cria um `system.wav` vazio, e o Lumen o tomava por chamada. Agora a nota diz que é uma ideia: a transcrição final usa o modelo do ditado, ignora o áudio do sistema e não depende do Parakeet. Gravações que já falharam podem usar **Tentar novamente**.
+
 ## Windows 0.7.43 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Anotador: ditar ideia com o modelo do ditado:** no Windows, "Ditar ideia" passa a usar o modelo de ditado escolhido (Arara PT-BR ou Whisper) em vez de exigir o Parakeet, e o cartão que pedia o download do Parakeet some quando o Whisper já está baixado. Notas de chamada continuam no Parakeet.
