@@ -30,7 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use self::model::{
     alarm_timestamp_ms_for, format_date, is_valid_date, is_valid_time, known_time_zone,
     local_parts_at, now_utc_ms, parse_date, utc_ms_from_local, TodoItem, TodoPriority,
-    TodoProposal, TodoRecurrence, TodoShortcutSettings, TODO_ALARM_SNOOZE_MINUTES,
+    TodoProposal, TodoRecurrence, TodoShortcutSettings, TodoSource, TODO_ALARM_SNOOZE_MINUTES,
     TODO_DEFAULT_ALERT_MINUTES,
 };
 use self::store::{CreateTaskInput, TaskStore, ToggleDoneOutcome, UpdateTaskInput};
@@ -756,6 +756,36 @@ pub fn create_plain(app: &AppHandle, text: String) -> Result<TodoItem, String> {
         .lock()
         .unwrap()
         .create_and_enqueue(plain_task_input(text), now_utc_ms())?;
+    let _ = mgr.wake_tx.send(());
+    let _ = mgr.sync_wake_tx.send(());
+    emit_tasks_changed(app);
+    emit_task_sync_state(app, &mgr);
+    Ok(item)
+}
+
+/// Tarefa já criada com origem em (`session_id`, `item_id`), se houver .
+pub fn find_by_source(app: &AppHandle, session_id: &str, item_id: &str) -> Option<String> {
+    let mgr = get(app)?;
+    let local = mgr.local.lock().unwrap();
+    local
+        .store
+        .all_items()
+        .iter()
+        .find(|i| i.source.as_ref().is_some_and(|s| s.session_id == session_id && s.item_id == item_id))
+        .map(|i| i.id.clone())
+}
+
+/// Como `create_plain`, guardando de qual nota a tarefa veio.
+pub fn create_from_note(app: &AppHandle, text: String, note_id: &str, item_id: &str, excerpt: &str) -> Result<TodoItem, String> {
+    let mgr = get(app).ok_or_else(|| "Gerenciador de tarefas indisponível.".to_string())?;
+    let mut input = plain_task_input(text);
+    input.source = Some(TodoSource {
+        session_id: note_id.to_string(),
+        item_id: item_id.to_string(),
+        excerpt: excerpt.to_string(),
+        clock: None,
+    });
+    let item = mgr.local.lock().unwrap().create_and_enqueue(input, now_utc_ms())?;
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
     emit_tasks_changed(app);

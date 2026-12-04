@@ -37,6 +37,56 @@ pub enum Status {
     Failed,
 }
 
+/// Estado de revisão da nota (Revisar / Manter / Arquivar). Separado do `Status`
+/// técnico da gravação. Notas antigas (sem o campo) ficam em `None`: só aparecem em
+/// "Todas" e nunca viram pendência sozinhas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Review {
+    #[default]
+    None,
+    Pending,
+    Kept,
+    Archived,
+}
+
+/// Ação explícita sobre o estado de revisão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewAction {
+    Send,
+    Keep,
+    Archive,
+    Restore,
+}
+
+impl ReviewAction {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "send" => Ok(Self::Send),
+            "keep" => Ok(Self::Keep),
+            "archive" => Ok(Self::Archive),
+            "restore" => Ok(Self::Restore),
+            _ => Err("Ação de revisão desconhecida.".into()),
+        }
+    }
+}
+
+/// Aplica a ação a uma nota. Nota gravando/processando não muda de estado.
+fn apply_review(note: &mut Note, action: ReviewAction) -> Result<(), String> {
+    if matches!(note.status, Status::Recording | Status::Processing) {
+        return Err("Espere a nota terminar de ser gravada e transcrita.".into());
+    }
+    note.review = match (action, note.review) {
+        (ReviewAction::Send, _) => Review::Pending,
+        (ReviewAction::Keep, _) => Review::Kept,
+        (ReviewAction::Archive, _) => Review::Archived,
+        // Restaurar devolve a nota para "Todas" (mantida), não para Revisar.
+        (ReviewAction::Restore, Review::Archived) => Review::Kept,
+        (ReviewAction::Restore, other) => other,
+    };
+    Ok(())
+}
+
 /// A call noted by the Notetaker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +123,15 @@ pub struct Note {
     pub comments: Vec<personas::NoteComment>,
     #[serde(default)]
     pub comment_hash: Option<String>,
+    /// Revisar / Manter / Arquivar. Só local: não entra no envelope de sync.
+    #[serde(default)]
+    pub review: Review,
+    /// De onde a nota veio: "text", "voice" ou "meeting". Ausente em notas antigas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// Tarefa criada a partir da nota inteira (chave de idempotência).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 /// One side of the call being written to disk, with what the live transcript
@@ -403,6 +462,9 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         start_local: stamp,
         comments: Vec::new(),
         comment_hash: None,
+        review: Review::None,
+        origin: Some(if idea { "voice" } else { "meeting" }.to_string()),
+        task_id: None,
     };
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
@@ -608,6 +670,12 @@ fn process(app: &AppHandle, id: &str) {
     }
     taker.working.lock().unwrap().retain(|w| w != id);
     if result.is_ok() {
+        // Captura rápida por voz concluída entra em Revisar (reuniões e legado não).
+        taker.change(app, id, |n| {
+            if n.origin.as_deref() == Some("voice") && n.review == Review::None {
+                n.review = Review::Pending;
+            }
+        });
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", id);
         let engine = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.summary_engine).unwrap_or_default();
         if engine != SummaryEngine::Off {
@@ -915,6 +983,9 @@ fn create_text_note_record(
         start_local: stamp,
         comments: Vec::new(),
         comment_hash: None,
+        review: Review::Pending,
+        origin: Some("text".to_string()),
+        task_id: None,
     }
 }
 
@@ -1544,6 +1615,75 @@ pub fn notes_virar_tarefa(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Stri
     Ok(note)
 }
 
+/// Manter / Arquivar / Restaurar / Enviar para revisão. Grava antes de publicar:
+/// se o disco falhar, o estado anterior continua e o erro volta para a tela.
+#[tauri::command]
+pub fn notes_set_review(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, action: String) -> Result<Note, String> {
+    let action = ReviewAction::parse(&action)?;
+    let mut result = Ok(());
+    let note = taker.try_change(&app, &id, |n| result = apply_review(n, action))?;
+    result.map(|_| note)
+}
+
+/// Cria uma tarefa por nota, no máximo. Se a nota já tem `task_id` só devolve a nota;
+/// se uma tarefa com origem nesta nota já existe (falha entre criar e gravar), adota
+/// essa em vez de criar outra. A nota só sai de Revisar depois de gravada com o vínculo.
+fn note_to_task(
+    notes: &mut [Note],
+    id: &str,
+    title: &str,
+    find_existing: impl FnOnce() -> Option<String>,
+    create: impl FnOnce(String) -> Result<String, String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("Dê um título para a tarefa.".into());
+    }
+    if title.chars().count() > 200 {
+        return Err("O título da tarefa passa de 200 caracteres.".into());
+    }
+    let slot = notes.iter_mut().find(|n| n.id == id).ok_or_else(|| "Nota não encontrada.".to_string())?;
+    if matches!(slot.status, Status::Recording | Status::Processing) {
+        return Err("Espere a nota terminar de ser gravada e transcrita.".into());
+    }
+    if slot.task_id.is_some() {
+        return Ok(slot.clone());
+    }
+    let task_id = match find_existing() {
+        Some(existing) => existing,
+        None => create(title.to_string())?,
+    };
+    let mut draft = slot.clone();
+    draft.task_id = Some(task_id);
+    draft.review = Review::Kept;
+    save(&draft).map_err(|e| format!("A tarefa foi criada, mas a nota não pôde ser salva ({e}). Tente de novo: não será duplicada."))?;
+    *slot = draft.clone();
+    Ok(draft)
+}
+
+#[tauri::command]
+pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, title: String) -> Result<Note, String> {
+    let excerpt = taker.note(&id).map(|n| n.title).unwrap_or_default();
+    let note = {
+        // Lock preso durante a criação: clique duplo não cria duas tarefas.
+        let mut notes = taker.notes.lock().unwrap();
+        note_to_task(
+            &mut notes,
+            &id,
+            &title,
+            || crate::tasks::find_by_source(&app, &id, NOTE_TASK_ITEM),
+            |text| crate::tasks::create_from_note(&app, text, &id, NOTE_TASK_ITEM, &excerpt).map(|i| i.id),
+            |n| taker.save(n),
+        )?
+    };
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &note.id);
+    Ok(note)
+}
+
+/// `item_id` da origem das tarefas criadas a partir da nota inteira.
+const NOTE_TASK_ITEM: &str = "note";
+
 #[tauri::command]
 pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
     if taker.recording.lock().unwrap().as_ref().is_some_and(|r| r.id == id) {
@@ -2038,5 +2178,141 @@ mod persistence_failure_tests {
         delete_note_dir(&dir).unwrap();
         assert!(!dir.exists());
         let _ = std::fs::remove_dir_all(base);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn note(id: &str, status: &str, extra: serde_json::Value) -> Note {
+        let mut v = serde_json::json!({ "id": id, "title": "Ideia fictícia", "start": 1000, "status": status });
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn legacy_note_without_the_fields_stays_out_of_review() {
+        let n = note("a", "ready", serde_json::json!({}));
+        assert_eq!(n.review, Review::None);
+        assert!(n.origin.is_none() && n.task_id.is_none());
+        // e não grava os campos opcionais vazios
+        let json = serde_json::to_string(&n).unwrap();
+        assert!(!json.contains("origin") && !json.contains("taskId"));
+    }
+
+    #[test]
+    fn new_text_note_enters_review_and_survives_a_json_round_trip() {
+        let n = create_text_note_record("x".into(), None, "comprar pilhas", 5, "2026-12-04 10:00".into(), "Eu".into(), None);
+        assert_eq!(n.review, Review::Pending);
+        let back: Note = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
+        assert_eq!(back.review, Review::Pending);
+        assert_eq!(back.origin.as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn review_actions_keep_archive_restore_and_send() {
+        let mut n = note("a", "ready", serde_json::json!({ "review": "pending" }));
+        apply_review(&mut n, ReviewAction::Keep).unwrap();
+        assert_eq!(n.review, Review::Kept);
+        apply_review(&mut n, ReviewAction::Archive).unwrap();
+        assert_eq!(n.review, Review::Archived);
+        apply_review(&mut n, ReviewAction::Restore).unwrap();
+        assert_eq!(n.review, Review::Kept);
+        let mut old = note("b", "ready", serde_json::json!({}));
+        apply_review(&mut old, ReviewAction::Restore).unwrap();
+        assert_eq!(old.review, Review::None, "restaurar não promove nota antiga");
+        apply_review(&mut old, ReviewAction::Send).unwrap();
+        assert_eq!(old.review, Review::Pending);
+        assert!(ReviewAction::parse("apagar").is_err());
+    }
+
+    #[test]
+    fn review_is_refused_while_recording_or_processing_and_nothing_changes() {
+        for status in ["recording", "processing"] {
+            let mut n = note("a", status, serde_json::json!({}));
+            assert!(apply_review(&mut n, ReviewAction::Archive).is_err());
+            assert_eq!(n.review, Review::None);
+        }
+    }
+
+    #[test]
+    fn pending_review_survives_a_restart_without_expiring() {
+        let dir = std::env::temp_dir().join(format!("lumen-review-test-{}-{}", std::process::id(), now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut n = note("a", "ready", serde_json::json!({ "start": 1 }));
+        apply_review(&mut n, ReviewAction::Send).unwrap();
+        persist_note(&dir, &n).unwrap();
+        let back: Note = serde_json::from_str(&std::fs::read_to_string(dir.join("note.json")).unwrap()).unwrap();
+        assert_eq!(back.review, Review::Pending);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archive_save_error_leaves_the_note_untouched() {
+        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
+        let r = apply_change(&mut notes, "a", |n| n.review = Review::Archived, |_| Err("disco cheio".into()));
+        assert!(r.is_err());
+        assert_eq!(notes[0].review, Review::Pending);
+    }
+
+    #[test]
+    fn confirming_makes_one_task_and_a_second_call_does_not_duplicate() {
+        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
+        let created = Cell::new(0);
+        let make = |_: String| {
+            created.set(created.get() + 1);
+            Ok(format!("t{}", created.get()))
+        };
+        let n = note_to_task(&mut notes, "a", "  Comprar pilhas ", || None, make, |_| Ok(())).unwrap();
+        assert_eq!(n.task_id.as_deref(), Some("t1"));
+        assert_eq!(n.review, Review::Kept);
+        let again = note_to_task(&mut notes, "a", "Comprar pilhas", || None, make, |_| Ok(())).unwrap();
+        assert_eq!(again.task_id.as_deref(), Some("t1"));
+        assert_eq!(created.get(), 1);
+    }
+
+    #[test]
+    fn failed_task_creation_keeps_the_note_pending() {
+        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
+        let r = note_to_task(&mut notes, "a", "Tarefa", || None, |_| Err("indisponível".into()), |_| Ok(()));
+        assert!(r.is_err());
+        assert_eq!(notes[0].review, Review::Pending);
+        assert!(notes[0].task_id.is_none());
+    }
+
+    #[test]
+    fn failed_note_save_after_creating_reconciles_on_retry_without_a_second_task() {
+        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
+        let r = note_to_task(&mut notes, "a", "Tarefa", || None, |_| Ok("t1".into()), |_| Err("disco".into()));
+        assert!(r.unwrap_err().contains("não será duplicada"));
+        assert!(notes[0].task_id.is_none());
+        assert_eq!(notes[0].review, Review::Pending);
+        // retry: a tarefa com origem na nota já existe e é adotada
+        let created = Cell::new(0);
+        let n = note_to_task(
+            &mut notes,
+            "a",
+            "Tarefa",
+            || Some("t1".into()),
+            |_| {
+                created.set(1);
+                Ok("t2".into())
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(n.task_id.as_deref(), Some("t1"));
+        assert_eq!(created.get(), 0);
+    }
+
+    #[test]
+    fn task_title_must_be_filled_and_not_huge_and_note_must_exist() {
+        let mut notes = vec![note("a", "ready", serde_json::json!({}))];
+        let ok = |_: String| Ok("t".to_string());
+        assert!(note_to_task(&mut notes, "a", "   ", || None, ok, |_| Ok(())).is_err());
+        assert!(note_to_task(&mut notes, "a", &"x".repeat(201), || None, ok, |_| Ok(())).is_err());
+        assert!(note_to_task(&mut notes, "zzz", "ok", || None, ok, |_| Ok(())).is_err());
     }
 }

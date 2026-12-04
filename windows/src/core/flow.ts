@@ -235,6 +235,30 @@ export interface Note {
   startLocal: string;
   comments?: NoteComment[];
   commentHash?: string | null;
+  /** Revisar / Manter / Arquivar. Ausente em notas de versões antigas (= "none"). */
+  review?: NoteReview;
+  /** "text", "voice" ou "meeting"; ausente em notas antigas (origem desconhecida). */
+  origin?: string | null;
+  /** Tarefa criada a partir da nota inteira. */
+  taskId?: string | null;
+}
+
+export type NoteReview = "none" | "pending" | "kept" | "archived";
+export type NotesView = "review" | "all" | "archived";
+export type ReviewAction = "send" | "keep" | "archive" | "restore";
+
+/** Notas esperando revisão (em Revisar). */
+export function reviewCount(notes: Note[]): number {
+  return notes.filter((n) => n.review === "pending").length;
+}
+
+/** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas; Arquivadas = só elas. */
+export function notesForView(notes: Note[], view: NotesView): Note[] {
+  switch (view) {
+    case "review": return notes.filter((n) => n.review === "pending");
+    case "archived": return notes.filter((n) => n.review === "archived");
+    default: return notes.filter((n) => n.review !== "archived");
+  }
 }
 
 /** Every word of `query` (case and accents ignored) is in the note: its title, summary, key points,
@@ -348,6 +372,8 @@ export const FlowBridge = {
   renameSpeaker: (id: string, speaker: string, name: string) => call<void>("notes_rename_speaker", { id, speaker, name }),
   toggleTodo: (id: string, todo: string) => call<void>("notes_toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) => callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
+  setNoteReview: (id: string, action: ReviewAction) => callOrThrow<Note>("notes_set_review", { id, action }),
+  noteToTask: (id: string, title: string) => callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
   summarize: (id: string) => call<void>("notes_summarize", { id }),
   retryNote: (id: string) => call<void>("notes_retry", { id }),
