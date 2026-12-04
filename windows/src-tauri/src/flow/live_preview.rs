@@ -36,6 +36,8 @@ impl Drop for Permit {
 struct Session {
     closed: bool,
     disabled: bool,
+    /// The first inference also loads the model: it is exempt from the time limit.
+    warmed: bool,
     cursor: usize,
     requested: usize,
     probe: Option<Instant>,
@@ -136,7 +138,15 @@ impl Preview {
             if session.closed {
                 return;
             }
-            if start.elapsed() > Duration::from_millis(1800) || result.is_none() {
+            let elapsed = start.elapsed();
+            let limited = std::mem::replace(&mut session.warmed, true);
+            // Numbers only, never the words.
+            crate::log::line(format!(
+                "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary})",
+                pcm.len() * 1000 / SAMPLE_RATE as usize, elapsed.as_millis(), !limited, result.is_some()
+            ));
+            if (limited && elapsed > Duration::from_millis(1800)) || result.is_none() {
+                crate::log::line("flow: preview turned off for this recording");
                 session.disabled = true;
                 pill::update(&app, |s| s.live_preview = None);
                 return;

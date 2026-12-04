@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.43",
+      "items": [
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Anotador usa o modelo do ditado" },
+          "detail": { "pt-BR": "Ditar ideia funciona com o Whisper ou o Arara PT-BR que você já usa, sem exigir o Parakeet." }
+        }
+      ]
+    },
+    {
       "version": "0.7.42",
       "items": [
         {

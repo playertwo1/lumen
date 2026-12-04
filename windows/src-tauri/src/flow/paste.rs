@@ -86,6 +86,8 @@ pub trait Env {
     fn front_id(&mut self) -> Option<String>;
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
     fn sleep(&mut self, ms: u64);
+    /// Timing notes for the log (numbers only); nothing by default.
+    fn note(&mut self, _message: &str) {}
 }
 
 /// How a dictation delivery ended. Only `Sent` means a keystroke went out
@@ -116,9 +118,11 @@ pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str
         return Delivery::ClipboardFailed;
     }
     env.sleep(ANNOUNCE_DELAY_MS);
+    let waited = std::time::Instant::now();
     if !env.wait_released() {
         return Delivery::ModifierHeld;
     }
+    let released_after = waited.elapsed().as_millis();
     if let Some(target) = target {
         // Re-checked right before sending; the old window is never brought back.
         if env.front_id().as_deref() != Some(target) {
@@ -129,8 +133,10 @@ pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str
         return Delivery::KeystrokeFailed;
     }
     env.sleep(RESTORE_DELAY_MS);
+    let still_ours = env.current_text().as_deref() == Some(text);
+    env.note(&format!("paste timing: keys released after {released_after} ms, clipboard still ours={still_ours}"));
     // Only undo our own write: a copy made in the meantime is not touched.
-    if env.current_text().as_deref() == Some(text) {
+    if still_ours {
         match saved {
             Saved::Text(prev) => {
                 env.set_text(&prev);
@@ -198,6 +204,9 @@ impl Env for SystemEnv<'_> {
     }
     fn sleep(&mut self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+    fn note(&mut self, message: &str) {
+        crate::log::line(format!("flow: {message}"));
     }
 }
 

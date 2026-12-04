@@ -150,7 +150,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const heroSubtitle = "Dite ideias no microfone ou salve pensamentos em texto, com resumo e comentários das suas personas.";
   page.append(ctx.hero("notes", heroTitle, heroSubtitle, [], true));
 
-  if (ctx.status.models.parakeet.state !== "ready") {
+  // On Windows an idea also listens with the dictation model (Whisper or Arara), so Parakeet is not required.
+  const ideaModelReady = LUMEN_WINDOWS && ctx.status.models.whisper?.state === "ready";
+  if (ctx.status.models.parakeet.state !== "ready" && !ideaModelReady) {
     page.append(
       glowCard(
         pageAccent(),

@@ -24,7 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
-use crate::speech::{self, audio};
+use crate::speech::{self, audio, DictationProfile};
 use crate::tasks::model::fold_pt;
 use builder::{Line, Speaker, TimedWord, Todo};
 
@@ -435,8 +435,28 @@ fn start_as(app: &AppHandle, idea: bool) -> Result<String, String> {
     result
 }
 
+/// An idea is one voice, so on Windows it listens with the dictation model the
+/// user picked (or any Whisper they have), not only Parakeet. Calls stay on
+/// Parakeet: they need word timing on two channels.
+fn idea_profile(app: &AppHandle) -> Option<DictationProfile> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let chosen = crate::flow::get(app)
+        .map(|flow| DictationProfile::from_pref(&flow.store.lock().unwrap().prefs.speech_model))?;
+    [chosen, DictationProfile::Whisper].into_iter().find(|p| speech::profile_ready(*p))
+}
+
+fn transcribe_for(profile: Option<DictationProfile>, samples: &[f32]) -> Option<speech::Transcript> {
+    match profile {
+        Some(p) => speech::transcribe_profile_exact(p, samples),
+        None => speech::transcribe(samples),
+    }
+}
+
 fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<String, String> {
-    if !speech::is_ready() {
+    let profile = if idea { idea_profile(app) } else { None };
+    if profile.is_none() && !speech::is_ready() {
         return Err("models".into());
     }
     let now = now_ms();
@@ -514,8 +534,11 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         system_channel: system_channel.clone(),
         stop_live: stop_live.clone(),
     });
-    speech::preload();
-    spawn_live(app.clone(), taker.clone(), id.clone(), mic_channel, system_channel, stop_live);
+    match profile {
+        Some(p) => speech::preload_profile(p),
+        None => speech::preload(),
+    }
+    spawn_live(app.clone(), taker.clone(), id.clone(), mic_channel, system_channel, stop_live, profile);
     pill::update(app, |s| s.note_started_at = Some(note.start));
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "meeting", true);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
@@ -533,6 +556,7 @@ fn spawn_live(
     mic: Arc<Mutex<Channel>>,
     system: Option<Arc<Mutex<Channel>>>,
     stop: Arc<AtomicBool>,
+    profile: Option<DictationProfile>,
 ) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
@@ -560,7 +584,7 @@ fn spawn_live(
             for (channel, speaker) in channels {
                 let chunk = channel.lock().unwrap().take_chunk();
                 let Some((start, samples)) = chunk else { continue };
-                let Some(transcript) = speech::transcribe(&samples) else { continue };
+                let Some(transcript) = transcribe_for(profile, &samples) else { continue };
                 let text = transcript.text.trim().to_string();
                 if text.is_empty() || stop.load(Ordering::Relaxed) {
                     continue;
@@ -640,12 +664,12 @@ pub fn shutdown(app: &AppHandle) {
     });
 }
 
-fn words_in(path: &std::path::Path) -> Result<(Vec<TimedWord>, Vec<f32>), String> {
+fn words_in(path: &std::path::Path, profile: Option<DictationProfile>) -> Result<(Vec<TimedWord>, Vec<f32>), String> {
     if !path.exists() {
         return Ok((Vec::new(), Vec::new()));
     }
     let samples = audio::read_wav(path).map_err(|e| e.to_string())?;
-    let transcript = speech::transcribe(&samples).ok_or_else(|| t("Download the voice model first, in Coucou → Settings → Recognition."))?;
+    let transcript = transcribe_for(profile, &samples).ok_or_else(|| t("Download the voice model first, in Coucou → Settings → Recognition."))?;
     Ok((transcript.words, samples))
 }
 
@@ -703,8 +727,10 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
         return Err(t("The recording of this call is gone."));
     }
     let me = t("Me");
-    let (mine, mic_samples) = words_in(&mic_path)?;
-    let (theirs, system_samples) = words_in(&system_path)?;
+    // No system sound recorded: it is an idea, one voice.
+    let profile = if system_path.exists() { None } else { idea_profile(app) };
+    let (mine, mic_samples) = words_in(&mic_path, profile)?;
+    let (theirs, system_samples) = words_in(&system_path, None)?;
     let built = if !system_path.exists() {
         // Anotador por voz: apenas a fala do usuário no microfone.
         builder::build(&mine, &[], &[], &me, person_name)

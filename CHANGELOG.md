@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows 0.7.43 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Anotador: ditar ideia com o modelo do ditado:** no Windows, "Ditar ideia" passa a usar o modelo de ditado escolhido (Arara PT-BR ou Whisper) em vez de exigir o Parakeet, e o cartão que pedia o download do Parakeet some quando o Whisper já está baixado. Notas de chamada continuam no Parakeet.
+- **Diagnóstico do ditado:** o log local registra, só com números, o tempo de cada trecho da prévia ao vivo e o tempo até soltar o Alt e restaurar o clipboard. O primeiro trecho da prévia, que carrega o modelo, não conta mais para o limite de 1,8 s que desligava a prévia.
+
 ## Windows 0.7.42 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Ditado com Arara PT-BR e prévia ao vivo:** novo perfil local Arara PT-BR para o ditado no Windows. A pílula mostra a prévia do texto enquanto você fala, com ararinhas selecionáveis, e a prévia usa o perfil do ditado sem trocar de motor.
