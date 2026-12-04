@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.43 — Anotador dita ideias com o modelo do ditado
+
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o Parakeet com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado) e notas de chamada seguem no Parakeet; logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
+- [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para a escolha do modelo do Anotador.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47414789945) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.43) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.43-setup.exe`: `15a9fef4e62992a583169cdfd8d0bf3faad618dc3ac14ba6ee7240c255c9de21`
+  - MSI `Lumen-Windows-0.7.43.msi`: `34fc30e3be50ebd8f62e7dfd5aeddc90a4c69a370d82d37172e06e3db1564b96`
+- [ ] **NOT_RUN:** instalação e validação real: "Ditar ideia" com o Arara PT-BR sem o Parakeet, cartão do Parakeet escondido, e os logs da prévia e do Alt depois de uma nova falha.
+
 ### Windows 0.7.42 — ditado Arara PT-BR com prévia ao vivo e Anotador com Revisar
 
 - [x] Pedido do dono em 2026-12-04: limpar as branches já mergeadas, gerar a versão e publicar. Commit/tag `c81fb93f1b82fbfd35b7efa725ec794d2f4e24b3`, com as PRs #11 a #20 (ditado Arara PT-BR, prévia ao vivo, Alt no campo ativo, Anotador A0+A1, preservação de gravações e tarefas).
