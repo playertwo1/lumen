@@ -81,6 +81,9 @@ pub struct ToggleDoneOutcome {
 pub struct TaskStore {
     dir: PathBuf,
     items: Vec<TodoItem>,
+    /// Última lista confirmada em disco: se salvar falhar, voltamos a ela
+    /// para a memória nunca divergir do que foi gravado.
+    committed: Vec<TodoItem>,
     shortcuts: TodoShortcutSettings,
     quarantined_file: Option<String>,
 }
@@ -92,6 +95,7 @@ impl TaskStore {
         let shortcuts = load_shortcut_settings(&dir);
         Self {
             dir,
+            committed: items.clone(),
             items,
             shortcuts,
             quarantined_file,
@@ -534,13 +538,22 @@ impl TaskStore {
         Ok(updated)
     }
 
-    fn persist_items(&self) -> Result<(), String> {
+    /// Grava `todo.json`. Em falha, desfaz a alteração em memória (volta à
+    /// última lista confirmada) e devolve o erro, para o chamador não anunciar
+    /// sucesso nem sincronizar algo que não foi salvo.
+    fn persist_items(&mut self) -> Result<(), String> {
         let envelope = TodoEnvelope {
             schema_version: TODO_SCHEMA_VERSION,
             items: self.items.clone(),
         };
-        let data = serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())?;
-        write_atomic(&self.dir.join("todo.json"), &data)
+        let result = serde_json::to_vec_pretty(&envelope)
+            .map_err(|e| e.to_string())
+            .and_then(|data| write_atomic(&self.dir.join("todo.json"), &data));
+        match &result {
+            Ok(()) => self.committed = self.items.clone(),
+            Err(_) => self.items = self.committed.clone(),
+        }
+        result
     }
 
     fn persist_shortcuts(&self) -> Result<(), String> {
@@ -604,16 +617,46 @@ fn load_shortcut_settings(dir: &Path) -> TodoShortcutSettings {
     }
 }
 
+/// Substitui `path` sem janela em que o destino some: grava um temporário
+/// único ao lado, força para o disco e troca por renomeação (no Windows e no
+/// Unix o `rename` do Rust já substitui o destino existente). Em qualquer
+/// falha o arquivo anterior fica intacto e o temporário é removido.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_with(path, bytes, write_synced, |from, to| fs::rename(from, to))
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn write_atomic_with(
+    path: &Path,
+    bytes: &[u8],
+    write: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    let tmp = path.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(e) = write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
     }
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    if let Err(e) = rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -720,6 +763,118 @@ mod tests {
         assert!(store
             .quarantined_file()
             .is_some_and(|n| n.starts_with("todo.corrupted.")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp."))
+            .collect()
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_file_and_leaves_no_temp() {
+        let dir = temp_dir("atomic-ok");
+        let path = dir.join("todo.json");
+        write_atomic(&path, b"v1").unwrap();
+        write_atomic(&path, b"v2").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"v2");
+        assert!(leftovers(&dir).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn disk_full_while_writing_keeps_previous_version_and_cleans_temp() {
+        let dir = temp_dir("atomic-full");
+        let path = dir.join("todo.json");
+        write_atomic(&path, b"anterior").unwrap();
+        // Disco cheio simulado: escreve só uma parte e falha.
+        let err = write_atomic_with(
+            &path,
+            b"novo conteudo grande",
+            |tmp, bytes| {
+                fs::write(tmp, &bytes[..4])?;
+                Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "disco cheio"))
+            },
+            |from, to| fs::rename(from, to),
+        )
+        .unwrap_err();
+        assert!(err.contains("disco cheio"));
+        assert_eq!(fs::read(&path).unwrap(), b"anterior");
+        assert!(leftovers(&dir).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn denied_swap_keeps_previous_version_and_cleans_temp() {
+        let dir = temp_dir("atomic-denied");
+        let path = dir.join("sync.json");
+        write_atomic(&path, b"anterior").unwrap();
+        let err = write_atomic_with(&path, b"novo", write_synced, |_, _| {
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "negado"))
+        })
+        .unwrap_err();
+        assert!(err.contains("negado"));
+        // O destino nunca é apagado antes da troca.
+        assert_eq!(fs::read(&path).unwrap(), b"anterior");
+        assert!(leftovers(&dir).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_save_rolls_back_memory_and_keeps_file_readable() {
+        let dir = temp_dir("rollback");
+        let now = 1_794_668_400_000;
+        let new_task = |text: &str, recurrence| CreateTaskInput {
+            text: text.into(),
+            due: None,
+            due_date: Some("2026-11-15".into()),
+            due_time: None,
+            time_zone: None,
+            alert_minutes: None,
+            priority: None,
+            subtasks: vec![],
+            recurrence,
+            source: None,
+        };
+        let mut store = TaskStore::load_at(dir.clone());
+        let a = store.create(new_task("A", None), now).unwrap();
+        let rec = TodoRecurrence {
+            frequency: TodoRepeatFrequency::Daily,
+            weekdays: vec![],
+            day_of_month: None,
+        };
+        let r = store.create(new_task("R", Some(rec)), now).unwrap();
+
+        // Arquivo somente leitura: a troca é recusada pelo sistema.
+        let path = dir.join("todo.json");
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).unwrap();
+
+        assert!(store.create(new_task("B", None), now).is_err());
+        assert!(store.toggle_done(&r.id, Some(true), now).is_err());
+        assert!(store.toggle_done(&a.id, Some(true), now).is_err());
+        // Memória igual ao disco: nada de B, nada de próxima ocorrência, A e R abertas.
+        let active = store.active_items();
+        assert_eq!(active.len(), 2);
+        assert!(active.iter().all(|i| !i.done));
+        assert!(leftovers(&dir).is_empty());
+
+        // Novo arranque lê a lista anterior inteira, não uma lista vazia.
+        let reloaded = TaskStore::load_at(dir.clone());
+        assert_eq!(reloaded.active_items().len(), 2);
+
+        // Depois que o problema passa, a mesma operação conclui uma vez.
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(false);
+        fs::set_permissions(&path, perms).unwrap();
+        store.create(new_task("B", None), now).unwrap();
+        assert_eq!(TaskStore::load_at(dir.clone()).active_items().len(), 3);
         let _ = fs::remove_dir_all(dir);
     }
 }

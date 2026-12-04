@@ -201,8 +201,9 @@ fn run(conn: RustConnection, keymap: Keymap, members: Vec<Vec<u32>>, tx: Sender<
 }
 
 /// Nothing to wait for: the paste is sent once the key is up on X11.
-pub fn wait_key_released(_codes: &[String]) {
+pub fn wait_key_released(_codes: &[String]) -> bool {
     std::thread::sleep(Duration::from_millis(30));
+    true
 }
 
 /// Ctrl+V (Ctrl+Shift+V for a terminal) in the app in front: through XTest on
