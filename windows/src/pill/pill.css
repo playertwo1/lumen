@@ -410,3 +410,27 @@ body {
   opacity: 0.6;
   pointer-events: none;
 }
+
+/* Transient dictation text lives within the existing non-activating window. */
+.live-preview {
+  pointer-events: none;
+  flex: 0 0 auto;
+  width: min(340px, calc(100% - 8px));
+  padding: 10px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 13px;
+  background: #17181c;
+}
+.live-preview-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #bfc6d3;
+}
+.live-preview-line {
+  max-height: 4.05em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.live-preview .confirmed { color: #f7f8fb; }
+.live-preview .provisional { color: #a3a9b5; }

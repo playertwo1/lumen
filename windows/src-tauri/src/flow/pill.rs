@@ -28,12 +28,19 @@ const MARGIN: f64 = 235.0;
 /// Off-screen spot on Windows while hidden: the webview keeps running, ready.
 const PARKED: (i32, i32) = (-32000, -32000);
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LivePreview {
+    pub confirmed: String,
+    pub provisional: String,
+}
+
 /// What the pill shows, sent whole to the page on every change.
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PillState {
     /// "idle", "listening", "thinking", "locked", "copied", "failed", "pastedAgain".
     pub phase: String,
+    pub live_preview: Option<LivePreview>,
     pub edge: String,
     /// Where along its edge the pill sits (0..1), after a drag; 0.5 is the middle.
     pub offset: f64,
@@ -293,6 +300,9 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
         let mut s = pill.state.lock().unwrap();
         let before = (s.edge.clone(), s.offset);
         change(&mut s);
+        if !matches!(s.phase.as_str(), "listening" | "locked") || s.edge == "hidden" {
+            s.live_preview = None;
+        }
         (s.clone(), (s.edge.clone(), s.offset) != before)
     };
     let _ = app.emit_to(LABEL, "pill-state", &state);

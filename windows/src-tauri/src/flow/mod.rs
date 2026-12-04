@@ -11,6 +11,7 @@
 pub mod cleanup;
 pub mod hush;
 pub mod logic;
+mod live_preview;
 pub mod paste;
 pub mod pill;
 pub mod store;
@@ -208,6 +209,7 @@ struct Listening {
     app: Option<(String, String)>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    preview: Option<live_preview::Preview>,
 }
 
 fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>) {
@@ -325,7 +327,22 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 l.preloaded = true;
                 speech::preload();
             }
-            let levels = l.take.lock().unwrap().meter.levels;
+            let preview_enabled = {
+                let store = flow.store.lock().unwrap();
+                store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden
+            };
+            if !preview_enabled && l.preview.take().is_some() {
+                pill::update(&app, |s| s.live_preview = None);
+            }
+            let levels = {
+                let take = l.take.lock().unwrap();
+                if pending.load(Ordering::Relaxed) == 0 {
+                    if let Some(preview) = &l.preview {
+                        preview.tick(&app, &take.samples);
+                    }
+                }
+                take.meter.levels
+            };
             let _ = app.emit_to(pill::LABEL, "pill-bands", levels);
             // The Coucou window's bands breathe with the voice while it is on screen.
             if crate::hub_is_shown() {
@@ -367,9 +384,18 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
             let app_front = os::foreground_app().filter(|(id, _)| !is_shell(id));
-            pill::update(app, |s| s.phase = "listening".into());
-            let quiet = flow.store.lock().unwrap().prefs.mute_others;
-            Some(Listening { capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front, preloaded: false })
+            pill::update(app, |s| {
+                s.phase = "listening".into();
+                s.live_preview = None;
+            });
+            let (quiet, preview) = {
+                let store = flow.store.lock().unwrap();
+                (store.prefs.mute_others, cfg!(windows) && store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden)
+            };
+            Some(Listening {
+                capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front,
+                preloaded: false, preview: preview.then(live_preview::Preview::default),
+            })
         }
         Err(err) => {
             crate::log::line(format!("flow: microphone: {err}"));
@@ -391,6 +417,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
 fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<AtomicUsize>) {
+    drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
     let (samples, peak) = {

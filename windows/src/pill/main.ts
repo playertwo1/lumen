@@ -13,6 +13,7 @@ import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
 import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
+import { livePreviewCard } from "./live-preview";
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
@@ -337,8 +338,12 @@ function render() {
   // loop that also eats every click (the press and the release land on a
   // node that was removed in between).
   for (const old of root.querySelectorAll(".bubble")) old.remove();
-  const b = bubble();
+  for (const old of root.querySelectorAll(".live-preview")) old.remove();
+  const preview = livePreviewCard(state);
+  const b = preview ?? bubble();
   if (b) root.prepend(b);
+  const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
+  if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
   mochi.setState(state.phase === "thinking" || state.voice?.phase === "thinking" ? "thinking" : "idle");
   wake();

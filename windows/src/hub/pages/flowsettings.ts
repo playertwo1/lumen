@@ -187,6 +187,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Recognition ──
   page.append(label(t("Recognition")));
+  const previewSetting = status.platform === "windows" ? [
+    divider(),
+    row("Texto ao vivo na pílula",
+      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
+      toggle(prefs.livePreview ?? false, (on) => void ctx.setPrefs(p => (p.livePreview = on)))),
+  ] : [];
   const speechModels: [SpeechModel, string][] = [["parakeet", "Parakeet (rápido)"], ["whisper", "Whisper Large v3 Turbo (mais preciso)"]];
   page.append(anchor("flow.recognition", card(
     row(t("Parakeet, on your computer"), t("The most accurate, offline, 25 languages. Downloaded once (about {0} MB).", { 0: number(status.models.downloadMb) }), modelsControl(ctx)),
@@ -198,6 +204,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     row("Modelo do ditado",
       "Se o Whisper não estiver baixado, o ditado usa o Parakeet.",
       select(speechModels, prefs.speechModel ?? "parakeet", (model) => void ctx.setPrefs((p) => (p.speechModel = model)))),
+    ...previewSetting,
     h("div", { class: "hub-note", text: t("Your voice never leaves this computer: Parakeet turns it into text here, and the recording is dropped as soon as it is pasted.") }),
     h("div", { class: "hub-note", text: "O texto ditado é colado no campo em que você está digitando e também fica na área de transferência, então Ctrl+V cola de novo." }),
   )));

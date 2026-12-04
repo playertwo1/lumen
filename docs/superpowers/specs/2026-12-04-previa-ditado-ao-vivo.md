@@ -1,0 +1,9 @@
+# Lúmen Windows: prévia ao vivo na pílula
+
+Em Ditado → Configurações, adicionar **Texto ao vivo na pílula** (desligado por padrão). A pílula atual mantém posição, ondas e comportamento sem foco. Enquanto a pessoa fala, um cartão ao lado mostra o trecho provisório em cinza e o trecho encerrado por pausa em branco. Branco significa estável **na prévia**, não colado nem necessariamente idêntico à transcrição final. Texto nenhum vai para o editor antes de terminar o ditado.
+
+- A prévia é opcional, local e temporária. Nada de novos modelos, serviços, logs de texto ou histórico da prévia. Remover texto ao cancelar, terminar, esconder ou começar uma nova gravação. Renderizar como texto, sem HTML e sem capturar cliques.
+- A inferência reaproveita o fluxo de reconhecimento local, com janelas curtas, uma passagem por vez e sem fila. Pausas de voz servem para encerrar trechos na prévia. Se as passagens estiverem lentas, desligar a prévia neste ditado e manter a transcrição final normal.
+- Preservar as configurações de modelo existentes e trabalhar separadamente de [Arara PT-BR #18](https://github.com/playertwo1/lumen/pull/18) e [colagem Alt #13](https://github.com/playertwo1/lumen/pull/13). Ao integrar #18, passar o perfil capturado na sessão também à prévia. Não copiar o mascote ou telas do Arara. Referência: [motor do Arara](https://github.com/davimatosms/Arara-voice/blob/8fe9d8a76ce92ef9daa7c4e6e4c160c25f8d45ce/core/src/main/java/br/arara/core/DefaultDictationEngine.java#L379-L414).
+
+Aceite no Windows: com campo fictício focado, falar em PT-BR, ver provisório cinza e trecho encerrado branco, pausar/retomar, cancelar com Esc, recomeçar rápido e terminar. O campo não perde foco e o texto só é inserido uma vez ao final pelo fluxo que já existe. Conferir bordas, DPI, ocultar pílula e medir atraso ao soltar Alt com e sem prévia (Parakeet e Whisper), antes de recomendar habilitação geral.
