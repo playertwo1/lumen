@@ -814,6 +814,20 @@ mod tests {
         assert!(!snap2.board_online);
     }
 
+    /// Repete `cond` a cada 25 ms até ser verdadeira ou estourar `limit`.
+    async fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            if cond() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
     fn start_embedded_broker() -> u16 {
         let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = sock.local_addr().unwrap().port();
@@ -1247,13 +1261,10 @@ mod tests {
         spawn_telemetry_loop(rt.clone(), shutdown_rx);
 
         // Aguarda Lumen conectar
-        for _ in 0..50 {
-            if state.connected.load(Ordering::Relaxed) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-        assert!(state.connected.load(Ordering::Relaxed));
+        assert!(
+            wait_until(Duration::from_secs(20), || state.connected.load(Ordering::Relaxed)).await,
+            "Lumen deve conectar ao broker embutido"
+        );
 
         // 3. Estaciona pedido em rt.interactions
         let q_event = json!({
@@ -1285,30 +1296,31 @@ mod tests {
         let pedido_topic = format!("sm/{room}/pc/agentes/pedido");
         let decisao_topic = format!("sm/{room}/pc/agentes/decisao");
 
-        // Verifica que placa recebeu pedido cifrado retido
-        let mut got_pedido = false;
-        for _ in 0..60 {
-            let msgs = placa_msgs.lock().unwrap().clone();
-            for (t, p) in msgs {
-                if t == pedido_topic && !p.is_empty() {
-                    let env_str = String::from_utf8(p).unwrap();
+        // Verifica que placa recebeu pedido cifrado retido. A telemetria lê agentes reais do PC
+        // antes de publicar (centenas de ms, mais sob carga): espera por condição, sem prazo curto.
+        let got_pedido = wait_until(Duration::from_secs(20), || {
+            placa_msgs
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(t, p)| t == &pedido_topic && !p.is_empty())
+                .map(|(_, p)| {
+                    let env_str = String::from_utf8(p.clone()).unwrap();
                     let (from, plain) = open_mqtt_envelope(key, &env_str).unwrap();
                     assert_eq!(from, "lumen");
                     let val: Value = serde_json::from_str(&plain).unwrap();
                     assert_eq!(val["request_id"], parked.request_id);
                     assert_eq!(val["view_sha256"], parked.view_sha256);
-                    got_pedido = true;
-                    break;
-                }
-            }
-            if got_pedido {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+                })
+                .is_some()
+        })
+        .await;
         assert!(got_pedido, "placa deve receber pc/agentes/pedido cifrado");
 
-        // 4. Publica decisão "approve" de "placa" e logo em seguida "deny" de "celular"
+        // 4. A placa aprova; só depois de o Lumen consumir o approve o celular nega. Conexões MQTT
+        // distintas não têm ordem garantida entre si, então publicar as duas "ao mesmo tempo"
+        // deixava o vencedor ao acaso. Aqui o primeiro vence de forma determinística e o deny
+        // tardio precisa ser ignorado.
         let now_sec = Esp32Runtime::now_secs();
         let approve_plain = json!({
             "request_id": parked.request_id,
@@ -1328,6 +1340,13 @@ mod tests {
             .await
             .unwrap();
 
+        // 5. Verifica que placa venceu (waiter recebe Approve)
+        let waiter_res = tokio::time::timeout(Duration::from_secs(20), parked.rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiter_res, Some(Verdict::Approve));
+
         let deny_plain = json!({
             "request_id": parked.request_id,
             "view_sha256": parked.view_sha256,
@@ -1346,25 +1365,17 @@ mod tests {
             .await
             .unwrap();
 
-        // 5. Verifica que placa venceu (waiter recebe Approve)
-        let waiter_res = tokio::time::timeout(Duration::from_secs(3), parked.rx)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(waiter_res, Some(Verdict::Approve));
-
         // Verifica que pc/agentes/pedido recebe payload vazio retido
-        let mut got_empty_pedido = false;
-        for _ in 0..60 {
-            let msgs = placa_msgs.lock().unwrap().clone();
-            if let Some((_, p)) = msgs.iter().rev().find(|(t, _)| t == &pedido_topic) {
-                if p.is_empty() {
-                    got_empty_pedido = true;
-                    break;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        let got_empty_pedido = wait_until(Duration::from_secs(20), || {
+            placa_msgs
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|(t, _)| t == &pedido_topic)
+                .is_some_and(|(_, p)| p.is_empty())
+        })
+        .await;
         assert!(got_empty_pedido, "pedido deve ser limpo com payload vazio retido");
 
         // 6. Testa handle.shutdown() verificando pc/agentes/pedido vazio e pc/agentes/status com active_count: 0
@@ -1374,7 +1385,21 @@ mod tests {
         let _ = shutdown_tx.send(true);
         handle.shutdown().await.unwrap();
 
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // O Lumen publica status vazio + pedido vazio ao encerrar; a placa os recebe depois.
+        let shutdown_status_seen = wait_until(Duration::from_secs(20), || {
+            placa_msgs
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|(t, _)| t == &status_topic)
+                .and_then(|(_, p)| String::from_utf8(p.clone()).ok())
+                .and_then(|e| open_mqtt_envelope(key, &e).ok())
+                .and_then(|(_, plain)| serde_json::from_str::<Value>(&plain).ok())
+                .is_some_and(|v| v["agents"]["claude"]["active_count"] == 0)
+        })
+        .await;
+        assert!(shutdown_status_seen, "shutdown deve publicar status com active_count 0");
         let msgs = placa_msgs.lock().unwrap().clone();
         let last_pedido = msgs.iter().rev().find(|(t, _)| t == &pedido_topic).unwrap();
         assert!(last_pedido.1.is_empty(), "shutdown deve publicar pedido vazio");
