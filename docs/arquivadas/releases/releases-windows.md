@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.44 — ditar ideia termina sem erro
+
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao Parakeet. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
+- [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para esse caminho.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47426836405) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.44-setup.exe`: `f1ab54d9946951fe1bcb5b355f43f9bca7b302dfd78b0be0c266fac0a4c37d12`
+  - MSI `Lumen-Windows-0.7.44.msi`: `fd5f637cb5406a10b402a632a467ac9702c85a56b2b75c40e493dcd9db0d6a3b`
+- [ ] **NOT_RUN:** instalação e validação real: ditar e parar uma ideia com o Arara PT-BR sem o Parakeet, e **Tentar novamente** nas duas gravações que falharam na 0.7.43.
+
 ### Windows 0.7.43 — Anotador dita ideias com o modelo do ditado
 
 - [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o Parakeet com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado) e notas de chamada seguem no Parakeet; logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
