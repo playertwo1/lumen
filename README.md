@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.42`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.42) | 4 dez. 2026 | Ditado Arara PT-BR com prévia ao vivo e Alt no campo ativo; Anotador com Revisar |
 | [`windows-v0.7.41`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.41) | 30 nov. 2026 | Resumos privados do trabalho dos agentes no Bento |
 | [`windows-v0.7.40`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.40) | 29 nov. 2026 | Testes automatizados para o pacote de traduções do Windows |
 | [`windows-v0.7.39`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.39) | 29 nov. 2026 | Histórico de agentes agrupado por projeto, com filtros de agente e estado e janela de 24 horas |

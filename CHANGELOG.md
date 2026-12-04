@@ -1,5 +1,13 @@
 # Changelog
 
+## Windows 0.7.42 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Ditado com Arara PT-BR e prévia ao vivo:** novo perfil local Arara PT-BR para o ditado no Windows. A pílula mostra a prévia do texto enquanto você fala, com ararinhas selecionáveis, e a prévia usa o perfil do ditado sem trocar de motor.
+- **Ditado no campo ativo:** ao soltar o Alt, o texto é inserido no campo ativo e o clipboard é restaurado. Imagem ou arquivos na área de transferência não são mais tomados por vazio.
+- **Anotador com Revisar:** é possível manter, arquivar e restaurar notas e transformar uma nota em tarefa só depois de confirmar (etapas A0 e A1).
+- **Gravações e tarefas preservadas:** falhas de escrita não descartam mais gravações nem tarefas.
+- **Testes:** o teste e2e MQTT do agente espera por condição e aprova/nega em ordem; baseline sintético do Anotador com 100, 1.000 e 5.000 notas.
+
 ## Windows 0.7.41 — 30 de novembro de 2026 *(Lumen; validação real pendente)*
 
 - **Resumos privados do trabalho no Bento:** o histórico de turnos encerrados do Claude e do Codex inclui resumos curtos derivados de ações confirmadas. O Lumen limita o tamanho da mensagem cifrada e omite resumos quando necessário para manter o histórico dentro desse limite. Prompts, caminhos e identificadores brutos ficam fora dos resumos.

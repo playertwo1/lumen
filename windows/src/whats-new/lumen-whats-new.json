@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.7.42",
+      "items": [
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado com prévia ao vivo" },
+          "detail": { "pt-BR": "Arara PT-BR local e prévia do texto na pílula; o Alt insere no campo ativo sem perder o clipboard." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Revisar notas no Anotador" },
+          "detail": { "pt-BR": "Mantenha, arquive ou vire tarefa com confirmação. Notas e tarefas resistem a falhas de gravação." }
+        }
+      ]
+    },
+    {
       "version": "0.7.41",
       "items": [
         {
