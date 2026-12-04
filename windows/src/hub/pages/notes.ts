@@ -838,6 +838,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return section;
   }
 
+  /** Erro de uma ação sobre a nota (salvar/excluir recusado pelo disco): fica visível até a próxima ação. */
+  let actionError = "";
+
+  function reportActionError(action: Promise<unknown>): void {
+    actionError = "";
+    action.catch((err) => {
+      actionError = String(err).replace(/^Error:\s*/, "");
+      drawDetail();
+    });
+  }
+
   function drawDetail() {
     if (showPersonas) {
       renderPersonasManager();
@@ -856,6 +867,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
+    if (actionError) detail.append(h("div", { class: "hub-warn", role: "alert", text: actionError }));
     const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
     detail.append(docSheet);
 
@@ -866,7 +878,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         "aria-label": t("Edit"),
       }) as HTMLInputElement;
       input.value = note.title;
-      const done = () => void FlowBridge.renameNote(note.id, input.value);
+      const done = () => reportActionError(FlowBridge.renameNote(note.id, input.value));
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") done();
         if (e.key === "Escape") drawDetail();
@@ -935,7 +947,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               "div",
               { class: "hub-warn notes-confirm-banner", role: "alert" },
               h("span", { class: "notes-confirm-text", text: "Excluir esta anotação e seus comentários?" }),
-              button(t("Delete"), () => void FlowBridge.deleteNote(note.id), "danger", true),
+              button(t("Delete"), () => reportActionError(FlowBridge.deleteNote(note.id)), "danger", true),
               button(t("Cancel"), () => clear(confirm), "", true),
             ),
           );
