@@ -472,10 +472,16 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!("flow: {} words in {:?}", text::word_count(&final_text), started.elapsed()));
 
-    os::wait_key_released(&key);
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let outcome = paste::paste(&final_text, terminal);
-    crate::log::line(format!("flow: paste {outcome:?}"));
+    let target = front.map(|(id, _)| id.as_str());
+    let delivery = paste::deliver(&mut paste::SystemEnv { keys: &key }, &final_text, terminal, target);
+    let outcome = match delivery {
+        paste::Delivery::Sent => paste::Outcome::Pasted,
+        paste::Delivery::ClipboardFailed => paste::Outcome::Failed,
+        _ => paste::Outcome::Copied,
+    };
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste {delivery:?}"));
     let entry = {
         let mut store = flow.store.lock().unwrap();
         store.record(&final_text, front.map(|(_, n)| n.as_str()), seconds, store::today(), store::now_ms())
