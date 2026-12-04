@@ -1426,6 +1426,8 @@ pub fn run() {
             notes::notes_rename_speaker,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
+            notes::notes_set_review,
+            notes::notes_to_task,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,

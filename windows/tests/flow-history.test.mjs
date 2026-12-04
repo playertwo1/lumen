@@ -188,3 +188,15 @@ test("the Windows settings preview a chosen bird and save the independent prefer
   assert.equal(f.status?.prefs?.pillMascot, "none");
   assert.equal(f.page.find(".pill-mascot").length, 0);
 });
+
+test("Windows recognition settings show and save the Arara PT-BR choice", async t => {
+  const { page, status } = await fixture(t, flowSettingsPage);
+  const select = page.find("select").find(el => el.textContent.includes("Arara PT-BR"));
+  assert.ok(select, "the third choice is exposed in the existing selector");
+  assert.match(select.textContent, /Parakeet/);
+  assert.match(select.textContent, /Whisper/);
+  select.value = "arara_pt_br";
+  select.fire("change");
+  await flush();
+  assert.equal(status.prefs.speechModel, "arara_pt_br");
+});

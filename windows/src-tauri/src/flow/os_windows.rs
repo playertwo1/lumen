@@ -227,17 +227,19 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
 }
 
 /// Waits (up to a second) until the dictation keys are up, so the paste is a
-/// plain Ctrl+V and not Ctrl+Alt+V or Ctrl+Shift+V.
-pub fn wait_key_released(codes: &[String]) {
+/// plain Ctrl+V and not Ctrl+Alt+V or Ctrl+Shift+V. `false` when a key was
+/// still down at the end: the caller must not inject Ctrl+V then.
+pub fn wait_key_released(codes: &[String]) -> bool {
     let vks: Vec<i32> = codes.iter().filter_map(|c| code_vk(c)).map(|v| v as i32).collect();
     let until = Instant::now() + Duration::from_secs(1);
     while Instant::now() < until {
         let held = vks.iter().any(|&vk| (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0);
         if !held {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(15));
     }
+    false
 }
 
 fn key_input(vk: u16, up: bool) -> INPUT {

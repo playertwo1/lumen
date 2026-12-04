@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::i18n::t;
-use crate::speech::{self, audio};
+use crate::speech::{self, audio, DictationProfile};
 use logic::{Action, KeyLogic};
 use store::{AppStyle, Entry, Prefs, Store, Words};
 use text::Snippet;
@@ -210,6 +210,7 @@ struct Listening {
     app: Option<(String, String)>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    profile: DictationProfile,
     preview: Option<live_preview::Preview>,
 }
 
@@ -326,7 +327,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             // Held past a tap, it is a dictation and not Alt+Tab: load the model (freed when idle) while the user speaks.
             if !l.preloaded && l.started.elapsed().as_secs_f64() >= logic::HOLD_THRESHOLD {
                 l.preloaded = true;
-                speech::preload();
+                speech::preload_profile(l.profile);
             }
             let preview_enabled = {
                 let store = flow.store.lock().unwrap();
@@ -356,7 +357,11 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
-    if !speech::dictation_ready() {
+    let (profile, mic) = {
+        let store = flow.store.lock().unwrap();
+        (DictationProfile::from_pref(&store.prefs.speech_model), store.prefs.mic.clone())
+    };
+    if !speech::profile_ready(profile) {
         crate::log::line("flow: no voice model to listen with");
         pill::announce(
             app,
@@ -368,7 +373,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
-    let mic = flow.store.lock().unwrap().prefs.mic.clone();
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
@@ -395,7 +399,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             };
             Some(Listening {
                 capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front,
-                preloaded: false, preview: preview.then(live_preview::Preview::default),
+                preloaded: false, profile, preview: preview.then(live_preview::Preview::default),
             })
         }
         Err(err) => {
@@ -445,9 +449,10 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let app = app.clone();
     let flow = flow.clone();
     let front = l.app.clone();
+    let profile = l.profile;
     pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = process(&app, &flow, &samples, front.as_ref(), seconds);
+        let result = process(&app, &flow, &samples, front.as_ref(), seconds, profile);
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
         }
@@ -467,9 +472,9 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
-fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, seconds: f64) -> Result<(), String> {
+fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, seconds: f64, profile: DictationProfile) -> Result<(), String> {
     let started = Instant::now();
-    let Some(transcript) = speech::transcribe_dictation(samples) else {
+    let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(app, "download", "#3B9EFF", "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento.".into(), None, 8);
         return Err("the voice model is not loaded".into());
     };
@@ -484,7 +489,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
         (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo))
     };
     let mut written = prepared.text.clone();
-    if cleanup && style != store::Style::Verbatim {
+    if profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app.state::<crate::Shared>().settings.lock().unwrap().clone();
         let cleaned = tauri::async_runtime::block_on(cleanup::clean(&prepared.text, style, app_name.as_deref(), &words, engine, &settings));
@@ -495,10 +500,16 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!("flow: {} words in {:?}", text::word_count(&final_text), started.elapsed()));
 
-    os::wait_key_released(&key);
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let outcome = paste::paste(&final_text, terminal);
-    crate::log::line(format!("flow: paste {outcome:?}"));
+    let target = front.map(|(id, _)| id.as_str());
+    let delivery = paste::deliver(&mut paste::SystemEnv { keys: &key }, &final_text, terminal, target);
+    let outcome = match delivery {
+        paste::Delivery::Sent => paste::Outcome::Pasted,
+        paste::Delivery::ClipboardFailed => paste::Outcome::Failed,
+        _ => paste::Outcome::Copied,
+    };
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste {delivery:?}"));
     let entry = {
         let mut store = flow.store.lock().unwrap();
         store.record(&final_text, front.map(|(_, n)| n.as_str()), seconds, store::today(), store::now_ms())
@@ -604,7 +615,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
     if before.speech_model != prefs.speech_model {
         speech::set_dictation_model(prefs.speech_model == "whisper");
         if prefs.enabled {
-            speech::preload();
+            speech::preload_profile(DictationProfile::from_pref(&prefs.speech_model));
         }
     }
     if before.voice != prefs.voice || before.mic != prefs.mic {
