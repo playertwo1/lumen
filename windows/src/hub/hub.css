@@ -1,3 +1,5 @@
+@import "../pill/mascot.css";
+
 /* The Coucou window: an OLED-black sidebar, a dark panel holding the pages,
    and on top of each page a coloured band where little Mochis walk. Same
    look as the Mac's Coucou window (FlowHub.swift). */
@@ -5462,3 +5464,7 @@ button.hub-icon.tasks-cal-close {
     transform: none;
   }
 }
+
+.mascot-setting { display: inline-flex; align-items: center; gap: 7px; }
+.mascot-sample { display: inline-grid; place-items: center; border-radius: 8px; background: rgba(127, 127, 127, 0.12); }
+.mascot-sample[hidden] { display: none; }

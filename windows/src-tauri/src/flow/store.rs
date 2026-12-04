@@ -92,6 +92,20 @@ pub enum SummaryEngine {
     Off,
 }
 
+/// Optional visual companion for Windows dictation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillMascot {
+    Caninde,
+    Azul,
+    Vermelha,
+    DeLear,
+    Maracana,
+    #[default]
+    #[serde(other)]
+    None,
+}
+
 /// The preferences of dictation and of the window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -133,6 +147,7 @@ pub struct Prefs {
     /// The dictation model: "parakeet" or "whisper" (Whisper Large v3 Turbo).
     pub speech_model: String,
     pub live_preview: bool,
+    pub pill_mascot: PillMascot,
     /// The pill's command buttons (mochi/buttons.rs), by id, in order. `None` shows them all; an empty list, none.
     pub command_buttons: Option<Vec<String>>,
 }
@@ -160,6 +175,7 @@ impl Default for Prefs {
             one_tap_hands_free: false,
             speech_model: "parakeet".into(),
             live_preview: false,
+            pill_mascot: PillMascot::None,
             command_buttons: None,
         }
     }
@@ -389,6 +405,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mascot_preference_round_trips_and_old_settings_default_to_none() {
+        let old: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.pill_mascot, PillMascot::None);
+        let prefs: Prefs = serde_json::from_str(r#"{"pillMascot":"de_lear","livePreview":false}"#).unwrap();
+        assert_eq!(prefs.pill_mascot, PillMascot::DeLear);
+        assert_eq!(serde_json::to_value(prefs).unwrap()["pillMascot"], "de_lear");
+        let unknown: Prefs = serde_json::from_str(r#"{"pillMascot":"unknown"}"#).unwrap();
+        assert_eq!(unknown.pill_mascot, PillMascot::None);
+    }
+
 
     fn temp_store() -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));

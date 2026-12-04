@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use super::store::Edge;
+use super::store::{Edge, PillMascot};
 use crate::platform::{self, DesktopMode};
 
 pub const LABEL: &str = "pill";
@@ -41,6 +41,7 @@ pub struct PillState {
     /// "idle", "listening", "thinking", "locked", "copied", "failed", "pastedAgain".
     pub phase: String,
     pub live_preview: Option<LivePreview>,
+    pub mascot: PillMascot,
     pub edge: String,
     /// Where along its edge the pill sits (0..1), after a drag; 0.5 is the middle.
     pub offset: f64,

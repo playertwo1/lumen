@@ -1,3 +1,5 @@
+@import "./mascot.css";
+
 /* Flow dictation's pill (FlowPill.swift): a see-through capsule resting on an
    edge of the screen, black once open, and a bubble beside it. */
 
@@ -434,3 +436,15 @@ body {
 }
 .live-preview .confirmed { color: #f7f8fb; }
 .live-preview .provisional { color: #a3a9b5; }
+
+.live-decoration {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  pointer-events: none;
+}
+.live-decoration .pill-mascot { width: 32px; height: 32px; }
+.live-decoration .live-preview { width: min(340px, 96vw); }
+#pill.vertical .live-decoration .live-preview { width: min(340px, 80vw); }

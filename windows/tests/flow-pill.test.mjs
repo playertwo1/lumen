@@ -163,3 +163,28 @@ test("the live preview updates inside the real pill without acquiring a hitbox",
   emit("pill-state", { ...idle, phase: "listening" });
   assert.equal(root.find(".live-preview").length, 0);
 });
+
+test("each chosen bird shows while dictating even with live text off and without extra hitboxes", async (context) => {
+  await boot(context, { ...idle, phase: "listening" });
+  shown();
+  const count = sent("pill_hot").at(-1).rects.length;
+  for (const mascot of ["caninde", "azul", "vermelha", "de_lear", "maracana"]) {
+    emit("pill-state", { ...idle, phase: "locked", mascot });
+    assert.equal(root.find(".pill-mascot")[0].dataset.mascot, mascot);
+    assert.equal(root.find(".live-preview").length, 0);
+    mock.timers.tick(420);
+    assert.equal(sent("pill_hot").at(-1).rects.length, count);
+  }
+  emit("pill-state", { ...idle, phase: "listening", mascot: "caninde",
+    livePreview: { confirmed: "Olá", provisional: "mundo" } });
+  assert.equal(root.find(".pill-mascot").length, 1);
+  assert.equal(root.find(".live-preview").length, 1);
+  emit("pill-state", { ...idle, phase: "thinking", mascot: "caninde" });
+  assert.equal(root.find(".pill-mascot").length, 0);
+  for (const mascot of ["none", "unknown"]) {
+    emit("pill-state", { ...idle, phase: "listening", mascot });
+    assert.equal(root.find(".pill-mascot").length, 0);
+  }
+  emit("pill-state", { ...idle, phase: "listening", mascot: "azul", edge: "hidden" });
+  hidden();
+});

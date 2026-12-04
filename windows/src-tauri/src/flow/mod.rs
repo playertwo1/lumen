@@ -128,6 +128,7 @@ pub fn setup(app: &AppHandle) {
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
+        s.mascot = prefs.pill_mascot;
         s.hide_idle = prefs.hide_pill;
         s.key = key_id(prefs.key, &prefs.key_combo);
     });
@@ -589,6 +590,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
     pill::update(&app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
+        s.mascot = prefs.pill_mascot;
         s.hide_idle = prefs.hide_pill;
         s.key = key_id(prefs.key, &prefs.key_combo);
     });

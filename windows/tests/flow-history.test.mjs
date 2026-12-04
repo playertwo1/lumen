@@ -58,7 +58,7 @@ async function fixture(t, render) {
   await render(page, ctx);
   t.after(() => ctx.onLeave?.());
   await flush();
-  return { page, write: fn => { write = fn; } };
+  return { page, status, write: fn => { write = fn; } };
 }
 
 test("a failed history deletion retains the entry and supports retry", async t => {
@@ -169,4 +169,22 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
   summarySelect.fire("change");
   assert.equal(status.prefs.summaryEngine, "gemini");
   assert.match(page.textContent, /Pronto via Antigravity CLI/);
+});
+
+test("the Windows settings preview a chosen bird and save the independent preference", async t => {
+  const f = await fixture(t, flowSettingsPage);
+  const select = f.page.find("select").find(el => el.getAttribute("aria-label") === "Mascote da pílula");
+  assert.ok(select);
+  assert.match(select.textContent, /Sem mascote.*Canindé.*Azul.*Vermelha.*De-lear.*Maracanã/);
+  assert.equal(f.page.find(".pill-mascot").length, 0);
+  select.value = "maracana";
+  select.fire("change");
+  await flush();
+  assert.equal(f.status?.prefs?.pillMascot, "maracana");
+  assert.equal(f.page.find(".pill-mascot")[0].dataset.mascot, "maracana");
+  select.value = "none";
+  select.fire("change");
+  await flush();
+  assert.equal(f.status?.prefs?.pillMascot, "none");
+  assert.equal(f.page.find(".pill-mascot").length, 0);
 });

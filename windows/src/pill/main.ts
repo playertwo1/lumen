@@ -14,6 +14,7 @@ import { reducedMotion } from "../core/motion";
 import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
 import { livePreviewCard } from "./live-preview";
+import { listeningMascot } from "./mascot";
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
@@ -338,10 +339,18 @@ function render() {
   // loop that also eats every click (the press and the release land on a
   // node that was removed in between).
   for (const old of root.querySelectorAll(".bubble")) old.remove();
-  for (const old of root.querySelectorAll(".live-preview")) old.remove();
+  for (const old of root.querySelectorAll(".live-decoration")) old.remove();
   const preview = livePreviewCard(state);
-  const b = preview ?? bubble();
-  if (b) root.prepend(b);
+  const bird = platform === "windows" ? listeningMascot(state.mascot, state.phase, state.edge) : null;
+  if (preview || bird) {
+    const decoration = el("div", "live-decoration");
+    if (bird) decoration.append(bird);
+    if (preview) decoration.append(preview);
+    root.prepend(decoration);
+  } else {
+    const b = bubble();
+    if (b) root.prepend(b);
+  }
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
