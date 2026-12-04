@@ -6,11 +6,11 @@
 
 - [x] Pedido do dono em 2026-12-04: limpar as branches já mergeadas, gerar a versão e publicar. Commit/tag `c81fb93f1b82fbfd35b7efa725ec794d2f4e24b3`, com as PRs #11 a #20 (ditado Arara PT-BR, prévia ao vivo, Alt no campo ativo, Anotador A0+A1, preservação de gravações e tarefas).
 - [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados.
-- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47394926013) verde. **Sem preflight** em branch antes da tag (passo 5 do checklist pulado a pedido de publicar direto); o upgrade sintético MSI/NSIS não rodou para esta versão.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47394926013) verde. **Sem preflight** em branch antes da tag (passo 5 do checklist pulado a pedido de publicar direto). O passo "Test MSI and NSIS upgrades with synthetic user data" do próprio workflow da tag passou, sobre os instaladores que a release publicou (upgrade da 0.7.10 para a 0.7.42, dados sintéticos preservados); não foi repetido na máquina local, porque o script grava em `%APPDATA%` e `%LOCALAPPDATA%` do usuário.
 - [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.42) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
   - EXE `Lumen-Windows-0.7.42-setup.exe`: `ff4b1821c8128c9ecfd6d40838eefd95afb74f974f6f77f5f5c41dac2a43ff08`
   - MSI `Lumen-Windows-0.7.42.msi`: `745a9075fd1356d820bb651d2f3a7e5f29d735d73ce696ef7a5882b49a64e43b`
-- [ ] **NOT_RUN:** upgrade sintético MSI/NSIS, instalação e validação real no Windows (ditado Arara PT-BR e prévia, Alt no campo ativo, Revisar no Anotador).
+- [ ] **NOT_RUN:** instalação e validação real no Windows (ditado Arara PT-BR e prévia, Alt no campo ativo, Revisar no Anotador).
 
 ### Windows 0.7.41 — resumos privados do trabalho no Bento
 

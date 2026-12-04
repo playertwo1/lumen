@@ -23,7 +23,7 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 
 ## Pendências do dono (validação real)
 
-- **Ditado, Anotador e persistência (0.7.42, 2026-12-04)**: instalar a `0.7.42` e conferir no Windows o ditado Arara PT-BR com prévia ao vivo na pílula (e as ararinhas), o Alt inserindo no campo ativo com o clipboard restaurado (imagem ou arquivo na área de transferência não pode virar texto vazio), Revisar no Anotador (manter, arquivar, restaurar e virar tarefa só depois de confirmar) e que falha de escrita não descarta gravações nem tarefas. A release saiu sem preflight em branch; o upgrade sintético MSI/NSIS não rodou.
+- **Ditado, Anotador e persistência (0.7.42, 2026-12-04)**: instalar a `0.7.42` e conferir no Windows o ditado Arara PT-BR com prévia ao vivo na pílula (e as ararinhas), o Alt inserindo no campo ativo com o clipboard restaurado (imagem ou arquivo na área de transferência não pode virar texto vazio), Revisar no Anotador (manter, arquivar, restaurar e virar tarefa só depois de confirmar) e que falha de escrita não descarta gravações nem tarefas. A release saiu sem preflight em branch; o upgrade sintético MSI/NSIS passou no workflow da tag.
 
 - **Traduções do Windows (0.7.40)**: conferir Configurações, Ilha, erros e plurais em português no app instalado. A abertura a frio ficou sem medição.
 
