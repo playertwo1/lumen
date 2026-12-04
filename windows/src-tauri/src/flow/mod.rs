@@ -399,7 +399,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             };
             Some(Listening {
                 capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front,
-                preloaded: false, profile, preview: preview.then(live_preview::Preview::default),
+                preloaded: false, profile, preview: preview.then(|| live_preview::Preview::new(profile)),
             })
         }
         Err(err) => {

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 use super::pill::{self, LivePreview};
-use crate::speech::{self, SAMPLE_RATE};
+use crate::speech::{self, DictationProfile, SAMPLE_RATE};
 
 const SECOND: usize = SAMPLE_RATE as usize;
 const MAX_PCM: usize = 5 * SECOND;
@@ -42,12 +42,21 @@ struct Session {
     stable: String,
 }
 
-#[derive(Default)]
-pub struct Preview(Arc<Mutex<Session>>);
+/// The preview listens with the profile picked when the recording began.
+pub struct Preview {
+    session: Arc<Mutex<Session>>,
+    profile: DictationProfile,
+}
+
+impl Preview {
+    pub fn new(profile: DictationProfile) -> Self {
+        Self { session: Arc::default(), profile }
+    }
+}
 
 impl Drop for Preview {
     fn drop(&mut self) {
-        let mut session = self.0.lock().unwrap();
+        let mut session = self.session.lock().unwrap();
         session.closed = true;
         session.stable.clear();
     }
@@ -92,7 +101,7 @@ impl Preview {
             return;
         }
         let (permit, pcm, end, boundary) = {
-            let Ok(mut session) = self.0.try_lock() else { return };
+            let Ok(mut session) = self.session.try_lock() else { return };
             if session.closed || session.disabled
                 || session.probe.is_some_and(|last| last.elapsed() < Duration::from_millis(220))
             {
@@ -112,7 +121,8 @@ impl Preview {
                 }
             }
         };
-        let session = Arc::clone(&self.0);
+        let session = Arc::clone(&self.session);
+        let profile = self.profile;
         let app = app.clone();
         let _ = std::thread::Builder::new().name("lumen-dictation-preview".into()).spawn(move || {
             let _permit = permit;
@@ -121,7 +131,7 @@ impl Preview {
                 return;
             }
             let start = Instant::now();
-            let result = speech::transcribe_dictation(&pcm);
+            let result = speech::transcribe_profile_exact(profile, &pcm);
             let mut session = session.lock().unwrap();
             if session.closed {
                 return;
