@@ -209,18 +209,48 @@ fn person_name(n: usize) -> String {
     tf("Person {0}", &[("0", &n.to_string())])
 }
 
+/// Grava `note.json` em `dir` de forma atômica (temporário único + troca): em
+/// falha de pasta, escrita ou troca, a versão anterior continua legível.
+fn persist_note(dir: &std::path::Path, note: &Note) -> Result<(), String> {
+    crate::platform::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_vec_pretty(note).map_err(|e| e.to_string())?;
+    crate::tasks::store::write_atomic(&dir.join("note.json"), &text)
+}
+
+/// Aplica `f` a uma cópia da nota, grava com `save` e só então publica a cópia.
+/// Se `save` falhar, a nota original fica intacta.
+fn apply_change(
+    notes: &mut [Note],
+    id: &str,
+    f: impl FnOnce(&mut Note),
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let slot = notes.iter_mut().find(|n| n.id == id).ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let mut draft = slot.clone();
+    f(&mut draft);
+    save(&draft)?;
+    *slot = draft.clone();
+    Ok(draft)
+}
+
+/// Os WAVs só saem depois que a transcrição foi confirmada no disco.
+fn discard_audio_if_saved(
+    saved: Result<Note, String>,
+    mic: &std::path::Path,
+    system: &std::path::Path,
+) -> Result<(), String> {
+    saved.map_err(|e| {
+        crate::log::line(format!("notes: transcript not saved, recording kept: {e}"));
+        format!("Não foi possível salvar a transcrição ({e}). A gravação foi mantida: tente de novo.")
+    })?;
+    let _ = std::fs::remove_file(mic);
+    let _ = std::fs::remove_file(system);
+    Ok(())
+}
+
 impl NoteTaker {
-    fn save(&self, note: &Note) {
-        let dir = note_dir(&note.id);
-        if crate::platform::ensure_private_dir(&dir).is_err() {
-            return;
-        }
-        if let Ok(text) = serde_json::to_string_pretty(note) {
-            let tmp = dir.join("note.json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(tmp, dir.join("note.json"));
-            }
-        }
+    fn save(&self, note: &Note) -> Result<(), String> {
+        persist_note(&note_dir(&note.id), note)
     }
 
     fn note(&self, id: &str) -> Option<Note> {
@@ -228,16 +258,48 @@ impl NoteTaker {
     }
 
     /// Writes a change onto the note as it is now (it may have been renamed meanwhile).
-    fn change(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) -> Option<Note> {
+    ///
+    /// Só vale depois de gravar: a alteração é feita numa cópia, salva no disco
+    /// e só então publicada na memória. Se salvar falhar, a nota na memória e no
+    /// disco continuam na versão anterior e o erro é devolvido. O lock das notas
+    /// fica preso durante a gravação, então duas alterações da mesma nota nunca
+    /// competem (nem pelo mesmo temporário).
+    fn try_change(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) -> Result<Note, String> {
         let updated = {
             let mut notes = self.notes.lock().unwrap();
-            let note = notes.iter_mut().find(|n| n.id == id)?;
-            f(note);
-            note.clone()
+            apply_change(&mut notes, id, f, |n| self.save(n))?
         };
-        self.save(&updated);
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
-        Some(updated)
+        Ok(updated)
+    }
+
+    /// Como `try_change`, para alterações sem ninguém esperando a resposta:
+    /// falha de gravação vai para o log (sem conteúdo nem caminho) e a nota
+    /// segue como estava.
+    fn change(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) -> Option<Note> {
+        match self.try_change(app, id, f) {
+            Ok(note) => Some(note),
+            Err(err) => {
+                crate::log::line(format!("notes: could not save a change: {err}"));
+                None
+            }
+        }
+    }
+
+    /// Para o estado real que precisa aparecer mesmo com o disco falhando
+    /// (gravação parada, transcrição falhou): vale na memória; o disco é tentado
+    /// e, se falhar, fica na versão anterior (a nota é retomada no próximo início).
+    fn change_in_memory(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) {
+        let updated = {
+            let mut notes = self.notes.lock().unwrap();
+            let Some(note) = notes.iter_mut().find(|n| n.id == id) else { return };
+            f(note);
+            if let Err(err) = self.save(note) {
+                crate::log::line(format!("notes: could not save a change: {err}"));
+            }
+            note.id.clone()
+        };
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated);
     }
 }
 
@@ -374,8 +436,14 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         Err(_) => (None, None),
     };
     let stop_live = Arc::new(AtomicBool::new(false));
+    if let Err(err) = taker.save(&note) {
+        // Sem nota no disco a gravação ficaria órfã: desfaz tudo e avisa.
+        crate::log::line(format!("notes: could not create the note: {err}"));
+        drop((mic, system));
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(format!("Não foi possível iniciar a gravação: a nota não pôde ser salva ({err})."));
+    }
     taker.notes.lock().unwrap().insert(0, note.clone());
-    taker.save(&note);
     *taker.recording.lock().unwrap() = Some(Recording {
         id: id.clone(),
         mic,
@@ -479,7 +547,7 @@ pub fn stop(app: &AppHandle) {
     if let Some(c) = &rec.system_channel {
         c.lock().unwrap().close();
     }
-    taker.change(app, &rec.id, |n| {
+    taker.change_in_memory(app, &rec.id, |n| {
         n.end = Some(now_ms());
         n.status = Status::Processing;
     });
@@ -504,7 +572,7 @@ pub fn shutdown(app: &AppHandle) {
     if let Some(c) = &rec.system_channel {
         c.lock().unwrap().close();
     }
-    taker.change(app, &rec.id, |n| {
+    taker.change_in_memory(app, &rec.id, |n| {
         n.end = Some(now_ms());
         n.status = Status::Processing;
     });
@@ -533,7 +601,7 @@ fn process(app: &AppHandle, id: &str) {
     let result = transcript(app, &taker, id);
     if let Err(err) = &result {
         crate::log::line(format!("notes: transcript failed: {err}"));
-        taker.change(app, id, |n| {
+        taker.change_in_memory(app, id, |n| {
             n.status = Status::Failed;
             n.error = Some(err.clone());
         });
@@ -590,14 +658,14 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
     };
     let (speakers, lines) = built;
     let count = lines.len();
-    taker.change(app, id, |n| {
+    // Só depois da transcrição confirmada no disco o áudio original pode sair.
+    let saved = taker.try_change(app, id, |n| {
         n.speakers = speakers;
         n.lines = lines;
         n.status = Status::Ready;
         n.error = None;
     });
-    let _ = std::fs::remove_file(&mic_path);
-    let _ = std::fs::remove_file(&system_path);
+    discard_audio_if_saved(saved, &mic_path, &system_path)?;
     crate::log::line(format!("notes: transcript of {count} lines"));
     Ok(())
 }
@@ -1398,15 +1466,18 @@ pub fn notes_stop(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn notes_rename(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, title: String) {
+pub fn notes_rename(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, title: String) -> Result<(), String> {
     let title = title.trim().to_string();
     if title.is_empty() {
-        return;
+        return Ok(());
     }
-    taker.change(&app, &id, |n| {
-        n.title = title;
-        n.title_edited = true;
-    });
+    taker
+        .try_change(&app, &id, |n| {
+            n.title = title;
+            n.title_edited = true;
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Não foi possível salvar o título ({e})."))
 }
 
 #[tauri::command]
@@ -1466,19 +1537,32 @@ pub fn notes_virar_tarefa(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Stri
         let mut notes = taker.notes.lock().unwrap();
         virar_tarefa(&mut notes, &id, &todo, |text| crate::tasks::create_plain(&app, text).map(|item| item.id))?
     };
-    taker.save(&note);
+    taker
+        .save(&note)
+        .map_err(|e| format!("A tarefa foi criada, mas a nota não pôde ser salva ({e}). Tente de novo."))?;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &note.id);
     Ok(note)
 }
 
 #[tauri::command]
-pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) {
+pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
     if taker.recording.lock().unwrap().as_ref().is_some_and(|r| r.id == id) {
-        return;
+        return Ok(());
     }
+    // Primeiro o disco: se a pasta não puder ser removida, a nota continua na
+    // lista (e no disco) e o erro aparece, em vez de reaparecer no próximo início.
+    delete_note_dir(&note_dir(&id))?;
     taker.notes.lock().unwrap().retain(|n| n.id != id);
-    let _ = std::fs::remove_dir_all(note_dir(&id));
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
+    Ok(())
+}
+
+fn delete_note_dir(dir: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Não foi possível excluir a anotação ({e}).")),
+    }
 }
 
 #[tauri::command]
@@ -1517,8 +1601,11 @@ pub fn notes_create_text(
         t("Me"),
         app_name,
     );
+    // Só confirma a nota (lista, evento, resumo) depois de gravada no disco.
+    taker
+        .save(&note)
+        .map_err(|e| format!("Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."))?;
     taker.notes.lock().unwrap().insert(0, note.clone());
-    taker.save(&note);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", &id);
 
@@ -1832,5 +1919,124 @@ mod virar_tarefa_tests {
         assert_eq!(carried[0].task_id.as_deref(), Some("task-1"), "mesmo texto, sem acento nem caixa");
         assert_eq!(carried[1].task_id, None, "item que não tinha tarefa continua livre");
         assert_eq!(carried[2].task_id, None);
+    }
+}
+
+#[cfg(test)]
+mod persistence_failure_tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lumen-notes-test-{name}-{}-{}", std::process::id(), now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn note(id: &str, title: &str) -> Note {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": title, "start": 1000, "status": "processing"
+        }))
+        .unwrap()
+    }
+
+    fn read_title(dir: &std::path::Path) -> String {
+        let text = std::fs::read_to_string(dir.join("note.json")).unwrap();
+        serde_json::from_str::<Note>(&text).unwrap().title
+    }
+
+    #[test]
+    fn persist_note_replaces_atomically_and_leaves_no_temp() {
+        let dir = temp_dir("persist");
+        persist_note(&dir, &note("n1", "v1")).unwrap();
+        persist_note(&dir, &note("n1", "v2")).unwrap();
+        assert_eq!(read_title(&dir), "v2");
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 1, "só note.json: {names:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_save_keeps_memory_unchanged_and_reports_the_error() {
+        let mut notes = vec![note("n1", "antes")];
+        let err = apply_change(&mut notes, "n1", |n| n.title = "depois".into(), |_| Err("disco cheio".into()))
+            .unwrap_err();
+        assert_eq!(err, "disco cheio");
+        assert_eq!(notes[0].title, "antes");
+        // Tentativa posterior conclui uma vez.
+        apply_change(&mut notes, "n1", |n| n.title = "depois".into(), |_| Ok(())).unwrap();
+        assert_eq!(notes[0].title, "depois");
+        assert!(apply_change(&mut notes, "x", |_| {}, |_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn failed_transcript_save_keeps_the_audio_and_a_retry_finishes_once() {
+        let dir = temp_dir("audio");
+        let (mic, sys) = (dir.join("mic.wav"), dir.join("system.wav"));
+        std::fs::write(&mic, b"RIFF-mic").unwrap();
+        std::fs::write(&sys, b"RIFF-sys").unwrap();
+        let mut notes = vec![note("n1", "call")];
+
+        let failed = apply_change(&mut notes, "n1", |n| n.status = Status::Ready, |_| Err("negado".into()));
+        let err = discard_audio_if_saved(failed, &mic, &sys).unwrap_err();
+        assert!(err.contains("negado") && err.contains("mantida"));
+        assert!(mic.exists() && sys.exists(), "WAVs preservados");
+        assert_eq!(notes[0].status, Status::Processing);
+
+        let saved = apply_change(&mut notes, "n1", |n| n.status = Status::Ready, |n| persist_note(&dir, n));
+        discard_audio_if_saved(saved, &mic, &sys).unwrap();
+        assert!(!mic.exists() && !sys.exists(), "política atual: descarta após confirmar");
+        assert_eq!(notes[0].status, Status::Ready);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn denied_replace_keeps_the_previous_note_readable() {
+        let dir = temp_dir("denied");
+        persist_note(&dir, &note("n1", "anterior")).unwrap();
+        let path = dir.join("note.json");
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+
+        assert!(persist_note(&dir, &note("n1", "novo")).is_err());
+        assert_eq!(read_title(&dir), "anterior");
+        let temps = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".tmp.")).count();
+        assert_eq!(temps, 0);
+
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(false);
+        std::fs::set_permissions(&path, perms).unwrap();
+        persist_note(&dir, &note("n1", "novo")).unwrap();
+        assert_eq!(read_title(&dir), "novo");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn create_in_a_place_that_is_a_file_fails_without_touching_it() {
+        // Pasta impossível de criar (existe um arquivo no lugar): erro, não pânico.
+        let base = temp_dir("blocked");
+        let blocker = base.join("Notes");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(persist_note(&blocker.join("n1"), &note("n1", "t")).is_err());
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn delete_refused_reports_error_and_missing_dir_is_fine() {
+        let base = temp_dir("delete");
+        assert!(delete_note_dir(&base.join("nao-existe")).is_ok());
+        // Um arquivo no lugar da pasta: remove_dir_all recusa.
+        let file = base.join("arquivo");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(delete_note_dir(&file).is_err());
+        assert!(file.exists());
+        let dir = base.join("n1");
+        persist_note(&dir, &note("n1", "t")).unwrap();
+        delete_note_dir(&dir).unwrap();
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 }

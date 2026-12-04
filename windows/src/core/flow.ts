@@ -344,11 +344,11 @@ export const FlowBridge = {
   setPrimaryPersona: (id: string) => callOrThrow<PersonasState>("personas_set_primary", { id }),
   setCommentSettings: (enableCharacterComment: boolean, maxCommentCharacters: number) =>
     callOrThrow<PersonasState>("personas_set_comment_settings", { enableCharacterComment, maxCommentCharacters }),
-  renameNote: (id: string, title: string) => call<void>("notes_rename", { id, title }),
+  renameNote: (id: string, title: string) => callOrThrow<void>("notes_rename", { id, title }),
   renameSpeaker: (id: string, speaker: string, name: string) => call<void>("notes_rename_speaker", { id, speaker, name }),
   toggleTodo: (id: string, todo: string) => call<void>("notes_toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) => callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
-  deleteNote: (id: string) => call<void>("notes_delete", { id }),
+  deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
   summarize: (id: string) => call<void>("notes_summarize", { id }),
   retryNote: (id: string) => call<void>("notes_retry", { id }),
   markdown: (id: string) => call<string>("notes_markdown", { id }),
