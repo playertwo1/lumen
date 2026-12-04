@@ -144,6 +144,31 @@ pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str
     Delivery::Sent
 }
 
+/// Reads what `get_text` said. arboard answers `ContentNotAvailable` both for
+/// an empty clipboard and for one holding an image or files, so that answer is
+/// only "empty" when nothing else is there (`other_present`).
+fn classify(read: Result<String, arboard::Error>, other_present: impl FnOnce() -> bool) -> Saved {
+    match read {
+        Ok(t) if t.is_empty() => Saved::Empty,
+        Ok(t) => Saved::Text(t),
+        Err(arboard::Error::ContentNotAvailable) if !other_present() => Saved::Empty,
+        Err(_) => Saved::Other,
+    }
+}
+
+/// Is any non-text format on the clipboard (image, files, app data)?
+fn has_non_text(_c: &mut Clipboard) -> bool {
+    #[cfg(windows)]
+    {
+        // Counts formats without opening the clipboard; text was already ruled out.
+        unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        _c.get().file_list().is_ok()
+    }
+}
+
 /// The real thing: arboard, SendInput, GetForegroundWindow.
 pub struct SystemEnv<'a> {
     pub keys: &'a [String],
@@ -151,13 +176,7 @@ pub struct SystemEnv<'a> {
 
 impl Env for SystemEnv<'_> {
     fn save_clipboard(&mut self) -> Saved {
-        with_clipboard(|c| match c.get_text() {
-            Ok(t) if t.is_empty() => Saved::Empty,
-            Ok(t) => Saved::Text(t),
-            Err(arboard::Error::ContentNotAvailable) => Saved::Empty,
-            Err(_) => Saved::Other,
-        })
-        .unwrap_or(Saved::Other)
+        with_clipboard(|c| classify(c.get_text(), || has_non_text(c))).unwrap_or(Saved::Other)
     }
     fn current_text(&mut self) -> Option<String> {
         with_clipboard(|c| c.get_text().ok()).flatten()
@@ -299,5 +318,82 @@ mod tests {
         f.set_ok = false;
         assert_eq!(deliver(&mut f, "x", false, None), Delivery::ClipboardFailed);
         assert!(f.log.is_empty());
+    }
+
+    #[test]
+    fn classify_tells_empty_from_non_text() {
+        let na = || Err(arboard::Error::ContentNotAvailable);
+        assert_eq!(classify(na(), || false), Saved::Empty);
+        assert_eq!(classify(na(), || true), Saved::Other);
+        assert_eq!(classify(Ok(String::new()), || true), Saved::Empty);
+        assert_eq!(classify(Ok("a".into()), || true), Saved::Text("a".into()));
+        assert_eq!(classify(Err(arboard::Error::ClipboardOccupied), || false), Saved::Other);
+    }
+
+    // ── Real clipboard (Windows, `cargo test -- --include-ignored`) ──────────
+    // Never sends keys. The machine's clipboard is put back at the end; when it
+    // holds something that cannot be put back (image, files) the test stops.
+    #[cfg(windows)]
+    mod real {
+        use super::*;
+        use std::sync::Mutex;
+
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+        /// Runs `body` with the real clipboard, then restores the original text.
+        fn with_original_restored(body: impl FnOnce(&mut SystemEnv<'static>)) {
+            let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let mut env = SystemEnv { keys: &[] };
+            let original = env.save_clipboard();
+            if original == Saved::Other {
+                eprintln!("clipboard holds non-text content: test skipped to keep it");
+                return;
+            }
+            body(&mut env);
+            match original {
+                Saved::Text(t) => assert!(env.set_text(&t)),
+                _ => assert!(env.clear()),
+            }
+        }
+
+        #[test]
+        #[ignore = "uses the real clipboard"]
+        fn text_is_saved_replaced_and_restored() {
+            with_original_restored(|env| {
+                assert!(env.set_text("texto sintético ação"));
+                assert_eq!(env.save_clipboard(), Saved::Text("texto sintético ação".into()));
+                assert!(env.set_text("ditado sintético"));
+                assert_eq!(env.current_text().as_deref(), Some("ditado sintético"));
+                assert!(env.set_text("texto sintético ação"));
+                assert_eq!(env.current_text().as_deref(), Some("texto sintético ação"));
+            });
+        }
+
+        #[test]
+        #[ignore = "uses the real clipboard"]
+        fn empty_clipboard_stays_empty() {
+            with_original_restored(|env| {
+                assert!(env.clear());
+                assert_eq!(env.save_clipboard(), Saved::Empty);
+                assert!(env.set_text("ditado sintético"));
+                assert!(env.clear());
+                assert_eq!(env.save_clipboard(), Saved::Empty);
+                assert_eq!(env.current_text(), None);
+            });
+        }
+
+        #[test]
+        #[ignore = "uses the real clipboard"]
+        fn file_list_is_not_taken_for_empty() {
+            with_original_restored(|env| {
+                let ok = with_clipboard(|c| {
+                    let _ = c.clear();
+                    c.set().file_list(&[std::env::temp_dir()]).is_ok()
+                })
+                .unwrap_or(false);
+                assert!(ok, "could not put a file list on the clipboard");
+                assert_eq!(env.save_clipboard(), Saved::Other);
+            });
+        }
     }
 }

@@ -31,3 +31,24 @@ No campo de conversa do ChatGPT no Windows, com cursor na caixa: segurar o **Alt
 - Em Windows, 20 ditados de teste com atalho configurado, divididos entre o campo do ChatGPT, editor simples e campo web de teste. Frase entra uma vez, no ponto do cursor, sem Enter, sem perder árvore de foco ou texto que já estava lá. Cobrir português com acentos, trecho selecionado, atalho pressionado durante outra tarefa, dois ditados próximos, atalho sem soltar, AltGr quando aplicável e troca de janela/aba durante a limpeza do texto.
 - Sem captura/resultado ou clipboard recusado: aviso coerente em vez de sucesso falso. Com janela trocada: nenhum texto no destino errado, frase recuperável quando a cópia funcionou. Regressão do atalho de combinação e modo mãos livres. Rodar testes existentes de `KeyLogic` e novos testes com injeção fictícia para decisões de foco/modificadores.
 - A falha está confirmada pelo relato e seu teste manual; o mecanismo exato ainda precisa de reprodução instrumentada. Reproduzir no cliente real antes de atribuir causa ou declarar o bug corrigido. Não mesclar/publicar automaticamente; não enviar mensagens de teste.
+
+## Validação em 2026-12-04
+
+Continuação da #15, nesta máquina Windows, sem teclado nem microfone, com texto sintético e sem enviar nenhuma tecla (`send_paste` não é chamado).
+
+**Bug achado e corrigido.** `SystemEnv::save_clipboard` tratava `ContentNotAvailable` do arboard como "vazio". No Windows esse erro também vem quando a área de transferência guarda imagem ou arquivos. Depois de um Ctrl+V enviado, `deliver` limpava a área (`clear`) e o conteúdo não textual do usuário se perdia. Agora o erro só vale como vazio se `CountClipboardFormats()` for 0 (no Linux, se não houver lista de arquivos); caso contrário volta `Saved::Other`, que nunca é sobrescrito. Leitura com outro erro do arboard (ex.: área ocupada) continua `Saved::Other`. No Linux imagem pura não é detectável sem a feature `image-data`; fica documentado, não testado.
+
+**Executado**
+- `cargo test --lib flow::` em `windows/src-tauri/`: 53 passaram, 0 falharam, 3 ignorados (os testes reais).
+- `cargo test --lib flow:: -- --include-ignored`: 56 passaram, 0 falharam. Os 3 testes reais usam o `SystemEnv` e o clipboard real, restauram o texto original da máquina e param sem tocar se ele tiver conteúdo não textual: salvar texto sintético, colocar o ditado e restaurar; clipboard vazio continua vazio; lista de arquivos não é confundida com vazio.
+- Novo teste unitário `classify_tells_empty_from_non_text` cobre o bug acima.
+- A suíte Rust inteira não foi rodada.
+
+**Segue NOT_RUN (exige teste manual do dono)**
+- Campo do ChatGPT (navegador e cliente) e Bloco de Notas: o texto entra uma vez, no cursor, sem Enter.
+- Troca de janela ou aba durante a transcrição: nada colado no destino errado e aviso "copiado".
+- Soltar o Alt devagar (espera de 1 s expirando: nenhum Ctrl+V injetado).
+- AltGr.
+- Terminal (Ctrl+Shift+V).
+- Restauração do clipboard depois de um Ctrl+V real, incluindo cópia feita pelo usuário durante os 400 ms.
+- Os 20 ditados do critério de fechamento e a causa original (que continua em aberto).
