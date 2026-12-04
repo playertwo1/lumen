@@ -39,3 +39,22 @@
 - Fixtures isoladas em Python, com arquivos descartáveis: N1 exibiu a combinação nota anterior no disco + WAV removido; T1 mostrou só o temporário na fronteira entre apagar/renomear; N2 modelou a sequência que para B. São verificações equivalentes ao fluxo, **não** execução de Tauri, nem uma reprodução de uso real no Windows.
 - Node: chamada do corpo de `noteMatches` extraído do fonte, removidas só as anotações TypeScript, **3/3** (título sem acento, trecho da transcrição e ausência de resultado). Sem teste de UI, do instalador ou benchmark de desempenho.
 - Ordem: N1 e T1 em PRs de correção pequenos, N2 em seguida, O1 somente após medição. Antes de mesclar, executar as suítes Rust/TS do repositório e conferir Hub/recuperação no Windows com perfil fictício. Sem merge, release, upload, gravação real ou alteração de configuração neste PR.
+
+## Estado em 2026-12-04
+
+Releitura do código da `main` (`fc8cbac4`) depois da mesclagem da [#14](https://github.com/playertwo1/lumen/pull/14) ("Preservar gravações e tarefas após falhas de escrita"). Leitura estática; os testes novos da #14 não foram reexecutados aqui. Os números de linha acima valem para a base `c7e8185a` e não acompanham mais a `main`.
+
+| Achado | Estado | Onde |
+|---|---|---|
+| N1 · transcrição pode perder o áudio | **Resolvido, com restos** | `windows/src-tauri/src/notes/mod.rs`: `persist_note` (pasta, serialização e troca atômica, com erro), `apply_change` (altera uma cópia, grava e só então publica), `NoteTaker::try_change` (mantém o lock durante a gravação, o que também elimina a corrida pelo mesmo `note.json.tmp`), `discard_audio_if_saved` e `transcript` (WAVs só saem depois da transcrição confirmada; erro recuperável com a gravação mantida), `start_inner` (desfaz tudo se a nota não puder ser salva), `notes_delete` e `delete_note_dir` (disco primeiro, depois memória) e `notes_virar_tarefa`. |
+| T1 · tarefas e sync apagam antes de trocar | **Resolvido, com resto** | `windows/src-tauri/src/tasks/store.rs`: `write_atomic` e `write_atomic_with` (temporário único, `sync_all`, `rename` que substitui o destino; sem remover antes; temporário limpo em falha) e `persist_items` (em falha volta à última lista confirmada em `committed` e devolve o erro, cobrindo `create` e `toggle_done`). `tasks/sync.rs`, `SyncStore::persist`, usa o mesmo `write_atomic`. |
+| N2 · worker antigo para a gravação seguinte | **Aberto** | `spawn_live` em `notes/mod.rs` continua chamando `crate::notes::stop(&app)` sem ID, e `stop` retira qualquer gravação do estado global. A #14 não tocou nesse trecho. |
+| O1 · recarga do acervo a cada trecho | **Aberto** | `spawn_live` emite `notes-changed` por trecho (via `change`), e `windows/src/hub/pages/notes.ts` ainda ignora o ID e chama `reload()`. Segue dependendo de medição. |
+
+### Pendências que restam
+
+- **N1, resto 1:** `Channel::push` e `Channel::close` (`notes/mod.rs`) ainda descartam falha de escrita e finalização do WAV (`let _ =`). Uma falha durante a gravação não é percebida.
+- **N1, resto 2:** `change_in_memory` (usado por `stop` e `shutdown`) mantém o estado na memória mesmo se o disco falhar e só registra no log. É uma escolha deliberada da #14, e a nota é retomada no próximo início, mas não há erro visível no Hub.
+- **N1, resto 3:** `change` (trechos ao vivo) só registra a falha no log e segue.
+- **T1, resto:** `TaskStore::set_shortcut_settings` atribui `self.shortcuts` antes de `persist_shortcuts`; em falha de gravação a memória fica com o valor não salvo (só `persist_items` tem rollback). Também continua em aberto o item de investigar a fronteira entre tarefa e outbox, com falha entre as duas gravações.
+- **N2 e O1:** como na tabela. Ordem sugerida: N2 em PR pequeno, O1 somente após medição.
