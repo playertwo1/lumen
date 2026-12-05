@@ -10,6 +10,7 @@ import { isComingSoon, pillDefinition } from "../core/pills";
 import { refreshHookPills } from "../island/integrations";
 import { readActivity, readPulse, readStats } from "../core/github";
 import { githubDetail, githubPulseCard, type ForgeCardOptions } from "./github";
+import { githubDraftButton } from "./github-draft";
 import { N_, language, t } from "../i18n/i18n";
 
 /** Same shape as the Swift `timeAgo` computed properties. */
@@ -615,18 +616,18 @@ export function renderIntegrationCard(task: AgentTask, hooks: IntegrationCardHoo
   if (task.id === "integration_vercel" && hasIntegrationData(task.id)) {
     return hooks.detailOpen ? vercelDetail(hooks.closeDetail) : vercelCard(hooks.openDetail);
   }
-  if (!hasIntegrationData(task.id)) return idleCard(task, hooks.openSettings);
-
-  // With the pulse in, GitHub gets the Mac's richer card and its lists.
   if (task.id === "integration_github") {
     const d = get(task.id);
     const pulse = readPulse(d);
-    if (pulse) {
-      return hooks.detailOpen
-        ? githubDetail(pulse, readStats(d), readActivity(d), hooks.closeDetail)
-        : githubPulseCard(pulse, readStats(d), readActivity(d), hooks.openDetail);
-    }
+    const card = pulse ? (hooks.detailOpen
+      ? githubDetail(pulse, readStats(d), readActivity(d), hooks.closeDetail)
+      : githubPulseCard(pulse, readStats(d), readActivity(d), hooks.openDetail))
+      : hasIntegrationData(task.id) ? githubCard() : idleCard(task, hooks.openSettings);
+    card.append(h("div", { class: "int-actions" }, githubDraftButton()));
+    return card;
   }
+
+  if (!hasIntegrationData(task.id)) return idleCard(task, hooks.openSettings);
   if (task.id === "integration_gitlab") {
     const d = get(task.id); const pulse = readPulse(d);
     if (pulse) { const options: ForgeCardOptions = { title: "GitLab", color: "#FC6D26", provider: "gitlab", refreshId: "integration_gitlab", profileUrl: typeof d.profileUrl === "string" ? d.profileUrl : undefined };
@@ -643,8 +644,6 @@ export function renderIntegrationCard(task: AgentTask, hooks: IntegrationCardHoo
   switch (task.id) {
     case "integration_resend":
       return resendCard();
-    case "integration_github":
-      return githubCard();
     case "integration_gitlab": return gitlabCard();
     case "integration_gitea":
       return giteaCard();

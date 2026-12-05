@@ -29,6 +29,7 @@ mod files;
 mod fullscreen;
 mod flow;
 mod github;
+mod github_drafts;
 mod git;
 mod google;
 mod herdr;
@@ -1314,6 +1315,8 @@ pub fn run() {
             secret_clear,
             refresh_integration,
             github_refresh,
+            github_drafts::github_draft_repositories,
+            github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
             set_paused,

@@ -19,6 +19,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "n8n-api-key",
     "vercel-token",
     "github-token",
+    "github-pr-token",
     "gitlab-url",
     "gitlab-token",
     "gitea-url",

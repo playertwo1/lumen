@@ -336,6 +336,7 @@ test("GitHub, GitLab and Gitea cards coexist and keep their own navigation", asy
       State.integrations[id] = { configured: true, loaded: true, error: null, data: { projects: 1, totalRepos: 1, totalStars: 2, pulse } };
     }
     const cards = providers.map((provider) => renderIntegrationCard({ id: `integration_${provider}` }, hooks));
+    assert.deepEqual(cards.map(card => card.find(".gh-new-draft").length), [1, 0, 0]);
     calls.length = 0;
     const details = cards.map((card, index) => {
       card.find(".gh-stat")[0].fire("click");
