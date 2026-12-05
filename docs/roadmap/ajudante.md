@@ -2,7 +2,7 @@
 
 # Etapa: Lumen ajudante (J)
 
-**Estado:** J0 não iniciada. Atualizado em 05/12/2026.
+**Estado:** J0–J7 publicadas na 0.7.47; próxima é a J8. Atualizado em 05/12/2026.
 
 **Objetivo:** transformar o Lumen num ajudante que toma a iniciativa. A primeira entrega (J1–J6) é um assistente das mensagens: WhatsApp pessoal e e-mail juntos, num kanban com agenda e com o Orbit, que lê, resume, lembra, cobra, limpa a caixa e sugere o que o dono nem pensaria. Se a conferência da J8 mostrar que não está ajudando, o rumo é ajustado antes da J9.
 
@@ -12,14 +12,14 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 
 | Fase | Resultado | Checkpoint | Estado | Documento |
 |---|---|---|---|---|
-| J0 | Correções de segurança e CPU do upstream no Lumen | CP0 | Não iniciada | [J0 — Correções do upstream](ajudante/J0-correcoes-upstream.md) |
-| J1 | 2ª ponte no número pessoal; conversas e áudios lidos e guardados cifrados | CP1 | Código pronto; aguarda teste real | [J1 — Ponte pessoal e leitura](ajudante/J1-ponte-pessoal-leitura.md) |
-| J2 | Kanban com "quem precisa de resposta" e rascunhos aprovados | CP2 | Código pronto (partes A e B); aguarda teste real | [J2 — Quem precisa de resposta e kanban](ajudante/J2-resposta-kanban.md) |
-| J3 | E-mail no mesmo kanban e limpeza da caixa em lote | CP3 | Código pronto; aguarda teste real | [J3 — E-mail e limpeza](ajudante/J3-email-limpeza.md) |
-| J4 | Agenda unificada, eventos das conversas e plano do dia | CP4 | Código pronto; aguarda teste real | [J4 — Agenda e plano do dia](ajudante/J4-agenda-plano.md) |
-| J5 | Orbit em mão dupla no kanban, no resumo e na agenda | CP5 | Código pronto; aguarda teste real | [J5 — Orbit](ajudante/J5-orbit.md) |
-| J6 | Avisos de conversa esperando, cobrança de promessas e sugestões | CP6 | Código pronto; aguarda teste real | [J6 — Pró-ativo](ajudante/J6-proativo.md) |
-| J7 | Chat "Mensagem para você mesmo" com avisos, pedidos e PIN | CP7 | Código pronto; aguarda teste real (depende do PR da ponte `whatsapp-pj-mcp#11`) | [J7 — Chat próprio](ajudante/J7-chat-proprio.md) |
+| J0 | Correções de segurança e CPU do upstream no Lumen | CP0 | Publicada na 0.7.47; aguarda teste real | [J0 — Correções do upstream](ajudante/J0-correcoes-upstream.md) |
+| J1 | 2ª ponte no número pessoal; conversas e áudios lidos e guardados cifrados | CP1 | Código pronto; aguarda teste real; publicada na 0.7.47 | [J1 — Ponte pessoal e leitura](ajudante/J1-ponte-pessoal-leitura.md) |
+| J2 | Kanban com "quem precisa de resposta" e rascunhos aprovados | CP2 | Código pronto (partes A e B); aguarda teste real; publicada na 0.7.47 | [J2 — Quem precisa de resposta e kanban](ajudante/J2-resposta-kanban.md) |
+| J3 | E-mail no mesmo kanban e limpeza da caixa em lote | CP3 | Código pronto; aguarda teste real; publicada na 0.7.47 | [J3 — E-mail e limpeza](ajudante/J3-email-limpeza.md) |
+| J4 | Agenda unificada, eventos das conversas e plano do dia | CP4 | Código pronto; aguarda teste real; publicada na 0.7.47 | [J4 — Agenda e plano do dia](ajudante/J4-agenda-plano.md) |
+| J5 | Orbit em mão dupla no kanban, no resumo e na agenda | CP5 | Código pronto; aguarda teste real; publicada na 0.7.47 | [J5 — Orbit](ajudante/J5-orbit.md) |
+| J6 | Avisos de conversa esperando, cobrança de promessas e sugestões | CP6 | Código pronto; aguarda teste real; publicada na 0.7.47 | [J6 — Pró-ativo](ajudante/J6-proativo.md) |
+| J7 | Chat "Mensagem para você mesmo" com avisos, pedidos e PIN | CP7 | Código pronto; aguarda teste real (depende do PR da ponte `whatsapp-pj-mcp#11`); publicada na 0.7.47 | [J7 — Chat próprio](ajudante/J7-chat-proprio.md) |
 | J8 | Uma semana de uso real e decisão de seguir ou ajustar | CP8 | Não iniciada | [J8 — Conferência de utilidade](ajudante/J8-conferencia.md) |
 | J9 | Resumo do dia, vigias, contexto antes do compromisso e rotinas | CP9 | Condicional a CP8 | [J9 — Resumo do dia e vigias](ajudante/J9-resumo-vigias.md) |
 | J10 | Assistente busca, propõe e conclui tarefas pelo chat | CP10 | Condicional a CP8 | [J10 — Tarefas pelo chat](ajudante/J10-tarefas-chat.md) |
