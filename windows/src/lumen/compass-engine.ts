@@ -207,7 +207,7 @@ const IDLE_ACTIONS: Record<IdleAction, { duration: number; eyes: EyeShape }> = {
   yawn: { duration: 1.35, eyes: "tired" }, stretch: { duration: 1.1, eyes: "happy" }, look: { duration: 1.3, eyes: "pill" },
   "double-blink": { duration: 0.6, eyes: "pill" }, sneeze: { duration: 0.9, eyes: "closed" }, nap: { duration: 2.1, eyes: "tired" },
   whistle: { duration: 1.25, eyes: "happy" }, scratch: { duration: 1.1, eyes: "pill" }, hop: { duration: 0.7, eyes: "happy" },
-  thought: { duration: 1.4, eyes: "wide" }, hiccup: { duration: 0.65, eyes: "wide" }, read: { duration: 1.6, eyes: "pill" }, compile: { duration: 1.5, eyes: "wide" },
+  thought: { duration: 1.4, eyes: "wide" }, hiccup: { duration: 0.65, eyes: "wide" }, read: { duration: 1.6, eyes: "pill" }, compile: { duration: 1.8, eyes: "pill" },
 };
 
 /** Evaluates a smoothstepped piecewise keyframe curve starting from `initial`. */
@@ -1142,7 +1142,7 @@ export class CompassEngine {
       case "thought": break;
       case "hiccup": break;
       case "read": this.lookX = -0.7; break;
-      case "compile": this.eyeOverride = "spiral"; this.eyeOverrideUntil = this.elapsed + 0.8; break;
+      case "compile": break;
     }
     return true;
   }
@@ -1160,7 +1160,6 @@ export class CompassEngine {
 
   private updateIdleBehavior(reduced: boolean) {
     if (!CALM_STATES.has(this.state)) {
-      if (this.idleAction === "compile") { this.eyeOverride = null; this.eyeOverrideUntil = 0; }
       this.idleAction = null; this.idleActionStart = -1; this.idleExpression = null;
       this.idleSecondBlinkAt = -1; this.lookX = this.lookY = 0;
       return;
@@ -1349,7 +1348,9 @@ export class CompassEngine {
     const emote = !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
     const idleAge = this.elapsed - this.idleActionStart;
-    const idleEyes: EyeShape | null = this.idleAction === "nap" && !reduced
+    const idleEyes: EyeShape | null = this.idleAction === "compile"
+      ? (idleAge >= 1.1 ? "happy" : "pill")
+      : this.idleAction === "nap" && !reduced
       ? (idleAge < 0.42 ? "tired" : idleAge < 1.2 ? "closed" : idleAge < 1.57 ? "wide" : null)
       : this.idleAction === "sneeze" && !reduced && idleAge < 0.52 ? "closed" : null;
     const eyes = idleEyes ?? (this.idleExpression && this.elapsed < this.idleExpressionUntil ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
@@ -1425,7 +1426,7 @@ export class CompassEngine {
     }
     if ((this.character === "codex" || (isClaude && !quietClaudeFace)) && !compact) this.drawBlush(ctx, face);
     if (!quietClaudeFace || this.morph > 0.1 || this.isChewing) this.drawMouth(ctx, mouth, face, compact);
-    if (!reduced && this.idleAction && (!compact || this.idleAction === "thought")) this.drawIdleDetail(ctx, idleAge);
+    if (!reduced && this.idleAction && (!compact || this.idleAction === "thought" || this.idleAction === "compile")) this.drawIdleDetail(ctx, idleAge);
     this.drawStateAccent(ctx, motionTime, compact);
     if (!reduced) this.drawLeavingAccent(ctx, compact);
     if (!reduced && this.noteWriteStart >= 0 && this.elapsed < this.noteWriteStart + this.noteWriteDuration) {
@@ -1622,9 +1623,11 @@ export class CompassEngine {
     ctx.font = "bold 11px monospace";
     ctx.fillText(this.state === "finished" ? "OK" : ">_", 40, 84);
     for (const side of [-1, 1]) {
-      const tapping = this.state === "working" && !reducedMotion();
+      const compiling = this.idleAction === "compile";
+      const compilingDone = compiling && this.elapsed - this.idleActionStart >= 1.1;
+      const tapping = (this.state === "working" || (compiling && !compilingDone)) && !reducedMotion();
       const tap = tapping ? Math.sin(this.elapsed * 15 + side * 1.5) * 3 : 0;
-      const y = this.state === "finished" ? 54 : 74 + tap;
+      const y = this.state === "finished" || (compilingDone && !reducedMotion()) ? 54 : 74 + tap;
       ctx.beginPath(); ctx.arc(48 + side * 22 + lagX, y + lagY, 5, 0, Math.PI * 2);
       paintOutlinedShape(ctx, SAND);
     }
@@ -1657,7 +1660,24 @@ export class CompassEngine {
       ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 11px system-ui";
       ctx.fillText("z", 73 + age * 4, 33 - age * 13);
     } else if (this.idleAction === "compile") {
-      ctx.fillStyle = rgbCss(BLUSH); ctx.beginPath(); ctx.ellipse(77, 30, 3, 5, 0, 0, Math.PI * 2); ctx.fill();
+      const done = age >= 1.1;
+      ctx.save();
+      ctx.translate(76, 17);
+      roundedRect(ctx, -16, -8, 32, 16, 4);
+      paintOutlinedShape(ctx, INK);
+      if (done) {
+        ctx.beginPath();
+        ctx.moveTo(-6, 0); ctx.lineTo(-2, 4); ctx.lineTo(7, -4);
+        ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.strokeStyle = rgbCss(DONE_GREEN); ctx.stroke();
+      } else {
+        for (let i = 0; i < 4; i++) {
+          roundedRect(ctx, -12 + i * 6, -2.5, 4.5, 5, 1);
+          ctx.fillStyle = rgbCss(TEAL, age >= i * 0.25 ? 1 : 0.28);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
     } else if (this.idleAction === "read") {
       ctx.strokeStyle = "rgba(20,18,45,.22)"; ctx.lineWidth = 1.5;
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(34, 31 + i * 4); ctx.lineTo(62, 31 + i * 4); ctx.stroke(); }
