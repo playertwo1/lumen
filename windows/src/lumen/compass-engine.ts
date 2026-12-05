@@ -126,7 +126,7 @@ export function keepsCharacterPalette(character: LumenCharacter) { return SIGNAT
 const CHARACTER_FACE: Record<LumenCharacter, FaceLayout> = {
   claude: { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
   "claude-desktop": { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
-  codex: { eyeLeftX: 35, eyeRightX: 57, eyeY: 47, mouthX: 49, mouthY: 64 },
+  codex: { eyeLeftX: 36, eyeRightX: 60, eyeY: 51, mouthX: 48, mouthY: 64 },
   chatgpt: { eyeLeftX: 36, eyeRightX: 58, eyeY: 44, mouthX: 47, mouthY: 57 },
   antigravity: { eyeLeftX: 38, eyeRightX: 58, eyeY: 39, mouthX: 48, mouthY: 50 },
   gemini: { eyeLeftX: 37, eyeRightX: 59, eyeY: 34, mouthX: 48, mouthY: 46 },
@@ -1485,7 +1485,7 @@ export class CompassEngine {
     switch (this.character) {
       case "claude":
       case "claude-desktop":
-        this.drawClaude(ctx, fill, lagX, lagY);
+        this.drawClaude(ctx, fill, lagY);
         break;
       case "codex":
         this.drawCodex(ctx, fill, lagX, lagY);
@@ -1526,101 +1526,52 @@ export class CompassEngine {
     }
   }
 
-  private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagY = 0) {
+    for (const x of [24, 54]) {
+      roundedRect(ctx, x, 70 + lagY, 19, 13, 6);
+      paintOutlinedShape(ctx, fill);
+    }
     ctx.beginPath();
-    ctx.moveTo(30, 15); ctx.quadraticCurveTo(27, 12, 34, 12); ctx.lineTo(58, 12);
-    ctx.quadraticCurveTo(62, 12, 65, 16); ctx.lineTo(77, 30);
-    ctx.quadraticCurveTo(82, 35, 82, 43); ctx.lineTo(82, 68);
-    ctx.quadraticCurveTo(82, 84, 66, 85); ctx.quadraticCurveTo(48, 89, 30, 85);
-    ctx.quadraticCurveTo(15, 83, 15, 68); ctx.lineTo(15, 31);
-    ctx.quadraticCurveTo(15, 15, 30, 15);
+    ctx.moveTo(11, 43);
+    ctx.bezierCurveTo(12, 4, 84, 2, 86, 44);
+    ctx.quadraticCurveTo(86, 55, 73, 56);
+    ctx.quadraticCurveTo(79, 77, 48, 77);
+    ctx.quadraticCurveTo(18, 77, 24, 56);
+    ctx.quadraticCurveTo(10, 55, 11, 43);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
-
+    if (this.isMini) return;
+    const page = this.state === "working" && !reducedMotion() ? Math.sin(this.elapsed * 8) * 5 : 0;
     ctx.beginPath();
-    const pageTurn = this.idleAction === "read" || this.emote === "happy" ? Math.sin(this.elapsed * 7) * 2 : 0;
-    ctx.moveTo(60 + lagX * 0.25, 13 + pageTurn);
-    ctx.lineTo(60 + lagX * 0.25, 26 + pageTurn);
-    ctx.quadraticCurveTo(60 + lagX * 0.25, 30 + pageTurn, 65 + lagX * 0.25, 30 + pageTurn);
-    ctx.lineTo(78 + lagX * 0.25, 30 + pageTurn);
-    ctx.closePath();
-    ctx.fillStyle = rgbCss(SAND);
-    ctx.fill();
-    ctx.strokeStyle = rgbCss(INK);
-    ctx.lineWidth = 3;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-
-    {
-      // A sprouting leaf bookmark gives the paper body a unique silhouette cue.
-      const wave = this.state === "finished" ? Math.sin(this.elapsed * 12) * 3.5 :
-        this.state === "working" || this.waveStart >= 0 ? Math.sin(this.elapsed * 8) * 2 : Math.sin(this.elapsed * 2.2) * 0.7;
-      ctx.save(); ctx.translate(lagX * 0.6, lagY + wave); ctx.rotate(Math.sin(this.elapsed * 3) * 0.045);
-      ctx.beginPath(); ctx.moveTo(27, 8); ctx.quadraticCurveTo(20, 4, 22, 14);
-      ctx.quadraticCurveTo(24, 23, 31, 27); ctx.quadraticCurveTo(39, 21, 38, 13);
-      ctx.quadraticCurveTo(37, 7, 31, 10); ctx.quadraticCurveTo(28, 6, 27, 8); ctx.closePath();
-      ctx.fillStyle = rgbCss(this.character === "claude-desktop" ? SAND : [0.72, 0.78, 0.63]); ctx.fill();
-      ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(25, 12); ctx.quadraticCurveTo(29, 17, 33, 20);
-      ctx.strokeStyle = rgbCss(INK, 0.5); ctx.lineWidth = 1.5; ctx.stroke(); ctx.restore();
-
-      // Tiny ruled lines and a live caret read as a page in progress.
-    }
-    if (!this.isMini) {
-      ctx.save(); ctx.strokeStyle = rgbCss(INK, 0.18); ctx.lineWidth = 1.4; ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(27, 75); ctx.lineTo(64, 75); ctx.moveTo(27, 80); ctx.lineTo(52, 80); ctx.stroke();
-      if (this.state === "working") {
-        const cursorX = 31 + (Math.floor(this.elapsed * 5) % 6) * 5;
-        ctx.strokeStyle = rgbCss(CLAUDE_DESKTOP_TERRACOTTA); ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(cursorX, 70); ctx.lineTo(cursorX, 77); ctx.stroke();
-      } else if (this.state === "finished") {
-        ctx.strokeStyle = rgbCss(DONE_GREEN); ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(69, 73); ctx.lineTo(72, 76); ctx.lineTo(78, 68); ctx.stroke();
-      }
-      ctx.restore();
-    }
+    ctx.moveTo(28, 70); ctx.quadraticCurveTo(40, 64 + page, 48, 72);
+    ctx.quadraticCurveTo(58, 64 - page, 68, 70);
+    ctx.lineTo(67, 84); ctx.quadraticCurveTo(56, 79, 48, 87);
+    ctx.quadraticCurveTo(39, 79, 29, 84); ctx.closePath();
+    paintOutlinedShape(ctx, SAND);
+    curve(ctx, 48, 73, 47, 78, 48, 84, 1.7, INK);
   }
 
   private drawCodex(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
-    ctx.beginPath(); ctx.moveTo(30, 14); ctx.quadraticCurveTo(48, 9, 66, 14);
-    ctx.quadraticCurveTo(82, 17, 82, 34); ctx.lineTo(82, 66);
-    ctx.quadraticCurveTo(82, 83, 68, 85); ctx.quadraticCurveTo(48, 90, 29, 85);
-    ctx.quadraticCurveTo(14, 82, 14, 66); ctx.lineTo(14, 34);
-    ctx.quadraticCurveTo(14, 17, 30, 14); ctx.closePath();
+    ctx.beginPath();
+    ctx.moveTo(23, 76);
+    ctx.bezierCurveTo(3, 75, 6, 43, 24, 43);
+    ctx.bezierCurveTo(16, 24, 38, 16, 47, 28);
+    ctx.bezierCurveTo(55, 10, 80, 20, 76, 43);
+    ctx.bezierCurveTo(95, 44, 94, 75, 75, 77);
+    ctx.quadraticCurveTo(49, 86, 23, 76); ctx.closePath();
     paintOutlinedShape(ctx, fill);
-    // Asymmetric signal nubs are part of Codex's mini silhouette too.
-    ctx.lineCap = "round"; ctx.lineWidth = 3; ctx.strokeStyle = rgbCss(INK);
-    ctx.beginPath(); ctx.moveTo(35 + lagX * .5, 17 + lagY); ctx.lineTo(32 + lagX, 8 + lagY); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(63 + lagX * .5, 15 + lagY); ctx.lineTo(68 + lagX, 10 + lagY); ctx.stroke();
-    for (const [x, y, r, c] of [[32, 8, 4.4, SAND], [68, 10, 3.5, BLUSH]] as const) {
-      ctx.beginPath(); ctx.arc(x + lagX, y + lagY, r, 0, Math.PI * 2); paintOutlinedShape(ctx, c);
-    }
-    if (!this.isMini) {
-      // The tiny terminal panel persists in normal size; its cursor has its own cadence.
-      roundedRect(ctx, 34, 70, 29, 12, 4); ctx.fillStyle = rgbCss(INK); ctx.fill();
-      ctx.strokeStyle = rgbCss(SAND); ctx.lineWidth = 1.7; ctx.stroke();
-      ctx.save(); ctx.fillStyle = rgbCss(this.state === "finished" ? DONE_GREEN : SAND);
-      ctx.font = "bold 11px monospace"; ctx.fillText(this.state === "finished" ? "✓_" : ">_", 39, 79);
-      const cursorVisible = this.state === "working" ? Math.floor(this.elapsed * 8) % 2 === 0 : Math.floor(this.elapsed * 2.2) % 2 === 0;
-      if (cursorVisible && this.state !== "finished") ctx.fillRect(56, 72.5, 1.7, 7);
-      ctx.restore();
-    }
-    // Pés largos e pequenos braços acompanham a mola; omitidos no mini.
-    if (!this.isMini) {
-      for (const side of [-1, 1]) {
-        roundedRect(ctx, side < 0 ? 29 : 55, 80 + lagY * 0.45, 13, 9, 4);
-        ctx.fillStyle = rgbCss(fill); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.stroke();
-      }
-    }
-    const armY = this.state === "finished" ? 36 + Math.sin(this.elapsed * 10) * 3 :
-      this.state === "working" || this.idleAction === "scratch" || this.idleAction === "compile" ? 45 + Math.sin(this.elapsed * 14) * 5 : 57;
-    if (!this.isMini) {
-      roundedRect(ctx, 75 + lagX * 1.2, armY + lagY * 1.2, 14, 26, 7);
-      ctx.fillStyle = rgbCss(SAND); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.stroke();
-      if (this.state === "finished") {
-        ctx.save(); ctx.translate(5, armY + 8); ctx.rotate(-.28); roundedRect(ctx, 0, 0, 13, 23, 7);
-        ctx.fillStyle = rgbCss(SAND); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
-      }
+    if (this.isMini) return;
+    roundedRect(ctx, 29, 74, 39, 13, 4);
+    paintOutlinedShape(ctx, INK);
+    ctx.fillStyle = rgbCss(SAND);
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(this.state === "finished" ? "OK" : ">_", 40, 84);
+    for (const side of [-1, 1]) {
+      const tapping = this.state === "working" && !reducedMotion();
+      const tap = tapping ? Math.sin(this.elapsed * 15 + side * 1.5) * 3 : 0;
+      const y = this.state === "finished" ? 54 : 74 + tap;
+      ctx.beginPath(); ctx.arc(48 + side * 22 + lagX, y + lagY, 5, 0, Math.PI * 2);
+      paintOutlinedShape(ctx, SAND);
     }
   }
 
@@ -1656,19 +1607,13 @@ export class CompassEngine {
     // Original floating comet creature: puffed crown, swept fins and a soft split tail.
     // The orbital stones carry the agent's gravity theme without drawing a product logo.
     ctx.beginPath();
-    ctx.moveTo(48, 12);
-    ctx.bezierCurveTo(60, 10, 72, 19, 74, 31);
-    ctx.bezierCurveTo(83, 37, 83, 46, 77, 52);
-    ctx.bezierCurveTo(74, 56, 77, 61, 83, 68);
-    ctx.bezierCurveTo(86, 73, 80, 78, 74, 74);
-    ctx.bezierCurveTo(67, 70, 62, 65, 57, 62);
-    ctx.bezierCurveTo(55, 72, 51, 81, 47, 84);
-    ctx.bezierCurveTo(42, 81, 39, 72, 37, 63);
-    ctx.bezierCurveTo(31, 67, 26, 72, 20, 75);
-    ctx.bezierCurveTo(14, 78, 9, 72, 13, 68);
-    ctx.bezierCurveTo(18, 61, 21, 56, 19, 52);
-    ctx.bezierCurveTo(12, 45, 13, 37, 21, 32);
-    ctx.bezierCurveTo(24, 20, 36, 12, 48, 12);
+    ctx.moveTo(48, 10);
+    ctx.quadraticCurveTo(55, 24, 69, 28);
+    ctx.bezierCurveTo(88, 37, 79, 67, 63, 72);
+    ctx.quadraticCurveTo(53, 76, 48, 86);
+    ctx.quadraticCurveTo(42, 75, 31, 71);
+    ctx.bezierCurveTo(12, 65, 10, 37, 29, 29);
+    ctx.quadraticCurveTo(42, 24, 48, 10);
     ctx.closePath();
 
     if (this.showsUpdateHint) {
