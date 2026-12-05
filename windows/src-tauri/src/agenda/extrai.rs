@@ -432,6 +432,9 @@ fn time_at(toks: &[Tok], i: usize, prefixed: bool) -> Option<(TimeCand, usize)> 
     if is_word(toks, i, "meio") && is_word(toks, i + 1, "dia") {
         return Some((TimeCand::Clear((12, 0)), 2));
     }
+    if is_word(toks, i, "meio") && is_sym(toks, i + 1, '-') && is_word(toks, i + 2, "dia") {
+        return Some((TimeCand::Clear((12, 0)), 3));
+    }
     if is_word(toks, i, "meiodia") {
         return Some((TimeCand::Clear((12, 0)), 1));
     }
@@ -556,7 +559,13 @@ fn folded_words(text: &str, max: usize) -> Vec<String> {
 }
 
 fn intent_label(folded: &[String]) -> Option<(usize, &'static str)> {
-    folded.iter().enumerate().find_map(|(i, w)| INTENTS.iter().find(|(k, _)| k == w).map(|(_, label)| (i, *label)))
+    let found = |generic: bool| {
+        folded.iter().enumerate().find_map(|(i, w)| {
+            INTENTS.iter().find(|(k, l)| k == w && (*l == "Compromisso") == generic).map(|(_, label)| (i, *label))
+        })
+    };
+    // Um substantivo ("reunião") vale mais que o verbo ("marcar").
+    found(false).or_else(|| found(true))
 }
 
 fn suggest_title(text: &str) -> String {
@@ -565,7 +574,7 @@ fn suggest_title(text: &str) -> String {
     let Some((at, label)) = intent_label(&folded) else { return "Evento".to_string() };
     let mut title = label.to_string();
     // "com o contador", "com a Ana Souza": até 3 palavras depois do "com", sem passar de uma data.
-    if let Some(offset) = folded.iter().skip(at + 1).take(4).position(|w| w == "com") {
+    if let Some(offset) = folded.iter().skip(at + 1).take(8).position(|w| w == "com") {
         let start = at + 1 + offset;
         let mut taken = vec!["com".to_string()];
         for (j, w) in folded.iter().enumerate().skip(start + 1) {
@@ -800,7 +809,7 @@ mod tests {
     #[test]
     fn absent_date_and_time() {
         let e = extract("Oi, tudo bem? Preciso falar sobre o contrato.", sat());
-        assert_eq!((e.date, e.time, e.zone), (Field::Absent, Field::Absent, None));
+        assert_eq!((e.date.clone(), e.time.clone(), e.zone.clone()), (Field::Absent, Field::Absent, None));
         assert!(!e.intent && !e.complete());
         // Duração não é hora.
         assert_eq!(extract("a reunião dura 1 hora", sat()).time, Field::Absent);

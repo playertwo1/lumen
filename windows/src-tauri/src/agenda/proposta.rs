@@ -115,7 +115,7 @@ pub fn build(id: String, token: String, origin: &'static str, from: &str, text: 
         date_note: note_of(&e.date),
         time_note: note_of(&e.time),
         duration_min: duration_of(&e),
-        zone: e.zone.map(|z| ZoneView { name: z.name, label: z.label }),
+        zone: e.zone.as_ref().map(|z| ZoneView { name: z.name.clone(), label: z.label.clone() }),
         start_ms,
         complete: e.complete(),
         ts,
