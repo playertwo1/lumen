@@ -1060,6 +1060,33 @@ export class CompassEngine {
     }
     this.lastStatePose = { ox: stateOx, oy: stateOy, tilt: stateTilt, sx: stateSx - 1, sy: stateSy - 1 };
 
+    if (this.idleAction) {
+      const age = this.elapsed - this.idleActionStart;
+      switch (this.idleAction) {
+        case "stretch":
+          gestureSy *= evalEnvelope(age, 1, [[0.38, 1.19], [0.24, 1.15], [0.18, 0.89], [0.28, 1]]);
+          gestureSx *= 1 - (gestureSy - 1) * 0.65;
+          break;
+        case "sneeze":
+          gestureSy *= evalEnvelope(age, 1, [[0.29, 1.14], [0.1, 0.79], [0.24, 1.08], [0.25, 1]]);
+          gestureOy += evalEnvelope(age, 0, [[0.32, 0.04], [0.14, -0.21], [0.42, 0]]);
+          gestureOx += Math.sin(age * 55) * evalEnvelope(age, 0, [[0.28, 0.02], [0.14, 0.09], [0.25, 0]]);
+          break;
+        case "nap":
+          gestureTilt += evalEnvelope(age, 0, [[0.5, 0.2], [0.7, 0.2], [0.14, -0.13], [0.5, 0]]);
+          gestureOy += evalEnvelope(age, 0, [[0.5, 0.13], [0.7, 0.13], [0.14, -0.14], [0.5, 0]]);
+          break;
+        case "look":
+          gestureTilt += evalEnvelope(age, 0, [[0.35, -0.12], [0.45, 0.12], [0.45, 0]]);
+          break;
+        case "thought":
+          gestureTilt += evalEnvelope(age, 0, [[0.32, -0.16], [0.61, -0.16], [0.45, 0]]);
+          break;
+        case "hiccup":
+          gestureOy += evalEnvelope(age, 0, [[0.09, -0.13], [0.18, 0], [0.08, -0.09], [0.27, 0]]);
+          break;
+      }
+    }
     this.ox = gestureOx + stateOx;
     this.oy = gestureOy + stateOy;
     this.animTilt = gestureTilt + stateTilt;
@@ -1104,16 +1131,16 @@ export class CompassEngine {
     }
     switch (selected) {
       case "yawn": this.triggerEmote("yawn", 1.25); break;
-      case "stretch": this.squash(); this.startHop(-0.07); break;
-      case "look": this.lookX = 0.8; break;
+      case "stretch": break;
+      case "look": break;
       case "double-blink": this.blink(); this.idleSecondBlinkAt = this.elapsed + 0.28; break;
-      case "sneeze": this.startShake(); this.startHop(-0.11); break;
+      case "sneeze": break;
       case "nap": this.idleExpression = "tired"; this.idleExpressionUntil = this.elapsed + 1.35; break;
-      case "whistle": this.emit("spark", 1); break;
+      case "whistle": break;
       case "scratch": this.waveStart = this.elapsed; this.waveDuration = 0.75; break;
       case "hop": this.startHop(-0.14); this.squash(); break;
-      case "thought": this.emit("z", 1); break;
-      case "hiccup": this.startHop(-0.045); this.squash(); break;
+      case "thought": break;
+      case "hiccup": break;
       case "read": this.lookX = -0.7; break;
       case "compile": this.eyeOverride = "spiral"; this.eyeOverrideUntil = this.elapsed + 0.8; break;
     }
@@ -1321,11 +1348,15 @@ export class CompassEngine {
     const reduced = reducedMotion();
     const emote = !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
-    const eyes = this.idleExpression && this.elapsed < this.idleExpressionUntil ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
-      emote ? EMOTE_EYE[emote] : activeMoodEye ?? cfg.eyes;
+    const idleAge = this.elapsed - this.idleActionStart;
+    const idleEyes: EyeShape | null = this.idleAction === "nap" && !reduced
+      ? (idleAge < 0.42 ? "tired" : idleAge < 1.2 ? "closed" : idleAge < 1.57 ? "wide" : null)
+      : this.idleAction === "sneeze" && !reduced && idleAge < 0.52 ? "closed" : null;
+    const eyes = idleEyes ?? (this.idleExpression && this.elapsed < this.idleExpressionUntil ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
+      emote ? EMOTE_EYE[emote] : activeMoodEye ?? cfg.eyes);
     const eyeOpen = reduced ? 1 : this.eyeOpen;
     const sleepingEyes = this.state === "sleeping" || activeMoodEye === "closed";
-    const mouth: MouthShape = emote === "surprised" || emote === "yawn" || (reduced && this.idleAction === "yawn" && this.elapsed < this.idleExpressionUntil) ? "o" :
+    const mouth: MouthShape = this.idleAction === "whistle" || this.idleAction === "hiccup" || (this.idleAction === "sneeze" && idleAge < 0.55) ? "o" : emote === "surprised" || emote === "yawn" || (reduced && this.idleAction === "yawn" && this.elapsed < this.idleExpressionUntil) ? "o" :
       emote === "happy" || emote === "proud" ? "wideSmile" :
       emote === "annoyed" ? "flat" : cfg.mouth;
     const scale = width / 96;
@@ -1352,8 +1383,12 @@ export class CompassEngine {
     const face = CHARACTER_FACE[this.character];
     const motionTime = reduced ? 0 : Math.max(0, this.elapsed - this.stateStart);
     const miniGaze = !reduced && this.isMini && this.lookX === 0 && this.lookY === 0 ? this.miniLook : null;
-    const gaze: readonly [number, number] = !reduced && this.idleAction === "read"
-      ? [Math.sin(motionTime * 6) * 2.2, baseGaze[1]]
+    const gaze: readonly [number, number] = !reduced && this.idleAction === "thought"
+      ? [2.8, -3.4]
+      : !reduced && this.idleAction === "look"
+        ? [evalEnvelope(idleAge, 0, [[0.35, -4], [0.45, 4], [0.45, 0]]), 0]
+        : !reduced && this.idleAction === "read"
+          ? [Math.sin(idleAge * 6) * 2.8, 2]
       : !reduced && this.state === "searching"
       ? [Math.cos(motionTime * 2.6) * 2.8 + this.lookX * 0.8, -0.5 - this.lookY * 0.8]
       : !reduced && this.state === "thinking"
@@ -1390,7 +1425,7 @@ export class CompassEngine {
     }
     if ((this.character === "codex" || (isClaude && !quietClaudeFace)) && !compact) this.drawBlush(ctx, face);
     if (!quietClaudeFace || this.morph > 0.1 || this.isChewing) this.drawMouth(ctx, mouth, face, compact);
-    if (!compact && !reduced && this.idleAction) this.drawIdleDetail(ctx, motionTime);
+    if (!reduced && this.idleAction && (!compact || this.idleAction === "thought")) this.drawIdleDetail(ctx, idleAge);
     this.drawStateAccent(ctx, motionTime, compact);
     if (!reduced) this.drawLeavingAccent(ctx, compact);
     if (!reduced && this.noteWriteStart >= 0 && this.elapsed < this.noteWriteStart + this.noteWriteDuration) {
@@ -1601,11 +1636,26 @@ export class CompassEngine {
     ctx.restore();
   }
 
-  private drawIdleDetail(ctx: CanvasRenderingContext2D, motionTime: number) {
+  private drawIdleDetail(ctx: CanvasRenderingContext2D, age: number) {
     if (this.idleAction === "thought") {
-      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("···", 68, 24);
+      ctx.save();
+      ctx.translate(77, 19 - Math.min(4, age * 8));
+      const appear = evalEnvelope(age, 0.55, [[0.22, 1.12], [0.14, 1], [0.76, 1], [0.28, 0.55]]);
+      ctx.scale(appear, appear);
+      roundedRect(ctx, -14, -9, 28, 16, 7);
+      paintOutlinedShape(ctx, SAND);
+      ctx.fillStyle = rgbCss(INK);
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(-7 + i * 7, -1, Math.floor(age * 5) % 3 === i ? 2.15 : 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (this.idleAction === "whistle") {
-      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("♪", 68, 27 - motionTime * 2 % 9);
+      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("♪", 68, 31 - age * 16);
+    } else if (this.idleAction === "nap" && age > 0.48 && age < 1.2) {
+      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 11px system-ui";
+      ctx.fillText("z", 73 + age * 4, 33 - age * 13);
     } else if (this.idleAction === "compile") {
       ctx.fillStyle = rgbCss(BLUSH); ctx.beginPath(); ctx.ellipse(77, 30, 3, 5, 0, 0, Math.PI * 2); ctx.fill();
     } else if (this.idleAction === "read") {
