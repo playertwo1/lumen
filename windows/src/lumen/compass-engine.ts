@@ -1371,7 +1371,16 @@ export class CompassEngine {
       ctx.arc(48, 52, 30, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (this.character === "codex" && this.state === "working") {
+    const isClaude = this.character === "claude" || this.character === "claude-desktop";
+    const quietClaudeFace = isClaude && eyes === "pill" && mouth === "smile";
+    if (quietClaudeFace) {
+      ctx.fillStyle = rgbCss(INK);
+      const height = Math.max(2, 11 * eyeOpen);
+      for (const x of [33, 63]) {
+        roundedRect(ctx, x + gaze[0] - 2.7, 47 + gaze[1] - height / 2, 5.4, height, 0.8);
+        ctx.fill();
+      }
+    } else if (this.character === "codex" && this.state === "working") {
       const phase = reduced ? 0 : motionTime * 5;
       curve(ctx, 33, 57, 37, 51, 41, 45, 5, MEMORY_VIOLET);
       curve(ctx, 54, 52, 59, 52, 64, 52, 5, MEMORY_VIOLET);
@@ -1379,8 +1388,8 @@ export class CompassEngine {
     } else {
     this.drawEyes(ctx, eyes, gaze, sleepingEyes, face, spiralPhase, eyeOpen, compact);
     }
-    if ((this.character === "claude" || this.character === "claude-desktop" || this.character === "codex") && !compact) this.drawBlush(ctx, face);
-    this.drawMouth(ctx, mouth, face, compact);
+    if ((this.character === "codex" || (isClaude && !quietClaudeFace)) && !compact) this.drawBlush(ctx, face);
+    if (!quietClaudeFace || this.morph > 0.1 || this.isChewing) this.drawMouth(ctx, mouth, face, compact);
     if (!compact && !reduced && this.idleAction) this.drawIdleDetail(ctx, motionTime);
     this.drawStateAccent(ctx, motionTime, compact);
     if (!reduced) this.drawLeavingAccent(ctx, compact);
@@ -1534,23 +1543,25 @@ export class CompassEngine {
   }
 
   private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagY = 0) {
-    for (const x of [24, 54]) {
-      roundedRect(ctx, x, 70 + lagY, 19, 13, 6);
+    for (const [index, x] of [25, 36, 53, 64].entries()) {
+      const step = this.state === "working" && !reducedMotion()
+        ? Math.sin(this.elapsed * 10 + index * Math.PI) * 1.5 : 0;
+      roundedRect(ctx, x, 66 + lagY + step, 7, 13, 1.4);
       paintOutlinedShape(ctx, fill);
     }
     ctx.beginPath();
-    ctx.moveTo(24, 24); ctx.lineTo(70, 24);
-    ctx.quadraticCurveTo(76, 24, 76, 30);
+    ctx.moveTo(24, 28); ctx.lineTo(70, 28);
+    ctx.quadraticCurveTo(76, 28, 76, 34);
     ctx.lineTo(76, 43); ctx.lineTo(85, 43); ctx.lineTo(85, 54);
-    ctx.lineTo(76, 54); ctx.lineTo(72, 70);
-    ctx.quadraticCurveTo(70, 76, 63, 76);
-    ctx.lineTo(31, 76); ctx.quadraticCurveTo(24, 76, 22, 69);
+    ctx.lineTo(76, 54); ctx.lineTo(72, 65);
+    ctx.quadraticCurveTo(70, 69, 63, 69);
+    ctx.lineTo(31, 69); ctx.quadraticCurveTo(24, 69, 22, 65);
     ctx.lineTo(19, 54); ctx.lineTo(10, 54); ctx.lineTo(10, 43);
-    ctx.lineTo(19, 43); ctx.lineTo(19, 30); ctx.quadraticCurveTo(19, 24, 24, 24);
+    ctx.lineTo(19, 43); ctx.lineTo(19, 30); ctx.quadraticCurveTo(19, 28, 24, 28);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
-    if (this.isMini) return;
-    const page = this.state === "working" && !reducedMotion() ? Math.sin(this.elapsed * 8) * 5 : 0;
+    if (this.isMini || this.idleAction !== "read") return;
+    const page = reducedMotion() ? 0 : Math.sin(this.elapsed * 8) * 5;
     ctx.beginPath();
     ctx.moveTo(28, 70); ctx.quadraticCurveTo(40, 64 + page, 48, 72);
     ctx.quadraticCurveTo(58, 64 - page, 68, 70);
