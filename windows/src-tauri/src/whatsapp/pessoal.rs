@@ -626,6 +626,16 @@ pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> 
     out
 }
 
+/// A ponte pessoal ligada, se há uma (J2.4: a criação do rascunho de envio vai por ela).
+pub(super) fn provider() -> Option<Arc<Provider>> {
+    st().provider.clone()
+}
+
+/// A porta do Approval Gate configurada: o único lugar para onde o Lumen abre o navegador (J2.4).
+pub(super) fn approval_port() -> u16 {
+    st().prefs.approval_port
+}
+
 /// Chamado uma vez na abertura do Lumen.
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
