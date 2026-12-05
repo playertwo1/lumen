@@ -8638,6 +8638,12 @@
     "The bridge is up, but no phone is linked to this number yet": {
       "pt-BR": "A ponte está no ar, mas nenhum aparelho está vinculado a este número ainda"
     },
+    "GitHub limited this computer's checks. Try again after {time}.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador. Tente de novo depois das {time}."
+    },
+    "GitHub limited this computer's checks.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador."
+    },
     "The bridge is down: nothing answers on its port": {
       "pt-BR": "A ponte está fora do ar: nada responde na porta dela"
     },

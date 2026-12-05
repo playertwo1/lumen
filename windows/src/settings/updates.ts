@@ -3,7 +3,7 @@
 // it works with the toggle off), and "Install X" once a new version is out.
 
 import { Bridge } from "../core/bridge";
-import { NO_UPDATE, isBusy, type UpdateStatus } from "../core/update";
+import { NO_UPDATE, checkFeedback, isBusy, type UpdateStatus } from "../core/update";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 
@@ -43,10 +43,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
         : t("Get {version} on GitHub", { version: r.version });
     }
     check.disabled = status.check === "checking" || isBusy(status.phase);
-    feedback.textContent =
-      status.check === "upToDate" ? t("Coucou is up to date")
-        : status.check === "unreachable" ? t("Couldn't reach GitHub")
-          : "";
+    feedback.textContent = checkFeedback(status, t);
     footer.textContent = status.platform === "linux"
       ? t("Coucou looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.")
       : t("Coucou looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.");

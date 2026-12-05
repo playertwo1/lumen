@@ -353,6 +353,8 @@ mod tests {
             "The bridge is up and connecting to WhatsApp…",
             "The bridge is up, but no phone is linked to this number yet",
             "The bridge is down: nothing answers on its port",
+            "GitHub limited this computer's checks. Try again after {time}.",
+            "GitHub limited this computer's checks.",
             "The bridge answered with an error: {detail}",
             "Individual chat: read",
             "Group you turned on: read",
