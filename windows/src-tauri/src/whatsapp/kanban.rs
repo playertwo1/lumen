@@ -78,7 +78,7 @@ impl Column {
     }
 }
 
-/// O tipo do cartão. Só `Conversation` existe na J2 parte A; tarefa e promessa entram com a J5 e a J6.
+/// O tipo do cartão: conversa (J2), e-mail (J3); tarefa e promessa entram com a J5 e a J6.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +89,8 @@ pub enum CardKind {
     Task,
     #[serde(rename = "promessa")]
     Promise,
+    #[serde(rename = "email")]
+    Email,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -136,6 +138,14 @@ pub struct Receipt {
     pub draft_id: String,
 }
 
+/// O que só um cartão de e-mail tem (J3.1): remetente e assunto, só para a janela do Hub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailInfo {
+    pub sender: String,
+    pub subject: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
@@ -160,6 +170,8 @@ pub struct Card {
     pub status: CardStatus,
     /// De uso único: a página o devolve ao mover o cartão e recebe outro na visão seguinte.
     pub move_token: String,
+    /// Remetente e assunto, só nos cartões de e-mail.
+    pub mail: Option<MailInfo>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -169,6 +181,8 @@ pub struct Board {
     pub available: bool,
     /// "ok", "semCota" ou "semCerebro": o que o último ciclo do modelo encontrou.
     pub brain: &'static str,
+    /// O dono escolheu a conta pessoal do e-mail (J3.5); sem ela nenhum e-mail entra no quadro.
+    pub mail_personal: bool,
     pub cards: Vec<Card>,
 }
 
@@ -179,7 +193,7 @@ pub fn card_id(chat: &str) -> String {
 }
 
 /// A coluna em que a conversa está agora, ou `None` quando ela não tem cartão.
-fn column_of(store: &Store, chat: &str) -> Option<Column> {
+pub(crate) fn column_of(store: &Store, chat: &str) -> Option<Column> {
     let want = resposta::effective(store, chat);
     let last_ts = store.chat(chat)?.messages.last()?.ts;
     let moved = resposta::get(store, KIND_COLUMN, chat).and_then(|i| Column::from_slug(&i.text).map(|c| (c, i.ts)));
@@ -270,6 +284,7 @@ pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>,
             last_ts: copy.messages.last().map_or(0, |m| m.ts),
             status,
             move_token: token,
+            mail: None,
         });
     }
     cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
@@ -280,7 +295,8 @@ pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>,
         *n <= MAX_PER_COLUMN
     });
     let alive: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
-    tokens.retain(|id, _| alive.contains(id));
+    // Os tokens dos cartões de e-mail são do módulo `mail` (J3), que os esquece quando o cartão sai.
+    tokens.retain(|id, _| crate::mail::cartoes::is_mail_id(id) || alive.contains(id));
     cards
 }
 
@@ -303,17 +319,24 @@ impl fmt::Display for MoveError {
     }
 }
 
+/// Consome o token de uso único do cartão: só a primeira tentativa que o confere vale; token alheio,
+/// vazio ou já usado não muda nada e não gasta o token do cartão.
+pub(crate) fn take_token(tokens: &mut HashMap<String, String>, id: &str, token: &str) -> Result<(), MoveError> {
+    match tokens.get(id) {
+        Some(expected) if !token.is_empty() && tokens_match(expected, token) => {
+            tokens.remove(id);
+            Ok(())
+        }
+        _ => Err(MoveError::TokenMismatch),
+    }
+}
+
 /// Move o cartão para outra coluna. O token é de uso único: é consumido na primeira tentativa que o
 /// confere, então um segundo clique com o mesmo token não faz nada. Devolve o id da conversa.
 pub fn move_card(store: &mut Store, tokens: &mut HashMap<String, String>, id: &str, token: &str, to: Column, now: i64) -> Result<String, MoveError> {
     let chat = store.chat_ids().into_iter().find(|c| card_id(c) == id).ok_or(MoveError::NotFound)?;
     let from = column_of(store, &chat).ok_or(MoveError::NotFound)?;
-    match tokens.get(id) {
-        Some(expected) if !token.is_empty() && tokens_match(expected, token) => {
-            tokens.remove(id);
-        }
-        _ => return Err(MoveError::TokenMismatch),
-    }
+    take_token(tokens, id, token)?;
     if !Column::can_move(from, to) {
         return Err(MoveError::SameColumn);
     }
@@ -326,23 +349,44 @@ pub fn move_card(store: &mut Store, tokens: &mut HashMap<String, String>, id: &s
 static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Os tokens de uso único dos cartões: o mesmo para mover (`kanban_move`) e para aprovar (`aprovar`).
-pub(super) fn tokens() -> &'static Mutex<HashMap<String, String>> {
+pub(crate) fn tokens() -> &'static Mutex<HashMap<String, String>> {
     &TOKENS
 }
 
-fn board() -> Board {
+pub(crate) fn board() -> Board {
     let brain = resposta::status();
     let now = super::gateway::now_ms();
     let cards = pessoal::with_store(|store| build(store, brain, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), now));
+    // O e-mail (J3) entra no mesmo quadro, sem depender de o WhatsApp estar ligado.
+    let (mail_cards, mail_personal) = crate::mail::quadro::kanban_cards(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner));
+    let available = cards.is_some();
+    let mut cards = cards.unwrap_or_default();
+    cards.extend(mail_cards);
+    cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
     Board {
-        available: cards.is_some(),
+        available,
+        mail_personal,
         brain: match brain {
             Status::NoQuota => "semCota",
             Status::NoBrain => "semCerebro",
             Status::Idle | Status::Ok => "ok",
         },
-        cards: cards.unwrap_or_default(),
+        cards,
     }
+}
+
+/// Os cartões da coluna "A fazer", do que espera há mais tempo para o mais novo, como (id, rótulo):
+/// o insumo do plano do dia (J4.4). O rótulo é o assunto, no e-mail, ou o nome da conversa. Só leitura.
+pub(crate) fn todo_cards() -> Vec<(String, String)> {
+    let mut cards: Vec<Card> = board().cards.into_iter().filter(|c| c.column == Column::ToDo).collect();
+    cards.sort_by_key(|c| c.last_ts);
+    cards
+        .into_iter()
+        .map(|c| {
+            let label = c.mail.as_ref().map(|m| m.subject.clone()).filter(|s| !s.trim().is_empty()).unwrap_or(c.title);
+            (c.id, label)
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -357,6 +401,10 @@ pub fn kanban_move(window: WebviewWindow, id: String, token: String, to: Column)
     pessoal::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
+    }
+    if crate::mail::cartoes::is_mail_id(&id) {
+        let moved = crate::mail::quadro::kanban_move(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to);
+        return moved.map(|()| board()).map_err(|e| e.to_string());
     }
     let moved = pessoal::with_store_saved(|store| {
         move_card(store, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to, super::gateway::now_ms())
@@ -546,15 +594,17 @@ mod tests {
     fn the_view_has_the_names_the_page_reads_and_a_prepared_type_for_tasks_and_promises() {
         let store = store();
         let cards = build(&store, Status::Ok, &mut HashMap::new(), NOW);
-        let json = serde_json::to_value(Board { available: true, brain: "ok", cards }).unwrap();
+        let json = serde_json::to_value(Board { available: true, brain: "ok", mail_personal: false, cards }).unwrap();
         let first = &json["cards"][0];
-        for key in ["id", "kind", "column", "title", "group", "summary", "summaryParts", "sources", "draft", "draftExpiresAt", "receipt", "lastTs", "status", "moveToken"] {
+        for key in ["id", "kind", "column", "title", "group", "summary", "summaryParts", "sources", "draft", "draftExpiresAt", "receipt", "lastTs", "status", "moveToken", "mail"] {
             assert!(first.get(key).is_some(), "falta {key}");
         }
         assert_eq!(first["kind"], "conversa");
         assert_eq!(first["column"], "precisa");
         assert_eq!(serde_json::to_value(CardKind::Task).unwrap(), "tarefa");
         assert_eq!(serde_json::to_value(CardKind::Promise).unwrap(), "promessa");
+        assert_eq!(serde_json::to_value(CardKind::Email).unwrap(), "email");
+        assert!(first["mail"].is_null(), "conversa não tem remetente nem assunto");
         assert_eq!(serde_json::to_value(CardStatus::NoQuota).unwrap(), "noQuota");
         assert_eq!(serde_json::from_value::<Column>(serde_json::json!("esperando")).unwrap(), Column::Waiting);
     }

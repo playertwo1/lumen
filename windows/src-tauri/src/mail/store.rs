@@ -24,7 +24,26 @@ pub struct JournalEntry {
     pub reason: Reason,
     #[serde(default)]
     pub undone: bool,
+    /// O lote de limpeza (J3.3) a que a entrada pertence; `None` nas entradas de uma mensagem só.
+    #[serde(default)]
+    pub batch: Option<String>,
 }
+
+/// O que o quadro guarda do e-mail (J3.1, J3.5): a conta pessoal, a coluna de cada cartão e os
+/// itens que o dono tirou de um grupo. **Só ids que são hash e o nome da conta pessoal**: nenhum
+/// remetente, assunto, corpo ou resumo vai para este arquivo.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct KanbanMail {
+    /// A conta pessoal (`Message.account`). Sem ela, nada de e-mail entra no quadro.
+    pub personal: Option<String>,
+    /// Id do cartão (hash) → (coluna, hora do movimento em ms).
+    pub columns: std::collections::HashMap<String, (String, i64)>,
+    /// Ids (hash) que o dono tirou de um grupo de limpeza: nunca mais são propostos.
+    pub kept: Vec<String>,
+}
+
+const KEEP_KANBAN: usize = 2000;
 
 /// A mail Coucou sent for the chat (a plan the user ran).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -43,6 +62,7 @@ pub struct Store {
     pub backend: super::mailcraft::BackendConfig,
     pub journal: Vec<JournalEntry>,
     pub sent: Vec<SentEntry>,
+    pub kanban: KanbanMail,
     seen: Vec<String>,
     seen_set: std::collections::HashSet<String>,
     dir: Option<PathBuf>,
@@ -62,6 +82,7 @@ impl Store {
             backend,
             journal: read(&dir, "journal.json").unwrap_or_default(),
             sent: read(&dir, "sent.json").unwrap_or_default(),
+            kanban: read(&dir, "kanban.json").unwrap_or_default(),
             seen_set: seen.iter().cloned().collect(),
             seen,
             dir: Some(dir),
@@ -129,6 +150,19 @@ impl Store {
         self.write("journal.json", &self.journal);
     }
 
+    /// Várias entradas de uma vez (um lote): grava o arquivo uma vez só. A primeira da lista fica no
+    /// topo do diário.
+    pub fn record_many(&mut self, entries: Vec<JournalEntry>) {
+        if entries.is_empty() {
+            return;
+        }
+        let mut all = entries;
+        all.append(&mut self.journal);
+        all.truncate(KEEP);
+        self.journal = all;
+        self.write("journal.json", &self.journal);
+    }
+
     pub fn mark_undone(&mut self, id: &str) {
         if let Some(e) = self.journal.iter_mut().find(|e| e.id == id) {
             e.undone = true;
@@ -139,6 +173,51 @@ impl Store {
     pub fn clear_journal(&mut self) {
         self.journal.clear();
         self.write("journal.json", &self.journal);
+    }
+
+    /// Escolhe (ou tira, com `None`) a conta pessoal. Trocar de conta esquece as colunas e os
+    /// itens mantidos da anterior.
+    pub fn set_personal(&mut self, account: Option<String>) {
+        let account = account.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        let same = match (&self.kanban.personal, &account) {
+            (Some(a), Some(b)) => super::triage::normalize(a) == super::triage::normalize(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same && self.kanban.personal == account {
+            return;
+        }
+        if !same {
+            self.kanban.columns.clear();
+            self.kanban.kept.clear();
+        }
+        self.kanban.personal = account;
+        self.write("kanban.json", &self.kanban);
+    }
+
+    pub fn set_card_column(&mut self, id: &str, column: &str, now: i64) {
+        self.kanban.columns.insert(id.to_string(), (column.to_string(), now));
+        if self.kanban.columns.len() > KEEP_KANBAN {
+            let mut by_age: Vec<(String, i64)> = self.kanban.columns.iter().map(|(k, v)| (k.clone(), v.1)).collect();
+            by_age.sort_by_key(|(_, ts)| *ts);
+            for (k, _) in by_age.into_iter().take(self.kanban.columns.len() - KEEP_KANBAN) {
+                self.kanban.columns.remove(&k);
+            }
+        }
+        self.write("kanban.json", &self.kanban);
+    }
+
+    pub fn keep_in_inbox(&mut self, ids: &[String]) {
+        let fresh: Vec<String> = ids.iter().filter(|i| !self.kanban.kept.contains(i)).cloned().collect();
+        if fresh.is_empty() {
+            return;
+        }
+        self.kanban.kept.extend(fresh);
+        if self.kanban.kept.len() > KEEP_KANBAN {
+            let drop = self.kanban.kept.len() - KEEP_KANBAN;
+            self.kanban.kept.drain(..drop);
+        }
+        self.write("kanban.json", &self.kanban);
     }
 
     pub fn record_sent(&mut self, entry: SentEntry) {
@@ -183,7 +262,7 @@ mod tests {
         assert_eq!(s.settings.banned.len(), 1, "no duplicate, whatever the case");
         s.mark_seen(&["a".into(), "b".into()]);
         s.record(JournalEntry { id: "j".into(), date: 1, account: "a".into(), store_id: "s".into(), entry_id: "e".into(),
-            sender: "x".into(), subject: "y".into(), action: Action::Junk, reason: Reason::Manual, undone: false });
+            sender: "x".into(), subject: "y".into(), action: Action::Junk, reason: Reason::Manual, undone: false, batch: None });
         let again = Store::load(dir.clone());
         assert!(again.is_seen("a") && !again.is_seen("c"));
         assert_eq!(again.journal.len(), 1);

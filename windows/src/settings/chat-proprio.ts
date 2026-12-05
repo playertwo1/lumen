@@ -1,0 +1,98 @@
+// Ajustes → WhatsApp pessoal → "Mensagem para você mesmo" (J7): liga o painel do ajudante no chat
+// do próprio dono, cria ou troca o PIN do risco alto e desbloqueia depois de 3 erros. O PIN só é
+// criado aqui, no PC; esta tela o manda ao Rust e não o guarda nem o mostra.
+
+import { Bridge } from "../core/bridge";
+import { chatProprioProblem, isValidPin, pinLine, type ChatProprioView } from "../core/chat-proprio";
+import { h } from "../views/dom";
+import { t } from "../i18n/i18n";
+
+type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
+
+export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
+  let view: ChatProprioView | null = null;
+
+  const enableSwitch = host.toggle(false, (on) => void act(() => Bridge.chatProprioSetEnabled(on)));
+  const problem = h("div", { class: "notice err" });
+  const pinState = h("div", { class: "hint" });
+  const pinInput = h("input", {
+    type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "off", spellcheck: "false",
+    placeholder: t("New PIN (4 digits)"), style: "width:130px",
+  }) as HTMLInputElement;
+  const pinBtn = h("button", { class: "primary", text: t("Save PIN") });
+  const clearBtn = h("button", { class: "danger", text: t("Remove PIN") });
+  const unlockBtn = h("button", { text: t("Unblock high-risk approval") });
+  const note = h("div", {});
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+
+  async function act(run: () => Promise<ChatProprioView | undefined>) {
+    note.replaceChildren();
+    try {
+      const next = await run();
+      if (next) {
+        view = next;
+        draw();
+      }
+    } catch (err) {
+      note.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+    }
+  }
+
+  pinBtn.addEventListener("click", () => {
+    const pin = pinInput.value;
+    if (!isValidPin(pin)) {
+      note.replaceChildren(h("div", { class: "notice err", text: t("The PIN must have exactly 4 digits.") }));
+      return;
+    }
+    pinInput.value = "";
+    void act(async () => {
+      const next = await Bridge.chatProprioSetPin(pin);
+      note.append(h("div", { class: "hint", text: t("PIN saved.") }));
+      return next;
+    });
+  });
+  clearBtn.addEventListener("click", () => void act(() => Bridge.chatProprioClearPin()));
+  unlockBtn.addEventListener("click", () => void act(() => Bridge.chatProprioUnlock()));
+
+  function draw() {
+    const v = view;
+    if (!v) return;
+    enableSwitch.classList.toggle("on", v.enabled);
+    enableSwitch.setAttribute("aria-pressed", String(v.enabled));
+    body.style.display = v.enabled ? "" : "none";
+    const text = chatProprioProblem(v);
+    problem.textContent = text;
+    problem.style.display = text ? "" : "none";
+    pinState.textContent = pinLine(v);
+    pinBtn.textContent = v.hasPin ? t("Change PIN") : t("Create PIN");
+    clearBtn.style.display = v.hasPin ? "" : "none";
+    unlockBtn.style.display = v.locked ? "" : "none";
+  }
+
+  body.append(
+    problem,
+    h("div", { class: "subhead", text: t("PIN for high-risk actions") }),
+    pinState,
+    h("div", { class: "row", style: "gap:8px;align-items:center" }, pinInput, pinBtn, clearBtn, unlockBtn),
+    h("div", { class: "hint", text: t("The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.") }),
+    note,
+  );
+  body.style.display = "none";
+  problem.style.display = "none";
+
+  const section = h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:10px" },
+    h("div", { class: "subhead", text: t("“Message yourself” chat") }),
+    h("div", { class: "hint", text: t("Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.") }),
+    h("div", { class: "row" }, h("label", { text: t("Use the “Message yourself” chat") }), enableSwitch),
+    body,
+  );
+  void Bridge.chatProprioSettings().then((v) => {
+    if (v) {
+      view = v;
+      draw();
+    }
+  });
+  return section;
+}

@@ -53,6 +53,7 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
+import { PainelBridge } from "../core/painel";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
@@ -204,6 +205,8 @@ export class Island {
 
   /** Where a press on Mochi started: moving past DRAG_THRESHOLD drags him out. */
   private botPress: { x: number; y: number } | null = null;
+  /** The press on Mochi started on the open island: a click without a drag opens the big panel. */
+  private botPressOnOpenIsland = false;
   /** Where a press on the island (not Mochi, not a control) started: moving it drags the island. */
   private islandPress: { x: number; y: number } | null = null;
   private islandDragging = false;
@@ -1235,6 +1238,25 @@ export class Island {
     });
   }
 
+  /**
+   * The big panel asks for the card a session is waiting on. It only brings the card up: the
+   * permission is still given (or refused) by the click on the card itself.
+   */
+  showCardFor(pillId: string) {
+    Sound.resume();
+    State.lastActivity = performance.now();
+    this.fsm.userInteracted();
+    const req = State.pendingApproval;
+    this.fsm.forceHome();
+    if (req && req.pillId === pillId) {
+      if (req.coucouKind !== "mochi_tool") State.setFocus(req.pillId);
+      this.expand(req.questions ? "question" : "approval");
+    } else {
+      State.setFocus(pillId);
+      this.expand("overview");
+    }
+  }
+
   private activateCompactCenter() {
     const action = this.compactCenterAction;
     if (!action) {
@@ -1493,6 +1515,8 @@ export class Island {
       // A press on Mochi may become a drag out to the desktop.
       if (e.button === 0 && this.isBotHit(e.clientX, e.clientY)) {
         this.botPress = { x: e.clientX, y: e.clientY };
+        // Only on the island that was already open: a click that opens it is just that.
+        this.botPressOnOpenIsland = State.mode === "expanded" && State.view !== "greeting" && !this.uploadActive;
       } else if (e.button === 0 && !(e.target as HTMLElement).closest?.("button, input, textarea, select, a, [contenteditable]")) {
         // Anywhere else on the island may become a drag of the island itself.
         this.islandPress = { x: e.clientX, y: e.clientY };
@@ -1549,7 +1573,11 @@ export class Island {
       this.desktop.pickUp(e.clientX, e.clientY);
     });
     window.addEventListener("mouseup", (e) => {
+      // A click on Mochi that never became a drag: the big panel (src-tauri/src/painel/mod.rs).
+      const clickedBot = this.botPress !== null && this.botPressOnOpenIsland && e.button === 0 && !this.desktop.carrying;
+      this.botPressOnOpenIsland = false;
       this.botPress = null;
+      if (clickedBot) void PainelBridge.toggle();
       this.islandPress = null;
       if (this.islandDragging) {
         this.islandDragging = false;

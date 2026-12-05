@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), começando pela [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
+**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.47`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.47) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), agora na [J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -13,18 +13,20 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 | M2 | M2.1–M2.6 implementadas e publicadas na `0.7.14` (2026-11-18); a `0.7.15` corrige o ping pelo chat e a `0.7.16` as falhas do 1º relato da M2.7. No 2º relato os 10 comandos funcionaram; a `0.7.17` ajusta "organizar para programar" (Codex, Claude Code e Antigravity lado a lado), confirmado no 3º relato. Faltam os casos de borda da M2.7 |
 | M2b | M2b.1–M2b.4 implementadas na `main` em 2026-11-21 (botões de comando na pílula, escolha e ordem nos Ajustes); fecha a M2b.5 com o teste real do dono. Publicada na `0.7.19` (2026-11-22); teste real pendente |
 | L9, L10, L11 | Arquivadas em 2026-12-05: dispensadas pelo dono, sem prova real (D18 do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md)) |
-| J | **Da vez.** Decidida em 2026-12-05 no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md); substitui M3–M10 (M3 e M7 saíram, M8 absorvida pela J9). J0–J17 não iniciadas |
+| J | **Da vez.** Decidida em 2026-12-05 no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md); substitui M3–M10 (M3 e M7 saíram, M8 absorvida pela J9). J0–J7 publicadas na `0.7.47` (2026-12-05), com teste real pendente; próxima é a J8 (7 dias de uso real do dono e conversa de conferência); J9–J17 só depois do registro da J8 |
 | L6.5 | A fazer depois do contrato v1.1 da Segunda Mente |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
 ## Próxima ação
 
-1. Começar a [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md) e, em seguida, a [J1 — Ponte pessoal e leitura](roadmap/ajudante/J1-ponte-pessoal-leitura.md), com o workflow da etapa: spec e plano curtos, subagente implementa num PR por fase, Claude audita e faz o merge, release ao fim de cada fase (D20, D21).
+1. **J8** ([J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md), J8.1–J8.4): o dono usa o Lumen ajudante por 7 dias e depois há a conversa de conferência. Nenhuma fase J9+ começa antes do registro da J8 (D20).
 2. Em paralelo, só teste real do dono: L8 e ditado/Anotador (0.7.42–0.7.44), M2 (3 casos de borda: retomar da suspensão, app ausente, troca de áudio), M2b e OpenBot 01 (D18).
 
 ## Pendências do dono (validação real)
 
 As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18).
+
+- **Etapa J, J0–J7 (0.7.47, 2026-12-05)**: instalar a `0.7.47` e fazer o teste real de J0–J7 (cada fase está "código pronto; aguarda teste real"), que é também o uso da semana da J8. Para o chat próprio da J7, atualizar e recompilar a cópia da ponte usada pelo WhatsApp pessoal (`whatsapp-pj-mcp#11`, `POST /api/self-send`, já mergeado como `89dfb9f8`).
 
 - **Piloto dos cartões de ação, OpenBot 01 (0.7.45, 2026-12-05)**: com o Lumen fechado, pôr `"actionCardsPilot": true` no `settings.json`, abrir e conferir no Hub a página **Cartões de ação** (três cartões de CI fictícios, link só para o GitHub, os três cenários simulados com Permitir uma vez/Negar e recibo, teclado e zoom) e que, com a opção em `false`, o Hub fica igual.
 

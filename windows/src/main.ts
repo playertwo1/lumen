@@ -13,9 +13,11 @@ import { registerVoiceHandlers } from "./island/voice";
 import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
+import { registerPainel } from "./island/painel";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
+import { islandText, type IslandNotice } from "./core/avisos";
 import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
@@ -184,6 +186,7 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
+  registerPainel(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
   // Rust may have read Spotify before this page listened: ask once.
@@ -223,6 +226,11 @@ async function main() {
   startPlanAlertPolling();
   await onEvent<PlanProvider>("plan-toast-open", (provider) => {
     if (!State.paused) island.openPlan(provider);
+  });
+  // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
+  await onEvent<IslandNotice>("proativo-aviso", (notice) => {
+    if (State.paused) return;
+    island.pushCompactNotice(islandText(notice), "#38BDF8", null, 9000, notice.waiting > 0);
   });
 
   island.launch();

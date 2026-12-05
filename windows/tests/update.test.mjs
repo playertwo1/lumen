@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import { State } from "../src/core/state.ts";
-import { NO_UPDATE, headerLine, isBusy, mayOffer, percent } from "../src/core/update.ts";
+import { NO_UPDATE, checkFeedback, headerLine, isBusy, mayOffer, percent } from "../src/core/update.ts";
 import { Updates } from "../src/island/update.ts";
 
 const free = { paused: false, pending: false, mode: "hidden", view: "overview" };
@@ -139,4 +139,14 @@ test("the tray's Update Coucou to X… opens the card without marking anything",
   Updates.openPage();
   assert.equal(sent("update_install").length, 1);
   assert.equal(sent("update_open_page").length, 1);
+});
+
+test("Check now says up to date, the rate-limit sentence with its time, or that GitHub is out of reach", () => {
+  const say = (k) => k;
+  assert.equal(checkFeedback({ check: "upToDate" }, say), "Coucou is up to date");
+  assert.equal(checkFeedback({ check: "unreachable", checkMessage: "ignored" }, say), "Couldn't reach GitHub");
+  const message = "O GitHub limitou as consultas deste computador. Tente de novo depois das 17:22.";
+  assert.equal(checkFeedback({ check: "rateLimited", checkMessage: message }, say), message);
+  assert.equal(checkFeedback({ check: "rateLimited", checkMessage: null }, say), "GitHub limited this computer's checks.");
+  assert.equal(checkFeedback({ check: "none" }, say), "");
 });

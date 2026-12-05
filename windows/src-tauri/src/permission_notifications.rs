@@ -38,9 +38,11 @@ const AUMID_KEY: &str = "Software\\Classes\\AppUserModelId\\fr.louisraille.couco
 const GROUP: &str = "permission";
 const TASK_GROUP: &str = "task";
 const PLAN_GROUP: &str = "plan_quota";
+const AVISO_GROUP: &str = "aviso";
 const TOAST_LIFETIME: Duration = Duration::from_secs(30);
 const TASK_TOAST_LIFETIME: Duration = Duration::from_secs(60 * 60 * 12);
 const PLAN_TOAST_LIFETIME: Duration = Duration::from_secs(60 * 60 * 6);
+const AVISO_TOAST_LIFETIME: Duration = Duration::from_secs(60 * 60 * 6);
 const CLSID: GUID = GUID::from_u128(0x5a0c5efa_c98f_4fa4_a337_012f9685bed3);
 const CLSID_TEXT: &str = "{5A0C5EFA-C98F-4FA4-A337-012F9685BED3}";
 
@@ -81,6 +83,10 @@ struct PlanAlertEntry {
 }
 
 enum Command {
+    ShowAviso {
+        title: String,
+        body: String,
+    },
     Show {
         request_id: String,
         session_id: String,
@@ -212,6 +218,15 @@ pub fn show_plan_alert(
         .is_ok()
 }
 
+/// J6.6: o aviso pró-ativo do Lumen. O texto é sempre genérico (nunca nome nem texto de conversa);
+/// o clique abre a página "Avisos" do Hub. Um aviso novo troca o anterior na Central de Ações.
+pub fn show_aviso(toasts: &PermissionToasts, title: String, body: String) -> bool {
+    if !toasts.is_available() || title.trim().is_empty() || body.trim().is_empty() {
+        return false;
+    }
+    toasts.tx.send(Command::ShowAviso { title, body }).is_ok()
+}
+
 pub fn clear(toasts: &PermissionToasts, request_id: &str) {
     let _ = toasts.tx.send(Command::Clear(request_id.to_owned()));
 }
@@ -247,9 +262,19 @@ fn run(
     let mut active: HashMap<String, Action> = HashMap::new();
     let mut active_tasks: HashMap<String, TaskActionEntry> = HashMap::new();
     let mut active_plans: HashMap<String, PlanAlertEntry> = HashMap::new();
+    let mut active_avisos: HashMap<String, Instant> = HashMap::new();
 
     let stopped = loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(Command::ShowAviso { title, body }) => {
+                let stale: Vec<_> = active_avisos.keys().cloned().collect();
+                for token in stale {
+                    remove_aviso_toast(&mut active_avisos, &token);
+                }
+                if let Err(err) = show_aviso_toast(&notifier, &mut active_avisos, &title, &body) {
+                    crate::log::line(format!("aviso toast could not be shown: {err}"));
+                }
+            }
             Ok(Command::Show {
                 request_id,
                 session_id,
@@ -340,6 +365,7 @@ fn run(
                     &mut active,
                     &mut active_tasks,
                     &mut active_plans,
+                    &mut active_avisos,
                     &app_id,
                     &args,
                 );
@@ -373,6 +399,14 @@ fn run(
         for token in expired_plans {
             remove_plan_toast(&mut active_plans, &token);
         }
+        let expired_avisos: Vec<_> = active_avisos
+            .iter()
+            .filter(|(_, expires_at)| **expires_at <= Instant::now())
+            .map(|(token, _)| token.clone())
+            .collect();
+        for token in expired_avisos {
+            remove_aviso_toast(&mut active_avisos, &token);
+        }
     };
 
     available.store(false, Ordering::Relaxed);
@@ -384,6 +418,9 @@ fn run(
     }
     for token in active_plans.keys().cloned().collect::<Vec<_>>() {
         remove_plan_toast(&mut active_plans, &token);
+    }
+    for token in active_avisos.keys().cloned().collect::<Vec<_>>() {
+        remove_aviso_toast(&mut active_avisos, &token);
     }
     drop(registration);
     if let Some(done) = stopped {
@@ -547,14 +584,85 @@ fn show_plan_toast(
     Ok(())
 }
 
+fn build_aviso_toast_xml(token: &str, title: &str, body: &str) -> String {
+    let title = xml_escape(title);
+    let body = xml_escape(body);
+    format!(
+        r#"<toast launch="aviso:{token}:open"><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual><audio silent="true"/></toast>"#
+    )
+}
+
+fn show_aviso_toast(
+    notifier: &ToastNotifier,
+    active_avisos: &mut HashMap<String, Instant>,
+    title: &str,
+    body: &str,
+) -> windows::core::Result<()> {
+    let token = format!(
+        "{:08x}{:08x}",
+        std::process::id(),
+        NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)
+    );
+    let xml = build_aviso_toast_xml(&token, title, body);
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(xml))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    toast.SetTag(&HSTRING::from(&token))?;
+    toast.SetGroup(&HSTRING::from(AVISO_GROUP))?;
+    let expiry = SystemTime::now() + AVISO_TOAST_LIFETIME;
+    let date = DateTime {
+        UniversalTime: (expiry
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            / 100) as i64
+            + 116_444_736_000_000_000,
+    };
+    toast
+        .SetExpirationTime(&PropertyValue::CreateDateTime(date)?.cast::<IReference<DateTime>>()?)?;
+    notifier.Show(&toast)?;
+    active_avisos.insert(token, Instant::now() + AVISO_TOAST_LIFETIME);
+    Ok(())
+}
+
+fn remove_aviso_toast(active_avisos: &mut HashMap<String, Instant>, token: &str) {
+    active_avisos.remove(token);
+    remove_aviso_history(token);
+}
+
+fn remove_aviso_history(token: &str) {
+    if let Ok(history) = ToastNotificationManager::History() {
+        let _ = history.RemoveGroupedTagWithId(
+            &HSTRING::from(token),
+            &HSTRING::from(AVISO_GROUP),
+            &HSTRING::from(AUMID),
+        );
+    }
+}
+
+/// O clique no toast de aviso vale uma vez, só com o token do toast atual e dentro da validade.
+fn take_aviso(active_avisos: &mut HashMap<String, Instant>, token: &str, now: Instant) -> bool {
+    active_avisos.remove(token).is_some_and(|expires_at| expires_at > now)
+}
+
 fn activate(
     app: &AppHandle,
     active: &mut HashMap<String, Action>,
     active_tasks: &mut HashMap<String, TaskActionEntry>,
     active_plans: &mut HashMap<String, PlanAlertEntry>,
+    active_avisos: &mut HashMap<String, Instant>,
     app_id: &str,
     args: &str,
 ) {
+    if let Some(token) = parse_aviso_activation(app_id, args) {
+        let live = take_aviso(active_avisos, token, Instant::now());
+        remove_aviso_history(token);
+        if live {
+            crate::show_hub(app, Some("avisos"));
+        }
+        return;
+    }
+
     if let Some((token, task_action)) = parse_task_activation(app_id, args) {
         let Some(entry) = active_tasks.remove(token) else {
             remove_task_history(token);
@@ -582,25 +690,49 @@ fn activate(
     let Some((token, action)) = parse_activation(app_id, args) else {
         return;
     };
-    let Some(entry) = take_action(active, token, Instant::now()) else {
-        remove_history(token);
-        return;
-    };
-    if crate::pipe::remaining(app, &entry.request_id).is_none() {
-        remove_history(token);
-        return;
-    }
+    let decision = decide_permission(active, token, action, Instant::now(), &|id| {
+        crate::pipe::remaining(app, id).is_some()
+    });
     remove_history(token);
-    match action {
-        ActionKind::Review => {
+    match decision {
+        Some(PermissionDecision::Open(request_id)) => {
             // The summary is intentionally generic; an Allow click opens the full card for review.
-            let _ = app.emit_to("island", "permission-toast-open", &entry.request_id);
+            let _ = app.emit_to("island", "permission-toast-open", &request_id);
         }
-        ActionKind::Deny => {
-            let _request_context = (&entry.session_id, &entry.agent_id);
-            crate::resolve_approval(app, &entry.request_id, "deny");
+        Some(PermissionDecision::Deny(request_id)) => {
+            crate::resolve_approval(app, &request_id, "deny");
         }
+        None => {}
     }
+}
+
+/// O que um clique no toast de permissão decide (J6.7). Só `Deny` decide o pedido, e só aquele; um
+/// clique em Permitir apenas abre o cartão completo dele para revisão. Fechar o toast ou deixá-lo
+/// expirar não chega aqui (não há ativação) e não decide nada.
+#[derive(Debug, PartialEq, Eq)]
+enum PermissionDecision {
+    Open(String),
+    Deny(String),
+}
+
+/// A decisão de uma ativação: o token precisa ser o de um toast vivo (e vale uma vez), e o pedido
+/// ainda precisa estar pendente (`pending`). Outro pedido aberto ao mesmo tempo não é tocado.
+fn decide_permission(
+    active: &mut HashMap<String, Action>,
+    token: &str,
+    action: ActionKind,
+    now: Instant,
+    pending: &dyn Fn(&str) -> bool,
+) -> Option<PermissionDecision> {
+    let entry = take_action(active, token, now)?;
+    if !pending(&entry.request_id) {
+        return None;
+    }
+    let _request_context = (&entry.session_id, &entry.agent_id);
+    Some(match action {
+        ActionKind::Review => PermissionDecision::Open(entry.request_id),
+        ActionKind::Deny => PermissionDecision::Deny(entry.request_id),
+    })
 }
 
 fn take_action(active: &mut HashMap<String, Action>, token: &str, now: Instant) -> Option<Action> {
@@ -640,6 +772,18 @@ fn parse_task_activation<'a>(app_id: &str, args: &'a str) -> Option<(&'a str, Ta
         _ => return None,
     };
     Some((token, kind))
+}
+
+fn parse_aviso_activation<'a>(app_id: &str, args: &'a str) -> Option<&'a str> {
+    if app_id != AUMID {
+        return None;
+    }
+    let rest = args.strip_prefix("aviso:")?;
+    let (token, action) = rest.split_once(':')?;
+    if action != "open" || token.len() != 16 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(token)
 }
 
 fn parse_plan_activation<'a>(app_id: &str, args: &'a str) -> Option<&'a str> {
@@ -963,6 +1107,84 @@ mod tests {
         let mut active = HashMap::from([("expired".into(), action)]);
         assert!(take_action(&mut active, "expired", Instant::now()).is_none());
         assert!(active.is_empty());
+    }
+
+    fn live(request: &str, secs: u64) -> Action {
+        Action {
+            request_id: request.into(),
+            session_id: "synthetic-session".into(),
+            agent_id: "synthetic-agent".into(),
+            expires_at: Instant::now() + Duration::from_secs(secs),
+        }
+    }
+
+    /// Dois pedidos abertos ao mesmo tempo, cada um com o seu toast.
+    fn two_requests() -> HashMap<String, Action> {
+        HashMap::from([
+            ("1111aaaa00000001".to_owned(), live("synthetic-request-1", 30)),
+            ("2222bbbb00000002".to_owned(), live("synthetic-request-2", 30)),
+        ])
+    }
+
+    #[test]
+    fn deny_decides_only_its_own_request_and_the_other_toast_stays_live() {
+        let mut active = two_requests();
+        let decision = decide_permission(&mut active, "2222bbbb00000002", ActionKind::Deny, Instant::now(), &|_| true);
+        assert_eq!(decision, Some(PermissionDecision::Deny("synthetic-request-2".into())));
+        assert!(active.contains_key("1111aaaa00000001"), "o outro pedido não foi tocado");
+        assert!(!active.contains_key("2222bbbb00000002"));
+    }
+
+    #[test]
+    fn allow_opens_the_right_card_and_decides_nothing() {
+        let mut active = two_requests();
+        let decision = decide_permission(&mut active, "1111aaaa00000001", ActionKind::Review, Instant::now(), &|_| true);
+        assert_eq!(decision, Some(PermissionDecision::Open("synthetic-request-1".into())));
+        assert!(!matches!(decision, Some(PermissionDecision::Deny(_))), "Permitir nunca nega nem aprova sozinho");
+        assert!(active.contains_key("2222bbbb00000002"));
+    }
+
+    #[test]
+    fn closing_expiring_a_reused_or_a_foreign_token_decide_nothing() {
+        // Fechar o toast: não há ativação, então nada chama a decisão e o pedido segue pendente.
+        let mut active = two_requests();
+        assert_eq!(active.len(), 2);
+        // Expirar: o clique depois da validade não decide.
+        active.insert("3333cccc00000003".to_owned(), live("synthetic-request-3", 0));
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(decide_permission(&mut active, "3333cccc00000003", ActionKind::Deny, Instant::now(), &|_| true), None);
+        // O mesmo token duas vezes: só a primeira vale.
+        assert!(decide_permission(&mut active, "1111aaaa00000001", ActionKind::Deny, Instant::now(), &|_| true).is_some());
+        assert_eq!(decide_permission(&mut active, "1111aaaa00000001", ActionKind::Deny, Instant::now(), &|_| true), None);
+        // Token que o Lumen não emitiu.
+        assert_eq!(decide_permission(&mut active, "ffffffff0000ffff", ActionKind::Deny, Instant::now(), &|_| true), None);
+        // Pedido que já foi decidido em outro lugar (a ilha, o celular): o clique atrasado não faz nada.
+        assert_eq!(decide_permission(&mut active, "2222bbbb00000002", ActionKind::Deny, Instant::now(), &|_| false), None);
+    }
+
+    #[test]
+    fn aviso_toast_xml_and_activation_parse_open_only() {
+        let token = "abcdef120000000b";
+        let xml = build_aviso_toast_xml(token, "Aviso do <Lumen>", "2 avisos & mais");
+        assert!(xml.contains(r#"launch="aviso:abcdef120000000b:open""#));
+        assert!(xml.contains("Aviso do &lt;Lumen&gt;") && xml.contains("2 avisos &amp; mais"));
+        assert_eq!(parse_aviso_activation(AUMID, &format!("aviso:{token}:open")), Some(token));
+        assert_eq!(parse_aviso_activation(AUMID, &format!("aviso:{token}:deny")), None);
+        assert_eq!(parse_aviso_activation("other.app", &format!("aviso:{token}:open")), None);
+        assert_eq!(parse_aviso_activation(AUMID, "aviso:curto:open"), None);
+        // O aviso não se confunde com o de plano nem com o de permissão.
+        assert_eq!(parse_plan_activation(AUMID, &format!("aviso:{token}:open")), None);
+        assert_eq!(parse_activation(AUMID, &format!("aviso:{token}:open")), None);
+    }
+
+    #[test]
+    fn an_aviso_click_is_taken_once_and_only_while_valid() {
+        let now = Instant::now();
+        let mut active = HashMap::from([("abcdef120000000b".to_owned(), now + Duration::from_secs(60)), ("abcdef120000000c".to_owned(), now)]);
+        assert!(take_aviso(&mut active, "abcdef120000000b", now));
+        assert!(!take_aviso(&mut active, "abcdef120000000b", now), "uma vez só");
+        assert!(!take_aviso(&mut active, "abcdef120000000c", now), "expirado");
+        assert!(!take_aviso(&mut active, "naoexiste00000000", now));
     }
 
     #[test]

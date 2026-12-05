@@ -731,6 +731,8 @@ pub(crate) fn start_mochi_request(
     let pending = app.try_state::<Pending>()?;
     let rx = pending.insert_mochi(request_id.clone(), allow_always, ACK_TIMEOUT, DECISION_TIMEOUT);
     log::line(format!("mochi PermissionRequest id={request_id}"));
+    // J7.4: o pedido também vira cartão numerado no chat "Mensagem para você mesmo" (se ligado).
+    crate::chat_proprio::on_request(&request_id, &payload);
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
     Some(rx)
 }
@@ -738,6 +740,7 @@ pub(crate) fn start_mochi_request(
 /// Cleans up a Mochi request after waiting completes; emits `approval-expired` on timeout or decline.
 #[allow(dead_code)]
 pub(crate) fn finish_mochi_request(app: &AppHandle, request_id: &str, declined: bool) {
+    crate::chat_proprio::on_closed(request_id);
     let removed = app
         .try_state::<Pending>()
         .is_some_and(|pending| pending.remove_mochi(request_id));
@@ -750,6 +753,7 @@ pub(crate) fn finish_mochi_request(app: &AppHandle, request_id: &str, declined: 
 /// Cancels/expires a pending Mochi request from outside (e.g., cancellation or timeout).
 #[allow(dead_code)]
 pub(crate) fn expire_mochi_request(app: &AppHandle, request_id: &str) -> bool {
+    crate::chat_proprio::on_closed(request_id);
     let removed = app
         .try_state::<Pending>()
         .is_some_and(|pending| pending.remove_mochi(request_id));
@@ -790,6 +794,7 @@ pub(crate) fn answer_with_outcome(
     decision: &str,
 ) -> Option<AnswerOutcome> {
     let outcome = app.state::<Pending>().answer_request(request_id, decision)?;
+    crate::chat_proprio::on_closed(request_id);
     clear_toast(app, request_id);
     let _ = app.emit_to(WINDOW_LABEL, "approval-decided", request_id);
     Some(outcome)
