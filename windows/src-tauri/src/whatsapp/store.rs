@@ -50,6 +50,38 @@ pub struct Item {
     pub ts: i64,
 }
 
+/// O que a janela de leitura deixou de fora de uma conversa (J1.5): quantas mensagens, quando a
+/// ponte deixou contar, ou só "tem mais" quando não deixou (a ponte não informa o total de uma
+/// conversa; só devolve até 500 mensagens por pedido). Só contagem, nunca texto.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct More {
+    pub count: u32,
+    /// O pedido bateu no teto da ponte: há mais do que `count`, sem saber quanto.
+    pub unknown: bool,
+}
+
+impl More {
+    pub fn is_none(&self) -> bool {
+        self.count == 0 && !self.unknown
+    }
+
+    pub fn add(&mut self, other: More) {
+        self.count = self.count.saturating_add(other.count);
+        self.unknown |= other.unknown;
+    }
+
+    /// O marcador, no mesmo estilo dos rótulos de mídia ("[imagem]"). Vazio quando nada ficou de fora.
+    pub fn label(&self) -> String {
+        match (self.count, self.unknown) {
+            (0, false) => String::new(),
+            (_, true) => "e mais mensagens".to_string(),
+            (1, false) => "e mais 1 mensagem".to_string(),
+            (n, false) => format!("e mais {n} mensagens"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatCopy {
@@ -57,6 +89,8 @@ pub struct ChatCopy {
     /// A mensagem mais nova já copiada (ms): a próxima leitura pede só o que veio depois.
     pub cursor_ms: i64,
     pub messages: Vec<StoredMessage>,
+    /// O que ficou de fora da janela de 48 h / 50 mensagens ("e mais N mensagens").
+    pub more: More,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -156,6 +190,38 @@ impl Store {
         let extra = copy.messages.len().saturating_sub(MAX_PER_CHAT);
         copy.messages.drain(..extra);
         added
+    }
+
+    /// Soma ao marcador "e mais N mensagens" da conversa o que a janela deixou de fora. Só vale para
+    /// uma conversa que já tem cópia (ou que está sendo criada pelo `upsert` logo antes).
+    pub fn note_more(&mut self, chat: &str, more: More) {
+        if more.is_none() {
+            return;
+        }
+        if let Some(copy) = self.data.chats.get_mut(chat) {
+            copy.more.add(more);
+        }
+    }
+
+    /// Anda o cursor de uma conversa já copiada até `ms` (nunca para trás).
+    pub fn advance_cursor(&mut self, chat: &str, ms: i64) {
+        if let Some(copy) = self.data.chats.get_mut(chat) {
+            copy.cursor_ms = copy.cursor_ms.max(ms);
+        }
+    }
+
+    /// Troca o texto de uma mensagem já copiada (a transcrição de um áudio, J1.6). Falso quando a
+    /// conversa ou a mensagem não está mais na cópia (apagada enquanto o áudio era transcrito).
+    pub fn set_text(&mut self, chat: &str, message_id: &str, text: String) -> bool {
+        let Some(message) = self.data.chats.get_mut(chat).and_then(|c| c.messages.iter_mut().find(|m| m.id == message_id)) else {
+            return false;
+        };
+        message.text = text;
+        true
+    }
+
+    pub fn has_message(&self, chat: &str, message_id: &str) -> bool {
+        self.data.chats.get(chat).is_some_and(|c| c.messages.iter().any(|m| m.id == message_id))
     }
 
     /// Apaga a cópia de uma conversa: as mensagens, o cursor e o que foi tirado dela.
@@ -356,6 +422,52 @@ mod tests {
         assert_eq!(t, tag("5500000000001@s.whatsapp.net"));
         assert_ne!(t, tag("5500000000002@s.whatsapp.net"));
         assert!(!t.contains("5500"));
+    }
+
+    #[test]
+    fn what_the_window_left_out_is_a_marker_that_survives_a_restart_and_goes_with_the_chat() {
+        let path = temp("more");
+        let chat = "5500000000001@s.whatsapp.net";
+        let mut store = Store::open(&path, KEY).unwrap();
+        store.upsert(chat, "Contato Teste", vec![msg("A", "oi", 1_000)]);
+        store.note_more(chat, More { count: 12, unknown: false });
+        store.note_more(chat, More { count: 3, unknown: false });
+        store.note_more(chat, More::default());
+        assert_eq!(store.chat(chat).unwrap().more, More { count: 15, unknown: false });
+        assert_eq!(store.chat(chat).unwrap().more.label(), "e mais 15 mensagens");
+        // Uma conversa sem cópia não ganha marcador.
+        store.note_more("5500000000002@s.whatsapp.net", More { count: 4, unknown: false });
+        assert!(store.chat("5500000000002@s.whatsapp.net").is_none());
+        store.save().unwrap();
+        let mut again = Store::open(&path, KEY).unwrap();
+        assert_eq!(again.chat(chat).unwrap().more.count, 15);
+        // Sem número quando a ponte não deixou contar; o "sem número" não some ao somar.
+        again.note_more(chat, More { count: 0, unknown: true });
+        assert_eq!(again.chat(chat).unwrap().more.label(), "e mais mensagens");
+        assert_eq!(More { count: 1, unknown: false }.label(), "e mais 1 mensagem");
+        assert_eq!(More::default().label(), "");
+        // O marcador vai embora com a cópia da conversa.
+        again.delete_chat(chat);
+        assert!(again.chat(chat).is_none());
+        // Arquivo da parte A (sem o campo) continua abrindo.
+        let old: ChatCopy = serde_json::from_str(r#"{"name":"x","cursorMs":5,"messages":[]}"#).unwrap();
+        assert!(old.more.is_none());
+    }
+
+    #[test]
+    fn a_transcript_replaces_the_text_of_one_stored_message_only() {
+        let path = temp("settext");
+        let chat = "5500000000001@s.whatsapp.net";
+        let mut store = Store::open(&path, KEY).unwrap();
+        store.upsert(chat, "", vec![msg("A", "[áudio]", 1_000), msg("B", "outra", 2_000)]);
+        assert!(store.has_message(chat, "A"));
+        assert!(store.set_text(chat, "A", "[áudio] texto transcrito".into()));
+        assert_eq!(store.chat(chat).unwrap().messages[0].text, "[áudio] texto transcrito");
+        assert_eq!(store.chat(chat).unwrap().messages[1].text, "outra");
+        // Apagada a conversa durante a transcrição: nada a trocar.
+        store.delete_chat(chat);
+        assert!(!store.set_text(chat, "A", "x".into()));
+        assert!(!store.has_message(chat, "A"));
     }
 
     #[test]
