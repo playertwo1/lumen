@@ -147,6 +147,8 @@ export interface Settings {
   showClock: boolean;
   /** Let Mochi react to Windows vitals while he is visible. */
   mochiReactsToPc: boolean;
+  /** A click on an agent's pill brings its terminal or editor forward too. */
+  clickOpensWindow: boolean;
   /** What the closed island shows at the top of the screen (see core/closed.ts). */
   closedIsland: string;
   /** Where the island sits: "top" (the notch) or topLeft, topRight, bottomLeft, bottomRight. */
@@ -237,6 +239,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertsFromAllPills: false,
   showClock: false,
   mochiReactsToPc: true,
+  clickOpensWindow: false,
   closedIsland: "mochi",
   islandCorner: "top",
   absenceInterval: 180,

@@ -118,6 +118,8 @@ pub struct Settings {
     pub show_clock: bool,
     /// Let Mochi react to Windows vitals while he is visible.
     pub mochi_reacts_to_pc: bool,
+    /// A click on an agent's pill brings its terminal or editor forward too. Off by default.
+    pub click_opens_window: bool,
     /// What the closed island shows at the top of the screen, where the Mac
     /// has its notch: "mochi" (the Mac's island on a screen without a notch),
     /// "time", "datetime", "claude" (the plan's usage), "music" (what plays),
@@ -219,6 +221,7 @@ impl Default for Settings {
             phone_relay_url: String::new(),
             show_clock: false,
             mochi_reacts_to_pc: true,
+            click_opens_window: false,
             closed_island: "mochi".into(),
             island_corner: "top".into(),
             agy_approvals_enabled: false,
@@ -535,6 +538,7 @@ mod tests {
   "phoneRelayUrl": "wss://relay.example.workers.dev",
   "showClock": true,
   "mochiReactsToPc": false,
+  "clickOpensWindow": true,
   "closedIsland": "music",
   "islandCorner": "bottomRight",
   "agyApprovalsEnabled": true,
@@ -1084,6 +1088,7 @@ mod tests {
                 "phoneRelayUrl",
                 "showClock",
                 "mochiReactsToPc",
+                "clickOpensWindow",
                 "closedIsland",
                 "islandCorner",
                 "agyApprovalsEnabled",
