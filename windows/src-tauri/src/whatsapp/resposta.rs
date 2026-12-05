@@ -834,8 +834,13 @@ mod tests {
 
     fn store_with(chats: &[(&str, Vec<StoredMessage>)]) -> Shared {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!("lumen-resposta-{}-{}.lumen", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-        let _ = std::fs::remove_file(&path);
+        // Uma pasta só deste teste: `Store::save` fecha a pasta do arquivo para o dono (0700) e, posta
+        // direto no temporário do sistema, essa troca de permissão falha com `Io` onde ele é de outro
+        // usuário (o /tmp do runner do CI).
+        let dir = std::env::temp_dir().join(format!("lumen-resposta-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pessoal.lumen");
         let mut store = Store::open(&path, [3u8; 32]).unwrap();
         for (chat, messages) in chats {
             store.upsert(chat, "Contato Sintetico", messages.clone());
