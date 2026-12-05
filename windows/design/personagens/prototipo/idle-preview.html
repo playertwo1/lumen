@@ -26,7 +26,7 @@
   <section><h2>Mini · 22 px</h2><div class="row" id="mini"></div></section>
   <section><h2>Estados</h2><div class="buttons" id="states"></div></section>
   <section><h2>Ações ociosas</h2><div class="buttons" id="actions"></div><p id="status" role="status"></p></section>
-</main>
+<section><h2>Expressões e gestos</h2><div class="buttons" id="gestures"></div></section></main>
 <script type="module">
   import { BotEngine } from "../../../src/lumen/compass-engine.ts";
   const agents = [["Claude","integration_claude"],["Claude Desktop","agent_claude-desktop"],["Codex","agent_codex"],["Antigravity","agent_antigravity"]];
@@ -42,8 +42,28 @@
       entries.push({engine,canvas,name,agent});
     }
   }
-  for (const [action,label] of actions) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ let started=0; for(const item of entries) if(item.engine.triggerIdleAction(action)) started++; document.querySelector("#status").textContent=`${label}: disparada em ${started} prévias.`; }; document.querySelector("#actions").append(button); }
-  for (const [state,label] of [["idle","Parado"],["working","Trabalhando"],["thinking","Pensando"],["approval","Aprovação"],["error","Erro"],["finished","Concluído"],["sleeping","Dormindo"]]) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ for(const item of entries) item.engine.setState(state); document.querySelector("#status").textContent=`Estado: ${label}.`; }; document.querySelector("#states").append(button); }
+  for (const [action,label] of actions) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ let started=0; for(const { engine } of entries) { engine.setState("idle", true); if (engine.triggerIdleAction(action)) started++; } document.querySelector("#status").textContent=`${label}: disparada em ${started} prévias.`; }; document.querySelector("#actions").append(button); }
+  for (const [state,label] of [["idle","Parado"],["working","Trabalhando"],["thinking","Pensando"],["approval","Aprovação"],["error","Erro"],["finished","Concluído"],["sleeping","Dormindo"],["searching","Procurando"],["question","Pergunta"],["ratelimit","Limite temporário"],["dizzy","Tonto"]]) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ for(const item of entries) item.engine.setState(state); document.querySelector("#status").textContent=`Estado: ${label}.`; }; document.querySelector("#states").append(button); }
+  const gestures = [
+    ["Carinho", bot => bot.triggerEmote("love")], ["Surpresa", bot => bot.triggerEmote("surprised")],
+    ["Orgulho", bot => bot.triggerEmote("proud")], ["Piscar um olho", bot => bot.triggerEmote("wink")],
+    ["Alegria", bot => bot.triggerEmote("happy")], ["Irritação", bot => bot.triggerEmote("annoyed")],
+    ["Cumprimentar", bot => bot.greet()], ["Engolir", bot => bot.gulp()],
+    ["Anotar", bot => bot.triggerNoteWrite()], ["Lembrete", bot => bot.triggerTaskReminder()],
+    ["Adiar", bot => bot.triggerTaskSnooze()], ["Marcar tarefa", bot => bot.triggerTaskCheck()],
+    ["Resumir e-mail", bot => bot.triggerMailInboxSummary()],
+    ["Salvar tarefa", bot => bot.triggerTaskSync("saved")], ["Sincronizar tarefa", bot => bot.triggerTaskSync("synced")],
+    ["Guardar backup", bot => bot.triggerCloudBackup()],
+  ];
+  for (const [label, play] of gestures) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => {
+      for (const { engine } of entries) { engine.setState("idle", true); play(engine); }
+      document.querySelector("#status").textContent = label;
+    };
+    document.querySelector("#gestures").append(button);
+  }
   let previous=performance.now();
   function frame(now){ const dt=Math.min(.1,(now-previous)/1000); previous=now; for(const {engine,canvas} of entries){ engine.update(dt); const ctx=canvas.getContext("2d"); ctx.setTransform(2,0,0,2,0,0); ctx.clearRect(0,0,canvas.width/2,canvas.height/2); engine.draw(ctx,canvas.width/2,canvas.height/2); } requestAnimationFrame(frame); }
   requestAnimationFrame(frame);

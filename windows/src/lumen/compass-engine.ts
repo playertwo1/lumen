@@ -1321,7 +1321,7 @@ export class CompassEngine {
     const reduced = reducedMotion();
     const emote = !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
-    const eyes = reduced && this.idleExpression ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
+    const eyes = this.idleExpression && this.elapsed < this.idleExpressionUntil ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
       emote ? EMOTE_EYE[emote] : activeMoodEye ?? cfg.eyes;
     const eyeOpen = reduced ? 1 : this.eyeOpen;
     const sleepingEyes = this.state === "sleeping" || activeMoodEye === "closed";
@@ -2261,27 +2261,37 @@ export class CompassEngine {
       ctx.stroke();
     });
 
-    // Mini teclado à frente sem cobrir boca ou olhos
-    const leftTap = motionTime > 0 ? Math.sin(motionTime * 12) * 1.2 : 0;
-    const rightTap = motionTime > 0 ? -Math.sin(motionTime * 12) * 1.2 : 0;
-    roundedRect(ctx, 27, 75, 42, 13.5, 4.5);
-    ctx.fillStyle = rgbCss(SAND);
-    ctx.fill();
-    ctx.strokeStyle = rgbCss(INK);
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
+    const leftTap = Math.sin(motionTime * 12) * 1.2;
+    const rightTap = -leftTap;
+    roundedRect(ctx, 15, 75, 62, 18, 4);
+    paintOutlinedShape(ctx, SAND);
     ctx.fillStyle = rgbCss(INK);
-    for (let i = 0; i < 6; i++) {
-      roundedRect(ctx, 30.5 + i * 6, 78, 4.2, 2.8, 0.9);
+    for (const [row, count] of [[0, 10], [1, 9]] as const) {
+      for (let i = 0; i < count; i++) {
+        roundedRect(ctx, 19 + row * 2.6 + i * 5.4, 78 + row * 4.5, 4, 3, 0.7);
+        ctx.fill();
+      }
+    }
+    for (const [x, width] of [[20, 7], [31, 29], [64, 7]] as const) {
+      roundedRect(ctx, x, 87, width, 3, 0.8);
       ctx.fill();
     }
-    roundedRect(ctx, 34, 82.8, 28, 3, 1.2);
-    ctx.fill();
 
-    for (const [hx, dy] of [[25, leftTap], [71, rightTap]] as const) {
+    roundedRect(ctx, 79, 57, 14, 32, 4);
+    paintOutlinedShape(ctx, MEMORY_VIOLET);
+    roundedRect(ctx, 81.5, 61, 9, 12, 2);
+    ctx.fillStyle = rgbCss(INK);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(86, 67, 2.7, 0, Math.PI * 2);
+    ctx.fillStyle = rgbCss(TEAL, 0.75 + 0.25 * Math.cos(motionTime * 5));
+    ctx.fill();
+    curve(ctx, 83, 78, 86, 78, 89, 78, 1.5, INK);
+    curve(ctx, 83, 82, 86, 82, 89, 82, 1.5, INK);
+
+    for (const [hx, dy] of [[25, leftTap], [67, rightTap]] as const) {
       ctx.beginPath();
-      ctx.arc(hx, 81 + dy, 3.2, 0, Math.PI * 2);
+      ctx.arc(hx, 76 + dy, 3.2, 0, Math.PI * 2);
       ctx.fillStyle = rgbCss(SAND);
       ctx.fill();
       ctx.strokeStyle = rgbCss(INK);
