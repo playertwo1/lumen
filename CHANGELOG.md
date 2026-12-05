@@ -1,11 +1,11 @@
 # Changelog
 
-## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, tudo desligado por padrão, validação real pendente)*
+## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, J1 a J7 desligadas por padrão, validação real pendente)*
 
-Reúne a etapa J (Lumen ajudante, J0 a J7). Nada disso muda o Lumen até o dono ligar; tudo aguarda o teste real dele (semana de uso da J8).
+Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale assim que instala; J1 a J7 ficam desligadas até o dono ligar. Tudo aguarda o teste real dele (semana de uso da J8).
 
 - **Segurança do pipe e menos CPU (J0):** correções do upstream no Lumen: o canal local entre o hook e o app fica mais fechado e o app gasta menos CPU em repouso.
-- **WhatsApp pessoal, só leitura (J1):** segunda ponte no número pessoal, com leitura das conversas, cópia local cifrada (chave no Credential Manager) e transcrição de áudios por voz. Nada é enviado por essa ponte.
+- **WhatsApp pessoal, só leitura (J1):** segunda ponte no número pessoal, com leitura das conversas, cópia local cifrada (chave no Credential Manager) e transcrição de áudios por voz. Para outras pessoas nada sai sem o seu clique; a única exceção é o chat consigo mesmo da J7.
 - **Rascunhos e quadro (J2):** um quadro mostra quem precisa de resposta e guarda rascunhos de resposta; nada sai sem o seu clique.
 - **E-mail em cartões (J3):** o e-mail entra no mesmo quadro, em cartões, com limpeza da caixa em lote só depois de você aprovar.
 - **Agenda (J4):** agenda unificada, eventos achados nas conversas e plano do dia.
