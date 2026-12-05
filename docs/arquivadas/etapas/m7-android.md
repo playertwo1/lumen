@@ -1,4 +1,6 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../AGENTS.md).
+> **Retirada dos planos em 2026-12-05** por decisão do dono (D6 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)): o celular fica coberto pelo WhatsApp (J7) e pela Segunda Mente. Ver [parqueado](../../roadmap/parqueado.md).
+
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 ## Fase M7 — Mochi: Android (M)
 

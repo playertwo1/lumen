@@ -1,4 +1,6 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../AGENTS.md). Referência do protocolo já implementado na placa: `esp32-s3-amoled-2-16` (`firmware/main/hub.c`, `firmware/main/extras.c`, `tools/lumen_bridge/README.md` e `docs/roadmap/assistente-de-voz/V6-PONTE-LUMEN.md`).
+> **Arquivada em 2026-12-05: dispensada pelo dono, sem prova real** (D18 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)). O código da placa continua no app como está; arquivar só tira da fila.
+
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../../AGENTS.md). Referência do protocolo já implementado na placa: `esp32-s3-amoled-2-16` (`firmware/main/hub.c`, `firmware/main/extras.c`, `tools/lumen_bridge/README.md` e `docs/roadmap/assistente-de-voz/V6-PONTE-LUMEN.md`).
 
 # L9 — Ponte nativa com a placa ESP32-S3 AMOLED
 

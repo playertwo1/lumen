@@ -1,10 +1,10 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../AGENTS.md).
+# J14 — Voz nas ferramentas
 
-## Fase M4 — Mochi: voz ligada às ferramentas (P)
+**Estado:** Condicional a CP8. **Checkpoint:** CP14. **Índice:** [Lumen ajudante](../ajudante.md).
 
-Objetivo: falar com o Mochi e ele usar as ferramentas das fases M2 e M3. Reusa a voz que já existe (`windows/src-tauri/src/voice/`: ditado Parakeet, resposta falada, "OK Coucou"). Nenhum motor de voz novo.
+**Resultado:** falar com o Lumen e ele usar as mesmas ferramentas do chat (Windows, tarefas, kanban, delegar código), reaproveitando a voz que já existe (`windows/src-tauri/src/voice/`, ditado e palavra de ativação). Nenhum motor de voz novo. Era a fase M4 (D23).
 
-Depende de: Checkpoint M2, e das validações 0.1 (ditado) e 0.3 ("OK Coucou") da Fase 0 com resultado PASS.
+**Pré-requisito:** CP8 com decisão "seguir". As subfases abaixo vêm da M4; onde citam "Mochi" e M2/M3, leia "Lumen" e as ferramentas que existirem quando a fase começar (a M3 saiu dos planos, D6).
 
 ### M4.1 — Pedido falado chega às ferramentas
 

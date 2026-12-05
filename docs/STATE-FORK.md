@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
+**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), começando pela [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -12,16 +12,19 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 | L8 | Todas as subetapas implementadas e publicadas na `0.7.12`; validação real pendente, uma por vez |
 | M2 | M2.1–M2.6 implementadas e publicadas na `0.7.14` (2026-11-18); a `0.7.15` corrige o ping pelo chat e a `0.7.16` as falhas do 1º relato da M2.7. No 2º relato os 10 comandos funcionaram; a `0.7.17` ajusta "organizar para programar" (Codex, Claude Code e Antigravity lado a lado), confirmado no 3º relato. Faltam os casos de borda da M2.7 |
 | M2b | M2b.1–M2b.4 implementadas na `main` em 2026-11-21 (botões de comando na pílula, escolha e ordem nos Ajustes); fecha a M2b.5 com o teste real do dono. Publicada na `0.7.19` (2026-11-22); teste real pendente |
-| L9 | L9.1–L9.6 implementadas e publicadas na `0.7.30` em 2026-11-27 (servidor `:8787`, pareamento 6 dígitos, `/v1/voice`, `/v1/tasks/sync` + outbox L6, relay AES-256-GCM, `/v1/media` e painel `/api/*` em `:8787`/`:8737`); validação real na placa pendente |
+| L9, L10, L11 | Arquivadas em 2026-12-05: dispensadas pelo dono, sem prova real (D18 do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md)) |
+| J | **Da vez.** Decidida em 2026-12-05 no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md); substitui M3–M10 (M3 e M7 saíram, M8 absorvida pela J9). J0–J17 não iniciadas |
 | L6.5 | A fazer depois do contrato v1.1 da Segunda Mente |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
 ## Próxima ação
 
-1. O dono testa a `0.7.25` instalada (avisos progressivos de cota 50%–10% no Claude/Codex/Antigravity na ilha e no Windows Toast; triagem completa com **Excluir** ao lado de **Abrir** nos prioritários e resumo rápido no MailCraft + ditado com Whisper) e a L8 no notebook, uma subetapa por vez (L8.1 → L8.6), e relata. Cada relato fecha ou reabre o checkpoint correspondente em [l8-ajustes-uso-real.md](roadmap/l8-ajustes-uso-real.md).
-2. M2.7: os 10 comandos estão fechados (3º relato, `0.7.17`). Falta o dono testar retomar da suspensão (pedir "volume 20%" depois de acordar o notebook), app ausente ("abre o xyzzy" deve dizer que não encontrou) e troca de dispositivo de áudio (trocar a saída e pedir "volume 20%"). Depois disso: atualizar o `windows/README.md` e arquivar a M2. O relato fecha ou reabre os checkpoints em [m2-windows-nativo.md](roadmap/m2-windows-nativo.md).
+1. Começar a [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md) e, em seguida, a [J1 — Ponte pessoal e leitura](roadmap/ajudante/J1-ponte-pessoal-leitura.md), com o workflow da etapa: spec e plano curtos, subagente implementa num PR por fase, Claude audita e faz o merge, release ao fim de cada fase (D20, D21).
+2. Em paralelo, só teste real do dono: L8 e ditado/Anotador (0.7.42–0.7.44), M2 (3 casos de borda: retomar da suspensão, app ausente, troca de áudio), M2b e OpenBot 01 (D18).
 
 ## Pendências do dono (validação real)
+
+As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18).
 
 - **Piloto dos cartões de ação, OpenBot 01 (0.7.45, 2026-12-05)**: com o Lumen fechado, pôr `"actionCardsPilot": true` no `settings.json`, abrir e conferir no Hub a página **Cartões de ação** (três cartões de CI fictícios, link só para o GitHub, os três cenários simulados com Permitir uma vez/Negar e recibo, teclado e zoom) e que, com a opção em `false`, o Hub fica igual.
 
@@ -39,12 +42,7 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 
 - **Cotas do Antigravity por grupo (0.7.38)**: conferir os percentuais e horários de renovação do cartão no app instalado com uma leitura recente de `agy /usage`.
 
-- **Histórico de 24 horas (`0.7.37`, 2026-11-28)**: instalar a `0.7.37` e conferir na placa os turnos encerrados do Claude e do Codex nas últimas 24 horas, no horário local, sem texto nem caminho. O Antigravity continua só no status ao vivo. Sem a placa e o broker reais, este aceite fica aberto.
 - **Google Agenda (`0.7.36`, 2026-11-28)**: instalar a `0.7.36`, conectar a conta e ver a agenda principal ao lado do Cal.com, com o fuso do evento. Conferir reconexão se o Google revogar o acesso, e uma leitura real depois do oitavo dia. O cache some ao fechar o Lumen. A F13-05 continua aberta.
-- **Antigravity na placa (`0.7.35`, 2026-11-28)**: atualizar para a `0.7.35`, rodar uma tarefa no Antigravity e conferir que o número verde aparece ao lado da bateria e some ao fim do turno; duas sessões contam 2; abrir o Antigravity sem tarefa não acende nada.
-- **Placa por MQTT e agentes (`0.7.34`, 2026-11-28; a `0.7.33` corrigiu o pareamento e a `0.7.34` reduziu o tráfego MQTT de ~44 para 4 msg/min)**: atualizar para a `0.7.34`, conferir visualmente na tela da placa que os agentes ficam > 2 min seguidos sem sumir e voltar, e seguir a L10 (tarefas e mídia) e a L11.7 (agentes) com a placa e o celular.
-- **Placa ESP32 — tela "Uso" zerada, Claude/Antigravity e LAN (`0.7.31`, 2026-11-27)**: instalar a `0.7.31` no PC e conferir na tela "Uso" da placa que o Codex aparece com `0%` e `"zera em —"` enquanto a janela estiver zerada, além das cotas de Claude e Antigravity, Sala/Relay preservados nos ajustes e selo LAN verde ao vivo.
-- **L9 — Ponte nativa com a placa ESP32-S3 AMOLED (`0.7.30`, 2026-11-27)**: parear código de 6 dígitos em Configurações → Integrações → Placa ESP32-S3, testar voz (`POST /v1/voice`), tarefas sem duplicar (LAN e relay Cloudflare AES-256-GCM), controle de mídia/volume e painel `/api/tokens` + `/api/agents` na placa física; conferir revogação (`401`).
 - **Alertas de cota depois de um aviso comum (`0.7.29`)**: com dois alertas de cota na fila, salvar uma nota no meio do primeiro e conferir que o segundo aparece quando “Nota salva” some.
 - **Cotas do Codex e do Antigravity (`0.7.28`)**: depois de atualizar, abrir a ilha e ver as pílulas Codex e Antigravity com 5h e semana preenchidos.
 - **Personagens trabalhando (`0.7.26`)**: com a principal em Claude Desktop, rodar o Claude Code no Orca e ver o personagem principal trabalhando; com várias sessões ao mesmo tempo, uma terminar não pode parar o personagem. O hook já está atualizado (`0.7.27`, conferido); com a pílula do Orca ativa, a sessão aberta no Orca deve aparecer nela.

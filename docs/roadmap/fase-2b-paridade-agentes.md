@@ -215,6 +215,8 @@ Checkpoint 2B.2: 2B.2A–2B.2C concluídas; nenhuma alteração de arquivo pode 
 
 ### 2B.6 — Nova sessão com escolha do agente (M; pré-requisito para Fase 2.3 e 2.7)
 
+> **A validação real entrou na [J11.6](ajudante/J11-delegar-codigo.md) em 2026-12-05.**
+
 #### 2B.6A — Backend e transporte seguro
 
 - [x] Implementar `LaunchAgent { Claude, Codex, Antigravity, Hermes }` e passar o agente em `launch_session(folder, prompt, agent)`.
