@@ -19,6 +19,7 @@ mod agents;
 mod agy_approvals;
 mod agy_rules;
 mod chat;
+mod chat_proprio;
 mod claude;
 mod claude_code;
 mod cli_relay;
@@ -826,6 +827,17 @@ async fn chat_send(
     mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context, mail).await
 }
 
+/// J7.7: a resposta do dono (pelo chat próprio do WhatsApp) retoma a tarefa que parou numa pergunta,
+/// pelo mesmo caminho do chat do Lumen: `chat_send_with_mochi` vê a tarefa parada e trata `answer`
+/// como a resposta dela.
+pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<ChatReply, String> {
+    let shared = app.state::<Shared>();
+    let chat = app.state::<Chat>();
+    let runtime = app.state::<mochi::MochiRuntime>();
+    let settings = shared.settings.lock().unwrap().clone();
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None).await
+}
+
 /// The models a provider offers, for the picker in the chat view. Only asked
 /// once the user picked that provider, and only with its key or address.
 #[tauri::command]
@@ -1396,6 +1408,11 @@ pub fn run() {
             whatsapp::pessoal::pessoal_set_no_read,
             whatsapp::pessoal::pessoal_erase_all,
             whatsapp::pessoal::pessoal_test,
+            chat_proprio::chat_proprio_settings,
+            chat_proprio::chat_proprio_set_enabled,
+            chat_proprio::chat_proprio_set_pin,
+            chat_proprio::chat_proprio_clear_pin,
+            chat_proprio::chat_proprio_unlock,
             agenda::agenda_view,
             agenda::agenda_proposals,
             agenda::agenda_propose_text,
