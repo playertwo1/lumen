@@ -14,6 +14,7 @@ mod agent_hooks;
 mod agent_usage;
 mod agenda;
 mod orbit;
+mod painel;
 mod proativo;
 mod agents;
 mod agy_approvals;
@@ -1436,6 +1437,20 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            painel::painel_toggle,
+            painel::painel_close,
+            painel::painel_shown,
+            painel::painel_board,
+            painel::painel_messages,
+            painel::painel_approve,
+            painel::painel_agentes_publicar,
+            painel::painel_agentes,
+            painel::painel_agente_abrir,
+            painel::painel_agente_cartao,
+            mail::painel::painel_mail_state,
+            mail::painel::painel_mail_detail,
+            mail::painel::painel_mail_reply,
+            mail::painel::painel_mail_open,
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
@@ -1562,6 +1577,8 @@ pub fn run() {
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
+            // The big panel too: a window made after the island comes up blank.
+            painel::setup(&handle);
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
             flow::setup(&handle);

@@ -353,7 +353,7 @@ pub(crate) fn tokens() -> &'static Mutex<HashMap<String, String>> {
     &TOKENS
 }
 
-fn board() -> Board {
+pub(crate) fn board() -> Board {
     let brain = resposta::status();
     let now = super::gateway::now_ms();
     let cards = pessoal::with_store(|store| build(store, brain, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), now));
