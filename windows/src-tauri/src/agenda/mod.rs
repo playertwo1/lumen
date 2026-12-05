@@ -104,6 +104,15 @@ fn candidates(now: i64) -> Vec<Candidate> {
     out
 }
 
+/// Os ids das propostas de evento ainda não tratadas, sem token (J6.3: o pró-ativo só avisa que
+/// "isso virou compromisso"; criar continua sendo o clique do cartão da Agenda). Só leitura.
+pub(crate) fn pending_proposal_ids() -> Vec<String> {
+    let ctx = ctx_now();
+    let list = candidates(ctx.now_ms);
+    let snapshot: Vec<String> = gate().done_ids();
+    proposta::scan(&list, ctx, &|id| snapshot.iter().any(|d| d == id), |_| String::new()).into_iter().map(|p| p.id).collect()
+}
+
 /// As propostas de evento de agora, cada uma com o token de uso único. Só leitura: nada é criado.
 #[tauri::command]
 pub fn agenda_proposals(window: WebviewWindow) -> Result<Vec<Proposal>, String> {

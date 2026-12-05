@@ -9183,6 +9183,120 @@
     },
     "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
       "pt-BR": "Criada no Orbit pelo MCP dele; o Orbit registra na auditoria dele. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
+    },
+    "{count} h": {
+      "pt-BR": "{count} h"
+    },
+    "A conversation": {
+      "pt-BR": "Uma conversa"
+    },
+    "{name} is waiting for your reply": {
+      "pt-BR": "{name} espera a sua resposta"
+    },
+    "You promised {name}": {
+      "pt-BR": "Você prometeu a {name}"
+    },
+    "This looks like an appointment. Create it?": {
+      "pt-BR": "Isso parece um compromisso. Crio na agenda?"
+    },
+    "You send this same reply every week": {
+      "pt-BR": "Você manda esta mesma resposta toda semana"
+    },
+    "Low quota: Lumen stopped analysing": {
+      "pt-BR": "Cota baixa: o Lumen parou de analisar"
+    },
+    "A draft is ready on the board.": {
+      "pt-BR": "Há um rascunho pronto no quadro."
+    },
+    "No draft yet. Open the board to see the summary.": {
+      "pt-BR": "Ainda sem rascunho. Abra o quadro para ver o resumo."
+    },
+    "Today is the day. Mark it done or dismiss it.": {
+      "pt-BR": "Hoje é o dia. Marque como feita ou dispense."
+    },
+    "Open the Agenda to review the proposed event. Nothing is created without your click.": {
+      "pt-BR": "Abra a Agenda para revisar o evento proposto. Nada é criado sem o seu clique."
+    },
+    "Maybe this deserves a routine. Nothing was changed.": {
+      "pt-BR": "Talvez isso mereça uma rotina. Nada foi alterado."
+    },
+    "Both subscriptions are under 10%. Analyses resume when the quota returns.": {
+      "pt-BR": "As duas assinaturas estão abaixo de 10%. As análises voltam quando a cota voltar."
+    },
+    "No date yet: choose one": {
+      "pt-BR": "Sem data ainda: escolha uma"
+    },
+    "Lumen: a conversation is waiting": {
+      "pt-BR": "Lumen: uma conversa está esperando"
+    },
+    "Lumen: {count} conversations are waiting": {
+      "pt-BR": "Lumen: {count} conversas estão esperando"
+    },
+    "Lumen: {count} new notices": {
+      "pt-BR": "Lumen: {count} avisos novos"
+    },
+    "Notices": {
+      "pt-BR": "Avisos"
+    },
+    "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.": {
+      "pt-BR": "O que o Lumen notou por conta própria: conversas esperando, promessas e sugestões. Ele só propõe; nada é enviado nem gravado sem o seu clique."
+    },
+    "Open the board": {
+      "pt-BR": "Abrir o quadro"
+    },
+    "Open the Agenda": {
+      "pt-BR": "Abrir a Agenda"
+    },
+    "Save date": {
+      "pt-BR": "Salvar data"
+    },
+    "You made a promise": {
+      "pt-BR": "Você fez uma promessa"
+    },
+    "Quiet from": {
+      "pt-BR": "Silêncio a partir de"
+    },
+    "Quiet until": {
+      "pt-BR": "Silêncio até"
+    },
+    "Quiet hours": {
+      "pt-BR": "Horário de silêncio"
+    },
+    "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.": {
+      "pt-BR": "Nada é avisado nesta janela. Só conversa esperando sai na hora; o resto é agrupado a cada {count} h."
+    },
+    "Waiting limit per conversation": {
+      "pt-BR": "Limite de espera por conversa"
+    },
+    "A conversation without your reply becomes a notice after this many hours. The default is {hours}.": {
+      "pt-BR": "Uma conversa sem resposta sua vira aviso depois destas horas. O padrão é {hours}."
+    },
+    "Both subscriptions are under 10%: Lumen stopped analysing.": {
+      "pt-BR": "As duas assinaturas estão abaixo de 10%: o Lumen parou de analisar."
+    },
+    "Quiet hours now: notices wait.": {
+      "pt-BR": "Agora é horário de silêncio: os avisos esperam."
+    },
+    "No notices right now.": {
+      "pt-BR": "Nenhum aviso no momento."
+    },
+    "Your promises": {
+      "pt-BR": "Suas promessas"
+    },
+    "No promises found in your conversations.": {
+      "pt-BR": "Nenhuma promessa encontrada nas suas conversas."
+    },
+    "Lumen notice": {
+      "pt-BR": "Aviso do Lumen"
+    },
+    "A conversation is waiting for your reply.": {
+      "pt-BR": "Uma conversa espera a sua resposta."
+    },
+    "{n} conversations are waiting for your reply.": {
+      "pt-BR": "{n} conversas esperam a sua resposta."
+    },
+    "{n} new notices: promises and suggestions.": {
+      "pt-BR": "{n} avisos novos: promessas e sugestões."
     }
   }
 }

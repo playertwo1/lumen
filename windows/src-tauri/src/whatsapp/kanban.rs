@@ -193,7 +193,7 @@ pub fn card_id(chat: &str) -> String {
 }
 
 /// A coluna em que a conversa está agora, ou `None` quando ela não tem cartão.
-fn column_of(store: &Store, chat: &str) -> Option<Column> {
+pub(crate) fn column_of(store: &Store, chat: &str) -> Option<Column> {
     let want = resposta::effective(store, chat);
     let last_ts = store.chat(chat)?.messages.last()?.ts;
     let moved = resposta::get(store, KIND_COLUMN, chat).and_then(|i| Column::from_slug(&i.text).map(|c| (c, i.ts)));
