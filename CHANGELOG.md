@@ -1,5 +1,14 @@
 # Changelog
 
+## Windows 0.7.48 — 5 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne três mudanças já na main (PRs #42, #43 e #33).
+
+- **Limite de consultas do GitHub no atualizador (PR #42):** quando a API do GitHub limita as consultas (60 por hora por computador), o atualizador diz "O GitHub limitou as consultas deste computador. Tente de novo depois das HH:MM." e não consulta de novo até essa hora. Antes aparecia como erro genérico.
+- **QR do WhatsApp pessoal no Hub (PR #42):** o QR de pareamento da ponte pessoal aparece no Hub (WhatsApp pessoal) e se renova sozinho.
+- **Painel grande (PR #43):** clicar no personagem com a ilha aberta abre uma janela com 70% da tela, com o WhatsApp (conversas do quadro e mensagens), o e-mail (cartões e conteúdo) e os agentes (o que cada sessão está fazendo e se espera aprovação). Só leitura e as ações que já existem; nada sai sem o seu clique, e o painel nunca aprova pedido de agente.
+- **Personagens novos (PR #33):** Claude e Claude Desktop com corpo terracota e olhos retangulares, Codex como nuvem clara e Antigravity azul com faixa colorida e partículas. O teclado fica maior e aparece o gabinete em Trabalhando, e há ✓ em Concluído. Surgem ações ociosas (pensamento, cochilo, compilar e outras) que respeitam movimento reduzido; entre uma ação e outra a ilha não gasta quadros.
+
 ## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, J1 a J7 desligadas por padrão, validação real pendente)*
 
 Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale assim que instala; J1 a J7 ficam desligadas até o dono ligar. Tudo aguarda o teste real dele (semana de uso da J8).

@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.48",
+      "items": [
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Painel grande" },
+          "detail": { "pt-BR": "Clique no personagem com a ilha aberta: WhatsApp, e-mail e agentes numa janela. Só leitura." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Personagens novos e ações ociosas" },
+          "detail": { "pt-BR": "Claude, Codex e Antigravity com visual próprio, e o personagem pensa, cochila e compila." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Atualizador avisa o limite do GitHub" },
+          "detail": { "pt-BR": "Diz até que horas tentar de novo, em vez de mostrar um erro genérico." }
+        },
+        {
+          "icon": "phone",
+          "title": { "pt-BR": "QR do WhatsApp pessoal no Hub" },
+          "detail": { "pt-BR": "O QR de pareamento da ponte pessoal aparece no Hub e se renova sozinho." }
+        }
+      ]
+    },
+    {
       "version": "0.7.47",
       "items": [
         {
