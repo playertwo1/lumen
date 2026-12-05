@@ -235,7 +235,7 @@ test("desenha cada emote nos dois tamanhos sem erro para todos os personagens", 
 
 test("searching varre os olhos horizontalmente na pose de pensar; ratelimit e dizzy mantêm poses próprias", () => {
   const searchEngine = new BotEngine();
-  searchEngine.setAgent("integration_claude");
+  searchEngine.setAgent("agent_opencode");
   searchEngine.setState("searching", true);
   assert.equal(searchEngine.busy, true);
   const p0 = canvasProbe();

@@ -35,9 +35,9 @@
   for (const [size,hostId,label] of [[96,"normal","Normal"],[22,"mini","Mini"]]) {
     const host=document.querySelector(`#${hostId}`);
     for (const [name,agent] of agents) {
-      const engine=new BotEngine(); engine.setAgent(agent); engine.isMini=size==="mini"; engine.setState("idle",true);
+      const engine=new BotEngine(); engine.setAgent(agent); engine.isMini=hostId==="mini"; engine.setState("idle",true);
       const figure=document.createElement("figure"),canvas=document.createElement("canvas");
-      canvas.width=canvas.height=size*2; canvas.style.width=canvas.style.height=`${size}px`;
+      const css=hostId==="mini"?size/0.6:size; canvas.width=canvas.height=Math.round(css*2); canvas.style.width=canvas.style.height=`${css}px`;
       figure.append(canvas); const caption=document.createElement("figcaption"); caption.textContent=`${name} · ${label}`; figure.append(caption); host.append(figure);
       entries.push({engine,canvas,name,agent});
     }

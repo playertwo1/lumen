@@ -750,7 +750,7 @@ export class CompassEngine {
     );
   }
   /** Visible idle characters need the host's existing frame loop to reach their next action. */
-  get idleAnimationPending() { return CALM_STATES.has(this.state); }
+  get idleAnimationPending() { return !reducedMotion() && CALM_STATES.has(this.state); }
 
   blink() {
     if (this.blinkStart >= 0 && this.elapsed - this.blinkStart < envelopeDuration(BLINK_STEPS)) return;
@@ -1161,7 +1161,7 @@ export class CompassEngine {
   private updateIdleBehavior(reduced: boolean) {
     if (!CALM_STATES.has(this.state)) {
       this.idleAction = null; this.idleActionStart = -1; this.idleExpression = null;
-      this.idleSecondBlinkAt = -1; this.lookX = this.lookY = 0;
+      this.idleSecondBlinkAt = -1;
       return;
     }
     if (this.elapsed >= this.idleNextAt && this.elapsed >= this.busyUntil) {

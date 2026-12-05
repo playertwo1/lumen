@@ -1870,7 +1870,7 @@ export class Island {
         (botMoving || nowMs < this.closedAwakeUntil))
       : settling ||
         !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || this.engine.idleAnimationPending || UploadSeq.isActive || viewAnimating;
+        greetingActive || this.engine.busy || (this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1") || UploadSeq.isActive || viewAnimating;
 
     if (busy) {
       requestAnimationFrame(this.frame);
