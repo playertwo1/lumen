@@ -15,7 +15,30 @@ export const COLUMN_ORDER: KanbanColumn[] = ["precisa", "afazer", "esperando", "
 /** Conversa na parte A; tarefa e promessa chegam depois e já têm o seu tipo. */
 export type KanbanKind = "conversa" | "tarefa" | "promessa";
 
-export type KanbanStatus = "ready" | "stale" | "pending" | "noQuota" | "noBrain";
+export type KanbanStatus = "ready" | "stale" | "expired" | "pending" | "noQuota" | "noBrain";
+
+/** Um pedaço do resumo: texto, citação conferida (`[1]`) ou citação não verificada (J2.7). */
+export type SummaryPart =
+  | { kind: "text"; text: string }
+  | { kind: "cite"; number: number }
+  | { kind: "unverified" };
+
+/** A mensagem a que uma citação conferida aponta. */
+export interface CardSource {
+  number: number;
+  messageId: string;
+  /** Quem escreveu (vazio quando é o dono). */
+  from: string;
+  fromMe: boolean;
+  text: string;
+  ts: number;
+}
+
+/** O recibo do "Aprovar": hora e id do rascunho na ponte, nunca texto. */
+export interface KanbanReceipt {
+  ts: number;
+  draftId: string;
+}
 
 /** `Card` em src-tauri/src/whatsapp/kanban.rs. */
 export interface KanbanCard {
@@ -25,7 +48,12 @@ export interface KanbanCard {
   title: string;
   group: boolean;
   summary: string | null;
+  summaryParts: SummaryPart[];
+  sources: CardSource[];
   draft: string | null;
+  /** Até quando o rascunho do Lumen vale (ms). */
+  draftExpiresAt: number | null;
+  receipt: KanbanReceipt | null;
   /** Hora (ms) da última mensagem. */
   lastTs: number;
   status: KanbanStatus;
@@ -71,6 +99,7 @@ export function shownDraft(card: KanbanCard): string | null {
 export function statusNote(card: KanbanCard): string | null {
   switch (card.status) {
     case "ready": return null;
+    case "expired": return t("The draft expired (a newer message arrived or 24 hours passed)");
     case "pending": return t("Summary on the way");
     case "stale": return t("A newer message arrived; the draft stays hidden until the summary is redone");
     case "noQuota": return t("No quota: both subscriptions are under 10%");
@@ -93,9 +122,40 @@ export function lastLabel(ts: number, now: number = Date.now()): string {
   return t("last message {time}", { time });
 }
 
-/** Nesta parte não há envio: "Aprovar" fica desabilitado, com esta dica visível. */
+/** O que "Aprovar" faz de verdade: cria o rascunho na ponte e abre o Approval Gate; não envia. */
 export function approveHint(): string {
-  return t("Sending arrives in the next version");
+  return t("Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there");
+}
+
+/** O tamanho máximo de uma resposta enviada daqui (o Rust confere de novo). */
+export const MAX_SEND_CHARS = 2000;
+
+/** "Aprovar" só vale com um rascunho à mostra e um texto que o Rust aceita. */
+export function canApprove(card: KanbanCard, text: string): boolean {
+  const body = text.trim();
+  return shownDraft(card) !== null && body.length > 0 && body.length <= MAX_SEND_CHARS;
+}
+
+/** O resumo em pedaços; um resumo sem pedaços (de antes das citações) vira um pedaço de texto. */
+export function summaryPieces(card: KanbanCard): SummaryPart[] {
+  if (card.summaryParts?.length) return card.summaryParts;
+  const text = summaryLine(card);
+  return text ? [{ kind: "text", text }] : [];
+}
+
+/** A mensagem de origem de uma citação conferida, quando ainda está na cópia. */
+export function sourceFor(card: KanbanCard, number: number): CardSource | null {
+  return card.sources?.find((s) => s.number === number) ?? null;
+}
+
+export function receiptLine(receipt: KanbanReceipt): string {
+  const time = new Date(receipt.ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return t("Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.", { time, id: receipt.draftId });
+}
+
+export function expiresLabel(ts: number): string {
+  const time = new Date(ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return t("draft valid until {time}", { time });
 }
 
 export function brainNote(board: KanbanBoard): string | null {
@@ -122,4 +182,6 @@ export const KanbanBridge = {
   board: () => ask<KanbanBoard>("kanban_board"),
   /** Devolve o quadro já com os tokens novos; em erro a página lê o quadro de novo. */
   move: (card: KanbanCard, to: KanbanColumn) => ask<KanbanBoard>("kanban_move", { id: card.id, token: card.moveToken, to }),
+  /** O clique em "Aprovar": o Rust cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
+  approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("kanban_approve", { id: card.id, token: card.moveToken, text }),
 };

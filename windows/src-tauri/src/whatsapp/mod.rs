@@ -12,7 +12,9 @@
 // The island draws what `IslandView` says (src/views/whatsapp.ts), Settings what `SettingsView`
 // says (src/settings/whatsapp.ts); both only ever see status codes, which they translate.
 
+pub mod aprovar;
 pub mod archive;
+pub mod citacao;
 pub mod gateway;
 pub mod install;
 pub mod kanban;

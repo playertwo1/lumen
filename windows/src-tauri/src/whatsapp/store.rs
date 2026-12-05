@@ -249,6 +249,13 @@ impl Store {
         self.data.items.drain(..extra);
     }
 
+    /// Apaga um item (o rascunho que expirou ou já foi usado). `true` se existia.
+    pub fn remove_item(&mut self, id: &str) -> bool {
+        let before = self.data.items.len();
+        self.data.items.retain(|i| i.id != id);
+        self.data.items.len() != before
+    }
+
     pub fn item(&self, id: &str) -> Option<&Item> {
         self.data.items.iter().find(|i| i.id == id)
     }

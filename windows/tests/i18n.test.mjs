@@ -95,7 +95,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Won’t do",
   "Assistant",
   "Conversation board",
-  "Conversations waiting on you, with a one-line summary and a draft reply. Nothing is sent from here.",
+  "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
   "Summary on the way",
   "A newer message arrived; the draft stays hidden until the summary is redone",
   "No quota: both subscriptions are under 10%",
@@ -105,11 +105,21 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Copy draft",
   "Draft copied",
   "Approve",
-  "Sending arrives in the next version",
+  "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there",
   "Move to…",
   "Group chat",
   "last message {time}",
-  "Could not move the card: {error}"
+  "Could not move the card: {error}",
+  "The draft expired (a newer message arrived or 24 hours passed)",
+  "Approving…",
+  "Approval Gate opened. Approve the sending there.",
+  "Could not approve: {error}",
+  "Edit the draft before approving",
+  "not verified",
+  "Cited message",
+  "Open the cited message {number}",
+  "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.",
+  "draft valid until {time}"
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

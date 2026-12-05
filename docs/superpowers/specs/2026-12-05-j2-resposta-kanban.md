@@ -1,8 +1,8 @@
 # J2 — Quem precisa de resposta e kanban (spec e plano curtos)
 
-Etapa J, fase J2. Índice: [J2](../../roadmap/ajudante/J2-resposta-kanban.md). Decisões: D9, D11, D13, D23, D24, D30 e D33 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J2.1, J2.2, J2.3, J2.6) e, no fim, resume a **parte B** (J2.4, J2.5, J2.7). Depende da [J1](2026-12-05-j1-ponte-pessoal.md): a cópia cifrada, o `pessoal::audit` e o `Http` somente leitura.
+Etapa J, fase J2. Índice: [J2](../../roadmap/ajudante/J2-resposta-kanban.md). Decisões: D9, D11, D13, D23, D24, D30 e D33 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J2.1, J2.2, J2.3, J2.6) e a **parte B** (J2.4, J2.5, J2.7), a última na seção "Parte B". Depende da [J1](2026-12-05-j1-ponte-pessoal.md): a cópia cifrada, o `pessoal::audit` e o `Http` somente leitura.
 
-Branch da parte A: `feat/j2a-kanban-resposta`. Nenhum envio nesta parte: nenhuma rota de escrita da ponte é chamada e o `Http` somente leitura da J1 continua como está.
+Branch da parte A: `feat/j2a-kanban-resposta`. Nenhum envio nesta parte: nenhuma rota de escrita da ponte é chamada e o `Http` somente leitura da J1 continua como está. (A parte B muda isto: ver a seção "Parte B"; o botão "Aprovar" desabilitado descrito abaixo era só da parte A.)
 
 ## Arquivos
 
@@ -81,8 +81,55 @@ A página segue o Hub: `ctx.hero`, `hub-note`, `hub-tag`, `hub-btn`, variáveis 
 
 Sem migração: os `Item`s novos vivem na cópia cifrada que já existe e são ignorados por quem não os conhece. Desligar "Ler meu WhatsApp pessoal" para o ciclo; "Apagar todas as cópias" leva resumos, rascunhos e colunas.
 
-## Parte B (J2.4, J2.5, J2.7), em poucas linhas
+## Parte B (J2.4, J2.5, J2.7)
 
-- **Rota do rascunho (descoberta lendo `whatsapp-pj-mcp`, só leitura).** O `send_message` do MCP da ponte (`whatsapp-mcp-server/main.py`) faz `POST /api/sends` na **API da ponte** (porta 8092 da instância pessoal; a mesma API de leitura, sem token, só em loopback) com `{"recipient_jid", "text", "send_type": "text", "rationale"}`; `send_type: "reply_quote"` pede também `quoted_message_id`. Resposta: `draft_id`, `recipient_display`, `preview`, `expires_at`, `approval_required: true`, `approval_url`. Isso **cria um rascunho** (`status='draft'`, `handleCreateDraft` em `whatsapp-bridge/sends.go`); **nada é enviado**: quem envia é o Approval Gate (porta 8093, `approval.go`), depois de um humano autenticado aprovar (`POST /drafts/{id}/send` e a variante `/embed/…`). Cuidados para a J2.4: (1) o `Http` somente leitura da J1 recusa todo POST fora de `/api/media/content`; a J2.4 precisa liberar **só** `POST /api/sends`, sem query e com corpo fixo, e testar que o resto continua recusado; (2) o rascunho da ponte **expira em 1 h** (`draftTTLSeconds = 3600`), menos que as 24 h da J2.5: o Lumen deve criar o rascunho na ponte só no clique de "Aprovar" (não ao gerar o texto) e guardar o `draft_id`; (3) "Aprovar" no Lumen só **cria** o rascunho; o envio de verdade continua no Approval Gate da ponte, a última barreira, e o risco alto do registro da M1 vale para o clique; (4) `recipient_jid` vem do cartão, nunca do texto do modelo ("nenhum envio para quem não está no cartão aprovado").
-- **J2.5:** o rascunho some quando chega mensagem nova (a parte A já o esconde) ou depois de 24 h; falta apagar de vez e contar o relógio.
-- **J2.7:** citações `[M12 "palavras exatas"]` conferidas contra as mensagens do turno. O prompt da parte A já numera as mensagens (`[M<n> <quem>]`), o que prepara o terreno.
+Branch: `feat/j2b-aprovar-citacao`. Depende da parte A. Contrato da ponte lido em `whatsapp-bridge/sends.go` e no Approval Gate (`approval.go`), só leitura.
+
+**Rota (contrato confirmado).** `POST /api/sends` na API da ponte pessoal, corpo `{send_type: "text", recipient_jid, text, rationale}` (`reply_quote` com `quoted_message_id` existe e fica fora desta parte). Resposta: `draft_id`, `recipient_display`, `preview`, `expires_at` (1 h, `draftTTLSeconds = 3600`), `approval_required` e `approval_url`. A rota **só cria um rascunho** (`status='draft'`); quem envia é o Approval Gate (porta 8093), depois que um humano aprova lá.
+
+### J2.4 — Aprovar
+
+| Arquivo | O que muda |
+|---|---|
+| `whatsapp/provider.rs` | `SENDS_PATH`; o `Http` somente leitura libera **só** `POST /api/sends` exato e sem query, além do POST de mídia; `create_send_draft` (só na ponte pessoal) |
+| `whatsapp/aprovar.rs` (novo) | `approve` (o fluxo, com relógio e dependências injetáveis), `trusted_approval_url`, a ferramenta `whatsapp_aprovar_resposta` do registro da M1 e `click` |
+| `whatsapp/kanban.rs` | comando `kanban_approve`; o cartão ganha `receipt`, `draftExpiresAt`, `summaryParts` e `sources` |
+| `mochi/registry.rs` | registra a ferramenta no registro padrão |
+| `whatsapp/pessoal.rs`, `store.rs` | `provider()`, `approval_port()`; `Store::remove_item` |
+
+Fluxo do clique, nesta ordem, e nada antes dele:
+
+1. A página manda `(id do cartão, token de uso único, texto)`. O texto é o do rascunho como o dono o deixou, editado ou não (o rascunho vira um campo editável no cartão). Texto vazio, maior que 2 000 caracteres ou com caractere de controle é recusado **antes** de gastar o token.
+2. `kanban_approve` só existe na janela do Hub e passa pelo pipeline do registro: ferramenta `whatsapp_aprovar_resposta`, **risco alto fixo no registro** (nunca decidido pelo modelo), com pausa rápida, dry-run, schema estrito (sem campo de destino nem de risco), verificação e auditoria com resumo fixo e sem texto. A ferramenta só aparece para quem leva a capacidade `whatsapp_card_click`, que só esse comando acrescenta: para o modelo e para o MCP ela nem é listada. O clique do dono no botão é a aprovação da porta de risco alto (`CardClick`, vale uma vez, nunca vira "sempre permitir").
+3. Dentro de uma seção crítica: acha a conversa pelo id do cartão, confere o token em tempo constante e o **gasta**, e confere que o rascunho do Lumen ainda vale (J2.5). Dois cliques ao mesmo tempo: um passa. Token errado, usado, de outro cartão ou ausente: nada é chamado.
+4. `POST /api/sends` com `recipient_jid` = **a conversa do cartão** (lida da cópia cifrada, nunca do texto, do rascunho ou da página) e o texto do dono. `rationale` é uma frase fixa.
+5. O `approval_url` devolvido só é aberto no navegador padrão se for `http://127.0.0.1:<porta de aprovação configurada>/…`, sem usuário, senha ou fragmento. Outro host, porta ou esquema: recusado, e o log recebe só o código `aprovacao-url-recusada`.
+6. O cartão vai para "Esperando alguém" com o **recibo**: hora e id do rascunho da ponte, sem texto. O rascunho do Lumen é gasto (não dá para aprovar de novo). Um segundo clique, mesmo com token novo, cai em "rascunho expirado".
+
+O envio de verdade continua sendo da ponte: o Lumen não chama nenhuma rota que envia, e um teste confere que `create_send_draft` só é chamado do fluxo de aprovar. Falha da ponte (fora do ar, erro): nada é gravado e o cartão fica como estava.
+
+### J2.5 — O rascunho do Lumen expira
+
+`resposta::live_draft(store, conversa, agora)`: vale enquanto é da última mensagem (chegou mensagem nova, não vale) e tem **no máximo 24 h** (`DRAFT_TTL_MS`). O relógio entra de fora (`now`), então os testes não dormem. O ciclo de 1 min apaga de vez os que não valem (`expire_drafts`; só a contagem vai ao log) e o cartão mostra "O rascunho expirou…" no lugar do campo. O Rust recusa aprovar rascunho que não vale (a página só desabilita o botão). Mensagem nova gera rascunho novo no ciclo seguinte e apaga o recibo anterior; passadas as 24 h **sem** mensagem nova o Lumen não refaz o rascunho sozinho (decisão a confirmar com o dono: refazer custa uma chamada ao modelo por conversa por dia). O rascunho da ponte, de 1 h, só nasce no clique, então não há rascunho "velho" da ponte no Lumen.
+
+### J2.7 — Citação verificada
+
+Formato no resumo: `[M12 "palavras exatas"]`, com o `M12` igual ao do prompt (`[M12 quem] texto`; o número é a posição na janela de até 30 mensagens que foi ao modelo **naquele pedido**). O parser fica em Rust (`whatsapp/citacao.rs`) e confere o trecho contra a mensagem M12 daquele pedido (`prompt_sources`, o mesmo texto já limpo que o modelo viu), ignorando maiúsculas e espaços repetidos.
+
+- Confere: vira a citação numerada `[1]`, clicável; ao clicar o cartão abre ali mesmo a mensagem de origem (nome, hora e texto, só como texto). Não há outra tela de conversa no Lumen para "rolar até" a mensagem.
+- Não confere (trecho que não está na mensagem, ou M que não foi lida): fica marcada "não verificada" e o trecho do modelo não é mostrado nem guardado.
+- Duas grafias da mesma citação (mesma mensagem e mesmo trecho depois de normalizar) ficam com o mesmo número; a numeração é pela ordem em que aparecem.
+- Marcador cortado no fim (resposta truncada ou limite de caracteres) é descartado; `[M12 sem aspas]`, `[1]` e outros colchetes ficam como texto. Trecho com menos de 2 letras ou números nunca confere.
+- O que fica guardado, na cópia cifrada: o resumo com a citação trocada por um marcador interno e, por citação conferida, só `número` e `id da mensagem`. Nunca o trecho. O log recebe só duas contagens (`citacoes-conferidas`, `citacoes-nao-verificadas`).
+
+### Frases e estilo
+
+Só pt-BR (`extra.json`, `PT_BR_ONLY` em `i18n.rs`, `tests/i18n.test.mjs`); as duas frases da parte A que diziam "nada é enviado" foram trocadas. Mesmo estilo `.kb-*` do quadro; nenhuma outra tela muda.
+
+### Testes (aceite do CP2, parte B)
+
+Ponte falsa em loopback que responde `/api/sends` (nenhuma ponte nem Gate reais): clique duplo cria um rascunho só (em sequência e em duas threads); mensagem nova ou 24 h não chamam a ponte (24 h exatas ainda valem); sem clique, token errado, usado ou de outro cartão: zero chamadas; o `recipient_jid` é o do cartão mesmo com outro número no rascunho e no texto; `approval_url` de outro host, porta ou esquema não é aberto; qualquer outro POST (e PUT, PATCH, DELETE) é recusado antes da rede; a ferramenta é de risco alto, não aparece sem a capacidade e a porta que nega não executa; o parser cobre citação exata, maiúsculas e espaços, trecho inexistente, mensagem inexistente, marcador cortado e duas grafias com o mesmo número. O CP2 real (10+ conversas, responder 3 por rascunho, aprovar no Approval Gate de verdade) **aguarda o teste real**.
+
+### Rollback
+
+Sem migração. Os itens novos da cópia (`citacoes`, `recibo`) são ignorados por quem não os conhece; resumos antigos, sem marcador, continuam valendo. Para desfazer, basta tirar o registro da ferramenta e a liberação de `POST /api/sends` no `Http`.

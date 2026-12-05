@@ -229,6 +229,10 @@ impl ToolRegistry {
             .register_and_enable(ping_tool())
             .expect("definição padrão de ping deve ser válida");
         super::tools::register_m2(&mut registry);
+        // J2.4: "Aprovar" do quadro de conversas. Risco alto; só existe para o clique no cartão.
+        registry
+            .register_and_enable(crate::whatsapp::aprovar::tool())
+            .expect("definição de aprovar resposta deve ser válida");
         registry
     }
 

@@ -20,6 +20,20 @@ const MAX_ANSWER: usize = 2 * 1024 * 1024;
 /// (`handleMediaContent`). Qualquer outro caminho, ou outro método, continua recusado.
 pub const MEDIA_CONTENT_PATH: &str = "/api/media/content";
 
+/// A segunda e última rota POST liberada à ponte pessoal (J2.4): `POST /api/sends`, que só **cria
+/// um rascunho** no Approval Gate da ponte (`handleCreateDraft`, `whatsapp-bridge/sends.go`) e
+/// devolve `draft_id`, `expires_at` e `approval_url`. Nada sai por ela: quem envia é o Approval Gate,
+/// depois que um humano aprova lá. Só o caminho exato, sem query.
+pub const SENDS_PATH: &str = "/api/sends";
+
+/// O que a ponte devolve ao criar um rascunho de envio. Só o que o Lumen usa: nunca o texto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeDraft {
+    pub draft_id: String,
+    /// Onde o Approval Gate espera o clique do dono (vazio se a ponte não tem Gate).
+    pub approval_url: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WaError {
     /// Nothing answers at that URL.
@@ -102,9 +116,12 @@ impl Http {
         Ok(http)
     }
 
-    /// Num `Http` só leitura passam o GET e, só ele, o POST da rota exata de leitura de mídia.
+    /// Num `Http` só leitura passam o GET e o POST de duas rotas exatas, sem query: a leitura de
+    /// mídia e a criação de rascunho de envio (que só cria o rascunho).
     fn allows(&self, method: &Method, path: &str, query: &[(&str, String)]) -> bool {
-        !self.read_only || *method == Method::GET || (*method == Method::POST && path == MEDIA_CONTENT_PATH && query.is_empty())
+        !self.read_only
+            || *method == Method::GET
+            || (*method == Method::POST && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH) && query.is_empty())
     }
 
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
@@ -486,6 +503,27 @@ impl Provider {
         }
     }
 
+    /// Cria na ponte pessoal o **rascunho** de uma mensagem de texto (J2.4): `POST /api/sends`. Não
+    /// envia nada: a ponte guarda o rascunho por 1 h e o Approval Gate manda só depois que o dono
+    /// aprova lá. `rationale` é um texto fixo do Lumen, nunca conteúdo de conversa.
+    pub async fn create_send_draft(&self, recipient_jid: &str, text: &str, rationale: &str) -> Result<BridgeDraft, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"send_type": "text", "recipient_jid": recipient_jid, "text": text, "rationale": rationale});
+                let (data, code) = http.call(Method::POST, SENDS_PATH, &[], Some(body), Duration::from_secs(15)).await?;
+                Self::orbit_check(&data, code)?;
+                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let draft_id = value.get("draft_id").and_then(Value::as_str).unwrap_or("").to_string();
+                if draft_id.is_empty() {
+                    return Err(WaError::Refused("a ponte não devolveu o id do rascunho".into()));
+                }
+                let approval_url = value.get("approval_url").and_then(Value::as_str).unwrap_or("").to_string();
+                Ok(BridgeDraft { draft_id, approval_url })
+            }
+            _ => Err(WaError::Refused("rascunho só pela ponte pessoal".into())),
+        }
+    }
+
     /// Sends a text to an existing chat; the new message's id when the gateway gives it.
     pub async fn send(&self, text: &str, chat: &str) -> Result<Option<String>, WaError> {
         match self {
@@ -657,7 +695,8 @@ mod tests {
     fn the_personal_bridge_only_ever_gets_a_get() {
         // Nada ouve nesta porta: um GET falharia como Unreachable, e um POST nem chega à rede.
         let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
-        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+        // PUT, PATCH e DELETE nunca passam, nem nas duas rotas liberadas ao POST.
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
             let answer = block_on(http.call(method, "/api/sends", &[], Some(json!({"text": "x"})), Duration::from_secs(1)));
             assert_eq!(answer.unwrap_err(), WaError::Refused("A ponte pessoal só lê.".into()));
         }
@@ -667,12 +706,20 @@ mod tests {
         let media = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
         assert_eq!(media.unwrap_err(), WaError::Unreachable);
         let refused = WaError::Refused("A ponte pessoal só lê.".into());
-        for path in ["/api/media/download", "/api/media/content/", "/api/media/content/x", "/api/media", "/api/sends", "/api/sends/file", "/api/auth/reconnect", "/api/admin/request-history", "/API/media/content", "//api/media/content"] {
+        for path in ["/api/media/download", "/api/media/content/", "/api/media/content/x", "/api/media", "/api/sends/", "/api/sends/file", "/api/sends/abc/confirm", "/api/send", "/API/sends", "//api/sends", "/api/sends%2f", "/api/sends?x=1", "/api/auth/reconnect", "/api/admin/request-history", "/API/media/content", "//api/media/content"] {
             let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
             assert_eq!(answer.unwrap_err(), refused, "{path}");
         }
         let with_query = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
         assert_eq!(with_query.unwrap_err(), refused);
+        // POST /api/sends exato chega à rede (porta fechada: Unreachable); com query, não.
+        let sends = block_on(http.call(Method::POST, SENDS_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(sends.unwrap_err(), WaError::Unreachable);
+        let sends_query = block_on(http.call(Method::POST, SENDS_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(sends_query.unwrap_err(), refused);
+        // Rascunho de envio só existe na ponte pessoal.
+        let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
+        assert!(matches!(block_on(orbit.create_send_draft("5500000000001@s.whatsapp.net", "oi", "r")), Err(WaError::Refused(_))));
         for method in [Method::PUT, Method::PATCH, Method::DELETE] {
             let answer = block_on(http.call(method, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
             assert_eq!(answer.unwrap_err(), refused);

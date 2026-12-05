@@ -8767,8 +8767,8 @@
     "Conversation board": {
       "pt-BR": "Quadro de conversas"
     },
-    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing is sent from here.": {
-      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada é enviado daqui."
+    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.": {
+      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada sai sem a sua aprovação no Approval Gate."
     },
     "Summary on the way": {
       "pt-BR": "Resumo a caminho"
@@ -8797,8 +8797,8 @@
     "Approve": {
       "pt-BR": "Aprovar"
     },
-    "Sending arrives in the next version": {
-      "pt-BR": "Envio na próxima versão"
+    "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there": {
+      "pt-BR": "Aprovar cria um rascunho na ponte e abre o Approval Gate; nada é enviado até você aprovar lá"
     },
     "Move to…": {
       "pt-BR": "Mover para…"
@@ -8811,6 +8811,36 @@
     },
     "Could not move the card: {error}": {
       "pt-BR": "Não foi possível mover o cartão: {error}"
+    },
+    "The draft expired (a newer message arrived or 24 hours passed)": {
+      "pt-BR": "O rascunho expirou (chegou mensagem nova ou passaram 24 horas)"
+    },
+    "Approving…": {
+      "pt-BR": "Aprovando…"
+    },
+    "Approval Gate opened. Approve the sending there.": {
+      "pt-BR": "Approval Gate aberto. Aprove o envio por lá."
+    },
+    "Could not approve: {error}": {
+      "pt-BR": "Não foi possível aprovar: {error}"
+    },
+    "Edit the draft before approving": {
+      "pt-BR": "Editar o rascunho antes de aprovar"
+    },
+    "not verified": {
+      "pt-BR": "não verificada"
+    },
+    "Cited message": {
+      "pt-BR": "Mensagem citada"
+    },
+    "Open the cited message {number}": {
+      "pt-BR": "Abrir a mensagem citada {number}"
+    },
+    "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.": {
+      "pt-BR": "Rascunho criado na ponte em {time} (id {id}). Esperando sua aprovação no Approval Gate."
+    },
+    "draft valid until {time}": {
+      "pt-BR": "rascunho vale até {time}"
     }
   }
 }
