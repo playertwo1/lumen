@@ -59,6 +59,7 @@ import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
 import { Updates } from "./update";
+import { framePlan } from "./frame-plan";
 import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
 
 const BOT_OVERHANG = 40;
@@ -91,9 +92,6 @@ const UPLOAD_VIEWS: ReadonlySet<IslandViewName> = new Set(["upload", "uploading"
 const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
 
 const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
-
-/** Frame interval at rest, 30 fps (a frame a bit sooner than this is skipped). */
-const REST_FRAME_MS = 1000 / 30 - 2;
 
 export class Island {
   readonly fsm = new IslandStateMachine();
@@ -1827,24 +1825,21 @@ export class Island {
 
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
-  /** True while the loop is alive only for the resting animations (breathing, idle actions). */
-  private restOnly = false;
-
   ensureRunning() {
     if (this.running) return;
     this.running = true;
-    this.restOnly = false;
+    this.clearIdleWake();
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
   }
 
+  private idleWake: ReturnType<typeof setTimeout> | null = null;
+  private clearIdleWake() {
+    if (this.idleWake !== null) { clearTimeout(this.idleWake); this.idleWake = null; }
+  }
+
   private frame = (nowMs: number) => {
-    // At rest only the breathing and the idle actions animate: 30 fps is plenty,
-    // so a frame that comes sooner is skipped (dt keeps adding up in lastFrame).
-    if (this.restOnly && !this.dirty && nowMs - this.lastFrame < REST_FRAME_MS) {
-      requestAnimationFrame(this.frame);
-      return;
-    }
+    this.clearIdleWake();
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
 
@@ -1909,17 +1904,28 @@ export class Island {
     const awake = State.mode !== "hidden" && (settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating);
-    const restingAnimation = State.mode !== "hidden" && this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1";
-    this.restOnly = restingAnimation && !awake;
-    const busy = State.mode === "hidden"
-      ? settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
-        (botMoving || nowMs < this.closedAwakeUntil))
-      : awake || restingAnimation;
+    const idlePending = State.mode !== "hidden" && this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1";
+    const plan = framePlan({
+      hidden: State.mode === "hidden",
+      hiddenBusy: settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
+        (botMoving || nowMs < this.closedAwakeUntil)),
+      awake,
+      idlePending,
+      nextIdleIn: this.engine.nextIdleActionIn(),
+    });
 
-    if (busy) {
+    if (plan.kind === "frame") {
       requestAnimationFrame(this.frame);
     } else {
       this.running = false;
+      if (plan.kind === "wait") {
+        // Resting between idle actions: no frames, one timer for the next action.
+        this.idleWake = setTimeout(() => {
+          this.idleWake = null;
+          this.engine.wakeIdleAction();
+          this.ensureRunning();
+        }, plan.ms);
+      }
       Sound.idle();
     }
   };

@@ -751,6 +751,20 @@ export class CompassEngine {
   }
   /** Visible idle characters need the host's existing frame loop to reach their next action. */
   get idleAnimationPending() { return !reducedMotion() && CALM_STATES.has(this.state); }
+  /** An idle action is playing right now (the host needs frames until it ends). */
+  get idleActionRunning() { return this.idleAction !== null; }
+  /**
+   * Seconds of engine time until the next idle action starts: 0 while one is
+   * playing, Infinity with reduced motion or outside the calm states. Between
+   * actions the host needs no frame at all, only a timer for this long.
+   */
+  nextIdleActionIn(): number {
+    if (!this.idleAnimationPending) return Infinity;
+    if (this.idleAction !== null) return 0;
+    return Math.max(0, this.idleNextAt - this.elapsed, this.busyUntil - this.elapsed);
+  }
+  /** The host slept through the wait (no frames, so `elapsed` did not move): the action is due now. */
+  wakeIdleAction() { this.idleNextAt = this.elapsed; }
 
   blink() {
     if (this.blinkStart >= 0 && this.elapsed - this.blinkStart < envelopeDuration(BLINK_STEPS)) return;
