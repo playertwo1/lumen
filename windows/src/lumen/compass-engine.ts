@@ -122,8 +122,8 @@ const CHARACTER_COLOR: Record<LumenCharacter, RGB> = {
 };
 
 const CHARACTER_FACE: Record<LumenCharacter, FaceLayout> = {
-  claude: { eyeLeftX: 37, eyeRightX: 59, eyeY: 45, mouthX: 48, mouthY: 58 },
-  "claude-desktop": { eyeLeftX: 37, eyeRightX: 59, eyeY: 45, mouthX: 48, mouthY: 58 },
+  claude: { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
+  "claude-desktop": { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
   codex: { eyeLeftX: 34, eyeRightX: 56, eyeY: 43, mouthX: 48, mouthY: 62 },
   chatgpt: { eyeLeftX: 36, eyeRightX: 58, eyeY: 44, mouthX: 47, mouthY: 57 },
   antigravity: { eyeLeftX: 38, eyeRightX: 58, eyeY: 39, mouthX: 48, mouthY: 50 },
@@ -1426,23 +1426,21 @@ export class CompassEngine {
 
   private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
     ctx.beginPath();
-    ctx.moveTo(32, 13);
-    ctx.lineTo(60, 13);
-    ctx.lineTo(77, 30);
-    ctx.lineTo(77, 72);
-    ctx.arcTo(77, 85, 64, 85, 13);
-    ctx.lineTo(32, 85);
-    ctx.arcTo(19, 85, 19, 72, 13);
-    ctx.lineTo(19, 26);
-    ctx.arcTo(19, 13, 32, 13, 13);
+    ctx.moveTo(30, 15); ctx.quadraticCurveTo(27, 12, 34, 12); ctx.lineTo(58, 12);
+    ctx.quadraticCurveTo(62, 12, 65, 16); ctx.lineTo(77, 30);
+    ctx.quadraticCurveTo(82, 35, 82, 43); ctx.lineTo(82, 68);
+    ctx.quadraticCurveTo(82, 84, 66, 85); ctx.quadraticCurveTo(48, 89, 30, 85);
+    ctx.quadraticCurveTo(15, 83, 15, 68); ctx.lineTo(15, 31);
+    ctx.quadraticCurveTo(15, 15, 30, 15);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
 
     ctx.beginPath();
-    ctx.moveTo(60, 13);
-    ctx.lineTo(60, 26);
-    ctx.arcTo(60, 30, 64, 30, 4);
-    ctx.lineTo(77, 30);
+    const pageTurn = this.idleAction === "read" || this.emote === "happy" ? Math.sin(this.elapsed * 7) * 2 : 0;
+    ctx.moveTo(60 + lagX * 0.25, 13 + pageTurn);
+    ctx.lineTo(60 + lagX * 0.25, 26 + pageTurn);
+    ctx.quadraticCurveTo(60 + lagX * 0.25, 30 + pageTurn, 65 + lagX * 0.25, 30 + pageTurn);
+    ctx.lineTo(78 + lagX * 0.25, 30 + pageTurn);
     ctx.closePath();
     ctx.fillStyle = rgbCss(fill);
     ctx.fill();
@@ -1452,14 +1450,13 @@ export class CompassEngine {
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(27, 8);
-    ctx.lineTo(35, 8);
-    ctx.arcTo(37, 8, 37, 10, 2);
-    ctx.lineTo(37 + lagX * 1.4, 25 + lagY * 1.2);
-    ctx.lineTo(31 + lagX * 1.6, 20 + lagY * 1.2);
-    ctx.lineTo(25 + lagX * 1.4, 25 + lagY * 1.2);
-    ctx.lineTo(25, 10);
-    ctx.arcTo(25, 8, 27, 8, 2);
+    const ribbonWave = Math.sin(this.elapsed * 8 + 0.5) * (this.waveStart >= 0 ? 2.5 : 0.7);
+    ctx.moveTo(26, 8); ctx.quadraticCurveTo(30, 6, 35, 8);
+    ctx.quadraticCurveTo(39, 10, 37 + lagX * 1.2, 16 + ribbonWave + lagY);
+    ctx.quadraticCurveTo(34 + lagX, 22 + ribbonWave + lagY, 31 + lagX, 25 + lagY);
+    ctx.quadraticCurveTo(27 + lagX, 21 + lagY, 24 + lagX, 25 + lagY);
+    ctx.quadraticCurveTo(22 + lagX, 18, 24, 11);
+    ctx.quadraticCurveTo(24, 8, 26, 8);
     ctx.closePath();
     ctx.fillStyle = rgbCss(SAND);
     ctx.fill();
