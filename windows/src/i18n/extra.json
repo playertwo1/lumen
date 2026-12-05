@@ -8628,6 +8628,108 @@
       "tr": "Antigravity plan kullanımınızı (5 saatlik ve haftalık sınırlar) adanın başlığında gösterir. Araç göründüğünde Coucou, Antigravity CLI'a (agy) sorar; hiçbir şey kurulmaz. agy'de oturum açılmış olmalı.",
       "ko": "섬 헤더에 Antigravity 요금제 사용량(5시간 및 주간 한도)을 표시합니다. 알약이 보일 때 Coucou가 Antigravity CLI(agy)에 물어보며, 아무것도 설치되지 않습니다. agy에 로그인되어 있어야 합니다.",
       "ja": "アイランドのヘッダーに Antigravity プランの使用状況（5 時間と週間の上限）を表示します。ピルが表示されるとき、Coucou は Antigravity CLI（agy）に問い合わせます。何もインストールされません。agy にサインインしている必要があります。"
+    },
+    "The bridge address isn’t valid": {
+      "pt-BR": "O endereço da ponte não é válido"
+    },
+    "The bridge is up and connecting to WhatsApp…": {
+      "pt-BR": "A ponte está no ar e conectando ao WhatsApp…"
+    },
+    "The bridge is up, but no phone is linked to this number yet": {
+      "pt-BR": "A ponte está no ar, mas nenhum aparelho está vinculado a este número ainda"
+    },
+    "The bridge is down: nothing answers on its port": {
+      "pt-BR": "A ponte está fora do ar: nada responde na porta dela"
+    },
+    "The bridge answered with an error: {detail}": {
+      "pt-BR": "A ponte respondeu com um erro: {detail}"
+    },
+    "Individual chat: read": {
+      "pt-BR": "Conversa individual: lida"
+    },
+    "Group you turned on: read": {
+      "pt-BR": "Grupo que você ligou: lido"
+    },
+    "Group not turned on: not read": {
+      "pt-BR": "Grupo não ligado: não é lido"
+    },
+    "Marked not to read": {
+      "pt-BR": "Marcada para não ler"
+    },
+    "Not a conversation": {
+      "pt-BR": "Não é uma conversa"
+    },
+    "No encrypted copy: the Windows credential store gave no key, so nothing is read or saved.": {
+      "pt-BR": "Sem cópia cifrada: o cofre de credenciais do Windows não deu a chave, então nada é lido nem guardado."
+    },
+    "Encrypted copy on this computer: {messages} messages in {chats} chats. The key is in the Windows Credential Manager.": {
+      "pt-BR": "Cópia cifrada neste computador. Mensagens: {messages}. Conversas: {chats}. A chave fica no Gerenciador de Credenciais do Windows."
+    },
+    "The earlier copy would not open with this key; it was set aside and a new one started.": {
+      "pt-BR": "A cópia anterior não abriu com esta chave; foi posta de lado e uma nova começou."
+    },
+    "Erase all copies": {
+      "pt-BR": "Apagar todas as cópias"
+    },
+    "Advanced: bridge program and ports": {
+      "pt-BR": "Avançado: programa da ponte e portas"
+    },
+    "Path to the bridge program (whatsapp-bridge.exe)": {
+      "pt-BR": "Caminho do programa da ponte (whatsapp-bridge.exe)"
+    },
+    "Save personal WhatsApp": {
+      "pt-BR": "Salvar WhatsApp pessoal"
+    },
+    "Stop reading this group": {
+      "pt-BR": "Parar de ler este grupo"
+    },
+    "Read this group": {
+      "pt-BR": "Ler este grupo"
+    },
+    "Don’t read this chat": {
+      "pt-BR": "Não ler esta conversa"
+    },
+    "Read this chat again": {
+      "pt-BR": "Voltar a ler esta conversa"
+    },
+    "Messages kept: {count}": {
+      "pt-BR": "Mensagens guardadas: {count}"
+    },
+    "Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.": {
+      "pt-BR": "O Lumen inicia a ponte só neste computador (127.0.0.1), com pasta de dados própria em {path}. Uma ponte que você mesmo iniciou nunca é parada pelo Lumen."
+    },
+    "To link your number, start the bridge by hand once (QR code, or --pair-phone) and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.": {
+      "pt-BR": "Para vincular seu número, inicie a ponte à mão uma vez (QR code ou --pair-phone) e vincule em WhatsApp › Aparelhos conectados. Nada da ponte do Orbit é tocado."
+    },
+    "No conversations listed yet. They appear once the bridge is connected.": {
+      "pt-BR": "Nenhuma conversa listada ainda. Elas aparecem quando a ponte estiver conectada."
+    },
+    "Bridge port": {
+      "pt-BR": "Porta da ponte"
+    },
+    "Approval Gate port": {
+      "pt-BR": "Porta do Approval Gate"
+    },
+    "Start the bridge automatically": {
+      "pt-BR": "Iniciar a ponte automaticamente"
+    },
+    "Conversations Lumen reads": {
+      "pt-BR": "Conversas que o Lumen lê"
+    },
+    "Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.": {
+      "pt-BR": "As conversas individuais são lidas. Os grupos só quando você ligar. “Não ler esta conversa” pula a conversa e apaga a cópia dela."
+    },
+    "Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.": {
+      "pt-BR": "Nada é enviado por aqui: esta ponte só é lida. O texto fica só na cópia cifrada e nunca vai para os logs."
+    },
+    "Personal WhatsApp (read-only)": {
+      "pt-BR": "WhatsApp pessoal (somente leitura)"
+    },
+    "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.": {
+      "pt-BR": "O Lumen lê seu WhatsApp pessoal por uma segunda instância da ponte, com porta, pasta e aparelho vinculado próprios, separada da do Orbit."
+    },
+    "Read my personal WhatsApp": {
+      "pt-BR": "Ler meu WhatsApp pessoal"
     }
   }
 }

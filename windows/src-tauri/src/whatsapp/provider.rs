@@ -72,6 +72,8 @@ pub struct Http {
     base: Url,
     headers: Vec<(&'static str, String)>,
     client: reqwest::Client,
+    /// A ponte pessoal só lê: qualquer método diferente de GET é recusado aqui, antes da rede.
+    read_only: bool,
 }
 
 impl Http {
@@ -82,10 +84,20 @@ impl Http {
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| WaError::Unreachable)?;
-        Ok(Http { base, headers, client })
+        Ok(Http { base, headers, client, read_only: false })
+    }
+
+    /// Só GET: o que a ponte pessoal usa (J1, "nenhum envio").
+    pub fn read_only(base: Url) -> Result<Http, WaError> {
+        let mut http = Http::new(base, vec![])?;
+        http.read_only = true;
+        Ok(http)
     }
 
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
+        if self.read_only && method != Method::GET {
+            return Err(WaError::Refused("A ponte pessoal só lê.".into()));
+        }
         let url = endpoint(&self.base, path, query).ok_or(WaError::Unreachable)?;
         let mut req = self.client.request(method, url.clone()).timeout(timeout).header("Accept", "application/json");
         for (k, v) in &self.headers {
@@ -119,6 +131,9 @@ pub enum Provider {
     Openwa { http: Http, session: tokio::sync::Mutex<Option<String>> },
     /// Read-only: no token (the bridge has none), no QR, no webhook, no send, no receipt.
     Orbit { http: Http },
+    /// A ponte pessoal: as mesmas rotas de leitura do Orbit, em outra instância, e com um `Http`
+    /// que não deixa passar nada além de GET.
+    Pessoal { http: Http },
 }
 
 /// A QR to show: a `data:image/png;base64,…` URL and how long it stays valid.
@@ -141,6 +156,7 @@ impl Provider {
             }
             // The bridge takes no credential: a stored one is not sent anywhere.
             Kind::Orbit => Provider::Orbit { http: Http::new(base, vec![])? },
+            Kind::Pessoal => Provider::Pessoal { http: Http::read_only(base)? },
         })
     }
 
@@ -268,7 +284,7 @@ impl Provider {
         match self {
             Provider::Gowa { http, device } => Ok(Self::gowa_device(http, device).await?.1),
             Provider::Openwa { http, session } => Ok(openwa::status(&Self::openwa_session(http, session).await?)),
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 let (data, code) = http.get("/api/status", &[]).await?;
                 Self::orbit_check(&data, code)?;
                 gateway::orbit::status(&data).ok_or(WaError::Refused("resposta da ponte".into()))
@@ -307,7 +323,7 @@ impl Provider {
                 Ok(openwa::qr_data_url(&data).map(|data_url| Qr { data_url, seconds: 15 }))
             }
             // Linked in Orbit, not here: nothing to show.
-            Provider::Orbit { .. } => Ok(None),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(None),
         }
     }
 
@@ -334,7 +350,7 @@ impl Provider {
                 Self::openwa_check(&data, code)
             }
             // The bridge posts nothing: Coucou polls it (every 20 s, as the fallback does).
-            Provider::Orbit { .. } => Ok(()),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(()),
         }
     }
 
@@ -361,7 +377,7 @@ impl Provider {
                 let q = [("since", since_ms.to_string()), ("limit", "50".into()), ("inlineMedia", "false".into())];
                 openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
             }
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 // The bridge reads one chat at a time, and `since` is in seconds.
                 let (data, code) = http.get("/api/chats", &[("limit", "20".into())]).await?;
                 Self::orbit_check(&data, code)?;
@@ -395,7 +411,7 @@ impl Provider {
                 let q = [("chatId", openwa::chat_id(chat)), ("limit", limit.to_string()), ("inlineMedia", "false".into())];
                 openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
             }
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 let (data, code) = http.get("/api/messages", &[("chat_jid", chat.to_string()), ("limit", limit.to_string())]).await?;
                 Self::orbit_check(&data, code)?;
                 gateway::orbit::messages(&data, me)
@@ -403,6 +419,37 @@ impl Provider {
         };
         out.sort_by_key(|m| m.date);
         Ok(out)
+    }
+
+    /// The bridge's chats (jid, name, last message in ms), newest first, up to `limit` (the bridge
+    /// caps it at 200). Only the Orbit and personal bridges have this list.
+    pub async fn bridge_chats(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
+        match self {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
+                let (data, code) = http.get("/api/chats", &[("limit", limit.min(200).to_string())]).await?;
+                Self::orbit_check(&data, code)?;
+                Ok(gateway::orbit::chats(&data))
+            }
+            _ => Err(WaError::Refused("sem lista de conversas".into())),
+        }
+    }
+
+    /// The latest `limit` messages of one chat of the bridge, newer than `since_ms` when given.
+    pub async fn bridge_messages(&self, chat: &str, limit: usize, since_ms: Option<i64>, me: Option<&str>) -> Result<Vec<Message>, WaError> {
+        match self {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
+                let mut q = vec![("chat_jid", chat.to_string()), ("limit", limit.min(500).to_string())];
+                if let Some(ms) = since_ms.filter(|ms| *ms > 0) {
+                    q.push(("since", (ms / 1000).to_string()));
+                }
+                let (data, code) = http.get("/api/messages", &q).await?;
+                Self::orbit_check(&data, code)?;
+                let mut out = gateway::orbit::messages(&data, me);
+                out.sort_by_key(|m| m.date);
+                Ok(out)
+            }
+            _ => Err(WaError::Refused("sem leitura por conversa".into())),
+        }
     }
 
     /// Sends a text to an existing chat; the new message's id when the gateway gives it.
@@ -418,6 +465,7 @@ impl Provider {
             }
             // Never from here: the bridge only takes drafts a person approves in Orbit.
             Provider::Orbit { .. } => Err(WaError::Refused("A ponte do Orbit só lê aqui. Responda pelo Orbit.".into())),
+            Provider::Pessoal { .. } => Err(WaError::Refused("A ponte pessoal só lê nesta etapa.".into())),
         }
     }
 
@@ -433,7 +481,7 @@ impl Provider {
                 Self::openwa_scoped(http, session, Method::POST, "/chats/read", &[], Some(json!({"chatId": openwa::chat_id(chat)}))).await.map(|_| ())
             }
             // The bridge has no receipt route, and Coucou never writes to WhatsApp from here.
-            Provider::Orbit { .. } => Ok(()),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(()),
         }
     }
 
@@ -453,7 +501,7 @@ impl Provider {
                 v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
             }
             // The names come with the chat list in the polling and with each conversation's messages.
-            Provider::Orbit { .. } => None,
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => None,
         }
     }
 }
@@ -569,6 +617,20 @@ mod tests {
         assert!(block_on(provider.group_name("120363000000000001@g.us")).is_none());
         // The bridge is down: that is what the status says.
         assert_eq!(block_on(provider.status()), Err(WaError::Unreachable));
+    }
+
+    #[test]
+    fn the_personal_bridge_only_ever_gets_a_get() {
+        // Nada ouve nesta porta: um GET falharia como Unreachable, e um POST nem chega à rede.
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, "/api/sends", &[], Some(json!({"text": "x"})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), WaError::Refused("A ponte pessoal só lê.".into()));
+        }
+        assert_eq!(block_on(http.call(Method::GET, "/api/status", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+        // O Orbit continua como era: o mesmo POST chegaria à rede (aqui, porta fechada).
+        let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap() else { panic!() };
+        assert_eq!(block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
     }
 
     #[test]

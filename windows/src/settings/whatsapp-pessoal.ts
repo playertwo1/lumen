@@ -1,0 +1,220 @@
+// Ajustes → Integrações → WhatsApp pessoal (somente leitura), J1. Uma segunda instância da ponte
+// `whatsapp-pj-mcp`, vinculada ao número pessoal, que o Lumen só lê: conversas individuais e os
+// grupos que o dono ligar, com "não ler esta conversa" por conversa. O texto lido fica no
+// armazenamento cifrado do Rust; esta tela só vê códigos, nomes de conversa e contagens.
+
+import { Bridge, onEvent } from "../core/bridge";
+import {
+  pessoalLinkColor, pessoalLinkLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+  type PessoalChat, type PessoalLink, type PessoalView,
+} from "../core/whatsapp-pessoal";
+import { WHATSAPP_GREEN } from "../core/whatsapp";
+import { h } from "../views/dom";
+import { t } from "../i18n/i18n";
+
+type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
+
+export interface PessoalSettingsHost {
+  toggle: Toggle;
+}
+
+export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
+  let view: PessoalView | null = null;
+  let showAdvanced = false;
+  let fieldsFilled = false;
+  let testing = false;
+  let testResult: PessoalLink | null = null;
+  let autoStart = false;
+
+  const enableSwitch = host.toggle(false, (on) => void save({ enabled: on }));
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const dynamic = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const chatList = h("div", { style: "display:flex;flex-direction:column;gap:4px" });
+  const storeLine = h("div", { class: "hint" });
+  const eraseBtn = h("button", { class: "danger", text: t("Erase all copies") });
+  const testBtn = h("button", { text: t("Test connection") });
+  const testNote = h("div", { class: "hint" });
+
+  const advancedBtn = h("button", { text: t("Advanced: bridge program and ports") });
+  const advanced = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const portInput = h("input", { type: "number", min: "1024", max: "65535", style: "width:90px" }) as HTMLInputElement;
+  const approvalInput = h("input", { type: "number", min: "1024", max: "65535", style: "width:90px" }) as HTMLInputElement;
+  const pathInput = h("input", {
+    type: "text", placeholder: t("Path to the bridge program (whatsapp-bridge.exe)"), autocomplete: "off", spellcheck: "false",
+    style: "flex:1 1 auto;min-width:0",
+  }) as HTMLInputElement;
+  const autoStartSwitch = host.toggle(false, (on) => {
+    autoStart = on;
+    drawAdvanced();
+  });
+  const autoStartHint = h("div", { class: "hint" });
+  const saveBtn = h("button", { class: "primary", text: t("Save personal WhatsApp") });
+  const saveNote = h("div", {});
+
+  const switchState = (el: HTMLElement, on: boolean) => {
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  };
+
+  async function save(change: Partial<{ enabled: boolean }> = {}) {
+    const p = view?.prefs;
+    if (!p) return false;
+    const port = Number(portInput.value);
+    const approvalPort = Number(approvalInput.value);
+    const valid = (n: number, fallback: number) => (Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback);
+    saveNote.replaceChildren();
+    try {
+      await Bridge.pessoalSave({
+        enabled: change.enabled ?? p.enabled,
+        autoStart,
+        bridgePath: pathInput.value.trim(),
+        port: valid(port, p.port),
+        approvalPort: valid(approvalPort, p.approvalPort),
+      });
+      return true;
+    } catch (err) {
+      saveNote.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      return false;
+    }
+  }
+
+  advancedBtn.addEventListener("click", () => {
+    showAdvanced = !showAdvanced;
+    drawAdvanced();
+  });
+  saveBtn.addEventListener("click", () => void save());
+  eraseBtn.addEventListener("click", () => void Bridge.pessoalEraseAll());
+  testBtn.addEventListener("click", async () => {
+    testing = true;
+    testResult = null;
+    drawAdvanced();
+    testResult = (await Bridge.pessoalTest()) ?? null;
+    testing = false;
+    drawAdvanced();
+  });
+
+  function chatRow(chat: PessoalChat): HTMLElement {
+    const reads = chat.reason === "individual" || chat.reason === "groupOn";
+    const buttons: HTMLElement[] = [];
+    if (chat.group && chat.reason !== "noRead") {
+      buttons.push(h("button", {
+        text: chat.reason === "groupOn" ? t("Stop reading this group") : t("Read this group"),
+        onclick: () => void Bridge.pessoalSetGroup(chat.id, chat.reason !== "groupOn"),
+      }));
+    }
+    if (reads || chat.reason === "groupOff") {
+      if (reads) {
+        buttons.push(h("button", { text: t("Don’t read this chat"), onclick: () => void Bridge.pessoalSetNoRead(chat.id, true) }));
+      }
+    } else if (chat.reason === "noRead") {
+      buttons.push(h("button", { text: t("Read this chat again"), onclick: () => void Bridge.pessoalSetNoRead(chat.id, false) }));
+    }
+    const kept = chat.copied > 0 ? ` · ${t("Messages kept: {count}", { count: chat.copied })}` : "";
+    return h("div", { class: "row", style: "gap:8px;align-items:center" },
+      h("span", { style: "font-size:12.5px", text: chat.name || chat.id }),
+      h("span", { class: "hint", text: `${pessoalReasonLabel(chat.reason)}${kept}` }),
+      h("span", { class: "spacer" }),
+      ...buttons,
+    );
+  }
+
+  function drawAdvanced() {
+    advanced.style.display = showAdvanced ? "" : "none";
+    const v = view;
+    if (!v) return;
+    switchState(autoStartSwitch, autoStart);
+    autoStartHint.style.display = autoStart ? "" : "none";
+    autoStartHint.textContent = t("Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.", { path: v.bridgeDir });
+    testBtn.disabled = testing;
+    testNote.textContent = testing ? "…" : testResult ? pessoalLinkLabel(testResult, v.me) : "";
+  }
+
+  function fillFields(v: PessoalView) {
+    portInput.value = String(v.prefs.port);
+    approvalInput.value = String(v.prefs.approvalPort);
+    pathInput.value = v.prefs.bridgePath;
+    autoStart = v.prefs.autoStart;
+    fieldsFilled = true;
+  }
+
+  function draw() {
+    const v = view;
+    if (!v) return;
+    if (!fieldsFilled) fillFields(v);
+    switchState(enableSwitch, v.prefs.enabled);
+    body.style.display = v.prefs.enabled ? "" : "none";
+
+    const parts: HTMLElement[] = [
+      h("div", { class: "row", style: "gap:8px" },
+        h("i", { class: "dot", style: `background:${pessoalLinkColor(v.link)}` }),
+        h("span", { style: "font-size:12.5px", text: pessoalLinkLabel(v.link, v.me) }),
+      ),
+    ];
+    if (v.link.state === "noDevice" || v.link.state === "down") {
+      parts.push(h("div", { class: "hint", text: t("To link your number, start the bridge by hand once (QR code, or --pair-phone) and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.") }));
+    }
+    dynamic.replaceChildren(...parts);
+
+    const chats = sortChats(v.chats);
+    chatList.replaceChildren(...(chats.length
+      ? chats.map(chatRow)
+      : [h("div", { class: "hint", text: t("No conversations listed yet. They appear once the bridge is connected.") })]));
+    storeLine.textContent = pessoalStoreLine(v);
+    eraseBtn.style.display = v.storedChats > 0 ? "" : "none";
+    drawAdvanced();
+  }
+
+  advanced.append(
+    h("div", { class: "row" }, h("label", { text: t("Bridge port") }), portInput),
+    h("div", { class: "row" }, h("label", { text: t("Approval Gate port") }), approvalInput),
+    h("div", { class: "row" }, h("label", { text: t("Start the bridge automatically") }), autoStartSwitch),
+    h("div", { class: "row" }, h("label", { text: "" }), pathInput),
+    autoStartHint,
+    h("div", { class: "row" }, saveBtn),
+    saveNote,
+  );
+
+  body.append(
+    dynamic,
+    h("div", { class: "row" }, testBtn),
+    testNote,
+    h("div", { class: "subhead", text: t("Conversations Lumen reads") }),
+    h("div", { class: "hint", text: t("Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.") }),
+    chatList,
+    storeLine,
+    h("div", { class: "row" }, eraseBtn),
+    h("div", { class: "hint", text: t("Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.") }),
+    h("div", { class: "row" }, advancedBtn),
+    advanced,
+  );
+
+  const section = h(
+    "section",
+    {},
+    h("h2", {}, h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }), h("span", { text: t("Personal WhatsApp (read-only)") })),
+    h("div", { class: "hint", text: t("Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.") }),
+    h("div", { class: "row" }, h("label", { text: t("Read my personal WhatsApp") }), enableSwitch),
+    body,
+  );
+  body.style.display = "none";
+  advanced.style.display = "none";
+
+  const apply = (v: PessoalView | null) => {
+    if (!v) return;
+    view = v;
+    draw();
+  };
+  void Bridge.pessoalSettings().then(apply);
+  let off: (() => void) | null = null;
+  void onEvent<PessoalView>("whatsapp-pessoal", (v) => {
+    // Uma seção desenhada de novo (outra página, troca de idioma) deixa esta para trás.
+    if (!section.isConnected && view) {
+      off?.();
+      return;
+    }
+    apply(v);
+  }).then((unlisten) => {
+    off = unlisten;
+  });
+  return section;
+}

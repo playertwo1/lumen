@@ -10,6 +10,7 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { PessoalLink, PessoalView } from "./whatsapp-pessoal";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
   ConfirmProposalInput, CreateTaskInput, TasksSnapshot, TodoItem, TodoProposal,
@@ -639,6 +640,17 @@ export const Bridge = {
   whatsappTest: () => call<WaTestResult>("whatsapp_test"),
   /** "Install WhatsApp" / "Update": GOWA from its GitHub releases, on this click only. */
   whatsappInstall: () => call<void>("whatsapp_install"),
+
+  // ── WhatsApp pessoal, só leitura (src-tauri/src/whatsapp/pessoal.rs) ──────
+  pessoalSettings: () => call<PessoalView>("pessoal_settings"),
+  pessoalSave: (v: { enabled: boolean; autoStart: boolean; bridgePath: string; port: number; approvalPort: number }) =>
+    callOrThrow<void>("pessoal_save", v),
+  /** Liga ou desliga a leitura de um grupo (desligado, a cópia dele é apagada). */
+  pessoalSetGroup: (chat: string, on: boolean) => call<void>("pessoal_set_group", { chat, on }),
+  /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
+  pessoalSetNoRead: (chat: string, on: boolean) => call<void>("pessoal_set_no_read", { chat, on }),
+  pessoalEraseAll: () => call<void>("pessoal_erase_all"),
+  pessoalTest: () => call<PessoalLink>("pessoal_test"),
 
   // ── New versions (src-tauri/src/update.rs) ────────────────────────────────
   updateStatus: () => call<UpdateStatus>("update_status"),
