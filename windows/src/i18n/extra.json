@@ -9297,6 +9297,60 @@
     },
     "{n} new notices: promises and suggestions.": {
       "pt-BR": "{n} avisos novos: promessas e sugestões."
+    },
+    "“Message yourself” chat": {
+      "pt-BR": "Chat “Mensagem para você mesmo”"
+    },
+    "Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.": {
+      "pt-BR": "O Lumen manda os avisos para o seu próprio número e você responde por lá: “o que espera por mim?”, “resume a conversa com NOME”, 1 para permitir e 2 para negar uma ação. Só para o seu número; para qualquer outra pessoa, nada sai sem o seu clique."
+    },
+    "Use the “Message yourself” chat": {
+      "pt-BR": "Usar o chat “Mensagem para você mesmo”"
+    },
+    "Needs the personal WhatsApp connected.": {
+      "pt-BR": "Precisa do WhatsApp pessoal conectado."
+    },
+    "The bridge has no send-to-yourself route. Update the bridge and restart it.": {
+      "pt-BR": "A ponte não tem a rota de envio para você mesmo. Atualize a ponte e reinicie."
+    },
+    "PIN for high-risk actions": {
+      "pt-BR": "PIN para ações de risco alto"
+    },
+    "PIN created.": {
+      "pt-BR": "PIN criado."
+    },
+    "No PIN created: high-risk actions can’t be approved from WhatsApp.": {
+      "pt-BR": "Nenhum PIN criado: ações de risco alto não podem ser aprovadas pelo WhatsApp."
+    },
+    "PIN created, but high-risk approval from WhatsApp is blocked after 3 wrong PINs.": {
+      "pt-BR": "PIN criado, mas a aprovação de risco alto pelo WhatsApp está bloqueada depois de 3 PINs errados."
+    },
+    "New PIN (4 digits)": {
+      "pt-BR": "Novo PIN (4 dígitos)"
+    },
+    "Save PIN": {
+      "pt-BR": "Salvar PIN"
+    },
+    "Create PIN": {
+      "pt-BR": "Criar PIN"
+    },
+    "Change PIN": {
+      "pt-BR": "Trocar PIN"
+    },
+    "Remove PIN": {
+      "pt-BR": "Remover PIN"
+    },
+    "Unblock high-risk approval": {
+      "pt-BR": "Desbloquear aprovação de risco alto"
+    },
+    "The PIN must have exactly 4 digits.": {
+      "pt-BR": "O PIN deve ter exatamente 4 dígitos."
+    },
+    "PIN saved.": {
+      "pt-BR": "PIN salvo."
+    },
+    "The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.": {
+      "pt-BR": "O PIN só é criado ou trocado aqui, neste computador. Fica guardado como hash com sal no cofre do sistema e nunca aparece em logs nem no chat. 1 permite e 2 nega risco baixo e médio; o risco alto pede 1 e depois o PIN."
     }
   }
 }

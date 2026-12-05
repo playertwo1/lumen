@@ -11,6 +11,7 @@ import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
 import type { PessoalLink, PessoalView } from "./whatsapp-pessoal";
+import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
   ConfirmProposalInput, CreateTaskInput, TasksSnapshot, TodoItem, TodoProposal,
@@ -651,6 +652,14 @@ export const Bridge = {
   pessoalSetNoRead: (chat: string, on: boolean) => call<void>("pessoal_set_no_read", { chat, on }),
   pessoalEraseAll: () => call<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
+
+  // ── Chat "Mensagem para você mesmo" (src-tauri/src/chat_proprio/mod.rs) ──
+  chatProprioSettings: () => call<ChatProprioView>("chat_proprio_settings"),
+  chatProprioSetEnabled: (enabled: boolean) => callOrThrow<ChatProprioView>("chat_proprio_set_enabled", { enabled }),
+  /** O PIN só é criado aqui (PC). Vai ao Rust e nunca volta. */
+  chatProprioSetPin: (pinText: string) => callOrThrow<ChatProprioView>("chat_proprio_set_pin", { pinText }),
+  chatProprioClearPin: () => callOrThrow<ChatProprioView>("chat_proprio_clear_pin"),
+  chatProprioUnlock: () => callOrThrow<ChatProprioView>("chat_proprio_unlock"),
 
   // ── New versions (src-tauri/src/update.rs) ────────────────────────────────
   updateStatus: () => call<UpdateStatus>("update_status"),
