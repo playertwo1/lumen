@@ -35,7 +35,7 @@ let last = performance.now();
 /** When the last frame was drawn: frames in between are skipped (`frameDue`). */
 let lastDrawn = -Infinity;
 /** Só no modo dev: log de quadros por segundo a cada 5 s. Em produção é null e o ramo é removido do build. */
-const fpsMeter = import.meta.env.DEV
+const fpsMeter = import.meta.env?.DEV
   ? createFpsMeter((fps) => console.log(`[lumen] canvases do Hub: ${fps.toFixed(1)} quadros/s`))
   : null;
 const start = performance.now();
