@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.46 — placa vê os agentes trabalhando e status dos agentes mais rápido
+
+- [x] Pedido do dono em 2026-12-05 ("faz commit merge push e a release"), depois do relato de que a placa ESP32 mostrava "PC desligado" e não via os agentes rodando. Commit/tag `2fe96d67b015ef80e39a8d66b8b63143f12dfbac`: espera ou erro com mais de 2 min ordena abaixo de "working" no `/api/agent-status` (com o corte em 4 jobs, sessões paradas escondiam as ativas), e a varredura de `~/.claude/projects` usa `entry.file_type()` em vez de `path.is_dir()`.
+- [x] Validações locais: notas da versão, `tsc --noEmit`, 855 testes JavaScript e 1.144 testes Rust (14 ignorados) aprovados, com o teste novo `stale_waiting_does_not_hide_working_jobs`.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47501350685) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.46) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.46-setup.exe`: `83fd3ea8a6abffd5794bd5231ae424faeaeae9983c8f1c7bcabcb011a13083b7`
+  - MSI `Lumen-Windows-0.7.46.msi`: `0a4cbd6dfa944fb257b2f6e031d0a0ad5c0d46f22cd207710acc3b6c53b95fea`
+- [x] Instalado no PC do dono pelo setup (0.7.43 → 0.7.46, silencioso). `/api/agent-status` caiu de 0,4–0,7 s para cerca de 0,08 s pela rede local, com as sessões trabalhando listadas antes das que esperam há muito tempo.
+- [ ] **NOT_RUN:** acompanhar na placa, no uso real, se o Clawd e a página Agentes seguem os agentes sem voltar a "PC desligado".
+
 ### Windows 0.7.45 — piloto dos cartões de ação (OpenBot 01)
 
 - [x] Pedido do dono em 2026-12-05, depois do merge da PR #25 (etapa 01 do OpenBot). Commit/tag `a0bcdc54`: página **Cartões de ação** no Hub atrás de `actionCardsPilot` (padrão `false`, só pelo `settings.json`), com cartões de CI em leitura vindos de fixture sintética e ação simulada com decisão de uso único e recibo. Sem rede e sem execução real.
