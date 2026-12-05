@@ -142,6 +142,9 @@ pub struct Settings {
     pub esp32_agent_panel_enabled: bool,
     pub esp32_usage_port: u16,
     pub esp32_respond_agents_enabled: bool,
+    /// Piloto dos cartões de ação (OpenBot no Lúmen 01): leitura de CI por fixture e ação simulada no Hub.
+    /// Desligado por padrão, sem disparo ao iniciar; só se liga editando o settings.json (o webview não muda).
+    pub action_cards_pilot: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -226,6 +229,7 @@ impl Default for Settings {
             esp32_agent_panel_enabled: false,
             esp32_usage_port: 8737,
             esp32_respond_agents_enabled: false,
+            action_cards_pilot: false,
         }
     }
 }
@@ -540,7 +544,8 @@ mod tests {
   "esp32RelayUrl": "https://esp32-relay.example.workers.dev",
   "esp32AgentPanelEnabled": true,
   "esp32UsagePort": 8738,
-  "esp32RespondAgentsEnabled": false
+  "esp32RespondAgentsEnabled": false,
+  "actionCardsPilot": true
 }"##;
 
     fn custom() -> Value {
@@ -1089,6 +1094,7 @@ mod tests {
                 "esp32AgentPanelEnabled",
                 "esp32UsagePort",
                 "esp32RespondAgentsEnabled",
+                "actionCardsPilot",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

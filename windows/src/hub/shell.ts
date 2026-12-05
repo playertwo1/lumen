@@ -11,11 +11,13 @@ import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictati
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { icon, keyLabel } from "./ui";
 import { searchSettings, type SettingsSearchHit } from "./search";
+import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
   | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
-  | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP";
+  | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
+  | "actionCards";
 
 interface PageDef {
   id: PageId;
@@ -55,7 +57,12 @@ export const MAIL_PAGES: PageDef[] = [
   { id: "mailVIP", icon: "star", title: () => t("VIP") },
 ];
 
-const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES];
+/** Piloto dos cartões de ação (OpenBot 01): só entra no menu com a flag ligada no Rust (padrão: desligada). */
+export const PILOT_PAGES: PageDef[] = [
+  { id: "actionCards", icon: "bolt", title: () => "Cartões de ação" },
+];
+
+const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...PILOT_PAGES];
 
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
@@ -132,6 +139,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let activeAnchor: string | null = null;
   let searchHits: SettingsSearchHit[] = [];
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
+  const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
   const labels = new Map<PageId, HTMLElement>();
   const searchRows = new Map<string, HTMLElement>();
@@ -270,6 +278,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   group("Flow", FLOW_PAGES);
   const notchGroup = group(t("Notch"), NOTCH_PAGES);
   if (status.platform === "windows") group("Mail", MAIL_PAGES);
+  // Flag desligada (o padrão): o menu fica exatamente como era, sem grupo nem página.
+  if (pilotOn) group("Piloto", PILOT_PAGES);
 
   function renderSearchResults() {
     clear(resultsContainer);
