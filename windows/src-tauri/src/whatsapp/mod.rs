@@ -354,6 +354,7 @@ fn webhook_secret() -> String {
 /// Called once at launch.
 pub fn start(app: &AppHandle, active_integrations: &[String]) {
     // O WhatsApp pessoal (J1) é outro controlador: o do Orbit abaixo não muda.
+    crate::chat_proprio::start(app);
     pessoal::start(app);
     let _ = APP.set(app.clone());
     {

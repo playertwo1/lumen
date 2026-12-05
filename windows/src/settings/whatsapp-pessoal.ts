@@ -9,6 +9,7 @@ import {
   type PessoalChat, type PessoalLink, type PessoalView,
 } from "../core/whatsapp-pessoal";
 import { WHATSAPP_GREEN } from "../core/whatsapp";
+import { chatProprioSection } from "./chat-proprio";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 
@@ -191,6 +192,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     audioLine,
     h("div", { class: "row" }, eraseBtn),
     h("div", { class: "hint", text: t("Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.") }),
+    chatProprioSection(host),
     h("div", { class: "row" }, advancedBtn),
     advanced,
   );

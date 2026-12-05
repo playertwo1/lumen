@@ -161,6 +161,12 @@ impl Reason {
     }
 }
 
+/// O chat "Mensagem para você mesmo": o do número da própria conta vinculada (J7).
+pub fn is_own_chat(chat: &str, me: Option<&str>) -> bool {
+    let Some(me) = me else { return false };
+    !model::is_group(chat) && model::same_user(chat, me)
+}
+
 pub fn decide(jid: &str, prefs: &PessoalPrefs) -> Reason {
     let jid = model::normalized(jid);
     let server = jid.split_once('@').map_or("", |(_, s)| s);
@@ -267,7 +273,8 @@ pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<
     let mut calls = 0;
     for (jid, name, last_ms) in chats {
         let id = model::normalized(&jid);
-        let reason = decide(&id, prefs);
+        // J7: o chat consigo mesmo é do painel do ajudante: fora da cópia cifrada, do quadro e dos avisos.
+        let reason = if is_own_chat(&id, me) { Reason::NotAChat } else { decide(&id, prefs) };
         out.rows.push(ChatRow { id: id.clone(), name: name.clone(), group: model::is_group(&id), reason, copied: copied.get(&id).copied().unwrap_or(0), more: More::default() });
         if !reason.reads() || calls >= CHATS_PER_CYCLE {
             continue;
@@ -318,7 +325,7 @@ pub fn bridge_dir() -> PathBuf {
 
 /// O ambiente com que a 2ª instância sobe (J1.1). Tudo explícito e vazio onde a ponte leria o
 /// `.env` da outra instância (o processo vence o arquivo, mesmo com valor vazio).
-pub fn bridge_env(dir: &Path, port: u16, approval_port: u16) -> Vec<(String, String)> {
+pub fn bridge_env(dir: &Path, port: u16, approval_port: u16, self_send: bool) -> Vec<(String, String)> {
     let p = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
     let v = |k: &str, val: String| (k.to_string(), val);
     vec![
@@ -350,6 +357,9 @@ pub fn bridge_env(dir: &Path, port: u16, approval_port: u16) -> Vec<(String, Str
         v("WHATSAPP_APPROVAL_PARENT_ORIGINS", String::new()),
         v("WHATSAPP_APPROVAL_REMOTE_HOST", String::new()),
         v("WHATSAPP_SUGGEST_COMMAND", "off".into()),
+        // J7.1: a rota de envio **só para o próprio número** (`POST /api/self-send`) existe apenas
+        // nesta instância e só quando o dono ligou o chat próprio. A do Orbit nunca a recebe.
+        v("WHATSAPP_SELF_SEND", if self_send { "1" } else { "0" }.into()),
     ]
 }
 
@@ -389,7 +399,8 @@ fn sync_bridge(prefs: &PessoalPrefs) {
         stop_bridge_locked(&mut s);
         return;
     }
-    let signature = format!("{}|{}|{}", path.to_string_lossy(), prefs.port, prefs.approval_port);
+    let self_send = crate::chat_proprio::enabled();
+    let signature = format!("{}|{}|{}|{}", path.to_string_lossy(), prefs.port, prefs.approval_port, self_send);
     if bridge_alive(&mut s) {
         if s.launched_with.as_deref() == Some(&signature) {
             return;
@@ -411,7 +422,7 @@ fn sync_bridge(prefs: &PessoalPrefs) {
             cmd.env_remove(&key);
         }
     }
-    for (key, value) in bridge_env(&dir, prefs.port, prefs.approval_port) {
+    for (key, value) in bridge_env(&dir, prefs.port, prefs.approval_port, self_send) {
         cmd.env(key, value);
     }
     crate::platform::no_console(&mut cmd);
@@ -626,6 +637,22 @@ pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> 
     out
 }
 
+/// J7: a ponte pessoal ligada e conectada, com o número da conta vinculada: por onde o Lumen fala
+/// com o dono no chat próprio. `None` com a ponte fora do ar ou sem aparelho.
+pub(crate) fn own_channel() -> Option<(Arc<Provider>, String)> {
+    let s = st();
+    if s.link != PessoalLink::Connected {
+        return None;
+    }
+    Some((s.provider.clone()?, s.me.clone().filter(|m| !m.trim().is_empty())?))
+}
+
+/// J7: a escolha do chat próprio mudou o ambiente da ponte (`WHATSAPP_SELF_SEND`): reinicia a que
+/// o Lumen iniciou, na hora certa.
+pub(crate) fn bridge_settings_changed() {
+    settings_changed();
+}
+
 /// A ponte pessoal ligada, se há uma (J2.4: a criação do rascunho de envio vai por ela).
 pub(super) fn provider() -> Option<Arc<Provider>> {
     st().provider.clone()
@@ -827,6 +854,12 @@ async fn cycle(gen: u64) {
     }
     kick_worker(gen);
     changed();
+    // J7: o chat consigo mesmo (pedidos, aprovação por número, respostas).
+    if ready {
+        if let Some((provider, me)) = own_channel() {
+            crate::chat_proprio::after_cycle(provider, me).await;
+        }
+    }
     // J2: resumo e rascunho das conversas que esperam o dono (sem nada novo, nenhuma chamada).
     if ready {
         if let Some(app) = APP.get() {
@@ -1197,7 +1230,7 @@ mod tests {
     #[test]
     fn the_second_instance_gets_its_own_everything() {
         let dir = Path::new("C:/dados/Ponte");
-        let env: HashMap<String, String> = bridge_env(dir, 8092, 8093).into_iter().collect();
+        let env: HashMap<String, String> = bridge_env(dir, 8092, 8093, false).into_iter().collect();
         assert_eq!(env["WHATSAPP_BRIDGE_PORT"], "8092");
         assert_eq!(env["WHATSAPP_APPROVAL_PORT"], "8093");
         assert_eq!(env["WHATSAPP_BRIDGE_HOST"], "127.0.0.1");
@@ -1214,6 +1247,22 @@ mod tests {
         assert_eq!(env["WHATSAPP_WHISPER_BACKEND"], "off");
         // A cópia em claro da mídia que a ponte entrega dura no máximo um dia (J1.6, D24).
         assert_eq!(env["WHATSAPP_MEDIA_RETENTION_DAYS"], "1");
+        // J7.1: a rota de envio para si fica desligada até o dono ligar o chat próprio.
+        assert_eq!(env["WHATSAPP_SELF_SEND"], "0");
+        let on: HashMap<String, String> = bridge_env(dir, 8092, 8093, true).into_iter().collect();
+        assert_eq!(on["WHATSAPP_SELF_SEND"], "1");
+    }
+
+    #[test]
+    fn the_own_chat_is_not_a_conversation_for_the_copy_the_board_or_the_notices() {
+        let me = "5500000000099@s.whatsapp.net";
+        let p = prefs();
+        assert!(is_own_chat(me, Some("5500000000099:12@s.whatsapp.net")));
+        assert!(!is_own_chat("5500000000001@s.whatsapp.net", Some(me)));
+        assert!(!is_own_chat(me, None));
+        assert!(!is_own_chat("120363000000000001@g.us", Some("120363000000000001@g.us")), "grupo nunca é o chat próprio");
+        // A regra comum continuaria a ler; o chat próprio é separado dela em `fetch`.
+        assert!(decide(me, &p).reads());
     }
 
     #[test]

@@ -19,7 +19,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | J4 | Agenda unificada, eventos das conversas e plano do dia | CP4 | Código pronto; aguarda teste real | [J4 — Agenda e plano do dia](ajudante/J4-agenda-plano.md) |
 | J5 | Orbit em mão dupla no kanban, no resumo e na agenda | CP5 | Código pronto; aguarda teste real | [J5 — Orbit](ajudante/J5-orbit.md) |
 | J6 | Avisos de conversa esperando, cobrança de promessas e sugestões | CP6 | Código pronto; aguarda teste real | [J6 — Pró-ativo](ajudante/J6-proativo.md) |
-| J7 | Chat "Mensagem para você mesmo" com avisos, pedidos e PIN | CP7 | Não iniciada | [J7 — Chat próprio](ajudante/J7-chat-proprio.md) |
+| J7 | Chat "Mensagem para você mesmo" com avisos, pedidos e PIN | CP7 | Código pronto; aguarda teste real (depende do PR da ponte `whatsapp-pj-mcp#11`) | [J7 — Chat próprio](ajudante/J7-chat-proprio.md) |
 | J8 | Uma semana de uso real e decisão de seguir ou ajustar | CP8 | Não iniciada | [J8 — Conferência de utilidade](ajudante/J8-conferencia.md) |
 | J9 | Resumo do dia, vigias, contexto antes do compromisso e rotinas | CP9 | Condicional a CP8 | [J9 — Resumo do dia e vigias](ajudante/J9-resumo-vigias.md) |
 | J10 | Assistente busca, propõe e conclui tarefas pelo chat | CP10 | Condicional a CP8 | [J10 — Tarefas pelo chat](ajudante/J10-tarefas-chat.md) |

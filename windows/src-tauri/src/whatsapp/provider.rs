@@ -26,6 +26,12 @@ pub const MEDIA_CONTENT_PATH: &str = "/api/media/content";
 /// depois que um humano aprova lá. Só o caminho exato, sem query.
 pub const SENDS_PATH: &str = "/api/sends";
 
+/// A terceira e última rota POST liberada à ponte pessoal (J7.1): `POST /api/self-send`, que a
+/// ponte (`whatsapp-bridge/self_send.go`, só com `WHATSAPP_SELF_SEND=1`) aceita **apenas** com o
+/// número da própria conta como destino; qualquer outro destino ela recusa. É como o Lumen fala com
+/// o dono no chat "Mensagem para você mesmo" (D3). Só o caminho exato, sem query.
+pub const SELF_SEND_PATH: &str = "/api/self-send";
+
 /// O que a ponte devolve ao criar um rascunho de envio. Só o que o Lumen usa: nunca o texto.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeDraft {
@@ -116,12 +122,12 @@ impl Http {
         Ok(http)
     }
 
-    /// Num `Http` só leitura passam o GET e o POST de duas rotas exatas, sem query: a leitura de
-    /// mídia e a criação de rascunho de envio (que só cria o rascunho).
+    /// Num `Http` só leitura passam o GET e o POST de três rotas exatas, sem query: a leitura de
+    /// mídia, a criação de rascunho de envio (que só cria o rascunho) e o envio ao próprio dono.
     fn allows(&self, method: &Method, path: &str, query: &[(&str, String)]) -> bool {
         !self.read_only
             || *method == Method::GET
-            || (*method == Method::POST && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH) && query.is_empty())
+            || (*method == Method::POST && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH || path == SELF_SEND_PATH) && query.is_empty())
     }
 
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
@@ -524,6 +530,27 @@ impl Provider {
         }
     }
 
+    /// Envia um texto ao **próprio dono** (J7.1): `POST /api/self-send` na ponte pessoal. `me` é o
+    /// número da conta vinculada; a ponte compara com o dela e recusa qualquer outro destino, então
+    /// nem um erro aqui consegue mandar algo a outra pessoa. Devolve o id da mensagem enviada, que o
+    /// chamador guarda para nunca relê-la como pedido.
+    pub async fn send_to_self(&self, me: &str, text: &str) -> Result<String, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"recipient_jid": me, "text": text});
+                let (data, code) = http.call(Method::POST, SELF_SEND_PATH, &[], Some(body), Duration::from_secs(35)).await?;
+                Self::orbit_check(&data, code)?;
+                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let id = value.get("message_id").and_then(Value::as_str).unwrap_or("").to_string();
+                if id.is_empty() {
+                    return Err(WaError::Refused("a ponte não devolveu o id da mensagem".into()));
+                }
+                Ok(id)
+            }
+            _ => Err(WaError::Refused("envio a si só pela ponte pessoal".into())),
+        }
+    }
+
     /// Sends a text to an existing chat; the new message's id when the gateway gives it.
     pub async fn send(&self, text: &str, chat: &str) -> Result<Option<String>, WaError> {
         match self {
@@ -727,6 +754,68 @@ mod tests {
         // O Orbit continua como era: o mesmo POST chegaria à rede (aqui, porta fechada).
         let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap() else { panic!() };
         assert_eq!(block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+    }
+
+    #[test]
+    fn the_self_send_route_is_the_third_post_and_only_that_exact_path() {
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        // Exata e sem query: chega à rede (porta fechada: Unreachable).
+        let exact = block_on(http.call(Method::POST, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(exact.unwrap_err(), WaError::Unreachable);
+        let refused = WaError::Refused("A ponte pessoal só lê.".into());
+        let with_query = block_on(http.call(Method::POST, SELF_SEND_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(with_query.unwrap_err(), refused);
+        for path in ["/api/self-send/", "/api/self-send/x", "/api/self_send", "/API/self-send", "//api/self-send", "/api/self-send%2f", "/api/self-sends", "/api/self-send/file"] {
+            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused, "{path}");
+        }
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused);
+        }
+        // Só a ponte pessoal envia a si; as outras recusam sem tocar a rede.
+        let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
+        assert!(matches!(block_on(orbit.send_to_self("5500000000099@s.whatsapp.net", "oi")), Err(WaError::Refused(_))));
+    }
+
+    /// Uma ponte falsa que guarda o pedido inteiro (linha, cabeçalho e corpo) e responde um JSON.
+    fn capturing_bridge(status: &'static str, body: &'static str) -> (Url, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (seen, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Some(mut conn) = listener.incoming().flatten().next() {
+                let mut buf = [0u8; 8192];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let _ = seen.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(body.as_bytes());
+            }
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn send_to_self_posts_the_owner_number_and_returns_the_message_id() {
+        let (base, rx) = capturing_bridge("200 OK", r#"{"message_id":"WA-1"}"#);
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        let id = block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "◆ Lumen: teste sintético")).unwrap();
+        assert_eq!(id, "WA-1");
+        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(request.starts_with("POST /api/self-send HTTP/1.1"), "{request}");
+        assert!(request.contains(r#""recipient_jid":"5500000000099@s.whatsapp.net""#), "{request}");
+    }
+
+    #[test]
+    fn send_to_self_reports_a_bridge_that_refuses_or_has_no_route() {
+        let (base, _rx) = capturing_bridge("403 Forbidden", r#"{"error":"recipient is not the account owner"}"#);
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        assert_eq!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused("recipient is not the account owner".into())));
+        let (base, _rx) = capturing_bridge("200 OK", "{}");
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        assert!(matches!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused(_))));
     }
 
     #[test]

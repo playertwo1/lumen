@@ -235,6 +235,10 @@ impl ToolRegistry {
             .expect("definição de aprovar resposta deve ser válida");
         // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
         crate::orbit::register(&mut registry);
+        // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).
+        registry
+            .register_and_enable(super::chat_bridge::ask_tool())
+            .expect("definição de perguntar ao dono deve ser válida");
         registry
     }
 
