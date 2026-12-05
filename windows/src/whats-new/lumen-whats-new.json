@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.46",
+      "items": [
+        {
+          "icon": "bug",
+          "title": { "pt-BR": "Placa mostra os agentes trabalhando" },
+          "detail": { "pt-BR": "Sessões paradas não escondem mais as que estão rodando, e o status chega a tempo pela Wi-Fi." }
+        }
+      ]
+    },
+    {
       "version": "0.7.45",
       "items": [
         {

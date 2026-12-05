@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows 0.7.46 — 5 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Placa vê os agentes que estão trabalhando:** o status mandado à placa ESP32 tem no máximo 4 sessões por provedor, e as que esperavam resposta (até 2 h) vinham na frente das que estavam rodando, então a placa não via o trabalho em andamento. Agora espera ou erro com mais de 2 min fica atrás de quem está trabalhando.
+- **Status dos agentes mais rápido:** a varredura dos registros do Claude Code deixou de consultar o disco uma vez a mais por arquivo; com milhares de arquivos, a resposta passava do tempo que a placa espera pela Wi-Fi e ela mostrava "PC desligado".
+
 ## Windows 0.7.45 — 5 de dezembro de 2026 *(Lumen; piloto desligado por padrão, validação real pendente)*
 
 - **Piloto dos cartões de ação (OpenBot 01):** uma página **Cartões de ação** no Hub, que só aparece com `"actionCardsPilot": true` no `settings.json`. Ela mostra cartões de CI em leitura vindos de dados fictícios (repositório, workflow, job, SHA curto, conclusão, hora, fonte e link limitado ao GitHub) e uma ação **simulada** com selo Simulação, **Permitir uma vez** e **Negar**, e recibo. Nada é executado no GitHub e não há chamada de rede. Desligado, o Hub fica igual ao da 0.7.44.
