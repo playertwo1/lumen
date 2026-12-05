@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumen · prévia mascotes e ações ociosas</title>
+  <style>
+    :root { color-scheme: dark; font: 14px/1.45 system-ui,sans-serif; background:#08070d; color:#f5f6f8 }
+    body { margin:0; padding:28px } main { max-width:1050px; margin:auto }
+    h1 { font-size:1.45rem; margin:0 0 6px } p { color:#c7c4d8; margin:0 0 18px }
+    section { border:1px solid #302c48; border-radius:16px; background:#100e18; padding:16px; margin:16px 0 }
+    h2 { font-size:1rem; margin:0 0 12px }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:22px }
+    figure { display:grid; justify-items:center; gap:4px; margin:0 }
+    canvas { display:block; background:#08070d; border-radius:10px }
+    figcaption { font-size:.75rem; color:#c7c4d8 }
+    .buttons { display:flex; flex-wrap:wrap; gap:8px }
+    button { border:1px solid #514c74; border-radius:9px; color:#f5f6f8; background:#191625; padding:8px 12px; font:inherit; cursor:pointer }
+    button:hover { border-color:#2dd4bf }
+    #status { min-height:1.5em; color:#aaa5c0 }
+  </style>
+</head>
+<body><main>
+  <h1>Prévia de Claude e Codex</h1>
+  <p>Renderização Canvas do app em 96×96 e mini de 22×22. Botões disparam a ação nos três agentes; a agenda natural permanece entre 8 e 20 segundos.</p>
+  <section><h2>Tamanho normal · 96 px</h2><div class="row" id="normal"></div></section>
+  <section><h2>Mini · 22 px</h2><div class="row" id="mini"></div></section>
+  <section><h2>Disparar ação</h2><div class="buttons" id="actions"></div><p id="status" role="status"></p></section>
+</main>
+<script type="module">
+  import { BotEngine } from "../../../src/lumen/compass-engine.ts";
+  const agents = [["Claude","integration_claude"],["Claude Desktop","agent_claude-desktop"],["Codex","agent_codex"]];
+  const actions = [["yawn","Bocejo"],["stretch","Espreguiçar"],["look","Olhar"],["double-blink","Piscada dupla"],["sneeze","Espirro"],["nap","Cochilo"],["whistle","Assobio"],["scratch","Coçar"],["hop","Pulinho"],["thought","Pensamento"],["hiccup","Soluço"],["read","Ler"],["compile","Compilar"]];
+  const entries=[];
+  for (const [size,hostId,label] of [[96,"normal","Normal"],[22,"mini","Mini"]]) {
+    const host=document.querySelector(`#${hostId}`);
+    for (const [name,agent] of agents) {
+      const engine=new BotEngine(); engine.setAgent(agent); engine.isMini=size==="mini"; engine.setState("idle",true);
+      const figure=document.createElement("figure"),canvas=document.createElement("canvas");
+      canvas.width=canvas.height=size*2; canvas.style.width=canvas.style.height=`${size}px`;
+      figure.append(canvas); const caption=document.createElement("figcaption"); caption.textContent=`${name} · ${label}`; figure.append(caption); host.append(figure);
+      entries.push({engine,canvas,name,agent});
+    }
+  }
+  for (const [action,label] of actions) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ let started=0; for(const item of entries) if(item.engine.triggerIdleAction(action)) started++; document.querySelector("#status").textContent=`${label}: disparada em ${started} prévias.`; }; document.querySelector("#actions").append(button); }
+  let previous=performance.now();
+  function frame(now){ const dt=Math.min(.1,(now-previous)/1000); previous=now; for(const {engine,canvas} of entries){ engine.update(dt); const ctx=canvas.getContext("2d"); ctx.setTransform(2,0,0,2,0,0); ctx.clearRect(0,0,canvas.width/2,canvas.height/2); engine.draw(ctx,canvas.width/2,canvas.height/2); } requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+</script>
+</body></html>

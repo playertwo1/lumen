@@ -622,6 +622,39 @@ test("Grok, Hermes Desktop e Orca desenham silhuetas distintas com inércia secu
   }
 });
 
+test("idle behaviors só disparam em idle/finished e sem repetição automática", () => {
+  const engine = new BotEngine();
+  engine.setAgent("agent_codex");
+  engine.setState("idle", true);
+  assert.equal(engine.triggerIdleAction("compile"), true);
+  assert.equal(engine.idleAction, "compile");
+  for (const state of ["working", "thinking", "question", "approval", "error"]) {
+    engine.setState(state, true);
+    assert.equal(engine.triggerIdleAction("hop"), false, `${state} bloqueia idle behavior`);
+  }
+  engine.setState("finished", true);
+  assert.equal(engine.triggerIdleAction("hop"), true, "finished é elegível");
+  engine.setState("idle", true);
+  engine.idlePreviousAction = "compile";
+  for (let i = 0; i < 30; i++) assert.notEqual(engine.pickIdleAction(), "compile");
+});
+
+test("ações idle respeitam reduced motion sem deslocamento ou partículas", () => {
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = { matchMedia: () => ({ matches: true }) };
+    const engine = new BotEngine(); engine.setAgent("agent_codex"); engine.setState("idle", true);
+    assert.equal(engine.triggerIdleAction("yawn"), true);
+    engine.update(0.1);
+    assert.equal(engine.ox, 0); assert.equal(engine.oy, 0);
+    assert.equal(engine.particles.length, 0);
+    const probe=canvasProbe(); engine.draw(probe.ctx,96,96);
+    assert.ok(probe.calls()>0);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+  }
+});
+
 test("animações P3 de tarefas (lembrete, soneca e conclusão) animam, respeitam movimento reduzido e retornam ao repouso", () => {
   const engine = new BotEngine();
   engine.setAgent("agent_claude");

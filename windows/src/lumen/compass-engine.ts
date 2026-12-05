@@ -200,6 +200,13 @@ interface Particle {
   size: number;
 }
 type EnvelopeStep = readonly [durationSec: number, target: number];
+export type IdleAction = "yawn" | "stretch" | "look" | "double-blink" | "sneeze" | "nap" | "whistle" | "scratch" | "hop" | "thought" | "hiccup" | "read" | "compile";
+const IDLE_ACTIONS: Record<IdleAction, { duration: number; eyes: EyeShape }> = {
+  yawn: { duration: 1.35, eyes: "tired" }, stretch: { duration: 1.1, eyes: "happy" }, look: { duration: 1.3, eyes: "pill" },
+  "double-blink": { duration: 0.6, eyes: "pill" }, sneeze: { duration: 0.9, eyes: "closed" }, nap: { duration: 2.1, eyes: "tired" },
+  whistle: { duration: 1.25, eyes: "happy" }, scratch: { duration: 1.1, eyes: "pill" }, hop: { duration: 0.7, eyes: "happy" },
+  thought: { duration: 1.4, eyes: "wide" }, hiccup: { duration: 0.65, eyes: "wide" }, read: { duration: 1.6, eyes: "pill" }, compile: { duration: 1.5, eyes: "wide" },
+};
 
 /** Evaluates a smoothstepped piecewise keyframe curve starting from `initial`. */
 function evalEnvelope(age: number, initial: number, steps: ReadonlyArray<EnvelopeStep>): number {
@@ -429,6 +436,14 @@ export class CompassEngine {
   private miniLookNext = 0;
   private miniLook = { x: 0, y: 0 };
   private miniNextBehavior = 0;
+  private idleNextAt = 8 + Math.random() * 12;
+  private idlePreviousAction = "";
+  private idleAction: IdleAction | null = null;
+  private idleActionStart = -1;
+  private idleActionDuration = 0;
+  private idleExpression: EyeShape | null = null;
+  private idleExpressionUntil = 0;
+  private idleSecondBlinkAt = -1;
 
   private markBusyFor(seconds: number) {
     this.busyUntil = Math.max(this.busyUntil, this.elapsed + seconds);
@@ -813,6 +828,7 @@ export class CompassEngine {
     const step = Math.max(0, Math.min(0.1, dt));
     this.elapsed += step;
     if (reducedMotion()) {
+      this.updateIdleBehavior(true);
       this.dancingLevel = 0;
       this.roll = 0;
       this.rollDuration = 0;
@@ -847,6 +863,7 @@ export class CompassEngine {
       this.accentPopStart = -1;
       return;
     }
+    this.updateIdleBehavior(false);
     const faceK = 1 - Math.exp(-step * FACE_EASE_RATE);
     this.tiltBase = easeToward(this.tiltBase, this.cfg.tilt, faceK);
     this.gazeBase = [easeToward(this.gazeBase[0], this.cfg.gaze[0], faceK), easeToward(this.gazeBase[1], this.cfg.gaze[1], faceK)];
@@ -1054,6 +1071,72 @@ export class CompassEngine {
     }
   }
 
+  /** Starts an idle action on demand; returns false while the engine is in a protected state. */
+  triggerIdleAction(action?: IdleAction) {
+    if (!CALM_STATES.has(this.state)) return false;
+    const selected = action ?? this.pickIdleAction();
+    if (!selected) return false;
+    this.idlePreviousAction = selected;
+    this.idleAction = selected;
+    this.idleActionStart = this.elapsed;
+    this.idleActionDuration = IDLE_ACTIONS[selected].duration;
+    this.markBusyFor(this.idleActionDuration);
+    if (reducedMotion()) {
+      this.idleExpression = selected === "double-blink" || selected === "sneeze" ? "closed" : IDLE_ACTIONS[selected].eyes;
+      this.idleExpressionUntil = this.elapsed + Math.min(1.2, this.idleActionDuration);
+      this.blink();
+      return true;
+    }
+    switch (selected) {
+      case "yawn": this.triggerEmote("yawn", 1.25); break;
+      case "stretch": this.squash(); this.startHop(-0.07); break;
+      case "look": this.lookX = 0.8; break;
+      case "double-blink": this.blink(); this.idleSecondBlinkAt = this.elapsed + 0.28; break;
+      case "sneeze": this.startShake(); this.startHop(-0.11); break;
+      case "nap": this.idleExpression = "tired"; this.idleExpressionUntil = this.elapsed + 1.35; break;
+      case "whistle": this.emit("spark", 1); break;
+      case "scratch": this.waveStart = this.elapsed; this.waveDuration = 0.75; break;
+      case "hop": this.startHop(-0.14); this.squash(); break;
+      case "thought": this.emit("z", 1); break;
+      case "hiccup": this.startHop(-0.045); this.squash(); break;
+      case "read": this.lookX = -0.7; break;
+      case "compile": this.eyeOverride = "spiral"; this.eyeOverrideUntil = this.elapsed + 0.8; break;
+    }
+    return true;
+  }
+
+  private pickIdleAction(): IdleAction {
+    const favorites: Partial<Record<LumenCharacter, IdleAction>> = { claude: "read", "claude-desktop": "read", codex: "compile" };
+    const options = Object.keys(IDLE_ACTIONS) as IdleAction[];
+    const choices = options.filter((item) => item !== this.idlePreviousAction);
+    const favorite = favorites[this.character];
+    const total = choices.reduce((sum, item) => sum + (item === favorite ? 3 : 1), 0);
+    let pick = Math.random() * total;
+    for (const item of choices) { pick -= item === favorite ? 3 : 1; if (pick < 0) return item; }
+    return choices[0] ?? "look";
+  }
+
+  private updateIdleBehavior(reduced: boolean) {
+    if (!CALM_STATES.has(this.state)) {
+      if (this.idleAction === "compile") { this.eyeOverride = null; this.eyeOverrideUntil = 0; }
+      this.idleAction = null; this.idleActionStart = -1; this.idleExpression = null;
+      this.idleSecondBlinkAt = -1; this.lookX = this.lookY = 0;
+      return;
+    }
+    if (this.elapsed >= this.idleNextAt && this.elapsed >= this.busyUntil) {
+      this.triggerIdleAction();
+      this.idleNextAt = this.elapsed + 8 + Math.random() * 12;
+    }
+    if (this.idleSecondBlinkAt >= 0 && this.elapsed >= this.idleSecondBlinkAt) { this.idleSecondBlinkAt = -1; this.blink(); }
+    if (this.idleActionStart >= 0 && this.elapsed >= this.idleActionStart + this.idleActionDuration) {
+      this.idleAction = null; this.idleActionStart = -1;
+      this.idleExpression = null; this.lookX = this.lookY = 0;
+    }
+    if (reduced && this.idleExpressionUntil > 0 && this.elapsed >= this.idleExpressionUntil) {
+      this.idleExpression = null; this.idleExpressionUntil = 0;
+    }
+  }
+
   private easeLevel(curr: number, target: number, k: number) {
     const next = curr + (target - curr) * k;
     return target === 0 && Math.abs(next) < 0.002 ? 0 : next;
@@ -1223,11 +1306,11 @@ export class CompassEngine {
     const reduced = reducedMotion();
     const emote = !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
-    const eyes = this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
+    const eyes = reduced && this.idleExpression ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
       emote ? EMOTE_EYE[emote] : activeMoodEye ?? cfg.eyes;
     const eyeOpen = reduced ? 1 : this.eyeOpen;
     const sleepingEyes = this.state === "sleeping" || activeMoodEye === "closed";
-    const mouth: MouthShape = emote === "surprised" || emote === "yawn" ? "o" :
+    const mouth: MouthShape = emote === "surprised" || emote === "yawn" || (reduced && this.idleAction === "yawn" && this.elapsed < this.idleExpressionUntil) ? "o" :
       emote === "happy" || emote === "proud" ? "wideSmile" :
       emote === "annoyed" ? "flat" : cfg.mouth;
     const scale = width / 96;
@@ -1254,7 +1337,9 @@ export class CompassEngine {
     const face = CHARACTER_FACE[this.character];
     const motionTime = reduced ? 0 : Math.max(0, this.elapsed - this.stateStart);
     const miniGaze = !reduced && this.isMini && this.lookX === 0 && this.lookY === 0 ? this.miniLook : null;
-    const gaze: readonly [number, number] = !reduced && this.state === "searching"
+    const gaze: readonly [number, number] = !reduced && this.idleAction === "read"
+      ? [Math.sin(motionTime * 6) * 2.2, baseGaze[1]]
+      : !reduced && this.state === "searching"
       ? [Math.cos(motionTime * 2.6) * 2.8 + this.lookX * 0.8, -0.5 - this.lookY * 0.8]
       : !reduced && this.state === "thinking"
         ? [baseGaze[0] + Math.sin(motionTime * 2.1) * 0.9 + this.lookX * 1.4, baseGaze[1] + Math.cos(motionTime * 1.7) * 0.4 - this.lookY * 1.4]
@@ -1272,7 +1357,9 @@ export class CompassEngine {
       ctx.fill();
     }
     this.drawEyes(ctx, eyes, gaze, sleepingEyes, face, spiralPhase, eyeOpen, compact);
+    if ((this.character === "claude" || this.character === "claude-desktop" || this.character === "codex") && !compact) this.drawBlush(ctx, face);
     this.drawMouth(ctx, mouth, face, compact);
+    if (!compact && !reduced && this.idleAction) this.drawIdleDetail(ctx, motionTime);
     this.drawStateAccent(ctx, motionTime, compact);
     if (!reduced) this.drawLeavingAccent(ctx, compact);
     if (!reduced && this.noteWriteStart >= 0 && this.elapsed < this.noteWriteStart + this.noteWriteDuration) {
@@ -1449,6 +1536,7 @@ export class CompassEngine {
     ctx.lineJoin = "round";
     ctx.stroke();
 
+    if (!this.isMini) {
     ctx.beginPath();
     const ribbonWave = Math.sin(this.elapsed * 8 + 0.5) * (this.waveStart >= 0 ? 2.5 : 0.7);
     ctx.moveTo(26, 8); ctx.quadraticCurveTo(30, 6, 35, 8);
@@ -1464,6 +1552,7 @@ export class CompassEngine {
     ctx.lineWidth = 3;
     ctx.lineJoin = "round";
     ctx.stroke();
+    }
   }
 
   private drawCodex(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
@@ -1488,17 +1577,15 @@ export class CompassEngine {
       }
     }
     const armY = this.idleAction === "scratch" || this.idleAction === "compile" ? 42 + Math.sin(this.elapsed * 12) * 4 : 57;
-    roundedRect(ctx, 75 + lagX * 1.2, armY + lagY * 1.2, 14, 26, 7);
-    ctx.fillStyle = rgbCss(SAND);
-    ctx.fill();
-    ctx.strokeStyle = rgbCss(INK);
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    if (!this.isMini) {
+      roundedRect(ctx, 75 + lagX * 1.2, armY + lagY * 1.2, 14, 26, 7);
+      ctx.fillStyle = rgbCss(SAND); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.stroke();
+    }
   }
 
   private drawBlush(ctx: CanvasRenderingContext2D, face: FaceLayout) {
     ctx.save(); ctx.globalAlpha = 0.42; ctx.fillStyle = rgbCss(BLUSH);
-    for (const x of [face.eyeLeftX - 5, face.eyeRightX + 5]) { ctx.beginPath(); ctx.ellipse(x, face.eyeY + 10, 4.2, 2.3, 0, 0, Math.PI * 2); ctx.fill(); }
+    for (const x of [face.eyeLeftX - 5, face.eyeRightX + 5]) { ctx.beginPath(); ctx.arc(x, face.eyeY + 10, 3.2, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   }
 
