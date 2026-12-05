@@ -25,7 +25,7 @@ import { State, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
-import { BotEngine, hexToRGB } from "../mochi/engine";
+import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
 import { CALM, type MochiMood } from "../mochi/mood";
 import { describeVitals, isVitalsHover, moodFromVitals, pluggedInWhileLow, shouldReadVitals } from "../mochi/vitals";
 import { currentWorkTired, rememberIdle } from "../mochi/work-streak";
@@ -1870,7 +1870,7 @@ export class Island {
         (botMoving || nowMs < this.closedAwakeUntil))
       : settling ||
         !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating;
+        greetingActive || this.engine.busy || this.engine.idleAnimationPending || UploadSeq.isActive || viewAnimating;
 
     if (busy) {
       requestAnimationFrame(this.frame);
@@ -1935,15 +1935,14 @@ export class Island {
     if (!ctx) return;
 
     const focus = State.focusTask;
-    const lumenEngine = this.engine as typeof this.engine & { setAgent?: (agentId: string | null) => string };
-    const character = lumenEngine.setAgent?.(focus?.id ?? State.mainPillId);
+    const character = this.engine.setAgent(focus?.id ?? State.mainPillId);
     // A new Lumen version waits; only the still-used Mochi fallback needs its old colour override.
     this.engine.setUpdateHint(this.updateHintOn() ? UPDATE_BLUE_RGB : null);
     this.engine.bodyColor = planCardOpen()
       ? hexToRGB(openPlanColor())
       : this.engine.showsUpdateHint
         ? UPDATE_BLUE_RGB
-        : character === "generic"
+        : character === "generic" || keepsCharacterPalette(character)
           ? null
           : focus?.isIntegration
             ? hexToRGB(focus.color)

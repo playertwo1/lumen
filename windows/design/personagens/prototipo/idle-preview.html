@@ -20,15 +20,16 @@
   </style>
 </head>
 <body><main>
-  <h1>Prévia de Claude e Codex</h1>
-  <p>Renderização Canvas do app em 96×96 e mini de 22×22. Botões disparam a ação nos três agentes; a agenda natural permanece entre 8 e 20 segundos.</p>
+    <h1>Prévia de Claude, Codex e Antigravity</h1>
+  <p>Renderização Canvas ligada ao mesmo CompassEngine usado pela ilha e pelas pílulas: 96×96 e mini de 22×22. Troque o estado ou dispare uma ação para ver o gesto próprio de cada agente.</p>
   <section><h2>Tamanho normal · 96 px</h2><div class="row" id="normal"></div></section>
   <section><h2>Mini · 22 px</h2><div class="row" id="mini"></div></section>
-  <section><h2>Disparar ação</h2><div class="buttons" id="actions"></div><p id="status" role="status"></p></section>
+  <section><h2>Estados</h2><div class="buttons" id="states"></div></section>
+  <section><h2>Ações ociosas</h2><div class="buttons" id="actions"></div><p id="status" role="status"></p></section>
 </main>
 <script type="module">
   import { BotEngine } from "../../../src/lumen/compass-engine.ts";
-  const agents = [["Claude","integration_claude"],["Claude Desktop","agent_claude-desktop"],["Codex","agent_codex"]];
+  const agents = [["Claude","integration_claude"],["Claude Desktop","agent_claude-desktop"],["Codex","agent_codex"],["Antigravity","agent_antigravity"]];
   const actions = [["yawn","Bocejo"],["stretch","Espreguiçar"],["look","Olhar"],["double-blink","Piscada dupla"],["sneeze","Espirro"],["nap","Cochilo"],["whistle","Assobio"],["scratch","Coçar"],["hop","Pulinho"],["thought","Pensamento"],["hiccup","Soluço"],["read","Ler"],["compile","Compilar"]];
   const entries=[];
   for (const [size,hostId,label] of [[96,"normal","Normal"],[22,"mini","Mini"]]) {
@@ -42,6 +43,7 @@
     }
   }
   for (const [action,label] of actions) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ let started=0; for(const item of entries) if(item.engine.triggerIdleAction(action)) started++; document.querySelector("#status").textContent=`${label}: disparada em ${started} prévias.`; }; document.querySelector("#actions").append(button); }
+  for (const [state,label] of [["idle","Parado"],["working","Trabalhando"],["thinking","Pensando"],["approval","Aprovação"],["error","Erro"],["finished","Concluído"],["sleeping","Dormindo"]]) { const button=document.createElement("button"); button.textContent=label; button.onclick=()=>{ for(const item of entries) item.engine.setState(state); document.querySelector("#status").textContent=`Estado: ${label}.`; }; document.querySelector("#states").append(button); }
   let previous=performance.now();
   function frame(now){ const dt=Math.min(.1,(now-previous)/1000); previous=now; for(const {engine,canvas} of entries){ engine.update(dt); const ctx=canvas.getContext("2d"); ctx.setTransform(2,0,0,2,0,0); ctx.clearRect(0,0,canvas.width/2,canvas.height/2); engine.draw(ctx,canvas.width/2,canvas.height/2); } requestAnimationFrame(frame); }
   requestAnimationFrame(frame);
