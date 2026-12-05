@@ -473,6 +473,12 @@ pub mod orbit {
                 let mut msg = Message::new(&id, &chat, &sender, body, epoch_ms(m.get("timestamp")).unwrap_or(0));
                 msg.sender_name = text(m.get("sender_display")).unwrap_or_default();
                 msg.media = openwa_media(kind, text(m.get("attachment").and_then(|a| a.get("filename"))));
+                // A ponte diz quanto dura um áudio (`attachment.duration_seconds`): a J1.6 decide
+                // por isso se ele é transcrito já ou entra na fila.
+                let seconds = m.get("attachment").and_then(|a| a.get("duration_seconds")).and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok());
+                if let Media::Audio { seconds: s } | Media::Voice { seconds: s } = &mut msg.media {
+                    *s = seconds;
+                }
                 msg.from_me = m.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
                 let group = model::is_group(&chat);
                 msg.chat_name = if group { chat_name.clone() } else { None };

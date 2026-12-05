@@ -82,7 +82,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.",
   "Personal WhatsApp (read-only)",
   "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.",
-  "Read my personal WhatsApp"
+  "Read my personal WhatsApp",
+  "and more messages",
+  "and 1 more message",
+  "and {count} more messages",
+  "Voice notes waiting to be transcribed: {count}",
+  "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”."
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

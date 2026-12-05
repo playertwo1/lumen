@@ -5,13 +5,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  pessoalLinkColor, pessoalLinkLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
 } from "../src/core/whatsapp-pessoal.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
 
 installFakeDom();
 
-const chat = (id, name, reason, group = false, copied = 0) => ({ id, name, group, reason, copied });
+const chat = (id, name, reason, group = false, copied = 0) => ({ id, name, group, reason, copied, more: { count: 0, unknown: false } });
 
 test("o estado real da ponte vira frase em português, cada um com a sua", () => {
   setLanguage("pt-BR");
@@ -67,4 +67,21 @@ test("a linha da cópia cifrada só tem contagens, e avisa quando não há chave
   assert.match(line, /Gerenciador de Credenciais|Credential Manager/);
   assert.notEqual(pessoalStoreLine({ store: "noKey", storedMessages: 0, storedChats: 0 }), line);
   assert.notEqual(pessoalStoreLine({ store: "reset", storedMessages: 0, storedChats: 0 }), pessoalStoreLine({ store: "ok", storedMessages: 0, storedChats: 0 }));
+});
+
+test("o que a janela de 48 h deixou de fora vira \"e mais N mensagens\", sem número quando a ponte não deixou contar", () => {
+  setLanguage("pt-BR");
+  try {
+    assert.equal(pessoalMoreLabel({ count: 0, unknown: false }), "");
+    assert.equal(pessoalMoreLabel(undefined), "");
+    assert.equal(pessoalMoreLabel({ count: 1, unknown: false }), "e mais 1 mensagem");
+    assert.equal(pessoalMoreLabel({ count: 12, unknown: false }), "e mais 12 mensagens");
+    assert.equal(pessoalMoreLabel({ count: 12, unknown: true }), "e mais mensagens");
+    assert.equal(pessoalMoreLabel({ count: 0, unknown: true }), "e mais mensagens");
+    assert.equal(pessoalAudioLine(0), "");
+    assert.match(pessoalAudioLine(3), /3/);
+    assert.match(pessoalAudioLine(3), /transcrição/);
+  } finally {
+    setLanguage("en");
+  }
 });

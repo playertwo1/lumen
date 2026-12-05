@@ -5,7 +5,7 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  pessoalLinkColor, pessoalLinkLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
   type PessoalChat, type PessoalLink, type PessoalView,
 } from "../core/whatsapp-pessoal";
 import { WHATSAPP_GREEN } from "../core/whatsapp";
@@ -31,6 +31,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const dynamic = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
   const chatList = h("div", { style: "display:flex;flex-direction:column;gap:4px" });
   const storeLine = h("div", { class: "hint" });
+  const audioLine = h("div", { class: "hint" });
   const eraseBtn = h("button", { class: "danger", text: t("Erase all copies") });
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
@@ -110,9 +111,11 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       buttons.push(h("button", { text: t("Read this chat again"), onclick: () => void Bridge.pessoalSetNoRead(chat.id, false) }));
     }
     const kept = chat.copied > 0 ? ` · ${t("Messages kept: {count}", { count: chat.copied })}` : "";
+    const left = pessoalMoreLabel(chat.more);
+    const outside = left ? ` · ${left}` : "";
     return h("div", { class: "row", style: "gap:8px;align-items:center" },
       h("span", { style: "font-size:12.5px", text: chat.name || chat.id }),
-      h("span", { class: "hint", text: `${pessoalReasonLabel(chat.reason)}${kept}` }),
+      h("span", { class: "hint", text: `${pessoalReasonLabel(chat.reason)}${kept}${outside}` }),
       h("span", { class: "spacer" }),
       ...buttons,
     );
@@ -160,6 +163,8 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       ? chats.map(chatRow)
       : [h("div", { class: "hint", text: t("No conversations listed yet. They appear once the bridge is connected.") })]));
     storeLine.textContent = pessoalStoreLine(v);
+    audioLine.textContent = pessoalAudioLine(v.audioQueued);
+    audioLine.style.display = v.audioQueued > 0 ? "" : "none";
     eraseBtn.style.display = v.storedChats > 0 ? "" : "none";
     drawAdvanced();
   }
@@ -181,7 +186,9 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     h("div", { class: "subhead", text: t("Conversations Lumen reads") }),
     h("div", { class: "hint", text: t("Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.") }),
     chatList,
+    h("div", { class: "hint", text: t("Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.") }),
     storeLine,
+    audioLine,
     h("div", { class: "row" }, eraseBtn),
     h("div", { class: "hint", text: t("Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.") }),
     h("div", { class: "row" }, advancedBtn),

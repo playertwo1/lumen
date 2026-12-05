@@ -8730,6 +8730,21 @@
     },
     "Read my personal WhatsApp": {
       "pt-BR": "Ler meu WhatsApp pessoal"
+    },
+    "and more messages": {
+      "pt-BR": "e mais mensagens"
+    },
+    "and 1 more message": {
+      "pt-BR": "e mais 1 mensagem"
+    },
+    "and {count} more messages": {
+      "pt-BR": "e mais {count} mensagens"
+    },
+    "Voice notes waiting to be transcribed: {count}": {
+      "pt-BR": "Áudios aguardando transcrição: {count}"
+    },
+    "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.": {
+      "pt-BR": "Só as últimas 48 horas, até 50 mensagens por conversa, são lidas; o resto aparece como “e mais N mensagens”. Os áudios são transcritos neste computador com o modelo do ditado, sem internet. Se o modelo não estiver instalado, ou faltar o ffmpeg para um recado de voz, eles ficam como “[áudio]”."
     }
   }
 }

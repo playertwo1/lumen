@@ -21,6 +21,7 @@ pub mod prefs;
 pub mod process;
 pub mod provider;
 pub mod store;
+pub mod voz;
 pub mod webhook;
 
 use std::collections::HashSet;

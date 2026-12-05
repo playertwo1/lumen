@@ -25,7 +25,9 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use super::gateway::{Kind, Link};
 use super::model::{self, Media, Message};
 use super::provider::{self, Provider, WaError};
-use super::store::{self, Store, StoreError, StoredMessage};
+use super::store::{self, More, Store, StoreError, StoredMessage};
+use super::voz;
+use crate::speech;
 
 pub const DEFAULT_PORT: u16 = 8092;
 pub const DEFAULT_APPROVAL_PORT: u16 = 8093;
@@ -34,8 +36,16 @@ const SETTINGS_EVENT: &str = "whatsapp-pessoal";
 const KEYCHAIN_ACCOUNT: &str = "lumen-pessoal";
 /// Quantas conversas pedimos à ponte (o teto dela é 200).
 const CHATS_LIMIT: usize = 200;
-/// Mensagens por conversa na leitura (a janela de 48 h e o resto "e mais N" são da J1.5).
+/// Mensagens por conversa na leitura (J1.5, D19): as 50 mais novas da janela.
 const PER_CHAT: usize = 50;
+/// A janela de leitura (J1.5, D19): na primeira leitura e na volta de uma pausa (PC desligado), só
+/// as últimas 48 h.
+pub const WINDOW_MS: i64 = 48 * 3_600_000;
+/// Quantas mensagens se pede à ponte por conversa para poder contar o que a janela deixa de fora.
+/// A ponte não informa o total de uma conversa, só devolve páginas (teto dela: 500); 200 mantém a
+/// resposta bem abaixo do teto de 2 MiB do `Http`. Uma conversa que enche o pedido vira "e mais
+/// mensagens" sem número.
+const ASK: usize = 200;
 /// Conversas lidas por ciclo: as mais recentes primeiro, o resto no ciclo seguinte.
 const CHATS_PER_CYCLE: usize = 40;
 /// Intervalo mínimo de um vigia (D10): um minuto.
@@ -179,6 +189,8 @@ pub struct ChatRow {
     pub reason: Reason,
     /// Quantas mensagens a cópia cifrada tem dela.
     pub copied: usize,
+    /// O que a janela de 48 h / 50 mensagens deixou de fora ("e mais N mensagens"): só contagem.
+    pub more: More,
 }
 
 #[derive(Debug)]
@@ -186,6 +198,36 @@ pub struct Fetched {
     pub chat: String,
     pub name: String,
     pub messages: Vec<Message>,
+    /// O que ficou de fora da janela nesta leitura.
+    pub more: More,
+    /// A mensagem mais nova que a ponte devolveu (ms), mesmo que a janela a tenha deixado de fora:
+    /// o cursor anda até ela, senão uma conversa só de mensagens velhas seria pedida a cada ciclo.
+    pub newest_ms: i64,
+}
+
+/// A janela de uma leitura (J1.5): o que entra e o que ficou de fora.
+#[derive(Debug, PartialEq)]
+pub struct Windowed {
+    pub kept: Vec<Message>,
+    pub more: More,
+}
+
+/// Aplica a janela às mensagens pedidas à ponte (`ask` é o `limit` do pedido; `cursor_ms` o que a
+/// cópia já tem): entram só as das últimas 48 h antes de `now_ms` e, delas, as `PER_CHAT` mais novas.
+/// As novas que ficaram de fora viram a contagem de "e mais N mensagens"; se o pedido veio cheio,
+/// a ponte pode ter mais do que veio e a contagem vira "sem número". `now_ms` vem de quem chama
+/// (relógio injetável nos testes).
+pub fn window(mut messages: Vec<Message>, now_ms: i64, cursor_ms: i64, ask: usize) -> Windowed {
+    messages.sort_by_key(|m| m.date);
+    let capped = messages.len() >= ask;
+    let new_total = messages.iter().filter(|m| m.date > cursor_ms).count();
+    let from = now_ms.saturating_sub(WINDOW_MS);
+    messages.retain(|m| m.date >= from);
+    let skip = messages.len().saturating_sub(PER_CHAT);
+    let kept: Vec<Message> = messages.split_off(skip);
+    let kept_new = kept.iter().filter(|m| m.date > cursor_ms).count();
+    let omitted = new_total.saturating_sub(kept_new);
+    Windowed { kept, more: More { count: u32::try_from(omitted).unwrap_or(u32::MAX), unknown: capped } }
 }
 
 #[derive(Debug, Default)]
@@ -219,14 +261,14 @@ fn to_stored(m: &Message) -> Option<StoredMessage> {
 
 /// Pede à ponte a lista de conversas e, das que a regra deixa ler e que mexeram desde o cursor, as
 /// mensagens novas. Só GET. Uma conversa que a ponte recusa é pulada; a ponte fora do ar aborta.
-pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<String, i64>, copied: &HashMap<String, usize>, me: Option<&str>) -> Result<Fetch, WaError> {
+pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<String, i64>, copied: &HashMap<String, usize>, me: Option<&str>, now_ms: i64) -> Result<Fetch, WaError> {
     let chats = provider.bridge_chats(CHATS_LIMIT).await?;
     let mut out = Fetch::default();
     let mut calls = 0;
     for (jid, name, last_ms) in chats {
         let id = model::normalized(&jid);
         let reason = decide(&id, prefs);
-        out.rows.push(ChatRow { id: id.clone(), name: name.clone(), group: model::is_group(&id), reason, copied: copied.get(&id).copied().unwrap_or(0) });
+        out.rows.push(ChatRow { id: id.clone(), name: name.clone(), group: model::is_group(&id), reason, copied: copied.get(&id).copied().unwrap_or(0), more: More::default() });
         if !reason.reads() || calls >= CHATS_PER_CYCLE {
             continue;
         }
@@ -235,8 +277,12 @@ pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<
             continue;
         }
         calls += 1;
-        match provider.bridge_messages(&jid, PER_CHAT, (cursor > 0).then_some(cursor), me).await {
-            Ok(messages) => out.fetched.push(Fetched { chat: id, name, messages }),
+        match provider.bridge_messages(&jid, ASK, (cursor > 0).then_some(cursor), me).await {
+            Ok(messages) => {
+                let newest_ms = messages.iter().map(|m| m.date).max().unwrap_or(0);
+                let Windowed { kept, more } = window(messages, now_ms, cursor, ASK);
+                out.fetched.push(Fetched { chat: id, name, messages: kept, more, newest_ms });
+            }
             Err(WaError::Unreachable) => return Err(WaError::Unreachable),
             Err(_) => continue,
         }
@@ -245,11 +291,19 @@ pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<
 }
 
 /// Guarda o lido no armazenamento (ainda em memória; `Store::save` grava). Quantas mensagens novas.
+/// Uma mensagem que já está na cópia com a transcrição do áudio não volta a ser só o rótulo.
 pub fn apply(store: &mut Store, fetched: Vec<Fetched>) -> usize {
     let mut added = 0;
     for f in fetched {
-        let stored: Vec<StoredMessage> = f.messages.iter().filter_map(to_stored).collect();
+        let stored: Vec<StoredMessage> = f
+            .messages
+            .iter()
+            .filter(|m| !(matches!(m.media, Media::Audio { .. } | Media::Voice { .. }) && m.text.trim().is_empty() && store.has_message(&f.chat, &m.id)))
+            .filter_map(to_stored)
+            .collect();
         added += store.upsert(&f.chat, &f.name, stored);
+        store.note_more(&f.chat, f.more);
+        store.advance_cursor(&f.chat, f.newest_ms);
     }
     added
 }
@@ -280,7 +334,11 @@ pub fn bridge_env(dir: &Path, port: u16, approval_port: u16) -> Vec<(String, Str
         v("WHATSAPP_APPROVAL_SECRET_PATH", p("approval.secret")),
         v("WHATSAPP_KEYCHAIN_ACCOUNT", KEYCHAIN_ACCOUNT.into()),
         v("WHATSAPP_TOAST_NOTIFICATIONS", "false".into()),
+        // A transcrição dos áudios é do Lumen (J1.6, com o modelo do ditado), não da ponte.
         v("WHATSAPP_WHISPER_BACKEND", "off".into()),
+        // A ponte guarda em disco, sem cifra, o anexo que entrega ao Lumen: o mínimo da ponte
+        // (1 dia, varredura de hora em hora) limita quanto tempo esse arquivo fica (D24).
+        v("WHATSAPP_MEDIA_RETENTION_DAYS", "1".into()),
         // Vazios de propósito: nada de webhook, canal do aparelho, painel ou origens do Orbit.
         v("WHATSAPP_WEBHOOK_URL", String::new()),
         v("WHATSAPP_DB_KEY", String::new()),
@@ -422,6 +480,9 @@ struct State {
     rows: Vec<ChatRow>,
     last_sync_ms: i64,
     busy: bool,
+    /// Os áudios por transcrever (J1.6) e a geração do trabalhador que os consome, se há um.
+    audio: voz::Queue,
+    audio_worker: Option<u64>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
@@ -436,6 +497,8 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         rows: vec![],
         last_sync_ms: 0,
         busy: false,
+        audio: voz::Queue::default(),
+        audio_worker: None,
     })
 });
 
@@ -458,6 +521,8 @@ pub struct PessoalView {
     pub stored_chats: usize,
     pub store: StoreState,
     pub last_sync_ms: i64,
+    /// Quantos áudios esperam a transcrição (só a contagem).
+    pub audio_queued: usize,
     pub bridge_running: bool,
     pub default_port: u16,
     pub default_approval_port: u16,
@@ -466,17 +531,21 @@ pub struct PessoalView {
 }
 
 impl State {
+    fn more_of(&self, chat: &str) -> More {
+        self.store.as_ref().and_then(|s| s.chat(chat)).map(|c| c.more).unwrap_or_default()
+    }
+
     fn view(&self) -> PessoalView {
         let copies: HashMap<String, usize> = self.store.as_ref().map(|s| s.counts().into_iter().collect()).unwrap_or_default();
         let mut chats: Vec<ChatRow> = self
             .rows
             .iter()
-            .map(|r| ChatRow { reason: decide(&r.id, &self.prefs), copied: copies.get(&r.id).copied().unwrap_or(0), ..r.clone() })
+            .map(|r| ChatRow { reason: decide(&r.id, &self.prefs), copied: copies.get(&r.id).copied().unwrap_or(0), more: self.more_of(&r.id), ..r.clone() })
             .collect();
         // O que as preferências lembram e a ponte não listou agora: só o id.
         for id in self.prefs.groups_on.iter().chain(self.prefs.no_read.iter()) {
             if !chats.iter().any(|r| &r.id == id) {
-                chats.push(ChatRow { id: id.clone(), name: model::display_number(id), group: model::is_group(id), reason: decide(id, &self.prefs), copied: copies.get(id).copied().unwrap_or(0) });
+                chats.push(ChatRow { id: id.clone(), name: model::display_number(id), group: model::is_group(id), reason: decide(id, &self.prefs), copied: copies.get(id).copied().unwrap_or(0), more: self.more_of(id) });
             }
         }
         PessoalView {
@@ -488,6 +557,7 @@ impl State {
             stored_chats: copies.len(),
             store: self.store_state,
             last_sync_ms: self.last_sync_ms,
+            audio_queued: self.audio.len(),
             bridge_running: bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)),
             default_port: DEFAULT_PORT,
             default_approval_port: DEFAULT_APPROVAL_PORT,
@@ -542,6 +612,8 @@ fn save_store(s: &State) {
 /// Chamado uma vez na abertura do Lumen.
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
+    // Sobras de um Lumen que fechou no meio de um áudio (J1.6): o temporário é sempre descartável.
+    let _ = std::fs::remove_dir_all(voz_tmp_dir());
     st().prefs = load_prefs();
     update();
 }
@@ -553,6 +625,7 @@ pub fn shutdown() {
         s.generation += 1;
         s.provider = None;
         s.store = None;
+        s.audio.clear();
     }
     stop_bridge();
 }
@@ -622,6 +695,7 @@ fn stop() {
         s.me = None;
         s.rows.clear();
         s.busy = false;
+        s.audio.clear();
     }
     // Desligada, a ponte que o Lumen iniciou vai embora; só mudou a configuração: `sync_bridge`
     // reinicia na hora certa (parar aqui disputaria com o início).
@@ -681,7 +755,7 @@ async fn cycle(gen: u64) {
                 s.me.clone(),
             )
         };
-        let result = fetch(&provider, &prefs, &cursors, &copied, me.as_deref()).await;
+        let result = fetch(&provider, &prefs, &cursors, &copied, me.as_deref(), super::gateway::now_ms()).await;
         let mut s = st();
         if s.generation != gen {
             return;
@@ -693,11 +767,24 @@ async fn cycle(gen: u64) {
                 let allowed: Vec<Fetched> = fetch.fetched.into_iter().filter(|f| decide(&f.chat, &current).reads()).collect();
                 let read = allowed.len();
                 s.rows = fetch.rows;
+                // Os áudios novos (ainda sem cópia) esperam a transcrição, os curtos na frente (J1.6).
+                let jobs: Vec<voz::Job> = {
+                    let store = s.store.as_ref();
+                    allowed.iter().flat_map(|f| voz::jobs_from(&f.messages)).filter(|j| !store.is_some_and(|st| st.has_message(&j.chat, &j.id))).collect()
+                };
+                let left_out: usize = allowed.iter().map(|f| f.more.count as usize).sum();
                 let added = s.store.as_mut().map_or(0, |store| apply(store, allowed));
                 save_store(&s);
                 s.last_sync_ms = super::gateway::now_ms();
                 audit("leitura", None, added);
                 audit("conversas-lidas", None, read);
+                if left_out > 0 {
+                    audit("fora-da-janela", None, left_out);
+                }
+                let queued = jobs.into_iter().filter(|j| s.audio.push(j.clone())).count();
+                if queued > 0 {
+                    audit("audio-na-fila", None, queued);
+                }
             }
             Err(error) => {
                 s.link = link_of_error(&error);
@@ -711,7 +798,91 @@ async fn cycle(gen: u64) {
             s.busy = false;
         }
     }
+    kick_worker(gen);
     changed();
+}
+
+// ── Os áudios (J1.6) ──────────────────────────────────────────────────────────
+
+/// Onde o `ffmpeg` põe o que precisa de um arquivo: só existe durante uma transcrição.
+fn voz_tmp_dir() -> PathBuf {
+    crate::platform::local_dir().join("voz-tmp")
+}
+
+/// Um áudio por vez em todo o app, mesmo que dois trabalhadores se sobreponham numa troca de geração.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// O modelo que o dono escolheu para o ditado (a mesma escolha do Anotador e do ditado).
+fn dictation_profile() -> speech::DictationProfile {
+    APP.get()
+        .and_then(crate::flow::get)
+        .map(|flow| speech::DictationProfile::from_pref(&flow.store.lock().unwrap_or_else(PoisonError::into_inner).prefs.speech_model))
+        .unwrap_or(speech::DictationProfile::Parakeet)
+}
+
+/// Liga o trabalhador dos áudios, se há o que fazer e nenhum trabalhador desta geração.
+fn kick_worker(gen: u64) {
+    {
+        let mut s = st();
+        if s.generation != gen || s.audio_worker == Some(gen) || s.audio.is_empty() {
+            return;
+        }
+        s.audio_worker = Some(gen);
+    }
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let next = {
+                let mut s = st();
+                let job = if s.generation == gen { s.audio.pop() } else { None };
+                if job.is_none() && s.audio_worker == Some(gen) {
+                    s.audio_worker = None;
+                }
+                job
+            };
+            let Some(job) = next else { break };
+            transcribe_one(gen, job).await;
+        }
+    });
+}
+
+/// Um áudio: o modelo de ditado do PC, a ponte só lendo, o texto para a cópia cifrada. Sem modelo,
+/// nada é baixado e o áudio fica "[áudio]"; qualquer falha vira só um código no log.
+async fn transcribe_one(gen: u64, job: voz::Job) {
+    let provider = {
+        let s = st();
+        if s.generation != gen || !decide(&job.chat, &s.prefs).reads() {
+            return;
+        }
+        s.provider.clone()
+    };
+    let Some(provider) = provider else { return };
+    let Some(transcribe) = voz::dictation_transcriber(dictation_profile()) else {
+        audit(voz::Code::NoModel.audit_word(), Some(&job.chat), 0);
+        return;
+    };
+    let env = voz::Env { tmp_dir: voz_tmp_dir(), ffmpeg: PathBuf::from("ffmpeg"), transcribe };
+    let result = {
+        let _one = ONE_AT_A_TIME.lock().await;
+        voz::process(&provider, &job, &env).await
+    };
+    match result {
+        Ok(text) => {
+            {
+                let mut s = st();
+                // O dono pode ter mandado não ler, ou desligado, enquanto o áudio era transcrito.
+                if s.generation != gen || !decide(&job.chat, &s.prefs).reads() {
+                    return;
+                }
+                if !s.store.as_mut().is_some_and(|store| store.set_text(&job.chat, &job.id, voz::label(&text))) {
+                    return;
+                }
+                save_store(&s);
+                audit("audio-transcrito", Some(&job.chat), 1);
+            }
+            changed();
+        }
+        Err(code) => audit(code.audit_word(), Some(&job.chat), 0),
+    }
 }
 
 /// "Testar conexão": o que a ponte diz agora, sem mudar nada.
@@ -882,6 +1053,8 @@ mod tests {
     /// Frase sintética conhecida: não pode aparecer no arquivo em disco nem no log.
     const SYNTHETIC: &str = "Frase sintetica de teste: a reuniao do projeto Alfa-Zeta fica para quinta";
     const KEY: [u8; 32] = [9u8; 32];
+    /// "Agora" nos testes: 500 s depois das mensagens da ponte falsa (1700000500 s).
+    const NOW: i64 = 1_700_001_000_000;
 
     const A: &str = "5500000000001@s.whatsapp.net"; // individual, lida
     const B: &str = "5500000000002@s.whatsapp.net"; // individual marcada "não ler"
@@ -1004,6 +1177,8 @@ mod tests {
         // Nada de rede além do loopback, nada de toast, nada de whisper por enquanto.
         assert_eq!(env["WHATSAPP_TOAST_NOTIFICATIONS"], "false");
         assert_eq!(env["WHATSAPP_WHISPER_BACKEND"], "off");
+        // A cópia em claro da mídia que a ponte entrega dura no máximo um dia (J1.6, D24).
+        assert_eq!(env["WHATSAPP_MEDIA_RETENTION_DAYS"], "1");
     }
 
     #[test]
@@ -1027,7 +1202,7 @@ mod tests {
 
         // 1ª leitura.
         let mut store = Store::open(&path, KEY).unwrap();
-        let first = block_on(fetch(&provider, &p, &store.cursors(), &HashMap::new(), Some("5500000000099@s.whatsapp.net"))).unwrap();
+        let first = block_on(fetch(&provider, &p, &store.cursors(), &HashMap::new(), Some("5500000000099@s.whatsapp.net"), NOW)).unwrap();
         // A lista mostra todas, cada uma com o motivo.
         let reasons: HashMap<&str, Reason> = first.rows.iter().map(|r| (r.id.as_str(), r.reason)).collect();
         assert_eq!(reasons[A], Reason::Individual);
@@ -1055,7 +1230,7 @@ mod tests {
 
         // Segunda leitura: o cursor evita pedir de novo o que já veio.
         let before = seen.lock().unwrap().len();
-        let second = block_on(fetch(&provider, &p, &again.cursors(), &HashMap::new(), None)).unwrap();
+        let second = block_on(fetch(&provider, &p, &again.cursors(), &HashMap::new(), None, NOW)).unwrap();
         assert!(second.fetched.is_empty(), "nada mudou desde o cursor");
         assert_eq!(apply(&mut again, second.fetched), 0);
         let after: Vec<String> = seen.lock().unwrap().iter().skip(before).cloned().collect();
@@ -1119,6 +1294,197 @@ mod tests {
         assert_eq!(to_stored(&m).unwrap().text, "com texto");
     }
 
+    // ── J1.5: a janela de 48 h e 50 mensagens ──
+
+    fn at(id: usize, date: i64) -> Message {
+        Message::new(&format!("W{id}"), A, A, "m", date)
+    }
+
+    const HOUR: i64 = 3_600_000;
+
+    #[test]
+    fn the_window_keeps_the_last_48_hours_and_50_messages_and_counts_the_rest() {
+        let now = 1_700_000_000_000;
+        // 70 mensagens nas últimas 40 h, 30 de 3 dias atrás: entram as 50 mais novas, 50 ficam de fora.
+        let mut all: Vec<Message> = (0..70).map(|i| at(i, now - 40 * HOUR + i as i64 * 1000)).collect();
+        all.extend((100..130).map(|i| at(i, now - 72 * HOUR + i as i64)));
+        let w = window(all, now, 0, ASK);
+        assert_eq!(w.kept.len(), 50);
+        assert_eq!(w.kept.first().unwrap().id, "W20", "as 50 mais novas da janela, em ordem");
+        assert_eq!(w.kept.last().unwrap().id, "W69");
+        assert_eq!(w.more, More { count: 50, unknown: false });
+        assert_eq!(w.more.label(), "e mais 50 mensagens");
+
+        // Nada de fora: sem marcador.
+        let few: Vec<Message> = (0..3).map(|i| at(i, now - HOUR + i as i64)).collect();
+        assert_eq!(window(few, now, 0, ASK).more, More::default());
+
+        // O limite é de 48 h cravadas: dentro entra, um milissegundo antes não.
+        let edge = vec![at(1, now - WINDOW_MS - 1), at(2, now - WINDOW_MS), at(3, now)];
+        let w = window(edge, now, 0, ASK);
+        assert_eq!(w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["W2", "W3"]);
+        assert_eq!(w.more.count, 1);
+
+        // Só mensagens velhas: nenhuma entra e todas contam.
+        let old: Vec<Message> = (0..4).map(|i| at(i, now - 100 * HOUR + i as i64)).collect();
+        let w = window(old, now, 0, ASK);
+        assert!(w.kept.is_empty());
+        assert_eq!(w.more.count, 4);
+
+        // Voltando de uma pausa: o que a cópia já tem (até o cursor) não conta como "ficou de fora".
+        let cursor = now - 60 * HOUR;
+        let back: Vec<Message> = vec![at(1, cursor), at(2, cursor + HOUR), at(3, now - HOUR)];
+        let w = window(back, now, cursor, ASK);
+        assert_eq!(w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["W3"]);
+        assert_eq!(w.more.count, 1, "só a W2 é nova e ficou de fora; a W1 é a que já estava na cópia");
+
+        // O pedido veio cheio: a ponte pode ter mais, e a contagem perde o número.
+        let full: Vec<Message> = (0..ASK).map(|i| at(i, now - HOUR + i as i64)).collect();
+        let w = window(full, now, 0, ASK);
+        assert_eq!(w.kept.len(), PER_CHAT);
+        assert!(w.more.unknown);
+        assert_eq!(w.more.label(), "e mais mensagens");
+    }
+
+    #[test]
+    fn the_window_clock_is_injected_and_a_return_after_a_pause_reads_only_the_last_48_hours() {
+        let (provider, _seen) = fake_bridge();
+        let p = prefs();
+        // As mensagens da ponte falsa são de 1700000500 s. 10 h depois: dentro da janela.
+        let soon = 1_700_000_500_000 + 10 * HOUR;
+        let first = block_on(fetch(&provider, &p, &HashMap::new(), &HashMap::new(), None, soon)).unwrap();
+        assert_eq!(first.fetched.iter().map(|f| f.messages.len()).sum::<usize>(), 2);
+        assert!(first.fetched.iter().all(|f| f.more.is_none() && f.newest_ms == 1_700_000_500_000));
+        // 3 dias depois (o PC ficou desligado): nada entra, tudo conta como "de fora", o cursor anda.
+        let later = 1_700_000_500_000 + 72 * HOUR;
+        let back = block_on(fetch(&provider, &p, &HashMap::new(), &HashMap::new(), None, later)).unwrap();
+        assert!(back.fetched.iter().all(|f| f.messages.is_empty() && f.more.count == 1 && f.newest_ms == 1_700_000_500_000));
+        let mut store = Store::open(&temp("janela"), KEY).unwrap();
+        assert_eq!(apply(&mut store, back.fetched), 0);
+        assert_eq!(store.cursor(A), 1_700_000_500_000, "a próxima leitura não pede a conversa de novo");
+        assert_eq!(store.chat(A).unwrap().more.label(), "e mais 1 mensagem");
+        assert!(store.chat(A).unwrap().messages.is_empty());
+    }
+
+    // ── J1.6: áudios ──
+
+    /// Uma ponte em loopback com uma conversa de áudios (dados sintéticos). Anota "MÉTODO alvo corpo".
+    fn voice_bridge() -> (Provider, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = vec![0u8; 16384];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let mut parts = head.split_whitespace();
+                let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+                let request_body = head.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push(format!("{method} {target} {request_body}"));
+                let path = target.split('?').next().unwrap_or("");
+                let mut wav = None;
+                let (status, body) = match (method.as_str(), path) {
+                    ("GET", "/api/chats") => ("200 OK", format!(r#"{{"chats":[{{"jid":"{A}","name":"Contato Um","last_message_time":1700000500}}]}}"#)),
+                    ("GET", "/api/messages") => {
+                        let msg = |id: &str, kind: &str, text: &str, extra: &str| {
+                            format!(r#"{{"id":"{id}","chat_jid":"{A}","sender_jid":"{A}","timestamp":1700000500,"type":"{kind}","content_text":"{text}","is_from_me":false{extra}}}"#)
+                        };
+                        let list = [
+                            msg("V1", "voice", "", r#","attachment":{"duration_seconds":12,"downloadable":true}"#),
+                            msg("V2", "voice", "", r#","attachment":{"duration_seconds":400,"downloadable":true}"#),
+                            msg("V3", "audio", "", r#","attachment":{"duration_seconds":8,"downloadable":false}"#),
+                            msg("I1", "image", "", r#","attachment":{"filename":"x.jpg"}"#),
+                            msg("T1", "text", "so texto", ""),
+                        ];
+                        ("200 OK", format!(r#"{{"messages":[{}]}}"#, list.join(",")))
+                    }
+                    ("POST", "/api/media/content") if request_body.contains("\"V3\"") => ("404 Not Found", r#"{"error":"media key not available for message V3"}"#.to_string()),
+                    ("POST", "/api/media/content") => {
+                        wav = Some(voz::tests::tone_wav(16_000, 1, 1.0));
+                        ("200 OK", String::new())
+                    }
+                    _ => ("404 Not Found", r#"{"error":"not found"}"#.to_string()),
+                };
+                let bytes = wav.unwrap_or_else(|| body.into_bytes());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(&bytes);
+            }
+        });
+        (Provider::new(Kind::Pessoal, base, None).unwrap(), seen)
+    }
+
+    #[test]
+    fn voice_notes_become_text_in_the_copy_one_at_a_time_and_nothing_is_sent() {
+        let (provider, seen) = voice_bridge();
+        let path = temp("audios");
+        let tmp = path.parent().unwrap().join("voz-tmp");
+        let mut store = Store::open(&path, KEY).unwrap();
+        let first = block_on(fetch(&provider, &prefs(), &HashMap::new(), &HashMap::new(), None, NOW)).unwrap();
+        let jobs: Vec<voz::Job> = first.fetched.iter().flat_map(|f| voz::jobs_from(&f.messages)).collect();
+        // Só os áudios viram trabalho; a duração vem da ponte.
+        assert_eq!(jobs.iter().map(|j| (j.id.as_str(), j.seconds)).collect::<Vec<_>>(), [("V1", Some(12)), ("V2", Some(400)), ("V3", Some(8))]);
+        apply(&mut store, first.fetched);
+        let texts: Vec<String> = store.chat(A).unwrap().messages.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(texts, ["[áudio]", "[áudio]", "[áudio]", "[imagem]", "so texto"]);
+
+        // A fila: o curto de 12 s e o de 8 s antes do de 400 s.
+        let mut queue = voz::Queue::default();
+        for job in jobs {
+            assert!(queue.push(job));
+        }
+        let env = voz::Env { tmp_dir: tmp.clone(), ffmpeg: "ffmpeg-que-nao-existe-aqui".into(), transcribe: Arc::new(|samples: &[f32]| Some(format!("fala de {} amostras", samples.len()))) };
+        let mut order = vec![];
+        let mut codes = vec![];
+        while let Some(job) = queue.pop() {
+            order.push(job.id.clone());
+            match block_on(voz::process(&provider, &job, &env)) {
+                Ok(text) => assert!(store.set_text(&job.chat, &job.id, voz::label(&text))),
+                Err(code) => codes.push((job.id.clone(), code)),
+            }
+        }
+        assert_eq!(order, ["V1", "V3", "V2"]);
+        // V3 a ponte não tem mais: fica "[áudio]" e o motivo é só um código.
+        assert_eq!(codes, [("V3".to_string(), voz::Code::NotAvailable)]);
+        let texts: Vec<String> = store.chat(A).unwrap().messages.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(texts, ["[áudio] fala de 16000 amostras", "[áudio] fala de 16000 amostras", "[áudio]", "[imagem]", "so texto"]);
+        assert!(!tmp.exists(), "um WAV nunca toca o disco");
+
+        // A transcrição vai para a cópia cifrada: nem ela nem a conversa estão legíveis no arquivo.
+        store.save().unwrap();
+        let hay = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).to_string();
+        assert!(!hay.contains("fala de") && !hay.contains("so texto"));
+
+        // Uma nova leitura da mesma mensagem não desfaz a transcrição.
+        let again = block_on(fetch(&provider, &prefs(), &HashMap::new(), &HashMap::new(), None, NOW)).unwrap();
+        apply(&mut store, again.fetched);
+        assert_eq!(store.chat(A).unwrap().messages[0].text, "[áudio] fala de 16000 amostras");
+
+        // Só leitura: a ponte viu GET e os POST da rota de mídia (V1, V3 que ela recusou, e V2);
+        // nenhum outro método e nenhuma outra rota.
+        let log = seen.lock().unwrap().clone();
+        let posts: Vec<&String> = log.iter().filter(|r| !r.starts_with("GET ")).collect();
+        assert_eq!(posts.len(), 3, "{posts:?}");
+        for post in &posts {
+            assert!(post.starts_with("POST /api/media/content "), "{post}");
+            assert!(post.contains("chat_jid") && post.contains("message_id") && post.contains("max_bytes"));
+        }
+        for get in log.iter().filter(|r| r.starts_with("GET ")) {
+            assert!(get.starts_with("GET /api/chats") || get.starts_with("GET /api/messages"), "{get}");
+        }
+    }
+
+    #[test]
+    fn an_audio_longer_than_the_ceiling_is_never_downloaded() {
+        let (provider, seen) = voice_bridge();
+        let env = voz::Env { tmp_dir: temp("longo").parent().unwrap().join("voz-tmp"), ffmpeg: "x".into(), transcribe: Arc::new(|_| Some("x".into())) };
+        let job = voz::Job { chat: A.into(), id: "V9".into(), seconds: Some(voz::MAX_SECS + 1) };
+        assert_eq!(block_on(voz::process(&provider, &job, &env)), Err(voz::Code::TooLong));
+        assert!(seen.lock().unwrap().is_empty(), "nem chegou à ponte");
+    }
+
     #[test]
     fn an_unreadable_file_is_set_aside_not_deleted() {
         let path = temp("ilegivel");
@@ -1151,6 +1517,7 @@ mod tests {
         assert_eq!(pessoal.matches("log::line(").count(), 1, "pessoal.rs deve ter um único ponto de log: o audit");
         assert!(pessoal.contains("crate::log::line(audit_line("));
         assert_eq!(code(include_str!("store.rs")).matches("log::").count(), 0);
+        assert_eq!(code(include_str!("voz.rs")).matches("log::").count(), 0);
         for forbidden in ["println!", "eprintln!", "dbg!", "tracing::", "log::info", "log::warn", "log::error", "log::debug"] {
             assert!(!pessoal.contains(forbidden), "{forbidden}");
         }

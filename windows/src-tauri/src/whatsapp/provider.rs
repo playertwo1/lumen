@@ -13,6 +13,13 @@ use super::model::{self, Message};
 /// Ceiling for one answer of the gateway (a QR PNG is about 2 KB, a page of messages a few).
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 
+/// A única rota que não é GET e que a ponte pessoal pode chamar (J1.6): `POST /api/media/content`
+/// da ponte, que **lê** um anexo já recebido (baixa do WhatsApp para a pasta de mídia da própria
+/// ponte) e devolve os bytes, sem caminho de arquivo. Não envia nada a ninguém: o corpo é só
+/// `{chat_jid, message_id, max_bytes}`. Lido em `whatsapp-bridge/media_download.go`
+/// (`handleMediaContent`). Qualquer outro caminho, ou outro método, continua recusado.
+pub const MEDIA_CONTENT_PATH: &str = "/api/media/content";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WaError {
     /// Nothing answers at that URL.
@@ -72,7 +79,8 @@ pub struct Http {
     base: Url,
     headers: Vec<(&'static str, String)>,
     client: reqwest::Client,
-    /// A ponte pessoal só lê: qualquer método diferente de GET é recusado aqui, antes da rede.
+    /// A ponte pessoal só lê: qualquer método diferente de GET é recusado aqui, antes da rede. A
+    /// única exceção é o POST da rota de leitura de mídia (`MEDIA_CONTENT_PATH`).
     read_only: bool,
 }
 
@@ -94,8 +102,18 @@ impl Http {
         Ok(http)
     }
 
+    /// Num `Http` só leitura passam o GET e, só ele, o POST da rota exata de leitura de mídia.
+    fn allows(&self, method: &Method, path: &str, query: &[(&str, String)]) -> bool {
+        !self.read_only || *method == Method::GET || (*method == Method::POST && path == MEDIA_CONTENT_PATH && query.is_empty())
+    }
+
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
-        if self.read_only && method != Method::GET {
+        self.call_capped(method, path, query, body, timeout, MAX_ANSWER).await
+    }
+
+    /// Como `call`, com outro teto para a resposta (a mídia é maior que uma página de mensagens).
+    async fn call_capped(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration, cap: usize) -> Result<(Vec<u8>, u16), WaError> {
+        if !self.allows(&method, path, query) {
             return Err(WaError::Refused("A ponte pessoal só lê.".into()));
         }
         let url = endpoint(&self.base, path, query).ok_or(WaError::Unreachable)?;
@@ -112,7 +130,7 @@ impl Http {
             return Err(WaError::Unreachable);
         }
         let code = response.status().as_u16();
-        let data = crate::net::read_capped(response, MAX_ANSWER).await.map_err(|_| WaError::Unreachable)?;
+        let data = crate::net::read_capped(response, cap).await.map_err(|_| WaError::Unreachable)?;
         Ok((data, code))
     }
 
@@ -452,6 +470,22 @@ impl Provider {
         }
     }
 
+    /// Os bytes do anexo de uma mensagem já recebida (J1.6), até `max_bytes` (a ponte aceita no
+    /// máximo 25 MiB). É a única chamada não-GET da ponte pessoal e só lê: a ponte baixa o anexo do
+    /// WhatsApp e devolve o conteúdo; nada é enviado a ninguém.
+    pub async fn bridge_media(&self, chat: &str, message_id: &str, max_bytes: u64) -> Result<Vec<u8>, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"chat_jid": chat, "message_id": message_id, "max_bytes": max_bytes});
+                let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
+                let (data, code) = http.call_capped(Method::POST, MEDIA_CONTENT_PATH, &[], Some(body), Duration::from_secs(70), cap).await?;
+                Self::orbit_check(&data, code)?;
+                Ok(data)
+            }
+            _ => Err(WaError::Refused("sem leitura de mídia".into())),
+        }
+    }
+
     /// Sends a text to an existing chat; the new message's id when the gateway gives it.
     pub async fn send(&self, text: &str, chat: &str) -> Result<Option<String>, WaError> {
         match self {
@@ -628,6 +662,21 @@ mod tests {
             assert_eq!(answer.unwrap_err(), WaError::Refused("A ponte pessoal só lê.".into()));
         }
         assert_eq!(block_on(http.call(Method::GET, "/api/status", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+        // A exceção da J1.6 é só o POST da rota exata de leitura de mídia: ele chega à rede
+        // (porta fechada: Unreachable); nenhuma outra rota, variante do caminho ou outro método.
+        let media = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(media.unwrap_err(), WaError::Unreachable);
+        let refused = WaError::Refused("A ponte pessoal só lê.".into());
+        for path in ["/api/media/download", "/api/media/content/", "/api/media/content/x", "/api/media", "/api/sends", "/api/sends/file", "/api/auth/reconnect", "/api/admin/request-history", "/API/media/content", "//api/media/content"] {
+            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused, "{path}");
+        }
+        let with_query = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(with_query.unwrap_err(), refused);
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused);
+        }
         // O Orbit continua como era: o mesmo POST chegaria à rede (aqui, porta fechada).
         let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap() else { panic!() };
         assert_eq!(block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
