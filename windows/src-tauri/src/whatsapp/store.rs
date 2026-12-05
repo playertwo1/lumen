@@ -249,6 +249,10 @@ impl Store {
         self.data.items.drain(..extra);
     }
 
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.data.items.iter().find(|i| i.id == id)
+    }
+
     pub fn items(&self, chat: Option<&str>) -> Vec<&Item> {
         self.data.items.iter().filter(|i| chat.is_none_or(|c| i.chat == c)).collect()
     }

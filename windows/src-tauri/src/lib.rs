@@ -1393,6 +1393,8 @@ pub fn run() {
             whatsapp::pessoal::pessoal_set_no_read,
             whatsapp::pessoal::pessoal_erase_all,
             whatsapp::pessoal::pessoal_test,
+            whatsapp::kanban::kanban_board,
+            whatsapp::kanban::kanban_move,
             flow::flow_status,
             flow::flow_set_prefs,
             flow::flow_history,

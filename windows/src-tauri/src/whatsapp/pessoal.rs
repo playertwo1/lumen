@@ -437,7 +437,7 @@ pub fn audit_line(what: &'static str, chat: Option<&str>, n: usize) -> String {
     }
 }
 
-fn audit(what: &'static str, chat: Option<&str>, n: usize) {
+pub(super) fn audit(what: &'static str, chat: Option<&str>, n: usize) {
     crate::log::line(audit_line(what, chat, n));
 }
 
@@ -566,7 +566,7 @@ impl State {
     }
 }
 
-fn changed() {
+pub(super) fn changed() {
     let Some(app) = APP.get() else { return };
     let view = st().view();
     let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view);
@@ -607,6 +607,23 @@ fn save_store(s: &State) {
             audit("copia-nao-gravada", None, 0);
         }
     }
+}
+
+/// A cópia cifrada para a J2 (resumos, rascunhos, kanban): `None` enquanto ela não está aberta
+/// (WhatsApp pessoal desligado, ou o cofre do Windows sem chave).
+pub(super) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+    let mut s = st();
+    s.store.as_mut().map(f)
+}
+
+/// O mesmo, gravando o arquivo cifrado depois.
+pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+    let mut s = st();
+    let out = s.store.as_mut().map(f);
+    if out.is_some() {
+        save_store(&s);
+    }
+    out
 }
 
 /// Chamado uma vez na abertura do Lumen.
@@ -800,6 +817,12 @@ async fn cycle(gen: u64) {
     }
     kick_worker(gen);
     changed();
+    // J2: resumo e rascunho das conversas que esperam o dono (sem nada novo, nenhuma chamada).
+    if ready {
+        if let Some(app) = APP.get() {
+            super::resposta::spawn_after_cycle(app.clone());
+        }
+    }
 }
 
 // ── Os áudios (J1.6) ──────────────────────────────────────────────────────────
@@ -975,7 +998,7 @@ fn erase_all() {
 
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
+pub(super) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
 }
 
