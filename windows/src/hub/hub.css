@@ -5501,3 +5501,12 @@ button.hub-icon.tasks-cal-close {
 .kb-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .kb-move { max-width: 150px; }
 .kb-empty { padding: 10px 2px; }
+/* J2.4 e J2.7: rascunho editável no cartão, citações do resumo e recibo do "Aprovar". */
+.kb-draft-edit { width: 100%; box-sizing: border-box; border: 1px solid var(--hub-line); font: inherit; resize: vertical; }
+.kb-cite { all: unset; cursor: pointer; color: var(--hub-accent); font-weight: 600; padding: 0 2px; border-radius: 4px; }
+.kb-cite:hover, .kb-cite:focus-visible { background: var(--hub-accent-soft); }
+.kb-cite.gone { cursor: default; color: var(--hub-muted); }
+.kb-unverified { margin: 0 2px; }
+.kb-source { margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--hub-accent); border-radius: 6px; background: var(--hub-field); }
+.kb-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-receipt { overflow-wrap: anywhere; }
