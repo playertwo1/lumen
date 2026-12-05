@@ -233,6 +233,8 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::whatsapp::aprovar::tool())
             .expect("definição de aprovar resposta deve ser válida");
+        // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
+        crate::orbit::register(&mut registry);
         registry
     }
 

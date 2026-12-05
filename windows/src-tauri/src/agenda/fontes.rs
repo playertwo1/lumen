@@ -19,6 +19,7 @@ use crate::tasks::model::{days_from_civil, parse_date, utc_ms_from_local, TODO_T
 
 pub const SOURCE_GOOGLE: &str = "google";
 pub const SOURCE_CALCOM: &str = "calcom";
+pub const SOURCE_ORBIT: &str = "orbit";
 
 /// Um compromisso de qualquer fonte. `tz` é o fuso do próprio evento (IANA ou deslocamento); `None`
 /// quando a fonte não diz.

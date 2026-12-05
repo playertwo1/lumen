@@ -13,6 +13,7 @@ mod action_cards;
 mod agent_hooks;
 mod agent_usage;
 mod agenda;
+mod orbit;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
@@ -1402,6 +1403,12 @@ pub fn run() {
             agenda::agenda_create,
             agenda::agenda_plan,
             agenda::agenda_plan_accept,
+            orbit::orbit_board,
+            orbit::orbit_set_root,
+            orbit::orbit_clients,
+            orbit::orbit_open,
+            orbit::orbit_complete,
+            orbit::orbit_create,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,

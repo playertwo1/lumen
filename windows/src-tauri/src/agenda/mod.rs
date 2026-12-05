@@ -47,10 +47,10 @@ fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
 }
 
-/// As fontes de compromissos. A agenda do Orbit (J5) entra aqui: uma terceira linha, com uma
-/// implementação de `AgendaSource`; a visão, o plano e as propostas não mudam.
+/// As fontes de compromissos. A agenda do Orbit (J5.2) é a terceira linha; a visão, o plano e as
+/// propostas não mudam. Sem o Orbit configurado ou fora do ar ela responde "não conectada".
 fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
-    vec![Box::new(GoogleSource), Box::new(CalcomSource { app: app.clone() })]
+    vec![Box::new(GoogleSource), Box::new(CalcomSource { app: app.clone() }), Box::new(crate::orbit::OrbitSource)]
 }
 
 /// Todas as fontes conectadas responderam (as não conectadas não contam)?

@@ -9084,6 +9084,105 @@
     },
     "{count} min": {
       "pt-BR": "{count} min"
+    },
+    "Orbit (work)": {
+      "pt-BR": "Orbit (trabalho)"
+    },
+    "Orbit folder": {
+      "pt-BR": "Pasta do Orbit"
+    },
+    "Connect Orbit": {
+      "pt-BR": "Conectar o Orbit"
+    },
+    "Turn off Orbit": {
+      "pt-BR": "Desligar o Orbit"
+    },
+    "Orbit not connected. Choose the Orbit folder to see your work pendencies here.": {
+      "pt-BR": "Orbit não conectado. Escolha a pasta do Orbit para ver aqui as pendências do trabalho."
+    },
+    "Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.": {
+      "pt-BR": "Orbit não conectado: não foi possível abri-lo ou ele não respondeu. O resto do quadro segue funcionando."
+    },
+    "Due {date}": {
+      "pt-BR": "Prazo {date}"
+    },
+    "Overdue": {
+      "pt-BR": "Atrasada"
+    },
+    "{title}, already done": {
+      "pt-BR": "{title}, já concluída"
+    },
+    "{title}, due {date}": {
+      "pt-BR": "{title}, prazo {date}"
+    },
+    "{title}, no due date": {
+      "pt-BR": "{title}, sem prazo"
+    },
+    "This item changed in Orbit. Nothing was written. It is now: {state}": {
+      "pt-BR": "Este item mudou no Orbit. Nada foi gravado. Agora está: {state}"
+    },
+    "This item changed in Orbit and is no longer on the board. Nothing was written.": {
+      "pt-BR": "Este item mudou no Orbit e não está mais no quadro. Nada foi gravado."
+    },
+    "Complete in Orbit": {
+      "pt-BR": "Concluir no Orbit"
+    },
+    "Reply to PJ client": {
+      "pt-BR": "Responder cliente PJ"
+    },
+    "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.": {
+      "pt-BR": "Abre o Orbit. Nada é enviado daqui; as mensagens PJ passam só pelo Approval Gate do Orbit."
+    },
+    "Orbit opened. Nothing was sent.": {
+      "pt-BR": "Orbit aberto. Nada foi enviado."
+    },
+    "Completing…": {
+      "pt-BR": "Concluindo…"
+    },
+    "Pendency completed in Orbit.": {
+      "pt-BR": "Pendência concluída no Orbit."
+    },
+    "Could not complete: {error}": {
+      "pt-BR": "Não foi possível concluir: {error}"
+    },
+    "Pendency created in Orbit.": {
+      "pt-BR": "Pendência criada no Orbit."
+    },
+    "Could not create: {error}": {
+      "pt-BR": "Não foi possível criar: {error}"
+    },
+    "Created. Orbit warned of {count} similar pendencies.": {
+      "pt-BR": "Criada. O Orbit avisou de {count} pendências parecidas."
+    },
+    "Could not search: {error}": {
+      "pt-BR": "Não foi possível buscar: {error}"
+    },
+    "No client found.": {
+      "pt-BR": "Nenhum cliente encontrado."
+    },
+    "Client name": {
+      "pt-BR": "Nome do cliente"
+    },
+    "Choose the client": {
+      "pt-BR": "Escolha o cliente"
+    },
+    "What to do": {
+      "pt-BR": "O que fazer"
+    },
+    "Date (optional)": {
+      "pt-BR": "Data (opcional)"
+    },
+    "Time (optional)": {
+      "pt-BR": "Hora (opcional)"
+    },
+    "Create in Orbit": {
+      "pt-BR": "Criar no Orbit"
+    },
+    "New pendency in Orbit": {
+      "pt-BR": "Nova pendência no Orbit"
+    },
+    "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
+      "pt-BR": "Criada no Orbit pelo MCP dele; o Orbit registra na auditoria dele. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
     }
   }
 }
