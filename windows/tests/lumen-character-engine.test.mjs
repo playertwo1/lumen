@@ -13,7 +13,7 @@ const vite = await createServer({
   appType: "custom",
   server: { middlewareMode: true },
 });
-const { BotEngine, characterForAgent } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
+const { BotEngine, characterForAgent, keepsCharacterPalette } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
 after(() => vite.close());
 
 const states = ["idle", "working", "thinking", "searching", "approval", "question", "error", "finished", "ratelimit", "sleeping", "dizzy"];
@@ -82,6 +82,33 @@ test("mapeia todos os personagens pelos IDs reais e usa genérico como fallback"
   for (const [id, expected] of agents) assert.equal(characterForAgent(id), expected, id);
   assert.equal(characterForAgent(null), "generic");
   assert.equal(characterForAgent(undefined), "generic");
+});
+
+test("Claude, Codex e Antigravity conservam suas paletas e assinam seus desenhos", () => {
+  for (const id of ["integration_claude", "agent_claude-desktop", "agent_codex", "agent_antigravity"]) {
+    assert.equal(keepsCharacterPalette(characterForAgent(id)), true, id);
+  }
+  assert.equal(keepsCharacterPalette(characterForAgent("ai_openai")), false);
+  const codex = new BotEngine(); codex.setAgent("agent_codex");
+  const terminal = canvasProbe(); codex.draw(terminal.ctx, 96, 96);
+  assert.ok(terminal.ops.some((op) => op.op === "fillText" && String(op.args[0]).includes(">_")), "Codex mostra o cursor do terminal");
+  const comet = new BotEngine(); comet.setAgent("agent_antigravity");
+  const orbit = canvasProbe(); comet.draw(orbit.ctx, 96, 96);
+  assert.ok(orbit.ops.some((op) => op.op === "ellipse"), "Antigravity desenha a sua órbita elíptica");
+  const mini = new BotEngine(); mini.isMini = true; mini.setAgent("agent_codex");
+  const miniProbe = canvasProbe(); mini.draw(miniProbe.ctx, 22, 22);
+  assert.ok(miniProbe.calls() > 0);
+  assert.ok(!miniProbe.ops.some((op) => op.op === "fillText"), "mini mantém silhueta e rosto sem painel de texto");
+});
+
+test("a ilha e os mini bots usam CompassEngine em vez do renderer legado", async () => {
+  const [island, minis] = await Promise.all([
+    readFile(resolve(windowsRoot, "src/island/island.ts"), "utf8"),
+    readFile(resolve(windowsRoot, "src/mochi/minibots.ts"), "utf8"),
+  ]);
+  assert.match(island, /from "\.\.\/lumen\/compass-engine"/);
+  assert.match(minis, /from "\.\.\/lumen\/compass-engine"/);
+  assert.match(island, /idleAnimationPending/);
 });
 
 test("desenha todos os estados para todos os personagens a 22/96 px e DPR 1/1,5/2", () => {
@@ -208,7 +235,7 @@ test("desenha cada emote nos dois tamanhos sem erro para todos os personagens", 
 
 test("searching varre os olhos horizontalmente na pose de pensar; ratelimit e dizzy mantêm poses próprias", () => {
   const searchEngine = new BotEngine();
-  searchEngine.setAgent("integration_claude");
+  searchEngine.setAgent("agent_opencode");
   searchEngine.setState("searching", true);
   assert.equal(searchEngine.busy, true);
   const p0 = canvasProbe();
@@ -619,6 +646,39 @@ test("Grok, Hermes Desktop e Orca desenham silhuetas distintas com inércia secu
       noteProbe.ops.some((o) => o.op === "moveTo" && o.args[0] === 70.5),
       `${id} deve desenhar o gesto P3 da caderneta`,
     );
+  }
+});
+
+test("idle behaviors só disparam em idle/finished e sem repetição automática", () => {
+  const engine = new BotEngine();
+  engine.setAgent("agent_codex");
+  engine.setState("idle", true);
+  assert.equal(engine.triggerIdleAction("compile"), true);
+  assert.equal(engine.idleAction, "compile");
+  for (const state of ["working", "thinking", "question", "approval", "error"]) {
+    engine.setState(state, true);
+    assert.equal(engine.triggerIdleAction("hop"), false, `${state} bloqueia idle behavior`);
+  }
+  engine.setState("finished", true);
+  assert.equal(engine.triggerIdleAction("hop"), true, "finished é elegível");
+  engine.setState("idle", true);
+  engine.idlePreviousAction = "compile";
+  for (let i = 0; i < 30; i++) assert.notEqual(engine.pickIdleAction(), "compile");
+});
+
+test("ações idle respeitam reduced motion sem deslocamento ou partículas", () => {
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = { matchMedia: () => ({ matches: true }) };
+    const engine = new BotEngine(); engine.setAgent("agent_codex"); engine.setState("idle", true);
+    assert.equal(engine.triggerIdleAction("yawn"), true);
+    engine.update(0.1);
+    assert.equal(engine.ox, 0); assert.equal(engine.oy, 0);
+    assert.equal(engine.particles.length, 0);
+    const probe=canvasProbe(); engine.draw(probe.ctx,96,96);
+    assert.ok(probe.calls()>0);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
   }
 });
 
