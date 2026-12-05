@@ -5,7 +5,7 @@
 //   `promocao` e `notificacao`, nunca com bandeira, nunca o que a triagem recomenda manter, nunca o
 //   que o dono tirou de um grupo antes. Propor não move nada.
 // - Arquivar é sempre o clique do dono, uma mensagem por vez, só dos ids marcados que pertencem ao
-//   grupo atual. Cada uma entra no diário com o id do lote; o Desfazer do lote devolve todas.
+//   grupo atual. Cada tentativa é gravada antes do movimento; o Desfazer recupera também um lote interrompido.
 // - Apagar não existe aqui: continua o Excluir com confirmação em dois cliques da página Mail.
 //
 // Privacidade: o diário do lote não leva remetente nem assunto. Nada daqui é logado.
@@ -56,7 +56,10 @@ pub fn propose(items: &[Item], km: &KanbanMail) -> Vec<Group> {
 #[allow(async_fn_in_trait)]
 pub trait Mailbox {
     /// Move a mensagem para a pasta Arquivo da conta dela.
-    async fn archive(&self, entry_id: &str, account: &str) -> Result<(), String>;
+    async fn archive(
+        &self, entry_id: &str, account: &str,
+        before_move: impl FnOnce() -> Result<(), String> + Send,
+    ) -> Result<(), String>;
     /// Devolve a mensagem à Entrada da conta dela.
     async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String>;
 }
@@ -65,19 +68,31 @@ pub trait Mailbox {
 pub struct Archived {
     /// As que foram arquivadas, na ordem do grupo.
     pub done: Vec<Message>,
+    /// Há ao menos uma tentativa gravada (pode ter sido interrompida sem resposta).
+    pub recoverable: bool,
     /// A razão da parada, quando o lote parou antes do fim.
     pub failed: Option<String>,
 }
 
 /// Arquiva, uma por vez, as mensagens do grupo cujos ids o dono deixou marcados. Ids que não estão
 /// no grupo são ignorados. Para no primeiro erro (o que já foi arquivado fica em `done`).
-pub async fn archive_chosen<M: Mailbox>(mailbox: &M, group: &Group, chosen: &[String]) -> Archived {
+pub async fn archive_chosen<M: Mailbox>(
+    mailbox: &M,
+    group: &Group,
+    chosen: &[String],
+    mut record: impl FnMut(usize, &Message) -> Result<(), String> + Send,
+) -> Archived {
     let mut out = Archived::default();
-    for m in &group.messages {
+    for (index, m) in group.messages.iter().enumerate() {
         if !chosen.contains(&card_id(m)) {
             continue;
         }
-        match mailbox.archive(&m.entry_id, &m.account).await {
+        let result = mailbox.archive(&m.entry_id, &m.account, || {
+            record(index, m)?;
+            out.recoverable = true;
+            Ok(())
+        }).await;
+        match result {
             Ok(()) => out.done.push(m.clone()),
             Err(e) => {
                 out.failed = Some(e);
@@ -88,26 +103,21 @@ pub async fn archive_chosen<M: Mailbox>(mailbox: &M, group: &Group, chosen: &[St
     out
 }
 
-/// Anota o lote no diário, uma entrada por mensagem, sem remetente nem assunto.
-pub fn record_batch(store: &mut Store, batch: &str, now: i64, done: &[Message]) {
-    let entries = done
-        .iter()
-        .enumerate()
-        .map(|(n, m)| JournalEntry {
-            id: format!("{batch}-{n}"),
-            date: now,
-            account: m.account.clone(),
-            store_id: m.store_id.clone(),
-            entry_id: m.entry_id.clone(),
-            sender: String::new(),
-            subject: JOURNAL_SUBJECT.to_string(),
-            action: Action::Move(JOURNAL_FOLDER.to_string()),
-            reason: Reason::Manual,
-            undone: false,
-            batch: Some(batch.to_string()),
-        })
-        .collect();
-    store.record_many(entries);
+/// Registro local mínimo de uma tentativa, persistido antes de mover.
+pub fn record_attempt(store: &mut Store, batch: &str, now: i64, n: usize, m: &Message) -> Result<(), String> {
+    store.begin_batch_item(JournalEntry {
+        id: format!("{batch}-{n}"),
+        date: now,
+        account: m.account.clone(),
+        store_id: m.store_id.clone(),
+        entry_id: m.entry_id.clone(),
+        sender: String::new(),
+        subject: JOURNAL_SUBJECT.to_string(),
+        action: Action::Move(JOURNAL_FOLDER.to_string()),
+        reason: Reason::Manual,
+        undone: false,
+        batch: Some(batch.to_string()),
+    })
 }
 
 /// O lote mais recente que ainda tem mensagens a devolver: (id, quantas, quando).
@@ -162,23 +172,28 @@ mod tests {
         inbox: RefCell<BTreeSet<String>>,
         archive: RefCell<BTreeSet<String>>,
         fail_on: Option<String>,
+        lose_ack_on: Option<String>,
         calls: RefCell<Vec<String>>,
     }
 
     impl Fake {
         fn with(ids: impl IntoIterator<Item = String>) -> Fake {
-            Fake { inbox: RefCell::new(ids.into_iter().collect()), archive: RefCell::default(), fail_on: None, calls: RefCell::default() }
+            Fake { inbox: RefCell::new(ids.into_iter().collect()), archive: RefCell::default(), fail_on: None, lose_ack_on: None, calls: RefCell::default() }
         }
     }
 
     impl Mailbox for Fake {
-        async fn archive(&self, entry_id: &str, _account: &str) -> Result<(), String> {
+        async fn archive(&self, entry_id: &str, _account: &str, before_move: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
+            before_move()?;
             self.calls.borrow_mut().push(format!("archive {entry_id}"));
             if self.fail_on.as_deref() == Some(entry_id) {
                 return Err("MailCraft não respondeu".into());
             }
             if self.inbox.borrow_mut().remove(entry_id) {
                 self.archive.borrow_mut().insert(entry_id.to_string());
+                if self.lose_ack_on.as_deref() == Some(entry_id) {
+                    return Err("Resposta perdida após mover".into());
+                }
                 Ok(())
             } else {
                 Err("não está na Entrada".into())
@@ -186,7 +201,9 @@ mod tests {
         }
         async fn restore(&self, entry_id: &str, _account: &str) -> Result<(), String> {
             self.calls.borrow_mut().push(format!("restore {entry_id}"));
-            if self.archive.borrow_mut().remove(entry_id) {
+            if self.inbox.borrow().contains(entry_id) {
+                Ok(())
+            } else if self.archive.borrow_mut().remove(entry_id) {
                 self.inbox.borrow_mut().insert(entry_id.to_string());
                 Ok(())
             } else {
@@ -281,7 +298,7 @@ mod tests {
         let mut chosen = ids(&promo);
         let kept_out = chosen.remove(3);
         let kept_entry = promo.messages[3].entry_id.clone();
-        let out = run(archive_chosen(&fake, &promo, &chosen));
+        let out = run(archive_chosen(&fake, &promo, &chosen, |_, _| Ok(())));
         assert_eq!((out.done.len(), out.failed), (promo.messages.len() - 1, None));
         assert!(fake.inbox.borrow().contains(&kept_entry), "o item tirado do grupo continua na Entrada");
         assert!(!fake.calls.borrow().iter().any(|c| c == &format!("archive {kept_entry}")));
@@ -304,7 +321,7 @@ mod tests {
         // O id de uma conta (importante) e de outra conta: nem sendo pedidos saem.
         let stranger = items.iter().find(|i| i.category == "importante").map(|i| card_id(&i.message)).unwrap();
         let work = items.iter().find(|i| i.message.account == W).map(|i| card_id(&i.message)).unwrap();
-        let out = run(archive_chosen(&fake, &groups[0], &[stranger, work, "mail-0000000000000000".into()]));
+        let out = run(archive_chosen(&fake, &groups[0], &[stranger, work, "mail-0000000000000000".into()], |_, _| Ok(())));
         assert!(out.done.is_empty() && fake.calls.borrow().is_empty());
     }
 
@@ -314,9 +331,9 @@ mod tests {
         let groups = propose(&items, &km());
         let promo = groups[0].clone();
         let fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
-        let out = run(archive_chosen(&fake, &promo, &ids(&promo)));
         let mut store = Store::default();
-        record_batch(&mut store, "lote-1", 5_000, &out.done);
+        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| record_attempt(&mut store, "lote-1", 5_000, n, m)));
+        assert!(out.recoverable && out.failed.is_none());
         assert_eq!(store.journal.len(), promo.messages.len());
         assert_eq!(pending_batch(&store), Some(("lote-1".to_string(), promo.messages.len(), 5_000)));
         // O diário do lote não leva remetente nem assunto.
@@ -341,21 +358,78 @@ mod tests {
         let promo = propose(&items, &km())[0].clone();
         let mut fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
         fake.fail_on = Some(promo.messages[4].entry_id.clone());
-        let out = run(archive_chosen(&fake, &promo, &ids(&promo)));
+        let mut store = Store::default();
+        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| record_attempt(&mut store, "lote-2", 9, n, m)));
         assert_eq!(out.done.len(), 4);
         assert_eq!(out.failed.as_deref(), Some("MailCraft não respondeu"));
         assert_eq!(fake.archive.borrow().len(), 4, "parou no primeiro erro");
-        let mut store = Store::default();
-        record_batch(&mut store, "lote-2", 9, &out.done);
         // Uma delas já não está no Arquivo (o dono a moveu): as outras voltam mesmo assim.
         let moved_by_owner = out.done[1].entry_id.clone();
         fake.archive.borrow_mut().remove(&moved_by_owner);
         let undone = run(undo_batch(&fake, &batch_entries(&store, "lote-2")));
-        assert_eq!((undone.restored.len(), undone.failed), (3, 1));
+        assert_eq!((undone.restored.len(), undone.failed), (4, 1));
         for id in &undone.restored {
             store.mark_undone(id);
         }
         assert_eq!(pending_batch(&store).map(|p| p.1), Some(1), "a que falhou continua no lote para tentar de novo");
+    }
+
+    struct TestDir(std::path::PathBuf);
+    impl TestDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("lumen-cleanup-{}", crate::mail::new_id()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_failed_journal_write_stops_before_the_move() {
+        let items = mailbox_of_sixty();
+        let group = propose(&items, &km()).remove(0);
+        let fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
+        let root = TestDir::new();
+        let parent_is_file = root.0.join("not-a-directory");
+        std::fs::write(&parent_is_file, b"fixture").unwrap();
+        let mut store = Store::load(parent_is_file.join("mail"));
+        let out = run(archive_chosen(&fake, &group, &ids(&group), |n, m| {
+            record_attempt(&mut store, "blocked", 5, n, m)
+        }));
+        assert!(out.failed.is_some() && !out.recoverable);
+        assert!(store.journal.is_empty() && fake.calls.borrow().is_empty());
+        assert_eq!(fake.inbox.borrow().len(), 60);
+    }
+
+    #[test]
+    fn restart_recovers_the_move_whose_ack_was_lost() {
+        let items = mailbox_of_sixty();
+        let group = propose(&items, &km()).remove(0);
+        let mut fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
+        fake.lose_ack_on = Some(group.messages[1].entry_id.clone());
+        let root = TestDir::new();
+        let dir = root.0.join("mail");
+        let mut store = Store::load(dir.clone());
+        let out = run(archive_chosen(&fake, &group, &ids(&group), |n, m| {
+            record_attempt(&mut store, "interrupted", 5, n, m)
+        }));
+        assert!(out.recoverable && out.failed.is_some());
+        assert_eq!(out.done.len(), 1);
+        assert_eq!(fake.archive.borrow().len(), 2);
+        drop(store);
+
+        let mut loaded = Store::load(dir.clone());
+        loaded.clear_journal(); // Clearing ordinary history cannot discard the recovery entries.
+        assert_eq!(pending_batch(&loaded).map(|batch| batch.1), Some(2));
+        let outcome = run(undo_batch(&fake, &batch_entries(&loaded, "interrupted")));
+        assert_eq!((outcome.restored.len(), outcome.failed), (2, 0));
+        loaded.finish_undo(&outcome.restored).unwrap();
+        assert!(fake.archive.borrow().is_empty());
+        assert!(pending_batch(&Store::load(dir)).is_none());
     }
 
     #[test]
