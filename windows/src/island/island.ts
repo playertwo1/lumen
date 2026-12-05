@@ -91,6 +91,9 @@ const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
 
 const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
 
+/** Frame interval at rest, 30 fps (a frame a bit sooner than this is skipped). */
+const REST_FRAME_MS = 1000 / 30 - 2;
+
 export class Island {
   readonly fsm = new IslandStateMachine();
   /** Mochi on the desktop: his life cycle and the drag out of the island. */
@@ -1796,14 +1799,24 @@ export class Island {
 
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
+  /** True while the loop is alive only for the resting animations (breathing, idle actions). */
+  private restOnly = false;
+
   ensureRunning() {
     if (this.running) return;
     this.running = true;
+    this.restOnly = false;
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
   }
 
   private frame = (nowMs: number) => {
+    // At rest only the breathing and the idle actions animate: 30 fps is plenty,
+    // so a frame that comes sooner is skipped (dt keeps adding up in lastFrame).
+    if (this.restOnly && !this.dirty && nowMs - this.lastFrame < REST_FRAME_MS) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
 
@@ -1865,12 +1878,15 @@ export class Island {
       this.width.animating || this.height.animating || this.radius.animating;
     const botMoving = !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
     // Closed, only the folding — and Mochi reaching his place in the closed island.
+    const awake = State.mode !== "hidden" && (settling ||
+      !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
+      greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating);
+    const restingAnimation = State.mode !== "hidden" && this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1";
+    this.restOnly = restingAnimation && !awake;
     const busy = State.mode === "hidden"
       ? settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
         (botMoving || nowMs < this.closedAwakeUntil))
-      : settling ||
-        !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || (this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1") || UploadSeq.isActive || viewAnimating;
+      : awake || restingAnimation;
 
     if (busy) {
       requestAnimationFrame(this.frame);
