@@ -1,0 +1,443 @@
+// O `tick` do pró-ativo (J6): lê a cópia cifrada e o estado, acha o que está devido, passa pela dose
+// e devolve o que sai agora. Não faz E/S, não chama modelo e não escreve em log: quem chama (em
+// `mod.rs`) guarda o estado e entrega. O relógio entra em `Env`, então os testes usam um falso.
+//
+// O que é devido é recalculado a cada ciclo; só o que **já saiu** fica no estado (a chave de cada
+// aviso). Assim, reiniciar o Lumen ou fechar o silêncio nunca repete nem perde aviso.
+
+use super::dose::{Doser, Due, Kind};
+use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::promessa::{self, When};
+use super::sugestao::{self, Mine};
+use crate::agenda::extrai::{self, Ctx};
+use crate::agenda::plano;
+use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
+use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::resposta::{self, Effective, Status};
+use crate::whatsapp::store::Store;
+
+const HOUR_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+/// As sugestões são varridas no máximo a cada 30 min.
+pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
+/// Só mensagens do dono das últimas 2 semanas viram promessa.
+const PROMISE_WINDOW_MS: i64 = 14 * DAY_MS;
+/// A leitura recua um pouco: uma mensagem pode entrar na cópia depois do instante em que foi enviada.
+const SCAN_OVERLAP_MS: i64 = 10 * 60_000;
+
+pub struct Env<'a> {
+    pub now_ms: i64,
+    pub zone: &'a str,
+    pub quota: Status,
+    /// Os ids das propostas de evento da J4 ainda não tratadas; `Some` só quando é hora de varrer.
+    pub proposals: Option<&'a [String]>,
+}
+
+#[derive(Debug, Default)]
+pub struct Released {
+    pub urgent: Vec<Aviso>,
+    pub group: Vec<Aviso>,
+    /// O estado mudou: vale gravar o arquivo.
+    pub changed: bool,
+}
+
+impl Released {
+    pub fn count(&self) -> usize {
+        self.urgent.len() + self.group.len()
+    }
+}
+
+pub fn wants_suggestions(state: &State, now_ms: i64) -> bool {
+    now_ms.saturating_sub(state.suggest_ms) >= SUGGEST_EVERY_MS
+}
+
+/// `aaaa-mm-dd` do instante, no fuso do dono.
+pub fn day_string(ms: i64, zone: &str) -> String {
+    let (y, m, d, _, _) = local_parts_at(ms, zone);
+    extrai::date_string((y, m, d))
+}
+
+fn day_before(day: &str) -> Option<String> {
+    let (y, m, d) = parse_date(day)?;
+    Some(extrai::date_string(civil_from_days(days_from_civil(y, m, d) - 1)))
+}
+
+// ── J6.2: ler as promessas do dono ────────────────────────────────────────────
+
+fn scan_promises(store: &Store, state: &mut State, env: &Env) {
+    let from = state.scan_ms.saturating_sub(SCAN_OVERLAP_MS);
+    let today = day_string(env.now_ms, env.zone);
+    let yesterday = day_before(&today).unwrap_or_else(|| today.clone());
+    for chat in store.chat_ids() {
+        let Some(copy) = store.chat(&chat) else { continue };
+        let chat_id = kanban::card_id(&chat);
+        for m in copy.messages.iter().filter(|m| m.from_me && m.ts > from && m.ts <= env.now_ms && env.now_ms - m.ts <= PROMISE_WINDOW_MS) {
+            let id = hash_id("pr", &format!("{chat}/{}", m.id));
+            if state.promises.iter().any(|p| p.id == id) {
+                continue;
+            }
+            // "amanhã" vale em relação a quando o dono disse, não a quando se leu.
+            let Some(when) = promessa::detect(&m.text, Ctx { now_ms: m.ts, zone: env.zone }) else { continue };
+            let (date, why) = match when {
+                When::Clear(date) if date < yesterday => continue, // venceu há mais de um dia: velho demais para cobrar
+                When::Clear(date) => (Some(date), None),
+                When::Missing(why) => (None, Some(why.to_string())),
+            };
+            state.push_promise(Promise { id, chat_id: chat_id.clone(), msg_id: m.id.clone(), date, why, state: PState::Open, at_ms: m.ts });
+        }
+    }
+    state.scan_ms = env.now_ms;
+}
+
+/// O dono preenche a data de uma promessa sem data (ou a corrige). Só `aaaa-mm-dd` que existe e
+/// não é de antes de hoje.
+pub fn set_promise_date(state: &mut State, id: &str, date: &str, now_ms: i64, zone: &str) -> Result<(), &'static str> {
+    parse_date(date).ok_or("data inválida")?;
+    if date < day_string(now_ms, zone).as_str() {
+        return Err("data no passado");
+    }
+    let promise = state.promise_mut(id).ok_or("promessa não encontrada")?;
+    if !matches!(promise.state, PState::Open) {
+        return Err("promessa já tratada");
+    }
+    promise.date = Some(date.to_string());
+    promise.why = None;
+    Ok(())
+}
+
+// ── Os devidos ────────────────────────────────────────────────────────────────
+
+struct Pending {
+    due: Due,
+    chat_id: String,
+    ref_id: String,
+}
+
+fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
+    Pending { due: Due { key, kind }, chat_id: chat_id.to_string(), ref_id: ref_id.to_string() }
+}
+
+/// J6.1: a conversa que precisa de resposta (mesma regra do quadro) e está sem resposta há mais que
+/// o limite, uma vez por mensagem.
+fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
+    for chat in store.chat_ids() {
+        if kanban::column_of(store, &chat) != Some(Column::NeedsYou) || resposta::effective(store, &chat) != Effective::Needs {
+            continue;
+        }
+        let Some(last) = store.chat(&chat).and_then(|c| c.messages.last()) else { continue };
+        let chat_id = kanban::card_id(&chat);
+        let limit_ms = state.limit_hours(&chat_id) * HOUR_MS;
+        let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
+        if env.now_ms.saturating_sub(last.ts) >= limit_ms && !state.has_key(&key) {
+            out.push(pending(Kind::Waiting, key, &chat_id, &last.id));
+        }
+    }
+}
+
+fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
+    let today = day_string(env.now_ms, env.zone);
+    for p in state.promises.iter().filter(|p| p.state == PState::Open) {
+        let Some(date) = &p.date else { continue };
+        let key = format!("promessa:{}", p.id);
+        if date.as_str() <= today.as_str() && !state.has_key(&key) {
+            out.push(pending(Kind::Promise, key, &p.chat_id, &p.id));
+        }
+    }
+}
+
+/// J6.3: as sugestões, só na hora de varrer.
+fn suggestions(store: &Store, state: &State, env: &Env, proposals: &[String], out: &mut Vec<Pending>) {
+    for id in proposals {
+        let key = format!("sug:agenda:{id}");
+        if !state.has_key(&key) {
+            out.push(pending(Kind::Suggestion, key, "", id));
+        }
+    }
+    let mut mine: Vec<(String, String, i64, String)> = Vec::new();
+    for chat in store.chat_ids() {
+        let Some(copy) = store.chat(&chat) else { continue };
+        let chat_id = kanban::card_id(&chat);
+        mine.extend(copy.messages.iter().filter(|m| m.from_me).map(|m| (chat_id.clone(), m.id.clone(), m.ts, m.text.clone())));
+    }
+    let views: Vec<Mine> = mine.iter().map(|(c, id, ts, text)| Mine { chat_id: c, msg_id: id, ts: *ts, text }).collect();
+    for rep in sugestao::repeated(&views, env.now_ms) {
+        let key = format!("sug:{}", rep.key);
+        if !state.has_key(&key) {
+            out.push(pending(Kind::Suggestion, key, &rep.chat_id, &rep.msg_id));
+        }
+    }
+}
+
+/// Um ciclo. Lê a cópia, atualiza o estado e devolve o que sai agora.
+pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> Released {
+    let before = state.clone();
+    scan_promises(store, state, env);
+    let mut devidos: Vec<Pending> = Vec::new();
+    waiting(store, state, env, &mut devidos);
+    promises_due(state, env, &mut devidos);
+    if let Some(list) = env.proposals {
+        suggestions(store, state, env, list, &mut devidos);
+        state.suggest_ms = env.now_ms;
+    }
+    // J6.5: sem cota nas duas assinaturas, o Lumen avisa uma vez e para de analisar (nenhuma análise
+    // da J6 usa o modelo; se uma usar, ela só roda com `quota != NoQuota`).
+    if env.quota == Status::NoQuota {
+        if !state.quota_told {
+            devidos.push(pending(Kind::Quota, "cota".into(), "", ""));
+        }
+    } else {
+        state.quota_told = false;
+    }
+
+    let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
+    let release = doser.release(devidos.iter().map(|p| p.due.clone()).collect(), env.now_ms, env.zone, quiet);
+    let mut out = Released::default();
+    for (list, urgent) in [(&release.now, true), (&release.group, false)] {
+        for due in list {
+            let Some(p) = devidos.iter().find(|p| p.due.key == due.key) else { continue };
+            let aviso = Aviso { key: due.key.clone(), kind: due.kind, chat_id: p.chat_id.clone(), ref_id: p.ref_id.clone(), at_ms: env.now_ms, state: AState::New };
+            match due.kind {
+                Kind::Promise => {
+                    if let Some(promise) = state.promise_mut(&p.ref_id) {
+                        promise.state = PState::Reminded;
+                    }
+                }
+                Kind::Quota => state.quota_told = true,
+                _ => {}
+            }
+            state.push_aviso(aviso.clone());
+            if urgent { out.urgent.push(aviso) } else { out.group.push(aviso) }
+        }
+    }
+    out.changed = out.count() > 0 || before != *state;
+    out
+}
+
+/// O silêncio de hoje, para a tela mostrar "agora é silêncio".
+pub fn is_quiet(state: &State, now_ms: i64, zone: &str) -> bool {
+    plano::in_quiet(now_ms, zone, super::dose::quiet_of(state.quiet_start, state.quiet_end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proativo::dose::tests::{FakeClock, ZONE};
+    use crate::proativo::dose::Clock;
+    use crate::whatsapp::resposta::KIND_COLUMN;
+    use crate::whatsapp::store::StoredMessage;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const A: &str = "5500000000001@s.whatsapp.net";
+    const B: &str = "5500000000002@s.whatsapp.net";
+
+    fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
+        StoredMessage { id: id.into(), sender: if from_me { "me".into() } else { "x".into() }, sender_name: String::new(), text: text.into(), ts, from_me }
+    }
+
+    fn store() -> Store {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("lumen-proativo-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Store::open(&dir.join("pessoal.lumen"), [9u8; 32]).unwrap()
+    }
+
+    struct Rig {
+        store: Store,
+        state: State,
+        doser: Doser,
+        clock: FakeClock,
+        quota: Status,
+    }
+
+    impl Rig {
+        fn new(clock: FakeClock) -> Rig {
+            Rig { store: store(), state: State::default(), doser: Doser::default(), clock, quota: Status::Ok }
+        }
+        fn tick(&mut self) -> Released {
+            self.tick_with(None)
+        }
+        fn tick_with(&mut self, proposals: Option<&[String]>) -> Released {
+            let env = Env { now_ms: self.clock.now_ms(), zone: ZONE, quota: self.quota, proposals };
+            tick(&self.store, &mut self.state, &mut self.doser, &env)
+        }
+        fn at(&self, y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
+            crate::tasks::model::utc_ms_from_local(y, m, d, h, min, ZONE)
+        }
+    }
+
+    #[test]
+    fn the_waiting_notice_leaves_at_4_hours_and_only_once_per_message() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana Sintetica", vec![msg("a1", false, "Pode mandar o contrato até sexta?", sent)]);
+        rig.clock.advance_min(239);
+        assert_eq!(rig.tick().count(), 0, "3h59 ainda não");
+        rig.clock.advance_min(1);
+        let out = rig.tick();
+        assert_eq!((out.urgent.len(), out.group.len()), (1, 0), "4h: passa na hora");
+        assert_eq!(out.urgent[0].kind, Kind::Waiting);
+        rig.clock.advance_min(30);
+        assert_eq!(rig.tick().count(), 0, "a mesma mensagem não avisa de novo");
+        // Mensagem nova da outra pessoa: um aviso novo depois de mais 4 h.
+        let second = rig.clock.now_ms();
+        rig.store.upsert(A, "", vec![msg("a2", false, "E então?", second)]);
+        rig.clock.advance_min(239);
+        assert_eq!(rig.tick().count(), 0);
+        rig.clock.advance_min(1);
+        assert_eq!(rig.tick().urgent.len(), 1);
+    }
+
+    #[test]
+    fn the_limit_can_be_changed_per_conversation_and_a_moved_card_does_not_warn() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana Sintetica", vec![msg("a1", false, "Preciso do orçamento hoje", sent)]);
+        rig.store.upsert(B, "Bruno Sintetico", vec![msg("b1", false, "Preciso da nota fiscal hoje", sent)]);
+        rig.state.limits.insert(kanban::card_id(A), 2);
+        rig.clock.advance_min(120);
+        let out = rig.tick();
+        assert_eq!(out.urgent.len(), 1, "só a de limite 2 h");
+        // O dono move o cartão do Bruno para "Feito": nunca avisa.
+        resposta::put(&mut rig.store, KIND_COLUMN, B, "feito".into(), rig.clock.now_ms());
+        rig.clock.advance_min(300);
+        assert_eq!(rig.tick().count(), 0);
+    }
+
+    #[test]
+    fn a_conversation_the_owner_answered_or_that_needs_no_reply_never_warns() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana", vec![msg("a1", false, "Pode mandar?", sent), msg("a2", true, "Mando já", sent + 1000)]);
+        rig.store.upsert(B, "Bruno", vec![msg("b1", false, "obrigado", sent)]);
+        rig.clock.advance_min(600);
+        assert_eq!(rig.tick().count(), 0);
+    }
+
+    #[test]
+    fn nothing_leaves_in_the_quiet_hours_and_the_notice_comes_after_7() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 20, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana", vec![msg("a1", false, "Pode mandar o contrato?", sent)]);
+        let mut out_of_quiet = 0;
+        // das 20h às 6h59, a cada 30 min: o devido (4 h = 0h) cai no silêncio.
+        for _ in 0..22 {
+            rig.clock.advance_min(30);
+            if rig.tick().count() > 0 {
+                out_of_quiet += 1;
+            }
+            if rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0) {
+                break;
+            }
+        }
+        // O aviso saiu exatamente uma vez, e só às 7h (o silêncio acaba, não antes).
+        assert_eq!(out_of_quiet, 1);
+        assert!(rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0));
+        assert!(rig.state.has_key(&format!("espera:{}:{}", kanban::card_id(A), hash_id("m", "a1"))));
+    }
+
+    #[test]
+    fn a_promise_is_remembered_on_the_right_day_and_only_once() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0)); // quarta
+        let said = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana Sintetica", vec![msg("a1", false, "Consegue o contrato?", said - 60_000), msg("a2", true, "te envio o contrato dia 4", said)]);
+        let first = rig.tick();
+        assert_eq!(first.count(), 0, "a promessa vira cartão, não aviso");
+        assert_eq!(rig.state.promises.len(), 1);
+        assert_eq!(rig.state.promises[0].date.as_deref(), Some("2026-12-04"));
+        rig.clock.advance_min(24 * 60); // quinta
+        assert_eq!(rig.tick().count(), 0, "o dia ainda não chegou");
+        rig.clock.advance_min(24 * 60 - 3 * 60 + 5); // sexta 07h05
+        let day = rig.tick();
+        assert_eq!(day.count(), 1, "sexta: lembrete");
+        assert_eq!(day.group[0].kind, Kind::Promise);
+        assert_eq!(rig.state.promises[0].state, PState::Reminded);
+        rig.clock.advance_min(600);
+        assert_eq!(rig.tick().count(), 0, "lembrou uma vez só");
+    }
+
+    #[test]
+    fn an_ambiguous_promise_waits_for_the_owner_to_fill_the_date() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0));
+        let said = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana", vec![msg("a1", true, "te mando sexta", said)]);
+        rig.tick();
+        let p = rig.state.promises[0].clone();
+        assert!(p.date.is_none() && p.why.is_some());
+        rig.clock.advance_min(7 * 24 * 60);
+        assert_eq!(rig.tick().count(), 0, "sem data nunca lembra");
+        let now = rig.clock.now_ms();
+        assert!(set_promise_date(&mut rig.state, &p.id, "2020-01-01", now, ZONE).is_err());
+        assert!(set_promise_date(&mut rig.state, &p.id, "amanhã", now, ZONE).is_err());
+        assert!(set_promise_date(&mut rig.state, &p.id, "2026-12-09", now, ZONE).is_ok());
+        let out = rig.tick();
+        assert_eq!(out.count(), 1, "preenchida, é lembrada no dia");
+    }
+
+    #[test]
+    fn an_old_promise_and_other_peoples_words_are_not_collected() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 20, 10, 0));
+        let now = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg("a1", true, "te mando amanhã", now - 5 * 24 * 3_600_000), // venceu há 4 dias
+                msg("a2", false, "te mando amanhã", now - 60_000),            // é da outra pessoa
+            ],
+        );
+        rig.tick();
+        assert!(rig.state.promises.is_empty());
+    }
+
+    #[test]
+    fn low_quota_warns_once_and_again_only_after_the_quota_came_back() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        rig.quota = Status::NoQuota;
+        assert_eq!(rig.tick().group.len(), 1);
+        rig.clock.advance_min(240);
+        assert_eq!(rig.tick().count(), 0, "avisa uma vez");
+        rig.quota = Status::Ok;
+        rig.clock.advance_min(240);
+        rig.tick();
+        rig.quota = Status::NoQuota;
+        rig.clock.advance_min(240);
+        let again = rig.tick();
+        assert_eq!(again.group.len(), 1);
+        assert_eq!(again.group[0].kind, Kind::Quota);
+    }
+
+    #[test]
+    fn suggestions_become_cards_once_and_a_repeated_answer_is_found() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let week = 7 * 24 * 3_600_000;
+        let now = rig.clock.now_ms();
+        let same = "Bom dia! Segue o link da reunião semanal.";
+        rig.store.upsert(A, "Ana", vec![msg("r1", true, same, now - 3 * week), msg("r2", true, same, now - 2 * week), msg("r3", true, same, now - week)]);
+        let proposals = vec!["ev-0123".to_string()];
+        assert!(wants_suggestions(&rig.state, now));
+        let out = rig.tick_with(Some(&proposals));
+        assert_eq!(out.group.len(), 2, "uma de agenda e uma de repetição, num só grupo");
+        assert!(!wants_suggestions(&rig.state, now + 60_000));
+        rig.clock.advance_min(31);
+        assert!(wants_suggestions(&rig.state, rig.clock.now_ms()));
+        assert_eq!(rig.tick_with(Some(&proposals)).count(), 0, "cada sugestão vira cartão uma vez");
+    }
+
+    #[test]
+    fn a_sync_in_the_middle_does_not_repeat_what_already_left_after_a_restart() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(A, "Ana", vec![msg("a1", false, "Pode mandar o contrato?", sent)]);
+        rig.clock.advance_min(240);
+        assert_eq!(rig.tick().count(), 1);
+        // Reinício: o estado volta do arquivo, o dosador começa do zero.
+        let dir = std::env::temp_dir().join(format!("lumen-proativo-restart-{}", std::process::id()));
+        assert!(crate::proativo::estado::save_to(&dir, &rig.state));
+        rig.state = crate::proativo::estado::load_from(&dir);
+        rig.doser = Doser::default();
+        let _ = std::fs::remove_dir_all(&dir);
+        rig.clock.advance_min(60);
+        assert_eq!(rig.tick().count(), 0);
+    }
+}

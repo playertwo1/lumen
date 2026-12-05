@@ -831,6 +831,8 @@ async fn cycle(gen: u64) {
     if ready {
         if let Some(app) = APP.get() {
             super::resposta::spawn_after_cycle(app.clone());
+            // J6: avisos, promessas e sugestões, no mesmo ciclo (sem timer novo).
+            crate::proativo::after_cycle(app);
         }
     }
 }

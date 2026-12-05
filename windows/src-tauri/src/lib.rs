@@ -14,6 +14,7 @@ mod agent_hooks;
 mod agent_usage;
 mod agenda;
 mod orbit;
+mod proativo;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
@@ -1409,6 +1410,12 @@ pub fn run() {
             orbit::orbit_open,
             orbit::orbit_complete,
             orbit::orbit_create,
+            proativo::proativo_view,
+            proativo::proativo_dismiss,
+            proativo::proativo_promise_close,
+            proativo::proativo_promise_date,
+            proativo::proativo_set_limit,
+            proativo::proativo_set_quiet,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,

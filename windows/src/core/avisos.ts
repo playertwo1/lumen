@@ -1,0 +1,153 @@
+// Os avisos do Lumen pró-ativo (J6): a parte pura. A página "Avisos" do Hub (hub/pages/avisos.ts) e a
+// ilha desenham o que estas funções projetam. Quem decide o que avisar, quando e com que dose é o
+// Rust (src-tauri/src/proativo/); aqui só se rotula e se chama o comando, sem DOM e sem timer.
+// O pró-ativo propõe: nada daqui grava ou envia algo a alguém, e o texto de conversa só entra na tela
+// como texto (textContent).
+
+import { invoke } from "@tauri-apps/api/core";
+import { IS_TAURI } from "./bridge";
+import { t } from "../i18n/i18n";
+
+export type AvisoKind = "waiting" | "promise" | "suggestion" | "quota";
+export type PromiseState = "open" | "reminded" | "done" | "dismissed";
+
+export interface Aviso {
+  id: string;
+  kind: AvisoKind;
+  /** "agenda" ou "rotina" nas sugestões; vazio nas outras. */
+  sub: "agenda" | "rotina" | "";
+  atMs: number;
+  name: string;
+  text: string;
+  hasDraft: boolean;
+  promiseId: string;
+}
+
+export interface ContextMessage {
+  who: "me" | "them";
+  text: string;
+}
+
+export interface PromiseCard {
+  id: string;
+  name: string;
+  /** `aaaa-mm-dd`; `null` enquanto o dono não preenche. */
+  date: string | null;
+  why: string | null;
+  state: PromiseState;
+  said: string;
+  context: ContextMessage[];
+}
+
+export interface ChatLimit {
+  chatId: string;
+  name: string;
+  hours: number;
+}
+
+export interface AvisosView {
+  avisos: Aviso[];
+  promises: PromiseCard[];
+  chats: ChatLimit[];
+  quietStart: number;
+  quietEnd: number;
+  isQuiet: boolean;
+  defaultHours: number;
+  groupHours: number;
+  brain: "ok" | "noQuota" | "noBrain" | "idle";
+}
+
+/** O que a ilha recebe a cada dose: só contagens. */
+export interface IslandNotice {
+  waiting: number;
+  others: number;
+}
+
+export type AvisosResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<AvisosResult<T>> {
+  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
+  try {
+    return { ok: true, value: await invoke<T>(cmd, args) };
+  } catch (err) {
+    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
+  }
+}
+
+export const AvisosBridge = {
+  view: () => ask<AvisosView>("proativo_view"),
+  dismiss: (id: string) => ask<AvisosView>("proativo_dismiss", { id }),
+  closePromise: (id: string, done: boolean) => ask<AvisosView>("proativo_promise_close", { id, done }),
+  setPromiseDate: (id: string, date: string) => ask<AvisosView>("proativo_promise_date", { id, date }),
+  setLimit: (chatId: string, hours: number) => ask<AvisosView>("proativo_set_limit", { chatId, hours }),
+  setQuiet: (start: number, end: number) => ask<AvisosView>("proativo_set_quiet", { start, end }),
+};
+
+/** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
+export const MIN_HOURS = 1;
+export const MAX_HOURS = 72;
+
+export function clampHours(value: number): number {
+  if (!Number.isFinite(value)) return MIN_HOURS;
+  return Math.min(MAX_HOURS, Math.max(MIN_HOURS, Math.round(value)));
+}
+
+/** "4 h" / "1 h". */
+export function hoursLabel(hours: number): string {
+  return t("{count} h", { count: String(hours) });
+}
+
+/** A frase do aviso na lista; o nome da conversa só aparece aqui, nunca no toast. */
+export function avisoTitle(a: Aviso): string {
+  const who = a.name || t("A conversation");
+  switch (a.kind) {
+    case "waiting":
+      return t("{name} is waiting for your reply", { name: who });
+    case "promise":
+      return t("You promised {name}", { name: who });
+    case "suggestion":
+      return a.sub === "agenda" ? t("This looks like an appointment. Create it?") : t("You send this same reply every week");
+    case "quota":
+      return t("Low quota: Lumen stopped analysing");
+  }
+}
+
+/** A nota de baixo do aviso. */
+export function avisoNote(a: Aviso): string {
+  switch (a.kind) {
+    case "waiting":
+      return a.hasDraft ? t("A draft is ready on the board.") : t("No draft yet. Open the board to see the summary.");
+    case "promise":
+      return t("Today is the day. Mark it done or dismiss it.");
+    case "suggestion":
+      return a.sub === "agenda"
+        ? t("Open the Agenda to review the proposed event. Nothing is created without your click.")
+        : t("Maybe this deserves a routine. Nothing was changed.");
+    case "quota":
+      return t("Both subscriptions are under 10%. Analyses resume when the quota returns.");
+  }
+}
+
+/** O que ainda falta numa promessa, ou a data legível. */
+export function promiseWhen(p: PromiseCard): string {
+  if (!p.date) return t("No date yet: choose one");
+  const [y, m, d] = p.date.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+export function openPromises(list: PromiseCard[]): PromiseCard[] {
+  return list.filter((p) => p.state === "open" || p.state === "reminded");
+}
+
+/** O texto de um aviso na ilha: só contagem, nunca nome nem conversa. */
+export function islandText(n: IslandNotice): string {
+  if (n.waiting > 0 && n.others === 0) {
+    return n.waiting === 1 ? t("Lumen: a conversation is waiting") : t("Lumen: {count} conversations are waiting", { count: String(n.waiting) });
+  }
+  return t("Lumen: {count} new notices", { count: String(n.waiting + n.others) });
+}
+
+/** "7" -> "7h". */
+export function hourLabel(hour: number): string {
+  return `${hour}h`;
+}
