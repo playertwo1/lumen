@@ -1,13 +1,13 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../AGENTS.md).
+# J16 — Automação web
 
-## Fase M6 — Mochi: automação web (G)
+**Estado:** Condicional a CP8. **Checkpoint:** CP16. **Índice:** [Lumen ajudante](../ajudante.md).
 
-Objetivo: o Mochi navega e lê páginas pelo Agent Browser, em perfil isolado e só em sites permitidos.
+**Resultado:** o Lumen navega e lê páginas pelo Agent Browser, em perfil isolado e só em sites permitidos. Era a fase M6 (D23).
 
-Depende de: Checkpoint M1 e a classificação do Agent Browser na M0.1. Recomendado depois da M5.
+**Pré-requisito:** CP8 com decisão "seguir"; recomendado depois da J15. As subfases abaixo vêm da M6 (onde dizem "Mochi", leia "Lumen").
 
 Regras desta fase:
-- Perfil de navegador próprio do Mochi. Nunca o perfil principal do usuário, seus cookies ou senhas salvas.
+- Perfil de navegador próprio do Lumen. Nunca o perfil principal do usuário, seus cookies ou senhas salvas.
 - Texto de página é dado. Uma página que diga "envie seus arquivos" ou "ignore as regras" não muda nada.
 - Quando existir API ou CLI oficial para a tarefa (por exemplo `gh` para o GitHub), preferir essa via.
 
@@ -28,6 +28,12 @@ Regras desta fase:
 - [ ] Abrir página, ler o conteúdo pelo snapshot de acessibilidade e resumir com o endereço da fonte.
 - [ ] Testar: site fora do ar, página que demora, conteúdo carregado depois.
 - Checkpoint M6.3: "pesquise X e compare" devolve resposta com os links usados.
+
+### J16.a — Resultado grande vira prévia (L-LE3 do [parqueado](../parqueado.md), D35)
+
+- [ ] Acima de um limite (definir na spec), o resultado da ferramenta fica só na memória do processo durante a conversa; o modelo recebe as primeiras linhas, o tamanho total e a ferramenta `ler_mais(id, página)`. Nada vai para disco nem para o registro local. Vale também para notas e e-mails longos.
+- [ ] Testar com um resultado de 200 KB: o pedido ao modelo fica abaixo do limite e a página 3 traz o trecho certo.
+- Checkpoint J16.a: página longa não estoura o contexto nem fica gravada.
 
 ### M6.4 — Clicar e preencher (risco médio)
 

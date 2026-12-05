@@ -1,4 +1,6 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md`, seção "Agentes e cotas". Lado da placa: etapa P (`docs/roadmap/VIBEPULSE.md`) no mesmo repositório. Celular: F17-08 e F17-09 do `segundamente`.
+> **Arquivada em 2026-12-05: dispensada pelo dono, sem prova real** (D18 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)). O código da placa continua no app como está; arquivar só tira da fila.
+
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md`, seção "Agentes e cotas". Lado da placa: etapa P (`docs/roadmap/VIBEPULSE.md`) no mesmo repositório. Celular: F17-08 e F17-09 do `segundamente`.
 
 # L11 — Agentes e cotas para a placa (ideias do VibePulse)
 
@@ -97,7 +99,7 @@ Entrega isso pela rede local (`/api/*`, porta 8787/8737, como na L9.6) e pelo MQ
 ## L11.7 — Validação real
 
 - [ ] Com a placa (etapa P) e o celular (F17-08), seguir o roteiro da P6 da placa: pergunta do Claude aprovada, permissão negada, `cargo test` do Codex aprovado, `rm -rf` só no PC, prazo vencido sem aprovar, PC desligado no meio, primeira resposta vence.
-- [ ] Release pelo [checklist](release-checklist.md), com o pedido do dono.
+- [ ] Release pelo [checklist](../../roadmap/release-checklist.md), com o pedido do dono.
 
 ## Aceite (Checkpoint L11)
 

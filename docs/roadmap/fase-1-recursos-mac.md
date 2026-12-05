@@ -30,6 +30,8 @@ Descartada em 2026-11-11; registro em [arquivadas/etapas/fase-1-3-e-1-4-descarta
 
 ### 1.5 — Atalho: anexar a janela da frente ao Chat (P)
 
+> **Entrou na [J10b](ajudante/J10b-contexto-tela.md) em 2026-12-05;** o que falta desta subfase continua lá.
+
 Mac: `IslandWindowController.performAttachFrontWindow` (⌃⌥W). No Windows o atalho `attachFrontWindow` (Ctrl+Alt+F) já existe nas configurações, mas não faz nada (`island/shortcuts.ts`).
 - [x] Mini-spec: janela em foco no momento do atalho (nunca a do Coucou), mesmo contexto da 1.1 (app, título, URL), Chat aberto com o chip; sem janela identificável, som de erro e nada muda.
 - [x] Aprovar a mini-spec (proprietário, 2026-11-11).
@@ -42,6 +44,8 @@ Mac: `IslandWindowController.performAttachFrontWindow` (⌃⌥W). No Windows o a
 **Status 1.5 (2026-11-11): parcial, código pronto —** `shortcuts::dispatch` lê a janela em foco numa thread própria assim que o atalho dispara, antes de a ilha pegar o foco, e manda `window-context` à ilha. A ilha guarda o contexto, toca o som de aprovação, faz o Mochi sorrir e abre o Chat. Se a janela em foco for o Coucou, a área de trabalho ou a barra de tarefas, o Mochi faz cara feia, toca o som de erro e nada muda. Diferença do Mac: lá, com o próprio app em frente, o atalho usa o último app externo; aqui não há contexto. No Linux, o atalho só diz que não há janela (anotado no código). README do Windows corrigido: e-mail pelo Outlook, Mochi sobre janela e este atalho; a linha antiga do Cal.com foi removida. `cargo test --lib` (619 aprovados, 6 ignorados), `npx tsc --noEmit` e `npm test` (590 aprovados) passaram. O proprietário confirmou que Ctrl+Alt+F funcionou; os alvos e casos restantes não foram especificados.
 
 ### 1.6 — Captura de área da tela e perguntar sobre ela (G)
+
+> **Entrou na [J10b](ajudante/J10b-contexto-tela.md) em 2026-12-05;** a correção da espera e as provas no app continuam lá.
 
 Mac: `ScreenCapture.swift`, `CaptureCardView.swift` (⌘⇧S). Recortar parte da tela; Mochi engole a imagem; a ilha oferece colar no prompt, copiar, anotar ou perguntar no Chat. Com Flow, segurar a tecla e falar envia imagem e fala juntas.
 - [x] Descoberta (2026-11-11): o recorte do sistema é `ms-screenclip:` (a imagem cai na área de transferência; Esc não cria arquivo). O Coucou gravaria o PNG em `%TEMP%\CoucouCaptures`, no máximo 20. O Chat de hoje só anexa o caminho do arquivo; nenhum provedor recebe a imagem. Proposta em `docs/superpowers/specs/2026-11-11-screen-capture-design.md`, sem aprovação e sem código.

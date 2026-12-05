@@ -1,4 +1,6 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md` (fonte da verdade). Lado da placa: `firmware/main/mqtt_link.c` e `crypto_box.c` no mesmo repositório. Etapa irmã no celular: F17 do `segundamente`.
+> **Arquivada em 2026-12-05: dispensada pelo dono, sem prova real** (D18 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)). O código da placa continua no app como está; arquivar só tira da fila.
+
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md` (fonte da verdade). Lado da placa: `firmware/main/mqtt_link.c` e `crypto_box.c` no mesmo repositório. Etapa irmã no celular: F17 do `segundamente`.
 
 # L10 — Placa por MQTT
 
@@ -77,7 +79,7 @@
 - [ ] Celular desligado durante 3 alterações; ao religar, ele recebe tudo sem duplicar.
 - [ ] "Próxima faixa" falada na placa troca a música no PC, com o PC fora da rede da placa (hotspot).
 - [ ] Conferência de logs e do broker (MQTTX): nenhum texto claro de tarefa e nenhum segredo.
-- [ ] Release seguindo o [checklist](release-checklist.md), com o pedido do dono.
+- [ ] Release seguindo o [checklist](../../roadmap/release-checklist.md), com o pedido do dono.
 
 ## L10.7 — Uso e agentes por MQTT
 

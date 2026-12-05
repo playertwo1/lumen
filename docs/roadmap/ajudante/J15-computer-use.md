@@ -1,16 +1,18 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../AGENTS.md).
+# J15 — Computer use
 
-## Fase M5 — Mochi: computer use (G)
+**Estado:** Condicional a CP8. **Checkpoint:** CP15. **Índice:** [Lumen ajudante](../ajudante.md).
 
-Objetivo: o Mochi opera a interface de aplicativos pelo Agent Desktop (acessibilidade), só quando não houver API nativa (M2).
+**Resultado:** o Lumen opera a interface de aplicativos pela acessibilidade (Agent Desktop) quando não houver API nativa, só em apps autorizados. Era a fase M5 (D23).
 
-Depende de: Checkpoint M2 e a classificação do Agent Desktop na M0.1.
+**Pré-requisito:** CP8 com decisão "seguir". As subfases abaixo vêm da M5 (onde dizem "Mochi", leia "Lumen"). Acréscimos do estudo do OpenMausBot (2026-12-04):
+- [ ] **J15.0a** Agir sem tomar o mouse: tentar primeiro a ação pela acessibilidade (Invoke/Value do UI Automation); só usar mouse e teclado reais se não der, e dizer isso no resultado.
+- [ ] **J15.0b** Chave geral "pode controlar este PC", desligada por padrão e pedida uma vez, acima da lista de apps autorizados da M5.3.
+- [ ] **J15.0c** Registrar o `cua-driver` (trycua) como candidato reserva ao lado do `agent-desktop` e do helper do QwenPaw, conferindo a licença antes de qualquer teste.
 
-Regras desta fase:
+Regras desta fase (da M5):
 - O Agent Desktop roda em processo separado; o app o chama com argumentos, nunca com texto concatenado em shell.
 - Só age em aplicativos da lista autorizada pelo proprietário.
 - Os testes usam aplicativos de teste (Bloco de Notas, Calculadora), não dados reais.
-- (QwenPaw) Se a M0.1 escolher o helper Rust do QwenPaw no lugar do Agent Desktop, ele também roda em processo separado, recebe do app uma permissão de curta duração por *named pipe* e pede aprovação pela ilha. As subfases abaixo valem igual, trocando "Agent Desktop" por "helper".
 
 ### M5.1 — Adaptador e diagnóstico
 

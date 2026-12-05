@@ -8,6 +8,8 @@ Cada item segue a sequência: descoberta do código atual → mini-spec/aceite �
 
 ### 2.1 — Notificações nativas com Permitir/Negar (M)
 
+> **A validação real entrou na [J6.7](ajudante/J6-proativo.md) em 2026-12-05.**
+
 **Estado atual (2026-11-12): APROVADO PARA AVALIAÇÃO.** Por decisão explícita do proprietário nesta conversa, os testes sintéticos de 2.1a e 2.1b valem para avançar e publicar uma versão de avaliação mesmo com o callback da Shell de 2.1a ainda sem prova. Uma ação Allow abre o cartão completo; Deny decide somente o pedido vinculado. O usuário fará a validação real após atualizar. A aceitação real segue pendente; tela cheia continua na 2.2.
 
 **Descoberta (2026-11-12):** fluxo de pedidos mapeado em `island/hooks.ts` → `core/bridge.ts` → `lib.rs` → `pipe.rs`; há fila de cinco, reconhecimento em 800 ms e espera por decisão de 108 s. Não foi encontrado backend de toast no app. O crate `windows` já existe; identidade e ativação de botões no dev/NSIS/MSI precisam de prova nativa. Proposta em `docs/superpowers/specs/2026-11-12-native-permission-notifications-design.md` e plano em `docs/superpowers/plans/2026-11-12-native-permission-notifications-plan.md`, ainda sem aprovação. Divisão proposta: 2.1a viabilidade, 2.1b integração, 2.1c validação. Nenhum código ou checkpoint concluído; checkout permanece com as alterações locais da 1.6. Tela cheia depende da descoberta da 2.2 e continua pendente.
@@ -154,6 +156,8 @@ O Windows Terminal sintético apresentou duas abas `Synthetic Duplicate` com o m
 **Instaladores finais 0.6.11:** baixados da release e conferidos com os digests SHA-256 do GitHub. O exame personalizado do Microsoft Defender no diretório contendo somente os dois instaladores terminou em 2026-11-13 05:30 (evento 1001, `{B0975DC9-3D62-499E-9A9F-E8A7AA47D479}`), sem evento 1116. Setup (12.191.583 bytes): `e0c6d17f77d31b44c2ecd8b57f1a53793bcc81d141f12eed29758b8c6ccc727b`. MSI (15.806.464 bytes): `3c6bc710dde8f195774c470cd0ed48238c30e60016797a0e83d056f217e45033`.
 
 ### 2.8 — Vigia de testes/builds (M)
+
+> **Entrou na [J9.9](ajudante/J9-resumo-vigias.md) em 2026-12-05:** a 2.8a segue em avaliação e a 2.8b (CI remoto) passa a alimentar o vigia "CI falhou".
 
 #### 2.8a — Comandos locais
 

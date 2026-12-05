@@ -1,10 +1,12 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../AGENTS.md).
+# J17 — Release do ajudante
 
-## Fase M10 — Mochi: release (M)
+**Estado:** Condicional a CP8. **Checkpoint:** CP17. **Índice:** [Lumen ajudante](../ajudante.md).
 
-Objetivo: conferir o conjunto antes de publicar o assistente. A publicação em si usa o [checklist de release](release-checklist.md) e só acontece com pedido explícito do proprietário.
+**Resultado:** o conjunto da etapa J conferido em segurança, recursos, documentação e instalação limpa. A publicação usa o [checklist de release](../release-checklist.md). Era a fase M10 (D23).
 
-Depende de: Checkpoints M1 a M8. A M9 não bloqueia a release.
+**Pré-requisito:** CP0 a CP12 registrados (a J13–J16 não bloqueiam). As subfases abaixo vêm da M10 (onde dizem "Mochi", leia "Lumen"; "0 % de CPU com a ilha escondida" vale com nenhum vigia ligado, D10). Acréscimos da etapa J:
+- [ ] **J17.0a** Procurar texto de conversa, e-mail ou cliente em logs, registro, fixtures e repositório (D2, D24); conferir que o armazenamento cifrado fica ilegível sem a chave.
+- [ ] **J17.0b** Repetir os testes de envio: nenhuma mensagem a terceiros sem clique; Autônomo só nos repositórios ligados; PIN do risco alto pelo chat próprio.
 
 ### M10.1 — Extensão
 
