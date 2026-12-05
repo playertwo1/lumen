@@ -18,6 +18,7 @@ pub mod classify;
 pub mod limpeza;
 pub mod mailcraft;
 pub mod outlook;
+pub mod painel;
 pub mod pdf;
 pub mod plan;
 pub mod quadro;

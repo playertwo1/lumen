@@ -9363,6 +9363,72 @@
     },
     "The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.": {
       "pt-BR": "O PIN só é criado ou trocado aqui, neste computador. Fica guardado como hash com sal no cofre do sistema e nunca aparece em logs nem no chat. 1 permite e 2 nega risco baixo e médio; o risco alto pede 1 e depois o PIN."
+    },
+    "Big panel": {
+      "pt-BR": "Painel grande"
+    },
+    "No conversation is waiting for you.": {
+      "pt-BR": "Nenhuma conversa está esperando você."
+    },
+    "No e-mail is waiting for you.": {
+      "pt-BR": "Nenhum e-mail está esperando você."
+    },
+    "Edited {file}": {
+      "pt-BR": "Editou {file}"
+    },
+    "Working…": {
+      "pt-BR": "Trabalhando…"
+    },
+    "Idle": {
+      "pt-BR": "Parado"
+    },
+    "Sleeping": {
+      "pt-BR": "Dormindo"
+    },
+    "Waiting for your approval": {
+      "pt-BR": "Esperando sua aprovação"
+    },
+    "Asking you a question": {
+      "pt-BR": "Fazendo uma pergunta a você"
+    },
+    "Finished running": {
+      "pt-BR": "Terminou"
+    },
+    "Rate limit reached": {
+      "pt-BR": "Limite de uso atingido"
+    },
+    "No agent is working right now. Sessions of Claude Code, Codex and the others show up here as soon as they start.": {
+      "pt-BR": "Nenhum agente está trabalhando agora. As sessões do Claude Code, do Codex e dos outros aparecem aqui assim que começam."
+    },
+    "Choose a conversation.": {
+      "pt-BR": "Escolha uma conversa."
+    },
+    "Choose an e-mail.": {
+      "pt-BR": "Escolha um e-mail."
+    },
+    "Choose a session.": {
+      "pt-BR": "Escolha uma sessão."
+    },
+    "Show the card": {
+      "pt-BR": "Ver o cartão"
+    },
+    "Waiting for you: {tool}. Approve on the island card.": {
+      "pt-BR": "Esperando você: {tool}. Aprove no cartão da ilha."
+    },
+    "Waiting for your answer. Reply on the island card.": {
+      "pt-BR": "Esperando sua resposta. Responda no cartão da ilha."
+    },
+    "Doing now": {
+      "pt-BR": "Fazendo agora"
+    },
+    "Last message": {
+      "pt-BR": "Última mensagem"
+    },
+    "Could not find the window of this session.": {
+      "pt-BR": "Não foi possível encontrar a janela desta sessão."
+    },
+    "Attachments": {
+      "pt-BR": "Anexos"
     }
   }
 }
