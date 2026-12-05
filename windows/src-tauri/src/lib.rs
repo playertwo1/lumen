@@ -1395,6 +1395,7 @@ pub fn run() {
             whatsapp::pessoal::pessoal_test,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
+            whatsapp::kanban::kanban_approve,
             flow::flow_status,
             flow::flow_set_prefs,
             flow::flow_history,

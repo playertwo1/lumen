@@ -27,11 +27,14 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
+use super::aprovar;
+use super::citacao::{self, Part};
 use super::model;
 use super::pessoal;
-use super::resposta::{self, Status, KIND_COLUMN, KIND_DRAFT, KIND_SUMMARY};
+use super::resposta::{self, Status, KIND_CITES, KIND_COLUMN, KIND_RECEIPT, KIND_SUMMARY};
 use super::store::Store;
 use crate::action_cards::{random_hex, tokens_match};
+use crate::mochi::MochiRuntime;
 
 /// No máximo tantos cartões por coluna na visão (os mais recentes).
 const MAX_PER_COLUMN: usize = 50;
@@ -95,12 +98,42 @@ pub enum CardStatus {
     Ready,
     /// Há resumo, mas chegou mensagem depois: o rascunho não é mostrado.
     Stale,
+    /// O resumo é da última mensagem, mas o rascunho passou de 24 h ou já foi usado (J2.5).
+    Expired,
     /// Ainda não foi resumida.
     Pending,
     /// As duas assinaturas abaixo de 10 %: ninguém foi chamado (D23).
     NoQuota,
     /// Nem Claude nem ChatGPT/Codex têm login ou CLI.
     NoBrain,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SummaryPart {
+    Text { text: String },
+    Cite { number: usize },
+    Unverified,
+}
+
+/// A mensagem a que uma citação conferida aponta.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardSource {
+    pub number: usize,
+    pub message_id: String,
+    /// O nome de quem escreveu (vazio quando é o dono).
+    pub from: String,
+    pub from_me: bool,
+    pub text: String,
+    pub ts: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub ts: i64,
+    pub draft_id: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,8 +144,17 @@ pub struct Card {
     pub column: Column,
     pub title: String,
     pub group: bool,
+    /// O resumo em texto puro (citações como `[1]` e `[?]`).
     pub summary: Option<String>,
+    /// O mesmo resumo em pedaços: texto, citação conferida (número) e citação não verificada (J2.7).
+    pub summary_parts: Vec<SummaryPart>,
+    /// As mensagens de origem das citações conferidas, para a página abri-las.
+    pub sources: Vec<CardSource>,
     pub draft: Option<String>,
+    /// Até quando o rascunho vale (ms), quando está à mostra (J2.5).
+    pub draft_expires_at: Option<i64>,
+    /// O recibo do último "Aprovar": hora e id do rascunho da ponte, nunca texto (J2.4).
+    pub receipt: Option<Receipt>,
     /// Hora (ms) da última mensagem da conversa.
     pub last_ts: i64,
     pub status: CardStatus,
@@ -149,9 +191,9 @@ fn column_of(store: &Store, chat: &str) -> Option<Column> {
     }
 }
 
-fn status_of(store: &Store, chat: &str, brain: Status) -> CardStatus {
+fn status_of(store: &Store, chat: &str, brain: Status, now: i64) -> CardStatus {
     if resposta::is_fresh(store, chat) {
-        CardStatus::Ready
+        if resposta::live_draft(store, chat, now).is_some() { CardStatus::Ready } else { CardStatus::Expired }
     } else if resposta::get(store, KIND_SUMMARY, chat).is_some() {
         CardStatus::Stale
     } else {
@@ -166,7 +208,7 @@ fn status_of(store: &Store, chat: &str, brain: Status) -> CardStatus {
 /// Os cartões de conversa da cópia, mais recentes primeiro em cada coluna. Cada cartão leva o token
 /// de uso único dele (o que já existe é mantido até ser usado); os tokens de cartões que sumiram
 /// são esquecidos.
-pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>) -> Vec<Card> {
+pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>, now: i64) -> Vec<Card> {
     let mut cards: Vec<Card> = Vec::new();
     for chat in store.chat_ids() {
         let Some(column) = column_of(store, &chat) else { continue };
@@ -183,7 +225,35 @@ pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>)
                 Err(_) => String::new(),
             },
         };
-        let status = status_of(store, &chat, brain);
+        let status = status_of(store, &chat, brain, now);
+        let stored_summary = resposta::get(store, KIND_SUMMARY, &chat).map(|i| i.text.as_str());
+        let summary_parts: Vec<SummaryPart> = stored_summary
+            .map(|t| {
+                citacao::parts(t)
+                    .into_iter()
+                    .map(|p| match p {
+                        Part::Text(text) => SummaryPart::Text { text },
+                        Part::Cite(number) => SummaryPart::Cite { number },
+                        Part::Unverified => SummaryPart::Unverified,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sources: Vec<CardSource> = resposta::get(store, KIND_CITES, &chat)
+            .map(|i| citacao::read_record(&i.text))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(number, message_id)| {
+                let m = copy.messages.iter().find(|m| m.id == message_id)?;
+                Some(CardSource { number, message_id, from: if m.from_me { String::new() } else { m.sender_name.clone() }, from_me: m.from_me, text: m.text.clone(), ts: m.ts })
+            })
+            .collect();
+        let live = (status == CardStatus::Ready).then(|| resposta::live_draft(store, &chat, now)).flatten();
+        let receipt = (column == Column::Waiting)
+            .then(|| resposta::get(store, KIND_RECEIPT, &chat))
+            .flatten()
+            .filter(|r| resposta::get(store, KIND_COLUMN, &chat).is_none_or(|c| r.ts >= c.ts))
+            .map(|r| Receipt { ts: r.ts, draft_id: r.text.clone() });
         let title = if copy.name.trim().is_empty() { model::display_number(&chat) } else { copy.name.clone() };
         cards.push(Card {
             id,
@@ -191,8 +261,12 @@ pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>)
             column,
             title,
             group: model::is_group(&chat),
-            summary: resposta::get(store, KIND_SUMMARY, &chat).map(|i| i.text.clone()),
-            draft: (status == CardStatus::Ready).then(|| resposta::get(store, KIND_DRAFT, &chat).map(|i| i.text.clone())).flatten(),
+            summary: stored_summary.map(citacao::plain),
+            summary_parts,
+            sources,
+            draft: live.map(|i| i.text.clone()),
+            draft_expires_at: live.map(|i| i.ts.saturating_add(resposta::DRAFT_TTL_MS)),
+            receipt,
             last_ts: copy.messages.last().map_or(0, |m| m.ts),
             status,
             move_token: token,
@@ -251,9 +325,15 @@ pub fn move_card(store: &mut Store, tokens: &mut HashMap<String, String>, id: &s
 
 static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Os tokens de uso único dos cartões: o mesmo para mover (`kanban_move`) e para aprovar (`aprovar`).
+pub(super) fn tokens() -> &'static Mutex<HashMap<String, String>> {
+    &TOKENS
+}
+
 fn board() -> Board {
     let brain = resposta::status();
-    let cards = pessoal::with_store(|store| build(store, brain, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner)));
+    let now = super::gateway::now_ms();
+    let cards = pessoal::with_store(|store| build(store, brain, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), now));
     Board {
         available: cards.is_some(),
         brain: match brain {
@@ -291,6 +371,20 @@ pub fn kanban_move(window: WebviewWindow, id: String, token: String, to: Column)
     }
 }
 
+/// "Aprovar" no cartão: cria o rascunho da resposta na ponte pessoal e abre o Approval Gate no
+/// navegador (J2.4). Não envia: o envio acontece lá, quando o dono aprova. Passa pelo registro de
+/// ferramentas da M1 como ação de risco alto. Devolve o quadro já com os tokens novos.
+#[tauri::command]
+pub async fn kanban_approve(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>, id: String, token: String, text: String) -> Result<Board, String> {
+    pessoal::only_hub(&window)?;
+    if id.len() > 64 || token.len() > 128 || text.len() > aprovar::MAX_SEND_CHARS * 4 {
+        return Err("pedido inválido".into());
+    }
+    aprovar::click(runtime.inner(), &id, &token, &text).await?;
+    pessoal::changed();
+    Ok(board())
+}
+
 // ── Testes ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -302,6 +396,7 @@ mod tests {
     const B: &str = "5500000000002@s.whatsapp.net";
     const G: &str = "120363000000000002@g.us";
     const C: &str = "5500000000003@s.whatsapp.net";
+    const NOW: i64 = 1_000;
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
         StoredMessage { id: id.into(), sender: A.into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me }
@@ -332,7 +427,7 @@ mod tests {
     fn conversations_that_need_an_answer_start_in_needs_you_and_the_others_have_no_card() {
         let store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(cards.len(), 2, "A (última do outro) e o grupo; B (última do dono) e C (só 'valeu') não");
         assert!(ids.contains(&card_id(A).as_str()) && ids.contains(&card_id(G).as_str()));
@@ -348,7 +443,7 @@ mod tests {
     fn moving_a_card_changes_its_state_in_rust_and_keeps_it_in_the_encrypted_copy() {
         let mut store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         assert_eq!(column(&store, A), Some(Column::NeedsYou));
         let chat = move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::Waiting, 1_000).unwrap();
@@ -356,7 +451,7 @@ mod tests {
         assert_eq!(column(&store, A), Some(Column::Waiting));
         assert_eq!(resposta::get(&store, KIND_COLUMN, A).unwrap().text, "esperando");
         // A visão seguinte já mostra a coluna nova e um token novo.
-        let again = build(&store, Status::Ok, &mut tokens);
+        let again = build(&store, Status::Ok, &mut tokens, NOW);
         let a2 = card(&again, A);
         assert_eq!(a2.column, Column::Waiting);
         assert_ne!(a2.move_token, a.move_token, "o token foi consumido");
@@ -369,7 +464,7 @@ mod tests {
     fn the_one_time_token_is_not_accepted_twice_nor_for_another_card() {
         let mut store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         let g = card(&cards, G).clone();
         // O token de outro cartão não move este e não gasta o dele.
@@ -388,7 +483,7 @@ mod tests {
     fn moving_to_the_same_column_is_refused_and_the_table_allows_everything_else() {
         let mut store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         assert_eq!(move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::NeedsYou, 1), Err(MoveError::SameColumn));
         for from in Column::ALL {
@@ -407,7 +502,7 @@ mod tests {
     fn a_new_message_that_wants_an_answer_brings_a_moved_card_back_but_a_thank_you_does_not() {
         let mut store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::Done, 1_000).unwrap();
         assert_eq!(column(&store, A), Some(Column::Done));
@@ -419,7 +514,7 @@ mod tests {
         assert_eq!(column(&store, A), Some(Column::NeedsYou));
         // Mensagem anterior ao movimento não traz de volta.
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::WontDo, 9_000).unwrap();
         assert_eq!(column(&store, A), Some(Column::WontDo));
@@ -429,31 +524,31 @@ mod tests {
     fn the_card_shows_the_summary_and_draft_only_while_they_belong_to_the_last_message() {
         let mut store = store();
         resposta::put(&mut store, KIND_SUMMARY, A, "Quer o contrato até sexta.".into(), 10);
-        resposta::put(&mut store, KIND_DRAFT, A, "Mando até sexta.".into(), 10);
+        resposta::put(&mut store, resposta::KIND_DRAFT, A, "Mando até sexta.".into(), 10);
         resposta::put(&mut store, resposta::KIND_SEEN, A, "a2".into(), 10);
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A);
         assert_eq!((a.status, a.summary.as_deref(), a.draft.as_deref()), (CardStatus::Ready, Some("Quer o contrato até sexta."), Some("Mando até sexta.")));
         // Chegou mensagem nova: o resumo antigo fica (desatualizado) e o rascunho some.
         store.upsert(A, "", vec![msg("a5", false, "Ah, e o orçamento?", 600)]);
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A);
         assert_eq!((a.status, a.draft.as_deref()), (CardStatus::Stale, None));
         assert!(a.summary.is_some());
         // O grupo ainda não foi resumido: o estado do cérebro explica por quê.
         assert_eq!(card(&cards, G).status, CardStatus::Pending);
-        assert_eq!(card(&build(&store, Status::NoQuota, &mut tokens), G).status, CardStatus::NoQuota);
-        assert_eq!(card(&build(&store, Status::NoBrain, &mut tokens), G).status, CardStatus::NoBrain);
+        assert_eq!(card(&build(&store, Status::NoQuota, &mut tokens, NOW), G).status, CardStatus::NoQuota);
+        assert_eq!(card(&build(&store, Status::NoBrain, &mut tokens, NOW), G).status, CardStatus::NoBrain);
     }
 
     #[test]
     fn the_view_has_the_names_the_page_reads_and_a_prepared_type_for_tasks_and_promises() {
         let store = store();
-        let cards = build(&store, Status::Ok, &mut HashMap::new());
+        let cards = build(&store, Status::Ok, &mut HashMap::new(), NOW);
         let json = serde_json::to_value(Board { available: true, brain: "ok", cards }).unwrap();
         let first = &json["cards"][0];
-        for key in ["id", "kind", "column", "title", "group", "summary", "draft", "lastTs", "status", "moveToken"] {
+        for key in ["id", "kind", "column", "title", "group", "summary", "summaryParts", "sources", "draft", "draftExpiresAt", "receipt", "lastTs", "status", "moveToken"] {
             assert!(first.get(key).is_some(), "falta {key}");
         }
         assert_eq!(first["kind"], "conversa");
@@ -468,14 +563,97 @@ mod tests {
     fn deleting_the_chat_deletes_its_card_and_its_column() {
         let mut store = store();
         let mut tokens = HashMap::new();
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         let a = card(&cards, A).clone();
         move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::ToDo, 1_000).unwrap();
         store.delete_chat(A);
-        let cards = build(&store, Status::Ok, &mut tokens);
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
         assert!(cards.iter().all(|c| c.id != a.id));
         assert!(resposta::get(&store, KIND_COLUMN, A).is_none());
         assert!(!tokens.contains_key(&a.id), "o token de um cartão que sumiu é esquecido");
+    }
+
+    #[test]
+    fn the_lumen_draft_goes_away_after_24_hours_or_a_new_message_and_the_sweep_erases_it() {
+        let mut store = store();
+        resposta::put(&mut store, KIND_SUMMARY, A, "Quer o contrato até sexta.".into(), 10);
+        resposta::put(&mut store, resposta::KIND_DRAFT, A, "Mando até sexta.".into(), 10);
+        resposta::put(&mut store, resposta::KIND_SEEN, A, "a2".into(), 10);
+        let mut tokens = HashMap::new();
+        let at = |now: i64, store: &Store, tokens: &mut HashMap<String, String>| card(&build(store, Status::Ok, tokens, now), A).clone();
+        // No último instante das 24 h ainda vale; um milissegundo depois, não.
+        let last = at(10 + resposta::DRAFT_TTL_MS, &store, &mut tokens);
+        assert_eq!((last.status, last.draft.as_deref(), last.draft_expires_at), (CardStatus::Ready, Some("Mando até sexta."), Some(10 + resposta::DRAFT_TTL_MS)));
+        let late = at(10 + resposta::DRAFT_TTL_MS + 1, &store, &mut tokens);
+        assert_eq!((late.status, late.draft, late.draft_expires_at), (CardStatus::Expired, None, None));
+        assert!(late.summary.is_some(), "o resumo fica; só o rascunho some");
+        // A varredura apaga de vez; uma conversa com rascunho vivo não é tocada.
+        assert_eq!(resposta::expire_drafts(&mut store, 10 + resposta::DRAFT_TTL_MS), 0);
+        assert_eq!(resposta::expire_drafts(&mut store, 10 + resposta::DRAFT_TTL_MS + 1), 1);
+        assert!(resposta::get(&store, resposta::KIND_DRAFT, A).is_none());
+        // Mensagem nova: o rascunho velho também é apagado, mesmo dentro das 24 h.
+        let mut store = self::store();
+        resposta::put(&mut store, KIND_SUMMARY, A, "x".into(), 10);
+        resposta::put(&mut store, resposta::KIND_DRAFT, A, "y".into(), 10);
+        resposta::put(&mut store, resposta::KIND_SEEN, A, "a2".into(), 10);
+        store.upsert(A, "", vec![msg("a9", false, "E o prazo?", 600)]);
+        assert!(resposta::live_draft(&store, A, 20).is_none());
+        assert_eq!(resposta::expire_drafts(&mut store, 20), 1);
+    }
+
+    #[test]
+    fn the_summary_comes_with_its_citations_and_the_messages_they_point_to() {
+        let mut store = store();
+        let stored = format!("Ela pede {}{}{} até {}?{}.", citacao::MARK_OPEN, 1, citacao::MARK_CLOSE, citacao::MARK_OPEN, citacao::MARK_CLOSE);
+        resposta::put(&mut store, KIND_SUMMARY, A, stored, 10);
+        resposta::put(&mut store, KIND_CITES, A, "1\ta2\n2\tmensagem-que-saiu".into(), 10);
+        let cards = build(&store, Status::Ok, &mut HashMap::new(), NOW);
+        let a = card(&cards, A);
+        assert_eq!(a.summary.as_deref(), Some("Ela pede [1] até [?]."));
+        assert_eq!(
+            a.summary_parts,
+            vec![
+                SummaryPart::Text { text: "Ela pede ".into() },
+                SummaryPart::Cite { number: 1 },
+                SummaryPart::Text { text: " até ".into() },
+                SummaryPart::Unverified,
+                SummaryPart::Text { text: ".".into() },
+            ]
+        );
+        // Só a citação cuja mensagem ainda está na cópia leva a mensagem de origem.
+        assert_eq!(a.sources.len(), 1);
+        assert_eq!((a.sources[0].number, a.sources[0].message_id.as_str(), a.sources[0].text.as_str(), a.sources[0].from_me), (1, "a2", "Pode mandar o contrato até sexta?", false));
+        let json = serde_json::to_value(a).unwrap();
+        assert_eq!(json["summaryParts"][1], serde_json::json!({"kind": "cite", "number": 1}));
+        assert_eq!(json["summaryParts"][3], serde_json::json!({"kind": "unverified"}));
+        assert_eq!(json["summaryParts"][0], serde_json::json!({"kind": "text", "text": "Ela pede "}));
+        // Um resumo de antes das citações é um pedaço só.
+        resposta::put(&mut store, KIND_SUMMARY, A, "Quer o contrato.".into(), 10);
+        let cards = build(&store, Status::Ok, &mut HashMap::new(), NOW);
+        assert_eq!(card(&cards, A).summary_parts, vec![SummaryPart::Text { text: "Quer o contrato.".into() }]);
+    }
+
+    #[test]
+    fn the_receipt_shows_while_the_card_waits_and_goes_when_the_owner_moves_it_again() {
+        let mut store = store();
+        resposta::put(&mut store, KIND_COLUMN, A, "esperando".into(), 2_000);
+        resposta::put(&mut store, KIND_RECEIPT, A, "d-123".into(), 2_000);
+        let mut tokens = HashMap::new();
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
+        let a = card(&cards, A);
+        assert_eq!((a.column, a.receipt.clone()), (Column::Waiting, Some(Receipt { ts: 2_000, draft_id: "d-123".into() })));
+        let json = serde_json::to_value(a).unwrap();
+        assert_eq!(json["receipt"], serde_json::json!({"ts": 2_000, "draftId": "d-123"}));
+        // Movido de novo pelo dono (depois do recibo): sem recibo.
+        let a = card(&cards, A).clone();
+        move_card(&mut store, &mut tokens, &a.id, &a.move_token, Column::ToDo, 3_000).unwrap();
+        let again = build(&store, Status::Ok, &mut tokens, NOW);
+        let token = card(&again, A).move_token.clone();
+        move_card(&mut store, &mut tokens, &a.id, &token, Column::Waiting, 4_000).unwrap();
+        let cards = build(&store, Status::Ok, &mut tokens, NOW);
+        assert_eq!((card(&cards, A).column, card(&cards, A).receipt.clone()), (Column::Waiting, None));
+        // Os outros cartões não têm recibo.
+        assert!(card(&cards, G).receipt.is_none());
     }
 
     #[test]
