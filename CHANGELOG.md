@@ -1,5 +1,18 @@
 # Changelog
 
+## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, tudo desligado por padrão, validação real pendente)*
+
+Reúne a etapa J (Lumen ajudante, J0 a J7). Nada disso muda o Lumen até o dono ligar; tudo aguarda o teste real dele (semana de uso da J8).
+
+- **Segurança do pipe e menos CPU (J0):** correções do upstream no Lumen: o canal local entre o hook e o app fica mais fechado e o app gasta menos CPU em repouso.
+- **WhatsApp pessoal, só leitura (J1):** segunda ponte no número pessoal, com leitura das conversas, cópia local cifrada (chave no Credential Manager) e transcrição de áudios por voz. Nada é enviado por essa ponte.
+- **Rascunhos e quadro (J2):** um quadro mostra quem precisa de resposta e guarda rascunhos de resposta; nada sai sem o seu clique.
+- **E-mail em cartões (J3):** o e-mail entra no mesmo quadro, em cartões, com limpeza da caixa em lote só depois de você aprovar.
+- **Agenda (J4):** agenda unificada, eventos achados nas conversas e plano do dia.
+- **Orbit em mão dupla (J5):** o Orbit aparece no quadro, no resumo e na agenda, e o Lumen também escreve nele.
+- **Avisos proativos (J6):** aviso de conversa esperando resposta, cobrança de promessas e sugestões.
+- **Chat "Mensagem para você mesmo" (J7):** você conversa com o Lumen pelo seu próprio WhatsApp, recebe avisos e faz pedidos; ações com risco pedem aprovação por número e há PIN com bloqueio. Precisa da ponte com a rota `POST /api/self-send` (playertwo1/whatsapp-pj-mcp#11); sem ela, o chat próprio não funciona.
+
 ## Windows 0.7.46 — 5 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Placa vê os agentes que estão trabalhando:** o status mandado à placa ESP32 tem no máximo 4 sessões por provedor, e as que esperavam resposta (até 2 h) vinham na frente das que estavam rodando, então a placa não via o trabalho em andamento. Agora espera ou erro com mais de 2 min fica atrás de quem está trabalhando.
