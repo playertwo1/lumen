@@ -13,7 +13,22 @@ const vite = await createServer({
   appType: "custom",
   server: { middlewareMode: true },
 });
-const { BotEngine, characterForAgent, keepsCharacterPalette } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
+const { BotEngine: RealBotEngine, characterForAgent, keepsCharacterPalette } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
+
+// A primeira ação ociosa do motor cai em 8 + sorteio * 12 s. Para que os testes que deixam o
+// motor calmo por ~10 s não dependam desse sorteio, fixamos Math.random = 0.999 só durante a
+// criação (primeira ação em ~20 s) e restauramos logo depois. Só os testes mudam, não o produto.
+class BotEngine extends RealBotEngine {
+  constructor(...args) {
+    const realRandom = Math.random;
+    Math.random = () => 0.999;
+    try {
+      super(...args);
+    } finally {
+      Math.random = realRandom;
+    }
+  }
+}
 after(() => vite.close());
 
 const states = ["idle", "working", "thinking", "searching", "approval", "question", "error", "finished", "ratelimit", "sleeping", "dizzy"];
