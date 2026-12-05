@@ -383,6 +383,11 @@ mod tests {
             "Personal WhatsApp (read-only)",
             "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.",
             "Read my personal WhatsApp",
+            "and more messages",
+            "and 1 more message",
+            "and {count} more messages",
+            "Voice notes waiting to be transcribed: {count}",
+            "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -17,6 +17,13 @@ export interface PessoalChat {
   reason: PessoalReason;
   /** Quantas mensagens a cópia cifrada tem dessa conversa. */
   copied: number;
+  /** O que a janela de 48 h / 50 mensagens deixou de fora: `unknown` quando a ponte não deixou contar. */
+  more: PessoalMore;
+}
+
+export interface PessoalMore {
+  count: number;
+  unknown: boolean;
 }
 
 export interface PessoalPrefs {
@@ -39,6 +46,8 @@ export interface PessoalView {
   storedChats: number;
   store: "ok" | "noKey" | "reset";
   lastSyncMs: number;
+  /** Áudios esperando a transcrição (só a contagem). */
+  audioQueued: number;
   bridgeRunning: boolean;
   defaultPort: number;
   defaultApprovalPort: number;
@@ -77,6 +86,18 @@ export function pessoalReasonLabel(reason: PessoalReason): string {
     case "noRead": return t("Marked not to read");
     case "notAChat": return t("Not a conversation");
   }
+}
+
+/** O marcador do que ficou fora da janela de leitura ("e mais N mensagens"); vazio quando nada ficou. */
+export function pessoalMoreLabel(more: PessoalMore | undefined): string {
+  if (!more || (more.count === 0 && !more.unknown)) return "";
+  if (more.unknown) return t("and more messages");
+  return more.count === 1 ? t("and 1 more message") : t("and {count} more messages", { count: more.count });
+}
+
+/** Quantos áudios esperam a transcrição; vazio quando nenhum. */
+export function pessoalAudioLine(queued: number): string {
+  return queued > 0 ? t("Voice notes waiting to be transcribed: {count}", { count: queued }) : "";
 }
 
 /** A linha da cópia cifrada, sem texto nenhum. */
