@@ -25,7 +25,7 @@ import { State, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
-import { BotEngine, hexToRGB } from "../mochi/engine";
+import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
 import { CALM, type MochiMood } from "../mochi/mood";
 import { describeVitals, isVitalsHover, moodFromVitals, pluggedInWhileLow, shouldReadVitals } from "../mochi/vitals";
 import { currentWorkTired, rememberIdle } from "../mochi/work-streak";
@@ -59,6 +59,7 @@ import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
 import { Updates } from "./update";
+import { framePlan } from "./frame-plan";
 import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
 
 const BOT_OVERHANG = 40;
@@ -1827,11 +1828,18 @@ export class Island {
   ensureRunning() {
     if (this.running) return;
     this.running = true;
+    this.clearIdleWake();
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
   }
 
+  private idleWake: ReturnType<typeof setTimeout> | null = null;
+  private clearIdleWake() {
+    if (this.idleWake !== null) { clearTimeout(this.idleWake); this.idleWake = null; }
+  }
+
   private frame = (nowMs: number) => {
+    this.clearIdleWake();
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
 
@@ -1893,17 +1901,31 @@ export class Island {
       this.width.animating || this.height.animating || this.radius.animating;
     const botMoving = !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
     // Closed, only the folding — and Mochi reaching his place in the closed island.
-    const busy = State.mode === "hidden"
-      ? settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
-        (botMoving || nowMs < this.closedAwakeUntil))
-      : settling ||
-        !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating;
+    const awake = State.mode !== "hidden" && (settling ||
+      !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
+      greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating);
+    const idlePending = State.mode !== "hidden" && this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1";
+    const plan = framePlan({
+      hidden: State.mode === "hidden",
+      hiddenBusy: settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
+        (botMoving || nowMs < this.closedAwakeUntil)),
+      awake,
+      idlePending,
+      nextIdleIn: this.engine.nextIdleActionIn(),
+    });
 
-    if (busy) {
+    if (plan.kind === "frame") {
       requestAnimationFrame(this.frame);
     } else {
       this.running = false;
+      if (plan.kind === "wait") {
+        // Resting between idle actions: no frames, one timer for the next action.
+        this.idleWake = setTimeout(() => {
+          this.idleWake = null;
+          this.engine.wakeIdleAction();
+          this.ensureRunning();
+        }, plan.ms);
+      }
       Sound.idle();
     }
   };
@@ -1963,15 +1985,14 @@ export class Island {
     if (!ctx) return;
 
     const focus = State.focusTask;
-    const lumenEngine = this.engine as typeof this.engine & { setAgent?: (agentId: string | null) => string };
-    const character = lumenEngine.setAgent?.(focus?.id ?? State.mainPillId);
+    const character = this.engine.setAgent(focus?.id ?? State.mainPillId);
     // A new Lumen version waits; only the still-used Mochi fallback needs its old colour override.
     this.engine.setUpdateHint(this.updateHintOn() ? UPDATE_BLUE_RGB : null);
     this.engine.bodyColor = planCardOpen()
       ? hexToRGB(openPlanColor())
       : this.engine.showsUpdateHint
         ? UPDATE_BLUE_RGB
-        : character === "generic"
+        : character === "generic" || keepsCharacterPalette(character)
           ? null
           : focus?.isIntegration
             ? hexToRGB(focus.color)
