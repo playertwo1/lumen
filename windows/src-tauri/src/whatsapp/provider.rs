@@ -368,6 +368,19 @@ impl Provider {
         }
     }
 
+    /// The pairing code of the personal bridge (`GET /api/auth/qr`): its text and when it expires
+    /// (epoch ms, when the bridge says). Only the personal bridge is asked: Orbit's is never read
+    /// for it. None when there is no code to show (already linked, not ready yet, other answer).
+    pub async fn bridge_qr(&self) -> Result<Option<(String, Option<i64>)>, WaError> {
+        let Provider::Pessoal { http } = self else { return Ok(None) };
+        let (data, code) = http.get("/api/auth/qr", &[]).await?;
+        if code == 404 || code == 409 || code == 400 {
+            return Ok(None);
+        }
+        Self::orbit_check(&data, code)?;
+        Ok(gateway::orbit::qr(&data))
+    }
+
     /// Tells the gateway to post new messages to Coucou's local webhook, signed with `secret`.
     pub async fn register_webhook(&self, url: &str, secret: &str) -> Result<(), WaError> {
         match self {

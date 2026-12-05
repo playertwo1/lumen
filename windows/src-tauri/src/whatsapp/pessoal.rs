@@ -978,6 +978,27 @@ async fn test_connection() -> PessoalLink {
     }
 }
 
+/// O QR de pareamento já desenhado: só o SVG e quando expira (epoch ms), nunca o texto do código.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PessoalQr {
+    pub svg: String,
+    pub expires_at: Option<i64>,
+}
+
+/// O QR da ponte pessoal, se ela está no ar e ainda sem aparelho. Confere o estado na própria
+/// ponte antes (um aparelho já vinculado, ou nada respondendo, não mostra QR). O texto do código
+/// só passa por aqui para virar SVG: não vai para log, arquivo, auditoria nem para a janela.
+async fn read_qr(provider: &Provider) -> Option<PessoalQr> {
+    let status = provider.status().await.ok()?;
+    if status.link != Link::NeedsQr {
+        return None;
+    }
+    let (code, expires_at) = provider.bridge_qr().await.ok()??;
+    let svg = crate::phone_link::pairing::qr_svg(&code)?;
+    Some(PessoalQr { svg, expires_at })
+}
+
 // ── Mudanças que o dono faz ───────────────────────────────────────────────────
 
 /// Liga ou desliga a leitura de um grupo. Desligado, a cópia dele é apagada.
@@ -1043,8 +1064,12 @@ fn erase_all() {
 
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
+fn hub_label(label: &str) -> Result<(), String> {
+    if label == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+}
+
 pub(super) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    hub_label(window.label())
 }
 
 #[tauri::command]
@@ -1109,6 +1134,27 @@ pub fn pessoal_erase_all(window: WebviewWindow) -> Result<(), String> {
 pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> {
     only_hub(&window)?;
     Ok(test_connection().await)
+}
+
+/// O QR para vincular o número pessoal: só com a ponte que o Lumen subiu no ar e sem aparelho
+/// vinculado, e só pela ponte pessoal (nunca a do Orbit). `None` em qualquer outro caso.
+#[tauri::command]
+pub async fn pessoal_qr(window: WebviewWindow) -> Result<Option<PessoalQr>, String> {
+    only_hub(&window)?;
+    if !bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return Ok(None);
+    }
+    let provider = {
+        let s = st();
+        if s.link != PessoalLink::NoDevice {
+            return Ok(None);
+        }
+        s.provider.clone()
+    };
+    Ok(match provider {
+        Some(p) => read_qr(&p).await,
+        None => None,
+    })
 }
 
 // ── Testes ────────────────────────────────────────────────────────────────────
@@ -1338,6 +1384,63 @@ mod tests {
         // Nenhuma chamada de envio: tudo o que a ponte viu foi GET, nas três rotas de leitura.
         for request in seen.lock().unwrap().iter() {
             assert!(request.starts_with("GET /api/status") || request.starts_with("GET /api/chats") || request.starts_with("GET /api/messages"), "{request}");
+        }
+    }
+
+    /// Uma ponte falsa em loopback que só fala `/api/status` e `/api/auth/qr`, com as respostas dadas.
+    fn qr_bridge(status: &'static str, qr: &'static str) -> Provider {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let target = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (code, body) = match target.as_str() {
+                    "/api/status" => ("200 OK", status),
+                    "/api/auth/qr" => ("200 OK", qr),
+                    _ => ("404 Not Found", r#"{"error":"not found"}"#),
+                };
+                let head = format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(body.as_bytes());
+            }
+        });
+        Provider::new(Kind::Pessoal, base, None).unwrap()
+    }
+
+    const NO_DEVICE: &str = r#"{"connected":false,"authenticated":false}"#;
+    const QR: &str = r#"{"state":"waiting_for_scan","qr_code":"2@SINTETICO,codigo,de,teste","expires_at":1700000060}"#;
+
+    #[test]
+    fn the_pairing_qr_is_an_svg_only_with_a_bridge_waiting_for_a_phone() {
+        // Sem aparelho: o texto do código vira SVG, e só o SVG e a hora de expirar saem daqui.
+        let qr = block_on(read_qr(&qr_bridge(NO_DEVICE, QR))).expect("um QR");
+        assert!(qr.svg.starts_with("<svg") || qr.svg.starts_with("<?xml"), "{}", &qr.svg[..40.min(qr.svg.len())]);
+        assert!(!qr.svg.contains("SINTETICO"), "o texto do código não pode ir junto");
+        assert_eq!(qr.expires_at, Some(1_700_000_060_000));
+        // Já vinculado: nada, mesmo que a ponte ainda devolva um código.
+        assert!(block_on(read_qr(&qr_bridge(r#"{"connected":true,"authenticated":true}"#, QR))).is_none());
+        // Sem código a mostrar, ou com a ponte dizendo que já vinculou: nada.
+        assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"waiting"}"#))).is_none());
+        assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"authenticated","qr_code":"x"}"#))).is_none());
+        // Sem ponte (porta fechada): nada.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
+        assert!(block_on(read_qr(&down)).is_none());
+    }
+
+    #[test]
+    fn the_qr_expiry_reads_seconds_or_a_timestamp_and_the_command_is_for_the_hub_only() {
+        let q = |s: &str| super::super::gateway::orbit::qr(s.as_bytes());
+        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T17:22:10Z"}"#), Some(("a".into(), Some(1_796_491_330_000))));
+        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T14:22:10-03:00"}"#), Some(("a".into(), Some(1_796_491_330_000))));
+        assert_eq!(q(r#"{"qr_code":"a"}"#), Some(("a".into(), None)));
+        assert_eq!(q(r#"{"qr_code":""}"#), None);
+        assert_eq!(hub_label(crate::HUB_LABEL), Ok(()));
+        for other in ["island", "main", "chat", ""] {
+            assert!(hub_label(other).is_err(), "{other}");
         }
     }
 

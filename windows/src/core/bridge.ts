@@ -10,7 +10,7 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
-import type { PessoalLink, PessoalView } from "./whatsapp-pessoal";
+import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
@@ -652,6 +652,8 @@ export const Bridge = {
   pessoalSetNoRead: (chat: string, on: boolean) => call<void>("pessoal_set_no_read", { chat, on }),
   pessoalEraseAll: () => call<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
+  /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
+  pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
 
   // ── Chat "Mensagem para você mesmo" (src-tauri/src/chat_proprio/mod.rs) ──
   chatProprioSettings: () => call<ChatProprioView>("chat_proprio_settings"),

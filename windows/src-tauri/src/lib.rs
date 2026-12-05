@@ -1408,6 +1408,7 @@ pub fn run() {
             whatsapp::pessoal::pessoal_set_no_read,
             whatsapp::pessoal::pessoal_erase_all,
             whatsapp::pessoal::pessoal_test,
+            whatsapp::pessoal::pessoal_qr,
             chat_proprio::chat_proprio_settings,
             chat_proprio::chat_proprio_set_enabled,
             chat_proprio::chat_proprio_set_pin,
