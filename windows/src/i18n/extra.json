@@ -8916,6 +8916,174 @@
     },
     "{count} could not be returned; try again.": {
       "pt-BR": "{count} não voltaram; tente de novo."
+    },
+    "(no title)": {
+      "pt-BR": "(sem título)"
+    },
+    "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.": {
+      "pt-BR": "Uma agenda não respondeu, então os horários livres podem estar errados. O plano não pode ser aceito agora."
+    },
+    "A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.": {
+      "pt-BR": "É só uma proposta. Nada vai para a sua agenda até você aceitar. Horário de silêncio: {from}h às {to}h."
+    },
+    "Accept plan": {
+      "pt-BR": "Aceitar plano"
+    },
+    "Agenda": {
+      "pt-BR": "Agenda"
+    },
+    "All day": {
+      "pt-BR": "Dia inteiro"
+    },
+    "Blocks must stay inside the working hours and not overlap.": {
+      "pt-BR": "Os blocos precisam ficar dentro do horário útil e não podem se sobrepor."
+    },
+    "Commitments found in your personal WhatsApp conversations and e-mails. Each one waits for your click.": {
+      "pt-BR": "Compromissos achados nas suas conversas do WhatsApp pessoal e nos e-mails. Cada um espera o seu clique."
+    },
+    "Could not create the event.": {
+      "pt-BR": "Não foi possível criar o evento."
+    },
+    "Create and invite {count}": {
+      "pt-BR": "Criar e convidar {count}"
+    },
+    "Create in Google Calendar": {
+      "pt-BR": "Criar no Google Agenda"
+    },
+    "Creating…": {
+      "pt-BR": "Criando…"
+    },
+    "Date": {
+      "pt-BR": "Data"
+    },
+    "Day": {
+      "pt-BR": "Dia"
+    },
+    "Did not fit today: {titles}": {
+      "pt-BR": "Não couberam hoje: {titles}"
+    },
+    "Dismiss": {
+      "pt-BR": "Dispensar"
+    },
+    "Duration": {
+      "pt-BR": "Duração"
+    },
+    "E-mail": {
+      "pt-BR": "E-mail"
+    },
+    "Event created in Google Calendar.": {
+      "pt-BR": "Evento criado no Google Agenda."
+    },
+    "Fill in the date.": {
+      "pt-BR": "Preencha a data."
+    },
+    "Fill in the time.": {
+      "pt-BR": "Preencha a hora."
+    },
+    "Guests (e-mails, optional)": {
+      "pt-BR": "Convidados (e-mails, opcional)"
+    },
+    "I confirm: these people will receive an invitation.": {
+      "pt-BR": "Eu confirmo: essas pessoas vão receber um convite."
+    },
+    "More than one date in the text. Fill in the date.": {
+      "pt-BR": "Há mais de uma data no texto. Preencha a data."
+    },
+    "More than one time in the text. Fill in the time.": {
+      "pt-BR": "Há mais de uma hora no texto. Preencha a hora."
+    },
+    "Morning or afternoon? Fill in the time.": {
+      "pt-BR": "Manhã ou tarde? Preencha a hora."
+    },
+    "No cards in “To do” on the board. Nothing to plan.": {
+      "pt-BR": "Não há cartões em “A fazer” no quadro. Nada a planejar."
+    },
+    "Notes": {
+      "pt-BR": "Anotador"
+    },
+    "Nothing is created until you click.": {
+      "pt-BR": "Nada é criado até você clicar."
+    },
+    "Nothing scheduled": {
+      "pt-BR": "Nada marcado"
+    },
+    "Only the period of the day. Fill in the time.": {
+      "pt-BR": "Só o período do dia. Preencha a hora."
+    },
+    "Open the event": {
+      "pt-BR": "Abrir o evento"
+    },
+    "Plan for": {
+      "pt-BR": "Plano de"
+    },
+    "Plan the day": {
+      "pt-BR": "Planejar o dia"
+    },
+    "Planning…": {
+      "pt-BR": "Planejando…"
+    },
+    "Proposed events": {
+      "pt-BR": "Eventos propostos"
+    },
+    "That date does not exist. Fill in the date.": {
+      "pt-BR": "Essa data não existe. Preencha a data."
+    },
+    "That date has passed. Fill in the date.": {
+      "pt-BR": "Essa data já passou. Preencha a data."
+    },
+    "That time does not exist. Fill in the time.": {
+      "pt-BR": "Essa hora não existe. Preencha a hora."
+    },
+    "That time has passed. Fill in the time.": {
+      "pt-BR": "Esse horário já passou. Preencha a hora."
+    },
+    "The text says {zone}: date and time count there.": {
+      "pt-BR": "O texto diz {zone}: data e hora valem nesse fuso."
+    },
+    "The time does not fit the period. Fill in the time.": {
+      "pt-BR": "A hora não combina com o período. Preencha a hora."
+    },
+    "Time": {
+      "pt-BR": "Hora"
+    },
+    "Title": {
+      "pt-BR": "Título"
+    },
+    "Today is that weekday. Fill in the date.": {
+      "pt-BR": "Hoje é esse dia da semana. Preencha a data."
+    },
+    "View": {
+      "pt-BR": "Visão"
+    },
+    "Which month? Fill in the date.": {
+      "pt-BR": "Qual mês? Preencha a data."
+    },
+    "Which week? Fill in the date.": {
+      "pt-BR": "Qual semana? Preencha a data."
+    },
+    "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.": {
+      "pt-BR": "Seu dia e sua semana com o Google Agenda e o Cal.com juntos. Nada é criado sem o seu clique."
+    },
+    "in": {
+      "pt-BR": "em"
+    },
+    "not connected": {
+      "pt-BR": "não conectada"
+    },
+    "sign in again": {
+      "pt-BR": "entre de novo"
+    },
+    "unavailable": {
+      "pt-BR": "indisponível"
+    },
+    "{count} blocks added to your calendar": {
+      "pt-BR": "{count} blocos adicionados à sua agenda"
+    },
+    "{count} created; stopped: {error}": {
+      "pt-BR": "{count} criados; parou: {error}"
+    },
+    "{count} min": {
+      "pt-BR": "{count} min"
     }
   }
 }

@@ -17,7 +17,7 @@ export type PageId =
   | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
   | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
-  | "actionCards" | "kanban";
+  | "actionCards" | "kanban" | "agenda";
 
 interface PageDef {
   id: PageId;
@@ -65,6 +65,7 @@ export const PILOT_PAGES: PageDef[] = [
 /** O ajudante de mensagens (etapa J): o quadro das conversas que esperam o dono. Só Windows, como o Mail. */
 export const ASSISTANT_PAGES: PageDef[] = [
   { id: "kanban", icon: "check", title: () => t("Conversation board") },
+  { id: "agenda", icon: "calendar", title: () => t("Agenda") },
 ];
 
 const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];

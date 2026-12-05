@@ -536,6 +536,7 @@ export const THEMES: Record<string, Theme> = {
   mailRules: { color: "#34D399", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
   mailBanned: { color: "#FF453A", cast: hexCast({ 0: { outfit: "sunglasses" }, 5: { state: "sleeping", roams: false } }) },
   mailVIP: { color: "#F5A524", cast: hexCast({ 0: { outfit: "crown" } }) },
+  agenda: { color: "#4F8EF7", cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }) },
   kanban: { color: "#25D366", cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }) },
 };
 

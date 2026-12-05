@@ -1,0 +1,377 @@
+// Página "Agenda" do Hub (J4): o dia e a semana com o Google Agenda e o Cal.com juntos (J4.1), as
+// propostas de evento vindas das conversas e dos e-mails da conta pessoal (J4.2) e o plano do dia
+// (J4.4). Nada é criado sozinho: o evento só nasce no clique de "Criar", e com convidados o clique
+// de "Criar e convidar" vale uma vez por evento (J4.3). O plano é só proposta até o dono aceitar.
+// O cartão de proposta (`proposalCard`) é o mesmo que o "Virar evento" do Anotador abre (J4.6).
+// Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
+
+import { clear, h } from "../../views/dom";
+import {
+  AgendaBridge,
+  OWNER_ZONE,
+  addDays,
+  ambiguityNote,
+  blockLabel,
+  blocksFit,
+  cardReady,
+  createLabel,
+  dateIn,
+  dayTitle,
+  eventsOfDay,
+  originLabel,
+  parseGuests,
+  shiftBlock,
+  sourceName,
+  sourceNote,
+  visibleDays,
+  whenLabel,
+  type AgendaView,
+  type PlanBlock,
+  type PlanView,
+  type Proposal,
+} from "../../core/agenda";
+import { t } from "../../i18n/i18n";
+import type { HubContext } from "../shell";
+import { button } from "../ui";
+
+/** Os filhos que existem: `append` do DOM não aceita `null`. */
+const some = (...nodes: (Node | null)[]): Node[] => nodes.filter((n): n is Node => n !== null);
+
+const DURATIONS = [15, 30, 45, 60, 90, 120];
+
+/**
+ * O cartão de uma proposta de evento. Data e hora que o Rust deu como ambíguas vêm vazias, com o
+ * motivo ao lado: o dono preenche. "Criar" só liga com título, data e hora; com convidados o botão
+ * muda e pede o clique de novo. `onDone` roda quando o evento nasce ou a proposta é dispensada.
+ */
+export function proposalCard(initial: Proposal, onDone: (created: boolean) => void): HTMLElement {
+  let proposal = initial;
+  let busy = false;
+  const box = h("div", { class: "ag-card", "data-origin": proposal.origin });
+  const title = h("input", { type: "text", class: "hub-input", value: proposal.title, maxlength: "200", "aria-label": t("Title") }) as HTMLInputElement;
+  const date = h("input", { type: "date", class: "hub-input", value: proposal.date ?? "", "aria-label": t("Date") }) as HTMLInputElement;
+  const time = h("input", { type: "time", class: "hub-input", value: proposal.time ?? "", "aria-label": t("Time") }) as HTMLInputElement;
+  const duration = h("select", { class: "hub-input", "aria-label": t("Duration") }) as HTMLSelectElement;
+  const lengths = DURATIONS.includes(proposal.durationMin) ? DURATIONS : [...DURATIONS, proposal.durationMin].sort((a, b) => a - b);
+  for (const m of lengths) duration.append(h("option", { value: String(m), text: t("{count} min", { count: String(m) }) }));
+  duration.value = String(proposal.durationMin);
+  const guests = h("input", {
+    type: "text",
+    class: "hub-input",
+    value: "",
+    placeholder: t("Guests (e-mails, optional)"),
+    "aria-label": t("Guests (e-mails, optional)"),
+  }) as HTMLInputElement;
+  // As propriedades, não só os atributos: o campo vazio é "" e o do dono vale o que ele digitou.
+  title.value = proposal.title;
+  date.value = proposal.date ?? "";
+  time.value = proposal.time ?? "";
+  guests.value = "";
+  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const invite = h("label", { class: "ag-invite" });
+  const inviteBox = h("input", { type: "checkbox" }) as HTMLInputElement;
+  invite.append(inviteBox, h("span", { text: t("I confirm: these people will receive an invitation.") }));
+  const create = button("", () => void submit(), "primary", true);
+  const dismiss = button(t("Dismiss"), () => void drop(), "", true);
+
+  const dateNote = ambiguityNote(proposal.dateNote, "date");
+  const timeNote = ambiguityNote(proposal.timeNote, "time");
+  const zoneNote = proposal.zone ? t("The text says {zone}: date and time count there.", { zone: proposal.zone.label }) : null;
+
+  function sync() {
+    const list = parseGuests(guests.value);
+    invite.hidden = list.length === 0;
+    if (list.length === 0) inviteBox.checked = false;
+    create.textContent = createLabel(list);
+    const ready = cardReady(title.value, date.value, time.value) && (list.length === 0 || inviteBox.checked) && !busy;
+    create.disabled = !ready;
+    create.setAttribute("aria-disabled", String(!ready));
+  }
+  for (const el of [title, date, time]) el.addEventListener("input", sync);
+  guests.addEventListener("input", sync);
+  inviteBox.addEventListener("change", sync);
+
+  async function submit() {
+    if (busy) return;
+    const list = parseGuests(guests.value);
+    // O botão desligado já barra o clique; aqui se confere de novo.
+    if (!cardReady(title.value, date.value, time.value) || (list.length > 0 && !inviteBox.checked)) return;
+    busy = true;
+    sync();
+    message.textContent = t("Creating…");
+    const r = await AgendaBridge.create({
+      id: proposal.id,
+      token: proposal.token,
+      title: title.value,
+      date: date.value,
+      time: time.value,
+      durationMin: Number(duration.value),
+      zone: proposal.zone?.name ?? null,
+      guests: list,
+      confirmed: true,
+      guestsConfirmed: list.length > 0 && inviteBox.checked,
+    });
+    busy = false;
+    if (!r.ok) {
+      message.textContent = r.error;
+    } else if (r.value.created) {
+      clear(box);
+      box.append(
+        ...some(
+          h("div", { class: "hub-note", role: "status", text: t("Event created in Google Calendar.") }),
+          r.value.created.link ? h("a", { class: "ag-link", href: r.value.created.link, target: "_blank", rel: "noopener noreferrer", text: t("Open the event") }) : null,
+        ),
+      );
+      onDone(true);
+      return;
+    } else {
+      message.textContent = r.value.error ?? t("Could not create the event.");
+      // O token foi gasto numa tentativa que falhou: o Rust devolve um novo.
+      if (r.value.token) proposal = { ...proposal, token: r.value.token };
+    }
+    sync();
+  }
+
+  async function drop() {
+    if (busy) return;
+    busy = true;
+    const r = await AgendaBridge.dismiss(proposal);
+    busy = false;
+    if (!r.ok) {
+      message.textContent = r.error;
+      sync();
+      return;
+    }
+    onDone(false);
+  }
+
+  box.append(
+    ...some(
+    h("div", { class: "hub-note", text: proposal.from ? `${originLabel(proposal.origin)} · ${proposal.from}` : originLabel(proposal.origin) }),
+    proposal.excerpt ? h("div", { class: "ag-excerpt", text: proposal.excerpt }) : null,
+    h("div", { class: "ag-fields" }, title, date, time, duration),
+    dateNote ? h("div", { class: "hub-note ag-why", text: dateNote }) : null,
+    timeNote ? h("div", { class: "hub-note ag-why", text: timeNote }) : null,
+    zoneNote ? h("div", { class: "hub-note", text: zoneNote }) : null,
+    guests,
+    invite,
+    message,
+    h("div", { class: "ag-actions" }, create, dismiss),
+    h("div", { class: "hub-note", text: t("Nothing is created until you click.") }),
+  
+  ));
+  sync();
+  return box;
+}
+
+export async function agendaPage(page: HTMLElement, ctx: HubContext) {
+  page.append(
+    ctx.hero(
+      "agenda",
+      t("Agenda"),
+      t("Your day and week with Google Calendar and Cal.com together. Nothing is created without your click."),
+      [],
+      true,
+    ),
+  );
+  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const sourcesBox = h("div", { class: "ag-sources" });
+  const bar = h("div", { class: "ag-bar" });
+  const days = h("div", { class: "ag-days" });
+  const proposalsBox = h("div", { class: "ag-proposals" });
+  const planBox = h("div", { class: "ag-plan" });
+  page.append(message, bar, sourcesBox, days, proposalsBox, planBox);
+
+  let mode: "day" | "week" = "day";
+  let anchor = dateIn(Date.now(), OWNER_ZONE);
+  let view: AgendaView | null = null;
+  let plan: PlanView | null = null;
+  let blocks: PlanBlock[] = [];
+  let busy = false;
+  let left = false;
+
+  function drawBar() {
+    clear(bar);
+    const step = mode === "day" ? 1 : 7;
+    const seg = h("div", { class: "ag-mode", role: "group", "aria-label": t("View") });
+    for (const [id, label] of [["day", t("Day")], ["week", t("Week")]] as const) {
+      const b = button(label, () => {
+        mode = id;
+        void load();
+      }, id === mode ? "primary" : "", true);
+      b.setAttribute("aria-pressed", String(id === mode));
+      seg.append(b);
+    }
+    bar.append(
+      seg,
+      button(t("Previous"), () => {
+        anchor = addDays(anchor, -step);
+        void load();
+      }, "", true),
+      button(t("Today"), () => {
+        anchor = dateIn(Date.now(), OWNER_ZONE);
+        void load();
+      }, "", true),
+      button(t("Next"), () => {
+        anchor = addDays(anchor, step);
+        void load();
+      }, "", true),
+      button(t("Plan the day"), () => void loadPlan(), "primary", true),
+    );
+  }
+
+  function drawDays() {
+    clear(sourcesBox);
+    clear(days);
+    if (!view) return;
+    for (const s of view.sources) {
+      const note = sourceNote(s);
+      sourcesBox.append(h("span", { class: "hub-tag ag-source", "data-state": s.state, text: note ? `${sourceName(s.id)}: ${note}` : sourceName(s.id) }));
+    }
+    for (const date of visibleDays(mode, anchor)) {
+      const list = eventsOfDay(view.events, date);
+      const body = h("div", { class: "ag-events" });
+      if (list.length === 0) body.append(h("div", { class: "hub-note", text: t("Nothing scheduled") }));
+      for (const e of list) {
+        body.append(
+          h("div", { class: "ag-event", "data-source": e.source },
+            h("b", { class: "ag-event-title", text: e.title || t("(no title)") }),
+            h("span", { class: "hub-note", text: `${whenLabel(e)} · ${sourceName(e.source)}` }),
+          ),
+        );
+      }
+      days.append(h("section", { class: "ag-day", "aria-label": dayTitle(date) }, h("b", { text: dayTitle(date) }), body));
+    }
+  }
+
+  async function load() {
+    drawBar();
+    const r = await AgendaBridge.view(mode, anchor);
+    if (left) return;
+    if (r.ok) {
+      view = r.value;
+      message.textContent = "";
+    } else {
+      message.textContent = r.error;
+    }
+    drawDays();
+  }
+
+  async function loadProposals() {
+    const r = await AgendaBridge.proposals();
+    if (left) return;
+    clear(proposalsBox);
+    if (!r.ok || r.value.length === 0) return;
+    proposalsBox.append(
+      h("b", { text: t("Proposed events") }),
+      h("div", { class: "hub-note", text: t("Commitments found in your personal WhatsApp conversations and e-mails. Each one waits for your click.") }),
+    );
+    for (const p of r.value) {
+      const card = proposalCard(p, (created) => {
+        card.remove();
+        if (created) void load();
+      });
+      proposalsBox.append(card);
+    }
+  }
+
+  // ── O plano do dia (J4.4): proposta até o clique em "Aceitar plano" ──
+
+  async function loadPlan() {
+    if (busy) return;
+    busy = true;
+    message.textContent = t("Planning…");
+    const r = await AgendaBridge.plan(null);
+    busy = false;
+    if (left) return;
+    if (!r.ok) {
+      message.textContent = r.error;
+      return;
+    }
+    message.textContent = "";
+    plan = r.value;
+    blocks = r.value.blocks.map((b) => ({ ...b }));
+    drawPlan();
+  }
+
+  function drawPlan(outcome = "") {
+    clear(planBox);
+    if (!plan) return;
+    const p = plan;
+    planBox.append(
+      h("b", { text: `${t("Plan for")} ${dayTitle(p.date)}` }),
+      h("div", { class: "hub-note", text: t("A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.", { from: String(p.quiet.startHour), to: String(p.quiet.endHour) }) }),
+    );
+    if (p.todoCount === 0) {
+      planBox.append(h("div", { class: "hub-note", text: t("No cards in “To do” on the board. Nothing to plan.") }));
+    }
+    if (!p.complete) {
+      planBox.append(h("div", { class: "hub-warn", role: "alert", text: t("A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.") }));
+    }
+    const list = h("div", { class: "ag-blocks" });
+    blocks.forEach((b, i) => {
+      list.append(
+        h("div", { class: "ag-block" },
+          h("span", { class: "ag-block-time", text: blockLabel(b) }),
+          h("span", { class: "ag-block-title", text: b.title }),
+          button("−15", () => move(i, -1), "", true),
+          button("+15", () => move(i, 1), "", true),
+          button(t("Remove"), () => {
+            blocks.splice(i, 1);
+            drawPlan();
+          }, "", true),
+        ),
+      );
+    });
+    planBox.append(list);
+    if (p.leftOut.length > 0) {
+      planBox.append(
+        h("div", { class: "hub-note", text: t("Did not fit today: {titles}", { titles: p.leftOut.map((l) => l.title).join(", ") }) }),
+      );
+    }
+    const fits = blocksFit(p, blocks, []);
+    if (blocks.length > 0 && !fits) planBox.append(h("div", { class: "hub-warn", role: "alert", text: t("Blocks must stay inside the working hours and not overlap.") }));
+    const accept = button(t("Accept plan"), () => void acceptPlan(), "primary", true);
+    const ok = blocks.length > 0 && fits && p.complete && !busy;
+    accept.disabled = !ok;
+    accept.setAttribute("aria-disabled", String(!ok));
+    planBox.append(h("div", { class: "ag-actions" }, accept, button(t("Close"), () => {
+      plan = null;
+      drawPlan();
+    }, "", true)));
+    if (outcome) planBox.append(h("div", { class: "hub-note", role: "status", text: outcome }));
+  }
+
+  function move(i: number, steps: number) {
+    blocks[i] = shiftBlock(blocks[i], steps);
+    drawPlan();
+  }
+
+  async function acceptPlan() {
+    if (busy || !plan) return;
+    busy = true;
+    drawPlan(t("Creating…"));
+    const r = await AgendaBridge.acceptPlan(plan, blocks);
+    busy = false;
+    if (left) return;
+    if (!r.ok) {
+      drawPlan(r.error);
+    } else if (r.value.error) {
+      drawPlan(t("{count} created; stopped: {error}", { count: String(r.value.created), error: r.value.error }));
+    } else {
+      plan = null;
+      drawPlan();
+      message.textContent = t("{count} blocks added to your calendar", { count: String(r.value.created) });
+      await load();
+      return;
+    }
+    // O token do plano foi gasto: lê o plano de novo para o próximo clique.
+    await loadPlan();
+  }
+
+  void (await load());
+  await loadProposals();
+  ctx.onLeave = () => {
+    left = true;
+  };
+}

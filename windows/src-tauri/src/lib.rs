@@ -12,6 +12,7 @@ std::arch::global_asm!(
 mod action_cards;
 mod agent_hooks;
 mod agent_usage;
+mod agenda;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
@@ -1393,6 +1394,14 @@ pub fn run() {
             whatsapp::pessoal::pessoal_set_no_read,
             whatsapp::pessoal::pessoal_erase_all,
             whatsapp::pessoal::pessoal_test,
+            agenda::agenda_view,
+            agenda::agenda_proposals,
+            agenda::agenda_propose_text,
+            agenda::agenda_detect,
+            agenda::agenda_dismiss,
+            agenda::agenda_create,
+            agenda::agenda_plan,
+            agenda::agenda_plan_accept,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
