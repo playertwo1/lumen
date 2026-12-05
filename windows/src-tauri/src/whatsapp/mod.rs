@@ -15,11 +15,13 @@
 pub mod archive;
 pub mod gateway;
 pub mod install;
+pub mod kanban;
 pub mod model;
 pub mod pessoal;
 pub mod prefs;
 pub mod process;
 pub mod provider;
+pub mod resposta;
 pub mod store;
 pub mod voz;
 pub mod webhook;

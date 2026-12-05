@@ -8745,6 +8745,72 @@
     },
     "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.": {
       "pt-BR": "Só as últimas 48 horas, até 50 mensagens por conversa, são lidas; o resto aparece como “e mais N mensagens”. Os áudios são transcritos neste computador com o modelo do ditado, sem internet. Se o modelo não estiver instalado, ou faltar o ffmpeg para um recado de voz, eles ficam como “[áudio]”."
+    },
+    "Needs you": {
+      "pt-BR": "Precisa de você"
+    },
+    "Up next": {
+      "pt-BR": "A fazer"
+    },
+    "Waiting on others": {
+      "pt-BR": "Esperando alguém"
+    },
+    "Finished": {
+      "pt-BR": "Feito"
+    },
+    "Won’t do": {
+      "pt-BR": "Não vou fazer"
+    },
+    "Assistant": {
+      "pt-BR": "Assistente"
+    },
+    "Conversation board": {
+      "pt-BR": "Quadro de conversas"
+    },
+    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing is sent from here.": {
+      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada é enviado daqui."
+    },
+    "Summary on the way": {
+      "pt-BR": "Resumo a caminho"
+    },
+    "A newer message arrived; the draft stays hidden until the summary is redone": {
+      "pt-BR": "Chegou mensagem nova; o rascunho fica oculto até o resumo ser refeito"
+    },
+    "No quota: both subscriptions are under 10%": {
+      "pt-BR": "Sem cota: as duas assinaturas estão abaixo de 10 %"
+    },
+    "No brain: sign in to Claude or ChatGPT/Codex": {
+      "pt-BR": "Sem cérebro: entre no Claude ou no ChatGPT/Codex"
+    },
+    "Turn on “Read my personal WhatsApp” in Settings to see your conversations here.": {
+      "pt-BR": "Ligue “Ler meu WhatsApp pessoal” nos Ajustes para ver suas conversas aqui."
+    },
+    "Draft reply": {
+      "pt-BR": "Rascunho de resposta"
+    },
+    "Copy draft": {
+      "pt-BR": "Copiar rascunho"
+    },
+    "Draft copied": {
+      "pt-BR": "Rascunho copiado"
+    },
+    "Approve": {
+      "pt-BR": "Aprovar"
+    },
+    "Sending arrives in the next version": {
+      "pt-BR": "Envio na próxima versão"
+    },
+    "Move to…": {
+      "pt-BR": "Mover para…"
+    },
+    "Group chat": {
+      "pt-BR": "Grupo"
+    },
+    "last message {time}": {
+      "pt-BR": "última mensagem {time}"
+    },
+    "Could not move the card: {error}": {
+      "pt-BR": "Não foi possível mover o cartão: {error}"
     }
   }
 }

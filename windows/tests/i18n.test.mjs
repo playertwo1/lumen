@@ -87,7 +87,29 @@ const LUMEN_PT_BR_ONLY = new Set([
   "and 1 more message",
   "and {count} more messages",
   "Voice notes waiting to be transcribed: {count}",
-  "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”."
+  "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.",
+  "Needs you",
+  "Up next",
+  "Waiting on others",
+  "Finished",
+  "Won’t do",
+  "Assistant",
+  "Conversation board",
+  "Conversations waiting on you, with a one-line summary and a draft reply. Nothing is sent from here.",
+  "Summary on the way",
+  "A newer message arrived; the draft stays hidden until the summary is redone",
+  "No quota: both subscriptions are under 10%",
+  "No brain: sign in to Claude or ChatGPT/Codex",
+  "Turn on “Read my personal WhatsApp” in Settings to see your conversations here.",
+  "Draft reply",
+  "Copy draft",
+  "Draft copied",
+  "Approve",
+  "Sending arrives in the next version",
+  "Move to…",
+  "Group chat",
+  "last message {time}",
+  "Could not move the card: {error}"
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
