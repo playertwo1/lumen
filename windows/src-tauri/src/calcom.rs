@@ -34,6 +34,17 @@ pub async fn poll(app: AppHandle) {
     integrations::emit(&app, IntegrationUpdate { id: ID, data, error, event: None });
 }
 
+/// As reservas próximas para a agenda unificada (J4.1), pela mesma leitura da integração (mesma chave,
+/// mesma janela, mesmos limites): nenhum cliente novo. `Ok(None)` é "não conectada" (sem chave ou
+/// integração desligada), não um erro.
+pub(crate) async fn bookings_for_agenda(app: &AppHandle) -> Result<Option<Vec<Value>>, String> {
+    if !active(app) { return Ok(None); }
+    let Some(key) = crate::secrets::get("calcom-api-key") else { return Ok(None); };
+    let data = tokio::time::timeout(Duration::from_secs(config().refresh_timeout_seconds), fetch(app, &key)).await
+        .map_err(|_| crate::i18n::t("No response text."))??;
+    Ok(Some(data["bookings"].as_array().cloned().unwrap_or_default()))
+}
+
 async fn response(request: reqwest::RequestBuilder) -> Result<Value, String> {
     let mut response = request.send().await.map_err(|_| crate::i18n::t("Not available"))?;
     if !response.status().is_success() {
@@ -104,7 +115,8 @@ fn parse_page(value: &Value) -> Result<(Vec<Value>, Option<String>), String> {
         bookings.push(json!({"id":id,"title":booking["title"].as_str().unwrap_or(""),"start":start,"end":end,
             "status":booking["status"].as_str().unwrap_or(""),
             "attendeeName":attendee.and_then(|a| a["name"].as_str()),
-            "attendeeEmail":attendee.and_then(|a| a["email"].as_str()),"attendeeNotes":notes}));
+            "attendeeEmail":attendee.and_then(|a| a["email"].as_str()),"attendeeNotes":notes,
+            "attendeeTimeZone":attendee.and_then(|a| a["timeZone"].as_str())}));
     }
     let has_more = value["pagination"]["hasMore"].as_bool().ok_or_else(invalid)?;
     let next = if has_more {

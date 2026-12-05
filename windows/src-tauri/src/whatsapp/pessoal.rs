@@ -611,7 +611,7 @@ fn save_store(s: &State) {
 
 /// A cópia cifrada para a J2 (resumos, rascunhos, kanban): `None` enquanto ela não está aberta
 /// (WhatsApp pessoal desligado, ou o cofre do Windows sem chave).
-pub(super) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     let mut s = st();
     s.store.as_mut().map(f)
 }

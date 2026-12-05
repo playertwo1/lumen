@@ -375,6 +375,20 @@ fn board() -> Board {
     }
 }
 
+/// Os cartões da coluna "A fazer", do que espera há mais tempo para o mais novo, como (id, rótulo):
+/// o insumo do plano do dia (J4.4). O rótulo é o assunto, no e-mail, ou o nome da conversa. Só leitura.
+pub(crate) fn todo_cards() -> Vec<(String, String)> {
+    let mut cards: Vec<Card> = board().cards.into_iter().filter(|c| c.column == Column::ToDo).collect();
+    cards.sort_by_key(|c| c.last_ts);
+    cards
+        .into_iter()
+        .map(|c| {
+            let label = c.mail.as_ref().map(|m| m.subject.clone()).filter(|s| !s.trim().is_empty()).unwrap_or(c.title);
+            (c.id, label)
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn kanban_board(window: WebviewWindow) -> Result<Board, String> {
     pessoal::only_hub(&window)?;
