@@ -4,7 +4,12 @@
 // "Aprovar" (J2.4) não envia: o Rust cria o rascunho na ponte e abre o Approval Gate, onde o dono
 // aprova o envio. O rascunho do Lumen pode ser editado no cartão antes. As citações do resumo
 // (J2.7) são `[1]` clicáveis que abrem a mensagem de origem, ou "não verificada". Todo texto de
-// conversa entra na tela como texto (textContent), nunca como HTML.
+// conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
+//
+// O e-mail (J3) entra no mesmo quadro: o cartão de e-mail (remetente, assunto, resumo, hora e
+// "Responder", que abre o rascunho do MailCraft; nada é enviado), a escolha da conta pessoal (sem
+// ela nenhum e-mail entra) e a limpeza proposta em grupos, com a lista à vista, caixas para tirar
+// itens, "Arquivar N" e o Desfazer do lote. Apagar não existe aqui.
 
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
@@ -14,20 +19,29 @@ import {
   approveHint,
   brainNote,
   canApprove,
+  checkedIds,
   columnTitle,
   expiresLabel,
   groupByColumn,
+  groupTitle,
+  isMailCard,
   lastLabel,
+  mailNote,
   moveTargets,
   receiptLine,
+  receivedLabel,
+  shortTime,
   shownDraft,
   sourceFor,
   statusNote,
   summaryPieces,
   type CardSource,
+  type CleanupGroup,
+  type CleanupView,
   type KanbanBoard,
   type KanbanCard,
   type KanbanColumn,
+  type MailAccounts,
 } from "../../core/kanban";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
@@ -96,10 +110,31 @@ interface CardActions {
   onCopied: (message: string) => void;
   /** O texto do rascunho como o dono o deixou. */
   onApprove: (text: string) => void;
+  /** "Responder" num cartão de e-mail: abre o rascunho do MailCraft. */
+  onReply: () => void;
   busy: () => boolean;
 }
 
+/** O cartão de e-mail: quem escreveu, o assunto, a linha de resumo da triagem e a hora. */
+function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
+  const box = h("div", { class: "kb-card kb-mail-card", "data-status": card.status, "data-kind": card.kind },
+    h("div", { class: "kb-head" }, h("b", { class: "kb-title", text: card.mail?.sender || card.title }), h("span", { class: "hub-tag", text: t("Mail") })),
+  );
+  if (card.mail?.subject) box.append(h("div", { class: "kb-mail-subject", text: card.mail.subject }));
+  if (card.summary) box.append(h("div", { class: "hub-note kb-summary", text: card.summary }));
+  const reply = button(t("Reply"), () => {
+    if (actions.busy()) return;
+    actions.onReply();
+  }, "", true);
+  reply.title = t("Opens the reply draft in your mail app. Nothing is sent from here.");
+  box.append(
+    h("div", { class: "kb-foot" }, h("span", { class: "hub-note", text: receivedLabel(card.lastTs) }), h("div", { class: "kb-actions" }, reply, moveMenu(card, actions.onMove))),
+  );
+  return box;
+}
+
 function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
+  if (isMailCard(card)) return mailCardView(card, actions);
   const head = h("div", { class: "kb-head" }, h("b", { class: "kb-title", text: card.title }));
   if (card.group) head.append(h("span", { class: "hub-tag", text: t("Group chat") }));
   const box = h("div", { class: "kb-card", "data-status": card.status, "data-kind": card.kind }, head);
@@ -152,10 +187,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   );
   const note = h("div", { class: "hub-note kb-note", role: "status" });
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const mailBox = h("div", { class: "kb-mail" });
   const columns = h("div", { class: "kb-board" });
-  page.append(note, message, columns);
+  page.append(note, message, mailBox, columns);
 
   let board: KanbanBoard | null = null;
+  let accounts: MailAccounts | null = null;
+  let cleanup: CleanupView | null = null;
+  /** Os itens que o dono tirou de cada grupo antes do clique. */
+  const unchecked = new Map<string, Set<string>>();
   let busy = false;
 
   function draw() {
@@ -172,6 +212,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             onMove: (to) => void move(card, to),
             onCopied: (text) => (message.textContent = text),
             onApprove: (text) => void approve(card, text),
+            onReply: () => void reply(card),
             busy: () => busy,
           }),
         );
@@ -190,6 +231,147 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (r.ok) board = r.value;
     else message.textContent = r.error;
     draw();
+    await loadMail();
+  }
+
+  async function loadMail() {
+    const [a, c] = await Promise.all([KanbanBridge.mailAccounts(), KanbanBridge.cleanup()]);
+    accounts = a.ok ? (a.value ?? null) : null;
+    cleanup = c.ok ? (c.value ?? null) : null;
+    drawMail();
+  }
+
+  /** A conta pessoal, a limpeza proposta e o Desfazer do último lote. */
+  function drawMail() {
+    clear(mailBox);
+    if (!accounts && !cleanup) return;
+    const personal = accounts?.personal ?? null;
+    const head = h("div", { class: "kb-mail-account" }, h("b", { text: t("Personal e-mail account") }));
+    if (accounts && (accounts.accounts.length > 0 || personal)) {
+      const select = h("select", { class: "kb-account", "aria-label": t("Personal e-mail account") }) as HTMLSelectElement;
+      select.append(h("option", { value: "", text: t("No account chosen") }));
+      for (const account of accounts.accounts) select.append(h("option", { value: account, text: account }));
+      select.value = personal ?? "";
+      select.addEventListener("change", () => void choosePersonal(select.value || null));
+      head.append(select);
+    }
+    mailBox.append(head);
+    if (accounts && accounts.accounts.length === 0 && !personal) {
+      mailBox.append(h("div", { class: "hub-note", text: t("No e-mail account found. Open MailCraft and open the board again.") }));
+    } else {
+      mailBox.append(h("div", { class: "hub-note", text: t("Only the account you choose shows up here. With none chosen, no e-mail enters the board.") }));
+    }
+    const why = mailNote(cleanup, board?.mailPersonal ?? personal !== null);
+    if (why) mailBox.append(h("div", { class: "hub-note kb-mail-note", text: why }));
+    if (cleanup?.undo) {
+      const { batch, count } = cleanup.undo;
+      mailBox.append(
+        h("div", { class: "kb-undo", role: "status" },
+          h("span", { text: t("{count} messages archived", { count: String(count) }) }),
+          button(t("Undo"), () => void undo(batch), "", true),
+        ),
+      );
+    }
+    const groups = cleanup?.state === "ok" ? cleanup.groups : [];
+    if (groups.length > 0) {
+      mailBox.append(
+        h("b", { class: "kb-clean-head", text: t("Proposed cleanup") }),
+        h("div", { class: "hub-note", text: t("Nothing leaves your inbox until you click. Uncheck what you want to keep; everything archived can be undone.") }),
+      );
+      for (const group of groups) mailBox.append(groupView(group));
+    }
+  }
+
+  /** Um grupo: o título com a contagem, a lista com caixas e o botão "Arquivar N". */
+  function groupView(group: CleanupGroup): HTMLElement {
+    const off = unchecked.get(group.id) ?? new Set<string>();
+    unchecked.set(group.id, off);
+    const archive = button("", () => void archiveGroup(group), "primary", true);
+    const sync = () => {
+      const n = checkedIds(group.items, off).length;
+      archive.textContent = t("Archive {count}", { count: String(n) });
+      archive.disabled = n === 0;
+      archive.setAttribute("aria-disabled", String(n === 0));
+    };
+    const list = h("div", { class: "kb-clean-rows" });
+    for (const item of group.items) {
+      const box = h("input", { type: "checkbox", "aria-label": item.subject || item.sender }) as HTMLInputElement;
+      box.checked = !off.has(item.id);
+      box.addEventListener("change", () => {
+        if (box.checked) off.delete(item.id);
+        else off.add(item.id);
+        sync();
+      });
+      list.append(
+        h("label", { class: "kb-clean-row" }, box,
+          h("span", { class: "kb-clean-text" },
+            h("b", { text: item.sender }),
+            h("span", { text: item.subject }),
+          ),
+          h("span", { class: "hub-note", text: shortTime(item.date) }),
+        ),
+      );
+    }
+    sync();
+    return h("div", { class: "kb-clean", "data-group": group.id },
+      h("div", { class: "kb-head" }, h("b", { class: "kb-title", text: groupTitle(group.id, group.items.length) }), archive),
+      h("details", { class: "kb-clean-list", open: true }, h("summary", { text: t("Show the list") }), list),
+    );
+  }
+
+  async function choosePersonal(account: string | null) {
+    if (busy) return;
+    busy = true;
+    message.textContent = "";
+    const r = await KanbanBridge.setPersonal(account);
+    busy = false;
+    if (!r.ok) message.textContent = t("Could not save the account: {error}", { error: r.error });
+    await load();
+  }
+
+  async function reply(card: KanbanCard) {
+    if (busy) return;
+    busy = true;
+    message.textContent = "";
+    const r = await KanbanBridge.reply(card);
+    busy = false;
+    message.textContent = r.ok ? t("Reply draft opened. Nothing was sent.") : t("Could not open the reply: {error}", { error: r.error });
+  }
+
+  async function archiveGroup(group: CleanupGroup) {
+    if (busy) return;
+    const off = unchecked.get(group.id) ?? new Set<string>();
+    const ids = checkedIds(group.items, off);
+    if (ids.length === 0) return;
+    busy = true;
+    message.textContent = t("Archiving…");
+    const keep = group.items.filter((i) => off.has(i.id)).map((i) => i.id);
+    const r = await KanbanBridge.archive(group, ids, keep);
+    busy = false;
+    if (!r.ok) {
+      message.textContent = t("Could not archive: {error}", { error: r.error });
+    } else if (r.value?.error) {
+      message.textContent = t("{count} archived; stopped: {error}", { count: String(r.value.archived), error: r.value.error });
+    } else {
+      message.textContent = t("{count} messages archived", { count: String(r.value?.archived ?? 0) });
+    }
+    unchecked.delete(group.id);
+    await load();
+  }
+
+  async function undo(batch: string) {
+    if (busy) return;
+    busy = true;
+    message.textContent = "";
+    const r = await KanbanBridge.undo(batch);
+    busy = false;
+    if (!r.ok) {
+      message.textContent = t("Could not undo: {error}", { error: r.error });
+    } else {
+      const back = t("{count} messages back in the inbox", { count: String(r.value?.restored ?? 0) });
+      message.textContent = r.value && r.value.failed > 0 ? `${back}. ${t("{count} could not be returned; try again.", { count: String(r.value.failed) })}` : back;
+    }
+    await load();
   }
 
   async function move(card: KanbanCard, to: KanbanColumn) {

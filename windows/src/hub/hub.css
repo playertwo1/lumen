@@ -5510,3 +5510,16 @@ button.hub-icon.tasks-cal-close {
 .kb-source { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 6px; background: var(--hub-field); }
 .kb-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .kb-receipt { overflow-wrap: anywhere; }
+/* E-mail no quadro (J3): conta pessoal, limpeza em grupos, Desfazer. Borda inteira, sem barra lateral. */
+.kb-mail { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
+.kb-mail:empty { display: none; }
+.kb-mail-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kb-account { max-width: 280px; }
+.kb-mail-subject { overflow-wrap: anywhere; font-weight: 500; }
+.kb-clean-head { margin-top: 4px; }
+.kb-clean, .kb-undo { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.kb-undo { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.kb-clean-list summary { cursor: pointer; color: var(--hub-muted); }
+.kb-clean-rows { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; margin-top: 6px; padding: 6px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.kb-clean-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kb-clean-text { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-wrap: anywhere; }

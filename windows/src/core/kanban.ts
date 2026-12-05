@@ -1,7 +1,9 @@
 // O kanban das conversas (J2.3): a parte pura. A página do Hub (hub/pages/kanban.ts) desenha o que
 // estas funções projetam. O estado do cartão e o token de uso único são do Rust
 // (src-tauri/src/whatsapp/kanban.rs); aqui só se agrupa, se rotula e se chama o comando, sem DOM.
-// O texto das conversas só passa por aqui para a tela mostrar, sempre como texto, nunca como HTML.
+// O texto das conversas e dos e-mails só passa por aqui para a tela mostrar, sempre como texto,
+// nunca como HTML. O e-mail (J3) entra no mesmo quadro: os cartões, a conta pessoal e a limpeza em
+// grupos vêm dos comandos `kanban_mail_*` (src-tauri/src/mail/quadro.rs).
 
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
@@ -12,8 +14,8 @@ export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
 /** A ordem das colunas na tela. */
 export const COLUMN_ORDER: KanbanColumn[] = ["precisa", "afazer", "esperando", "feito", "nao"];
 
-/** Conversa na parte A; tarefa e promessa chegam depois e já têm o seu tipo. */
-export type KanbanKind = "conversa" | "tarefa" | "promessa";
+/** Conversa (J2) e e-mail (J3); tarefa e promessa chegam depois e já têm o seu tipo. */
+export type KanbanKind = "conversa" | "tarefa" | "promessa" | "email";
 
 export type KanbanStatus = "ready" | "stale" | "expired" | "pending" | "noQuota" | "noBrain";
 
@@ -40,6 +42,12 @@ export interface KanbanReceipt {
   draftId: string;
 }
 
+/** Remetente e assunto de um cartão de e-mail. */
+export interface MailInfo {
+  sender: string;
+  subject: string;
+}
+
 /** `Card` em src-tauri/src/whatsapp/kanban.rs. */
 export interface KanbanCard {
   id: string;
@@ -59,13 +67,99 @@ export interface KanbanCard {
   status: KanbanStatus;
   /** De uso único: o Rust troca por um novo a cada visão do quadro. */
   moveToken: string;
+  /** Só nos cartões de e-mail. */
+  mail: MailInfo | null;
 }
 
 /** `Board` em src-tauri/src/whatsapp/kanban.rs. */
 export interface KanbanBoard {
   available: boolean;
   brain: "ok" | "semCota" | "semCerebro";
+  /** O dono escolheu a conta de e-mail pessoal (J3.5). */
+  mailPersonal?: boolean;
   cards: KanbanCard[];
+}
+
+/** `MailAccounts` em src-tauri/src/mail/quadro.rs. */
+export interface MailAccounts {
+  accounts: string[];
+  personal: string | null;
+  mailcraft: boolean;
+  triaged: boolean;
+}
+
+export interface CleanupItem {
+  id: string;
+  sender: string;
+  subject: string;
+  date: number;
+}
+
+export type CleanupGroupId = "promocoes" | "avisos";
+
+export interface CleanupGroup {
+  id: CleanupGroupId;
+  /** De uso único: o botão "Arquivar" o devolve. */
+  token: string;
+  items: CleanupItem[];
+}
+
+export interface CleanupView {
+  state: "ok" | "semMailCraft" | "semConta" | "semTriagem";
+  groups: CleanupGroup[];
+  undo: { batch: string; count: number; ts: number } | null;
+}
+
+export interface ArchiveResult {
+  archived: number;
+  error: string | null;
+  batch: string | null;
+}
+
+export interface UndoResult {
+  restored: number;
+  failed: number;
+  error: string | null;
+}
+
+export function isMailCard(card: KanbanCard): boolean {
+  return card.kind === "email" && card.mail !== null && card.mail !== undefined;
+}
+
+/** O título de um grupo de limpeza: "37 promoções e newsletters: arquivar?". */
+export function groupTitle(id: CleanupGroupId, count: number): string {
+  return id === "promocoes"
+    ? t("{count} promotions and newsletters: archive?", { count: String(count) })
+    : t("{count} automatic notices: archive?", { count: String(count) });
+}
+
+/** Os itens que continuam marcados (os que o dono não tirou do grupo). */
+export function checkedIds(items: CleanupItem[], unchecked: ReadonlySet<string>): string[] {
+  return items.filter((i) => !unchecked.has(i.id)).map((i) => i.id);
+}
+
+/** A frase de quando não há grupos nem cartões de e-mail, e por quê. `null` quando está tudo certo. */
+export function mailNote(view: CleanupView | null, personal: boolean): string | null {
+  if (!view) return null;
+  if (view.state === "semMailCraft") return t("E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.");
+  if (!personal || view.state === "semConta") return t("Choose your personal e-mail account to bring e-mails to the board.");
+  if (view.state === "semTriagem") return t("Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.");
+  return null;
+}
+
+/** Dia e hora curtos, como o quadro mostra em toda parte. */
+export function shortTime(ts: number): string {
+  return ts ? new Date(ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+export function receivedLabel(ts: number, now: number = Date.now()): string {
+  if (!ts) return "";
+  const date = new Date(ts);
+  const sameDay = new Date(now).toDateString() === date.toDateString();
+  const time = sameDay
+    ? date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return t("received {time}", { time });
 }
 
 export function columnTitle(column: KanbanColumn): string {
@@ -159,7 +253,10 @@ export function expiresLabel(ts: number): string {
 }
 
 export function brainNote(board: KanbanBoard): string | null {
-  if (!board.available) return t("Turn on “Read my personal WhatsApp” in Settings to see your conversations here.");
+  if (!board.available) {
+    // Só e-mail no quadro: o aviso do WhatsApp não vale enquanto há cartões de e-mail.
+    return board.cards.length === 0 ? t("Turn on “Read my personal WhatsApp” in Settings to see your conversations here.") : null;
+  }
   if (board.brain === "semCota") return t("No quota: both subscriptions are under 10%");
   if (board.brain === "semCerebro") return t("No brain: sign in to Claude or ChatGPT/Codex");
   return null;
@@ -184,4 +281,17 @@ export const KanbanBridge = {
   move: (card: KanbanCard, to: KanbanColumn) => ask<KanbanBoard>("kanban_move", { id: card.id, token: card.moveToken, to }),
   /** O clique em "Aprovar": o Rust cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
   approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("kanban_approve", { id: card.id, token: card.moveToken, text }),
+  /** As contas de e-mail que o Lumen conhece e a escolhida como pessoal (J3.5). */
+  mailAccounts: () => ask<MailAccounts>("kanban_mail_accounts"),
+  /** Escolhe a conta pessoal; `null` tira a escolha (nenhum e-mail entra no quadro). */
+  setPersonal: (account: string | null) => ask<void>("kanban_mail_set_personal", { account }),
+  /** "Responder": abre o rascunho de resposta do MailCraft. O Lumen não envia nada. */
+  reply: (card: KanbanCard) => ask<void>("kanban_mail_reply", { id: card.id }),
+  /** Os grupos propostos agora. Só leitura. */
+  cleanup: () => ask<CleanupView>("kanban_mail_cleanup"),
+  /** O clique em "Arquivar": só os marcados (`ids`); os tirados da lista (`keep`) ficam na Entrada. */
+  archive: (group: CleanupGroup, ids: string[], keep: string[]) =>
+    ask<ArchiveResult>("kanban_mail_archive", { group: group.id, token: group.token, ids, keep }),
+  /** O Desfazer do lote: devolve todas as mensagens à Entrada. */
+  undo: (batch: string) => ask<UndoResult>("kanban_mail_undo", { batch }),
 };

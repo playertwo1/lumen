@@ -119,7 +119,32 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Cited message",
   "Open the cited message {number}",
   "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.",
-  "draft valid until {time}"
+  "draft valid until {time}",
+  "{count} promotions and newsletters: archive?",
+  "{count} automatic notices: archive?",
+  "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.",
+  "Choose your personal e-mail account to bring e-mails to the board.",
+  "Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.",
+  "received {time}",
+  "Opens the reply draft in your mail app. Nothing is sent from here.",
+  "Personal e-mail account",
+  "No account chosen",
+  "No e-mail account found. Open MailCraft and open the board again.",
+  "Only the account you choose shows up here. With none chosen, no e-mail enters the board.",
+  "{count} messages archived",
+  "Proposed cleanup",
+  "Nothing leaves your inbox until you click. Uncheck what you want to keep; everything archived can be undone.",
+  "Archive {count}",
+  "Show the list",
+  "Could not save the account: {error}",
+  "Reply draft opened. Nothing was sent.",
+  "Could not open the reply: {error}",
+  "Archiving…",
+  "Could not archive: {error}",
+  "{count} archived; stopped: {error}",
+  "Could not undo: {error}",
+  "{count} messages back in the inbox",
+  "{count} could not be returned; try again."
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
