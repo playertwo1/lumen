@@ -105,9 +105,9 @@ const AGENT_CHARACTER_MAP: Record<string, LumenCharacter> = {
 };
 
 const CHARACTER_COLOR: Record<LumenCharacter, RGB> = {
-  claude: CLAUDE_WHITE,
+  claude: CLAUDE_DESKTOP_TERRACOTTA,
   "claude-desktop": CLAUDE_DESKTOP_TERRACOTTA,
-  codex: TEAL,
+  codex: CLAUDE_WHITE,
   chatgpt: CHATGPT_GREEN,
   antigravity: ANTIGRAVITY_MAGENTA,
   gemini: LIGHT_BLUE,
@@ -1371,7 +1371,14 @@ export class CompassEngine {
       ctx.arc(48, 52, 30, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (this.character === "codex" && this.state === "working") {
+      const phase = reduced ? 0 : motionTime * 5;
+      curve(ctx, 33, 57, 37, 51, 41, 45, 5, MEMORY_VIOLET);
+      curve(ctx, 54, 52, 59, 52, 64, 52, 5, MEMORY_VIOLET);
+      if (Math.cos(phase) > 0) curve(ctx, 59, 47, 59, 52, 59, 57, 4, MEMORY_VIOLET);
+    } else {
     this.drawEyes(ctx, eyes, gaze, sleepingEyes, face, spiralPhase, eyeOpen, compact);
+    }
     if ((this.character === "claude" || this.character === "claude-desktop" || this.character === "codex") && !compact) this.drawBlush(ctx, face);
     this.drawMouth(ctx, mouth, face, compact);
     if (!compact && !reduced && this.idleAction) this.drawIdleDetail(ctx, motionTime);
@@ -1532,12 +1539,14 @@ export class CompassEngine {
       paintOutlinedShape(ctx, fill);
     }
     ctx.beginPath();
-    ctx.moveTo(11, 43);
-    ctx.bezierCurveTo(12, 4, 84, 2, 86, 44);
-    ctx.quadraticCurveTo(86, 55, 73, 56);
-    ctx.quadraticCurveTo(79, 77, 48, 77);
-    ctx.quadraticCurveTo(18, 77, 24, 56);
-    ctx.quadraticCurveTo(10, 55, 11, 43);
+    ctx.moveTo(24, 24); ctx.lineTo(70, 24);
+    ctx.quadraticCurveTo(76, 24, 76, 30);
+    ctx.lineTo(76, 43); ctx.lineTo(85, 43); ctx.lineTo(85, 54);
+    ctx.lineTo(76, 54); ctx.lineTo(72, 70);
+    ctx.quadraticCurveTo(70, 76, 63, 76);
+    ctx.lineTo(31, 76); ctx.quadraticCurveTo(24, 76, 22, 69);
+    ctx.lineTo(19, 54); ctx.lineTo(10, 54); ctx.lineTo(10, 43);
+    ctx.lineTo(19, 43); ctx.lineTo(19, 30); ctx.quadraticCurveTo(19, 24, 24, 24);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
     if (this.isMini) return;
@@ -1607,13 +1616,13 @@ export class CompassEngine {
     // Original floating comet creature: puffed crown, swept fins and a soft split tail.
     // The orbital stones carry the agent's gravity theme without drawing a product logo.
     ctx.beginPath();
-    ctx.moveTo(48, 10);
-    ctx.quadraticCurveTo(55, 24, 69, 28);
-    ctx.bezierCurveTo(88, 37, 79, 67, 63, 72);
-    ctx.quadraticCurveTo(53, 76, 48, 86);
-    ctx.quadraticCurveTo(42, 75, 31, 71);
-    ctx.bezierCurveTo(12, 65, 10, 37, 29, 29);
-    ctx.quadraticCurveTo(42, 24, 48, 10);
+    ctx.moveTo(29, 23); ctx.lineTo(67, 23);
+    ctx.quadraticCurveTo(77, 23, 78, 36);
+    ctx.lineTo(82, 57); ctx.quadraticCurveTo(80, 70, 68, 71);
+    ctx.lineTo(68, 79); ctx.lineTo(58, 79); ctx.lineTo(55, 72);
+    ctx.lineTo(39, 72); ctx.lineTo(36, 79); ctx.lineTo(26, 79);
+    ctx.lineTo(26, 70); ctx.quadraticCurveTo(13, 68, 14, 55);
+    ctx.lineTo(17, 36); ctx.quadraticCurveTo(19, 23, 29, 23);
     ctx.closePath();
 
     if (this.showsUpdateHint) {
@@ -1630,19 +1639,20 @@ export class CompassEngine {
       const baseGrad = ctx.createLinearGradient(48, 12, 48, 82);
       baseGrad.addColorStop(0, "rgb(255,140,72)");
       baseGrad.addColorStop(0.24, "rgb(255,194,88)");
+      baseGrad.addColorStop(0.27, "rgb(44,168,233)");
       baseGrad.addColorStop(0.5, "rgb(78,182,255)");
       baseGrad.addColorStop(1, "rgb(42,132,255)");
       ctx.fillStyle = baseGrad;
       ctx.fillRect(10, 10, 76, 76);
 
       const leftGreen = ctx.createRadialGradient(30, 33, 2, 30, 33, 20);
-      leftGreen.addColorStop(0, "rgba(74,222,128,0.95)");
+      leftGreen.addColorStop(0, "rgba(74,222,128,0.25)");
       leftGreen.addColorStop(1, "rgba(74,222,128,0)");
       ctx.fillStyle = leftGreen;
       ctx.fillRect(10, 10, 76, 76);
 
       const apexCoral = ctx.createRadialGradient(54, 19, 2, 54, 19, 17);
-      apexCoral.addColorStop(0, "rgba(255,92,76,0.92)");
+      apexCoral.addColorStop(0, "rgba(255,92,76,0.22)");
       apexCoral.addColorStop(1, "rgba(255,92,76,0)");
       ctx.fillStyle = apexCoral;
       ctx.fillRect(10, 10, 76, 76);
@@ -2003,7 +2013,7 @@ export class CompassEngine {
     const [gx, gy] = gaze;
     const signatureScale = this.character === "claude" || this.character === "claude-desktop" || this.character === "codex" || this.character === "antigravity" ? 1.1 : 1;
     const eyeScale = compact ? 1.24 : signatureScale;
-    const ink = this.character === "whatsapp" ? WHATSAPP_INK : INK;
+    const ink = this.character === "codex" ? MEMORY_VIOLET : this.character === "whatsapp" ? WHATSAPP_INK : INK;
     const cream = this.character === "whatsapp" ? WHATSAPP_CREAM : SAND;
     for (const side of [-1, 1]) {
       const x = side < 0 ? face.eyeLeftX : face.eyeRightX;
