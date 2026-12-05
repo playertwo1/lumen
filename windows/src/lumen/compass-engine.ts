@@ -124,7 +124,7 @@ const CHARACTER_COLOR: Record<LumenCharacter, RGB> = {
 const CHARACTER_FACE: Record<LumenCharacter, FaceLayout> = {
   claude: { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
   "claude-desktop": { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
-  codex: { eyeLeftX: 34, eyeRightX: 56, eyeY: 43, mouthX: 48, mouthY: 62 },
+  codex: { eyeLeftX: 35, eyeRightX: 57, eyeY: 47, mouthX: 49, mouthY: 64 },
   chatgpt: { eyeLeftX: 36, eyeRightX: 58, eyeY: 44, mouthX: 47, mouthY: 57 },
   antigravity: { eyeLeftX: 38, eyeRightX: 58, eyeY: 39, mouthX: 48, mouthY: 50 },
   gemini: { eyeLeftX: 37, eyeRightX: 59, eyeY: 34, mouthX: 48, mouthY: 46 },
@@ -1467,14 +1467,52 @@ export class CompassEngine {
   }
 
   private drawCodex(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
-    roundedRect(ctx, 18, 16, 59, 69, 20);
+    ctx.beginPath(); ctx.moveTo(30, 14); ctx.quadraticCurveTo(48, 9, 66, 14);
+    ctx.quadraticCurveTo(82, 17, 82, 34); ctx.lineTo(82, 66);
+    ctx.quadraticCurveTo(82, 83, 68, 85); ctx.quadraticCurveTo(48, 90, 29, 85);
+    ctx.quadraticCurveTo(14, 82, 14, 66); ctx.lineTo(14, 34);
+    ctx.quadraticCurveTo(14, 17, 30, 14); ctx.closePath();
     paintOutlinedShape(ctx, fill);
-    roundedRect(ctx, 74 + lagX * 1.2, 55 + lagY * 1.2, 14, 27, 7);
+    if (this.idleAction === "compile") {
+      const blinkCursor = Math.floor(this.elapsed * 3) % 2 === 0;
+      ctx.save(); ctx.translate(48 + lagX * 0.3, 74 + lagY * 0.3); ctx.scale(0.8, 0.8);
+      ctx.fillStyle = rgbCss(INK); ctx.font = "bold 17px monospace"; ctx.fillText(">_", -13, 0);
+      if (!blinkCursor) { ctx.fillRect(5, -12, 2.5, 14); }
+      ctx.restore();
+    }
+    // Pés largos e pequenos braços acompanham a mola; omitidos no mini.
+    if (!this.isMini) {
+      for (const side of [-1, 1]) {
+        roundedRect(ctx, side < 0 ? 29 : 55, 80 + lagY * 0.45, 13, 9, 4);
+        ctx.fillStyle = rgbCss(fill); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3; ctx.stroke();
+      }
+    }
+    const armY = this.idleAction === "scratch" || this.idleAction === "compile" ? 42 + Math.sin(this.elapsed * 12) * 4 : 57;
+    roundedRect(ctx, 75 + lagX * 1.2, armY + lagY * 1.2, 14, 26, 7);
     ctx.fillStyle = rgbCss(SAND);
     ctx.fill();
     ctx.strokeStyle = rgbCss(INK);
     ctx.lineWidth = 3;
     ctx.stroke();
+  }
+
+  private drawBlush(ctx: CanvasRenderingContext2D, face: FaceLayout) {
+    ctx.save(); ctx.globalAlpha = 0.42; ctx.fillStyle = rgbCss(BLUSH);
+    for (const x of [face.eyeLeftX - 5, face.eyeRightX + 5]) { ctx.beginPath(); ctx.ellipse(x, face.eyeY + 10, 4.2, 2.3, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+  }
+
+  private drawIdleDetail(ctx: CanvasRenderingContext2D, motionTime: number) {
+    if (this.idleAction === "thought") {
+      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("···", 68, 24);
+    } else if (this.idleAction === "whistle") {
+      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("♪", 68, 27 - motionTime * 2 % 9);
+    } else if (this.idleAction === "compile") {
+      ctx.fillStyle = rgbCss(BLUSH); ctx.beginPath(); ctx.ellipse(77, 30, 3, 5, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (this.idleAction === "read") {
+      ctx.strokeStyle = "rgba(20,18,45,.22)"; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(34, 31 + i * 4); ctx.lineTo(62, 31 + i * 4); ctx.stroke(); }
+    }
   }
 
   private drawChatGpt(ctx: CanvasRenderingContext2D, fill: RGB) {
