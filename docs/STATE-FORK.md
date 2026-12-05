@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-04 · **Última release:** [`windows-v0.7.44`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
+**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) · **Etapas da vez:** [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md), [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) e [L9 — Ponte com a placa ESP32-S3 AMOLED](roadmap/l9-placa-esp32.md) (validação do dono)
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -22,6 +22,8 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 2. M2.7: os 10 comandos estão fechados (3º relato, `0.7.17`). Falta o dono testar retomar da suspensão (pedir "volume 20%" depois de acordar o notebook), app ausente ("abre o xyzzy" deve dizer que não encontrou) e troca de dispositivo de áudio (trocar a saída e pedir "volume 20%"). Depois disso: atualizar o `windows/README.md` e arquivar a M2. O relato fecha ou reabre os checkpoints em [m2-windows-nativo.md](roadmap/m2-windows-nativo.md).
 
 ## Pendências do dono (validação real)
+
+- **Piloto dos cartões de ação, OpenBot 01 (0.7.45, 2026-12-05)**: com o Lumen fechado, pôr `"actionCardsPilot": true` no `settings.json`, abrir e conferir no Hub a página **Cartões de ação** (três cartões de CI fictícios, link só para o GitHub, os três cenários simulados com Permitir uma vez/Negar e recibo, teclado e zoom) e que, com a opção em `false`, o Hub fica igual.
 
 - **Ditar ideia (0.7.44, 2026-12-04)**: a 0.7.43 ainda falhava ao parar a ideia (a transcrição final caía no Parakeet); a 0.7.44 corrige. Instalar e conferir ditar e parar uma ideia com o Arara PT-BR sem o Parakeet, e **Tentar novamente** nas gravações que falharam.
 
