@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalQrDelay, pessoalQrSrc, pessoalQrWanted, pessoalReasonLabel, pessoalStoreLine, sortChats,
 } from "../src/core/whatsapp-pessoal.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
 
@@ -84,4 +84,31 @@ test("o que a janela de 48 h deixou de fora vira \"e mais N mensagens\", sem nú
   } finally {
     setLanguage("en");
   }
+});
+
+test("o QR só é pedido com a ponte do Lumen no ar, ligada e sem aparelho; some ao vincular", () => {
+  const view = (state, over = {}) => ({ prefs: { enabled: true }, bridgeRunning: true, link: { state }, ...over });
+  assert.equal(pessoalQrWanted(view("noDevice")), true);
+  assert.equal(pessoalQrWanted(view("connected")), false);
+  assert.equal(pessoalQrWanted(view("connecting")), false);
+  assert.equal(pessoalQrWanted(view("down")), false);
+  assert.equal(pessoalQrWanted(view("noDevice", { bridgeRunning: false })), false, "ponte iniciada à mão: sem QR");
+  assert.equal(pessoalQrWanted(view("noDevice", { prefs: { enabled: false } })), false);
+  assert.equal(pessoalQrWanted(null), false);
+});
+
+test("o QR é pedido de novo pouco antes de expirar, entre 5 e 60 s, e a cada 20 s sem hora", () => {
+  const now = 1_000_000;
+  assert.equal(pessoalQrDelay(now + 30_000, now), 28_000);
+  assert.equal(pessoalQrDelay(now + 3_000, now), 5_000);
+  assert.equal(pessoalQrDelay(now - 10_000, now), 5_000);
+  assert.equal(pessoalQrDelay(now + 600_000, now), 60_000);
+  assert.equal(pessoalQrDelay(null, now), 20_000);
+  assert.equal(pessoalQrDelay(undefined, now), 20_000);
+});
+
+test("o SVG do QR vira endereço de imagem, nunca HTML", () => {
+  const src = pessoalQrSrc('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
+  assert.ok(src.startsWith("data:image/svg+xml;charset=utf-8,%3Csvg"), src);
+  assert.ok(!src.includes("<"));
 });

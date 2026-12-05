@@ -8638,6 +8638,12 @@
     "The bridge is up, but no phone is linked to this number yet": {
       "pt-BR": "A ponte está no ar, mas nenhum aparelho está vinculado a este número ainda"
     },
+    "GitHub limited this computer's checks. Try again after {time}.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador. Tente de novo depois das {time}."
+    },
+    "GitHub limited this computer's checks.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador."
+    },
     "The bridge is down: nothing answers on its port": {
       "pt-BR": "A ponte está fora do ar: nada responde na porta dela"
     },
@@ -8698,8 +8704,14 @@
     "Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.": {
       "pt-BR": "O Lumen inicia a ponte só neste computador (127.0.0.1), com pasta de dados própria em {path}. Uma ponte que você mesmo iniciou nunca é parada pelo Lumen."
     },
-    "To link your number, start the bridge by hand once (QR code, or --pair-phone) and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.": {
-      "pt-BR": "Para vincular seu número, inicie a ponte à mão uma vez (QR code ou --pair-phone) e vincule em WhatsApp › Aparelhos conectados. Nada da ponte do Orbit é tocado."
+    "When Lumen starts the bridge, the QR code to link your number appears here. If you start the bridge by hand, scan its QR code or use --pair-phone, and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.": {
+      "pt-BR": "Quando o Lumen sobe a ponte, o QR code para vincular o seu número aparece aqui. Se você subir a ponte à mão, leia o QR code dela ou use --pair-phone, e vincule em WhatsApp › Aparelhos conectados. Nada da ponte do Orbit é tocado."
+    },
+    "QR code to link your phone": {
+      "pt-BR": "QR code para vincular o celular"
+    },
+    "On your phone: WhatsApp › Linked devices › Link a device": {
+      "pt-BR": "No celular: WhatsApp › Aparelhos conectados › Conectar aparelho"
     },
     "No conversations listed yet. They appear once the bridge is connected.": {
       "pt-BR": "Nenhuma conversa listada ainda. Elas aparecem quando a ponte estiver conectada."

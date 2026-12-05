@@ -5,7 +5,8 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalQrDelay, pessoalQrSrc, pessoalQrWanted,
+  pessoalReasonLabel, pessoalStoreLine, sortChats,
   type PessoalChat, type PessoalLink, type PessoalView,
 } from "../core/whatsapp-pessoal";
 import { WHATSAPP_GREEN } from "../core/whatsapp";
@@ -26,6 +27,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   let testing = false;
   let testResult: PessoalLink | null = null;
   let autoStart = false;
+  // O QR de pareamento: só enquanto o bloco está aberto, a página visível e sem aparelho vinculado.
+  let qrTimer: ReturnType<typeof setTimeout> | null = null;
+  let qrBusy = false;
+  let qrSrc: string | null = null;
 
   const enableSwitch = host.toggle(false, (on) => void save({ enabled: on }));
   const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
@@ -36,6 +41,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const eraseBtn = h("button", { class: "danger", text: t("Erase all copies") });
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
+  const qrBox = h("div", { style: "display:flex;flex-direction:column;gap:6px;align-items:flex-start" });
 
   const advancedBtn = h("button", { text: t("Advanced: bridge program and ports") });
   const advanced = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
@@ -94,6 +100,65 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     testing = false;
     drawAdvanced();
   });
+
+  const pageHidden = () => document.visibilityState === "hidden";
+
+  function stopQr() {
+    if (qrTimer) clearTimeout(qrTimer);
+    qrTimer = null;
+    qrSrc = null;
+    qrBox.replaceChildren();
+  }
+
+  function drawQr() {
+    qrBox.replaceChildren(...(qrSrc
+      ? [
+        h("img", { src: qrSrc, alt: t("QR code to link your phone"), width: "200", height: "200", style: "background:#fff;border-radius:6px" }),
+        h("div", { class: "hint", text: t("On your phone: WhatsApp › Linked devices › Link a device") }),
+      ]
+      : []));
+  }
+
+  /** Pede o QR e marca o próximo pedido para pouco antes de ele expirar. Sem timer fora do bloco aberto. */
+  async function refreshQr() {
+    qrTimer = null;
+    if (qrBusy || !section.isConnected || pageHidden() || !pessoalQrWanted(view)) return;
+    qrBusy = true;
+    let next = 20_000;
+    try {
+      const qr = await Bridge.pessoalQr();
+      if (!pessoalQrWanted(view)) return;
+      qrSrc = qr ? pessoalQrSrc(qr.svg) : null;
+      next = pessoalQrDelay(qr?.expiresAt, Date.now());
+      drawQr();
+    } finally {
+      qrBusy = false;
+      if (pessoalQrWanted(view) && section.isConnected && !pageHidden()) {
+        qrTimer = setTimeout(() => void refreshQr(), next);
+      }
+    }
+  }
+
+  function syncQr() {
+    if (!pessoalQrWanted(view)) {
+      stopQr();
+    } else if (!qrTimer && !qrBusy) {
+      void refreshQr();
+    }
+  }
+
+  const onVisibility = () => {
+    if (!section.isConnected) {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopQr();
+    } else if (pageHidden()) {
+      if (qrTimer) clearTimeout(qrTimer);
+      qrTimer = null;
+    } else {
+      syncQr();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
 
   function chatRow(chat: PessoalChat): HTMLElement {
     const reads = chat.reason === "individual" || chat.reason === "groupOn";
@@ -155,9 +220,11 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       ),
     ];
     if (v.link.state === "noDevice" || v.link.state === "down") {
-      parts.push(h("div", { class: "hint", text: t("To link your number, start the bridge by hand once (QR code, or --pair-phone) and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.") }));
+      parts.push(h("div", { class: "hint", text: t("When Lumen starts the bridge, the QR code to link your number appears here. If you start the bridge by hand, scan its QR code or use --pair-phone, and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.") }));
     }
+    if (pessoalQrWanted(v)) parts.push(qrBox);
     dynamic.replaceChildren(...parts);
+    syncQr();
 
     const chats = sortChats(v.chats);
     chatList.replaceChildren(...(chats.length

@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::island::WINDOW_LABEL;
 
 pub const RELEASES_URL: &str = "https://api.github.com/repos/playertwo1/lumen/releases?per_page=30";
@@ -313,6 +313,8 @@ pub enum CheckState {
     Checking,
     UpToDate,
     Unreachable,
+    /// GitHub's hourly allowance for this computer ran out: no call until it resets.
+    RateLimited,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -334,6 +336,8 @@ pub struct Status {
     can_install: bool,
     phase: Phase,
     check: CheckState,
+    /// With `RateLimited`: the sentence to show, with the local time it comes back.
+    check_message: Option<String>,
     platform: &'static str,
 }
 
@@ -342,6 +346,8 @@ struct Inner {
     latest: Option<Release>,
     phase: Phase,
     check: CheckState,
+    /// Epoch second GitHub's rate limit lifts (memory only: a restart may ask once more).
+    limited_until: Option<i64>,
 }
 
 impl Inner {
@@ -353,7 +359,7 @@ impl Inner {
 fn state() -> MutexGuard<'static, Inner> {
     static S: OnceLock<Mutex<Inner>> = OnceLock::new();
     S.get_or_init(|| {
-        Mutex::new(Inner { prefs: load_prefs(), latest: None, phase: Phase::Idle, check: CheckState::None })
+        Mutex::new(Inner { prefs: load_prefs(), latest: None, phase: Phase::Idle, check: CheckState::None, limited_until: None })
     })
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -426,6 +432,10 @@ pub fn status() -> Status {
         can_install: can_install(latest),
         phase: s.phase.clone(),
         check: s.check,
+        check_message: match (s.check, s.limited_until) {
+            (CheckState::RateLimited, Some(until)) => Some(rate_limit_message(until)),
+            _ => None,
+        },
         platform: if cfg!(windows) { "windows" } else { "linux" },
     }
 }
@@ -496,6 +506,60 @@ fn announce_if_due(app: &AppHandle) {
     }
 }
 
+// ── GitHub's rate limit ───────────────────────────────────────────────────────
+
+/// Why a look at GitHub failed: its hourly allowance is spent (back at the epoch
+/// second given), or anything else (down, offline, bad answer).
+#[derive(Debug, PartialEq, Eq)]
+enum FetchError {
+    RateLimited(i64),
+    Other(String),
+}
+
+/// A 403 or 429 that means "too many calls" rather than "down": no calls left
+/// (`x-ratelimit-remaining: 0`) or a body that says so. Returns the epoch second
+/// it lifts: `x-ratelimit-reset`, else `retry-after`, else an hour from now.
+fn rate_limit_reset(status: u16, remaining: Option<&str>, reset: Option<&str>, retry_after: Option<&str>, body: &[u8], now: i64) -> Option<i64> {
+    if status != 403 && status != 429 {
+        return None;
+    }
+    let spent = remaining.is_some_and(|r| r.trim() == "0")
+        || String::from_utf8_lossy(&body[..body.len().min(4096)]).to_lowercase().contains("rate limit");
+    if !spent {
+        return None;
+    }
+    let from_reset = reset.and_then(|r| r.trim().parse::<i64>().ok()).filter(|r| *r > now);
+    let from_retry = retry_after.and_then(|r| r.trim().parse::<i64>().ok()).filter(|r| *r >= 0).map(|r| now + r);
+    Some(from_reset.or(from_retry).unwrap_or(now + 3600))
+}
+
+/// The reset still ahead of `now`, if any: until then GitHub is not called.
+fn active_limit(until: Option<i64>, now: i64) -> Option<i64> {
+    until.filter(|u| *u > now)
+}
+
+/// "HH:MM" local time of `epoch`, from what the wall clock says at `now`.
+/// The offset is the wall clock minus UTC, rounded to a quarter hour.
+fn clock_at(epoch: i64, now: i64, local_hour: i64, local_minute: i64) -> String {
+    let wall = local_hour * 3600 + local_minute * 60;
+    let mut diff = (wall - now.rem_euclid(86_400)).rem_euclid(86_400);
+    if diff > 14 * 3600 {
+        diff -= 86_400;
+    }
+    let offset = (diff + 450).div_euclid(900) * 900;
+    let tod = (epoch + offset).rem_euclid(86_400);
+    format!("{:02}:{:02}", tod / 3600, (tod % 3600) / 60)
+}
+
+fn local_clock(epoch: i64) -> String {
+    let lt = crate::platform::local_time();
+    clock_at(epoch, now(), i64::from(lt.hour), i64::from(lt.minute))
+}
+
+fn rate_limit_message(until: i64) -> String {
+    tf("GitHub limited this computer's checks. Try again after {time}.", &[("time", &local_clock(until))])
+}
+
 // ── Check ─────────────────────────────────────────────────────────────────────
 
 /// The client for GitHub: no cookies (reqwest keeps none), a bare user agent
@@ -520,17 +584,29 @@ fn github_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn fetch_latest() -> Result<Option<Release>, String> {
-    let response = github_client(Duration::from_secs(30))?
+async fn fetch_latest() -> Result<Option<Release>, FetchError> {
+    let response = github_client(Duration::from_secs(30))
+        .map_err(FetchError::Other)?
         .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    if response.status().as_u16() != 200 {
-        return Err(format!("HTTP {}", response.status().as_u16()));
+        .map_err(|e| FetchError::Other(e.to_string()))?;
+    let code = response.status().as_u16();
+    if code != 200 {
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let (remaining, reset, retry) = (header("x-ratelimit-remaining"), header("x-ratelimit-reset"), header("retry-after"));
+        let body = if code == 403 || code == 429 {
+            crate::net::read_capped(response, crate::net::MAX_BODY).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        return Err(match rate_limit_reset(code, remaining.as_deref(), reset.as_deref(), retry.as_deref(), &body, now()) {
+            Some(until) => FetchError::RateLimited(until),
+            None => FetchError::Other(format!("HTTP {code}")),
+        });
     }
-    let body = crate::net::read_capped(response, crate::net::MAX_BODY).await?;
+    let body = crate::net::read_capped(response, crate::net::MAX_BODY).await.map_err(FetchError::Other)?;
     Ok(latest(&body, TAG_PREFIX))
 }
 
@@ -542,6 +618,15 @@ pub async fn check(app: &AppHandle, manual: bool) {
         if s.busy() || s.check == CheckState::Checking {
             return;
         }
+        // Allowance spent: answer with the same sentence, without asking GitHub again.
+        if let Some(until) = active_limit(s.limited_until, now()) {
+            s.limited_until = Some(until);
+            s.check = CheckState::RateLimited;
+            drop(s);
+            changed(app);
+            return;
+        }
+        s.limited_until = None;
         s.check = CheckState::Checking;
     }
     changed(app);
@@ -551,7 +636,13 @@ pub async fn check(app: &AppHandle, manual: bool) {
         s.prefs.last_check = Some(now());
         save_prefs(&s.prefs);
         match result {
-            Err(err) => {
+            Err(FetchError::RateLimited(until)) => {
+                crate::log::line(format!("update: GitHub rate limit until {}", local_clock(until)));
+                s.limited_until = Some(until);
+                s.check = CheckState::RateLimited;
+                false
+            }
+            Err(FetchError::Other(err)) => {
                 crate::log::line(format!("update: GitHub unreachable: {err}"));
                 s.check = CheckState::Unreachable;
                 false
@@ -993,6 +1084,45 @@ mod tests {
         assert_eq!(args, ["/i", r"C:\Temp\lumen-update-1\Lumen-Windows-0.6.0.msi", "/passive", "AUTOLAUNCHAPP=True"]);
         assert_eq!(installer_command(InstallKind::Msi, msi, None).unwrap().0, PathBuf::from("msiexec.exe"));
         assert_eq!(installer_command(InstallKind::Manual, file, None), None);
+    }
+
+    #[test]
+    fn rate_limit_is_told_from_down_by_headers_and_body() {
+        let now = 1_000_000;
+        // No calls left: the reset header says when.
+        assert_eq!(rate_limit_reset(403, Some("0"), Some("1003600"), None, b"{}", now), Some(1_003_600));
+        assert_eq!(rate_limit_reset(429, Some("0"), Some("1002000"), None, b"", now), Some(1_002_000));
+        // The body alone is enough; no reset header: Retry-After, then an hour.
+        let body = br#"{"message":"API rate limit exceeded for 1.2.3.4."}"#;
+        assert_eq!(rate_limit_reset(403, None, None, Some("90"), body, now), Some(1_000_090));
+        assert_eq!(rate_limit_reset(403, None, None, None, body, now), Some(now + 3600));
+        // A reset already in the past is not trusted.
+        assert_eq!(rate_limit_reset(403, Some("0"), Some("999"), None, b"", now), Some(now + 3600));
+        // A plain 403 (or 5xx, or 200) stays "unreachable".
+        assert_eq!(rate_limit_reset(403, Some("42"), Some("1003600"), None, br#"{"message":"Forbidden"}"#, now), None);
+        assert_eq!(rate_limit_reset(403, None, None, None, b"", now), None);
+        assert_eq!(rate_limit_reset(500, Some("0"), None, None, body, now), None);
+        assert_eq!(rate_limit_reset(200, Some("0"), None, None, body, now), None);
+    }
+
+    #[test]
+    fn nothing_calls_github_until_the_reset() {
+        let until = Some(5_000);
+        assert_eq!(active_limit(until, 4_999), Some(5_000));
+        assert_eq!(active_limit(until, 5_000), None);
+        assert_eq!(active_limit(until, 9_000), None);
+        assert_eq!(active_limit(None, 0), None);
+    }
+
+    #[test]
+    fn the_reset_shows_in_local_time() {
+        // 20:00 UTC on some day; the wall clock says 17:00 (UTC-3).
+        let now = 100 * 86_400 + 20 * 3600;
+        assert_eq!(clock_at(now + 22 * 60, now, 17, 0), "17:22");
+        // A few minutes into the hour do not shift the zone.
+        assert_eq!(clock_at(now, now, 17, 7), "17:00");
+        // UTC+5:30, crossing midnight.
+        assert_eq!(clock_at(now + 3600, now, 1, 30), "02:30");
     }
 
     #[test]
