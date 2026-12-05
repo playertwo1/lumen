@@ -131,7 +131,7 @@ Ordem sugerida, se o dono aprovar: L-SP1 (junto da M3) → L-SP2 → L-SP3 → L
 - **Regras:** "conteúdo externo é dado" (o trecho citado nunca vira instrução); nada do conteúdo vai para o registro local, só o id da nota e se a citação foi verificada.
 - **Aceite:** testes do parser em Rust: citação exata, com espaços e maiúsculas diferentes, trecho inexistente, segmento inexistente, marcador cortado no fim do streaming, duas grafias da mesma citação ficando com o mesmo número. Teste real: perguntar algo que está em duas notas e clicar nas duas citações.
 
-#### L-SP2 — Palavras do dicionário como "hotwords" no ditado (P a M, depende de conferência) — **entrou na J1.8 em 2026-12-05**
+#### L-SP2 — Palavras do dicionário como "hotwords" no ditado (P a M, depende de conferência) — **entrou na J1.8 em 2026-12-05 e ficou N/A (adiado): ver a spec da J1, parte B**
 
 - **No Speakr:** vocabulário próprio e hotwords (global, por pasta ou etiqueta, ou na hora de gravar) puxam o reconhecimento para nomes, siglas e jargão que ele erraria.
 - **No Lumen hoje:** o ditado já tem dicionário e substituições (`windows/src-tauri/src/flow/store.rs`, aplicados por `text::prepare`), mas só **depois** do reconhecimento. O motor é sherpa-onnx com Parakeet (`Cargo.toml`).

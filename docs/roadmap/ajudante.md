@@ -13,7 +13,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | Fase | Resultado | Checkpoint | Estado | Documento |
 |---|---|---|---|---|
 | J0 | Correções de segurança e CPU do upstream no Lumen | CP0 | Não iniciada | [J0 — Correções do upstream](ajudante/J0-correcoes-upstream.md) |
-| J1 | 2ª ponte no número pessoal; conversas e áudios lidos e guardados cifrados | CP1 | Não iniciada | [J1 — Ponte pessoal e leitura](ajudante/J1-ponte-pessoal-leitura.md) |
+| J1 | 2ª ponte no número pessoal; conversas e áudios lidos e guardados cifrados | CP1 | Código pronto; aguarda teste real | [J1 — Ponte pessoal e leitura](ajudante/J1-ponte-pessoal-leitura.md) |
 | J2 | Kanban com "quem precisa de resposta" e rascunhos aprovados | CP2 | Não iniciada | [J2 — Quem precisa de resposta e kanban](ajudante/J2-resposta-kanban.md) |
 | J3 | E-mail no mesmo kanban e limpeza da caixa em lote | CP3 | Não iniciada | [J3 — E-mail e limpeza](ajudante/J3-email-limpeza.md) |
 | J4 | Agenda unificada, eventos das conversas e plano do dia | CP4 | Não iniciada | [J4 — Agenda e plano do dia](ajudante/J4-agenda-plano.md) |
