@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.45 — 5 de dezembro de 2026 *(Lumen; piloto desligado por padrão, validação real pendente)*
+
+- **Piloto dos cartões de ação (OpenBot 01):** uma página **Cartões de ação** no Hub, que só aparece com `"actionCardsPilot": true` no `settings.json`. Ela mostra cartões de CI em leitura vindos de dados fictícios (repositório, workflow, job, SHA curto, conclusão, hora, fonte e link limitado ao GitHub) e uma ação **simulada** com selo Simulação, **Permitir uma vez** e **Negar**, e recibo. Nada é executado no GitHub e não há chamada de rede. Desligado, o Hub fica igual ao da 0.7.44.
+
 ## Windows 0.7.44 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Ditar ideia termina sem erro:** na 0.7.43 a escuta usava o modelo do ditado, mas ao parar a transcrição final ainda caía no Parakeet e falhava com "Baixe primeiro o modelo de voz". Toda ideia cria um `system.wav` vazio, e o Lumen o tomava por chamada. Agora a nota diz que é uma ideia: a transcrição final usa o modelo do ditado, ignora o áudio do sistema e não depende do Parakeet. Gravações que já falharam podem usar **Tentar novamente**.

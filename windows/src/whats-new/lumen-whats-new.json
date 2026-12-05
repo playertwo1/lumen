@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.45",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Piloto dos cartões de ação" },
+          "detail": { "pt-BR": "Cartões de CI em leitura e uma ação simulada com aprovação e recibo, atrás de uma opção desligada." }
+        }
+      ]
+    },
+    {
       "version": "0.7.44",
       "items": [
         {
