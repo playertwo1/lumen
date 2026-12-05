@@ -9,6 +9,7 @@ std::arch::global_asm!(
     ".ascii \" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
 );
 
+mod action_cards;
 mod agent_hooks;
 mod agent_usage;
 mod agents;
@@ -157,6 +158,8 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         settings.esp32_agent_panel_enabled = current.esp32_agent_panel_enabled;
         settings.esp32_usage_port = current.esp32_usage_port;
         settings.esp32_respond_agents_enabled = current.esp32_respond_agents_enabled;
+        // Piloto dos cartões de ação (OpenBot 01): só o settings.json liga; o webview não muda.
+        settings.action_cards_pilot = current.action_cards_pilot;
         *current = settings;
         (current.clone(), screen_changed, autostart_changed, shortcuts_changed)
     };
@@ -1473,6 +1476,12 @@ pub fn run() {
             mochi::buttons::mochi_buttons,
             mochi::buttons::mochi_button_run,
             mochi::buttons::mochi_button_catalog,
+            action_cards::action_cards_enabled,
+            action_cards::action_cards_ci,
+            action_cards::action_cards_demo_propose,
+            action_cards::action_cards_get,
+            action_cards::action_cards_decide,
+            action_cards::action_cards_open_link,
             mochi::mochi_audit_clear,
             mochi::mochi_cancel_execution,
             mochi_mcp_status,

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, sent } from "./tauri.mjs";
+import { calls, emit, internals, sent } from "./tauri.mjs";
 
 // The shell imports its stylesheet; layout is checked in the browser.
 registerHooks({
@@ -142,4 +142,36 @@ test("every hub hero theme renders six distinct characters chosen from the Lumen
   const picks = randomCastAgents(6);
   assert.equal(picks.length, 6);
   assert.equal(new Set(picks).size, 6);
+});
+
+test("cartões de ação: com a flag desligada (padrão) o menu não ganha item nem grupo", async () => {
+  const { root, off, buttons } = await openHub();
+  try {
+    assert.deepEqual(sent("action_cards_enabled").length, 1, "uma leitura da flag, nada além disso");
+    assert.equal(buttons.length, pages.length);
+    assert.ok(!buttons.some((button) => button.textContent === "Cartões de ação"));
+    assert.ok(!root.find(".hub-group").some((group) => group.textContent === "Piloto"));
+    assert.equal(sent("action_cards_ci").length, 0, "nada dispara ao iniciar");
+    assert.equal(sent("action_cards_demo_propose").length, 0);
+  } finally {
+    off();
+  }
+});
+
+test("cartões de ação: com a flag ligada aparece o grupo Piloto, sem disparar nada ao iniciar", async () => {
+  const invoke = internals.invoke;
+  internals.invoke = async (cmd, args) => (cmd === "action_cards_enabled" ? true : invoke(cmd, args));
+  try {
+    const { root, off, buttons } = await openHub();
+    try {
+      assert.equal(buttons.length, pages.length + 1);
+      assert.ok(buttons.some((button) => button.textContent === "Cartões de ação"));
+      assert.ok(root.find(".hub-group").some((group) => group.textContent === "Piloto"));
+      assert.equal(sent("action_cards_ci").length, 0, "só abrir a página lê a fixture");
+    } finally {
+      off();
+    }
+  } finally {
+    internals.invoke = invoke;
+  }
 });

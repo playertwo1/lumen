@@ -5468,3 +5468,20 @@ button.hub-icon.tasks-cal-close {
 .mascot-setting { display: inline-flex; align-items: center; gap: 7px; }
 .mascot-sample { display: inline-grid; place-items: center; border-radius: 8px; background: rgba(127, 127, 127, 0.12); }
 .mascot-sample[hidden] { display: none; }
+
+/* Cartões de ação (piloto OpenBot 01): sem animação, então nada muda com prefers-reduced-motion. */
+
+.ac-stack { display: flex; flex-direction: column; gap: 12px; }
+.ac-run, .ac-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.ac-run { align-items: flex-start; }
+.ac-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ac-chip { font-weight: 600; }
+.ac-ok { color: var(--hub-green); }
+.ac-bad { color: var(--hub-red); }
+.ac-warn { color: var(--hub-accent); }
+.ac-sim { color: var(--hub-text); background: var(--hub-accent-soft); }
+.ac-target { font: 12.5px ui-monospace, Consolas, monospace; color: var(--hub-body); word-break: break-all; }
+.ac-reason, .ac-summary { overflow-wrap: anywhere; }
+.ac-actions { display: flex; gap: 8px; margin-top: 4px; }
+.ac-receipt { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hub-line); }
+.ac-error { color: var(--hub-red); }
