@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.44`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), começando pela [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
+**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), começando pela [J0 — Correções do upstream](roadmap/ajudante/J0-correcoes-upstream.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -25,6 +25,8 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 ## Pendências do dono (validação real)
 
 As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18).
+
+- **Piloto dos cartões de ação, OpenBot 01 (0.7.45, 2026-12-05)**: com o Lumen fechado, pôr `"actionCardsPilot": true` no `settings.json`, abrir e conferir no Hub a página **Cartões de ação** (três cartões de CI fictícios, link só para o GitHub, os três cenários simulados com Permitir uma vez/Negar e recibo, teclado e zoom) e que, com a opção em `false`, o Hub fica igual.
 
 - **Ditar ideia (0.7.44, 2026-12-04)**: a 0.7.43 ainda falhava ao parar a ideia (a transcrição final caía no Parakeet); a 0.7.44 corrige. Instalar e conferir ditar e parar uma ideia com o Arara PT-BR sem o Parakeet, e **Tentar novamente** nas gravações que falharam.
 

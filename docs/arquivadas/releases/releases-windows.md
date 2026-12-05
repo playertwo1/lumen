@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.45 — piloto dos cartões de ação (OpenBot 01)
+
+- [x] Pedido do dono em 2026-12-05, depois do merge da PR #25 (etapa 01 do OpenBot). Commit/tag `a0bcdc54`: página **Cartões de ação** no Hub atrás de `actionCardsPilot` (padrão `false`, só pelo `settings.json`), com cartões de CI em leitura vindos de fixture sintética e ação simulada com decisão de uso único e recibo. Sem rede e sem execução real.
+- [x] Validações: notas da versão, `tsc --noEmit` e 855 testes JavaScript aprovados localmente na `main` da release. `npm run build` e os 1.143 testes Rust (14 ignorados) aprovados na PR #25 e no CI da PR, sobre o mesmo código; não reexecutados localmente depois do merge.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47470456602) verde, incluindo o upgrade sintético MSI/NSIS.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.45-setup.exe`: `2769f253bf6a039bbdef86b2b95b310042965184b81eea1ae6a9609f80ef4a14`
+  - MSI `Lumen-Windows-0.7.45.msi`: `88786b0f03c8502d792ec8a65cec3a4d491a262604277f29b2b485600ddbd791`
+- [ ] **NOT_RUN:** instalação e validação real do piloto no Windows (página, teclado, zoom, movimento reduzido, os três cenários simulados e o Hub igual com a opção desligada).
+
 ### Windows 0.7.44 — ditar ideia termina sem erro
 
 - [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao Parakeet. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
