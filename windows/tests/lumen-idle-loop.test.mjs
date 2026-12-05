@@ -35,15 +35,29 @@ test("em idle sem ação em curso o host não precisa de quadro até nextIdleAct
     // Sem quadros o relógio do engine não anda: o host acorda a ação pelo timer.
     engine.wakeIdleAction();
     assert.equal(engine.nextIdleActionIn(), 0);
-    engine.update(0.05);
+    // A próxima ação é marcada no INÍCIO da ação (8 s + sorteio * 12 s): fixamos o pior
+    // caso (sorteio 0 = 8 s) e contamos o tempo de motor decorrido desde esse início.
+    const realRandom = Math.random;
+    Math.random = () => 0;
+    try {
+      engine.update(0.05);
+    } finally {
+      Math.random = realRandom;
+    }
+    let decorrido = 0;
     assert.equal(engine.idleActionRunning, true, "a ação começou");
     assert.equal(engine.busy, true, "durante a ação o host precisa de quadro");
     assert.equal(engine.nextIdleActionIn(), 0);
     assert.deepEqual(framePlan({ ...rest, awake: engine.busy, nextIdleIn: 0 }), { kind: "frame" });
 
-    for (let i = 0; i < 400 && (engine.idleActionRunning || engine.busy); i++) engine.update(0.05);
+    for (let i = 0; i < 400 && (engine.idleActionRunning || engine.busy); i++) {
+      engine.update(0.05);
+      decorrido += 0.05;
+    }
     assert.equal(engine.idleActionRunning, false);
-    assert.ok(engine.nextIdleActionIn() >= 8, "a ação seguinte vem 8 s ou mais depois");
+    const restante = engine.nextIdleActionIn();
+    assert.ok(restante + decorrido >= 8 - 1e-6, `a ação seguinte vem 8 s ou mais depois do início (restam ${restante}s, decorridos ${decorrido}s)`);
+    assert.ok(restante + decorrido <= 20 + 1e-6, "e no máximo 20 s depois do início");
 
     engine.setState("working", true);
     assert.equal(engine.nextIdleActionIn(), Infinity, "fora dos estados calmos não há ação ociosa");
