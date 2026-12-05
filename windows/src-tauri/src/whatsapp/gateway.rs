@@ -16,6 +16,9 @@ pub enum Kind {
     Openwa,
     /// The WhatsApp bridge of the Orbit project: read-only, no token, no webhook.
     Orbit,
+    /// A segunda instância da mesma ponte, vinculada ao número pessoal (J1): só leitura, porta e
+    /// pasta de dados próprias, nunca a do Orbit.
+    Pessoal,
 }
 
 impl Kind {
@@ -23,6 +26,7 @@ impl Kind {
         match name {
             "openwa" => Kind::Openwa,
             "orbit" => Kind::Orbit,
+            "pessoal" => Kind::Pessoal,
             _ => Kind::Gowa,
         }
     }
@@ -32,6 +36,7 @@ impl Kind {
             Kind::Gowa => "http://127.0.0.1:3000",
             Kind::Openwa => "http://127.0.0.1:2785",
             Kind::Orbit => "http://127.0.0.1:8080",
+            Kind::Pessoal => "http://127.0.0.1:8092",
         }
     }
 
@@ -41,6 +46,7 @@ impl Kind {
             Kind::Gowa => "x-hub-signature-256",
             Kind::Openwa => "x-openwa-signature",
             Kind::Orbit => "x-orbit-signature",
+            Kind::Pessoal => "x-pessoal-signature",
         }
     }
 }
@@ -86,7 +92,7 @@ pub fn parse_webhook(kind: Kind, body: &[u8], me: Option<&str>) -> Option<Webhoo
         Kind::Gowa => parse_gowa(&json, me),
         Kind::Openwa => parse_openwa(&json, me),
         // The Orbit bridge has no webhook: nothing is ever delivered to Coucou.
-        Kind::Orbit => WebhookEvent::Ignored,
+        Kind::Orbit | Kind::Pessoal => WebhookEvent::Ignored,
     })
 }
 
