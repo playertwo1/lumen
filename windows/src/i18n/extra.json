@@ -3007,6 +3007,15 @@
       "ko": "미리 보기가 오래됐어요. 아무것도 쓰지 않았으니 새 변경 사항을 확인해 주세요.",
       "ja": "プレビューが古くなっています。何も書き込んでいません — 新しい差分を確認してください。"
     },
+    "Clicking an agent opens its window": {
+      "pt-BR": "Clicar em um agente abre a janela dele"
+    },
+    "A click on a session's pill brings its terminal or editor forward, as Open terminal does.": {
+      "pt-BR": "Um clique na pílula de uma sessão traz o terminal ou o editor dela para a frente, como Abrir terminal."
+    },
+    "The hook relay could not start ({error}). Hooks will not reach Coucou.": {
+      "pt-BR": "Não foi possível iniciar o relay dos hooks ({error}). Os hooks não chegarão ao Lumen."
+    },
     "The relay isn't installed yet.": {
       "zh-Hans": "中继尚未安装。",
       "hi": "रिले अभी इंस्टॉल नहीं है।",

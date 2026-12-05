@@ -45,7 +45,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Clear filters",
   "{agent} · no local history",
   "{agent} has no local history on this computer.",
-  "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them."
+  "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.",
+  "Clicking an agent opens its window",
+  "A click on a session's pill brings its terminal or editor forward, as Open terminal does.",
+  "The hook relay could not start ({error}). Hooks will not reach Coucou."
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
