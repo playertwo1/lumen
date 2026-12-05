@@ -13,11 +13,14 @@
 // OUTLOOK.EXE runs: Coucou never starts Outlook, and a closed Outlook costs nothing.
 // Coucou never deletes a message.
 
+pub mod cartoes;
 pub mod classify;
+pub mod limpeza;
 pub mod mailcraft;
 pub mod outlook;
 pub mod pdf;
 pub mod plan;
+pub mod quadro;
 pub mod store;
 pub mod triage;
 
@@ -318,6 +321,7 @@ async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), Str
         action: action.clone(),
         reason,
         undone: false,
+        batch: None,
     });
     let id = m.id();
     match action {
@@ -1014,6 +1018,16 @@ pub fn mail_journal_clear() {
 #[tauri::command]
 pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
     let entry = rt().store.journal.iter().find(|e| e.id == id && !e.undone).cloned().ok_or("not found")?;
+    if entry.store_id == "mailcraft" {
+        // Uma mensagem arquivada pelo MailCraft (J3.3): volta para a Entrada da conta dela.
+        mailcraft::restore(&active_backend(), &entry.entry_id, &entry.account, false).await?;
+        let mut r = rt();
+        r.store.mark_undone(&id);
+        r.inbox_cache = None;
+        drop(r);
+        emit_card(&app, true);
+        return Ok(());
+    }
     outlook::run(outlook::undo_script(&entry.entry_id, &entry.store_id, &entry.action), TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;

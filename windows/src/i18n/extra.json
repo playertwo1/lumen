@@ -8841,6 +8841,81 @@
     },
     "draft valid until {time}": {
       "pt-BR": "rascunho vale até {time}"
+    },
+    "{count} promotions and newsletters: archive?": {
+      "pt-BR": "{count} promoções e newsletters: arquivar?"
+    },
+    "{count} automatic notices: archive?": {
+      "pt-BR": "{count} avisos automáticos: arquivar?"
+    },
+    "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.": {
+      "pt-BR": "O e-mail no quadro e a limpeza usam o MailCraft: escolha o MailCraft como provedor ativo."
+    },
+    "Choose your personal e-mail account to bring e-mails to the board.": {
+      "pt-BR": "Escolha a conta de e-mail pessoal para trazer e-mails ao quadro."
+    },
+    "Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.": {
+      "pt-BR": "Faça a triagem na página E-mail (botão “Fazer triagem”) para o Lumen trazer e-mails e propor limpezas."
+    },
+    "received {time}": {
+      "pt-BR": "recebido {time}"
+    },
+    "Opens the reply draft in your mail app. Nothing is sent from here.": {
+      "pt-BR": "Abre o rascunho de resposta no seu e-mail. Nada é enviado daqui."
+    },
+    "Personal e-mail account": {
+      "pt-BR": "Conta de e-mail pessoal"
+    },
+    "No account chosen": {
+      "pt-BR": "Nenhuma conta escolhida"
+    },
+    "No e-mail account found. Open MailCraft and open the board again.": {
+      "pt-BR": "Nenhuma conta de e-mail encontrada. Abra o MailCraft e abra o quadro de novo."
+    },
+    "Only the account you choose shows up here. With none chosen, no e-mail enters the board.": {
+      "pt-BR": "Só a conta que você escolher aparece aqui. Sem escolha, nenhum e-mail entra no quadro."
+    },
+    "{count} messages archived": {
+      "pt-BR": "{count} mensagens arquivadas"
+    },
+    "Proposed cleanup": {
+      "pt-BR": "Limpeza proposta"
+    },
+    "Nothing leaves your inbox until you click. Uncheck what you want to keep; everything archived can be undone.": {
+      "pt-BR": "Nada sai da caixa sem o seu clique. Desmarque o que quiser manter; tudo o que for arquivado pode ser desfeito."
+    },
+    "Archive {count}": {
+      "pt-BR": "Arquivar {count}"
+    },
+    "Show the list": {
+      "pt-BR": "Ver a lista"
+    },
+    "Could not save the account: {error}": {
+      "pt-BR": "Não foi possível salvar a conta: {error}"
+    },
+    "Reply draft opened. Nothing was sent.": {
+      "pt-BR": "Rascunho de resposta aberto. Nada foi enviado."
+    },
+    "Could not open the reply: {error}": {
+      "pt-BR": "Não foi possível abrir a resposta: {error}"
+    },
+    "Archiving…": {
+      "pt-BR": "Arquivando…"
+    },
+    "Could not archive: {error}": {
+      "pt-BR": "Não foi possível arquivar: {error}"
+    },
+    "{count} archived; stopped: {error}": {
+      "pt-BR": "{count} arquivadas; parou: {error}"
+    },
+    "Could not undo: {error}": {
+      "pt-BR": "Não foi possível desfazer: {error}"
+    },
+    "{count} messages back in the inbox": {
+      "pt-BR": "{count} mensagens de volta à Entrada"
+    },
+    "{count} could not be returned; try again.": {
+      "pt-BR": "{count} não voltaram; tente de novo."
     }
   }
 }

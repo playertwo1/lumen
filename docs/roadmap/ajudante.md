@@ -15,7 +15,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | J0 | Correções de segurança e CPU do upstream no Lumen | CP0 | Não iniciada | [J0 — Correções do upstream](ajudante/J0-correcoes-upstream.md) |
 | J1 | 2ª ponte no número pessoal; conversas e áudios lidos e guardados cifrados | CP1 | Código pronto; aguarda teste real | [J1 — Ponte pessoal e leitura](ajudante/J1-ponte-pessoal-leitura.md) |
 | J2 | Kanban com "quem precisa de resposta" e rascunhos aprovados | CP2 | Código pronto (partes A e B); aguarda teste real | [J2 — Quem precisa de resposta e kanban](ajudante/J2-resposta-kanban.md) |
-| J3 | E-mail no mesmo kanban e limpeza da caixa em lote | CP3 | Não iniciada | [J3 — E-mail e limpeza](ajudante/J3-email-limpeza.md) |
+| J3 | E-mail no mesmo kanban e limpeza da caixa em lote | CP3 | Código pronto; aguarda teste real | [J3 — E-mail e limpeza](ajudante/J3-email-limpeza.md) |
 | J4 | Agenda unificada, eventos das conversas e plano do dia | CP4 | Não iniciada | [J4 — Agenda e plano do dia](ajudante/J4-agenda-plano.md) |
 | J5 | Orbit em mão dupla no kanban, no resumo e na agenda | CP5 | Não iniciada | [J5 — Orbit](ajudante/J5-orbit.md) |
 | J6 | Avisos de conversa esperando, cobrança de promessas e sugestões | CP6 | Não iniciada | [J6 — Pró-ativo](ajudante/J6-proativo.md) |
