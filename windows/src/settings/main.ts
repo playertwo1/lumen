@@ -40,6 +40,7 @@ import { mcpSection } from "./mcp";
 import { chatGptAccountSection } from "./chatgpt";
 import { phoneSection } from "./phone";
 import { whatsappSection } from "./whatsapp";
+import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { esp32Section } from "./esp32";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updateRows, updatesListener } from "./updates";
@@ -1374,7 +1375,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
 
 /** WhatsApp (experimental), under the other integrations: its pill is turned on from its own switch. */
 function whatsappSections(): HTMLElement[] {
-  if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [];
+  if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [whatsappPessoalSection({ toggle })];
   return [whatsappSection({
     toggle,
     maxPills: MAX_ACTIVE,
@@ -1390,7 +1391,7 @@ function whatsappSections(): HTMLElement[] {
       }
       declaredChanged();
     },
-  })];
+  }), whatsappPessoalSection({ toggle })];
 }
 
 // ── General section ───────────────────────────────────────────────────────────

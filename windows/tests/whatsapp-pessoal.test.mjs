@@ -1,0 +1,70 @@
+// WhatsApp pessoal (J1): as frases e a ordem da tela. As regras de quem é lido, a cifra e a ponte
+// falsa estão em src-tauri/src/whatsapp/ (pessoal.rs, store.rs, provider.rs).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { installFakeDom } from "./fakedom.mjs";
+import {
+  pessoalLinkColor, pessoalLinkLabel, pessoalReasonLabel, pessoalStoreLine, sortChats,
+} from "../src/core/whatsapp-pessoal.ts";
+import { lookup, setLanguage } from "../src/i18n/i18n.ts";
+
+installFakeDom();
+
+const chat = (id, name, reason, group = false, copied = 0) => ({ id, name, group, reason, copied });
+
+test("o estado real da ponte vira frase em português, cada um com a sua", () => {
+  setLanguage("pt-BR");
+  try {
+    const states = [
+      { state: "off" }, { state: "badUrl" }, { state: "connecting" }, { state: "noDevice" },
+      { state: "connected" }, { state: "down" }, { state: "failed", detail: "query failed" },
+    ];
+    const labels = states.map((s) => pessoalLinkLabel(s, null));
+    assert.equal(new Set(labels).size, states.length);
+    assert.match(pessoalLinkLabel({ state: "down" }), /fora do ar/);
+    assert.match(pessoalLinkLabel({ state: "noDevice" }), /nenhum aparelho/);
+    assert.match(pessoalLinkLabel({ state: "failed", detail: "query failed" }), /query failed/);
+    assert.match(pessoalLinkLabel({ state: "connected" }, "+55 11 90000-0000"), /\+55 11 90000-0000/);
+    // Nenhuma saiu em inglês: todas têm tradução.
+    for (const key of [
+      "The bridge is down: nothing answers on its port",
+      "The bridge is up, but no phone is linked to this number yet",
+      "Don’t read this chat",
+    ]) {
+      assert.equal(typeof lookup(key), "string", key);
+    }
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("a cor do ponto: verde conectada, âmbar a caminho, vermelho fora do ar", () => {
+  assert.equal(pessoalLinkColor({ state: "connected" }), "#22C55E");
+  assert.equal(pessoalLinkColor({ state: "noDevice" }), "#F5B83D");
+  assert.equal(pessoalLinkColor({ state: "off" }), "#6B7079");
+  assert.equal(pessoalLinkColor({ state: "down" }), "#F4505E");
+});
+
+test("cada motivo tem a sua frase e a ordem da tela é individuais, grupos ligados, grupos não ligados, não ler", () => {
+  const reasons = ["individual", "groupOn", "groupOff", "noRead", "notAChat"];
+  assert.equal(new Set(reasons.map(pessoalReasonLabel)).size, reasons.length);
+  const sorted = sortChats([
+    chat("n", "Zé", "noRead"),
+    chat("g2", "Grupo B", "groupOff", true),
+    chat("s", "Status", "notAChat"),
+    chat("i2", "Bia", "individual"),
+    chat("g1", "Grupo A", "groupOn", true),
+    chat("i1", "Ana", "individual"),
+  ]);
+  assert.deepEqual(sorted.map((c) => c.id), ["i1", "i2", "g1", "g2", "n"]);
+});
+
+test("a linha da cópia cifrada só tem contagens, e avisa quando não há chave", () => {
+  const line = pessoalStoreLine({ store: "ok", storedMessages: 12, storedChats: 3 });
+  assert.match(line, /12/);
+  assert.match(line, /3/);
+  assert.match(line, /Gerenciador de Credenciais|Credential Manager/);
+  assert.notEqual(pessoalStoreLine({ store: "noKey", storedMessages: 0, storedChats: 0 }), line);
+  assert.notEqual(pessoalStoreLine({ store: "reset", storedMessages: 0, storedChats: 0 }), pessoalStoreLine({ store: "ok", storedMessages: 0, storedChats: 0 }));
+});
