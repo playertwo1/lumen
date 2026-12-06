@@ -12,7 +12,7 @@
 // Privacidade (D2, D24): o log recebe só frases fixas e contagens. O toast e a ilha são genéricos. O
 // que vai ao chat próprio passa pelo envio da J7 (só o próprio número do dono).
 //
-// A parte B da J9 (rotinas) pode assinar o evento `vigia-disparou` (`{ id, kind }`).
+// Quando um vigia dispara, `deliver` chama `rotinas::disparar_por_vigia` com o id estável dele (J9.6).
 
 pub mod agendador;
 pub mod ci;
@@ -217,11 +217,24 @@ struct IslandNotice {
     others: usize,
 }
 
-#[derive(Clone, Serialize)]
+/// Um vigia como opção do editor de rotinas (a rotina guarda só o id).
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Fired {
-    id: String,
-    kind: Kind,
+pub struct Opcao {
+    pub id: String,
+    pub kind: Kind,
+    /// O alvo legível (repositório ou remetente); vazio nos outros tipos.
+    pub target: String,
+}
+
+/// Os vigias existentes, para o dono escolher qual dispara uma rotina.
+pub fn opcoes() -> Vec<Opcao> {
+    runtime()
+        .state
+        .vigias
+        .iter()
+        .map(|v| Opcao { id: v.id.clone(), kind: v.kind, target: if matches!(v.kind, Kind::Ci | Kind::Mail) { v.target.clone() } else { String::new() } })
+        .collect()
 }
 
 /// O texto genérico do toast (nunca nome nem texto de conversa).
@@ -268,8 +281,9 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
 }
 
 async fn deliver(app: &AppHandle, out: &Out, now: i64) {
-    for (id, kind) in &out.fired {
-        let _ = app.emit("vigia-disparou", Fired { id: id.clone(), kind: *kind });
+    // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
+    for (id, _) in &out.fired {
+        crate::rotinas::disparar_por_vigia_em_segundo_plano(app, id);
     }
     if out.changed || !out.released.is_empty() {
         let _ = app.emit("vigia-changed", ());

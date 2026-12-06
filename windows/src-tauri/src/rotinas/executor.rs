@@ -1,0 +1,396 @@
+// Executa uma rotina aprovada, passo a passo (J9.6, J9.7, J9.8). Cada passo passa pelo mesmo
+// caminho de qualquer chamada de ferramenta (`invoke_tool_observed`): pausa, schema, simulação,
+// permissão (o risco alto pede clique **toda vez**, também aqui), execução, verificação e
+// registro. Para no primeiro passo que não terminar bem; os seguintes não rodam. Sem modelo.
+// Nenhum log aqui: o chamador grava só frases fixas.
+
+use std::time::Duration;
+
+use super::modelo::{Loja, Rotina};
+use crate::mochi::chat_bridge::{format_tool_result_xml, RunStateSink, SinkProgressObserver};
+use crate::mochi::guardas::{chave_chamada, reparar_argumentos, Guardas, Prazo, PrazoObserver, MAX_RODADAS_ROTINA, PRAZO_TURNO};
+use crate::mochi::permissions::ApprovalRequester;
+use crate::mochi::registry::{ToolContext, ToolError, ToolRegistry};
+use crate::mochi::{MochiRunState, MochiRunStatePayload, MochiRuntime};
+
+/// Como a ativação terminou.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fim {
+    Concluida,
+    /// O passo (1, 2…) falhou, foi negado ou expirou.
+    Falhou(usize),
+    Pausada,
+    Cancelada,
+    Prazo,
+    /// Cinco resultados iguais seguidos.
+    Iguais,
+    /// Passou do teto de rodadas.
+    Teto,
+    /// Não aprovada, mudou ou ficou inválida: nada rodou.
+    NaoRodou,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Estado {
+    Feito,
+    Falhou(String),
+    NaoRodou,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relato {
+    pub fim: Fim,
+    /// Por que não rodou, quando `fim` é `NaoRodou`.
+    pub motivo: Option<String>,
+    pub passos: Vec<(String, Estado)>,
+}
+
+impl Relato {
+    fn nao_rodou(motivo: String) -> Self {
+        Self { fim: Fim::NaoRodou, motivo: Some(motivo), passos: Vec::new() }
+    }
+
+    /// O código curto que fica guardado e vai ao log.
+    pub fn codigo(&self) -> &'static str {
+        match self.fim {
+            Fim::Concluida => "concluida",
+            Fim::Falhou(_) => "falhou",
+            Fim::Pausada => "pausada",
+            Fim::Cancelada => "cancelada",
+            Fim::Prazo => "prazo",
+            Fim::Iguais => "iguais",
+            Fim::Teto => "teto",
+            Fim::NaoRodou => "nao_rodou",
+        }
+    }
+
+    pub fn passo_que_parou(&self) -> Option<usize> {
+        match self.fim {
+            Fim::Falhou(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// O texto para o dono: o que foi feito, o que falhou e o que não rodou.
+    pub fn texto(&self, nome: &str) -> String {
+        let feitos: Vec<&str> = self.passos.iter().filter(|(_, e)| *e == Estado::Feito).map(|(f, _)| f.as_str()).collect();
+        let faltou: Vec<&str> = self.passos.iter().filter(|(_, e)| *e == Estado::NaoRodou).map(|(f, _)| f.as_str()).collect();
+        let cabeca = match &self.fim {
+            Fim::Concluida => return format!("Rotina \"{nome}\" concluída: {} passo(s) feitos.", feitos.len()),
+            Fim::NaoRodou => return format!("A rotina \"{nome}\" não rodou: {}", self.motivo.as_deref().unwrap_or("não pôde começar.")),
+            Fim::Falhou(n) => {
+                let erro = self.passos.get(n - 1).and_then(|(_, e)| if let Estado::Falhou(m) = e { Some(m.as_str()) } else { None }).unwrap_or("");
+                format!("A rotina \"{nome}\" parou no passo {n}: {erro}")
+            }
+            Fim::Pausada => format!("A rotina \"{nome}\" parou: o Lumen está em pausa."),
+            Fim::Cancelada => format!("A rotina \"{nome}\" foi cancelada."),
+            Fim::Prazo => format!("A rotina \"{nome}\" parou: o limite de {} s acabou.", PRAZO_TURNO.as_secs()),
+            Fim::Iguais => format!("A rotina \"{nome}\" parou: a mesma resposta voltou várias vezes seguidas."),
+            Fim::Teto => format!("A rotina \"{nome}\" parou: cheguei ao teto de {MAX_RODADAS_ROTINA} rodadas."),
+        };
+        let mut texto = cabeca;
+        texto.push_str(&if feitos.is_empty() { " Nada foi feito.".to_string() } else { format!(" Feito: {}.", feitos.join(", ")) });
+        if !faltou.is_empty() {
+            texto.push_str(&format!(" Não rodou: {}.", faltou.join(", ")));
+        }
+        texto
+    }
+}
+
+struct Guarda<'a> {
+    runtime: &'a MochiRuntime,
+    run_id: u64,
+}
+
+impl Drop for Guarda<'_> {
+    fn drop(&mut self) {
+        self.runtime.finish_run(self.run_id);
+    }
+}
+
+/// Roda a rotina `id` da loja. A loja é só lida aqui; quem chama grava o resultado.
+pub async fn executar(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    requester_builder: impl FnOnce(u64) -> Box<dyn ApprovalRequester>,
+    sink: &dyn RunStateSink,
+    rotina: &Rotina,
+    registro: &ToolRegistry,
+    prazo_total: Duration,
+) -> Relato {
+    // Confere de novo, na hora de rodar: aprovada, com o conteúdo aprovado e ainda válida.
+    let mut loja = Loja::default();
+    loja.rotinas.push(rotina.clone());
+    if let Err(motivo) = loja.pode_rodar(&rotina.id, registro) {
+        return Relato::nao_rodou(motivo);
+    }
+
+    let (run_id, cancel_rx) = runtime.begin_run();
+    let _guarda = Guarda { runtime, run_id };
+    let requester = requester_builder(run_id);
+    let prazo = Prazo::novo(prazo_total);
+    let sink_observer = SinkProgressObserver::new(sink);
+    let observer = PrazoObserver { inner: &sink_observer, prazo: &prazo };
+    let mut guardas = Guardas::novo();
+
+    let mut passos: Vec<(String, Estado)> = rotina.passos.iter().map(|p| (p.ferramenta.clone(), Estado::NaoRodou)).collect();
+    sink.emit(MochiRunStatePayload { state: MochiRunState::Thinking, tool: None, detail: None });
+
+    let mut fim = Fim::Concluida;
+    for (i, passo) in rotina.passos.iter().enumerate() {
+        if *cancel_rx.borrow() {
+            fim = Fim::Cancelada;
+            break;
+        }
+        if runtime.is_paused(tool_ctx) {
+            fim = Fim::Pausada;
+            break;
+        }
+        if prazo.estourou() {
+            fim = Fim::Prazo;
+            break;
+        }
+        if guardas.nova_rodada(MAX_RODADAS_ROTINA).is_some() {
+            fim = Fim::Teto;
+            break;
+        }
+        let argumentos = match registro.definition(&passo.ferramenta) {
+            Some(d) => reparar_argumentos(&d.input_schema, &passo.argumentos),
+            None => passo.argumentos.clone(),
+        };
+        let chave = chave_chamada(&passo.ferramenta, &argumentos);
+        if guardas.resultado_anterior(&chave).is_some() {
+            passos[i].1 = Estado::Falhou("repete um passo anterior".into());
+            fim = Fim::Falhou(i + 1);
+            break;
+        }
+        let resultado = runtime
+            .invoke_tool_observed(&passo.ferramenta, argumentos, tool_ctx, requester.as_ref(), cancel_rx.clone(), Some(&observer))
+            .await;
+        prazo.retomar();
+        let xml = format_tool_result_xml(&passo.ferramenta, &resultado);
+        guardas.lembrar(chave, String::new());
+        match resultado {
+            Ok(_) => {
+                passos[i].1 = Estado::Feito;
+                if guardas.observar(&xml).is_some() {
+                    fim = Fim::Iguais;
+                    break;
+                }
+            }
+            Err(ToolError::Cancelled) => {
+                fim = Fim::Cancelada;
+                break;
+            }
+            Err(ToolError::Paused) => {
+                fim = Fim::Pausada;
+                break;
+            }
+            Err(erro) => {
+                passos[i].1 = Estado::Falhou(erro.to_string());
+                fim = Fim::Falhou(i + 1);
+                break;
+            }
+        }
+    }
+
+    let estado = match fim {
+        Fim::Concluida => MochiRunState::Done,
+        _ => MochiRunState::Failed,
+    };
+    sink.emit(MochiRunStatePayload { state: estado, tool: None, detail: None });
+    Relato { fim, motivo: None, passos }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::super::modelo::testes::{registro, rodou};
+    use super::super::modelo::{Entrada, Passo};
+    use super::*;
+    use crate::mochi::audit::AuditLog;
+    use crate::mochi::chat_bridge::MemoryRunStateSink;
+    use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, PermissionEngine, UserApprovalReply, PERMISSIONS_FILE_NAME};
+
+    fn passo(f: &str, etiqueta: &str) -> Passo {
+        Passo { ferramenta: f.into(), argumentos: json!({ "etiqueta": etiqueta }) }
+    }
+
+    /// Conta os pedidos de clique e responde sempre o mesmo.
+    struct Cliques {
+        resposta: UserApprovalReply,
+        pedidos: Arc<AtomicUsize>,
+    }
+
+    impl ApprovalRequester for Cliques {
+        fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+            self.pedidos.fetch_add(1, Ordering::SeqCst);
+            let r = self.resposta;
+            Box::pin(async move { r })
+        }
+    }
+
+    fn runtime(tag: &str) -> (std::path::PathBuf, MochiRuntime) {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("lumen-rotinas-exec-{tag}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(PERMISSIONS_FILE_NAME), "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+        let engine = Arc::new(PermissionEngine::load_from(dir.join(PERMISSIONS_FILE_NAME)));
+        let rt = MochiRuntime::new_with_parts(Arc::new(registro()), engine, Arc::new(AuditLog::new_in_memory()));
+        (dir, rt)
+    }
+
+    /// Salva e aprova uma rotina com estes passos.
+    fn aprovada(nome: &str, passos: Vec<Passo>) -> Rotina {
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(Entrada { id: None, nome: nome.into(), passos, horario: None, vigia: None }, &registro(), 1_796_000_000_000)
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &registro(), 1_796_000_000_000).unwrap();
+        loja.achar(&id).unwrap().clone()
+    }
+
+    fn rodar(rt: &MochiRuntime, rotina: &Rotina, resposta: UserApprovalReply, pedidos: &Arc<AtomicUsize>, prazo: Duration) -> Relato {
+        let pedidos = pedidos.clone();
+        let sink = MemoryRunStateSink::default();
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(executar(
+            rt,
+            &ToolContext::new(),
+            move |_| Box::new(Cliques { resposta, pedidos }),
+            &sink,
+            rotina,
+            &registro(),
+            prazo,
+        ))
+    }
+
+    fn sem_cliques() -> Arc<AtomicUsize> {
+        Arc::new(AtomicUsize::new(0))
+    }
+
+    #[test]
+    fn steps_run_in_order_and_the_report_says_so() {
+        let (dir, rt) = runtime("ordem");
+        let r = aprovada("ordem", vec![passo("t_baixo", "ord-1"), passo("t_baixo", "ord-2"), passo("t_baixo", "ord-3")]);
+        let relato = rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO);
+        assert_eq!(relato.fim, Fim::Concluida);
+        assert_eq!(rodou("ord-"), vec!["t_baixo:ord-1", "t_baixo:ord-2", "t_baixo:ord-3"]);
+        assert!(relato.texto("ordem").contains("concluída: 3"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failure_in_step_two_stops_steps_three_and_four() {
+        let (dir, rt) = runtime("falha");
+        let r = aprovada("falha", vec![passo("t_baixo", "fal-1"), passo("t_falha", "fal-2"), passo("t_baixo", "fal-3"), passo("t_baixo", "fal-4")]);
+        let relato = rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO);
+        assert_eq!(relato.fim, Fim::Falhou(2));
+        assert_eq!(relato.passos[0].1, Estado::Feito);
+        assert!(matches!(relato.passos[1].1, Estado::Falhou(_)));
+        assert_eq!(relato.passos[2].1, Estado::NaoRodou);
+        assert_eq!(relato.passos[3].1, Estado::NaoRodou);
+        assert_eq!(rodou("fal-"), vec!["t_baixo:fal-1", "t_falha:fal-2"]);
+        let texto = relato.texto("falha");
+        assert!(texto.contains("passo 2") && texto.contains("Feito: t_baixo") && texto.contains("Não rodou: t_baixo, t_baixo"), "{texto}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_high_risk_step_asks_for_a_click_every_time_even_in_an_approved_routine() {
+        let (dir, rt) = runtime("alto");
+        let r = aprovada("alto", vec![passo("t_baixo", "alt-1"), passo("t_alto", "alt-2")]);
+        let pedidos = sem_cliques();
+        for vez in 1..=3 {
+            let relato = rodar(&rt, &r, UserApprovalReply::AllowOnce, &pedidos, PRAZO_TURNO);
+            assert_eq!(relato.fim, Fim::Concluida);
+            assert_eq!(pedidos.load(Ordering::SeqCst), vez, "um clique por execução, nunca lembrado");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_denied_high_risk_click_stops_the_routine() {
+        let (dir, rt) = runtime("negado");
+        let r = aprovada("negado", vec![passo("t_alto", "neg-1"), passo("t_baixo", "neg-2")]);
+        let relato = rodar(&rt, &r, UserApprovalReply::Deny, &sem_cliques(), PRAZO_TURNO);
+        assert_eq!(relato.fim, Fim::Falhou(1));
+        assert!(rodou("neg-").is_empty(), "nada rodou sem o clique");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unapproved_changed_or_invalid_routine_does_not_run() {
+        let (dir, rt) = runtime("invalida");
+        // Sem aprovação.
+        let mut r = aprovada("inv", vec![passo("t_baixo", "inv-1")]);
+        r.aprovacao = None;
+        assert_eq!(rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO).fim, Fim::NaoRodou);
+        // Mudada depois de aprovada (a impressão não bate).
+        let mut r = aprovada("inv", vec![passo("t_baixo", "inv-1")]);
+        r.passos[0].argumentos = json!({ "etiqueta": "inv-trocada" });
+        let relato = rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO);
+        assert_eq!(relato.fim, Fim::NaoRodou);
+        assert!(relato.texto("inv").contains("aprovação"));
+        // Argumento fora do schema, mesmo aprovado por impressão.
+        let mut r = aprovada("inv", vec![passo("t_baixo", "inv-1")]);
+        r.passos[0].argumentos = json!({});
+        r.aprovacao = Some(r.impressao());
+        assert_eq!(rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO).fim, Fim::NaoRodou);
+        assert!(rodou("inv-").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_deadline_stops_a_routine_and_says_what_was_left() {
+        let (dir, rt) = runtime("prazo");
+        let r = aprovada("prazo", vec![passo("t_lento", "pra-1"), passo("t_lento", "pra-2"), passo("t_lento", "pra-3")]);
+        let relato = rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), Duration::from_millis(150));
+        assert_eq!(relato.fim, Fim::Prazo);
+        let texto = relato.texto("prazo");
+        assert!(texto.contains("limite") && texto.contains("Não rodou"), "{texto}");
+        assert!(rodou("pra-").len() < 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancelling_in_the_middle_stops_the_rest() {
+        let (dir, rt) = runtime("cancela");
+        let r = aprovada("cancela", vec![passo("t_lento", "can-1"), passo("t_lento", "can-2"), passo("t_lento", "can-3")]);
+        let rt2 = rt.clone();
+        let relato = std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                rt2.cancel_execution(None);
+            });
+            rodar(&rt, &r, UserApprovalReply::AllowOnce, &sem_cliques(), PRAZO_TURNO)
+        });
+        assert_eq!(relato.fim, Fim::Cancelada);
+        assert!(rodou("can-").len() < 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_paused_context_runs_nothing() {
+        let (dir, rt) = runtime("pausa");
+        let r = aprovada("pausa", vec![passo("t_baixo", "pau-1")]);
+        let sink = MemoryRunStateSink::default();
+        let relato = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(executar(
+            &rt,
+            &ToolContext::new().with_paused(true),
+            |_| Box::new(Cliques { resposta: UserApprovalReply::AllowOnce, pedidos: sem_cliques() }),
+            &sink,
+            &r,
+            &registro(),
+            PRAZO_TURNO,
+        ));
+        assert_eq!(relato.fim, Fim::Pausada);
+        assert!(rodou("pau-").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
