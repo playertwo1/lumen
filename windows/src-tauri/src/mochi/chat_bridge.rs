@@ -1712,7 +1712,15 @@ mod tests {
         Ok(format!("<mochi_tool_call>{{\"tool\":\"contar\",\"arguments\":{n}}}</mochi_tool_call>"))
     }
 
+    /// Os testes que contam execuções dividem o contador: um de cada vez.
+    static TRAVA_CONTAR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn laco_com_contar(tag: &str, model: &mut impl ToolLoopModel, prazo: Duration, paused: bool) -> Result<LoopEnd, String> {
+        let _trava = TRAVA_CONTAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        laco_contar_sem_trava(tag, model, prazo, paused)
+    }
+
+    fn laco_contar_sem_trava(tag: &str, model: &mut impl ToolLoopModel, prazo: Duration, paused: bool) -> Result<LoopEnd, String> {
         let mut reg = ToolRegistry::with_default_tools();
         reg.register_and_enable(contar_tool()).unwrap();
         let (_temp, runtime) = test_runtime(tag, reg);
@@ -1740,9 +1748,10 @@ mod tests {
 
     #[test]
     fn the_same_call_does_not_run_twice_in_a_turn() {
+        let _trava = TRAVA_CONTAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let antes = CONTAR_EXECUCOES.load(AtomicOrdering::SeqCst);
         let mut model = ScriptedModel::new(vec![chamada("{\"n\":7}"), chamada("{\"n\":\"7\"}"), Ok("pronto".into())]);
-        laco_com_contar("repete", &mut model, Duration::from_secs(30), false).unwrap();
+        laco_contar_sem_trava("repete", &mut model, Duration::from_secs(30), false).unwrap();
         assert_eq!(CONTAR_EXECUCOES.load(AtomicOrdering::SeqCst) - antes, 1);
         let (_, _, troca) = &model.seen_requests[2];
         assert!(troca[1].1.contains("Já executada neste turno"), "{}", troca[1].1);

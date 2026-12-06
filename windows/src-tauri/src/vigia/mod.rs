@@ -1,0 +1,799 @@
+// O resumo do dia, os vigias e o aviso antes do compromisso (J9.1 a J9.4, J9.9; D10, D19, D22, D25).
+// Tudo vem **desligado**; o dono liga na página "Resumo e vigias" do Hub. Vigias não chamam modelo.
+//
+// Mapa:
+// - `estado`     o que persiste (escolhas, ids em hash, datas, histórico só com id, hora e resultado);
+// - `motor`      o `tick` puro (relógio falso nos testes): resumo, vigias, antes, dose;
+// - `ci`         o vigia de CI pelo `gh` do dono (J9.9), sem token no app;
+// - `resumo`     os textos do resumo, do contexto antes do compromisso e dos alertas;
+// - `agendador`  o laço único (nada de timer por vigia; some quando nada está ligado);
+// - este arquivo: as leituras, a entrega (ilha, toast, chat próprio) e os comandos do Hub.
+//
+// Privacidade (D2, D24): o log recebe só frases fixas e contagens. O toast e a ilha são genéricos. O
+// que vai ao chat próprio passa pelo envio da J7 (só o próprio número do dono).
+//
+// Quando um vigia dispara, `deliver` chama `rotinas::disparar_por_vigia` com o id estável dele (J9.6).
+
+pub mod agendador;
+pub mod ci;
+pub mod estado;
+pub mod motor;
+pub mod resumo;
+
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use self::ci::{CiInfo, CiState};
+use self::estado::{Hist, Kind, Pend, Res, State, Vigia, What, MAX_INTERVAL_MIN, MAX_VIGIAS, MIN_INTERVAL_MIN};
+use self::motor::{Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS};
+use self::resumo::{AlertLine, ChatCtx, Context, Counts};
+use crate::proativo::dose::{Clock, Doser, SystemClock};
+use crate::proativo::estado::hash_id;
+use crate::agenda::plano::day_after;
+use crate::tasks::model::{bucket_for, TodoBucket, TODO_TIME_ZONE};
+use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::resposta::{self, Effective};
+
+const ZONE: &str = TODO_TIME_ZONE;
+const HISTORY_SHOWN: usize = 6;
+
+struct Runtime {
+    state: State,
+    doser: Doser,
+    /// Os compromissos lidos por último (só em memória; o título nunca vai ao arquivo).
+    events: Vec<Evento>,
+    events_ms: i64,
+    /// O último resultado de CI de cada vigia (só em memória).
+    ci: HashMap<String, CiInfo>,
+    builds_ok: u32,
+    builds_failed: u32,
+}
+
+static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
+    Mutex::new(Runtime { state: estado::load_from(&estado::dir()), doser: Doser::default(), events: Vec::new(), events_ms: 0, ci: HashMap::new(), builds_ok: 0, builds_failed: 0 })
+});
+
+/// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois o estado do
+/// pró-ativo, por último este.
+fn runtime() -> MutexGuard<'static, Runtime> {
+    RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn persist(state: &State) {
+    if !estado::save_to(&estado::dir(), state) {
+        crate::log::line("vigia: não foi possível gravar o estado");
+    }
+}
+
+/// Chamado na abertura do Lumen: sobe o agendador só se o dono deixou algo ligado.
+pub fn start(app: &AppHandle) {
+    agendador::ensure(app);
+}
+
+/// Há algo ligado (ou devido) que justifique o agendador?
+pub(crate) fn wanted() -> bool {
+    let rt = runtime();
+    rt.state.active() || !rt.state.pending.is_empty()
+}
+
+// ── As leituras ───────────────────────────────────────────────────────────────
+
+/// O que o agendador juntou para este ciclo.
+#[derive(Default)]
+struct Gathered {
+    readings: HashMap<String, Reading>,
+    ci: HashMap<String, CiInfo>,
+    events: Vec<Evento>,
+}
+
+impl Fontes for Gathered {
+    fn reading(&self, vigia: &Vigia) -> Reading {
+        self.readings.get(&vigia.id).cloned().unwrap_or(Reading::Failed)
+    }
+    fn events(&self) -> Vec<Evento> {
+        self.events.clone()
+    }
+}
+
+fn read_message(target: &str) -> Reading {
+    crate::whatsapp::pessoal::with_store(|store| {
+        let chat = store.chat_ids().into_iter().find(|c| kanban::card_id(c) == target)?;
+        let keys = match store.chat(&chat)?.messages.last() {
+            Some(last) if !last.from_me => vec![hash_id("m", &last.id)],
+            _ => Vec::new(),
+        };
+        Some(Reading::Keys(keys))
+    })
+    .flatten()
+    .unwrap_or(Reading::Failed)
+}
+
+fn read_mail(target: &str) -> Reading {
+    crate::mail::quadro::unread_from(target).map_or(Reading::Failed, Reading::Keys)
+}
+
+fn today_tasks(app: &AppHandle, now: i64) -> Option<Vec<crate::tasks::model::TodoItem>> {
+    let mgr = crate::tasks::get(app)?;
+    Some(mgr.open_items().into_iter().filter(|i| !i.done && !i.is_tombstoned() && bucket_for(i, now) == TodoBucket::Today).collect())
+}
+
+fn read_tasks(app: &AppHandle, now: i64) -> Reading {
+    let day = crate::proativo::motor::day_string(now, ZONE);
+    today_tasks(app, now).map_or(Reading::Failed, |items| Reading::Keys(items.iter().map(|i| format!("{day}:{}", hash_id("t", &i.id))).collect()))
+}
+
+/// O saldo (%) das assinaturas do Claude e do ChatGPT; `None` onde o dado não está atual.
+async fn quota_pcts(app: &AppHandle) -> Option<(Option<f64>, Option<f64>)> {
+    let app = app.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || app.try_state::<std::sync::Arc<crate::esp32_bridge::Esp32Runtime>>().map(|rt| crate::esp32_bridge::build_live_tokens_snapshot(&rt))).await.ok().flatten()?;
+    Some((
+        resposta::remaining_pct(snap.claude_session_pct, snap.claude_week_pct, snap.claude_stale),
+        resposta::remaining_pct(snap.codex_session_pct, snap.codex_week_pct, snap.codex_stale),
+    ))
+}
+
+async fn read_quota(app: &AppHandle) -> Reading {
+    let Some((claude, chatgpt)) = quota_pcts(app).await else { return Reading::Failed };
+    Reading::Quota([claude, chatgpt].into_iter().flatten().fold(None::<f64>, |m, v| Some(m.map_or(v, |x| x.min(v)))))
+}
+
+fn evento_of(e: &crate::agenda::fontes::AgendaEvent) -> Evento {
+    Evento { key: hash_id("ev", &e.id), start_ms: e.start_ms, title: e.title.clone() }
+}
+
+/// A agenda das próximas 2 h, relida no máximo a cada 5 min; entre uma leitura e outra vale a última.
+async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
+    if now - runtime().events_ms >= EVENTS_EVERY_MS {
+        let list: Vec<Evento> = crate::agenda::upcoming_events(app, now, now + EVENTS_WINDOW_MS).await.iter().filter(|e| !e.all_day).map(evento_of).collect();
+        let mut rt = runtime();
+        rt.events = list;
+        rt.events_ms = now;
+    }
+    runtime().events.clone()
+}
+
+async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    let mut g = Gathered::default();
+    for v in &plan.read {
+        let reading = match v.kind {
+            Kind::Message => read_message(&v.target),
+            Kind::Mail => read_mail(&v.target),
+            Kind::Ci => {
+                let info = ci::latest(&v.target).await;
+                g.ci.insert(v.id.clone(), info.clone());
+                Reading::Ci(info)
+            }
+            Kind::TaskToday => read_tasks(app, now),
+            Kind::Quota => read_quota(app).await,
+        };
+        g.readings.insert(v.id.clone(), reading);
+    }
+    if plan.events {
+        g.events = refresh_events(app, now).await;
+    }
+    g
+}
+
+// ── O ciclo ───────────────────────────────────────────────────────────────────
+
+/// Um ciclo do agendador: lê o que é devido, roda o `tick` e entrega. Devolve quanto dormir, ou
+/// `None` quando não há mais nada ligado.
+pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        // Pausa rápida: nada é lido nem entregue; o laço só espera.
+        return wanted().then_some(MAX_SLEEP_MS as u64);
+    }
+    let now = SystemClock.now_ms();
+    let plan = motor::plan(&runtime().state, now);
+    let gathered = gather(app, &plan, now).await;
+    let quiet = crate::proativo::quiet();
+    let out = {
+        let mut rt = runtime();
+        let Runtime { state, doser, ci, .. } = &mut *rt;
+        let env = Env { now_ms: now, zone: ZONE, quiet };
+        let out = motor::tick(state, doser, &env, &gathered);
+        ci.extend(gathered.ci.clone());
+        if out.changed {
+            persist(state);
+        }
+        out
+    };
+    deliver(app, &out, now).await;
+    let rt = runtime();
+    let after = SystemClock.now_ms();
+    motor::next_wake_ms(&rt.state, after, ZONE).map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64)
+}
+
+// ── A entrega ─────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IslandNotice {
+    waiting: usize,
+    others: usize,
+}
+
+/// Um vigia como opção do editor de rotinas (a rotina guarda só o id).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opcao {
+    pub id: String,
+    pub kind: Kind,
+    /// O alvo legível (repositório ou remetente); vazio nos outros tipos.
+    pub target: String,
+}
+
+/// Os vigias existentes, para o dono escolher qual dispara uma rotina.
+pub fn opcoes() -> Vec<Opcao> {
+    runtime()
+        .state
+        .vigias
+        .iter()
+        .map(|v| Opcao { id: v.id.clone(), kind: v.kind, target: if matches!(v.kind, Kind::Ci | Kind::Mail) { v.target.clone() } else { String::new() } })
+        .collect()
+}
+
+/// O texto genérico do toast (nunca nome nem texto de conversa).
+pub fn toast_text(summary: bool, alerts: usize, disabled: usize, before: usize) -> (String, String) {
+    use crate::i18n::{t, tf};
+    let mut parts: Vec<String> = Vec::new();
+    if before > 0 {
+        parts.push(t("An appointment starts in 30 minutes."));
+    }
+    if summary {
+        parts.push(t("Your daily summary is ready."));
+    }
+    if alerts > 0 {
+        parts.push(tf("{n} watcher alerts. Open Summary and watchers.", &[("n", &alerts.to_string())]));
+    }
+    if disabled > 0 {
+        parts.push(t("A watcher was turned off after 10 failures in a row."));
+    }
+    (t("Lumen notice"), parts.join(" "))
+}
+
+fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+    let rt = runtime();
+    released
+        .iter()
+        .filter_map(|p| match p.what {
+            What::Disabled => Some(AlertLine::Disabled),
+            What::Alert => {
+                let v = rt.state.vigias.iter().find(|v| v.id == p.who)?;
+                Some(match v.kind {
+                    Kind::Message => AlertLine::Message,
+                    Kind::Mail => AlertLine::Mail,
+                    Kind::TaskToday => AlertLine::Task,
+                    Kind::Quota => AlertLine::Quota,
+                    Kind::Ci => {
+                        let info = rt.ci.get(&v.id);
+                        AlertLine::Ci { repo: v.target.clone(), sha: info.map(|i| i.sha.clone()).unwrap_or_default(), workflow: info.map(|i| i.workflow.clone()).unwrap_or_default() }
+                    }
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+async fn deliver(app: &AppHandle, out: &Out, now: i64) {
+    // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
+    for (id, _) in &out.fired {
+        crate::rotinas::disparar_por_vigia_em_segundo_plano(app, id);
+    }
+    if out.changed || !out.released.is_empty() {
+        let _ = app.emit("vigia-changed", ());
+    }
+    if out.released.is_empty() {
+        return;
+    }
+    let summary = out.released.iter().any(|p| p.what == What::Summary);
+    let alerts = out.released.iter().filter(|p| p.what == What::Alert).count();
+    let disabled = out.released.iter().filter(|p| p.what == What::Disabled).count();
+    let befores: Vec<&Pend> = out.released.iter().filter(|p| p.what == What::Before).collect();
+    crate::log::line(format!("vigia: entregue resumo={} alertas={alerts} desligados={disabled} antes={}", u8::from(summary), befores.len()));
+
+    if summary {
+        let counts = summary_counts(app, now).await;
+        crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
+    }
+    let lines = alert_lines(&out.released);
+    if !lines.is_empty() {
+        crate::chat_proprio::notify_text(&resumo::alerts_text(&lines));
+    }
+    for p in befores.iter().copied() {
+        crate::chat_proprio::notify_text(&resumo::before_text(&before_context(app, p, now)));
+    }
+    announce(app, out.released.len(), summary, alerts, disabled, befores.len());
+}
+
+/// A ilha e o toast: só contagens e frases fixas.
+fn announce(app: &AppHandle, total: usize, summary: bool, alerts: usize, disabled: usize, before: usize) {
+    let _ = app.emit_to("island", "proativo-aviso", IslandNotice { waiting: 0, others: total });
+    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
+        let (title, body) = toast_text(summary, alerts, disabled, before);
+        crate::permission_notifications::show_aviso(&toasts, title, body);
+    }
+}
+
+// ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
+
+async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
+    let waiting = crate::whatsapp::pessoal::with_store(|store| {
+        store.chat_ids().iter().filter(|c| kanban::column_of(store, c) == Some(Column::NeedsYou) && resposta::effective(store, c) == Effective::Needs).count()
+    });
+    let tasks_today = today_tasks(app, now).map(|v| v.len());
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
+    let events_today = {
+        let events = crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
+        Some(events.len())
+    };
+    let orbit_open = crate::orbit::open_count().await;
+    let (claude_pct, codex_pct) = quota_pcts(app).await.unwrap_or((None, None));
+    let mut rt = runtime();
+    let ci_vigias: Vec<&Vigia> = rt.state.vigias.iter().filter(|v| v.enabled && v.kind == Kind::Ci).collect();
+    let state_of = |v: &Vigia| rt.ci.get(&v.id).map_or(CiState::Unknown, |i| i.state);
+    let ci_total = ci_vigias.len();
+    let ci_failed = ci_vigias.iter().filter(|v| state_of(v) == CiState::Failed).count();
+    let ci_unknown = ci_vigias.iter().filter(|v| state_of(v) == CiState::Unknown).count();
+    let counts = Counts {
+        waiting,
+        tasks_today,
+        events_today,
+        mail_unread: crate::mail::quadro::unread_count(),
+        orbit_open,
+        claude_pct,
+        codex_pct,
+        ci_total,
+        ci_failed,
+        ci_unknown,
+        builds_ok: rt.builds_ok,
+        builds_failed: rt.builds_failed,
+    };
+    // Os builds contam desde o último resumo.
+    rt.builds_ok = 0;
+    rt.builds_failed = 0;
+    counts
+}
+
+// ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
+
+fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
+    let title = runtime().events.iter().find(|e| e.key == p.who).map(|e| e.title.clone()).unwrap_or_else(|| "compromisso".to_string());
+    let minutes = ((p.start_ms - now + 59_999) / 60_000).max(1);
+    let (chats, chat_ids, words) = crate::whatsapp::pessoal::with_store(|store| {
+        let mut chats: Vec<ChatCtx> = Vec::new();
+        let mut ids: Vec<String> = Vec::new();
+        let mut words: Vec<String> = Vec::new();
+        for chat in store.chat_ids() {
+            let Some(copy) = store.chat(&chat) else { continue };
+            let name = if copy.name.trim().is_empty() { crate::whatsapp::model::display_number(&chat) } else { copy.name.clone() };
+            let shared = resumo::shared_words(&title, &name);
+            if shared.is_empty() {
+                continue;
+            }
+            words.extend(shared);
+            ids.push(kanban::card_id(&chat));
+            let last = copy.messages.iter().rev().take(3).rev().map(|m| (m.from_me, m.text.clone())).collect();
+            let waiting = kanban::column_of(store, &chat) == Some(Column::NeedsYou) && resposta::effective(store, &chat) == Effective::Needs;
+            chats.push(ChatCtx { name, last, waiting });
+        }
+        (chats, ids, words)
+    })
+    .unwrap_or_default();
+    let tasks: Vec<String> = crate::tasks::get(app)
+        .map(|mgr| {
+            mgr.open_items()
+                .into_iter()
+                .filter(|i| !i.done && !i.is_tombstoned())
+                .filter(|i| {
+                    let text = crate::chat_proprio::comando::fold(&i.text);
+                    words.iter().any(|w| text.contains(w.as_str()))
+                })
+                .map(|i| i.text)
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+    let promises = crate::proativo::open_promises_of(&chat_ids);
+    Context { title, minutes, chats, tasks, promises }
+}
+
+// ── A visão do Hub ────────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistView {
+    pub at_ms: i64,
+    pub result: Res,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiView {
+    /// "passed", "failed", "running", "neutral" ou "unknown".
+    pub state: &'static str,
+    pub sha: String,
+    pub workflow: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VigiaView {
+    pub id: String,
+    pub kind: Kind,
+    /// O que ele vigia, para a tela (o nome da conversa só aparece aqui).
+    pub target: String,
+    pub interval_min: i64,
+    pub enabled: bool,
+    pub off_by_failures: bool,
+    pub failures: u32,
+    pub next_ms: i64,
+    pub ci: Option<CiView>,
+    pub history: Vec<HistView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatOption {
+    pub chat_id: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Defaults {
+    pub message: i64,
+    pub mail: i64,
+    pub ci: i64,
+    pub task_today: i64,
+    pub quota: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub summary_on: bool,
+    pub summary_hour: i64,
+    pub summary_min: i64,
+    pub summary_day: String,
+    pub before_on: bool,
+    /// O chat "Mensagem para você mesmo" está ligado (para a tela dizer para onde vai).
+    pub own_chat: bool,
+    pub vigias: Vec<VigiaView>,
+    pub chats: Vec<ChatOption>,
+    pub recent: Vec<HistView>,
+    pub max_vigias: usize,
+    pub min_interval: i64,
+    pub max_interval: i64,
+    pub defaults: Defaults,
+    pub running: bool,
+}
+
+fn hist_view(h: &Hist) -> HistView {
+    HistView { at_ms: h.at_ms, result: h.result }
+}
+
+/// A visão toda. Pura: o estado, o último CI de cada vigia e os nomes das conversas (só para a tela).
+pub fn build_view(state: &State, ci: &HashMap<String, CiInfo>, names: &HashMap<String, String>, own_chat: bool, running: bool) -> View {
+    let vigias = state
+        .vigias
+        .iter()
+        .map(|v| VigiaView {
+            id: v.id.clone(),
+            kind: v.kind,
+            target: match v.kind {
+                Kind::Message => names.get(&v.target).cloned().unwrap_or_default(),
+                _ => v.target.clone(),
+            },
+            interval_min: v.interval_min,
+            enabled: v.enabled,
+            off_by_failures: v.off_by_failures,
+            failures: v.failures,
+            next_ms: if v.enabled { v.next_ms } else { 0 },
+            ci: ci.get(&v.id).filter(|_| v.kind == Kind::Ci).map(|i| CiView { state: i.state.slug(), sha: i.sha.clone(), workflow: i.workflow.clone() }),
+            history: state.history.iter().filter(|h| h.id == v.id).rev().take(HISTORY_SHOWN).map(hist_view).collect(),
+        })
+        .collect();
+    let mut chats: Vec<ChatOption> = names.iter().map(|(chat_id, name)| ChatOption { chat_id: chat_id.clone(), name: name.clone() }).collect();
+    chats.sort_by(|a, b| a.name.cmp(&b.name));
+    View {
+        summary_on: state.summary_on,
+        summary_hour: state.summary_hour,
+        summary_min: state.summary_min,
+        summary_day: state.summary_day.clone(),
+        before_on: state.before_on,
+        own_chat,
+        vigias,
+        chats,
+        recent: state.history.iter().filter(|h| h.id == "resumo" || h.id == "antes").rev().take(HISTORY_SHOWN).map(hist_view).collect(),
+        max_vigias: MAX_VIGIAS,
+        min_interval: MIN_INTERVAL_MIN,
+        max_interval: MAX_INTERVAL_MIN,
+        defaults: Defaults { message: Kind::Message.default_interval_min(), mail: Kind::Mail.default_interval_min(), ci: Kind::Ci.default_interval_min(), task_today: Kind::TaskToday.default_interval_min(), quota: Kind::Quota.default_interval_min() },
+        running,
+    }
+}
+
+fn chat_names() -> HashMap<String, String> {
+    crate::whatsapp::pessoal::with_store(|store| {
+        store
+            .chat_ids()
+            .into_iter()
+            .map(|c| {
+                let name = store.chat(&c).map(|x| x.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
+                (kanban::card_id(&c), name)
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn current_view() -> View {
+    let names = chat_names();
+    let own_chat = crate::chat_proprio::enabled();
+    let rt = runtime();
+    build_view(&rt.state, &rt.ci, &names, own_chat, agendador::running())
+}
+
+fn only_hub(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+}
+
+/// Muda o estado, grava, acorda o agendador (se algo ficou ligado) e devolve a visão. Cada comando
+/// abaixo é um clique do dono.
+fn change(app: &AppHandle, f: impl FnOnce(&mut State, i64) -> Result<(), String>) -> Result<View, String> {
+    {
+        let mut rt = runtime();
+        f(&mut rt.state, SystemClock.now_ms())?;
+        persist(&rt.state);
+    }
+    agendador::ensure(app);
+    let _ = app.emit("vigia-changed", ());
+    Ok(current_view())
+}
+
+#[tauri::command]
+pub fn vigia_view(window: WebviewWindow) -> Result<View, String> {
+    only_hub(&window)?;
+    Ok(current_view())
+}
+
+/// Liga ou desliga o resumo e escolhe o horário. Se o horário de hoje já passou ao salvar, o de hoje
+/// conta como feito (o próximo é amanhã); "Enviar agora" cobre o caso de querer já.
+#[tauri::command]
+pub fn vigia_set_summary(window: WebviewWindow, app: AppHandle, enabled: bool, hour: i64, minute: i64) -> Result<View, String> {
+    only_hub(&window)?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
+        return Err("horário inválido".into());
+    }
+    change(&app, |state, now| {
+        state.summary_on = enabled;
+        state.summary_hour = hour;
+        state.summary_min = minute;
+        if enabled {
+            let (_, _, _, h, m) = crate::tasks::model::local_parts_at(now, ZONE);
+            if h * 60 + m >= hour * 60 + minute {
+                state.summary_day = crate::proativo::motor::day_string(now, ZONE);
+            } else if state.summary_day == crate::proativo::motor::day_string(now, ZONE) {
+                state.summary_day.clear();
+            }
+        } else {
+            state.pending.retain(|p| p.what != What::Summary);
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn vigia_set_before(window: WebviewWindow, app: AppHandle, enabled: bool) -> Result<View, String> {
+    only_hub(&window)?;
+    change(&app, |state, _| {
+        state.before_on = enabled;
+        if !enabled {
+            state.pending.retain(|p| p.what != What::Before);
+        }
+        Ok(())
+    })
+}
+
+/// Cria um vigia do catálogo. Ele nasce ligado (o dono acabou de configurá-lo); sem nenhum criado, nada roda.
+#[tauri::command]
+pub fn vigia_add(window: WebviewWindow, app: AppHandle, kind: Kind, target: String, interval_min: Option<i64>) -> Result<View, String> {
+    only_hub(&window)?;
+    let target = estado::clean_target(kind, &target).map_err(String::from)?;
+    let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
+    if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
+        return Err("intervalo inválido".into());
+    }
+    change(&app, |state, _| {
+        if state.vigias.len() >= MAX_VIGIAS {
+            return Err("limite de vigias".into());
+        }
+        if state.vigias.iter().any(|v| v.kind == kind && v.target == target) {
+            return Err("esse vigia já existe".into());
+        }
+        let id = state.next_key("vg");
+        state.vigias.push(Vigia { id, kind, target, interval_min: interval, enabled: true, ..Vigia::default() });
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn vigia_set_enabled(window: WebviewWindow, app: AppHandle, id: String, enabled: bool) -> Result<View, String> {
+    only_hub(&window)?;
+    change(&app, |state, _| {
+        let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
+        v.enabled = enabled;
+        if enabled {
+            v.failures = 0;
+            v.off_by_failures = false;
+            v.next_ms = 0;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn vigia_set_interval(window: WebviewWindow, app: AppHandle, id: String, minutes: i64) -> Result<View, String> {
+    only_hub(&window)?;
+    if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&minutes) {
+        return Err("intervalo inválido".into());
+    }
+    change(&app, |state, _| {
+        let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
+        v.interval_min = minutes;
+        v.next_ms = 0;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    change(&app, |state, _| {
+        let before = state.vigias.len();
+        state.vigias.retain(|v| v.id != id);
+        if state.vigias.len() == before {
+            return Err("vigia não encontrado".into());
+        }
+        state.pending.retain(|p| p.who != id);
+        state.history.retain(|h| h.id != id);
+        Ok(())
+    })?;
+    runtime().ci.remove(&id);
+    Ok(current_view())
+}
+
+/// "Enviar o resumo agora": um clique do dono, fora da dose. Não marca o dia como feito.
+#[tauri::command]
+pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
+    only_hub(&window)?;
+    let now = SystemClock.now_ms();
+    let counts = summary_counts(&app, now).await;
+    crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
+    crate::log::line("vigia: resumo enviado a pedido");
+    announce(&app, 1, true, 0, 0, 0);
+    {
+        let mut rt = runtime();
+        rt.state.note("resumo", now, Res::Sent);
+        persist(&rt.state);
+    }
+    let _ = app.emit("vigia-changed", ());
+    Ok(current_view())
+}
+
+/// J9.9: a ilha conta o resultado de `npm test` / `cargo build` visto pelos hooks (0 passou, 1 falhou;
+/// cancelado e desconhecido não contam). Só números, em memória, até o próximo resumo.
+#[tauri::command]
+pub fn vigia_note_build(window: WebviewWindow, status: u8) -> Result<(), String> {
+    if window.label() != crate::HUB_LABEL && window.label() != "island" {
+        return Err("not from this window".into());
+    }
+    let mut rt = runtime();
+    match status {
+        0 => rt.builds_ok = rt.builds_ok.saturating_add(1),
+        1 => rt.builds_failed = rt.builds_failed.saturating_add(1),
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_with_one_of_each() -> State {
+        let mut s = State { summary_on: true, before_on: true, ..State::default() };
+        for (id, kind, target) in [
+            ("vg-1", Kind::Message, "0123456789abcdef"),
+            ("vg-2", Kind::Mail, "ana@exemplo.com"),
+            ("vg-3", Kind::Ci, "dono/repo"),
+            ("vg-4", Kind::TaskToday, ""),
+            ("vg-5", Kind::Quota, ""),
+        ] {
+            s.vigias.push(Vigia { id: id.into(), kind, target: target.into(), enabled: true, ..Vigia::default() });
+        }
+        s.note("vg-3", 10, Res::Alert);
+        s.note("resumo", 20, Res::Sent);
+        s
+    }
+
+    #[test]
+    fn the_view_shows_the_conversation_name_only_for_the_hub_and_the_ci_commit_and_workflow() {
+        let state = state_with_one_of_each();
+        let mut names = HashMap::new();
+        names.insert("0123456789abcdef".to_string(), "Ana Sintetica".to_string());
+        let mut ci = HashMap::new();
+        ci.insert("vg-3".to_string(), CiInfo { state: CiState::Failed, run_key: "ci-1".into(), sha: "abc1234".into(), workflow: "CI sintético".into() });
+        let view = build_view(&state, &ci, &names, true, false);
+        assert_eq!(view.vigias.len(), 5);
+        assert_eq!(view.vigias[0].target, "Ana Sintetica");
+        let ci_view = view.vigias[2].ci.as_ref().unwrap();
+        assert_eq!((ci_view.state, ci_view.sha.as_str(), ci_view.workflow.as_str()), ("failed", "abc1234", "CI sintético"));
+        assert_eq!(view.vigias[2].history.len(), 1);
+        assert_eq!(view.recent.len(), 1);
+        assert_eq!((view.summary_hour, view.summary_min, view.max_vigias, view.min_interval), (8, 0, 12, 1));
+        assert_eq!(view.defaults.ci, 10);
+        // O estado em disco não leva o nome da conversa.
+        assert!(!serde_json::to_string(&state).unwrap().contains("Ana Sintetica"));
+    }
+
+    #[test]
+    fn the_toast_is_generic() {
+        let (title, body) = toast_text(true, 2, 1, 1);
+        assert!(!title.is_empty());
+        assert!(body.contains('2'));
+        let (_, empty) = toast_text(false, 0, 0, 0);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn only_the_scheduler_sleeps_and_nothing_from_a_conversation_reaches_the_log() {
+        // D10: um agendador só. Nenhum outro arquivo do módulo dorme, cria timer ou tarefa de fundo.
+        for (name, src) in [
+            ("mod", include_str!("mod.rs")),
+            ("estado", include_str!("estado.rs")),
+            ("motor", include_str!("motor.rs")),
+            ("resumo", include_str!("resumo.rs")),
+            ("ci", include_str!("ci.rs")),
+        ] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            for banned in ["sleep(", "time::interval(", "thread::spawn", "spawn_blocking(", "async_runtime::spawn(", "Timer"] {
+                if name == "mod" && banned == "spawn_blocking(" {
+                    continue; // a leitura de cota (como a do cérebro) roda uma vez por ciclo devido
+                }
+                assert!(!code.contains(banned), "{name}.rs usa {banned}");
+            }
+        }
+        let scheduler = include_str!("agendador.rs");
+        assert_eq!(scheduler.matches("spawn(").count(), 1, "um único laço");
+        assert_eq!(scheduler.matches("sleep(").count(), 1, "um único sono");
+        assert!(!scheduler.contains("time::interval("), "sem timer periódico");
+        // O log só recebe frases fixas e contagens.
+        for (name, src) in [("mod", include_str!("mod.rs")), ("agendador", include_str!("agendador.rs")), ("ci", include_str!("ci.rs")), ("motor", include_str!("motor.rs"))] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            for line in code.lines().filter(|l| l.contains("log::line")) {
+                for banned in ["text", "name", "body", "title", "repo", "target", "sender", "sha", "workflow", "subject"] {
+                    assert!(!line.contains(banned), "{name}.rs põe {banned} no log: {line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_commands_are_only_for_the_hub_and_registered() {
+        let lib = include_str!("../lib.rs");
+        for command in ["vigia_view", "vigia_set_summary", "vigia_set_before", "vigia_add", "vigia_set_enabled", "vigia_set_interval", "vigia_remove", "vigia_summary_now", "vigia_note_build"] {
+            assert!(lib.contains(&format!("vigia::{command}")), "{command} não está registrado");
+        }
+        assert!(lib.contains("vigia::start("), "o agendador sobe na abertura");
+        let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        assert_eq!(code.matches("only_hub(&window)?;").count(), 8, "todo comando, menos o dos builds, só atende o Hub");
+    }
+}

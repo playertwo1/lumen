@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
 import { t } from "../i18n/i18n";
+import type { VigiaKind } from "./vigia";
 
 export type Risco = "low" | "medium" | "high";
 
@@ -60,6 +61,13 @@ export interface RotinasView {
   ferramentas: FerramentaView[];
   maxPassos: number;
   maxNome: number;
+  vigias: VigiaOpcao[];
+}
+
+export interface VigiaOpcao {
+  id: string;
+  kind: VigiaKind;
+  target: string;
 }
 
 export interface Entrada {

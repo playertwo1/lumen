@@ -60,7 +60,7 @@ pub struct Rotina {
     pub passos: Vec<Passo>,
     #[serde(default)]
     pub horario: Option<Horario>,
-    /// O id de um vigia (catálogo da parte A) que dispara esta rotina.
+    /// O id de um vigia que dispara esta rotina.
     #[serde(default)]
     pub vigia: Option<String>,
     /// A impressão que o dono aprovou.

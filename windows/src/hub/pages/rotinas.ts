@@ -19,6 +19,7 @@ import {
   type RotinasResult,
   type RotinasView,
 } from "../../core/rotinas";
+import { kindLabel } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import { button } from "../ui";
@@ -118,7 +119,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     steps.value = r ? passosTexto(r.passos) : "";
     const time = h("input", { type: "time", class: "hub-input", value: r?.horario ? `${String(r.horario.hora).padStart(2, "0")}:${String(r.horario.minuto).padStart(2, "0")}` : "", "aria-label": t("Time") }) as HTMLInputElement;
     const until = h("input", { type: "date", class: "hub-input", value: r?.horario?.ate ?? "", "aria-label": t("Until") }) as HTMLInputElement;
-    const vigia = h("input", { type: "text", class: "hub-input", value: r?.vigia ?? "", "aria-label": t("Watcher id") }) as HTMLInputElement;
+    // O vigia que dispara a rotina: um dos existentes, ou nenhum. Mudar isto muda a impressão e pede nova aprovação.
+    const vigia = h("select", { class: "hub-input", "aria-label": t("Watcher id") }) as HTMLSelectElement;
+    vigia.append(h("option", { value: "", text: t("No watcher") }));
+    for (const v of view.vigias) vigia.append(h("option", { value: v.id, text: v.target ? `${kindLabel(v.kind)}: ${v.target}` : kindLabel(v.kind) }));
+    if (r?.vigia && !view.vigias.some((v) => v.id === r.vigia)) vigia.append(h("option", { value: r.vigia, text: t("A watcher that no longer exists") }));
+    vigia.value = r?.vigia ?? "";
     const error = h("div", { class: "hub-note ac-error", role: "alert" });
     const save = () => {
       const lido = lerPassos(steps.value);
@@ -131,7 +137,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         const [hora, minuto] = time.value.split(":").map(Number);
         horario = { hora, minuto, ate: until.value || null };
       }
-      void RotinasBridge.save({ id: r?.id ?? null, nome: name.value, passos: lido.passos, horario, vigia: vigia.value.trim() || null }).then((res) => {
+      void RotinasBridge.save({ id: r?.id ?? null, nome: name.value, passos: lido.passos, horario, vigia: vigia.value || null }).then((res) => {
         if (!res.ok) {
           error.textContent = res.error;
           return;

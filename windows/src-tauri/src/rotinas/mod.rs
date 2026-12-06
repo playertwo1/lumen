@@ -7,7 +7,7 @@
 // - `modelo`     a rotina, a validação pelo schema, a impressão aprovada e o arquivo;
 // - `executor`   roda os passos pelo mesmo caminho de qualquer ferramenta, para no primeiro que falha;
 // - `agendador`  a conta do horário com data de fim (relógio de fora);
-// - `gatilho`    a frase "rodar NOME" e o ponto de ligação do vigia (parte A);
+// - `gatilho`    a frase "rodar NOME" e o ligação com o vigia;
 // - este arquivo a ligação com o app: comandos do Hub, a ferramenta `propor_rotina`, a tarefa de espera.
 //
 // CPU (D10): a tarefa de espera só existe enquanto há rotina aprovada com horário a cumprir
@@ -216,6 +216,7 @@ pub struct View {
     pub ferramentas: Vec<FerramentaView>,
     pub max_passos: usize,
     pub max_nome: usize,
+    pub vigias: Vec<crate::vigia::Opcao>,
 }
 
 fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
@@ -267,7 +268,7 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
             erro: modelo::validar(&p.entrada.nome, &p.entrada.passos, &p.entrada.horario, &None, registro, None).err(),
         })
         .collect();
-    View { rotinas, propostas, ferramentas, max_passos: modelo::MAX_PASSOS, max_nome: modelo::MAX_NOME }
+    View { rotinas, propostas, ferramentas, max_passos: modelo::MAX_PASSOS, max_nome: modelo::MAX_NOME, vigias: crate::vigia::opcoes() }
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
@@ -426,24 +427,33 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
     }
 }
 
-// ── Gatilho: vigia (ponto de ligação da parte A) ──────────────────────────────
+// ── Gatilho: vigia (chamado pelo vigia) ──────────────────────────────
 
-/// Chamada pela parte A quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
+/// Chamada pelo vigia quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
 /// ele. Não roda se já há uma execução em andamento ou se o Lumen está em pausa. Devolve quantas rodaram.
-#[allow(dead_code)] // ponto de ligação: a parte A (vigias) chama
 pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
     let Some(runtime) = app.try_state::<MochiRuntime>() else { return 0 };
-    if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
-        return 0;
-    }
+    let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
     let snapshot = loja().clone();
-    let relatos = gatilho::disparar(vigia_id, &snapshot, |id| {
+    let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
         let app = app.clone();
         let runtime = runtime.inner().clone();
         async move { rodar_rotina(&app, &runtime, &id).await.1 }
     })
     .await;
     relatos.len()
+}
+
+/// O vigia disparou: só cria a tarefa se há rotina aprovada ligada a ele, e não espera por ela
+/// (uma rotina pode esperar o clique do dono; o ciclo do vigia não).
+pub fn disparar_por_vigia_em_segundo_plano(app: &AppHandle, vigia_id: &str) {
+    if gatilho::rotinas_do_vigia(&loja(), vigia_id).is_empty() {
+        return;
+    }
+    let (app, id) = (app.clone(), vigia_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        disparar_por_vigia(&app, &id).await;
+    });
 }
 
 // ── Gatilho: horário ──────────────────────────────────────────────────────────

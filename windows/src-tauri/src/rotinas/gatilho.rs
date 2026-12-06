@@ -1,4 +1,4 @@
-// Os gatilhos de uma rotina (J9.6): o pedido por frase fechada e o ponto de ligação do vigia.
+// Os gatilhos de uma rotina (J9.6): o pedido por frase fechada e a ligação com o vigia.
 // Puro: a gramática é uma função de texto, e o vigia só escolhe quais rotinas rodar; quem roda é
 // quem chama (o `mod.rs` no app, uma função falsa nos testes). Nenhum log aqui.
 
@@ -30,7 +30,6 @@ pub fn parse_pedido(texto: &str) -> Option<String> {
 }
 
 /// Os ids das rotinas **aprovadas** ligadas a este vigia, na ordem em que foram salvas.
-#[allow(dead_code)] // ponto de ligação: a parte A (vigias) chama
 pub fn rotinas_do_vigia(loja: &Loja, vigia_id: &str) -> Vec<String> {
     loja.rotinas
         .iter()
@@ -39,16 +38,19 @@ pub fn rotinas_do_vigia(loja: &Loja, vigia_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// O ponto de ligação genérico para a parte A: quando um vigia dispara, roda (em ordem) cada rotina
+/// O ponto de ligação genérico para o vigia: quando um vigia dispara, roda (em ordem) cada rotina
 /// aprovada ligada a ele, com a função `rodar` de quem chama, e devolve o relato de cada uma.
+/// `livre` é falso com execução em andamento ou com o Lumen em pausa: então nada roda.
 /// O vigia não passa argumento nenhum para a rotina: ela roda exatamente como o dono a aprovou.
-#[allow(dead_code)] // ponto de ligação: a parte A (vigias) chama
-pub async fn disparar<F, Fut>(vigia_id: &str, loja: &Loja, mut rodar: F) -> Vec<(String, Relato)>
+pub async fn disparar<F, Fut>(livre: bool, vigia_id: &str, loja: &Loja, mut rodar: F) -> Vec<(String, Relato)>
 where
     F: FnMut(String) -> Fut,
     Fut: Future<Output = Relato>,
 {
     let mut relatos = Vec::new();
+    if !livre {
+        return relatos;
+    }
     for id in rotinas_do_vigia(loja, vigia_id) {
         let relato = rodar(id.clone()).await;
         relatos.push((id, relato));
@@ -97,7 +99,7 @@ mod tests {
     fn a_fake_watch_runs_only_the_approved_routines_linked_to_it_in_order() {
         let loja = loja_com_vigias();
         let rodadas = RefCell::new(Vec::new());
-        let relatos = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(disparar("ci_falhou", &loja, |id| {
+        let relatos = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(disparar(true, "ci_falhou", &loja, |id| {
             rodadas.borrow_mut().push(loja.achar(&id).unwrap().nome.clone());
             async { Relato { fim: Fim::Concluida, motivo: None, passos: Vec::new() } }
         }));
@@ -106,6 +108,18 @@ mod tests {
         // Outro vigia, outro conjunto; um vigia que ninguém usa não roda nada.
         assert_eq!(rotinas_do_vigia(&loja, "tarefa_vence").len(), 1);
         assert!(rotinas_do_vigia(&loja, "nenhum").is_empty());
+    }
+
+    #[test]
+    fn a_watch_runs_nothing_while_busy_or_paused() {
+        let loja = loja_com_vigias();
+        let rodadas = RefCell::new(0);
+        let relatos = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(disparar(false, "ci_falhou", &loja, |_| {
+            *rodadas.borrow_mut() += 1;
+            async { Relato { fim: Fim::Concluida, motivo: None, passos: Vec::new() } }
+        }));
+        assert!(relatos.is_empty());
+        assert_eq!(*rodadas.borrow(), 0);
     }
 
     #[test]

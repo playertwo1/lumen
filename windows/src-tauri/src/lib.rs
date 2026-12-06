@@ -16,6 +16,7 @@ mod agenda;
 mod orbit;
 mod painel;
 mod proativo;
+mod vigia;
 mod rotinas;
 mod agents;
 mod agy_approvals;
@@ -1436,6 +1437,15 @@ pub fn run() {
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
             proativo::proativo_set_quiet,
+            vigia::vigia_view,
+            vigia::vigia_set_summary,
+            vigia::vigia_set_before,
+            vigia::vigia_add,
+            vigia::vigia_set_enabled,
+            vigia::vigia_set_interval,
+            vigia::vigia_remove,
+            vigia::vigia_summary_now,
+            vigia::vigia_note_build,
             rotinas::rotinas_view,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
@@ -1629,6 +1639,8 @@ pub fn run() {
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
             mail::start(handle.clone());
+            // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
+            vigia::start(&handle);
             spotify::sync(&handle, &loaded.active_integrations);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);

@@ -9430,6 +9430,186 @@
     "Attachments": {
       "pt-BR": "Anexos"
     },
+    "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.": {
+      "pt-BR": "30 minutos antes de um compromisso da sua agenda, o Lumen manda as últimas mensagens com a pessoa, as tarefas ligadas e as promessas em aberto. É o único aviso que sai na hora, fora do silêncio."
+    },
+    "A check missed while the computer was off is skipped, not made up, and 10 failures in a row turn a watcher off.": {
+      "pt-BR": "Uma checagem perdida com o computador desligado é pulada, não recuperada, e 10 falhas seguidas desligam o vigia."
+    },
+    "A daily summary, watchers that only warn you when something changes and a notice 30 minutes before an appointment. Everything is off until you turn it on; watchers never call a model.": {
+      "pt-BR": "Um resumo do dia, vigias que só avisam quando algo muda e um aviso 30 minutos antes de um compromisso. Tudo vem desligado até você ligar; os vigias nunca chamam um modelo."
+    },
+    "A person's message": {
+      "pt-BR": "Mensagem de uma pessoa"
+    },
+    "A task is due today": {
+      "pt-BR": "Tarefa vence hoje"
+    },
+    "Add a watcher": {
+      "pt-BR": "Adicionar um vigia"
+    },
+    "Add watcher": {
+      "pt-BR": "Adicionar vigia"
+    },
+    "An e-mail from a sender": {
+      "pt-BR": "E-mail de um remetente"
+    },
+    "CI failed in a repository": {
+      "pt-BR": "CI falhou num repositório"
+    },
+    "Checked: nothing new": {
+      "pt-BR": "Conferido: nada de novo"
+    },
+    "Choose the conversation": {
+      "pt-BR": "Escolha a conversa"
+    },
+    "Choose the conversation.": {
+      "pt-BR": "Escolha a conversa."
+    },
+    "Commit {sha}, workflow {workflow}": {
+      "pt-BR": "Commit {sha}, workflow {workflow}"
+    },
+    "Conversation": {
+      "pt-BR": "Conversa"
+    },
+    "Could not read": {
+      "pt-BR": "Não foi possível ler"
+    },
+    "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.": {
+      "pt-BR": "Contagens do que precisa de você: conversas, tarefas, compromissos, e-mails, Orbit, cota, CI e builds locais. Se o computador estava desligado, sai na primeira vez que o Lumen abre depois do horário escolhido."
+    },
+    "Daily summary": {
+      "pt-BR": "Resumo do dia"
+    },
+    "Every {count} min": {
+      "pt-BR": "A cada {count} min"
+    },
+    "Interval in minutes": {
+      "pt-BR": "Intervalo em minutos"
+    },
+    "It goes to the island and to the “Message yourself” chat.": {
+      "pt-BR": "Vai para a ilha e para o chat “Mensagem para você”."
+    },
+    "Last run cancelled, skipped or none": {
+      "pt-BR": "Última execução cancelada, pulada ou nenhuma"
+    },
+    "Last run failed": {
+      "pt-BR": "Última execução falhou"
+    },
+    "Last run in progress": {
+      "pt-BR": "Última execução em andamento"
+    },
+    "Last run passed": {
+      "pt-BR": "Última execução passou"
+    },
+    "Last run unknown: could not read": {
+      "pt-BR": "Última execução desconhecida: não foi possível ler"
+    },
+    "Last runs": {
+      "pt-BR": "Últimas execuções"
+    },
+    "Next check: {time}": {
+      "pt-BR": "Próxima checagem: {time}"
+    },
+    "No watchers yet.": {
+      "pt-BR": "Nenhum vigia ainda."
+    },
+    "Notice before an appointment": {
+      "pt-BR": "Aviso antes do compromisso"
+    },
+    "Quiet hours and the grouping of notices are the ones on the Notices page.": {
+      "pt-BR": "O silêncio e o agrupamento dos avisos são os da página Avisos."
+    },
+    "Quota under 20%": {
+      "pt-BR": "Cota abaixo de 20%"
+    },
+    "Reading failed": {
+      "pt-BR": "A leitura falhou"
+    },
+    "Remove watcher": {
+      "pt-BR": "Remover vigia"
+    },
+    "Repository (owner/name)": {
+      "pt-BR": "Repositório (dono/nome)"
+    },
+    "Send the summary every day at": {
+      "pt-BR": "Mandar o resumo todo dia às"
+    },
+    "Send the summary now": {
+      "pt-BR": "Mandar o resumo agora"
+    },
+    "Sender address (part of it)": {
+      "pt-BR": "Endereço do remetente (parte dele)"
+    },
+    "Summary and watchers": {
+      "pt-BR": "Resumo e vigias"
+    },
+    "Summary hour": {
+      "pt-BR": "Hora do resumo"
+    },
+    "Summary minute": {
+      "pt-BR": "Minuto do resumo"
+    },
+    "The limit of watchers was reached.": {
+      "pt-BR": "O limite de vigias foi atingido."
+    },
+    "The “Message yourself” chat is off: the summary only goes to the island and the notification.": {
+      "pt-BR": "O chat “Mensagem para você” está desligado: o resumo só vai para a ilha e a notificação."
+    },
+    "Turned off after 10 failures in a row. Turn it on to try again.": {
+      "pt-BR": "Desligado depois de 10 falhas seguidas. Ligue para tentar de novo."
+    },
+    "Turned off after failures": {
+      "pt-BR": "Desligado depois de falhas"
+    },
+    "Type part of the sender's address (3 to 80 characters, no spaces).": {
+      "pt-BR": "Digite parte do endereço do remetente (3 a 80 caracteres, sem espaços)."
+    },
+    "Use the form owner/repository.": {
+      "pt-BR": "Use o formato dono/repositório."
+    },
+    "Warned you": {
+      "pt-BR": "Avisou você"
+    },
+    "Warns about a new unread e-mail whose address contains the text. Reads what MailCraft already read.": {
+      "pt-BR": "Avisa de um e-mail novo não lido cujo endereço contém o texto. Lê o que o MailCraft já leu."
+    },
+    "Warns once for each task that is due today.": {
+      "pt-BR": "Avisa uma vez por tarefa que vence hoje."
+    },
+    "Warns once when the worst subscription falls under 20%.": {
+      "pt-BR": "Avisa uma vez quando a pior assinatura cai abaixo de 20%."
+    },
+    "Warns when the latest run of the repository fails. Reads through your own gh login, with no token in Lumen. With no network the state is unknown, never passed.": {
+      "pt-BR": "Avisa quando a última execução do repositório falha. Lê pelo seu próprio login do gh, sem token no Lumen. Sem rede o estado fica desconhecido, nunca “passou”."
+    },
+    "Warns when the person sends a new message. Reads the encrypted copy of the conversation.": {
+      "pt-BR": "Avisa quando a pessoa manda uma mensagem nova. Lê a cópia cifrada da conversa."
+    },
+    "Watcher type": {
+      "pt-BR": "Tipo de vigia"
+    },
+    "Watchers": {
+      "pt-BR": "Vigias"
+    },
+    "Window skipped": {
+      "pt-BR": "Janela pulada"
+    },
+    "{count} failures in a row": {
+      "pt-BR": "{count} falhas seguidas"
+    },
+    "An appointment starts in 30 minutes.": {
+      "pt-BR": "Um compromisso começa em 30 minutos."
+    },
+    "Your daily summary is ready.": {
+      "pt-BR": "O seu resumo do dia está pronto."
+    },
+    "{n} watcher alerts. Open Summary and watchers.": {
+      "pt-BR": "{n} alertas dos vigias. Abra Resumo e vigias."
+    },
+    "A watcher was turned off after 10 failures in a row.": {
+      "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas."
+    },
     "Approve and save": {
       "pt-BR": "Aprovar e salvar"
     },
@@ -9510,6 +9690,12 @@
     },
     "Until": {
       "pt-BR": "Até"
+    },
+    "No watcher": {
+      "pt-BR": "Nenhum vigia"
+    },
+    "A watcher that no longer exists": {
+      "pt-BR": "Um vigia que não existe mais"
     },
     "Watcher id": {
       "pt-BR": "Id do vigia"

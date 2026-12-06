@@ -172,6 +172,14 @@ pub fn notify_avisos(waiting: usize, others: usize) {
     spawn_send(body);
 }
 
+/// J9: um texto do resumo ou dos vigias para o chat, pelo mesmo envio (só o próprio número do dono,
+/// marcador, teto por hora). Sem o chat próprio ligado não faz nada.
+pub fn notify_text(body: &str) {
+    if enabled() {
+        spawn_send(body.to_string());
+    }
+}
+
 // ── Pedidos de permissão (J7.4, J7.5) ─────────────────────────────────────────
 
 fn risk_word(risk: Risk) -> &'static str {
