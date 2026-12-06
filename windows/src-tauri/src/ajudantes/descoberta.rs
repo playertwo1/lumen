@@ -154,7 +154,13 @@ impl Tratados {
     }
 
     pub fn carregar_de(dir: &Path) -> Tratados {
-        std::fs::read(dir.join(ARQUIVO)).ok().and_then(|b| serde_json::from_slice::<Tratados>(&b).ok()).map_or_else(Tratados::default, |mut t| {
+        Self::carregar_arquivo(dir, ARQUIVO)
+    }
+
+    /// O mesmo formato num outro arquivo (o conserta CI guarda as execuções já tratadas à parte, para
+    /// não disputar a gravação com a rodada de PRs e issues).
+    pub fn carregar_arquivo(dir: &Path, arquivo: &str) -> Tratados {
+        std::fs::read(dir.join(arquivo)).ok().and_then(|b| serde_json::from_slice::<Tratados>(&b).ok()).map_or_else(Tratados::default, |mut t| {
             // Arquivo editado à mão: só entra o que tem o formato do hash.
             t.chaves.retain(|c| c.starts_with("aj-") && c.len() == 19 && c[3..].bytes().all(|b| b.is_ascii_hexdigit()));
             let sobra = t.chaves.len().saturating_sub(MAX_TRATADOS);
@@ -164,11 +170,15 @@ impl Tratados {
     }
 
     pub fn salvar_em(&self, dir: &Path) -> Result<(), String> {
+        self.salvar_arquivo(dir, ARQUIVO)
+    }
+
+    pub fn salvar_arquivo(&self, dir: &Path, arquivo: &str) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{ARQUIVO}.tmp"));
+        let tmp = dir.join(format!("{arquivo}.tmp"));
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(ARQUIVO)).map_err(|e| e.to_string())
+        std::fs::rename(&tmp, dir.join(arquivo)).map_err(|e| e.to_string())
     }
 }
 

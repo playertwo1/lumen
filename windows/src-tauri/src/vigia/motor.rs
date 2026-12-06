@@ -535,7 +535,7 @@ mod tests {
     }
 
     fn ci(state: CiState, run: &str) -> CiInfo {
-        CiInfo { state, run_key: run.into(), sha: "abc1234".into(), workflow: "CI".into() }
+        CiInfo { state, run_key: run.into(), sha: "abc1234".into(), workflow: "CI".into(), ..CiInfo::unknown() }
     }
 
     #[test]

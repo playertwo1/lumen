@@ -81,9 +81,9 @@ export function pastaDe(v: PastasView, repo: string): string {
   return v.associacoes.find((a) => a.repo.toLowerCase() === repo.toLowerCase())?.pasta ?? "";
 }
 
-/** Só o revisor e a triagem precisam de cópia local nesta etapa. */
+/** O revisor, a triagem e o conserta CI precisam da cópia local (a worktree nasce dela). */
 export function precisaDePasta(c: RepoConfig): boolean {
-  return c.revisor || c.triagem;
+  return c.revisor || c.triagem || c.consertaCi;
 }
 
 /** O nome curto da pasta para o menu (o caminho inteiro fica no título). */
@@ -92,7 +92,7 @@ export function nomeDaPasta(pasta: string): string {
   return partes[partes.length - 1] || pasta;
 }
 
-// ── As propostas dos ajudantes (cartões, sem publicar) ──
+// ── As propostas dos ajudantes (cartões; o dono publica com um clique) ──
 
 export type EstadoDoCartao = "proposed" | "awaiting" | "allowed" | "denied" | "expired" | "executing" | "confirmed" | "failed" | "indeterminate";
 
@@ -104,29 +104,49 @@ export interface Proposta {
   numero: number;
   titulo: string;
   corpo: string;
+  /** A correção do conserta CI, em diff; vazio nos outros ajudantes. */
+  diff: string;
+  /** Uma nota do Lumen sobre o cartão (por exemplo, o limite do dia do Autônomo). */
+  aviso: string;
   terminou: boolean;
   agente: string;
   estado: EstadoDoCartao;
   criadoMs: number;
   prazoMs: number;
-  recibo: { desfecho: EstadoDoCartao; mensagem: string; emMs: number; publicado: boolean } | null;
+  recibo: { desfecho: EstadoDoCartao; mensagem: string; emMs: number; publicado: boolean; link: string | null } | null;
 }
 
-/** O rótulo do cartão: `dono/repo #7`. Texto, nunca HTML. */
+/** O rótulo do cartão: `dono/repo #7`; o conserta CI não tem número. Texto, nunca HTML. */
 export function alvoDaProposta(p: Proposta): string {
-  return `${p.repo} #${p.numero}`;
+  return p.numero > 0 ? `${p.repo} #${p.numero}` : p.repo;
 }
 
 export function tipoDaProposta(p: Proposta): string {
+  if (p.ajudante === "consertaCi") return t("CI fix");
   return p.acaoId === "comentar_issue" ? t("Issue reply") : t("PR review");
 }
 
-/** O que o cartão diz sobre onde ele está. Nada é publicado nesta etapa, e o cartão sempre avisa. */
+/** O cartão pode ser publicado com um clique? Só comentário que espera o dono; o PR em rascunho do conserta CI ainda não abre daqui. */
+export function podePublicar(p: Proposta): boolean {
+  return p.estado === "awaiting" && p.acaoId !== "pr_rascunho" && p.corpo.trim() !== "";
+}
+
+/** O que o cartão diz sobre onde ele está. */
 export function situacaoDaProposta(p: Proposta): string {
   if (p.estado === "awaiting") return t("Waiting for you. Nothing was published.");
+  if (p.estado === "executing") return t("Publishing...");
   if (p.recibo) return p.recibo.mensagem;
   return t("Nothing was published.");
 }
+
+// Mensagens que o Rust devolve já como chave em inglês; N_ as deixa à vista do teste de i18n.
+export const ERROS_DE_PUBLICACAO = [
+  N_("This kind of proposal cannot be published from here yet."),
+  N_("This proposal has no text to publish."),
+  N_("This proposal was already decided."),
+  N_("Proposal not found."),
+  N_("Daily limit reached for this repository: publish it with your click."),
+];
 
 export const AjudantesBridge = {
   listar: () => ask<RepoConfig[]>("ajudantes_listar"),
@@ -136,4 +156,5 @@ export const AjudantesBridge = {
   associar: (repo: string, pasta: string | null) => ask<PastasView>("ajudantes_associar", { repo, pasta }),
   propostas: () => ask<Proposta[]>("ajudantes_propostas"),
   descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
+  publicar: (id: string) => ask<Proposta[]>("ajudantes_publicar", { id }),
 };

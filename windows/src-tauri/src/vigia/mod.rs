@@ -194,6 +194,10 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let now = SystemClock.now_ms();
     let plan = motor::plan(&runtime().state, now);
     let gathered = gather(app, &plan, now).await;
+    // J12.5: os CIs que o vigia leu seguem para o conserta CI, que só age na main falhando de um
+    // repositório que o dono ligou, uma vez por execução. Sem nenhum ligado, não faz nada.
+    let lidos: Vec<(String, CiInfo)> = plan.read.iter().filter(|v| matches!(v.kind, Kind::Ci)).filter_map(|v| gathered.ci.get(&v.id).map(|i| (v.target.clone(), i.clone()))).collect();
+    crate::ajudantes::ao_ler_ci(app, lidos);
     let quiet = crate::proativo::quiet();
     let out = {
         let mut rt = runtime();
@@ -737,7 +741,7 @@ mod tests {
         let mut names = HashMap::new();
         names.insert("0123456789abcdef".to_string(), "Ana Sintetica".to_string());
         let mut ci = HashMap::new();
-        ci.insert("vg-3".to_string(), CiInfo { state: CiState::Failed, run_key: "ci-1".into(), sha: "abc1234".into(), workflow: "CI sintético".into() });
+        ci.insert("vg-3".to_string(), CiInfo { state: CiState::Failed, run_key: "ci-1".into(), sha: "abc1234".into(), workflow: "CI sintético".into(), ..CiInfo::unknown() });
         let view = build_view(&state, &ci, &names, true, false);
         assert_eq!(view.vigias.len(), 5);
         assert_eq!(view.vigias[0].target, "Ana Sintetica");

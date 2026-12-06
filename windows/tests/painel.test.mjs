@@ -529,7 +529,7 @@ test("Esc fecha o painel só quando ele está à mostra, antes de a ilha tratar 
   painel.setShown(false);
 });
 
-test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam que nada foi publicado e dá para descartar", async (t) => {
+test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam que nada foi publicado e dá para descartar (o botão Publicar só manda com o clique)", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const proposta = {
@@ -556,10 +556,62 @@ test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam 
   assert.match(page.textContent, /Esperando você\. Nada foi publicado\./);
   assert.match(page.textContent, /<img src=x onerror=alert\(1\)>/, "o texto do ajudante entra como texto, nunca como HTML");
   assert.equal(page.find("img").length, 0);
-  assert.ok(!sent.some(([c]) => c === "ajudantes_publicar"), "o painel não publica nada");
+  assert.ok(!sent.some(([c]) => c === "ajudantes_publicar"), "sem clique o painel não publica nada");
+  assert.ok(button(page, "Publicar"), "o cartão de comentário tem o botão");
   button(page, "Descartar").fire("click");
   await flush();
   assert.match(page.textContent, /Descartada por você; nada foi publicado\./);
   assert.ok(!button(page, "Descartar"), "decidida não decide de novo");
+  painel.setShown(false);
+});
+
+test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o conserta CI mostra o diff sem botão de publicar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const comentario = {
+    id: "aj-1", ajudante: "revisor", acaoId: "comentar_pr", repo: "dono/repo", numero: 7, titulo: "Título sintético",
+    corpo: "Revisão sintética", diff: "", aviso: "Daily limit reached for this repository: publish it with your click.", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 1, prazoMs: 2, recibo: null,
+  };
+  const correcao = {
+    id: "aj-2", ajudante: "consertaCi", acaoId: "pr_rascunho", repo: "dono/repo", numero: 0, titulo: "CI falhou em abc1234: CI",
+    corpo: "Causa sintética", diff: "diff --git a/x b/x\n-velho\n+novo", aviso: "", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 2, prazoMs: 3, recibo: null,
+  };
+  const link = "https://github.com/dono/repo/pull/7#issuecomment-99";
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const base = internals.invoke;
+  let lista = [comentario, correcao];
+  const publicados = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "ajudantes_propostas") return lista;
+    if (cmd === "ajudantes_publicar") {
+      publicados.push(args.id);
+      lista = [{ ...comentario, estado: "confirmed", recibo: { desfecho: "confirmed", mensagem: "Publicado e conferido no GitHub.", emMs: 3, publicado: true, link } }, correcao];
+      return lista;
+    }
+    return base(cmd, args);
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.match(page.textContent, /Limite do dia atingido neste repositório/);
+  button(page, "Publicar").fire("click");
+  await flush();
+  assert.deepEqual(publicados, ["aj-1"]);
+  assert.match(page.textContent, /Publicado e conferido no GitHub\./);
+  assert.match(page.textContent, /Link: https:\/\/github\.com\/dono\/repo\/pull\/7#issuecomment-99/);
+  assert.ok(!button(page, "Publicar"), "publicado não publica de novo");
+  // O cartão do conserta CI: o diff como texto, o aviso de que o PR ainda não abre daqui e nenhum botão de publicar.
+  const linha = page.find("button").find((b) => /CI falhou em abc1234/.test(b.textContent));
+  assert.ok(linha, "o cartão do conserta CI está na lista");
+  linha.fire("click");
+  await flush();
+  assert.match(page.textContent, /Correção de CI · dono\/repo/);
+  assert.match(page.textContent, /diff --git a\/x b\/x/);
+  assert.match(page.textContent, /Abrir o PR em rascunho a partir deste cartão ainda não está disponível\./);
+  assert.ok(!button(page, "Publicar"), "o PR em rascunho não se publica daqui");
+  assert.ok(button(page, "Descartar"));
+  assert.deepEqual(publicados, ["aj-1"], "um clique, um pedido");
+  assert.ok(!sent.some(([c]) => c === "ajudantes_descartar"));
   painel.setShown(false);
 });

@@ -9996,6 +9996,39 @@
     },
     "The helper did not finish; this is what it had.": {
       "pt-BR": "O ajudante não terminou; este é o texto que ele tinha."
+    },
+    "Publish": {
+      "pt-BR": "Publicar"
+    },
+    "Publishing...": {
+      "pt-BR": "Publicando..."
+    },
+    "CI fix": {
+      "pt-BR": "Correção de CI"
+    },
+    "Proposed change": {
+      "pt-BR": "Alteração proposta"
+    },
+    "Opening the draft PR from this card is not available yet.": {
+      "pt-BR": "Abrir o PR em rascunho a partir deste cartão ainda não está disponível."
+    },
+    "Daily limit reached for this repository: publish it with your click.": {
+      "pt-BR": "Limite do dia atingido neste repositório: publique com o seu clique."
+    },
+    "This kind of proposal cannot be published from here yet.": {
+      "pt-BR": "Este tipo de proposta ainda não pode ser publicado daqui."
+    },
+    "This proposal has no text to publish.": {
+      "pt-BR": "Esta proposta não tem texto para publicar."
+    },
+    "This proposal was already decided.": {
+      "pt-BR": "Esta proposta já foi decidida."
+    },
+    "Proposal not found.": {
+      "pt-BR": "Proposta não encontrada."
+    },
+    "Link: {link}": {
+      "pt-BR": "Link: {link}"
     }
   }
 }
