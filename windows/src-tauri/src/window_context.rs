@@ -53,11 +53,19 @@ pub fn front() -> Option<ChatContext> {
 #[cfg(windows)]
 fn of(hwnd: windows::Win32::Foundation::HWND) -> Option<ChatContext> {
     let (id, name) = crate::flow::os::program_of(hwnd)?;
-    let title = os::title(hwnd);
+    describe(&os::class(hwnd), &id, name, &os::title(hwnd), || os::browser_url(hwnd))
+}
+
+/// What one window says about itself. The address bar is read (`read_url`) only for a
+/// browser; the desktop and the taskbar give nothing.
+fn describe(class: &str, id: &str, name: String, title: &str, read_url: impl FnOnce() -> Option<String>) -> Option<ChatContext> {
+    if is_desktop_surface(class) {
+        return None;
+    }
     // Store apps all run in ApplicationFrameHost: their title is their name.
-    let app = if id == "applicationframehost" { title.clone() } else { name };
-    let url = if is_browser(&id) { os::browser_url(hwnd) } else { None };
-    context(app, &title, url)
+    let app = if id == "applicationframehost" { title.trim().to_string() } else { name };
+    let url = if is_browser(id) { read_url() } else { None };
+    context(app, title, url)
 }
 
 #[cfg(not(windows))]
@@ -140,7 +148,7 @@ mod os {
         (!hwnd.0.is_null() && !super::is_desktop_surface(&class(hwnd))).then_some(hwnd)
     }
 
-    fn class(hwnd: HWND) -> String {
+    pub fn class(hwnd: HWND) -> String {
         let mut buf = [0u16; 256];
         let n = unsafe { GetClassNameW(hwnd, &mut buf) };
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
@@ -195,6 +203,41 @@ mod tests {
         let long = "é".repeat(MAX_TITLE + 10);
         let Some(ChatContext::Window { title, .. }) = context("Code".into(), &long, None) else { panic!() };
         assert_eq!(title.chars().count(), MAX_TITLE);
+    }
+
+    fn window(class: &str, id: &str, name: &str, title: &str, url: Option<&str>) -> Option<ChatContext> {
+        describe(class, id, name.into(), title, || url.map(String::from))
+    }
+
+    #[test]
+    fn a_browser_window_carries_its_address() {
+        let got = window("Chrome_WidgetWin_1", "msedge", "Microsoft Edge", "Docs - Edge", Some("learn.example.com/x"));
+        let Some(ChatContext::Window { app_name, title, url }) = got else { panic!() };
+        assert_eq!((app_name.as_str(), title.as_str(), url.as_deref()), ("Microsoft Edge", "Docs - Edge", Some("learn.example.com/x")));
+        // A browser whose bar can't be read still gives its title.
+        let Some(ChatContext::Window { url, .. }) = window("MozillaWindowClass", "firefox", "Firefox", "Docs", None) else { panic!() };
+        assert_eq!(url, None);
+    }
+
+    #[test]
+    fn another_app_never_reads_an_address() {
+        let got = describe("Notepad", "notepad", "Notepad".into(), "notes.txt - Notepad", || panic!("read the bar of a non-browser"));
+        let Some(ChatContext::Window { app_name, url, .. }) = got else { panic!() };
+        assert_eq!(app_name, "Notepad");
+        assert_eq!(url, None);
+        // A Store app is named by its title.
+        let Some(ChatContext::Window { app_name, .. }) = window("ApplicationFrameWindow", "applicationframehost", "Application Frame Host", " Calculator ", None) else { panic!() };
+        assert_eq!(app_name, "Calculator");
+    }
+
+    #[test]
+    fn the_desktop_and_the_taskbar_attach_nothing() {
+        for class in ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+            let got = describe(class, "explorer", "Explorer".into(), "Program Manager", || panic!("read a bar on the desktop"));
+            assert!(got.is_none(), "{class}");
+        }
+        // A File Explorer window is an app like any other.
+        assert!(window("CabinetWClass", "explorer", "Explorer", "Downloads", None).is_some());
     }
 
     #[test]
