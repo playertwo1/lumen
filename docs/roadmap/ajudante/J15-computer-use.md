@@ -1,13 +1,13 @@
 # J15 — Computer use
 
-**Estado:** Condicional a CP8. **Checkpoint:** CP15. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** começou antes do CP8 por decisão do dono em 2026-12-06. J15.0 e M5.1 a M5.3 feitas na branch `feat/j15-computer-use` (PR aberto), só leitura, código e testes sintéticos, sem release; M5.4 a M5.8 na próxima PR. CP15 aguarda o teste real do dono. [Plano](../../superpowers/plans/2026-12-06-j15-computer-use.md). **Checkpoint:** CP15. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen opera a interface de aplicativos pela acessibilidade (Agent Desktop) quando não houver API nativa, só em apps autorizados. Era a fase M5 (D23).
 
 **Pré-requisito:** CP8 com decisão "seguir". As subfases abaixo vêm da M5 (onde dizem "Mochi", leia "Lumen"). Acréscimos do estudo do OpenMausBot (2026-12-04):
-- [ ] **J15.0a** Agir sem tomar o mouse: tentar primeiro a ação pela acessibilidade (Invoke/Value do UI Automation); só usar mouse e teclado reais se não der, e dizer isso no resultado.
-- [ ] **J15.0b** Chave geral "pode controlar este PC", desligada por padrão e pedida uma vez, acima da lista de apps autorizados da M5.3.
-- [ ] **J15.0c** Registrar o `cua-driver` (trycua) como candidato reserva ao lado do `agent-desktop` e do helper do QwenPaw, conferindo a licença antes de qualquer teste.
+- [x] **J15.0a** (só o contrato do resultado com a via usada, `resultado.rs`; a ação vem na M5.4) Agir sem tomar o mouse: tentar primeiro a ação pela acessibilidade (Invoke/Value do UI Automation); só usar mouse e teclado reais se não der, e dizer isso no resultado.
+- [x] **J15.0b** Chave geral "pode controlar este PC", desligada por padrão e pedida uma vez, acima da lista de apps autorizados da M5.3.
+- [x] **J15.0c** Registrar o `cua-driver` (trycua) como candidato reserva ao lado do `agent-desktop` e do helper do QwenPaw, conferindo a licença antes de qualquer teste. Feito no plano: MIT na página oficial (Bench é FSL-1.1-MIT e `cua-perception` não é MIT); nada testado.
 
 Regras desta fase (da M5):
 - O Agent Desktop roda em processo separado; o app o chama com argumentos, nunca com texto concatenado em shell.
@@ -16,21 +16,21 @@ Regras desta fase (da M5):
 
 ### M5.1 — Adaptador e diagnóstico
 
-- [ ] Localizar o Agent Desktop instalado, ler a versão e relatar "ausente" sem travar.
-- [ ] Testar: executável ausente, versão incompatível, saída inválida, código de saída diferente de zero.
-- Checkpoint M5.1: Settings mostra instalado/ausente; nenhuma ação é tentada quando ausente.
+- [x] Localizar o Agent Desktop instalado, ler a versão e relatar "ausente" sem travar.
+- [x] Testar: executável ausente, versão incompatível, saída inválida, código de saída diferente de zero.
+- Checkpoint M5.1: Settings mostra instalado/ausente; nenhuma ação é tentada quando ausente. Código e testes feitos; conferir na tela real (CP15).
 
 ### M5.2 — Ler janelas e elementos (risco baixo)
 
-- [ ] Listar janelas e os elementos acessíveis de uma janela.
-- [ ] Não incluir no registro o texto lido da tela.
-- Checkpoint M5.2: o Mochi descreve os controles do Bloco de Notas.
+- [x] Listar janelas e os elementos acessíveis de uma janela.
+- [x] Não incluir no registro o texto lido da tela.
+- Checkpoint M5.2: o Mochi descreve os controles do Bloco de Notas. Código e testes feitos; o teste real com o Bloco de Notas é do dono (CP15).
 
 ### M5.3 — Lista de aplicativos autorizados
 
-- [ ] Settings: o proprietário escolhe em quais aplicativos o Mochi pode clicar e digitar.
-- [ ] Aplicativo fora da lista: recusa com explicação.
-- Checkpoint M5.3: lista vazia por padrão; nada é clicado fora dela.
+- [x] Settings: o proprietário escolhe em quais aplicativos o Mochi pode clicar e digitar.
+- [x] Aplicativo fora da lista: recusa com explicação.
+- Checkpoint M5.3: lista vazia por padrão; nada é clicado fora dela. Lista vazia e recusa testadas; a página é "Controle do PC" nos Ajustes.
 
 ### M5.4 — Clicar e digitar (risco médio)
 

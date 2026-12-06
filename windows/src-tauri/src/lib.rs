@@ -26,6 +26,7 @@ mod chat;
 mod chat_proprio;
 mod claude;
 mod claude_code;
+mod computer_use;
 mod cli_relay;
 mod agy_plan;
 mod codex_plan;
@@ -1296,6 +1297,10 @@ pub fn run() {
             launch::launch_agents,
             launch::launch_session,
             delegar::delegar_projetos_sincronizar,
+            computer_use::computador_config,
+            computer_use::computador_ligar,
+            computer_use::computador_apps,
+            computer_use::computador_diagnostico,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,

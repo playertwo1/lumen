@@ -10071,6 +10071,60 @@
     },
     "Microphone on": {
       "pt-BR": "Microfone ligado"
+    },
+    "PC control": {
+      "pt-BR": "Controle do PC"
+    },
+    "Lumen reads the windows of the apps you authorize, through accessibility. This version only reads: it does not click or type. Everything starts off.": {
+      "pt-BR": "O Lumen lê as janelas dos aplicativos que você autorizar, pela acessibilidade. Esta versão só lê: não clica nem digita. Tudo começa desligado."
+    },
+    "Turn on \"Can control this PC\"? Lumen will be able to read the windows of the apps on the list below. You can turn it off here at any time.": {
+      "pt-BR": "Ligar \"Pode controlar este PC\"? O Lumen poderá ler as janelas dos aplicativos da lista abaixo. Você pode desligar aqui a qualquer momento."
+    },
+    "Yes, turn on": {
+      "pt-BR": "Sim, ligar"
+    },
+    "Can control this PC": {
+      "pt-BR": "Pode controlar este PC"
+    },
+    "Master switch. While it is off, Lumen reads nothing from the screen, even in authorized apps.": {
+      "pt-BR": "Chave geral. Enquanto estiver desligada, o Lumen não lê nada da tela, nem nos aplicativos autorizados."
+    },
+    "Authorized apps": {
+      "pt-BR": "Aplicativos autorizados"
+    },
+    "Lumen only works in the apps on this list, which starts empty. Use the name the app has in Windows, for example Notepad.": {
+      "pt-BR": "O Lumen só trabalha nos aplicativos desta lista, que começa vazia. Use o nome que o aplicativo tem no Windows, por exemplo Notepad."
+    },
+    "No app authorized yet.": {
+      "pt-BR": "Nenhum aplicativo autorizado ainda."
+    },
+    "App name": {
+      "pt-BR": "Nome do aplicativo"
+    },
+    "Agent Desktop": {
+      "pt-BR": "Agent Desktop"
+    },
+    "Checking Agent Desktop…": {
+      "pt-BR": "Verificando o Agent Desktop…"
+    },
+    "Invalid app name.": {
+      "pt-BR": "Nome de aplicativo inválido."
+    },
+    "The app limit was reached.": {
+      "pt-BR": "O limite de aplicativos foi atingido."
+    },
+    "Agent Desktop installed (version {version}).": {
+      "pt-BR": "Agent Desktop instalado (versão {version})."
+    },
+    "Agent Desktop is not installed. Nothing is tried while it is missing.": {
+      "pt-BR": "O Agent Desktop não está instalado. Nada é tentado enquanto ele faltar."
+    },
+    "Agent Desktop version {version} is not supported. Nothing is tried.": {
+      "pt-BR": "A versão {version} do Agent Desktop não é compatível. Nada é tentado."
+    },
+    "Agent Desktop did not answer. Nothing is tried.": {
+      "pt-BR": "O Agent Desktop não respondeu. Nada é tentado."
     }
   }
 }
