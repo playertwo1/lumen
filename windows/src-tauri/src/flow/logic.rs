@@ -296,6 +296,35 @@ impl Combo {
     }
 }
 
+/// Keys that, pressed and let go alone, open a menu: the left Alt (the app's
+/// menu bar) and the Windows keys (Start). The right Alt is AltGr and does not.
+pub fn is_menu_key(vk: u32) -> bool {
+    matches!(vk, 0xA4 | 0x5B | 0x5C)
+}
+
+/// When the "mask" key (an unused key that stops a lone Alt or Win from
+/// opening a menu) goes in, relative to the shortcut's edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskStep {
+    /// Nothing to mask.
+    None,
+    /// After the key went down and reached the app (never before it: a mask
+    /// ahead of the Alt would not sit between its down and its up).
+    AfterDown,
+    /// Before the key's release reaches the app: the real release is held back
+    /// and sent again right after the mask.
+    BeforeUp,
+}
+
+/// `masks`: the shortcut holds Alt or Win. `vk`: the key of this event.
+pub fn mask_step(edge: ComboEdge, masks: bool, vk: u32) -> MaskStep {
+    match edge {
+        ComboEdge::Down if masks => MaskStep::AfterDown,
+        ComboEdge::Up if masks && is_menu_key(vk) => MaskStep::BeforeUp,
+        _ => MaskStep::None,
+    }
+}
+
 /// Frequency bands for the pill's dots: low notes on the left, high on the right.
 pub mod bands {
     pub const COUNT: usize = 9;
@@ -377,6 +406,27 @@ mod tests {
         assert_eq!(one.key(0, true), ComboEdge::Down);
         assert_eq!(one.key(0, true), ComboEdge::Repeat);
         assert_eq!(one.key(0, false), ComboEdge::Up);
+    }
+
+    #[test]
+    fn a_left_alt_is_masked_after_its_down_and_before_its_up() {
+        let left_alt = 0xA4;
+        let right_alt = 0xA5;
+        assert_eq!(mask_step(ComboEdge::Down, true, left_alt), MaskStep::AfterDown);
+        assert_eq!(mask_step(ComboEdge::Up, true, left_alt), MaskStep::BeforeUp);
+        assert_eq!(mask_step(ComboEdge::Repeat, true, left_alt), MaskStep::None);
+        // Win keys too.
+        assert_eq!(mask_step(ComboEdge::Up, true, 0x5B), MaskStep::BeforeUp);
+        // The right Alt (AltGr) and ordinary keys alone are not masked.
+        assert!(!is_menu_key(right_alt));
+        let masks = false;
+        assert_eq!(mask_step(ComboEdge::Down, masks, right_alt), MaskStep::None);
+        assert_eq!(mask_step(ComboEdge::Up, masks, right_alt), MaskStep::None);
+        assert_eq!(mask_step(ComboEdge::Down, masks, 0x70), MaskStep::None);
+        assert_eq!(mask_step(ComboEdge::Up, masks, 0x70), MaskStep::None);
+        // Alt + F: the letter's release is not held back.
+        assert_eq!(mask_step(ComboEdge::Up, true, 0x46), MaskStep::None);
+        assert_eq!(mask_step(ComboEdge::Part, true, left_alt), MaskStep::None);
     }
 
     #[test]
