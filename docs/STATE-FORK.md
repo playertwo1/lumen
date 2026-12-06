@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-05 · **Última release:** [`windows-v0.7.47`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.47) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), agora na [J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md). Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
+**Atualizado:** 2026-12-06 · **Última release:** [`windows-v0.7.48`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.48) · **Etapa da vez:** [J — Lumen ajudante](roadmap/ajudante.md), na [J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md), com a [J9](roadmap/ajudante/J9-resumo-vigias.md) já feita e o CP9 aguardando o teste real. Teste real ainda aberto em L8, M2, M2b e OpenBot 01.
 
 Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação. O que cada etapa faz está no [ROADMAP-FORK](ROADMAP-FORK.md); o histórico deste arquivo até a reorganização está em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -13,18 +13,20 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 | M2 | M2.1–M2.6 implementadas e publicadas na `0.7.14` (2026-11-18); a `0.7.15` corrige o ping pelo chat e a `0.7.16` as falhas do 1º relato da M2.7. No 2º relato os 10 comandos funcionaram; a `0.7.17` ajusta "organizar para programar" (Codex, Claude Code e Antigravity lado a lado), confirmado no 3º relato. Faltam os casos de borda da M2.7 |
 | M2b | M2b.1–M2b.4 implementadas na `main` em 2026-11-21 (botões de comando na pílula, escolha e ordem nos Ajustes); fecha a M2b.5 com o teste real do dono. Publicada na `0.7.19` (2026-11-22); teste real pendente |
 | L9, L10, L11 | Arquivadas em 2026-12-05: dispensadas pelo dono, sem prova real (D18 do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md)) |
-| J | **Da vez.** Decidida em 2026-12-05 no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md); substitui M3–M10 (M3 e M7 saíram, M8 absorvida pela J9). J0–J7 publicadas na `0.7.47` (2026-12-05), com teste real pendente; próxima é a J8 (7 dias de uso real do dono e conversa de conferência); J9–J17 só depois do registro da J8 |
+| J | **Da vez.** Decidida em 2026-12-05 no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md); substitui M3–M10 (M3 e M7 saíram, M8 absorvida pela J9). J0–J7 publicadas na `0.7.47` (2026-12-05), com teste real pendente. J9 (J9.1 a J9.9: resumo, vigias, rotinas e guardas) feita e publicada na `0.7.48` (2026-12-06), começada antes do CP8 por decisão do dono; CP8 (J8: 7 dias de uso real e conversa de conferência) e CP9 pendentes; J10–J17 só depois do registro da J8 |
 | L6.5 | A fazer depois do contrato v1.1 da Segunda Mente |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
 ## Próxima ação
 
-1. **J8** ([J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md), J8.1–J8.4): o dono usa o Lumen ajudante por 7 dias e depois há a conversa de conferência. Nenhuma fase J9+ começa antes do registro da J8 (D20).
+1. **J8** ([J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md), J8.1–J8.4): o dono usa o Lumen ajudante por 7 dias e depois há a conversa de conferência. A J9 já saiu (decisão do dono, fura a D20); nenhuma fase J10+ começa antes do registro da J8.
 2. Em paralelo, só teste real do dono: L8 e ditado/Anotador (0.7.42–0.7.44), M2 (3 casos de borda: retomar da suspensão, app ausente, troca de áudio), M2b e OpenBot 01 (D18).
 
 ## Pendências do dono (validação real)
 
 As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18).
+
+- **Ilha grande e J9 (0.7.48, 2026-12-06)**: a `0.7.48` já está instalada no PC do dono (build local do mesmo commit `c7980f2b`, Defender sem ameaças); falta a validação real. (1) Ilha grande: a própria ilha cresce (sem janela separada), reabrir em menos de 600 ms não a deixa pequena, abas Conversas, E-mails e Agentes; personagens novos e ações ociosas; limite do GitHub no atualizador e QR no Hub. (2) CP9 da [J9](roadmap/ajudante/J9-resumo-vigias.md): resumo do dia por 3 dias, vigia de CI com o `gh` logado, CPU com 3 vigias ligados, uma rotina real com horário, cliques de risco alto toda vez e o prazo de 120 s com o modelo real. Os testes de CI do Linux estão desligados no GitHub (decisão do dono).
 
 - **Etapa J, J0–J7 (0.7.47, 2026-12-05)**: instalar a `0.7.47` e fazer o teste real de J0–J7 (cada fase está "código pronto; aguarda teste real"), que é também o uso da semana da J8. Para o chat próprio da J7, atualizar e recompilar a cópia da ponte usada pelo WhatsApp pessoal (`whatsapp-pj-mcp#11`, `POST /api/self-send`, já mergeado como `89dfb9f8`).
 

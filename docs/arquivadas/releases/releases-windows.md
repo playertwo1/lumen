@@ -2,6 +2,18 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.48 — ilha grande, personagens novos e J9 (resumo, vigias, rotinas e guardas)
+
+- [x] Pedido do dono em 2026-12-05: publicar a 0.7.48 com a ilha grande, os personagens novos e a J9. Conteúdo: PRs #42 (limite do GitHub no atualizador e QR no Hub), #33 (personagens novos e ações ociosas), #43 e #46 (ilha grande: a própria ilha cresce, com as abas Conversas, E-mails e Agentes), #48 (corrida ao reabrir a ilha grande), #44 e #45 (J9: resumo do dia, vigias, rotinas e guardas) e #47 (notas). Tag `windows-v0.7.48` em `c7980f2b` (`main`).
+- [x] Primeira tentativa cancelada pelo dono antes de sair: a tag estava em `777e2a5d` e o painel abria numa janela separada. A tag foi apagada e recriada em `c7980f2b`, já com a ilha grande e a correção de reabrir (#48).
+- [x] Preflight: [workflow `47592455003`](https://github.com/playertwo1/lumen/actions/runs/47592455003) verde; Defender sem ameaças nos instaladores do preflight.
+- [x] [Workflow da tag `47594030072`](https://github.com/playertwo1/lumen/actions/runs/47594030072) verde. Release "Lumen para Windows 0.7.48" publicada em 2026-12-06T01:53:28Z; `windows-latest` aponta para os mesmos digests. SHA-256 conferido com os digests do GitHub e com o download; Defender sem ameaças nos instaladores publicados. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.48-setup.exe`: `caf901a2e5ea055759610cc7383d43c275d212deb8628e37f27bfa52978aa751`
+  - MSI `Lumen-Windows-0.7.48.msi`: `8e402ac9beba68e44c9192d9430fcac87679e0f52c99a65e199b113ec1d77f76`
+- [x] Instalada no PC do dono antes da publicação, a partir de um build local de `c7980f2b` (Defender sem ameaças); a validação real continua pendente.
+- [x] Os testes de CI do Linux foram desligados no GitHub pelo dono (workflow `disabled_manually`); não contam como verificação desta release.
+- [ ] **NOT_RUN:** teste real da ilha grande (abrir, reabrir em menos de 600 ms, abas Conversas/E-mails/Agentes) e dos personagens novos; CP9 da J9 (resumo do dia por 3 dias, CI com `gh` logado, CPU com 3 vigias, rotina real com horário, cliques de risco alto, prazo de 120 s com modelo real). A J9 começou antes do CP8 por decisão do dono; a J8 segue aberta.
+
 ### Windows 0.7.47 — etapa J (Lumen ajudante), J0 a J7
 
 - [x] Pedido do dono em 2026-12-05: publicar J0–J7 (etapa J, Lumen ajudante; PRs #28–#32, #34, #38–#41) para instalar e começar a semana de uso real da J8. O número é 0.7.47 porque a 0.7.46 (placa ESP32) já tinha saído sem a etapa J. Commits: release `2b0a33ac` e correção de texto `029526b1`; `main` avançada por fast-forward até `029526b1`; tag `windows-v0.7.47` em `029526b1`.
