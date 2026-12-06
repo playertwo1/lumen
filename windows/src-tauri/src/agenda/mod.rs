@@ -53,6 +53,12 @@ fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
     vec![Box::new(GoogleSource), Box::new(CalcomSource { app: app.clone() }), Box::new(crate::orbit::OrbitSource)]
 }
 
+/// J9: os compromissos entre dois instantes, de todas as fontes conectadas. Só leitura.
+pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -> Vec<AgendaEvent> {
+    let reports = fontes::read_all(&sources(app), from_ms, to_ms).await;
+    fontes::merge(reports, from_ms, to_ms).events
+}
+
 /// Todas as fontes conectadas responderam (as não conectadas não contam)?
 fn complete(sources: &[SourceStatus]) -> bool {
     sources.iter().all(|s| matches!(s.state, "ok" | "not_connected"))

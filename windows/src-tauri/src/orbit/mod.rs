@@ -89,6 +89,12 @@ impl AgendaSource for OrbitSource {
     }
 }
 
+/// J9.1: quantas pendências abertas o Orbit tem; `None` sem Orbit ou fora do ar. Só leitura.
+pub(crate) async fn open_count() -> Option<usize> {
+    let board = current_board().await;
+    (board.state == "ok").then_some(board.cards.len())
+}
+
 // ── O quadro (J5.2) ───────────────────────────────────────────────────────────
 
 async fn current_board() -> Board {

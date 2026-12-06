@@ -11,6 +11,7 @@ pub mod approval_bridge;
 pub mod audit;
 pub mod buttons;
 pub mod chat_bridge;
+pub mod guardas;
 pub mod host;
 pub mod mcp_config;
 pub mod mcp_server;
@@ -233,6 +234,11 @@ impl MochiRuntime {
             let _ = prev.cancel_tx.send(true);
         }
         (run_id, cancel_rx)
+    }
+
+    /// Há uma execução em andamento (chat ou rotina)? Gatilhos automáticos não a atropelam.
+    pub fn has_active_run(&self) -> bool {
+        self.active_run.lock().unwrap_or_else(PoisonError::into_inner).is_some()
     }
 
     /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.

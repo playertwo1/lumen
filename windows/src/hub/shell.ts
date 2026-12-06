@@ -17,7 +17,8 @@ export type PageId =
   | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
   | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
-  | "actionCards" | "kanban" | "agenda" | "avisos";
+  | "actionCards" | "kanban" | "agenda" | "avisos" | "vigia"
+  | "rotinas";
 
 interface PageDef {
   id: PageId;
@@ -67,6 +68,8 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "kanban", icon: "check", title: () => t("Conversation board") },
   { id: "agenda", icon: "calendar", title: () => t("Agenda") },
   { id: "avisos", icon: "bolt", title: () => t("Notices") },
+  { id: "vigia", icon: "clock", title: () => t("Summary and watchers") },
+  { id: "rotinas", icon: "clock", title: () => t("Routines") },
 ];
 
 const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];
