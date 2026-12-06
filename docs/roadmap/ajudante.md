@@ -2,7 +2,7 @@
 
 # Etapa: Lumen ajudante (J)
 
-**Estado:** J0–J7 publicadas na 0.7.47 e J9 na 0.7.48; J10 feita na `main` sem release, aguardando o teste real (J9 e J10 começaram antes do CP8 por decisão do dono). A J8 segue aberta. Atualizado em 06/12/2026.
+**Estado:** J0–J7 publicadas na 0.7.47, J9 na 0.7.48 e J10 e J10b na 0.7.49, aguardando o teste real (J9, J10 e J10b começaram antes do CP8 por decisão do dono). A J8 segue aberta. Atualizado em 06/12/2026.
 
 **Objetivo:** transformar o Lumen num ajudante que toma a iniciativa. A primeira entrega (J1–J6) é um assistente das mensagens: WhatsApp pessoal e e-mail juntos, num kanban com agenda e com o Orbit, que lê, resume, lembra, cobra, limpa a caixa e sugere o que o dono nem pensaria. Se a conferência da J8 mostrar que não está ajudando, o rumo é ajustado antes da J9.
 
@@ -22,8 +22,8 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | J7 | Chat "Mensagem para você mesmo" com avisos, pedidos e PIN | CP7 | Código pronto; aguarda teste real (depende do PR da ponte `whatsapp-pj-mcp#11`); publicada na 0.7.47 | [J7 — Chat próprio](ajudante/J7-chat-proprio.md) |
 | J8 | Uma semana de uso real e decisão de seguir ou ajustar | CP8 | Não iniciada | [J8 — Conferência de utilidade](ajudante/J8-conferencia.md) |
 | J9 | Resumo do dia, vigias, contexto antes do compromisso e rotinas | CP9 | J9.1 a J9.9 feitas (vigias ligados às rotinas) e publicadas na 0.7.48; CP9 aguarda o teste real do dono (resumo por 3 dias, CI com `gh`, CPU com 3 vigias, rotina real com horário, cliques de passo alto, prazo de 120 s com modelo real). Começou antes do CP8 por decisão do dono em 2026-12-05 (fura a D20) | [J9 — Resumo do dia e vigias](ajudante/J9-resumo-vigias.md) |
-| J10 | Assistente busca, propõe e conclui tarefas pelo chat | CP10 | J10.1 a J10.8 feitas (código e testes sintéticos); sem release ainda; CP10 aguarda o teste real. Começou antes do CP8 por decisão do dono em 2026-12-06 | [J10 — Tarefas pelo chat](ajudante/J10-tarefas-chat.md) |
-| J10b | Janela da frente e recorte da tela mandados ao chat | CP10b | Condicional a CP8; código pronto na branch, sem release; CP10b aguarda o teste real; começou antes do CP8 por decisão do dono em 2026-12-06 | [J10b — Contexto da tela no chat](ajudante/J10b-contexto-tela.md) |
+| J10 | Assistente busca, propõe e conclui tarefas pelo chat | CP10 | J10.1 a J10.8 feitas e publicadas na 0.7.49; CP10 aguarda o teste real. Começou antes do CP8 por decisão do dono em 2026-12-06 | [J10 — Tarefas pelo chat](ajudante/J10-tarefas-chat.md) |
+| J10b | Janela da frente e recorte da tela mandados ao chat | CP10b | Condicional a CP8; publicada na 0.7.49; CP10b aguarda o teste real; começou antes do CP8 por decisão do dono em 2026-12-06 | [J10b — Contexto da tela no chat](ajudante/J10b-contexto-tela.md) |
 | J11 | Pedido vira sessão do Claude Code/Codex com as ferramentas do Lumen | CP11 | Condicional a CP8 | [J11 — Delegar código](ajudante/J11-delegar-codigo.md) |
 | J12 | Revisor de PR, triagem de issue e conserta CI, com Autônomo por repositório | CP12 | Condicional a CP8; abre com a J12.0 (PR em rascunho pela pílula GitHub, retomando o PR #26) e guarda os PRs #21 e #23 como referência | [J12 — Ajudantes de repositório](ajudante/J12-ajudantes-repositorio.md) |
 | J13 | Memória por significado avaliada e, se valer, integrada | CP13 | Condicional a CP8; guarda o PR #22 (aprendizado local) como referência | [J13 — Memória](ajudante/J13-memoria.md) |

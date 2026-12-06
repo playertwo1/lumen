@@ -2,6 +2,18 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.49 — J10 (tarefas pelo chat), J10b (contexto da tela) e correções
+
+- [x] Pedido do dono em 2026-12-06: publicar a J10, a J10b, os PRs #35 e #51 e a correção da pílula do ditado (`a6152c7e`, que entrou na `main` sem PR, por outra sessão). Release pelo PR #55 (merge `cd3ba08d`); tag `windows-v0.7.49`.
+- [x] Preflight: [workflow `47643988542`](https://github.com/playertwo1/lumen/actions/runs/47643988542) verde; upgrade sintético MSI/NSIS passou; Defender sem ameaças.
+- [x] Validações locais na branch da release: `test-whats-new` ok (4 itens pt-BR), `tsc` limpo, `npm test` 947 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok, `cargo test --lib` 1524 passaram/0 falharam/15 ignorados. CI do PR #55: build e test verdes.
+- [x] [Workflow da tag `47649722102`](https://github.com/playertwo1/lumen/actions/runs/47649722102) verde. Release publicada em 2026-12-06T12:52Z; `windows-latest` atualizado (`Lumen-Windows-setup.exe` e `Lumen-Windows.msi`). SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.49-setup.exe` (21077049 bytes): `2d389b9fae6535ddea9bcd8e2e73f75389cf0c7d516e8922da296683b205cd69`
+  - MSI `Lumen-Windows-0.7.49.msi` (25292800 bytes): `ad3c4eed0c5e098b23c99fc96f01d9a3cd76aecb4794b4d01c67ee86eb2049bf`
+- [x] Observação: o Ctrl+Alt+F nasce ligado desde a Fase 1.5; o doc da J10b dizia o contrário.
+- [x] A J11 está em PR próprio (#56), sem merge e fora desta release.
+- [ ] **NOT_RUN:** CP10 (roteiro em [J10](../../roadmap/ajudante/J10-tarefas-chat.md)); CP10b (Ctrl+Alt+F num navegador, em outro app e na área de trabalho; recorte real perguntado a cada cérebro, inclusive se o Claude Code lê o PNG); Alt esquerdo no Bloco de Notas; Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar.
+
 ### Windows 0.7.48 — ilha grande, personagens novos e J9 (resumo, vigias, rotinas e guardas)
 
 - [x] Pedido do dono em 2026-12-05: publicar a 0.7.48 com a ilha grande, os personagens novos e a J9. Conteúdo: PRs #42 (limite do GitHub no atualizador e QR no Hub), #33 (personagens novos e ações ociosas), #43 e #46 (ilha grande: a própria ilha cresce, com as abas Conversas, E-mails e Agentes), #48 (corrida ao reabrir a ilha grande), #44 e #45 (J9: resumo do dia, vigias, rotinas e guardas) e #47 (notas). Tag `windows-v0.7.48` em `c7980f2b` (`main`).
