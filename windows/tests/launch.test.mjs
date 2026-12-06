@@ -134,6 +134,20 @@ test("the launcher keeps its projects and the chosen folder in the webview's sto
   assert.equal(c.folder, null);
 });
 
+test("each change to the project list is reported once, for the delegation tool (J11)", async () => {
+  const lists = [];
+  const a = new Launcher(false);
+  a.onProjects = (list) => lists.push(list);
+  a.remember("/srv/one");
+  a.remember("/srv/one/");
+  a.remember("/srv/two");
+  a.remember("/");
+  assert.deepEqual(lists, [["/srv/one"], ["/srv/two", "/srv/one"]], "a repeat or a root changes nothing");
+  const { Bridge } = await import("../src/core/bridge.ts");
+  await Bridge.delegateProjects(["/srv/two", "/srv/one"]);
+  assert.deepEqual(sent("delegar_projetos_sincronizar"), [{ projetos: ["/srv/two", "/srv/one"] }]);
+});
+
 test("storage that refuses leaves an empty launcher, not an error", () => {
   const saved = globalThis.localStorage;
   globalThis.localStorage = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };

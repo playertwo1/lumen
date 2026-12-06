@@ -245,6 +245,8 @@ impl ToolRegistry {
             .expect("definição de propor rotina deve ser válida");
         // J10.1 a J10.3: buscar (baixo), propor (baixo, não grava) e concluir (médio) tarefas.
         crate::tasks::ferramentas::register(&mut registry);
+        // J11.1: `delegar_codigo`. Risco médio fixo; só no chat do Lumen (capacidade própria).
+        crate::delegar::register(&mut registry);
         registry
     }
 

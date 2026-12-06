@@ -1229,4 +1229,97 @@ mod tests {
 
         handle.shutdown();
     }
+
+    /// J11.3: o CLI chama as ferramentas do Lumen pelo MCP e elas passam pelo risco e pelo clique do
+    /// registro: baixo direto, médio pede na primeira vez, alto pede sempre. O `delegar_codigo` nem
+    /// aparece para o CLI.
+    #[tokio::test]
+    async fn tools_call_asks_for_a_click_only_where_the_registry_risk_asks() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct Contador {
+            pedidos: Arc<std::sync::Mutex<Vec<(String, RiskLevel)>>>,
+        }
+        impl ApprovalRequester for Contador {
+            fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                self.pedidos.lock().unwrap().push((prompt.tool_id.clone(), prompt.risk));
+                // Mesmo respondendo "sempre permitir", o alto não é lembrado.
+                Box::pin(async { UserApprovalReply::AllowAlways })
+            }
+        }
+
+        fn exec(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            Box::pin(async { Ok(json!({ "ok": true })) })
+        }
+        fn sintetica(id: &'static str, risk: RiskLevel) -> ToolDefinition {
+            ToolDefinition {
+                id,
+                description: "Ferramenta sintética do teste J11.3",
+                input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                risk,
+                timeout: Duration::from_secs(2),
+                check_availability: |_| Availability::Available,
+                dry_run: |_| Ok("Ação sintética.".to_string()),
+                execute: exec,
+                verify: |_, _| Ok(()),
+                audit_summary: |_, _| "sintética".to_string(),
+            }
+        }
+
+        let dir = TestDir::new("j11-risco");
+        let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let mut registry = ToolRegistry::new();
+        registry.register_and_enable(sintetica("j11_baixa", RiskLevel::Low)).unwrap();
+        registry.register_and_enable(sintetica("j11_media", RiskLevel::Medium)).unwrap();
+        registry.register_and_enable(sintetica("j11_alta", RiskLevel::High)).unwrap();
+        crate::delegar::register(&mut registry);
+        let runtime = test_runtime(&dir.path, registry);
+        let pedidos = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handle = McpServerHandle::start_with_requester(
+            runtime,
+            Arc::new(Contador { pedidos: Arc::clone(&pedidos) }),
+            endpoint_path.clone(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let mut next_id = 0;
+        let mut chamar = |nome: &'static str| {
+            next_id += 1;
+            json!({ "jsonrpc": "2.0", "id": next_id, "method": "tools/call", "params": { "name": nome, "arguments": {} } })
+        };
+        let mut erro = Vec::new();
+        for nome in ["j11_baixa", "j11_baixa", "j11_media", "j11_media", "j11_alta", "j11_alta"] {
+            let resp = rpc_roundtrip(&mut reader, &mut writer, chamar(nome)).await;
+            erro.push(resp["result"]["isError"].as_bool().unwrap());
+        }
+        assert_eq!(erro, [false; 6]);
+        let vistos = pedidos.lock().unwrap().clone();
+        assert_eq!(
+            vistos,
+            [
+                ("j11_media".to_string(), RiskLevel::Medium),
+                ("j11_alta".to_string(), RiskLevel::High),
+                ("j11_alta".to_string(), RiskLevel::High),
+            ],
+            "baixo direto, médio só na primeira vez, alto sempre"
+        );
+
+        // O CLI não vê nem chama o `delegar_codigo`: ele só existe no chat do Lumen.
+        let lista = rpc_roundtrip(&mut reader, &mut writer, json!({ "jsonrpc": "2.0", "id": 90, "method": "tools/list" })).await;
+        let nomes: Vec<&str> = lista["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(nomes.contains(&"j11_baixa") && !nomes.contains(&crate::delegar::ID), "{nomes:?}");
+        let resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({ "jsonrpc": "2.0", "id": 91, "method": "tools/call", "params": { "name": crate::delegar::ID, "arguments": { "projeto": "x", "pedido": "oi" } } }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], true);
+        assert_eq!(pedidos.lock().unwrap().len(), 3, "nenhum clique foi pedido para uma ferramenta que o CLI não enxerga");
+
+        handle.shutdown();
+    }
 }

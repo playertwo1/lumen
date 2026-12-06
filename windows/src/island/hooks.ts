@@ -422,6 +422,9 @@ function recordDiff(agentId: string, payload: HookPayload) {
 export function registerHookHandlers(island: Island) {
   // The last plan numbers seen survive a restart, as on the Mac.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
+  // The delegation tool (J11) only opens projects from this list: Rust keeps a copy.
+  Launch.onProjects = (list) => void Bridge.delegateProjects(list);
+  void Bridge.delegateProjects(Launch.projects);
   void onEvent<HookPayload>("hook", (payload) => handleHook(island, payload));
   // The relay stopped waiting without a decision and the terminal has taken
   // over: a card still up for that request would be lying (#857).
