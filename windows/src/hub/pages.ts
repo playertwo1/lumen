@@ -16,6 +16,7 @@ import { agendaPage } from "./pages/agenda";
 import { avisosPage } from "./pages/avisos";
 import { vigiaPage } from "./pages/vigia";
 import { rotinasPage } from "./pages/rotinas";
+import { ajudantesPage } from "./pages/ajudantes";
 import { mailBannedPage, mailOverviewPage, mailRulesPage, mailVIPPage } from "./pages/mail";
 
 export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
@@ -38,4 +39,5 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   avisos: avisosPage,
   vigia: vigiaPage,
   rotinas: rotinasPage,
+  ajudantes: ajudantesPage,
 };

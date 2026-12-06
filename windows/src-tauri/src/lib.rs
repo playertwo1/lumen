@@ -10,6 +10,7 @@ std::arch::global_asm!(
 );
 
 mod action_cards;
+mod ajudantes;
 mod agent_hooks;
 mod agent_usage;
 mod agenda;
@@ -1285,6 +1286,9 @@ pub fn run() {
             launch::launch_agents,
             launch::launch_session,
             delegar::delegar_projetos_sincronizar,
+            ajudantes::ajudantes_listar,
+            ajudantes::ajudantes_gravar,
+            ajudantes::ajudantes_remover,
             launch::open_codex_session,
             launch::pick_folder,
             launch::drop_into_session,
