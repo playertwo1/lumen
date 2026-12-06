@@ -76,8 +76,12 @@ pub fn start(app: &AppHandle) {
 
 /// Há algo ligado (ou devido) que justifique o agendador?
 pub(crate) fn wanted() -> bool {
-    let rt = runtime();
-    rt.state.active() || !rt.state.pending.is_empty()
+    let own = {
+        let rt = runtime();
+        rt.state.active() || !rt.state.pending.is_empty()
+    };
+    // Os ajudantes de repositório (J12.3, J12.4) pegam carona neste laço: sem nenhum ligado, não pesam.
+    own || crate::ajudantes::algum_ligado()
 }
 
 // ── As leituras ───────────────────────────────────────────────────────────────
@@ -203,9 +207,12 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
         out
     };
     deliver(app, &out, now).await;
+    // A leitura de PRs e issues dos ajudantes: no máximo uma a cada 5 minutos e só com algum ajudante ligado.
+    crate::ajudantes::tick(app);
     let rt = runtime();
     let after = SystemClock.now_ms();
-    motor::next_wake_ms(&rt.state, after, ZONE).map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64)
+    let wake = motor::next_wake_ms(&rt.state, after, ZONE).map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64);
+    wake.or_else(|| crate::ajudantes::algum_ligado().then_some(MAX_SLEEP_MS as u64))
 }
 
 // ── A entrega ─────────────────────────────────────────────────────────────────

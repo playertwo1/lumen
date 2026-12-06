@@ -63,6 +63,7 @@ import {
   type TriageFilter,
   type TriageTag,
 } from "../core/painel";
+import { AjudantesBridge, alvoDaProposta, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { t, tl } from "../i18n/i18n";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
@@ -135,6 +136,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let triageFilter: TriageFilter = "todas";
   let mailBusy: "summary" | "triage" | null = null;
   let agentSelected: string | null = null;
+  /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
+  let proposals: Proposta[] = [];
   let flashText = "";
   let flashUndo: (() => void) | null = null;
   let busy = false;
@@ -165,9 +168,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function refresh() {
     if (!shown) return;
-    const [b, ms] = await Promise.all([PainelBridge.board(), PainelBridge.mailState()]);
+    const [b, ms, pr] = await Promise.all([PainelBridge.board(), PainelBridge.mailState(), AjudantesBridge.propostas()]);
     if (!shown) return;
     if (b.ok) board = b.value;
+    proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     mailState = ms.ok ? ms.value : null;
     loadedOnce = true;
     keepSelection();
@@ -191,7 +195,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       mailError = null;
     }
     const rows = currentRows();
-    if (!rows.some((r) => r.id === agentSelected)) agentSelected = rows[0]?.id ?? null;
+    if (!rows.some((r) => r.id === agentSelected) && !proposals.some((p) => p.id === agentSelected)) agentSelected = rows[0]?.id ?? proposals[0]?.id ?? null;
   }
 
   function typing(): boolean {
@@ -589,7 +593,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawAgents(): HTMLElement {
     const rows = currentRows();
     const why = agentsNote(rows);
-    if (why) return empty(why);
+    if (why && proposals.length === 0) return empty(why);
     const list = rows.map((r) => {
       const status = sessionStatus(r);
       const li = listRow(r.id === agentSelected, () => {
@@ -604,10 +608,44 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return li;
     });
     const row = rows.find((r) => r.id === agentSelected) ?? null;
+    const proposal = proposals.find((p) => p.id === agentSelected) ?? null;
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (row) detail.append(...agentDetail(row));
+    else if (proposal) detail.append(...proposalDetail(proposal));
     else detail.append(empty(t("Choose a session.")));
+    if (proposals.length > 0) {
+      list.push(h("div", { class: "pn-row-sub", text: t("Helper proposals") }));
+      for (const p of proposals) {
+        list.push(listRow(p.id === agentSelected, () => {
+          agentSelected = p.id;
+          draw();
+        },
+        h("div", { class: "pn-row-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
+        h("div", { class: "pn-row-sub", text: p.titulo }),
+        ));
+      }
+    }
     return split(pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list)), detail);
+  }
+
+  /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, descartar. Nada é publicado. */
+  function proposalDetail(p: Proposta): HTMLElement[] {
+    const out: HTMLElement[] = [
+      h("div", { class: "pn-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
+      h("div", { class: "pn-sub", text: p.titulo }),
+      h("div", { class: "pn-small", text: situacaoDaProposta(p) }),
+    ];
+    if (!p.terminou && p.corpo) out.push(h("div", { class: "pn-small", text: t("The helper did not finish; this is what it had.") }));
+    if (p.corpo) out.push(h("div", { class: "pn-code", text: p.corpo }));
+    if (p.estado === "awaiting") {
+      out.push(h("div", { class: "pn-actions" }, actionButton(t("Discard"), () => {
+        void AjudantesBridge.descartar(p.id).then((r) => {
+          if (r.ok && Array.isArray(r.value)) proposals = r.value;
+          draw();
+        });
+      })));
+    }
+    return out;
   }
 
   function permissionCard(row: AgentRow): HTMLElement {
@@ -862,6 +900,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     triageFilter = "todas";
     mailBusy = null;
     agentSelected = null;
+    proposals = [];
     flashText = "";
     flashUndo = null;
     shownFor = null;
