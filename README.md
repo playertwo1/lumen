@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.51`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.51) | 6 dez. 2026 | Voz nas ferramentas: pedidos falados usam o chat (desligado por padrão), sem aprovar por voz, com botão Parar e ponto vermelho do microfone |
 | [`windows-v0.7.50`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.50) | 6 dez. 2026 | Delegar código pelo chat; ajudantes de repositório (revisor de PR, triagem de issue, conserta CI) com comentários e PR em rascunho só com o seu clique, desligados por padrão |
 | [`windows-v0.7.49`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.49) | 6 dez. 2026 | Tarefas pelo chat; contexto da tela (recorte) no chat; ditado com Alt esquerdo sem abrir o menu; limpeza do e-mail com Desfazer que sobrevive a interrupção |
 | [`windows-v0.7.48`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.48) | 5 dez. 2026 | Ilha grande (conversas, e-mails, agentes); resumo do dia, vigias e rotinas (J9, desligados por padrão); personagens novos e ações ociosas; aviso do limite do GitHub e QR no Hub |

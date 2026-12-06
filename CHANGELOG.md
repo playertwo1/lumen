@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.7.51 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP14)*
+
+Reúne a mudança já na main (PR #66; a #68 só ajusta testes e a #67 e a #69 são só documentação).
+
+- **Voz nas ferramentas (J14, PR #66):** nova preferência "Pedidos falados usam o chat", na aba Voz, desligada por padrão. Ligada, o que você diz depois de "OK Coucou" segue o mesmo caminho do chat digitado, com as mesmas ferramentas, permissões e cartões. A tecla de comando também manda ao chat a frase que as regras não entendem. Desligada, a voz funciona como antes.
+- **Nenhuma aprovação por voz:** com um cartão aberto, dizer "sim" não aprova nem cancela. O Lumen avisa "Aguardando o seu clique no cartão.", uma vez por cartão, na pílula e por voz quando a saída de voz está ligada.
+- **Parar:** o balão da voz ganha o botão Parar, e Ctrl+Alt+V apertado de novo faz o mesmo. Os dois cortam a fala e cancelam a ferramenta em execução.
+- **Microfone à vista:** um ponto vermelho aparece na pílula enquanto o microfone do "OK Coucou" está aberto. Vale mesmo com a preferência desligada, sempre que o "OK Coucou" estiver ligado.
+- **Sem gravar áudio:** nenhum áudio é guardado; as amostras só existem em memória até a transcrição.
+
 ## Windows 0.7.50 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP11 e CP12)*
 
 Reúne as mudanças já na main (PRs #56, #58, #59, #60, #61 e #64; a #62 só avalia a memória em documento e a #63 só ajusta testes).

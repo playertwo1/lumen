@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "0.7.51",
+      "items": [
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Voz nas ferramentas" },
+          "detail": { "pt-BR": "Depois de \"OK Coucou\", o pedido segue o caminho do chat. Desligado por padrão, na aba Voz." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Aprovar só com o clique" },
+          "detail": { "pt-BR": "Dizer \"sim\" não aprova nada. O Lumen avisa que aguarda o seu clique no cartão." }
+        },
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Parar e ver o microfone" },
+          "detail": { "pt-BR": "Botão Parar e Ctrl+Alt+V cortam a fala. Ponto vermelho na pílula com o microfone aberto." }
+        }
+      ]
+    },
+    {
       "version": "0.7.50",
       "items": [
         {
