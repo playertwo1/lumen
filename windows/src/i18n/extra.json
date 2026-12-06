@@ -9810,6 +9810,87 @@
     },
     "Only a Lumen screen capture can be sent with a question.": {
       "pt-BR": "Só uma captura de tela do Lumen pode seguir com a pergunta."
+    },
+    "New draft PR": {
+      "pt-BR": "Nova PR em rascunho"
+    },
+    "Repository": {
+      "pt-BR": "Repositório"
+    },
+    "Filter repositories": {
+      "pt-BR": "Filtrar repositórios"
+    },
+    "my-branch": {
+      "pt-BR": "minha-branch"
+    },
+    "Loading your repositories…": {
+      "pt-BR": "Carregando seus repositórios…"
+    },
+    "Destination: {branch}": {
+      "pt-BR": "Destino: {branch}"
+    },
+    "Load more repositories": {
+      "pt-BR": "Carregar mais repositórios"
+    },
+    "Review and ask for approval": {
+      "pt-BR": "Revisar e pedir aprovação"
+    },
+    "Choose the project and a branch already on GitHub. Lumen does not push or merge.": {
+      "pt-BR": "Escolha o projeto e informe uma branch que já está no GitHub. O Lúmen não faz push nem merge."
+    },
+    "Source branch": {
+      "pt-BR": "Branch de origem"
+    },
+    "PR title": {
+      "pt-BR": "Título da PR"
+    },
+    "Description to publish": {
+      "pt-BR": "Descrição para publicar"
+    },
+    "Select a project": {
+      "pt-BR": "Selecione um projeto"
+    },
+    "(private)": {
+      "pt-BR": "(privado)"
+    },
+    "(public)": {
+      "pt-BR": "(público)"
+    },
+    "No repository is available for this token.": {
+      "pt-BR": "Nenhum repositório disponível para este token."
+    },
+    "Could not list the projects.": {
+      "pt-BR": "Não foi possível listar os projetos."
+    },
+    "Ask for approval on the island": {
+      "pt-BR": "Pedir aprovação na ilha"
+    },
+    "(no description)": {
+      "pt-BR": "(sem descrição)"
+    },
+    "The PR is only created as a draft after you allow it on the island.": {
+      "pt-BR": "A PR só será criada em rascunho depois de você permitir na ilha."
+    },
+    "Review the publication": {
+      "pt-BR": "Revise a publicação"
+    },
+    "Open on GitHub": {
+      "pt-BR": "Abrir no GitHub"
+    },
+    "Draft PR created": {
+      "pt-BR": "PR em rascunho criada"
+    },
+    "The branch changed while sending. Open the PR and check the commit before going on.": {
+      "pt-BR": "A branch mudou durante o envio. Abra a PR e confira o commit antes de seguir."
+    },
+    "Opening a PR": {
+      "pt-BR": "Abertura de PR"
+    },
+    "Could not confirm the PR. Check GitHub before trying again.": {
+      "pt-BR": "Não foi possível confirmar a PR. Confira no GitHub antes de tentar de novo."
+    },
+    "Optional token for draft PRs": {
+      "pt-BR": "Token opcional para PR em rascunho"
     }
   }
 }

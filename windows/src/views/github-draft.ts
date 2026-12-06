@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Bridge, IS_TAURI } from "../core/bridge";
 import { h } from "./dom";
+import { t } from "../i18n/i18n";
 
 interface Repo { name: string; base: string; private: boolean }
 interface Page { repos: Repo[]; hasNext: boolean }
@@ -25,32 +26,32 @@ function popup(title: string, ...children: HTMLElement[]) {
 }
 
 export function githubDraftButton() {
-  return h("button", { class: "link-btn gh-new-draft", text: "Nova PR em rascunho", onclick: () => { void openDraftForm(); } });
+  return h("button", { class: "link-btn gh-new-draft", text: t("New draft PR"), onclick: () => { void openDraftForm(); } });
 }
 
 async function openDraftForm() {
   if (!IS_TAURI || working) return;
   working = true;
   const style = "display:block;width:100%;max-width:100%;box-sizing:border-box;margin:4px 0 8px";
-  const select = h("select", { style, "aria-label": "Repositório", required: true });
-  const filter = h("input", { style, placeholder: "Filtrar repositórios", "aria-label": "Filtrar repositórios" });
-  const head = h("input", { style, maxlength: 150, required: true, placeholder: "minha-branch" });
+  const select = h("select", { style, "aria-label": t("Repository"), required: true });
+  const filter = h("input", { style, placeholder: t("Filter repositories"), "aria-label": t("Filter repositories") });
+  const head = h("input", { style, maxlength: 150, required: true, placeholder: t("my-branch") });
   const title = h("input", { style, maxlength: 150, required: true });
   const body = h("textarea", { style, maxlength: 5000, rows: 4 });
-  const status = h("p", { role: "status", text: "Carregando seus repositórios…" });
-  const base = h("span", { text: "Destino: —" });
-  const more = h("button", { type: "button", text: "Carregar mais repositórios", hidden: true });
-  const submit = h("button", { type: "submit", text: "Revisar e pedir aprovação", disabled: true });
-  const cancel = h("button", { type: "button", text: "Cancelar" });
+  const status = h("p", { role: "status", text: t("Loading your repositories…") });
+  const base = h("span", { text: t("Destination: {branch}", { branch: "—" }) });
+  const more = h("button", { type: "button", text: t("Load more repositories"), hidden: true });
+  const submit = h("button", { type: "submit", text: t("Review and ask for approval"), disabled: true });
+  const cancel = h("button", { type: "button", text: t("Cancel") });
   const form = h("form", {},
-    h("p", { text: "Escolha o projeto e informe uma branch que já está no GitHub. O Lúmen não faz push nem merge." }),
+    h("p", { text: t("Choose the project and a branch already on GitHub. Lumen does not push or merge.") }),
     filter, select, more, h("p", {}, base),
-    h("label", {}, "Branch de origem", head),
-    h("label", {}, "Título da PR", title),
-    h("label", {}, "Descrição para publicar", body),
+    h("label", {}, t("Source branch"), head),
+    h("label", {}, t("PR title"), title),
+    h("label", {}, t("Description to publish"), body),
     status, submit, cancel,
   );
-  const dialog = popup("Nova PR em rascunho", form);
+  const dialog = popup(t("New draft PR"), form);
   let publication = false;
   dialog.addEventListener("close", () => { if (!publication) working = false; });
   cancel.onclick = () => dialog.close();
@@ -58,14 +59,14 @@ async function openDraftForm() {
   let repos: Repo[] = [];
   const selected = () => repos.find((repo) => repo.name === select.value);
   const renderBase = () => {
-    base.textContent = selected() ? `Destino: ${selected()!.base}` : "Destino: —";
+    base.textContent = t("Destination: {branch}", { branch: selected()?.base ?? "—" });
     submit.disabled = !selected();
   };
   const updateSelect = () => {
     const previous = select.value;
     const options = repos.filter((r) => r.name.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase()));
-    select.replaceChildren(h("option", { value: "", text: "Selecione um projeto" }),
-      ...options.map((r) => h("option", { value: r.name, text: r.name + (r.private ? " (privado)" : "") })));
+    select.replaceChildren(h("option", { value: "", text: t("Select a project") }),
+      ...options.map((r) => h("option", { value: r.name, text: r.name + (r.private ? ` ${t("(private)")}` : "") })));
     select.value = options.some((r) => r.name === previous) ? previous : "";
     renderBase();
   };
@@ -77,12 +78,12 @@ async function openDraftForm() {
       const next = await invoke<Page>("github_draft_repositories", { page });
       if (!dialog.open) return;
       repos = [...new Map([...repos, ...next.repos].map((r) => [r.name, r])).values()];
-      status.textContent = repos.length ? "" : "Nenhum repositório disponível para este token.";
+      status.textContent = repos.length ? "" : t("No repository is available for this token.");
       more.hidden = !next.hasNext;
       page++;
       updateSelect();
     } catch (error) {
-      if (dialog.open) status.textContent = typeof error === "string" ? error : "Não foi possível listar os projetos.";
+      if (dialog.open) status.textContent = typeof error === "string" ? error : t("Could not list the projects.");
     } finally {
       more.disabled = false;
     }
@@ -93,32 +94,32 @@ async function openDraftForm() {
     const repo = selected();
     if (!repo || !head.value.trim() || !title.value.trim()) return;
     const input = { repo: repo.name, base: repo.base, head: head.value.trim(), title: title.value.trim(), body: body.value };
-    const back = h("button", { type: "button", text: "Voltar" });
-    const confirm = h("button", { type: "button", text: "Pedir aprovação na ilha" });
+    const back = h("button", { type: "button", text: t("Back") });
+    const confirm = h("button", { type: "button", text: t("Ask for approval on the island") });
     const review = h("section", {},
-      h("p", { text: `${input.repo}: ${input.head} → ${input.base}${repo.private ? " (privado)" : " (público)"}` }),
+      h("p", { text: `${input.repo}: ${input.head} → ${input.base}${repo.private ? ` ${t("(private)")}` : ` ${t("(public)")}`}` }),
       h("strong", { text: input.title }),
-      h("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere", text: input.body || "(sem descrição)" }),
-      h("p", { text: "A PR só será criada em rascunho depois de você permitir na ilha." }), confirm, back,
+      h("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere", text: input.body || t("(no description)") }),
+      h("p", { text: t("The PR is only created as a draft after you allow it on the island.") }), confirm, back,
     );
-    dialog.replaceChildren(h("h3", { text: "Revise a publicação" }), review);
-    back.onclick = () => dialog.replaceChildren(h("h3", { text: "Nova PR em rascunho" }), form);
+    dialog.replaceChildren(h("h3", { text: t("Review the publication") }), review);
+    back.onclick = () => dialog.replaceChildren(h("h3", { text: t("New draft PR") }), form);
     confirm.onclick = () => {
       publication = true;
       dialog.close();
       void (async () => {
         try {
           const result = await invoke<Receipt>("github_create_draft", { input });
-          const open = h("button", { text: "Abrir no GitHub", onclick: () => { void Bridge.openUrl(result.url); } });
-          const done = h("button", { text: "Fechar" });
-          const out = popup("PR em rascunho criada",
-            h("p", { text: result.same_head ? result.url : "A branch mudou durante o envio. Abra a PR e confira o commit antes de seguir." }),
+          const open = h("button", { text: t("Open on GitHub"), onclick: () => { void Bridge.openUrl(result.url); } });
+          const done = h("button", { text: t("Close") });
+          const out = popup(t("Draft PR created"),
+            h("p", { text: result.same_head ? result.url : t("The branch changed while sending. Open the PR and check the commit before going on.") }),
             open, done);
           done.onclick = () => out.close();
         } catch (error) {
-          const done = h("button", { text: "Fechar" });
-          const out = popup("Abertura de PR", h("p", {
-            text: typeof error === "string" ? error : "Não foi possível confirmar a PR. Confira no GitHub antes de tentar de novo.",
+          const done = h("button", { text: t("Close") });
+          const out = popup(t("Opening a PR"), h("p", {
+            text: typeof error === "string" ? error : t("Could not confirm the PR. Check GitHub before trying again."),
           }), done);
           done.onclick = () => out.close();
         } finally {

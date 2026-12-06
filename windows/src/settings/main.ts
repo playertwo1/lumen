@@ -1026,7 +1026,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   { id: "integration_github", name: "GitHub", color: "#F4505E",
     fields: [
       { key: "github-token", label: N_("Token"), placeholder: "ghp_…", secret: true },
-      { key: "github-pr-token", label: "Token opcional para PR em rascunho", placeholder: "github_pat_…", secret: true },
+      { key: "github-pr-token", label: N_("Optional token for draft PRs"), placeholder: "github_pat_…", secret: true },
     ],
     hint: N_("Classic token with the repo scope, or fine-grained with read access to Pull requests, Commit statuses and Actions.") },
   { id: "integration_gitlab", name: "GitLab", color: "#FC6D26",
