@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.49",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Tarefas pelo chat" },
+          "detail": { "pt-BR": "Peça para buscar, propor e concluir tarefas. Promessas dos Avisos viram tarefa com um clique." }
+        },
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Contexto da tela no chat" },
+          "detail": { "pt-BR": "O recorte da tela segue com a pergunta para Claude, ChatGPT e compatíveis." }
+        },
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Ditado com Alt esquerdo" },
+          "detail": { "pt-BR": "O Alt esquerdo não abre mais o menu do aplicativo nem engole o Ctrl+V." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Limpeza do e-mail com Desfazer" },
+          "detail": { "pt-BR": "Se a limpeza em lote for interrompida, o Desfazer continua disponível ao reabrir." }
+        }
+      ]
+    },
+    {
       "version": "0.7.48",
       "items": [
         {
