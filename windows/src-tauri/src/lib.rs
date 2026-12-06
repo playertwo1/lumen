@@ -246,6 +246,10 @@ fn language_changed(app: &AppHandle) {
 fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: Option<f64>, height: Option<f64>) {
     let pref = shared.settings.lock().unwrap().screen.clone();
     shared.gate.collapsed.store(collapsed, Ordering::Relaxed);
+    // A folded island is never the big panel's: it comes back at the usual size.
+    if collapsed {
+        island::set_big(false);
+    }
     // An older page sends no size: the wake strip, as before.
     let size = island::clamp_collapsed((width.unwrap_or(island::STRIP_W), height.unwrap_or(island::STRIP_H)));
     *shared.gate.collapsed_size.lock().unwrap() = size;
@@ -1438,20 +1442,18 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
-            painel::painel_toggle,
-            painel::painel_close,
-            painel::painel_shown,
+            painel::painel_expandir,
+            painel::painel_tamanho,
+            painel::painel_recolher,
             painel::painel_board,
             painel::painel_messages,
             painel::painel_approve,
-            painel::painel_agentes_publicar,
-            painel::painel_agentes,
-            painel::painel_agente_abrir,
-            painel::painel_agente_cartao,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
             mail::painel::painel_mail_open,
+            mail::painel::painel_mail_delete,
+            mail::painel::painel_mail_desfazer,
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
@@ -1578,8 +1580,6 @@ pub fn run() {
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
-            // The big panel too: a window made after the island comes up blank.
-            painel::setup(&handle);
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
             flow::setup(&handle);

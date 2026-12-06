@@ -9429,6 +9429,90 @@
     },
     "Attachments": {
       "pt-BR": "Anexos"
+    },
+    "Conversations": {
+      "pt-BR": "Conversas"
+    },
+    "E-mails": {
+      "pt-BR": "E-mails"
+    },
+    "Esc or click the character to close": {
+      "pt-BR": "Esc ou clique no personagem para fechar"
+    },
+    "Suggested reply": {
+      "pt-BR": "Resposta sugerida"
+    },
+    "Summarize inbox": {
+      "pt-BR": "Resumir caixa"
+    },
+    "Run triage": {
+      "pt-BR": "Fazer triagem"
+    },
+    "Delete e-mail": {
+      "pt-BR": "Excluir"
+    },
+    "Reply as draft": {
+      "pt-BR": "Responder em rascunho"
+    },
+    "Sessions": {
+      "pt-BR": "Sessões"
+    },
+    "Working": {
+      "pt-BR": "Trabalhando"
+    },
+    "Waiting": {
+      "pt-BR": "Aguardando"
+    },
+    "Ended": {
+      "pt-BR": "Terminou"
+    },
+    "Session activity": {
+      "pt-BR": "Atividade da sessão"
+    },
+    "Permission requested": {
+      "pt-BR": "Permissão solicitada"
+    },
+    "Messages analyzed: {n}": {
+      "pt-BR": "Mensagens analisadas: {n}"
+    },
+    "Inbox summary": {
+      "pt-BR": "Resumo da caixa de entrada"
+    },
+    "MailCraft triage": {
+      "pt-BR": "Triagem do MailCraft"
+    },
+    "Review": {
+      "pt-BR": "Revisar"
+    },
+    "Keep": {
+      "pt-BR": "Manter"
+    },
+    "All messages": {
+      "pt-BR": "Todas"
+    },
+    "Important ones": {
+      "pt-BR": "Importantes"
+    },
+    "Summarizing the inbox…": {
+      "pt-BR": "Resumindo a caixa de entrada…"
+    },
+    "Running the triage…": {
+      "pt-BR": "Fazendo a triagem…"
+    },
+    "Moved to Deleted items.": {
+      "pt-BR": "Movido para Excluídos."
+    },
+    "Back in the inbox.": {
+      "pt-BR": "De volta à Caixa de entrada."
+    },
+    "No activity recorded yet.": {
+      "pt-BR": "Nenhuma atividade registrada ainda."
+    },
+    "Delete e-mail?": {
+      "pt-BR": "Excluir?"
+    },
+    "Session completed": {
+      "pt-BR": "Sessão concluída"
     }
   }
 }

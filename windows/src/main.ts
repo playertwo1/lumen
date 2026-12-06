@@ -13,7 +13,7 @@ import { registerVoiceHandlers } from "./island/voice";
 import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerPainel } from "./island/painel";
+import "./painel/painel.css";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
@@ -117,6 +117,7 @@ async function main() {
   await onEvent<null>("screen-changed", async () => {
     await checkZoom();
     void Bridge.reposition();
+    void island.refreshPainelSize();
     island.ensureRunning();
   });
 
@@ -186,7 +187,6 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
-  registerPainel(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
   // Rust may have read Spotify before this page listened: ask once.
