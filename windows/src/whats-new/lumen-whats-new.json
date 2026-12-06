@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.50",
+      "items": [
+        {
+          "icon": "terminal",
+          "title": { "pt-BR": "Delegar código pelo chat" },
+          "detail": { "pt-BR": "Peça no chat e o Lumen abre o Claude Code ou o Codex num projeto da lista, com um clique seu." }
+        },
+        {
+          "icon": "puzzle",
+          "title": { "pt-BR": "Ajudantes de repositório" },
+          "detail": { "pt-BR": "Revisor de PR, triagem de issue e conserta CI, por repositório. Tudo desligado por padrão." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Publicar só com o seu clique" },
+          "detail": { "pt-BR": "Comentários e PR em rascunho saem com clique; o recibo só vem depois de ler de volta do GitHub." }
+        },
+        {
+          "icon": "bug",
+          "title": { "pt-BR": "Correção de CI em rascunho" },
+          "detail": { "pt-BR": "Quando a main falha, o cartão traz o diff e abre um PR em rascunho. O token precisa de Contents." }
+        }
+      ]
+    },
+    {
       "version": "0.7.49",
       "items": [
         {
