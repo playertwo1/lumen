@@ -9,6 +9,10 @@ use serde::Serialize;
 use tauri::Emitter;
 
 const KEEP: usize = 20;
+const POLL: std::time::Duration = std::time::Duration::from_millis(200);
+const SNIP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// How long the wait goes on after the snip overlay closes: the PNG reaches the clipboard a little later.
+const SNIP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -96,21 +100,44 @@ fn run(app: &tauri::AppHandle) {
 
 /// Blocks until the snip ends or three minutes pass. True when the clipboard changed.
 fn wait_for_snip(before: u32) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let start = std::time::Instant::now();
+    wait_for_snip_with(
+        before,
+        clipboard_sequence,
+        snip_overlay_open,
+        std::thread::sleep,
+        || start.elapsed(),
+    )
+}
+
+/// The wait itself, with the clipboard, the overlay, the pause and the clock passed in.
+fn wait_for_snip_with(
+    before: u32,
+    mut sequence: impl FnMut() -> u32,
+    mut overlay_open: impl FnMut() -> bool,
+    mut pause: impl FnMut(std::time::Duration),
+    mut elapsed: impl FnMut() -> std::time::Duration,
+) -> bool {
     let mut saw = false;
+    let mut closed_at = None;
     loop {
-        if clipboard_sequence() != before {
+        if sequence() != before {
             return true;
         }
-        if snip_overlay_open() {
+        if overlay_open() {
             saw = true;
+            closed_at = None;
         } else if saw {
-            return false;
+            // The overlay closed, but the sequence changes a moment later: keep looking for a while.
+            let since = *closed_at.get_or_insert_with(&mut elapsed);
+            if elapsed().saturating_sub(since) >= SNIP_GRACE {
+                return false;
+            }
         }
-        if std::time::Instant::now() >= deadline {
-            return clipboard_sequence() != before;
+        if elapsed() >= SNIP_TIMEOUT {
+            return sequence() != before;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        pause(POLL);
     }
 }
 
@@ -352,6 +379,60 @@ mod tests {
         assert!(!snip_kept(true, None));
         assert!(!snip_kept(true, Some(b"not a png")));
         assert!(snip_kept(true, Some(&png())));
+    }
+
+    /// A fake world for `wait_for_snip_with`: the clipboard sequence and the overlay change
+    /// at chosen polls, and the clock only moves when the wait pauses.
+    fn wait_in_fake_world(
+        sequence_changes_at: Option<u32>,
+        overlay_open_until: u32,
+        limit_polls: u32,
+    ) -> (bool, u32) {
+        use std::cell::Cell;
+        let polls = Cell::new(0u32);
+        let slept = Cell::new(std::time::Duration::ZERO);
+        let changed = wait_for_snip_with(
+            7,
+            || {
+                let n = polls.get();
+                polls.set(n + 1);
+                assert!(n < limit_polls, "the wait never ended");
+                if sequence_changes_at.is_some_and(|at| n >= at) { 8 } else { 7 }
+            },
+            || polls.get() <= overlay_open_until,
+            |d| slept.set(slept.get() + d),
+            || slept.get(),
+        );
+        (changed, polls.get())
+    }
+
+    #[test]
+    fn the_overlay_closing_does_not_end_the_wait_before_the_png_is_published() {
+        // The overlay is up for 5 polls and gone; the clipboard changes shortly after it closes.
+        let (changed, _) = wait_in_fake_world(Some(12), 5, 400);
+        assert!(changed, "the sequence change after the overlay closed was missed");
+    }
+
+    #[test]
+    fn esc_ends_the_wait_only_after_the_grace_period() {
+        let (changed, polls) = wait_in_fake_world(None, 5, 400);
+        assert!(!changed);
+        let grace_polls = (SNIP_GRACE.as_millis() / POLL.as_millis()) as u32;
+        assert!(polls >= 5 + grace_polls, "gave up before the grace period: {polls}");
+        assert!(polls <= 5 + grace_polls + 4, "kept waiting past the grace period: {polls}");
+    }
+
+    #[test]
+    fn a_change_during_the_overlay_ends_the_wait_at_once() {
+        let (changed, polls) = wait_in_fake_world(Some(2), 50, 400);
+        assert!(changed);
+        assert!(polls <= 3);
+    }
+
+    #[test]
+    fn a_snip_that_never_shows_an_overlay_times_out_with_no_change() {
+        let (changed, _) = wait_in_fake_world(None, 0, 2000);
+        assert!(!changed);
     }
 
     #[test]
