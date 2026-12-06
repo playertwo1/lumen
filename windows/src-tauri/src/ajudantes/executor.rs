@@ -109,6 +109,8 @@ pub struct Resultado {
     pub motivo: &'static str,
     pub texto: String,
     pub terminou: bool,
+    /// As mudanças que o CLI deixou na worktree (só quando se pediu `executar_com_diff`); vazio sem mudança.
+    pub diff: String,
 }
 
 fn referencia_valida(r: &str) -> bool {
@@ -248,6 +250,17 @@ fn limitar(texto: &str) -> String {
 
 /// Cria a worktree, roda o CLI e remove a worktree, mesmo se o CLI falhar. Devolve só o texto do CLI.
 pub fn executar(proc_: &dyn Processos, base: &Path, p: &Pedido) -> Result<Resultado, Erro> {
+    executar_interno(proc_, base, p, false)
+}
+
+/// Como `executar`, e antes de remover a worktree lê o que o CLI mudou nela (`git add -A` e
+/// `git diff --cached`, só leitura da worktree): é a proposta de correção do conserta CI (J12.5). Nada
+/// é commitado nem enviado; a worktree some do mesmo jeito.
+pub fn executar_com_diff(proc_: &dyn Processos, base: &Path, p: &Pedido) -> Result<Resultado, Erro> {
+    executar_interno(proc_, base, p, true)
+}
+
+fn executar_interno(proc_: &dyn Processos, base: &Path, p: &Pedido, com_diff: bool) -> Result<Resultado, Erro> {
     let pasta = pasta_da_worktree(base, p)?;
     let (claude, codex) = proc_.cotas();
     let escolha = escolher(p.preferencia, &proc_.agentes_instalados(), claude, codex).map_err(|e| Erro::SemAgente(e.to_string()))?;
@@ -271,12 +284,26 @@ pub fn executar(proc_: &dyn Processos, base: &Path, p: &Pedido) -> Result<Result
     let cli = Comando { programa, args, dir: pasta.clone(), remover: amb.0.clone(), definir: amb.1.clone(), prazo: p.ajudante.limites().prazo };
     let rodou = proc_.rodar(&cli);
 
+    // O diff sai antes de a worktree sumir. Falha ao ler o diff é diff vazio, nunca erro do ajudante.
+    let mut diff = String::new();
+    if com_diff && rodou.is_ok() {
+        let marcar = comando_git(&git, &amb, &["add", "-A"], &pasta);
+        if proc_.rodar(&marcar).is_ok_and(|s| s.codigo == Some(0)) {
+            let ler = comando_git(&git, &amb, &["diff", "--cached", "--no-color", "--no-ext-diff"], &pasta);
+            if let Ok(s) = proc_.rodar(&ler) {
+                if s.codigo == Some(0) {
+                    diff = limitar(&s.texto);
+                }
+            }
+        }
+    }
+
     // A worktree some sempre, com ou sem sucesso do CLI.
     let remover_wt = comando_git(&git, &amb, &["worktree", "remove", "--force", &pasta_txt], &p.repo_local);
     let _ = proc_.rodar(&remover_wt);
 
     match rodou {
-        Ok(s) => Ok(Resultado { agente: escolha.agente, motivo: escolha.motivo, terminou: s.codigo == Some(0), texto: limitar(&s.texto) }),
+        Ok(s) => Ok(Resultado { agente: escolha.agente, motivo: escolha.motivo, terminou: s.codigo == Some(0), texto: limitar(&s.texto), diff }),
         Err(e) => Err(Erro::Cli(e)),
     }
 }
@@ -487,6 +514,35 @@ mod tests {
             assert_eq!(chamadas[0].dir, dono());
             assert!(chamadas[1].dir.starts_with(base()));
         }
+    }
+
+    #[test]
+    fn com_diff_le_as_mudancas_antes_de_remover_a_worktree_e_sem_enviar_nada() {
+        let fake = Fake::default();
+        let r = executar_com_diff(&fake, &base(), &pedido()).unwrap();
+        assert!(!r.diff.is_empty());
+        let chamadas = fake.chamadas.borrow();
+        let git: Vec<String> = chamadas.iter().filter(|c| c.programa == Path::new("git")).map(|c| c.args.join(" ")).collect();
+        assert!(git[0].contains("worktree add"), "{git:?}");
+        assert!(git[1].ends_with("add -A") && git[2].ends_with("diff --cached --no-color --no-ext-diff"), "{git:?}");
+        assert!(git[3].contains("worktree remove --force"), "{git:?}");
+        for c in chamadas.iter() {
+            assert!(!c.args.iter().any(|a| a == "push" || a == "commit" || a == "fetch" || a == "remote"), "{:?}", c.args);
+        }
+        // Sem pedir o diff, nada de add nem diff, e o resultado vem sem ele.
+        let fake2 = Fake::default();
+        let r2 = executar(&fake2, &base(), &pedido()).unwrap();
+        assert!(r2.diff.is_empty());
+        assert_eq!(fake2.chamadas.borrow().len(), 3);
+    }
+
+    #[test]
+    fn com_diff_a_falha_do_cli_nao_le_diff_e_a_worktree_some() {
+        let fake = Fake { cli_falha: true, ..Fake::default() };
+        assert!(matches!(executar_com_diff(&fake, &base(), &pedido()), Err(Erro::Cli(_))));
+        let git: Vec<String> = fake.chamadas.borrow().iter().filter(|c| c.programa == Path::new("git")).map(|c| c.args.join(" ")).collect();
+        assert_eq!(git.len(), 2, "{git:?}");
+        assert!(git[1].contains("worktree remove --force"));
     }
 
     #[test]

@@ -79,7 +79,7 @@ fn validate(d: &DraftInput) -> bool {
         && !d.body.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
 }
 
-fn api_url(parts: &[&str]) -> Url {
+pub(crate) fn api_url(parts: &[&str]) -> Url {
     let mut url = Url::parse(API).expect("fixed GitHub URL");
     url.path_segments_mut().expect("hierarchical GitHub URL").extend(parts);
     url
@@ -116,7 +116,7 @@ struct Live<'a> {
     token: String,
 }
 
-fn credentials() -> Result<(Client, String), String> {
+pub(crate) fn credentials() -> Result<(Client, String), String> {
     let token = crate::secrets::get(KEY).filter(|t| t.starts_with("github_pat_"))
         .ok_or("Configure o token dedicado para PRs em Ajustes → Integrações → GitHub.")?;
     let client = Client::builder().timeout(Duration::from_secs(20))
@@ -125,13 +125,13 @@ fn credentials() -> Result<(Client, String), String> {
     Ok((client, token))
 }
 
-fn auth(request: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuilder {
+pub(crate) fn auth(request: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuilder {
     request.bearer_auth(token).header("User-Agent", "Lumen-GitHub-Drafts")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
 }
 
-async fn read(response: Response, limit: usize) -> Result<Value, String> {
+pub(crate) async fn read(response: Response, limit: usize) -> Result<Value, String> {
     if !response.status().is_success() {
         return Err(match response.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "Verifique o token e as permissões do repositório.",

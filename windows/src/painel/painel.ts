@@ -63,7 +63,7 @@ import {
   type TriageFilter,
   type TriageTag,
 } from "../core/painel";
-import { AjudantesBridge, alvoDaProposta, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
+import { AjudantesBridge, alvoDaProposta, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { t, tl } from "../i18n/i18n";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
@@ -138,6 +138,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let agentSelected: string | null = null;
   /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
   let proposals: Proposta[] = [];
+  /** O motivo de uma publicação que não saiu, no cartão em que o dono clicou. */
+  let proposalError: { id: string; text: string } | null = null;
   let flashText = "";
   let flashUndo: (() => void) | null = null;
   let busy = false;
@@ -628,22 +630,44 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return split(pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list)), detail);
   }
 
-  /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, descartar. Nada é publicado. */
+  /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, publicar (um clique) ou descartar. */
   function proposalDetail(p: Proposta): HTMLElement[] {
     const out: HTMLElement[] = [
       h("div", { class: "pn-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
       h("div", { class: "pn-sub", text: p.titulo }),
       h("div", { class: "pn-small", text: situacaoDaProposta(p) }),
     ];
+    if (p.recibo?.link) out.push(h("div", { class: "pn-small", text: t("Link: {link}", { link: p.recibo.link }) }));
+    if (p.aviso) out.push(h("div", { class: "pn-small", text: t(p.aviso) }));
+    if (proposalError?.id === p.id) out.push(h("div", { class: "pn-small", text: proposalError.text }));
     if (!p.terminou && p.corpo) out.push(h("div", { class: "pn-small", text: t("The helper did not finish; this is what it had.") }));
     if (p.corpo) out.push(h("div", { class: "pn-code", text: p.corpo }));
+    if (p.diff) {
+      out.push(h("div", { class: "pn-small", text: t("Proposed change") }));
+      out.push(h("div", { class: "pn-code", text: p.diff }));
+      if (p.estado === "awaiting") out.push(h("div", { class: "pn-small", text: t("Opening the draft PR from this card is not available yet.") }));
+    }
     if (p.estado === "awaiting") {
-      out.push(h("div", { class: "pn-actions" }, actionButton(t("Discard"), () => {
-        void AjudantesBridge.descartar(p.id).then((r) => {
-          if (r.ok && Array.isArray(r.value)) proposals = r.value;
-          draw();
-        });
-      })));
+      const refresh = (r: { ok: boolean; value?: unknown }) => {
+        if (r.ok && Array.isArray(r.value)) proposals = r.value as Proposta[];
+        draw();
+      };
+      const buttons: HTMLElement[] = [];
+      if (podePublicar(p)) {
+        buttons.push(actionButton(t("Publish"), () => {
+          proposalError = null;
+          void AjudantesBridge.publicar(p.id).then((r) => {
+            if (!r.ok) proposalError = { id: p.id, text: r.error };
+            refresh(r);
+            // A lista pode ter mudado por baixo (outro clique ou o Autônomo): relê para o cartão mostrar o recibo.
+            void AjudantesBridge.propostas().then(refresh);
+          });
+        }));
+      }
+      buttons.push(actionButton(t("Discard"), () => {
+        void AjudantesBridge.descartar(p.id).then(refresh);
+      }));
+      out.push(h("div", { class: "pn-actions" }, ...buttons));
     }
     return out;
   }

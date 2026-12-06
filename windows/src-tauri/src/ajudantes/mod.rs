@@ -1,19 +1,22 @@
-//! J12: os ajudantes de repositório. Esta base traz a configuração por repositório (J12.1), o
-//! executor numa worktree própria (J12.2) e a lista fechada do que se pode publicar (J12.7).
+//! J12: os ajudantes de repositório: a configuração por repositório (J12.1), o executor numa worktree
+//! própria (J12.2), o revisor de PR e a triagem de issue (J12.3, J12.4), a lista fechada do que se pode
+//! publicar (J12.7), o conserta CI (J12.5) e a publicação de comentários (J12.6).
 //!
-//! Tudo desligado por padrão. Não há laço nem timer próprios: o revisor de PR (J12.3) e a triagem de
-//! issue (J12.4) rodam por um gatilho que já existe, o ciclo do vigia da J9 (no máximo uma leitura do
-//! GitHub a cada 5 minutos e só com algum ajudante ligado), ou pelo botão "Rodar agora". O resultado
-//! vira proposta na fila (`fila`), sem publicar: a publicação é a J12.6. O conserta CI e a publicação
-//! vêm nas próximas subfases.
+//! Tudo desligado por padrão. Não há laço nem timer próprios: o revisor de PR e a triagem de issue
+//! rodam por um gatilho que já existe, o ciclo do vigia da J9 (no máximo uma leitura do GitHub a cada 5
+//! minutos e só com algum ajudante ligado), ou pelo botão "Rodar agora"; o conserta CI roda quando o
+//! vigia de CI lê a main falhando. O resultado vira proposta na fila (`fila`). Comentário só sai com o
+//! clique do dono em "Publicar" ou, nos repositórios com o Autônomo ligado, sozinho (`publicar`).
 
 pub mod config;
+pub mod conserta;
 pub mod descoberta;
 pub mod executor;
 pub mod fila;
 pub mod pastas;
 pub mod pedido;
 pub mod publicacao;
+pub mod publicar;
 pub mod trabalho;
 
 use config::RepoConfig;
@@ -76,7 +79,7 @@ pub struct PastasView {
     /// As pastas das sessões, entre as quais o dono escolhe.
     pub sessoes: Vec<String>,
     pub associacoes: Vec<pastas::Associacao>,
-    /// Repositórios com revisor ou triagem ligados e sem pasta utilizável: esses não rodam.
+    /// Repositórios com revisor, triagem ou conserta CI ligados e sem pasta utilizável: esses não rodam.
     pub sem_pasta: Vec<String>,
 }
 
@@ -85,7 +88,7 @@ fn pastas_view() -> PastasView {
     let associacoes = pastas::carregar_de(&dir);
     let sem_pasta = config::carregar_de(&dir)
         .into_iter()
-        .filter(|c| (c.revisor || c.triagem) && pastas::pasta_de(&associacoes, &c.repo, &pastas::e_repositorio_git).is_none())
+        .filter(|c| (c.revisor || c.triagem || c.conserta_ci) && pastas::pasta_de(&associacoes, &c.repo, &pastas::e_repositorio_git).is_none())
         .map(|c| c.repo)
         .collect();
     PastasView { sessoes: crate::delegar::projetos(), associacoes, sem_pasta }
@@ -132,6 +135,16 @@ pub fn ajudantes_descartar(window: WebviewWindow, id: String) -> Result<Vec<fila
     fila::com_fila(|f| f.descartar(&id, agora()).map(|()| f.lista(agora()))).map_err(str::to_string)
 }
 
+/// O dono clicou em "Publicar" num cartão de comentário: um POST só, lido de volta, e o recibo com o
+/// link. Devolve a lista já atualizada. PR em rascunho não passa por aqui.
+#[tauri::command]
+pub async fn ajudantes_publicar(window: WebviewWindow, id: String) -> Result<Vec<fila::Proposta>, String> {
+    hub_ou_ilha(&window)?;
+    let live = publicar::Live::novo()?;
+    publicar::por_clique(&live, &fila::FILA, &id, agora()).await.map_err(str::to_string)?;
+    Ok(fila::com_fila(|f| f.lista(agora())))
+}
+
 /// "Rodar agora": lê o GitHub e roda o que houver de novo, em segundo plano. Devolve na hora.
 #[tauri::command]
 pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
@@ -175,6 +188,61 @@ impl Drop for Soltar {
     }
 }
 
+static CI_RODANDO: AtomicBool = AtomicBool::new(false);
+
+struct SoltarCi;
+impl Drop for SoltarCi {
+    fn drop(&mut self) {
+        CI_RODANDO.store(false, Ordering::Release);
+    }
+}
+
+/// Chamado pelo ciclo do vigia com o que ele leu dos CIs (repositório e última execução). Barato: sem
+/// leitura, ou sem nenhum conserta CI ligado, só lê o arquivo de configuração e volta. Só a execução
+/// falha da main, num repositório ligado e ainda não tratada, vira um disparo.
+pub fn ao_ler_ci(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>) {
+    if lidos.is_empty() || !config::carregar_de(&config::dir()).iter().any(|c| c.conserta_ci) {
+        return;
+    }
+    if CI_RODANDO.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _soltar = SoltarCi;
+        if let Err(e) = rodar_conserta(&app, lidos).await {
+            crate::log::line(format!("ajudantes: conserta CI não rodou ({e})"));
+        }
+    });
+}
+
+async fn rodar_conserta(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>) -> Result<(), String> {
+    let dir = config::dir();
+    let cfg = config::carregar_de(&dir);
+    let assoc = pastas::carregar_de(&dir);
+    let mut tratados = descoberta::Tratados::carregar_arquivo(&dir, conserta::ARQUIVO_TRATADOS);
+    let disparos = conserta::planejar(&cfg, &lidos, &tratados, &|repo| pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git));
+    for d in disparos {
+        // O log da falha, pelo `gh` do dono (só leitura); sem ele o ajudante investiga só pelo código.
+        let log = crate::vigia::ci::failed_log(&d.repo, d.run_id).await.unwrap_or_default();
+        let ms = u64::try_from(SystemClock.now_ms()).unwrap_or(0);
+        let d2 = d.clone();
+        let desfecho = tauri::async_runtime::spawn_blocking(move || conserta::rodar_um(&executor::Real, &crate::settings::local_dir(), &d2, &log, ms))
+            .await
+            .map_err(|_| "a rodada foi interrompida".to_string())?;
+        crate::log::line(conserta::linha_de_registro(&d, &desfecho));
+        let segue = fila::com_fila(|f| conserta::aplicar(f, &mut tratados, &d, desfecho, ms));
+        if let Err(e) = tratados.salvar_arquivo(&dir, conserta::ARQUIVO_TRATADOS) {
+            crate::log::line(format!("ajudantes: não gravei as execuções tratadas ({e})"));
+        }
+        let _ = app.emit("ajudantes-changed", ());
+        if !segue {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Dispara uma rodada em segundo plano. `false` se já há uma.
 fn iniciar(app: &AppHandle) -> bool {
     if RODANDO.swap(true, Ordering::AcqRel) {
@@ -209,22 +277,55 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let novos = tauri::async_runtime::spawn_blocking(move || {
         let base = crate::settings::local_dir();
         let mut contagem = trabalho::Contagem::default();
+        let mut novos: Vec<String> = Vec::new();
         let ms = u64::try_from(agora_ms).unwrap_or(0);
         trabalho::rodar_todos(&executor::Real, &base, &plano.trabalhos, ms, &mut |t, d| {
             crate::log::line(trabalho::linha_de_registro(t, &d));
-            let segue = fila::com_fila(|f| trabalho::aplicar(f, &mut tratados, t, d, ms, &mut contagem));
+            let com_texto = matches!(d, trabalho::Desfecho::Texto { terminou: true, .. });
+            let segue = fila::com_fila(|f| {
+                let segue = trabalho::aplicar(f, &mut tratados, t, d, ms, &mut contagem);
+                if com_texto {
+                    novos.extend(f.id_de(&t.item.repo, t.item.numero, t.ajudante()));
+                }
+                segue
+            });
             if let Err(e) = tratados.salvar_em(&dir) {
                 crate::log::line(format!("ajudantes: não gravei os itens tratados ({e})"));
             }
             let _ = app2.emit("ajudantes-changed", ());
             segue
         });
+        novos
     })
     .await
-    .map_err(|_| "a rodada foi interrompida".to_string())
+    .map_err(|_| "a rodada foi interrompida".to_string())?;
+    publicar_os_do_autonomo(app, novos).await;
+    Ok(())
+}
+
+/// Nos repositórios com o Autônomo ligado, o comentário novo sai sozinho (até 10 por dia); nos outros, ou
+/// passado o limite, o cartão fica esperando o clique do dono. Sem token do dono nada sai.
+async fn publicar_os_do_autonomo(app: &AppHandle, ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let cfg = config::carregar_de(&config::dir());
+    if !cfg.iter().any(|c| c.autonomo) {
+        return;
+    }
+    let Ok(live) = publicar::Live::novo() else { return };
+    let dir = config::dir();
+    for id in ids {
+        let ms = agora();
+        let Some(repo) = fila::com_fila(|f| f.lista(ms).into_iter().find(|c| c.id == id).map(|c| c.repo)) else { continue };
+        let autonomo = config::autonomo_ligado(&cfg, &repo);
+        let dia = crate::proativo::motor::day_string(i64::try_from(ms).unwrap_or(0), crate::tasks::model::TODO_TIME_ZONE);
+        publicar::automatico(&live, &fila::FILA, &dir, autonomo, &dia, &id, ms).await;
+        let _ = app.emit("ajudantes-changed", ());
+    }
 }
 
 #[cfg(test)]
@@ -232,14 +333,14 @@ mod tests {
     #[test]
     fn os_comandos_so_atendem_o_hub_e_estao_registrados() {
         let lib = include_str!("../lib.rs");
-        let todos = ["ajudantes_listar", "ajudantes_gravar", "ajudantes_remover", "ajudantes_pastas", "ajudantes_associar", "ajudantes_propostas", "ajudantes_descartar", "ajudantes_rodar_agora"];
+        let todos = ["ajudantes_listar", "ajudantes_gravar", "ajudantes_remover", "ajudantes_pastas", "ajudantes_associar", "ajudantes_propostas", "ajudantes_descartar", "ajudantes_publicar", "ajudantes_rodar_agora"];
         for comando in todos {
             assert!(lib.contains(&format!("ajudantes::{comando}")), "{comando} não está registrado");
         }
         let codigo = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         // Configuração, pastas e "Rodar agora": só o Hub. As propostas também aparecem na ilha (aba Agentes).
         assert_eq!(codigo.matches("so_hub(&window)?;").count(), 6);
-        assert_eq!(codigo.matches("hub_ou_ilha(&window)?;").count(), 2);
+        assert_eq!(codigo.matches("hub_ou_ilha(&window)?;").count(), 3);
         assert_eq!(codigo.matches("#[tauri::command]").count(), todos.len());
     }
 
@@ -250,6 +351,7 @@ mod tests {
             ("mod", include_str!("mod.rs")),
             ("descoberta", include_str!("descoberta.rs")),
             ("fila", include_str!("fila.rs")),
+            ("conserta", include_str!("conserta.rs")),
             ("pastas", include_str!("pastas.rs")),
             ("pedido", include_str!("pedido.rs")),
             ("trabalho", include_str!("trabalho.rs")),
@@ -271,6 +373,36 @@ mod tests {
     fn o_vigia_so_chama_o_gatilho_dos_ajudantes() {
         let vigia = include_str!("../vigia/mod.rs").split("#[cfg(test)]").next().unwrap();
         assert!(vigia.contains("crate::ajudantes::tick(app)"));
+        assert!(vigia.contains("crate::ajudantes::ao_ler_ci(app,"));
         assert!(vigia.contains("crate::ajudantes::algum_ligado()"));
+    }
+
+    #[test]
+    fn nenhum_codigo_dos_ajudantes_envia_branch_nem_mexe_na_principal() {
+        // O Lumen não envia branch (nem a nova, nem a main) nem faz commit: o conserta CI só propõe o diff.
+        let proibidos = [["\"pu", "sh\""].concat(), ["\"com", "mit\""].concat(), ["--for", "ce-with-lease"].concat(), ["\"check", "out\""].concat()];
+        for (nome, fonte) in [
+            ("config", include_str!("config.rs")),
+            ("conserta", include_str!("conserta.rs")),
+            ("descoberta", include_str!("descoberta.rs")),
+            ("executor", include_str!("executor.rs")),
+            ("fila", include_str!("fila.rs")),
+            ("mod", include_str!("mod.rs")),
+            ("pastas", include_str!("pastas.rs")),
+            ("pedido", include_str!("pedido.rs")),
+            ("publicacao", include_str!("publicacao.rs")),
+            ("publicar", include_str!("publicar.rs")),
+            ("trabalho", include_str!("trabalho.rs")),
+        ] {
+            let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+            for p in &proibidos {
+                assert!(!codigo.contains(p.as_str()), "{nome}.rs usa {p}");
+            }
+        }
+        // Só o executor abre processo, e só os do `git` que ele mesmo monta.
+        for (nome, fonte) in [("conserta", include_str!("conserta.rs")), ("publicar", include_str!("publicar.rs")), ("trabalho", include_str!("trabalho.rs")), ("fila", include_str!("fila.rs"))] {
+            let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+            assert!(!codigo.contains("Command::new"), "{nome}.rs abre processo");
+        }
     }
 }

@@ -46,11 +46,16 @@ pub struct CiInfo {
     /// Os 7 primeiros caracteres do commit.
     pub sha: String,
     pub workflow: String,
+    /// A branch da execução (só letras, números e `-_./`, até 100 caracteres), ou vazio. O conserta CI
+    /// (J12.5) só age quando é a main.
+    pub branch: String,
+    /// O número da execução no GitHub (0 se não se leu), para o conserta CI pedir o log da falha.
+    pub run_id: i64,
 }
 
 impl CiInfo {
     pub fn unknown() -> CiInfo {
-        CiInfo { state: CiState::Unknown, run_key: String::new(), sha: String::new(), workflow: String::new() }
+        CiInfo { state: CiState::Unknown, run_key: String::new(), sha: String::new(), workflow: String::new(), branch: String::new(), run_id: 0 }
     }
 }
 
@@ -77,7 +82,8 @@ pub fn parse_runs(json: &str) -> CiInfo {
     let Some(id) = run.get("databaseId").and_then(Value::as_i64) else { return CiInfo::unknown() };
     let sha: String = text("headSha").chars().filter(char::is_ascii_hexdigit).take(7).collect();
     let workflow: String = text("workflowName").chars().filter(|c| !c.is_control()).take(MAX_WORKFLOW_CHARS).collect();
-    CiInfo { state: state_of(text("status"), text("conclusion")), run_key: hash_id("ci", &id.to_string()), sha, workflow }
+    let branch: String = text("headBranch").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')).take(100).collect();
+    CiInfo { state: state_of(text("status"), text("conclusion")), run_key: hash_id("ci", &id.to_string()), sha, workflow, branch, run_id: id }
 }
 
 /// O que o `gh` devolveu (ou `None` se não rodou, falhou ou estourou o prazo) vira o resultado.
@@ -90,7 +96,7 @@ pub fn info_of(output: Option<&str>) -> CiInfo {
 async fn gh_output(repo: &str) -> Option<String> {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("gh");
-    cmd.args(["run", "list", "--repo", repo, "--limit", "1", "--json", "databaseId,status,conclusion,headSha,workflowName"])
+    cmd.args(["run", "list", "--repo", repo, "--limit", "1", "--json", "databaseId,status,conclusion,headSha,workflowName,headBranch"])
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
@@ -109,6 +115,44 @@ async fn gh_output(repo: &str) -> Option<String> {
 /// A última execução do repositório, pelo `gh` do dono.
 pub async fn latest(repo: &str) -> CiInfo {
     info_of(gh_output(repo).await.as_deref())
+}
+
+/// Quanto do log da falha vai ao ajudante (o fim, onde costuma estar o erro).
+pub const MAX_LOG: usize = 12_000;
+
+/// Os argumentos de `gh run view --log-failed`: só leitura, repositório já validado.
+pub fn log_args(repo: &str, run_id: i64) -> Vec<String> {
+    ["run", "view", &run_id.to_string(), "--repo", repo, "--log-failed"].iter().map(|s| (*s).to_string()).collect()
+}
+
+/// O fim do log, sem caracteres de controle e cortado em `MAX_LOG` caracteres.
+pub fn cauda_do_log(bruto: &str) -> String {
+    let limpo: Vec<char> = bruto.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let ini = limpo.len().saturating_sub(MAX_LOG);
+    limpo[ini..].iter().collect()
+}
+
+/// O log dos passos que falharam, pelo `gh` do dono (só leitura, mesmo prazo). Qualquer erro é `None`.
+pub async fn failed_log(repo: &str, run_id: i64) -> Option<String> {
+    use std::process::Stdio;
+    if run_id <= 0 {
+        return None;
+    }
+    let mut cmd = tokio::process::Command::new("gh");
+    cmd.args(log_args(repo, run_id))
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(GH_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(cauda_do_log(&String::from_utf8_lossy(&out.stdout)))
 }
 
 #[cfg(test)]
@@ -148,6 +192,26 @@ mod tests {
         for garbage in ["", "error connecting to api.github.com", "{\"message\":\"Bad credentials\"}", "[{}]", "[{\"databaseId\":\"x\"}]"] {
             assert_eq!(info_of(Some(garbage)).state, CiState::Unknown, "{garbage}");
         }
+    }
+
+    #[test]
+    fn the_branch_and_the_run_number_are_read_for_the_ci_fixer() {
+        let json = r#"[{"databaseId":77,"status":"completed","conclusion":"failure","headSha":"abcdef0123","workflowName":"CI","headBranch":"main"}]"#;
+        let info = parse_runs(json);
+        assert_eq!((info.branch.as_str(), info.run_id), ("main", 77));
+        let sujo = r#"[{"databaseId":1,"status":"completed","conclusion":"failure","headSha":"ab","workflowName":"CI","headBranch":"x; rm -rf /"}]"#;
+        assert_eq!(parse_runs(sujo).branch, "xrm-rf/");
+        assert_eq!(parse_runs(&run("completed", "failure")).branch, "", "sem o campo, sem branch");
+    }
+
+    #[test]
+    fn the_failed_log_is_read_only_and_only_its_tail_goes_on() {
+        let a = log_args("dono/repo", 77);
+        assert_eq!(a, ["run", "view", "77", "--repo", "dono/repo", "--log-failed"]);
+        let longo = format!("{}FIM\u{7}", "x".repeat(MAX_LOG * 2));
+        let c = cauda_do_log(&longo);
+        assert_eq!(c.chars().count(), MAX_LOG);
+        assert!(c.ends_with("FIM"));
     }
 
     #[test]

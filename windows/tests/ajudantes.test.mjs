@@ -122,7 +122,7 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   internals.invoke = originalInvoke;
 });
 
-test("o campo da pasta aparece só para revisor e triagem, vem de uma lista e só grava com a escolha do dono", async () => {
+test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma lista e só grava com a escolha do dono", async () => {
   const calls = [];
   const pasta = "C:/sintetico/copia";
   let assoc = [];
@@ -143,7 +143,7 @@ test("o campo da pasta aparece só para revisor e triagem, vem de uma lista e s�
   await flush();
   assert.deepEqual(calls.map((c) => c[0]), ["ajudantes_listar", "ajudantes_pastas"]);
   const selects = page.find("select");
-  assert.equal(selects.length, 1, "só o repositório com revisor tem o campo; o do conserta CI não");
+  assert.equal(selects.length, 2, "o conserta CI também precisa da cópia local (a worktree nasce dela)");
   assert.match(page.textContent, /Cópia local/);
   assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
   assert.deepEqual(selects[0].children.map((o) => o.textContent), ["Sem pasta", "copia", "outra"]);
@@ -180,6 +180,16 @@ test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado"
   assert.equal(aj.tipoDaProposta({ ...base, acaoId: "comentar_pr" }), "Revisão de PR");
   assert.equal(aj.situacaoDaProposta(base), "Esperando você. Nada foi publicado.");
   assert.equal(aj.situacaoDaProposta({ ...base, estado: "failed", recibo: { desfecho: "failed", mensagem: "O ajudante não terminou (tempo ou erro do CLI).", emMs: 1, publicado: false } }), "O ajudante não terminou (tempo ou erro do CLI).");
+  // J12.5 e J12.6: o conserta CI não tem número de PR, só os comentários se publicam, e executando diz isso.
+  const ci = { ...base, ajudante: "consertaCi", acaoId: "pr_rascunho", numero: 0, diff: "diff --git a/x b/x" };
+  assert.equal(aj.alvoDaProposta(ci), "dono/repo");
+  assert.equal(aj.tipoDaProposta(ci), "Correção de CI");
+  assert.equal(aj.podePublicar(base), true);
+  assert.equal(aj.podePublicar(ci), false, "o PR em rascunho ainda não abre do cartão");
+  assert.equal(aj.podePublicar({ ...base, estado: "executing" }), false);
+  assert.equal(aj.podePublicar({ ...base, corpo: "  " }), false);
+  assert.equal(aj.situacaoDaProposta({ ...base, estado: "executing" }), "Publicando...");
+  assert.equal(aj.precisaDePasta(cfg({ consertaCi: true })), true);
   assert.equal(aj.nomeDaPasta("C:\\sintetico\\copia\\"), "copia");
   assert.equal(aj.pastaDe({ sessoes: [], associacoes: [{ repo: "Dono/Repo", pasta: "p" }], semPasta: [] }, "dono/repo"), "p");
 });
