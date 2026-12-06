@@ -5,8 +5,13 @@
       "items": [
         {
           "icon": "eye",
-          "title": { "pt-BR": "Painel grande" },
-          "detail": { "pt-BR": "Clique no personagem com a ilha aberta: WhatsApp, e-mail e agentes numa janela. Só leitura." }
+          "title": { "pt-BR": "Ilha grande" },
+          "detail": { "pt-BR": "Clique no personagem: a ilha cresce com conversas, e-mails e agentes. Nada sai sem o seu clique." }
+        },
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Resumo do dia, vigias e rotinas" },
+          "detail": { "pt-BR": "Resumo às 08:00, vigias e rotinas que você aprova. Tudo desligado até você ligar." }
         },
         {
           "icon": "sparkles",
@@ -15,13 +20,8 @@
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Atualizador avisa o limite do GitHub" },
-          "detail": { "pt-BR": "Diz até que horas tentar de novo, em vez de mostrar um erro genérico." }
-        },
-        {
-          "icon": "phone",
-          "title": { "pt-BR": "QR do WhatsApp pessoal no Hub" },
-          "detail": { "pt-BR": "O QR de pareamento da ponte pessoal aparece no Hub e se renova sozinho." }
+          "title": { "pt-BR": "Atualizador e QR do WhatsApp" },
+          "detail": { "pt-BR": "O atualizador diz até que horas tentar de novo, e o QR do WhatsApp pessoal aparece no Hub." }
         }
       ]
     },
