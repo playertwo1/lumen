@@ -70,7 +70,7 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "avisos", icon: "bolt", title: () => t("Notices") },
   { id: "vigia", icon: "clock", title: () => t("Summary and watchers") },
   { id: "rotinas", icon: "clock", title: () => t("Routines") },
-  { id: "ajudantes", icon: "terminal", title: () => "Ajudantes de repositório" },
+  { id: "ajudantes", icon: "terminal", title: () => t("Repository helpers") },
 ];
 
 const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];

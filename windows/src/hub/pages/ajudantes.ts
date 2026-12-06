@@ -18,13 +18,14 @@ import {
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
 import { button, toggle } from "../ui";
+import { t } from "../../i18n/i18n";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     ctx.hero(
       "ajudantes",
-      "Ajudantes de repositório",
-      "Revisor de PR, triagem de issue e conserta CI, ligados repositório por repositório. Tudo vem desligado. O resultado vira rascunho para você publicar; só nos repositórios com o Autônomo ligado o Lumen publica comentários sozinho, no máximo 10 por dia.",
+      t("Repository helpers"),
+      t("PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day."),
       [],
       true,
     ),
@@ -64,20 +65,20 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     card.append(h("div", { class: "av-title", text: c.repo }));
     for (const a of AJUDANTES) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c[a.id], (on) => save(comAjudante(c, a.id, on))), h("span", { text: a.nome })),
-        h("div", { class: "hub-note", text: a.nota }),
+        h("div", { class: "av-actions" }, toggle(c[a.id], (on) => save(comAjudante(c, a.id, on))), h("span", { text: t(a.nome) })),
+        h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
     if (algumLigado(c)) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on))), h("span", { text: "Autônomo" })),
-        h("div", { class: "hub-note", text: "Publica sozinho comentários em PR e issue deste repositório, com uma linha dizendo que foi o assistente, e avisa no chat próprio. PR em rascunho sempre espera o seu clique. Desligado, tudo espera o seu clique." }),
+        h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on))), h("span", { text: t("Autonomous") })),
+        h("div", { class: "hub-note", text: t("Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.") }),
       );
     } else {
-      card.append(h("div", { class: "hub-note", text: "Ligue um ajudante para poder ligar o Autônomo." }));
+      card.append(h("div", { class: "hub-note", text: t("Turn on a helper to be able to turn on Autonomous.") }));
     }
     card.append(
-      h("div", { class: "av-actions" }, button("Remover repositório", () => {
+      h("div", { class: "av-actions" }, button(t("Remove repository"), () => {
         pending = pending.filter((r) => r.toLowerCase() !== c.repo.toLowerCase());
         void AjudantesBridge.remover(c.repo).then(show);
       }, "danger", true)),
@@ -88,26 +89,26 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   function draw() {
     clear(listBox);
     listBox.append(
-      h("div", { class: "av-title", text: "Repositórios" }),
-      h("div", { class: "hub-note", text: "Um repositório que não está aqui não tem ajudante nenhum. O Lumen trabalha numa cópia própria, sem rede além do provedor do modelo, e não dispara nada ao abrir." }),
-      h("div", { class: "hub-note", text: "Nunca, nem no Autônomo: merge, push na main, aprovar PR, fechar issue, apagar branch ou enviar e-mail." }),
+      h("div", { class: "av-title", text: t("Repositories") }),
+      h("div", { class: "hub-note", text: t("A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.") }),
+      h("div", { class: "hub-note", text: t("Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.") }),
     );
     const all = cards();
-    if (all.length === 0) listBox.append(h("div", { class: "hub-note", text: "Nenhum repositório ainda." }));
+    if (all.length === 0) listBox.append(h("div", { class: "hub-note", text: t("No repository yet.") }));
     for (const c of all) listBox.append(repoCard(c));
     drawAdd();
   }
 
   function drawAdd() {
     clear(addBox);
-    const input = h("input", { type: "text", class: "hub-input", placeholder: "dono/repositório", "aria-label": "Repositório (dono/nome)", value: typed }) as HTMLInputElement;
+    const input = h("input", { type: "text", class: "hub-input", placeholder: t("owner/repository"), "aria-label": t("Repository (owner/name)"), value: typed }) as HTMLInputElement;
     input.addEventListener("input", () => {
       typed = input.value;
     });
     addBox.append(
-      h("div", { class: "av-title", text: "Adicionar um repositório" }),
+      h("div", { class: "av-title", text: t("Add a repository") }),
       input,
-      h("div", { class: "av-actions" }, button("Adicionar", add, "primary", true)),
+      h("div", { class: "av-actions" }, button(t("Add"), add, "primary", true)),
     );
   }
 
@@ -118,7 +119,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     if (cards().length >= MAX_REPOS) {
-      message.textContent = "O limite de repositórios foi atingido.";
+      message.textContent = t("The repository limit was reached.");
       return;
     }
     message.textContent = "";

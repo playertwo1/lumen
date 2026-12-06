@@ -104,7 +104,7 @@ pub fn aplicar(lista: &mut Vec<RepoConfig>, nova: RepoConfig) -> Result<(), &'st
         (None, true) => {}
         (None, false) => {
             if lista.len() >= MAX_REPOS {
-                return Err("limite de repositórios atingido");
+                return Err("Repository limit reached.");
             }
             lista.push(nova);
         }

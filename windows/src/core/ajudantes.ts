@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
+import { N_, t } from "../i18n/i18n";
 
 export interface RepoConfig {
   repo: string;
@@ -18,9 +19,9 @@ export type AjudanteId = "revisor" | "triagem" | "consertaCi";
 export type AjudantesResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export const AJUDANTES: { id: AjudanteId; nome: string; nota: string }[] = [
-  { id: "revisor", nome: "Revisor de PR", nota: "Revisa cada PR novo, no idioma do PR." },
-  { id: "triagem", nome: "Triagem de issue", nota: "Diz o que falta numa issue nova ou se ela é duplicada." },
-  { id: "consertaCi", nome: "Conserta CI", nota: "Quando o CI da main falha, deixa uma PR em rascunho com a correção." },
+  { id: "revisor", nome: N_("PR reviewer"), nota: N_("Reviews each new PR, in the PR's language.") },
+  { id: "triagem", nome: N_("Issue triage"), nota: N_("Says what a new issue is missing or whether it is a duplicate.") },
+  { id: "consertaCi", nome: N_("CI fixer"), nota: N_("When CI on main fails, leaves a draft PR with the fix.") },
 ];
 
 export const MAX_REPOS = 30;
@@ -29,7 +30,7 @@ export const MAX_REPOS = 30;
 export function repoError(raw: string): string | null {
   const parts = raw.trim().split("/");
   const ok = (p: string) => /^[A-Za-z0-9._-]{1,100}$/.test(p) && !p.startsWith("-") && p !== "." && p !== "..";
-  if (parts.length !== 2 || !ok(parts[0]) || !ok(parts[1])) return "Use o formato dono/repositório.";
+  if (parts.length !== 2 || !ok(parts[0]) || !ok(parts[1])) return t("Use the owner/repository format.");
   return null;
 }
 
@@ -51,12 +52,15 @@ export function comAutonomo(c: RepoConfig, on: boolean): RepoConfig {
   return { ...c, autonomo: on && algumLigado(c) };
 }
 
+// A mensagem que o Rust devolve já é a chave em inglês; N_ a deixa à vista do teste de i18n.
+export const ERRO_DO_RUST = N_("Repository limit reached.");
+
 async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<AjudantesResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
+  if (!IS_TAURI) return { ok: false, error: t("Available only in the app.") };
   try {
     return { ok: true, value: await invoke<T>(cmd, args) };
   } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
+    return { ok: false, error: t(typeof err === "string" ? err : N_("Could not reach the app.")) };
   }
 }
 

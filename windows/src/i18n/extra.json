@@ -9891,6 +9891,75 @@
     },
     "Optional token for draft PRs": {
       "pt-BR": "Token opcional para PR em rascunho"
+    },
+    "Repository helpers": {
+      "pt-BR": "Ajudantes de repositório"
+    },
+    "PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day.": {
+      "pt-BR": "Revisor de PR, triagem de issue e conserta CI, ligados repositório por repositório. Tudo vem desligado. O resultado vira rascunho para você publicar; só nos repositórios com o Autônomo ligado o Lumen publica comentários sozinho, no máximo 10 por dia."
+    },
+    "PR reviewer": {
+      "pt-BR": "Revisor de PR"
+    },
+    "Reviews each new PR, in the PR's language.": {
+      "pt-BR": "Revisa cada PR novo, no idioma do PR."
+    },
+    "Issue triage": {
+      "pt-BR": "Triagem de issue"
+    },
+    "Says what a new issue is missing or whether it is a duplicate.": {
+      "pt-BR": "Diz o que falta numa issue nova ou se ela é duplicada."
+    },
+    "CI fixer": {
+      "pt-BR": "Conserta CI"
+    },
+    "When CI on main fails, leaves a draft PR with the fix.": {
+      "pt-BR": "Quando o CI da main falha, deixa uma PR em rascunho com a correção."
+    },
+    "Autonomous": {
+      "pt-BR": "Autônomo"
+    },
+    "Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.": {
+      "pt-BR": "Publica sozinho comentários em PR e issue deste repositório, com uma linha dizendo que foi o assistente, e avisa no chat próprio. PR em rascunho sempre espera o seu clique. Desligado, tudo espera o seu clique."
+    },
+    "Turn on a helper to be able to turn on Autonomous.": {
+      "pt-BR": "Ligue um ajudante para poder ligar o Autônomo."
+    },
+    "Remove repository": {
+      "pt-BR": "Remover repositório"
+    },
+    "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.": {
+      "pt-BR": "Um repositório que não está aqui não tem ajudante nenhum. O Lumen trabalha numa cópia própria, sem rede além do provedor do modelo, e não dispara nada ao abrir."
+    },
+    "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.": {
+      "pt-BR": "Nunca, nem no Autônomo: merge, push na main, aprovar PR, fechar issue, apagar branch ou enviar e-mail."
+    },
+    "No repository yet.": {
+      "pt-BR": "Nenhum repositório ainda."
+    },
+    "owner/repository": {
+      "pt-BR": "dono/repositório"
+    },
+    "Repository (owner/name)": {
+      "pt-BR": "Repositório (dono/nome)"
+    },
+    "Add a repository": {
+      "pt-BR": "Adicionar um repositório"
+    },
+    "The repository limit was reached.": {
+      "pt-BR": "O limite de repositórios foi atingido."
+    },
+    "Use the owner/repository format.": {
+      "pt-BR": "Use o formato dono/repositório."
+    },
+    "Available only in the app.": {
+      "pt-BR": "Disponível só no aplicativo."
+    },
+    "Could not reach the app.": {
+      "pt-BR": "Falha ao falar com o aplicativo."
+    },
+    "Repository limit reached.": {
+      "pt-BR": "Limite de repositórios atingido."
     }
   }
 }
