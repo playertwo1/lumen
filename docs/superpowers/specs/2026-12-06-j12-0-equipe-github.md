@@ -33,6 +33,10 @@ A chamada HTTP, o clique, o estado do app e o registro ficam atrás do trait `Po
 
 O POST real em repositório descartável, com branch sintética, token fine-grained dedicado e clique do dono (roteiro no plano). A caixa de runtime da J12.0 só fecha com o relato do dono.
 
+## Atualização da J12.5 (2026-12-06)
+
+O PR em rascunho do conserta CI ([spec da J12](2026-12-06-j12-ajudantes.md)) reaproveita deste fluxo o payload, a validação, a leitura de volta e o clique de risco alto, e acrescenta a criação de uma branch nova pela API do GitHub. Por isso o mesmo token dedicado precisa, para essa ação, de **Contents: leitura e escrita** (a J12.0 pede só leitura). Sem a escrita o Lumen não cria nada e diz isso no cartão; a pílula "Nova PR em rascunho" continua funcionando com Contents: leitura.
+
 ## Próximos marcos
 
 1. Reaproveitar os cartões do [PR #21](https://github.com/playertwo1/lumen/pull/21) e ligar a proposta do agente ao formulário e ao recibo; nunca dar ao modelo o token ou a permissão de escrita. Cada proposta identifica repositório, branch e commit.

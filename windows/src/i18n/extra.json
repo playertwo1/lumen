@@ -10009,8 +10009,32 @@
     "Proposed change": {
       "pt-BR": "Alteração proposta"
     },
-    "Opening the draft PR from this card is not available yet.": {
-      "pt-BR": "Abrir o PR em rascunho a partir deste cartão ainda não está disponível."
+    "Open draft PR": {
+      "pt-BR": "Abrir PR em rascunho"
+    },
+    "Open the Lumen island and turn off the pause to open a draft PR.": {
+      "pt-BR": "Abra a ilha do Lumen e desligue a pausa para abrir um PR em rascunho."
+    },
+    "A draft PR is already being opened.": {
+      "pt-BR": "Já há um PR em rascunho sendo aberto."
+    },
+    "The repository, the commit or the token changed or cannot be used; nothing was created.": {
+      "pt-BR": "O repositório, o commit ou o token mudou ou não pode ser usado; nada foi criado."
+    },
+    "The branch already exists on GitHub; nothing was created or overwritten.": {
+      "pt-BR": "A branch já existe no GitHub; nada foi criado nem sobrescrito."
+    },
+    "Could not read GitHub; nothing was created.": {
+      "pt-BR": "Não consegui ler o GitHub; nada foi criado."
+    },
+    "Draft PR not opened: confirmation missing or declined; nothing was created.": {
+      "pt-BR": "PR em rascunho não aberto: confirmação ausente ou recusada; nada foi criado."
+    },
+    "Review the repository, the branch and the title; nothing was created.": {
+      "pt-BR": "Revise o repositório, a branch e o título; nada foi criado."
+    },
+    "This proposal cannot open a draft PR.": {
+      "pt-BR": "Esta proposta não pode abrir um PR em rascunho."
     },
     "Daily limit reached for this repository: publish it with your click.": {
       "pt-BR": "Limite do dia atingido neste repositório: publique com o seu clique."

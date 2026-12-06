@@ -17,6 +17,22 @@ use serde::{Deserialize, Serialize};
 /// Comentários que o Autônomo publica sozinho por repositório e por dia; o seguinte vira rascunho.
 pub const LIMITE_DIARIO: u32 = 10;
 
+/// Toda branch que o Lumen cria (J12.5, PR em rascunho do conserta CI) começa assim e termina no número
+/// da execução que falhou. Nenhuma outra branch é criada, e nenhuma existente é tocada.
+pub const PREFIXO_BRANCH_CI: &str = "lumen/conserta-ci-";
+
+/// O nome da branch nova de uma execução.
+pub fn nome_da_branch_ci(run_id: i64) -> Option<String> {
+    (run_id > 0).then(|| format!("{PREFIXO_BRANCH_CI}{run_id}"))
+}
+
+/// Este nome pode ser criado? Só o prefixo do Lumen seguido de dígitos, e nunca a branch padrão do
+/// repositório (nem `main` ou `master`, que o prefixo já exclui).
+pub fn branch_nova_permitida(nome: &str, padrao: &str) -> bool {
+    let Some(numero) = nome.strip_prefix(PREFIXO_BRANCH_CI) else { return false };
+    !numero.is_empty() && numero.len() <= 19 && numero.bytes().all(|b| b.is_ascii_digit()) && !nome.eq_ignore_ascii_case(padrao) && !matches!(nome, "main" | "master")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Acao {
     ComentarPr,
@@ -227,6 +243,20 @@ mod tests {
         for termo in &proibidos {
             assert!(!codigo.contains(termo.as_str()), "o código de publicação cita {termo:?}");
         }
+    }
+
+    #[test]
+    fn so_o_prefixo_do_lumen_com_numero_e_nunca_a_branch_padrao_pode_ser_criado() {
+        assert_eq!(nome_da_branch_ci(42).as_deref(), Some("lumen/conserta-ci-42"));
+        assert_eq!(nome_da_branch_ci(0), None);
+        assert_eq!(nome_da_branch_ci(-3), None);
+        assert!(branch_nova_permitida("lumen/conserta-ci-42", "main"));
+        for ruim in ["main", "master", "develop", "", "lumen/conserta-ci-", "lumen/conserta-ci-4x", "lumen/conserta-ci-4/../x", "lumen/conserta-ci--1", "Lumen/conserta-ci-1", "x/lumen/conserta-ci-1", "lumen/conserta-ci-1 ", "refs/heads/lumen/conserta-ci-1", "lumen/conserta-ci-99999999999999999999"] {
+            assert!(!branch_nova_permitida(ruim, "main"), "{ruim:?}");
+        }
+        // Mesmo com o nome certo, não vale se for a branch padrão do repositório.
+        assert!(!branch_nova_permitida("lumen/conserta-ci-42", "lumen/conserta-ci-42"));
+        assert!(!branch_nova_permitida("lumen/conserta-ci-42", "LUMEN/conserta-ci-42"));
     }
 
     #[test]

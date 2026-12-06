@@ -574,15 +574,22 @@ test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o con
   };
   const correcao = {
     id: "aj-2", ajudante: "consertaCi", acaoId: "pr_rascunho", repo: "dono/repo", numero: 0, titulo: "CI falhou em abc1234: CI",
-    corpo: "Causa sintética", diff: "diff --git a/x b/x\n-velho\n+novo", aviso: "", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 2, prazoMs: 3, recibo: null,
+    corpo: "Causa sintética", diff: "diff --git a/x b/x\n-velho\n+novo", podeAbrirPr: true, aviso: "", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 2, prazoMs: 3, recibo: null,
   };
   const link = "https://github.com/dono/repo/pull/7#issuecomment-99";
   const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const base = internals.invoke;
   let lista = [comentario, correcao];
   const publicados = [];
+  const abertos = [];
   internals.invoke = async (cmd, args) => {
     if (cmd === "ajudantes_propostas") return lista;
+    if (cmd === "ajudantes_abrir_pr") {
+      abertos.push(args.id);
+      const pr = "https://github.com/dono/repo/pull/9";
+      lista = [lista[0], { ...correcao, estado: "confirmed", recibo: { desfecho: "confirmed", mensagem: "PR em rascunho aberto e conferido no GitHub, na branch lumen/conserta-ci-42.", emMs: 4, publicado: true, link: pr } }];
+      return lista;
+    }
     if (cmd === "ajudantes_publicar") {
       publicados.push(args.id);
       lista = [{ ...comentario, estado: "confirmed", recibo: { desfecho: "confirmed", mensagem: "Publicado e conferido no GitHub.", emMs: 3, publicado: true, link } }, correcao];
@@ -601,17 +608,23 @@ test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o con
   assert.match(page.textContent, /Publicado e conferido no GitHub\./);
   assert.match(page.textContent, /Link: https:\/\/github\.com\/dono\/repo\/pull\/7#issuecomment-99/);
   assert.ok(!button(page, "Publicar"), "publicado não publica de novo");
-  // O cartão do conserta CI: o diff como texto, o aviso de que o PR ainda não abre daqui e nenhum botão de publicar.
+  // O cartão do conserta CI: o diff como texto, o botão "Abrir PR em rascunho" (J12.5) e nenhum botão de publicar.
   const linha = page.find("button").find((b) => /CI falhou em abc1234/.test(b.textContent));
   assert.ok(linha, "o cartão do conserta CI está na lista");
   linha.fire("click");
   await flush();
   assert.match(page.textContent, /Correção de CI · dono\/repo/);
   assert.match(page.textContent, /diff --git a\/x b\/x/);
-  assert.match(page.textContent, /Abrir o PR em rascunho a partir deste cartão ainda não está disponível\./);
-  assert.ok(!button(page, "Publicar"), "o PR em rascunho não se publica daqui");
+  assert.ok(!button(page, "Publicar"), "o PR em rascunho não se publica como comentário");
   assert.ok(button(page, "Descartar"));
   assert.deepEqual(publicados, ["aj-1"], "um clique, um pedido");
+  assert.deepEqual(abertos, [], "sem clique nada é aberto");
+  button(page, "Abrir PR em rascunho").fire("click");
+  await flush();
+  assert.deepEqual(abertos, ["aj-2"], "um clique, um pedido");
+  assert.match(page.textContent, /PR em rascunho aberto e conferido no GitHub/);
+  assert.match(page.textContent, /Link: https:\/\/github\.com\/dono\/repo\/pull\/9/);
+  assert.ok(!button(page, "Abrir PR em rascunho"), "aberto não abre de novo");
   assert.ok(!sent.some(([c]) => c === "ajudantes_descartar"));
   painel.setShown(false);
 });

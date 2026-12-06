@@ -185,7 +185,13 @@ test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado"
   assert.equal(aj.alvoDaProposta(ci), "dono/repo");
   assert.equal(aj.tipoDaProposta(ci), "Correção de CI");
   assert.equal(aj.podePublicar(base), true);
-  assert.equal(aj.podePublicar(ci), false, "o PR em rascunho ainda não abre do cartão");
+  assert.equal(aj.podePublicar(ci), false, "o PR em rascunho tem o botão próprio, não o Publicar");
+  // J12.5: o botão do PR em rascunho só no cartão do conserta CI que espera o dono e tem mudanças enviáveis.
+  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true }), true);
+  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: false }), false);
+  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "executing" }), false);
+  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "confirmed" }), false);
+  assert.equal(aj.podeAbrirPrRascunho({ ...base, podeAbrirPr: true }), false, "comentário nunca abre PR");
   assert.equal(aj.podePublicar({ ...base, estado: "executing" }), false);
   assert.equal(aj.podePublicar({ ...base, corpo: "  " }), false);
   assert.equal(aj.situacaoDaProposta({ ...base, estado: "executing" }), "Publicando...");

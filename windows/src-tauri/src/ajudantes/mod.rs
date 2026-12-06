@@ -1,6 +1,6 @@
 //! J12: os ajudantes de repositório: a configuração por repositório (J12.1), o executor numa worktree
 //! própria (J12.2), o revisor de PR e a triagem de issue (J12.3, J12.4), a lista fechada do que se pode
-//! publicar (J12.7), o conserta CI (J12.5) e a publicação de comentários (J12.6).
+//! publicar (J12.7), o conserta CI (J12.5, com o PR em rascunho em `abrir_pr`) e a publicação de comentários (J12.6).
 //!
 //! Tudo desligado por padrão. Não há laço nem timer próprios: o revisor de PR e a triagem de issue
 //! rodam por um gatilho que já existe, o ciclo do vigia da J9 (no máximo uma leitura do GitHub a cada 5
@@ -8,6 +8,7 @@
 //! vigia de CI lê a main falhando. O resultado vira proposta na fila (`fila`). Comentário só sai com o
 //! clique do dono em "Publicar" ou, nos repositórios com o Autônomo ligado, sozinho (`publicar`).
 
+pub mod abrir_pr;
 pub mod config;
 pub mod conserta;
 pub mod descoberta;
@@ -118,6 +119,11 @@ fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
 }
 
+/// O PR em rascunho pede um clique de risco alto na ilha: só a janela da ilha o pede.
+fn so_ilha(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err(abrir_pr::E_ILHA.into()) }
+}
+
 fn agora() -> u64 {
     u64::try_from(SystemClock.now_ms()).unwrap_or(0)
 }
@@ -142,6 +148,30 @@ pub async fn ajudantes_publicar(window: WebviewWindow, id: String) -> Result<Vec
     hub_ou_ilha(&window)?;
     let live = publicar::Live::novo()?;
     publicar::por_clique(&live, &fila::FILA, &id, agora()).await.map_err(str::to_string)?;
+    Ok(fila::com_fila(|f| f.lista(agora())))
+}
+
+static ABRINDO_PR: AtomicBool = AtomicBool::new(false);
+
+struct SoltarPr;
+impl Drop for SoltarPr {
+    fn drop(&mut self) {
+        ABRINDO_PR.store(false, Ordering::Release);
+    }
+}
+
+/// O dono clicou em "Abrir PR em rascunho" num cartão do conserta CI (J12.5). Leituras, depois o clique de
+/// risco alto toda vez, e só então a branch nova `lumen/conserta-ci-<execução>` e o PR, com o recibo lido de
+/// volta. Um por vez; nunca pelo Autônomo. Devolve a lista já atualizada.
+#[tauri::command]
+pub async fn ajudantes_abrir_pr(app: AppHandle, window: WebviewWindow, id: String) -> Result<Vec<fila::Proposta>, String> {
+    so_ilha(&window)?;
+    ABRINDO_PR.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map_err(|_| abrir_pr::E_EM_ANDAMENTO.to_string())?;
+    let _soltar = SoltarPr;
+    let live = abrir_pr::Live::novo(&app)?;
+    let r = abrir_pr::por_clique(&live, &fila::FILA, &id, agora()).await;
+    let _ = app.emit("ajudantes-changed", ());
+    r?;
     Ok(fila::com_fila(|f| f.lista(agora())))
 }
 
@@ -333,7 +363,7 @@ mod tests {
     #[test]
     fn os_comandos_so_atendem_o_hub_e_estao_registrados() {
         let lib = include_str!("../lib.rs");
-        let todos = ["ajudantes_listar", "ajudantes_gravar", "ajudantes_remover", "ajudantes_pastas", "ajudantes_associar", "ajudantes_propostas", "ajudantes_descartar", "ajudantes_publicar", "ajudantes_rodar_agora"];
+        let todos = ["ajudantes_listar", "ajudantes_gravar", "ajudantes_remover", "ajudantes_pastas", "ajudantes_associar", "ajudantes_propostas", "ajudantes_descartar", "ajudantes_publicar", "ajudantes_abrir_pr", "ajudantes_rodar_agora"];
         for comando in todos {
             assert!(lib.contains(&format!("ajudantes::{comando}")), "{comando} não está registrado");
         }
@@ -341,6 +371,8 @@ mod tests {
         // Configuração, pastas e "Rodar agora": só o Hub. As propostas também aparecem na ilha (aba Agentes).
         assert_eq!(codigo.matches("so_hub(&window)?;").count(), 6);
         assert_eq!(codigo.matches("hub_ou_ilha(&window)?;").count(), 3);
+        // O PR em rascunho só atende a ilha, onde está o clique de risco alto.
+        assert_eq!(codigo.matches("so_ilha(&window)?;").count(), 1);
         assert_eq!(codigo.matches("#[tauri::command]").count(), todos.len());
     }
 

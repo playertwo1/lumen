@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::Serialize;
 
 use super::config::Ajudante;
+use super::executor::Mudanca;
 use super::publicacao::Acao;
 use crate::action_cards::{can_transition, CardState};
 
@@ -34,6 +35,19 @@ pub struct Recibo {
     pub link: Option<String>,
 }
 
+/// O que o PR em rascunho do conserta CI precisa (J12.5): a execução que falhou, o commit e a branch onde
+/// ela falhou, e o conteúdo novo de cada arquivo que o ajudante alterou. Só em memória, nunca vai à tela.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DadosPr {
+    pub run_id: i64,
+    /// A branch que falhou (a base do PR).
+    pub base: String,
+    /// Os 7 primeiros caracteres do commit da execução.
+    pub sha: String,
+    pub workflow: String,
+    pub mudancas: Vec<Mudanca>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Proposta {
@@ -48,9 +62,12 @@ pub struct Proposta {
     pub titulo: String,
     /// O texto proposto, congelado na criação.
     pub corpo: String,
-    /// A correção proposta pelo conserta CI, em diff; vazio nos outros ajudantes. O PR em rascunho dela
-    /// ainda não abre daqui (pendente na J12.5).
+    /// A correção proposta pelo conserta CI, em diff; vazio nos outros ajudantes.
     pub diff: String,
+    /// O cartão pode abrir o PR em rascunho (J12.5): só o do conserta CI cujas mudanças o Lumen consegue enviar.
+    pub pode_abrir_pr: bool,
+    #[serde(skip)]
+    pub pr: Option<DadosPr>,
     /// Uma nota do Lumen sobre o cartão (por exemplo, o limite do dia do Autônomo); vazio se não há.
     pub aviso: String,
     /// O ajudante chegou ao fim. `false`: acabou o tempo ou os turnos, e o texto é o que houve.
@@ -90,6 +107,15 @@ pub struct Alvo {
     pub acao: Acao,
     pub corpo: String,
     pub terminou: bool,
+}
+
+/// O que a abertura do PR em rascunho lê do cartão.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlvoPr {
+    pub repo: String,
+    /// O texto do ajudante (a causa e a mudança), que vira a descrição do PR.
+    pub corpo: String,
+    pub dados: DadosPr,
 }
 
 #[derive(Default)]
@@ -133,6 +159,20 @@ impl Fila {
         self.inserir(Ajudante::ConsertaCi, repo, 0, titulo, texto, diff, terminou, agente, agora_ms)
     }
 
+    /// Junta ao cartão da correção o que o PR em rascunho precisa. `Err`: o diff existe mas não pode virar PR
+    /// (arquivo grande, caminho proibido...); o motivo vira o aviso do cartão.
+    pub fn anexar_pr(&mut self, id: &str, dados: Result<DadosPr, &'static str>) {
+        let Some(p) = self.cartoes.iter_mut().find(|c| c.id == id) else { return };
+        match dados {
+            Ok(d) if !d.mudancas.is_empty() && p.acao == Acao::PrRascunho => {
+                p.pode_abrir_pr = true;
+                p.pr = Some(d);
+            }
+            Ok(_) => p.aviso = cortar("Não há alteração para abrir como PR.", 200),
+            Err(m) => p.aviso = cortar(m, 200),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn inserir(&mut self, ajudante: Ajudante, repo: &str, numero: u64, titulo: &str, texto: &str, diff: &str, terminou: bool, agente: &str, agora_ms: u64) -> String {
         self.fechar_vaga();
@@ -148,6 +188,8 @@ impl Fila {
             titulo: cortar(titulo, MAX_TITULO).replace('\n', " "),
             corpo: cortar(texto.trim(), MAX_TEXTO),
             diff: cortar(diff, MAX_DIFF),
+            pode_abrir_pr: false,
+            pr: None,
             aviso: String::new(),
             terminou,
             agente: agente.to_string(),
@@ -194,7 +236,7 @@ impl Fila {
 
     /// O dono (ou o Autônomo) vai publicar este cartão: aguardando → permitido → executando, uma vez só.
     /// Devolve o que precisa para publicar. Cartão já decidido, expirado, sem texto ou de uma ação que
-    /// não é comentário (o PR em rascunho da J12.5 ainda não abre daqui) é recusado sem mudar de estado.
+    /// não é comentário (o PR em rascunho da J12.5 tem o caminho próprio de `abrir_pr`) é recusado sem mudar de estado.
     pub fn iniciar_publicacao(&mut self, id: &str, agora_ms: u64) -> Result<Alvo, &'static str> {
         self.expirar(agora_ms);
         let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
@@ -211,6 +253,35 @@ impl Fila {
             return Err("This proposal was already decided.");
         }
         Ok(Alvo { repo: p.repo.clone(), numero: p.numero, acao: p.acao, corpo: p.corpo.clone(), terminou: p.terminou })
+    }
+
+    /// O PR em rascunho do cartão, antes do clique de risco alto: só confere e devolve o que a abertura precisa.
+    /// Não muda o estado: sem clique, ou com o clique negado, o cartão continua esperando.
+    pub fn preparar_pr(&mut self, id: &str, agora_ms: u64) -> Result<AlvoPr, &'static str> {
+        self.expirar(agora_ms);
+        let p = self.cartoes.iter().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        if p.acao != Acao::PrRascunho || !p.pode_abrir_pr {
+            return Err("This proposal cannot open a draft PR.");
+        }
+        if p.estado != CardState::Awaiting {
+            return Err("This proposal was already decided.");
+        }
+        let dados = p.pr.clone().ok_or("This proposal cannot open a draft PR.")?;
+        Ok(AlvoPr { repo: p.repo.clone(), corpo: p.corpo.clone(), dados })
+    }
+
+    /// Depois do clique: aguardando → permitido → executando, uma vez só. A partir daqui o cartão só termina
+    /// em confirmado, falhou ou indeterminado (`concluir`), nunca volta a esperar.
+    pub fn iniciar_pr(&mut self, id: &str, agora_ms: u64) -> Result<(), &'static str> {
+        self.expirar(agora_ms);
+        let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        if p.acao != Acao::PrRascunho || p.pr.is_none() || p.estado != CardState::Awaiting {
+            return Err("This proposal was already decided.");
+        }
+        if !mudar(p, CardState::Allowed) || !mudar(p, CardState::Executing) {
+            return Err("This proposal was already decided.");
+        }
+        Ok(())
     }
 
     /// O desfecho da publicação: executando → confirmado, falhou ou indeterminado, sempre com recibo.
