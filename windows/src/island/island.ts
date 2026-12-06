@@ -195,6 +195,8 @@ export class Island {
   private painelSize: { w: number; h: number } | null = null;
   private windowBig = false;
   private painelRestoreTimer: number | null = null;
+  /** openPainel is waiting for Rust: nothing may shrink the window until it answers. */
+  private painelOpening = false;
   private painelPinned = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
@@ -1345,7 +1347,18 @@ export class Island {
   async openPainel() {
     if (State.mode !== "expanded" || State.view === "greeting" || State.view === "painel" || this.uploadActive) return;
     Sound.resume();
-    const grown = await PainelBridge.expand();
+    // Reopening within PAINEL_SHRINK_MS of a close: the shrink timer must not fire while Rust grows the window.
+    if (this.painelRestoreTimer != null) {
+      window.clearTimeout(this.painelRestoreTimer);
+      this.painelRestoreTimer = null;
+    }
+    this.painelOpening = true;
+    let grown;
+    try {
+      grown = await PainelBridge.expand();
+    } finally {
+      this.painelOpening = false;
+    }
     if (State.mode !== "expanded") {
       // The island folded while Rust was answering: the window goes back to its size.
       if (grown.ok) void PainelBridge.collapse();
@@ -1404,10 +1417,10 @@ export class Island {
       this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
       if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
     }
-    if (this.windowBig && this.painelRestoreTimer == null) {
+    if (this.windowBig && this.painelRestoreTimer == null && !this.painelOpening) {
       this.painelRestoreTimer = window.setTimeout(() => {
         this.painelRestoreTimer = null;
-        if (State.mode === "expanded" && State.view === "painel") return;
+        if (this.painelOpening || (State.mode === "expanded" && State.view === "painel")) return;
         this.windowBig = false;
         void PainelBridge.collapse();
       }, PAINEL_SHRINK_MS);
