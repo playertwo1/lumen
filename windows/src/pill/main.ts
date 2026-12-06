@@ -632,6 +632,8 @@ async function sayMp3(base64: string): Promise<boolean> {
     await new Promise<void>((resolve) => {
       audio.onended = () => resolve();
       audio.onerror = () => resolve();
+      // J14.3: o Parar pausa o áudio, e pausa não dispara "ended".
+      audio.onpause = () => resolve();
     });
     return true;
   } catch {
