@@ -374,6 +374,11 @@ fn cotas() -> (Cota, Cota) {
     )
 }
 
+/// As mesmas cotas que a delegação usa, para os ajudantes escolherem o agente do mesmo jeito (J12.2).
+pub fn cotas_atuais() -> (Cota, Cota) {
+    cotas()
+}
+
 fn entradas() -> Entradas {
     let (claude, codex) = cotas();
     let disponiveis = launch::launch_agents()

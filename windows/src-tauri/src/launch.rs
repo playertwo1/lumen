@@ -155,6 +155,11 @@ fn launch_program(agent: LaunchAgent) -> Option<LaunchProgram> {
     }
 }
 
+/// O programa do CLI e os argumentos que vão antes dos de quem chama (o `node` e o script, no Windows).
+pub(crate) fn cli_program(agent: LaunchAgent) -> Option<(PathBuf, Vec<String>)> {
+    launch_program(agent).map(|p| (p.executable, p.prefix_args))
+}
+
 #[tauri::command]
 pub fn launch_agents() -> Vec<LaunchAgentStatus> {
     [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity, LaunchAgent::Hermes]

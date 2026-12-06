@@ -18,7 +18,7 @@ export type PageId =
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
   | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
   | "actionCards" | "kanban" | "agenda" | "avisos" | "vigia"
-  | "rotinas";
+  | "rotinas" | "ajudantes";
 
 interface PageDef {
   id: PageId;
@@ -70,6 +70,7 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "avisos", icon: "bolt", title: () => t("Notices") },
   { id: "vigia", icon: "clock", title: () => t("Summary and watchers") },
   { id: "rotinas", icon: "clock", title: () => t("Routines") },
+  { id: "ajudantes", icon: "terminal", title: () => t("Repository helpers") },
 ];
 
 const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];
