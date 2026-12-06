@@ -53,8 +53,9 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
-import { PainelBridge } from "../core/painel";
+import { PainelBridge, bigShape } from "../core/painel";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
+import { reducedMotion } from "../core/motion";
 
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
@@ -63,6 +64,12 @@ import { framePlan } from "./frame-plan";
 import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
 
 const BOT_OVERHANG = 40;
+/** The big panel's bottom corners (the open island's are 22). */
+const PAINEL_CORNER = 40;
+/** How long the island takes to shrink out of the big panel before the window gets its size back (ms). */
+const PAINEL_SHRINK_MS = 600;
+/** The big panel opens fast and without overshoot (the grown island must not leave its window). */
+const PAINEL_SPRING = { response: 0.36, damping: 0.95 };
 const UPDATE_BLUE_RGB = hexToRGB(UPDATE_BLUE);
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 
@@ -83,6 +90,8 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "launch",
   "taskCapture",
   "taskConfirm",
+  // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
+  "painel",
 ]);
 
 /** The three views the drop sequence owns; leaving them stops the engine. */
@@ -182,6 +191,11 @@ export class Island {
   /** A reply is being typed in a card (WhatsApp): the island stays open. */
   private holdingOpen = false;
   private activeTaskReminderId: string | null = null;
+  /** The big panel: the black shape's size (from Rust, the display's 70 % × 60 %), and whether the window is the big one. */
+  private painelSize: { w: number; h: number } | null = null;
+  private windowBig = false;
+  private painelRestoreTimer: number | null = null;
+  private painelPinned = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
 
@@ -248,7 +262,13 @@ export class Island {
 
   /** The request has its answer: the card goes and the session carries on. */
   private closeApproval() {
+    // Answered from the big panel: it stays open, unless another request takes the island over.
+    const inPainel = State.mode === "expanded" && State.view === "painel";
     State.endApproval();
+    if (inPainel && !State.pendingApproval) {
+      State.notify();
+      return;
+    }
     if (State.pendingApproval) {
       const view = State.pendingApproval.questions ? "question" : "approval";
       this.setView(view);
@@ -401,6 +421,8 @@ export class Island {
         this.engine.triggerEmote("happy");
         this.collapse();
       },
+      closePainel: () => this.closePainel(),
+      showCardFor: (pillId) => this.showCardFor(pillId),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
@@ -1302,6 +1324,96 @@ export class Island {
     }
   }
 
+  // ── The big panel: the island itself grows (src-tauri/src/painel/mod.rs) ────────
+
+  /** Without Rust (a browser on a dev server) there is no display to ask: the viewport stands in. */
+  private fallbackPainelSize(): { w: number; h: number } {
+    return bigShape({ width: window.innerWidth || PANEL_W, height: window.innerHeight || PANEL_H });
+  }
+
+  /** Click on the character of an open island: grow into the big panel, or shrink back. */
+  async togglePainel() {
+    if (State.mode === "expanded" && State.view === "painel") this.closePainel();
+    else await this.openPainel();
+  }
+
+  /**
+   * Rust first makes the window the big panel's (hung from the top of the display, centred), then
+   * the island's own shape springs open inside it. Only from the open island: the greeting and the
+   * drop sequence draw a Mochi of their own.
+   */
+  async openPainel() {
+    if (State.mode !== "expanded" || State.view === "greeting" || State.view === "painel" || this.uploadActive) return;
+    Sound.resume();
+    const grown = await PainelBridge.expand();
+    if (State.mode !== "expanded") {
+      // The island folded while Rust was answering: the window goes back to its size.
+      if (grown.ok) void PainelBridge.collapse();
+      return;
+    }
+    this.windowBig = grown.ok;
+    this.painelSize = grown.ok ? { w: grown.value.width, h: grown.value.height } : this.fallbackPainelSize();
+    if (this.painelRestoreTimer != null) {
+      window.clearTimeout(this.painelRestoreTimer);
+      this.painelRestoreTimer = null;
+    }
+    this.setView("painel");
+  }
+
+  /** Esc or a click on the character: back to the island it grew from, then the window follows. */
+  closePainel() {
+    if (State.mode !== "expanded" || State.view !== "painel") return;
+    // Como na referência de movimento: o corpo encolhe direto até o notch (a janela volta ao tamanho
+    // depois da animação, ver syncPainelWindow). Um cartão à espera só é dobrado, nunca descartado.
+    this.painelPinned = false;
+    this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.collapse();
+    State.view = State.defaultView();
+  }
+
+  /** The display changed under an open panel (another scale, another place): the same panel, resized. */
+  async refreshPainelSize() {
+    if (!this.windowBig || State.view !== "painel") return;
+    const grown = await PainelBridge.size();
+    if (!grown.ok || State.view !== "painel") return;
+    this.painelSize = { w: grown.value.width, h: grown.value.height };
+    this.animateGeometry(false);
+  }
+
+  /**
+   * Called on every change of mode or view. While the panel is open the island stays open (no
+   * auto-close). Once it is left, the island shrinks first and the window goes back to its size a
+   * moment after the animation: nothing is cut while it folds.
+   */
+  private syncPainelWindow() {
+    const want = State.mode === "expanded" && State.view === "painel";
+    if (want) {
+      if (this.painelRestoreTimer != null) {
+        window.clearTimeout(this.painelRestoreTimer);
+        this.painelRestoreTimer = null;
+      }
+      if (!this.painelPinned) {
+        this.painelPinned = true;
+        this.fsm.pinned = true;
+        this.fsm.cancelTimers();
+      }
+      return;
+    }
+    if (this.painelPinned) {
+      this.painelPinned = false;
+      this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
+    }
+    if (this.windowBig && this.painelRestoreTimer == null) {
+      this.painelRestoreTimer = window.setTimeout(() => {
+        this.painelRestoreTimer = null;
+        if (State.mode === "expanded" && State.view === "painel") return;
+        this.windowBig = false;
+        void PainelBridge.collapse();
+      }, PAINEL_SHRINK_MS);
+    }
+  }
+
   private targetSize(): { w: number; h: number; r: number } {
     if (State.mode === "hidden" && this.closedShows) {
       return { w: this.closedW, h: CLOSED_H, r: 10 };
@@ -1316,6 +1428,10 @@ export class Island {
         r: ROUNDED_CORNER,
       };
     }
+    if (State.mode === "expanded" && State.view === "painel") {
+      const big = this.painelSize ?? this.fallbackPainelSize();
+      return { w: big.w, h: big.h, r: PAINEL_CORNER };
+    }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
     if (State.mode === "expanded" && State.view === "question" && State.pendingApproval?.questions) {
       h = QUESTION_PICKER_H;
@@ -1328,11 +1444,23 @@ export class Island {
   }
 
   private animateGeometry(shrinking: boolean) {
+    this.syncPainelWindow();
     const { w, h, r } = this.targetSize();
-    if (shrinking) {
+    const inBig = State.mode === "expanded" && State.view === "painel";
+    if (reducedMotion() && (inBig || this.windowBig)) {
+      // Preferência do sistema por menos movimento: a ilha grande abre e fecha sem animar o tamanho.
+      this.width.jump(w);
+      this.height.jump(h);
+      this.radius.jump(r);
+    } else if (shrinking) {
       this.width.curveTowards(w);
       this.height.curveTowards(h);
       this.radius.curveTowards(r);
+    } else if (inBig) {
+      // Abertura curta e sem salto: a ilha cresce presa ao topo e o conteúdo aparece perto do fim (CSS).
+      this.width.springTo(w, PAINEL_SPRING.response, PAINEL_SPRING.damping);
+      this.height.springTo(h, PAINEL_SPRING.response, PAINEL_SPRING.damping);
+      this.radius.springTo(r, PAINEL_SPRING.response, PAINEL_SPRING.damping);
     } else {
       this.width.springTo(w);
       this.height.springTo(h);
@@ -1402,6 +1530,8 @@ export class Island {
         this.collapseTimer = null;
         if (State.mode !== "hidden") return;
         this.collapsed = true;
+        // Rust takes the big window back when the island folds.
+        this.windowBig = false;
         this.sendCollapsedSize(true);
       }, 420);
     } else if (this.collapsed) {
@@ -1515,7 +1645,7 @@ export class Island {
         this.botPress = { x: e.clientX, y: e.clientY };
         // Only on the island that was already open: a click that opens it is just that.
         this.botPressOnOpenIsland = State.mode === "expanded" && State.view !== "greeting" && !this.uploadActive;
-      } else if (e.button === 0 && !(e.target as HTMLElement).closest?.("button, input, textarea, select, a, [contenteditable]")) {
+      } else if (e.button === 0 && State.view !== "painel" && !(e.target as HTMLElement).closest?.("button, input, textarea, select, a, [contenteditable]")) {
         // Anywhere else on the island may become a drag of the island itself.
         this.islandPress = { x: e.clientX, y: e.clientY };
       }
@@ -1575,7 +1705,7 @@ export class Island {
       const clickedBot = this.botPress !== null && this.botPressOnOpenIsland && e.button === 0 && !this.desktop.carrying;
       this.botPressOnOpenIsland = false;
       this.botPress = null;
-      if (clickedBot) void PainelBridge.toggle();
+      if (clickedBot) void this.togglePainel();
       this.islandPress = null;
       if (this.islandDragging) {
         this.islandDragging = false;
@@ -1689,6 +1819,8 @@ export class Island {
   /** The greeting and the drop sequence draw a Mochi of their own: not that one. */
   private canDragOut(): boolean {
     if (State.mode === "hidden" || !this.desktop.canPickUp()) return false;
+    // In the big panel the character is the way back: a click closes it, he is not picked up.
+    if (State.mode === "expanded" && State.view === "painel") return false;
     return !(State.mode === "expanded" && (State.view === "greeting" || this.uploadActive));
   }
 

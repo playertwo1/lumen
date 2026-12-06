@@ -1,5 +1,7 @@
 # Painel grande (clicar no personagem)
 
+> **Contêiner substituído em 2026-12-05** pela [ilha grande](2026-12-05-ilha-grande.md): em vez de uma janela separada, a própria ilha cresce. O que esta spec diz sobre as três áreas, os dados e a segurança continua valendo; o que diz sobre a janela, o tamanho de 70 % × 70 % e os comandos `painel_toggle/close/shown` e `painel_agentes*` não vale mais.
+
 **Pedido do dono (2026-12-05):** "Quando clico no notch ele abre maior para eu ver mais informação, mas preciso que eu possa clicar no personagem e abra mais informação, pegue uns 70% da tela do PC para eu poder ver melhor as mensagens do WhatsApp, e-mail, até mesmo o que os agentes estão fazendo."
 
 ## O que abre

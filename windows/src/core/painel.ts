@@ -1,12 +1,14 @@
-// O painel grande (clicar no personagem): a parte pura e a ponte com o Rust. A janela (src/painel/)
-// desenha o que estas funções projetam; o Rust (src-tauri/src/painel/mod.rs) guarda o estado e só
-// atende a janela do painel. O texto de conversa e de e-mail só passa por aqui para a tela
-// mostrar, sempre como texto, nunca como HTML.
+// O painel grande (clicar no personagem): a parte pura e a ponte com o Rust. A própria ilha cresce
+// e desenha o painel (src/painel/painel.ts); este arquivo guarda o que se projeta dos dados (as
+// conversas, os e-mails, a triagem, as sessões dos agentes) e as chamadas aos comandos do Rust
+// (src-tauri/src/painel/mod.rs, mail/painel.rs). O texto de conversa e de e-mail só passa por aqui
+// para a tela mostrar, sempre como texto, nunca como HTML.
 
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
+import type { ClassifiedMail } from "./mail";
 import type { AgentTask, ApprovalInfo } from "./state";
 import { t } from "../i18n/i18n";
 
@@ -17,14 +19,23 @@ export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes"];
 /** O que o painel mostra do quadro: conversas e e-mails nas colunas abertas (`is_shown_kind` no Rust). */
 const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
 
-// ── Percentual da área de trabalho (o Rust faz a conta; aqui o espelho que os testes conferem) ──
+// ── Tamanho ──
 
-/** A fração da área de trabalho que o painel ocupa em cada eixo (src-tauri/src/painel/mod.rs). */
-export const PANEL_SHARE = 0.7;
+/** A fração do monitor que a ilha grande ocupa (o Rust faz a conta, `big_size` em island.rs; aqui o espelho). */
+export const BIG_W_SHARE = 0.7;
+export const BIG_H_SHARE = 0.63;
 
-/** O tamanho do painel numa área de trabalho de `work`, como o Rust calcula (70 % de cada lado). */
-export function panelSize(work: { width: number; height: number }): { width: number; height: number } {
-  return { width: Math.floor(work.width * PANEL_SHARE), height: Math.floor(work.height * PANEL_SHARE) };
+/** O que o Rust devolve ao abrir: a forma preta e a janela que a segura (px lógicos). */
+export interface BigSize {
+  width: number;
+  height: number;
+  windowWidth: number;
+  windowHeight: number;
+}
+
+/** O tamanho da forma num monitor de `monitor` px lógicos (o que o navegador de desenvolvimento usa, sem Rust). */
+export function bigShape(monitor: { width: number; height: number }): { w: number; h: number } {
+  return { w: Math.round(monitor.width * BIG_W_SHARE), h: Math.round(monitor.height * BIG_H_SHARE) };
 }
 
 // ── WhatsApp e e-mail ──
@@ -91,26 +102,108 @@ export function messageTime(ts: number, now: number = Date.now()): string {
     : date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+/** "Hoje, 09:24" ou "05/12, 09:24": a data de um e-mail. */
+export function mailDate(ts: number, now: number = Date.now()): string {
+  const date = new Date(ts);
+  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (new Date(now).toDateString() === date.toDateString()) return `Hoje, ${time}`;
+  return `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, ${time}`;
+}
+
+/** As iniciais de um nome para o círculo do remetente: "Clara Fontes" → "CF". */
+export function initials(name: string): string {
+  const words = name.replace(/<[^>]*>/g, " ").split(/[\s@._-]+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  const first = words[0][0] ?? "";
+  const last = words.length > 1 ? (words[words.length - 1][0] ?? "") : (words[0][1] ?? "");
+  return (first + last).toLocaleUpperCase("pt-BR");
+}
+
+// ── Resumo e triagem da caixa ──
+
+/** Uma seção do resumo (`## Título` e o que vem abaixo); o texto antes do primeiro título vem com `title: null`. */
+export interface SummarySection {
+  title: string | null;
+  body: string;
+}
+
+/** Divide o Markdown do resumo da caixa nas seções dos títulos `##`. */
+export function summarySections(markdown: string): SummarySection[] {
+  const sections: SummarySection[] = [];
+  let current: { title: string | null; lines: string[] } = { title: null, lines: [] };
+  const flush = () => {
+    const body = current.lines.join("\n").trim();
+    if (current.title !== null || body) sections.push({ title: current.title, body });
+  };
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const heading = /^#{1,6}\s+(.*\S)\s*$/.exec(line);
+    if (heading) {
+      flush();
+      current = { title: heading[1], lines: [] };
+    } else {
+      current.lines.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+/** O rótulo de cada linha da triagem: a categoria "importante" vence; senão, o que o MailCraft recomenda. */
+export type TriageTag = "importante" | "revisar" | "manter" | "apagar";
+
+export function triageTag(item: ClassifiedMail): TriageTag {
+  if (item.category === "importante") return "importante";
+  if (item.recommend === "apagar") return "apagar";
+  if (item.recommend === "ler") return "revisar";
+  return "manter";
+}
+
+export type TriageFilter = "todas" | "importantes" | "revisar";
+export const TRIAGE_FILTERS: TriageFilter[] = ["todas", "importantes", "revisar"];
+
+export function triageRows(items: readonly ClassifiedMail[], filter: TriageFilter): ClassifiedMail[] {
+  if (filter === "todas") return [...items];
+  const want: TriageTag = filter === "importantes" ? "importante" : "revisar";
+  return items.filter((i) => triageTag(i) === want);
+}
+
+/** O nome de quem mandou: o nome, ou o endereço antes do `@`. */
+export function senderName(m: { senderName: string; address: string }): string {
+  return m.senderName.trim() || m.address.split("@")[0] || "?";
+}
+
 // ── Agentes ──
 
-/** `AgentRow` em src-tauri/src/painel/mod.rs. */
+/** O estado de uma sessão como o painel a mostra: trabalhando, aguardando você, terminou… */
+export type SessionStatus = "working" | "waiting" | "ended" | "error" | "idle";
+
+/** Uma sessão de agente como a ilha a conhece, no que o painel precisa para mostrá-la. */
 export interface AgentRow {
+  /** O id do pill (`integration_claude`, `agent_codex`…). */
   id: string;
   name: string;
   color: string;
+  /** O estado do personagem para ela: working, thinking, approval, question, finished, error… */
   state: string;
+  /** O último passo que a ilha guardou ("Lê · main.rs"), o que está fazendo agora. */
   doing: string | null;
+  /** A última mensagem do agente quando terminou. */
   finalLine: string | null;
+  /** "approval" ou "question" quando um cartão da ilha espera o dono. */
   waiting: "approval" | "question" | null;
+  /** A ferramenta do cartão que espera (nome, nunca o comando). */
   waitingTool: string | null;
+  /** Há uma sessão ou janela que o "Abrir" sabe encontrar. */
   canOpen: boolean;
+  /** Nome da pasta do projeto, para o título. */
   folder: string | null;
-  /** Só na ida (a ilha manda; o Rust guarda e não devolve). */
-  sessionId?: string | null;
-  cwd?: string | null;
+  /** Os últimos passos da sessão, do mais antigo ao mais novo. */
+  activity: string[];
 }
 
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
+/** Quantos passos a atividade da sessão mostra. */
+export const ACTIVITY_STEPS = 6;
 
 function folderName(path: string | null | undefined): string | null {
   if (!path) return null;
@@ -118,18 +211,20 @@ function folderName(path: string | null | undefined): string | null {
   return parts[parts.length - 1] || null;
 }
 
-/** "Edited {file}" quando o último passo é uma edição; senão o texto do passo. */
+/** O passo em palavras: "Edited {file}" quando é uma edição; senão o texto do passo. */
+function stepText(step: string, steps: readonly string[]): string | null {
+  if (!isDiffStep(step)) return step;
+  const diff = parseDiffStep(step);
+  return diff ? t("Edited {file}", { file: diff.filename }) : (lastTextStep(steps) ?? null);
+}
+
 function doingOf(task: AgentTask): string | null {
   const last = task.steps[task.steps.length - 1];
-  if (last !== undefined && isDiffStep(last)) {
-    const diff = parseDiffStep(last);
-    return diff ? t("Edited {file}", { file: diff.filename }) : (lastTextStep(task.steps) ?? null);
-  }
-  return last ?? null;
+  return last === undefined ? null : stepText(last, task.steps);
 }
 
 /**
- * O retrato das sessões que a ilha conhece, como o painel as mostra. Integrações (GitHub, Spotify…)
+ * O retrato das sessões que a ilha conhece, como o painel as mostra. Serviços e IAs (GitHub, Spotify…)
  * ficam de fora; um pill sem sessão e sem atividade também. Quem espera um cartão da ilha vem com
  * `waiting`. Só dados que a ilha já tem; nada novo é lido.
  */
@@ -138,7 +233,8 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
     pending && pending.pillId === id ? pending : queue.find((q) => q.pillId === id);
   const rows: AgentRow[] = [];
   for (const task of tasks) {
-    if (task.isIntegration) continue;
+    // Serviços e IAs do chat (GitHub, Spotify, Mail…) têm a fonte "n8n"; só os agentes de código têm sessão.
+    if (task.source === "n8n") continue;
     const ask = waitingFor(task.id);
     const active = task.state !== "idle" || task.steps.length > 0 || !!task.sessionId || !!ask || !!task.finalLine;
     if (!active) continue;
@@ -153,8 +249,7 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
       waitingTool: ask && !ask.questions ? ask.tool || null : null,
       canOpen: !!task.sessionId || task.id === CLAUDE_DESKTOP_ID,
       folder: folderName(task.sessionCwd),
-      sessionId: task.sessionId ?? null,
-      cwd: task.sessionCwd ?? null,
+      activity: task.steps.slice(-ACTIVITY_STEPS).map((s) => stepText(s, task.steps)).filter((s): s is string => !!s),
     });
   }
   return rows;
@@ -173,6 +268,38 @@ export function stateLabel(state: string): string {
     case "ratelimit": return t("Rate limit reached");
     case "sleeping": return t("Sleeping");
     default: return t("Idle");
+  }
+}
+
+/** Trabalhando, aguardando você, terminou, erro ou parado. */
+export function sessionStatus(row: Pick<AgentRow, "state" | "waiting">): SessionStatus {
+  if (row.waiting) return "waiting";
+  switch (row.state) {
+    case "working":
+    case "thinking":
+    case "searching":
+      return "working";
+    case "approval":
+    case "question":
+      return "waiting";
+    case "finished":
+      return "ended";
+    case "error":
+    case "ratelimit":
+      return "error";
+    default:
+      return "idle";
+  }
+}
+
+/** A palavra curta do estado, a da lista de sessões. */
+export function statusLabel(status: SessionStatus): string {
+  switch (status) {
+    case "working": return t("Working");
+    case "waiting": return t("Waiting");
+    case "ended": return t("Ended");
+    case "error": return t("Error");
+    case "idle": return t("Idle");
   }
 }
 
@@ -200,22 +327,22 @@ async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<Pain
 }
 
 export const PainelBridge = {
-  shown: () => ask<boolean>("painel_shown"),
-  close: () => ask<void>("painel_close"),
+  /** A janela da ilha vira a do painel, presa ao topo do monitor; devolve o tamanho da forma. */
+  expand: () => ask<BigSize>("painel_expandir"),
+  /** O tamanho de novo (o monitor mudou com o painel aberto). */
+  size: () => ask<BigSize>("painel_tamanho"),
+  /** A ilha já encolheu: a janela volta ao tamanho de sempre. */
+  collapse: () => ask<void>("painel_recolher"),
   board: () => ask<KanbanBoard>("painel_board"),
   messages: (card: KanbanCard) => ask<PanelMessages>("painel_messages", { id: card.id }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
   approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("painel_approve", { id: card.id, token: card.moveToken, text }),
   mailState: () => ask<MailState>("painel_mail_state"),
   mailDetail: (card: KanbanCard) => ask<MailBody>("painel_mail_detail", { id: card.id }),
+  /** Abre o rascunho de resposta no MailCraft (ou no Outlook). Nada é enviado. */
   mailReply: (card: KanbanCard) => ask<void>("painel_mail_reply", { id: card.id }),
   mailOpen: (card: KanbanCard) => ask<void>("painel_mail_open", { id: card.id }),
-  agents: () => ask<AgentRow[]>("painel_agentes"),
-  openAgent: (row: AgentRow) => ask<boolean>("painel_agente_abrir", { id: row.id }),
-  /** Pede à ilha que abra o cartão que espera o dono; quem aprova é o clique lá. */
-  showCard: (row: AgentRow) => ask<void>("painel_agente_cartao", { id: row.id }),
-  /** Da ilha: o retrato das sessões, enquanto o painel está à mostra. */
-  publish: (rows: AgentRow[]) => ask<void>("painel_agentes_publicar", { rows }),
-  /** Do clique no personagem, na ilha. */
-  toggle: () => ask<void>("painel_toggle"),
+  /** Move o e-mail para Excluídos do MailCraft (reversível). */
+  mailDelete: (card: KanbanCard) => ask<void>("painel_mail_delete", { id: card.id }),
+  mailUndelete: () => ask<void>("painel_mail_desfazer"),
 };

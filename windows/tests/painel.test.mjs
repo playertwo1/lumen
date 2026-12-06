@@ -1,6 +1,6 @@
-// O painel grande: a projeção das sessões da ilha, o tamanho de 70 % e a montagem das três áreas com
-// dados sintéticos. O que o Rust faz (a janela, os comandos, a recusa de outra janela) está testado
-// em src-tauri/src/painel/mod.rs e mail/painel.rs.
+// O painel grande (a ilha que cresce): a projeção das sessões da ilha, o tamanho e a montagem das três
+// abas com dados sintéticos. O que o Rust faz (o tamanho da janela, os comandos, a recusa de outra
+// janela) está testado em src-tauri/src/island.rs, painel/mod.rs e mail/painel.rs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +19,8 @@ window.addEventListener = (type, fn) => {
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const core = await import("../src/core/painel.ts");
-const { mountPainel, bootPainel, REFRESH_MS } = await import("../src/painel/painel.ts");
+const { buildPainel, REFRESH_MS, CLICK_GUARD_MS } = await import("../src/painel/painel.ts");
+const { State } = await import("../src/core/state.ts");
 const { makeDiffStep } = await import("../src/core/diff.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -61,20 +62,24 @@ const card = (over = {}) => ({
 const mailCard = (over = {}) =>
   card({ id: "fedcba9876543210", kind: "email", title: "Bruno Sintetico", summary: "Pede retorno do orçamento.", draft: null, status: "ready", mail: { sender: "Bruno Sintetico", subject: "Orçamento sintético" }, moveToken: "tok-m", ...over });
 
-test("o painel ocupa 70 % da largura e da altura da área de trabalho", () => {
-  assert.deepEqual(core.panelSize({ width: 1920, height: 1040 }), { width: 1344, height: 728 });
-  assert.deepEqual(core.panelSize({ width: 2560, height: 1392 }), { width: 1792, height: 974 });
-  assert.deepEqual(core.panelSize({ width: 1366, height: 728 }), { width: 956, height: 509 });
-  assert.equal(core.PANEL_SHARE, 0.7);
+test("a ilha grande ocupa 70 % da largura e 63 % da altura do monitor (a faixa pedida: 60 a 70 % e 55 a 65 %)", () => {
+  assert.deepEqual(core.bigShape({ width: 1920, height: 1080 }), { w: 1344, h: 680 });
+  // 125 % e 150 % de escala do Windows: o monitor lógico é menor, a ilha acompanha.
+  assert.deepEqual(core.bigShape({ width: 1536, height: 864 }), { w: 1075, h: 544 });
+  assert.deepEqual(core.bigShape({ width: 1280, height: 720 }), { w: 896, h: 454 });
+  assert.equal(core.BIG_W_SHARE, 0.7);
+  assert.equal(core.BIG_H_SHARE, 0.63);
 });
 
-test("as sessões da ilha viram linhas: integrações e pills parados ficam de fora", () => {
+test("as sessões da ilha viram linhas: serviços e pills parados ficam de fora, mas agentes declarados (isIntegration) entram", () => {
   const tasks = [
     task(),
-    task({ id: "integration_github", name: "GitHub", isIntegration: true, steps: ["x"] }),
+    task({ id: "integration_github", name: "GitHub", source: "n8n", isIntegration: true, steps: ["x"] }),
     task({ id: "agent_gemini", name: "Gemini CLI", state: "idle", steps: [], sessionId: null, sessionCwd: null }),
     task({ id: "agent_cursor", name: "Cursor", state: "finished", steps: [makeDiffStep("lib.rs", 3, 1, 7)], finalLine: "Pronto, mudei o arquivo.", sessionId: null, sessionCwd: "C:/sintetico/outro/" }),
   ];
+  // Codex declarado nos Ajustes chega como pill de catálogo (isIntegration: true) e continua sendo uma sessão.
+  tasks[0].isIntegration = true;
   const rows = core.agentRows(tasks, null, []);
   assert.deepEqual(rows.map((r) => r.id), ["agent_codex", "agent_cursor"]);
   assert.equal(rows[0].doing, "Lê · main.rs");
@@ -136,6 +141,39 @@ test("só conversas e e-mails das colunas abertas aparecem; as frases de desliga
   }
 });
 
+test("o resumo da caixa vira seções, a triagem vira rótulos e as iniciais saem do nome", () => {
+  const sections = core.summarySections("## Prioridades\nA\n\n## Pendências\nB\n\n## Avisos\nC");
+  assert.deepEqual(sections.map((s) => [s.title, s.body]), [["Prioridades", "A"], ["Pendências", "B"], ["Avisos", "C"]]);
+  assert.deepEqual(core.summarySections("Só texto.").map((s) => [s.title, s.body]), [[null, "Só texto."]]);
+  const item = (category, recommend) => ({ message: { entryId: "1", storeId: "mailcraft", account: "a", senderName: "Ana", address: "ana@x.test", subject: "s", date: 0, unread: false, flagged: false, local: "" }, category, recommend, reason: "" });
+  assert.equal(core.triageTag(item("importante", "apagar")), "importante");
+  assert.equal(core.triageTag(item("outro", "apagar")), "apagar");
+  assert.equal(core.triageTag(item("outro", "ler")), "revisar");
+  assert.equal(core.triageTag(item("outro", "manter")), "manter");
+  const items = [item("importante", "ler"), item("x", "ler"), item("x", "manter")];
+  assert.equal(core.triageRows(items, "todas").length, 3);
+  assert.equal(core.triageRows(items, "importantes").length, 1);
+  assert.equal(core.triageRows(items, "revisar").length, 1);
+  assert.equal(core.initials("Clara Fontes"), "CF");
+  assert.equal(core.initials("clara@sintetico.test"), "CT");
+  assert.equal(core.initials(""), "?");
+});
+
+test("o estado da sessão vem escrito (Trabalhando, Aguardando, Terminou), além da cor", () => {
+  setLanguage("pt-BR");
+  try {
+    assert.equal(core.statusLabel(core.sessionStatus({ state: "working", waiting: null })), "Trabalhando");
+    assert.equal(core.statusLabel(core.sessionStatus({ state: "approval", waiting: "approval" })), "Aguardando");
+    assert.equal(core.statusLabel(core.sessionStatus({ state: "question", waiting: null })), "Aguardando");
+    assert.equal(core.statusLabel(core.sessionStatus({ state: "finished", waiting: null })), "Terminou");
+    assert.equal(core.statusLabel(core.sessionStatus({ state: "error", waiting: null })), "Erro");
+  } finally {
+    setLanguage("en");
+  }
+});
+
+// ── A montagem da ilha grande, com o Rust de mentira ──
+
 function fakeRust(state) {
   const sent = [];
   internals.invoke = async (cmd, args) => {
@@ -144,176 +182,349 @@ function fakeRust(state) {
     switch (cmd) {
       case "painel_board": return state.board;
       case "painel_mail_state": return state.mail ?? "ok";
-      case "painel_agentes": return state.agents ?? [];
       case "painel_messages": return state.messages;
       case "painel_mail_detail": return state.body;
       case "painel_approve": return state.approved ?? state.board;
+      case "mail_classify": return state.classify;
+      case "mail_summarize_inbox": return state.summary;
       default: return undefined;
     }
   };
   return sent;
 }
 
+const mounted = [];
+
+function mount() {
+  const calls = { close: 0, decide: [], card: [] };
+  const actions = {
+    closePainel: () => calls.close++,
+    decide: (d) => calls.decide.push(d),
+    showCardFor: (id) => calls.card.push(id),
+  };
+  const painel = buildPainel(actions);
+  mounted.push(painel);
+  return { painel, calls, page: painel.el };
+}
+
+function reset() {
+  State.tasks = [];
+  State.pendingApproval = null;
+  State.approvalQueue = [];
+  State.mode = "hidden";
+  State.view = "overview";
+  keyHandlers.length = 0;
+}
+
+const finish = (t) => t.after(() => {
+  for (const p of mounted.splice(0)) p.setShown(false);
+  internals.invoke = originalInvoke;
+  setLanguage("en");
+  reset();
+});
+
+const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+
 test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um timer só; ao esconder desliga e esquece", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+  finish(t);
   setLanguage("pt-BR");
   const sent = fakeRust({
     board: { available: true, brain: "ok", cards: [card()] },
     messages: { messages: [{ id: "m1", fromMe: false, from: "Ana Sintetica", text: "Pode mandar o contrato?", ts: 1_700_000_000_000 }], more: "e mais 3 mensagens" },
   });
-  const page = root();
-  const panel = mountPainel(page);
-  assert.equal(panel.timers(), 0);
+  const { painel, page } = mount();
+  assert.equal(painel.timers(), 0);
   assert.deepEqual(sent, [], "fechado, nada é lido");
   assert.ok(!page.textContent.includes("Ana Sintetica"));
 
-  panel.setShown(true);
+  painel.setShown(true);
   await flush();
-  assert.equal(panel.timers(), 1);
+  assert.equal(painel.timers(), 1);
   assert.ok(REFRESH_MS >= 15_000);
   const text = page.textContent;
-  assert.match(text, /WhatsApp · 1/);
+  assert.match(text, /Conversas/);
   assert.match(text, /Pode mandar o contrato\?/);
   assert.match(text, /e mais 3 mensagens/);
   assert.match(text, /Quer o contrato até sexta\./);
   assert.equal(page.find("textarea")[0].value, "Mando até sexta.");
   assert.ok(sent.some(([cmd]) => cmd === "painel_messages"));
   assert.ok(!sent.some(([cmd]) => /kanban_|send/.test(cmd)), "só comandos do painel");
+  // Abre em Conversas, com as três abas na ordem pedida.
+  assert.equal(painel.area(), "whatsapp");
+  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Conversas", "E-mails", "Agentes"]);
 
-  panel.setShown(false);
-  assert.equal(panel.timers(), 0);
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
   assert.ok(!page.textContent.includes("Ana Sintetica") && !page.textContent.includes("contrato"), "escondido, nenhum texto fica na página");
-  const before = sent.length;
-  panel.setAgents([{ id: "a", name: "Codex" }]);
-  assert.equal(sent.length, before);
+});
+
+test("a ilha avisa o painel pelo estado: só visível quando a ilha está aberta no painel", async (t) => {
+  finish(t);
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel } = mount();
+  State.mode = "expanded";
+  State.view = "painel";
+  State.notify();
+  await flush();
+  assert.equal(painel.timers(), 1);
+  State.view = "overview";
+  State.notify();
+  assert.equal(painel.timers(), 0, "fora do painel, nenhum timer");
+  State.view = "painel";
+  State.mode = "hidden";
+  State.notify();
+  assert.equal(painel.timers(), 0, "com a ilha escondida, nenhum timer");
 });
 
 test("Aprovar manda o token do cartão e o texto, uma vez só; sem clique nada é aprovado", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+  finish(t);
   setLanguage("pt-BR");
   const sent = fakeRust({
     board: { available: true, brain: "ok", cards: [card()] },
     messages: { messages: [], more: "" },
     approved: { available: true, brain: "ok", cards: [card({ column: "esperando", draft: null, status: "expired", receipt: { ts: 1_700_000_100_000, draftId: "d-9" }, moveToken: "tok-2" })] },
   });
-  const page = root();
-  const panel = mountPainel(page);
-  panel.setShown(true);
+  const { painel, page } = mount();
+  painel.setShown(true);
   await flush();
   assert.equal(sent.filter(([cmd]) => cmd === "painel_approve").length, 0, "sem clique, nada é aprovado");
   const field = page.find("textarea")[0];
   field.value = "Mando até sexta, combinado!";
   field.fire("input");
-  const approve = page.find("button").find((b) => b.textContent === "Aprovar");
+  const approve = button(page, "Aprovar");
   approve.fire("click");
   approve.fire("click");
   await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_approve").map(([, args]) => args), [{ id: "0123456789abcdef", token: "tok-1", text: "Mando até sexta, combinado!" }]);
   assert.match(page.textContent, /Approval Gate aberto\. Aprove o envio por lá\./);
-  panel.setShown(false);
+  painel.setShown(false);
 });
 
 test("WhatsApp desligado e e-mail sem triagem dizem o que falta", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+  finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: false, brain: "ok", cards: [] }, mail: "semTriagem" });
-  const page = root();
-  const panel = mountPainel(page);
-  panel.setShown(true);
+  const { painel, page } = mount();
+  painel.setShown(true);
   await flush();
   assert.match(page.textContent, /Ligue “Ler meu WhatsApp pessoal” nos Ajustes/);
-  panel.select("email");
+  painel.select("email");
   assert.match(page.textContent, /Faça a triagem na página E-mail/);
-  panel.select("agentes");
+  painel.select("agentes");
   assert.match(page.textContent, /Nenhum agente está trabalhando agora/);
-  assert.equal(panel.area(), "agentes");
-  panel.setShown(false);
+  assert.equal(painel.area(), "agentes");
+  painel.setShown(false);
 });
 
-test("o e-mail mostra o corpo que o módulo de e-mail leu e só tem Responder e Abrir (nada envia)", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excluir pede o segundo clique", async (t) => {
+  finish(t);
   setLanguage("pt-BR");
   const sent = fakeRust({
     board: { available: true, brain: "ok", mailPersonal: true, cards: [mailCard()] },
     body: { text: "Corpo sintético do e-mail.", attachments: ["orcamento.pdf"] },
   });
-  const page = root();
-  const panel = mountPainel(page);
-  panel.setShown(true);
-  panel.select("email");
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
   await flush();
   const text = page.textContent;
   assert.match(text, /Orçamento sintético/);
   assert.match(text, /Corpo sintético do e-mail\./);
   assert.match(text, /orcamento\.pdf/);
   const labels = page.find("button").map((b) => b.textContent);
-  assert.ok(labels.includes("Responder") && labels.includes("Abrir"));
+  assert.ok(labels.includes("Responder em rascunho") && labels.includes("Abrir") && labels.includes("Excluir"));
   assert.ok(!labels.some((l) => /enviar|send/i.test(l)));
-  page.find("button").find((b) => b.textContent === "Responder").fire("click");
+  button(page, "Responder em rascunho").fire("click");
   await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_mail_reply").map(([, a]) => a), [{ id: "fedcba9876543210" }]);
-  panel.setShown(false);
+  assert.match(page.textContent, /Nada foi enviado/);
+
+  // Excluir: o primeiro clique só arma ("Excluir?"); o segundo move para Excluídos e oferece Desfazer.
+  const del = button(page, "Excluir");
+  del.fire("click");
+  await flush();
+  assert.equal(sent.filter(([cmd]) => cmd === "painel_mail_delete").length, 0, "um clique não exclui");
+  assert.equal(del.textContent, "Excluir?");
+  del.fire("blur");
+  assert.equal(del.textContent, "Excluir", "sair do botão desarma");
+  del.fire("click");
+  del.fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_mail_delete").map(([, a]) => a), [{ id: "fedcba9876543210" }]);
+  assert.match(page.textContent, /Movido para Excluídos\./);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.equal(sent.filter(([cmd]) => cmd === "painel_mail_desfazer").length, 1);
+  painel.setShown(false);
 });
 
-test("os agentes chegam por evento, e quem espera tem 'Ver o cartão' mas nunca 'Aprovar'", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomenda e Excluir segue o fluxo de dois cliques", async (t) => {
+  finish(t);
   setLanguage("pt-BR");
-  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
-  const page = root();
-  const panel = mountPainel(page);
-  panel.setShown(true);
+  const message = (n, name, subject) => ({ entryId: String(n), storeId: "mailcraft", account: "a", senderName: name, address: `${name.toLowerCase()}@sintetico.test`, subject, date: 1_700_000_000_000, unread: false, flagged: false, local: "" });
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", mailPersonal: true, cards: [mailCard()] },
+    body: { text: "Corpo.", attachments: [] },
+    summary: { summary: "## Prioridades\nMateriais chegam antes de sábado.\n\n## Pendências\nConfirmar a sala.\n\n## Avisos\nRevisão da pauta.", count: 5, unread: 2, backend: "mailcraft", warnings: [] },
+    classify: { note: null, items: [
+      { message: message(1, "Clara", "Materiais"), category: "importante", recommend: "ler", reason: "Prazo neste sábado" },
+      { message: message(2, "Bia", "Reserva"), category: "x", recommend: "ler", reason: "Confirmação pendente" },
+      { message: message(3, "Davi", "Pauta"), category: "x", recommend: "manter", reason: "Atualização do projeto" },
+    ] },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
   await flush();
-  panel.select("agentes");
-  panel.setAgents(core.agentRows([task()], { requestId: "r", sessionId: "s", pillId: "agent_codex", tool: "Bash", command: "ls" }, []));
-  const text = page.textContent;
-  assert.match(text, /Codex/);
-  assert.match(text, /Esperando você: Bash\. Aprove no cartão da ilha\./);
-  assert.match(text, /Lê · main\.rs/);
-  const labels = page.find("button").map((b) => b.textContent);
-  assert.ok(labels.includes("Ver o cartão") && labels.includes("Abrir"));
-  assert.ok(!labels.includes("Aprovar") && !labels.includes("Permitir"));
-  page.find("button").find((b) => b.textContent === "Ver o cartão").fire("click");
-  page.find("button").find((b) => b.textContent === "Abrir").fire("click");
+
+  button(page, "Resumir caixa").fire("click");
   await flush();
-  assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_agente_cartao").map(([, a]) => a), [{ id: "agent_codex" }]);
-  assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_agente_abrir").map(([, a]) => a), [{ id: "agent_codex" }]);
-  panel.setShown(false);
+  let text = page.textContent;
+  assert.match(text, /Resumo da caixa de entrada/);
+  assert.match(text, /Mensagens analisadas: 5/);
+  for (const part of ["Prioridades", "Pendências", "Avisos", "Materiais chegam antes de sábado."]) assert.ok(text.includes(part), part);
+  assert.ok(!text.includes("Corpo."), "o resumo trocou o conteúdo da direita");
+
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+  text = page.textContent;
+  assert.match(text, /Triagem do MailCraft/);
+  assert.match(text, /Mensagens analisadas: 3/);
+  for (const part of ["Prazo neste sábado", "Confirmação pendente", "Importante", "Revisar", "Manter"]) assert.ok(text.includes(part), part);
+  assert.equal(page.find("button").filter((b) => b.textContent === "Excluir").length, 3, "uma ação de excluir por mensagem");
+  // Filtros.
+  button(page, "Importantes").fire("click");
+  assert.equal(page.find(".pn-triage-row").length, 1);
+  button(page, "Todas").fire("click");
+  assert.equal(page.find(".pn-triage-row").length, 3);
+
+  // A triagem só recomenda: nada foi excluído, aberto ou movido até agora.
+  assert.ok(!sent.some(([cmd]) => cmd === "mail_act" || cmd === "painel_mail_delete" || cmd === "mail_open"), "recomendar não age");
+  const del = page.find("button").filter((b) => b.textContent === "Excluir")[1];
+  del.fire("click");
+  await flush();
+  assert.ok(!sent.some(([cmd]) => cmd === "mail_act"), "um clique só arma");
+  del.fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "mail_act").map(([, a]) => a.kind), ["delete"]);
+  assert.equal(page.find(".pn-triage-row").length, 2);
+  assert.match(page.textContent, /Movido para Excluídos\./);
+  painel.setShown(false);
 });
 
-test("o Rust liga e desliga o painel por evento e Esc pede para fechar", async (t) => {
-  t.after(() => {
-    internals.invoke = originalInvoke;
-    setLanguage("en");
-  });
+const pending = { requestId: "r1", sessionId: "s", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+
+test("Agentes: estados escritos, atividade, permissão pendente com Aprovar e Negar só depois do guarda de cliques", async (t) => {
+  finish(t);
   setLanguage("pt-BR");
-  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
-  const page = root();
-  const panel = await bootPainel(page);
-  assert.equal(panel.timers(), 0);
-  emit("painel-visible", true);
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  State.tasks = [
+    task({ id: "agent_claude", name: "Claude Code", steps: ["Sessão iniciada", "Arquivos analisados"] }),
+    task({ id: "agent_codex", name: "Codex", state: "approval", steps: ["Lê · package.json"], sessionCwd: "C:\\sintetico\\oficina-digital" }),
+    task({ id: "agent_gemini", name: "Gemini CLI", state: "finished", steps: ["Leitura da pauta", "Resumo pronto"], finalLine: "Resumo gerado com 3 pontos principais.", sessionCwd: "C:\\sintetico\\pauta" }),
+  ];
+  State.pendingApproval = pending;
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
   await flush();
-  assert.equal(panel.timers(), 1);
-  assert.ok(sent.some(([cmd]) => cmd === "painel_board"));
-  emit("painel-visible", false);
-  assert.equal(panel.timers(), 0);
+  let text = page.textContent;
+  assert.match(text, /Sessões/);
+  for (const word of ["Trabalhando", "Aguardando", "Terminou"]) assert.ok(text.includes(word), `estado escrito: ${word}`);
+  // Quem espera abre selecionado e vem primeiro: Codex.
+  assert.match(text, /Permissão solicitada/);
+  assert.match(text, /npm test/);
+  const approve = button(page, "Aprovar");
+  const deny = button(page, "Negar");
+  assert.ok(approve && deny);
+  approve.fire("click");
+  deny.fire("click");
+  assert.deepEqual(calls.decide, [], "um cartão recém-aberto ignora cliques por um instante");
+  await new Promise((r) => setTimeout(r, CLICK_GUARD_MS + 80));
+  approve.fire("click");
+  assert.deepEqual(calls.decide, ["allow"], "o clique passa pelo caminho da ilha");
+  deny.fire("click");
+  assert.deepEqual(calls.decide, ["allow", "deny"]);
+
+  // Sessão em andamento: a atividade que a ilha tem.
+  page.find("button").find((b) => b.textContent.includes("Claude Code")).fire("click");
+  text = page.textContent;
+  assert.match(text, /Atividade da sessão/);
+  assert.match(text, /Arquivos analisados/);
+  // Sessão concluída: o resultado quando há.
+  page.find("button").find((b) => b.textContent.includes("Gemini CLI")).fire("click");
+  text = page.textContent;
+  assert.match(text, /Sessão concluída/);
+  assert.match(text, /Resumo gerado com 3 pontos principais\./);
+  assert.match(text, /Resumo pronto/);
+  painel.setShown(false);
+});
+
+test("uma pergunta do agente e a fila só têm 'Ver o cartão': o painel nunca decide por conta própria", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const question = { requestId: "q1", sessionId: "s", pillId: "agent_codex", tool: "AskUserQuestion", command: "", questions: [{ question: "Qual?", options: [], multiSelect: false }] };
+  State.tasks = [task({ id: "agent_codex", name: "Codex" }), task({ id: "agent_cursor", name: "Cursor", state: "approval" })];
+  State.pendingApproval = question;
+  State.approvalQueue = [{ requestId: "r2", sessionId: "s2", pillId: "agent_cursor", tool: "Bash", command: "rm -rf /sintetico" }];
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.ok(!button(page, "Aprovar"), "pergunta: sem Aprovar");
+  assert.ok(button(page, "Ver o cartão"));
+  button(page, "Ver o cartão").fire("click");
+  assert.deepEqual(calls.card, ["agent_codex"]);
+  assert.deepEqual(calls.decide, []);
+  // Na fila (não é o cartão à mostra): também só abre o cartão.
+  page.find("button").find((b) => b.textContent.includes("Cursor")).fire("click");
+  assert.ok(!button(page, "Aprovar"), "na fila: sem Aprovar");
+  assert.ok(!page.textContent.includes("rm -rf"), "o comando de quem está na fila não vai ao painel");
+  painel.setShown(false);
+});
+
+test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílulas se acionam com Enter", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] }, mail: "semTriagem" });
+  State.tasks = [task({ id: "integration_mail", name: "Mail", source: "n8n", isIntegration: true }), task({ id: "agent_codex", name: "Codex", state: "working" })];
+  State.focusId = "agent_claude";
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.focus();
+  assert.equal(document.activeElement.textContent, "Conversas");
+  const tabs = page.find("button").filter((b) => b.getAttribute("role") === "tab");
+  tabs[0].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(painel.area(), "email");
+  assert.equal(document.activeElement.textContent, "E-mails");
+  page.find("button").filter((b) => b.getAttribute("role") === "tab")[1].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
+  assert.equal(painel.area(), "whatsapp");
+  // As pílulas do canto (as mesmas da ilha) alcançam-se por Tab e levam à aba delas.
+  const pills = page.find(".pill");
+  assert.equal(pills.length, 2);
+  assert.equal(pills[0].tabIndex, 0);
+  pills[0].listeners.get("keydown")[0]({ key: "Enter", preventDefault() {} });
+  assert.equal(painel.area(), "email");
+  pills[1].listeners.get("keydown")[0]({ key: " ", preventDefault() {} });
+  assert.equal(painel.area(), "agentes");
+});
+
+test("Esc fecha o painel só quando ele está à mostra, antes de a ilha tratar a tecla", async (t) => {
+  finish(t);
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, calls } = mount();
   assert.equal(keyHandlers.length, 1);
-  keyHandlers[0]({ key: "a" });
-  keyHandlers[0]({ key: "Escape" });
-  await flush();
-  assert.equal(sent.filter(([cmd]) => cmd === "painel_close").length, 1, "só o Esc fecha");
+  const stopped = [];
+  const press = (key) => keyHandlers[0]({ key, stopImmediatePropagation: () => stopped.push(key), preventDefault() {} });
+  press("Escape");
+  assert.equal(calls.close, 0, "escondido, o Esc não é do painel");
+  painel.setShown(true);
+  press("a");
+  assert.equal(calls.close, 0);
+  press("Escape");
+  assert.equal(calls.close, 1);
+  assert.deepEqual(stopped, ["Escape"], "a ilha não recolhe tudo ao mesmo tempo");
+  painel.setShown(false);
 });

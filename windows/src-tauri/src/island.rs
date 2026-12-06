@@ -24,6 +24,61 @@ pub const STRIP_H: f64 = 6.0;
 
 pub const WINDOW_LABEL: &str = "island";
 
+/// The big panel: the island itself grows to this share of the display, glued to the top edge.
+pub const BIG_W_SHARE: f64 = 0.70;
+pub const BIG_H_SHARE: f64 = 0.63;
+/// Room kept around the grown island inside its window (width split on both sides, height below),
+/// so the overshoot of the opening spring and the island's shadow are not cut (logical px).
+pub const BIG_MARGIN: (f64, f64) = (80.0, 40.0);
+/// The grown island never gets smaller than this on a small display (logical px).
+const BIG_MIN: (f64, f64) = (640.0, 360.0);
+
+/// Sizes of the grown island, in logical px of the display it grows on.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BigSize {
+    /// The black shape.
+    pub width: f64,
+    pub height: f64,
+    /// The window that holds it: the shape plus `BIG_MARGIN`.
+    pub window_width: f64,
+    pub window_height: f64,
+}
+
+/// The grown island for a display of `monitor` physical px at `scale`: 70 % of its width and 63 % of
+/// its height, never past the display (margin included) and never below `BIG_MIN`.
+pub fn big_size(monitor: (u32, u32), scale: f64) -> BigSize {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let (mw, mh) = (monitor.0 as f64 / scale, monitor.1 as f64 / scale);
+    let width = (mw * BIG_W_SHARE).max(BIG_MIN.0).min((mw - BIG_MARGIN.0).max(1.0));
+    let height = (mh * BIG_H_SHARE).max(BIG_MIN.1).min((mh - BIG_MARGIN.1).max(1.0));
+    BigSize {
+        width: width.round(),
+        height: height.round(),
+        window_width: width.round() + BIG_MARGIN.0,
+        window_height: height.round() + BIG_MARGIN.1,
+    }
+}
+
+/// Set while the big panel is open: the window is the grown island's, not the usual panel's.
+static BIG: AtomicBool = AtomicBool::new(false);
+
+pub fn set_big(on: bool) {
+    BIG.store(on, Ordering::Release);
+}
+
+pub fn is_big() -> bool {
+    BIG.load(Ordering::Acquire)
+}
+
+/// The grown island's size on the display the island lives on.
+pub fn big_size_for(app: &AppHandle, pref: &str) -> BigSize {
+    match target_monitor(app, pref) {
+        Some(m) => big_size((m.size().width, m.size().height), m.scale_factor()),
+        None => big_size((1920, 1080), 1.0),
+    }
+}
+
 /// Around the window, how far the cursor is still worth telling the page
 /// about (Mochi's eyes follow it), in logical px. Past it the page hears once
 /// that the cursor left, then nothing until it comes back: a cursor working in
@@ -398,6 +453,42 @@ mod zoom_tests {
     }
 
     #[test]
+    fn the_grown_island_is_70_by_63_percent_of_its_display_in_logical_px() {
+        let b = big_size((1920, 1080), 1.0);
+        assert_eq!((b.width, b.height), (1344.0, 680.0));
+        assert_eq!((b.window_width, b.window_height), (1344.0 + BIG_MARGIN.0, 680.0 + BIG_MARGIN.1));
+        // A 4K display at 150 %: the logical display is 2560x1440.
+        let b = big_size((3840, 2160), 1.5);
+        assert_eq!((b.width, b.height), (1792.0, 907.0));
+        // A laptop at 125 %: the logical display is 1536x864.
+        let b = big_size((1920, 1080), 1.25);
+        assert_eq!((b.width, b.height), (1075.0, 544.0));
+    }
+
+    #[test]
+    fn the_grown_island_never_leaves_a_small_display_nor_shrinks_to_nothing() {
+        // The minimum, but never past the display itself.
+        let b = big_size((800, 600), 1.0);
+        assert_eq!((b.width, b.height), (640.0, 378.0));
+        assert!(b.window_width <= 800.0 + 1e-9 && b.window_height <= 600.0 + 40.0);
+        let b = big_size((500, 300), 1.0);
+        assert_eq!((b.width, b.height), (420.0, 260.0));
+        // A scale the system reports wrongly counts as 1.
+        assert_eq!(big_size((1920, 1080), 0.0), big_size((1920, 1080), 1.0));
+        assert_eq!(big_size((1920, 1080), f64::NAN), big_size((1920, 1080), 1.0));
+    }
+
+    #[test]
+    fn the_grown_island_hangs_from_the_top_centre_of_its_display() {
+        let b = big_size((1920, 1080), 1.0);
+        let win = (b.window_width as i32, b.window_height as i32);
+        // Display at (1920, 0), a 48 px taskbar on top: under the taskbar, centred on this display.
+        assert_eq!(corner_origin("top", (1920, 0, 1920), (1080, 48), win), (1920 + (1920 - win.0) / 2, 48));
+        // The display left of the main one has a negative origin.
+        assert_eq!(corner_origin("top", (-1920, 0, 1920), (1040, 0), win), (-1920 + (1920 - win.0) / 2, 0));
+    }
+
+    #[test]
     fn zoom_correction_handles_invalid_inputs() {
         assert_eq!(calculate_zoom_correction(1.0, 0.0, 1.0), None);
         assert_eq!(calculate_zoom_correction(1.0, 1.0, -1.0), None);
@@ -545,7 +636,14 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     let mp = *m.position();
     let ms = *m.size();
 
-    let (lw, lh) = collapsed.map(clamp_collapsed).unwrap_or((PANEL_W, PANEL_H));
+    // The big panel is only ever the unfolded window; a folded island never keeps it.
+    let big = is_big() && collapsed.is_none();
+    let (lw, lh) = if big {
+        let b = big_size((ms.width, ms.height), scale);
+        (b.window_width, b.window_height)
+    } else {
+        collapsed.map(clamp_collapsed).unwrap_or((PANEL_W, PANEL_H))
+    };
     let pw = (lw * scale).round().max(1.0) as u32;
     let ph = (lh * scale).round().max(1.0) as u32;
     // Mid-drag the pointer places the island (it is placed again when let go): only the size changes.
@@ -553,10 +651,14 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
         let _ = win.set_size(PhysicalSize::new(pw, ph));
         return;
     }
-    let corner = app
-        .try_state::<crate::Shared>()
-        .map(|s| s.settings.lock().unwrap().island_corner.clone())
-        .unwrap_or_default();
+    // The grown island hangs from the top edge of its display, centred, wherever the closed one sits.
+    let corner = if big {
+        "top".to_string()
+    } else {
+        app.try_state::<crate::Shared>()
+            .map(|s| s.settings.lock().unwrap().island_corner.clone())
+            .unwrap_or_default()
+    };
     let wa = m.work_area();
     let (x, y) = dragged_origin(
         &corner,

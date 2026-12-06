@@ -93,7 +93,6 @@ export default defineConfig({
           ? { lumen: resolve(__dirname, "lumen.html") }
           : { mochi: resolve(__dirname, "mochi.html") }),
         pill: resolve(__dirname, "pill.html"),
-        painel: resolve(__dirname, "painel.html"),
       },
       output: {
         // The interface's strings in every language (src/i18n/*.json) make a
