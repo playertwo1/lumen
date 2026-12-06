@@ -60,7 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
-| [`windows-v0.7.48`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.48) | 5 dez. 2026 | Atualizador avisa o limite de consultas do GitHub; QR do WhatsApp pessoal no Hub; painel grande (WhatsApp, e-mail, agentes); personagens novos e ações ociosas |
+| [`windows-v0.7.48`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.48) | 5 dez. 2026 | Ilha grande (conversas, e-mails, agentes); resumo do dia, vigias e rotinas (J9, desligados por padrão); personagens novos e ações ociosas; aviso do limite do GitHub e QR no Hub |
 | [`windows-v0.7.47`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.47) | 5 dez. 2026 | Etapa J (Lumen ajudante, J0 a J7): WhatsApp pessoal só leitura, quadro, e-mail, agenda, Orbit, avisos e chat próprio (J1 a J7 desligadas por padrão; a J0 vale já) |
 | [`windows-v0.7.46`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.46) | 5 dez. 2026 | Placa vê os agentes trabalhando; status dos agentes mais rápido |
 | [`windows-v0.7.45`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) | 5 dez. 2026 | Piloto dos cartões de ação no Hub (desligado por padrão, só simulação) |

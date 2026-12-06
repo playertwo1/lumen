@@ -1,12 +1,13 @@
 # Changelog
 
-## Windows 0.7.48 — 5 de dezembro de 2026 *(Lumen; validação real pendente)*
+## Windows 0.7.48 — 5 de dezembro de 2026 *(Lumen; validação real pendente; J9 iniciada antes do CP8 por decisão do dono, o CP9 aguarda o teste real)*
 
-Reúne três mudanças já na main (PRs #42, #43 e #33).
+Reúne as mudanças já na main (PRs #42, #33, #43, #44, #45 e #46).
 
 - **Limite de consultas do GitHub no atualizador (PR #42):** quando a API do GitHub limita as consultas (60 por hora por computador), o atualizador diz "O GitHub limitou as consultas deste computador. Tente de novo depois das HH:MM." e não consulta de novo até essa hora. Antes aparecia como erro genérico.
 - **QR do WhatsApp pessoal no Hub (PR #42):** o QR de pareamento da ponte pessoal aparece no Hub (WhatsApp pessoal) e se renova sozinho.
-- **Painel grande (PR #43):** clicar no personagem com a ilha aberta abre uma janela com 70% da tela, com o WhatsApp (conversas do quadro e mensagens), o e-mail (cartões e conteúdo) e os agentes (o que cada sessão está fazendo e se espera aprovação). Só leitura e as ações que já existem; nada sai sem o seu clique, e o painel nunca aprova pedido de agente.
+- **Ilha grande (PRs #43 e #46):** clicar no personagem com a ilha aberta faz a própria ilha crescer a partir do topo da tela (cerca de 70% da largura), sem janela separada. Abas: **Conversas** (WhatsApp, com resposta sugerida e **Aprovar**, que só cria o rascunho e abre o Approval Gate), **E-mails** (corpo do e-mail, **Resumir caixa** e **Fazer triagem** dentro da ilha, **Excluir** em dois cliques com **Desfazer**, **Responder** em rascunho) e **Agentes** (Trabalhando, Aguardando, Terminou, atividade e cartão de permissão com **Aprovar**/**Negar** só com clique). Esc ou clique no personagem fecha. Respeita movimento reduzido.
+- **Resumo do dia, vigias e rotinas (J9, PRs #44 e #45):** resumo diário com contagens às 08:00; vigias sem modelo (mensagem de uma pessoa, e-mail de um remetente, CI pelo `gh` do dono, tarefa que vence hoje, cota baixa); aviso 30 min antes de compromisso; rotinas aprovadas pelo dono (por pedido, por horário com data de fim ou por vigia), com guardas no laço (5 resultados iguais, 30 rodadas, sem repetir a mesma chamada, prazo de 120 s por turno). Tudo desligado por padrão; passo de risco alto pede clique sempre.
 - **Personagens novos (PR #33):** Claude e Claude Desktop com corpo terracota e olhos retangulares, Codex como nuvem clara e Antigravity azul com faixa colorida e partículas. O teclado fica maior e aparece o gabinete em Trabalhando, e há ✓ em Concluído. Surgem ações ociosas (pensamento, cochilo, compilar e outras) que respeitam movimento reduzido; entre uma ação e outra a ilha não gasta quadros.
 
 ## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, J1 a J7 desligadas por padrão, validação real pendente)*
