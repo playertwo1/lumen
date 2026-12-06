@@ -2,6 +2,21 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.51 — J14 (voz nas ferramentas)
+
+- [x] Pedido do dono em 2026-12-06: "Release 0.7.51". Conteúdo: PR #66 (J14). A #68 só mexe em testes, e a #67 e a #69 são só documentação. Release pelo PR #70 (merge `109e55fe`); tag `windows-v0.7.51`.
+- [x] Preflight: [workflow `47710224016`](https://github.com/playertwo1/lumen/actions/runs/47710224016) verde, com testes, build e upgrade sintético MSI/NSIS; Defender sem ameaças nos instaladores do preflight.
+- [x] Validações locais na branch da release: `test-whats-new` ok (3 itens pt-BR), `tsc` limpo, `npm test` 957 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok, `cargo test --lib` 1687 passaram/0 falharam/15 ignorados.
+- [x] [Workflow da tag `47712870335`](https://github.com/playertwo1/lumen/actions/runs/47712870335) verde. Release publicada em 2026-12-06T23:19:38Z; `windows-latest` atualizado com os mesmos digests. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.51-setup.exe` (21171920 bytes): `af707b88bc2ec94faa17d965ab8c7685cca30fd43db0c4e66c9de07688176afb`
+  - MSI `Lumen-Windows-0.7.51.msi` (25427968 bytes): `3118e31c93e8de6e4cd04ef67b2ce96aade84bef770d041f3648c1601b848fc4`
+- [ ] **NOT_RUN:** CP14, o teste real do dono:
+  - ligar "Pedidos falados usam o chat" e pedir "volume vinte por cento" por voz;
+  - pedir por voz uma ação de risco médio e conferir que dizer "sim" não aprova;
+  - testar o Parar e o Ctrl+Alt+V durante a fala;
+  - conferir o ponto vermelho do microfone;
+  - falar as 20 frases da J14.4 e aprovar a taxa de 90%.
+
 ### Windows 0.7.50 — J11 (delegar código) e J12 (ajudantes de repositório)
 
 - [x] Pedido do dono em 2026-12-06: "Faça o exe release". Conteúdo: PRs #56 (J11), #58, #59, #60, #61 e #64 (J12); a #62 (avaliação de memória) só tem documentação e a #63 só mexe em testes. Release pelo PR #65 (merge `a0d45d6a`); tag `windows-v0.7.50`. A J14 (PR #66) entrou na `main` depois da tag e não está nesta versão.
