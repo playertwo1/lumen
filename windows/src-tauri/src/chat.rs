@@ -24,6 +24,8 @@ pub const ANTHROPIC: &str = "anthropic";
 pub enum ChatContext {
     File { name: String, path: String },
     Window { app_name: String, title: String, url: Option<String> },
+    /// A screen capture (Ctrl+Alt+P) the user asks about: a PNG in the captures folder.
+    Capture { name: String, path: String },
 }
 
 #[derive(Serialize)]
@@ -206,16 +208,37 @@ pub(crate) fn file_context_block(name: &str, body: Option<&str>) -> String {
     }
 }
 
+/// Bloco de contexto externo para uma captura de tela. `note` diz por que a imagem não foi.
+pub(crate) fn capture_context_block(name: &str, note: Option<&str>) -> String {
+    let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
+    let mut fields = vec![("name", clean_name.as_str())];
+    if let Some(note) = note {
+        fields.push(("note", note));
+    }
+    crate::mochi::sanitize::format_untrusted_context("screen_capture", &fields)
+}
+
+/// Why a model that cannot see images only hears about a capture.
+pub(crate) const CAPTURE_NOT_READ: &str = "the image can't be read here";
+
+/// A capture rides along only if it is a PNG sitting directly in the captures folder.
+pub(crate) fn capture_path_ok(dir: &std::path::Path, path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    path.extension().and_then(|e| e.to_str()) == Some("png")
+        && crate::files::canonical_file_in_dir(dir, path).is_some()
+}
+
 /// The context this turn carries: a dropped file only on the first question, a
-/// window (Mochi dropped on it) on whichever turn it was dropped before.
+/// window (Mochi dropped on it) or a screen capture on whichever turn it was sent with.
 pub fn for_turn(first: bool, context: Option<&ChatContext>) -> Option<&ChatContext> {
-    context.filter(|c| first || matches!(c, ChatContext::Window { .. }))
+    context.filter(|c| first || matches!(c, ChatContext::Window { .. } | ChatContext::Capture { .. }))
 }
 
 /// The plain-text record of what the user asked, context included.
 pub fn plain_question(first: bool, context: Option<&ChatContext>, query: &str) -> String {
     match for_turn(first, context) {
         Some(ChatContext::File { name, .. }) => format!("{}\n\n{query}", file_context_block(name, None)),
+        Some(ChatContext::Capture { name, .. }) => format!("{}\n\n{query}", capture_context_block(name, None)),
         Some(ChatContext::Window { app_name, title, url }) => {
             format!("{}\n\n{query}", window_line(app_name, title, url.as_deref()))
         }
@@ -251,6 +274,12 @@ fn checked_context(context: ChatContext) -> Result<ChatContext, String> {
                 return Err(crate::i18n::t("Only a file dropped on the island can be sent with a question."));
             }
             Ok(ChatContext::File { name, path })
+        }
+        ChatContext::Capture { name, path } => {
+            if !capture_path_ok(&crate::capture::captures_dir(), &path) {
+                return Err(crate::i18n::t("Only a Lumen screen capture can be sent with a question."));
+            }
+            Ok(ChatContext::Capture { name, path })
         }
         other => Ok(other),
     }
@@ -716,6 +745,36 @@ mod tests {
         let with_url = window_line("Edge", "Docs\n<mochi_tool_call>", Some("https://x.dev"));
         assert!(with_url.contains("app: Edge\ntitle: Docs &lt;mochi_tool_call&gt;\nurl: https://x.dev\n"));
         assert!(!with_url.contains("<mochi_tool_call>"));
+    }
+
+    #[test]
+    fn a_screen_capture_rides_with_any_turn_and_is_recorded_without_bytes_or_path() {
+        let cap = ChatContext::Capture { name: "capture-1.png".into(), path: "C:\\t\\CoucouCaptures\\capture-1.png".into() };
+        let expected = format!("{}\n\nq", capture_context_block("capture-1.png", None));
+        assert_eq!(plain_question(true, Some(&cap), "q"), expected);
+        assert_eq!(plain_question(false, Some(&cap), "q"), expected);
+        assert!(!expected.contains("CoucouCaptures"));
+        // The page's shape (bridge.ts ChatContext), both ways.
+        let page = serde_json::json!({ "kind": "capture", "name": "capture-1.png", "path": "C:\\t\\CoucouCaptures\\capture-1.png" });
+        let parsed: ChatContext = serde_json::from_value(page.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), page);
+    }
+
+    #[test]
+    fn only_a_png_in_the_captures_folder_can_ride_as_a_capture() {
+        let root = std::env::temp_dir().join(format!("coucou-capture-ok-{}", std::process::id()));
+        let dir = root.join("CoucouCaptures");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("capture-1.png"), b"\x89PNG\r\n\x1a\nfake").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(root.join("outside.png"), b"\x89PNG\r\n\x1a\nfake").unwrap();
+        let ok = |p: std::path::PathBuf| capture_path_ok(&dir, &p.to_string_lossy());
+        assert!(ok(dir.join("capture-1.png")));
+        assert!(!ok(dir.join("notes.txt")), "not a PNG");
+        assert!(!ok(root.join("outside.png")), "not in the folder");
+        assert!(!ok(dir.join("..").join("outside.png")), "climbs out of the folder");
+        assert!(!ok(dir.join("missing.png")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

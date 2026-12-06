@@ -1566,7 +1566,7 @@ pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &s
     let mut prefix = String::new();
     let mut image_url = None;
     match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) => match openai_compat::read_attachment(path) {
+        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => match openai_compat::read_attachment(path) {
             Some(Attachment::ImageDataUrl(url)) => {
                 image_url = Some(url);
                 prefix = format!("{}\n\n", chat::file_context_block(name, None));

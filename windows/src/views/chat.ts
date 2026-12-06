@@ -426,6 +426,9 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     log.scrollTop = log.scrollHeight;
   });
 
+  /** The capture that already went out with a question: it does not go again. */
+  let sentCapture: string | null = null;
+
   async function submit() {
     const query = input.value.trim();
     if (!query || sending) return;
@@ -446,6 +449,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       State.chatHistory.length === 1,
       State.droppedFile,
       win,
+      sentCapture !== null && sentCapture === State.droppedFile?.path,
     );
 
     const anexo = attach?.current() ?? null;
@@ -454,6 +458,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows", anexo);
       // O anexo vale só para a pergunta que o levou.
       if (anexo) attach?.reset();
+      if (context?.kind === "capture") sentCapture = context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === win) State.windowContext = null;
       State.chatHistory.push({ id: nextId++, role: "assistant", content: stripMochiToolMarkup(reply.text) });

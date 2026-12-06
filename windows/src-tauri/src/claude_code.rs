@@ -186,6 +186,16 @@ pub fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>
             out.push_str(&chat::window_line(app_name, title, url.as_deref()));
             out.push_str("\n\n");
         }
+        // Claude Code opens the image itself, with Read, from the captures folder.
+        Some(ChatContext::Capture { name, path }) => {
+            let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
+            let clean_path = crate::mochi::sanitize::sanitize_external_text(path, 512);
+            out.push_str(&crate::mochi::sanitize::format_untrusted_context(
+                "screen_capture",
+                &[("name", clean_name.as_str()), ("path", clean_path.as_str())],
+            ));
+            out.push_str("\n\n");
+        }
         None => {}
     }
     out.push_str(query);

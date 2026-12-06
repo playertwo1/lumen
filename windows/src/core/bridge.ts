@@ -846,6 +846,7 @@ export interface ChatAttachable extends ChatAttachmentRef {
 
 export type ChatContext =
   | { kind: "file"; name: string; path: string }
+  | { kind: "capture"; name: string; path: string }
   | { kind: "window"; appName: string; title: string; url?: string };
 
 export interface ModelInfo {
