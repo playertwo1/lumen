@@ -31,8 +31,9 @@ import { N_, t, tl } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import { MailChat, splitPlan } from "../core/mail";
 import { mailPlanCard } from "./mailplan";
-import { splitTodoProposal } from "../core/tasks";
-import { chatTodoProposalCard } from "./tasks";
+import { splitReceipt, splitTodoProposal } from "../core/tasks";
+import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
+import { attachPicker } from "./attach";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -75,10 +76,14 @@ function bubble(message: ChatMessage): HTMLElement {
   // A mail plan (```coucou-mail) or task proposal (```lumen-todo) renders as a card under the answer.
   const cleanRaw = stripMochiToolMarkup(message.content);
   const { prose, plan } = splitPlan(cleanRaw);
-  const { text: cleanProse, proposal } = splitTodoProposal(prose);
+  const { text: withoutReceipt, lines } = splitReceipt(prose);
+  const { text: cleanProse, proposal, proposals } = splitTodoProposal(withoutReceipt);
   renderMarkdown(reply, cleanProse);
   if (plan) reply.append(mailPlanCard(`chat-${message.id}-${message.content.length}`, "", cleanRaw));
   if (proposal) reply.append(chatTodoProposalCard(proposal));
+  if (proposals.length > 0) reply.append(chatTodoListCard(proposals));
+  // J10.5: o resultado real (lido pelo verify), nunca o que o modelo disse.
+  for (const line of lines) reply.append(h("div", { class: `chat-receipt ${line.ok ? "ok" : "fail"}`, text: line.texto }));
   return h("div", { class: "chat-row" }, reply);
 }
 
@@ -276,7 +281,9 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     spellcheck: "false",
   }) as HTMLInputElement;
   const send = h("button", { class: "send-btn", title: tl(STRINGS.send) }, svg(ICONS.arrowUp, 11));
-  const bar = h("div", { class: "chat-bar" }, input, dictateButton(input), send);
+  // J10.8: o clipe só existe no Windows (as tarefas e notas são do Lumen).
+  const attach = HOST_OS === "windows" ? attachPicker(() => onHeightChange()) : null;
+  const bar = h("div", { class: "chat-bar" }, input, ...(attach ? [attach.button] : []), dictateButton(input), send);
 
   const modelDot = h("i", { class: "model-dot" });
   const modelName = h("span", { class: "model-name" });
@@ -318,7 +325,9 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
   });
-  body.append(chipRow, log, picker.el, statusRow, errorBanner, modelRow, bar);
+  body.append(chipRow, log, picker.el, statusRow, errorBanner, modelRow);
+  if (attach) body.append(attach.menu, attach.chipRow);
+  body.append(bar);
   void loadSubscriptions().then(() => drawModelButton());
 
   const el = h("div", { class: "view" }, h("div", { class: "card wash chat-card" }, body));
@@ -399,7 +408,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   void onEvent<string>("chat-delta", (text) => {
     if (!sending) return;
     const visible = stripMochiToolMarkup(text);
-    const display = splitTodoProposal(splitPlan(visible).prose).text;
+    const display = splitReceipt(splitTodoProposal(splitPlan(visible).prose).text).text;
     if (!display.trim()) {
       if (live) {
         live.parentElement?.remove();
@@ -439,8 +448,12 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       win,
     );
 
+    const anexo = attach?.current() ?? null;
+    attach?.close();
     try {
-      const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows");
+      const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows", anexo);
+      // O anexo vale só para a pergunta que o levou.
+      if (anexo) attach?.reset();
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === win) State.windowContext = null;
       State.chatHistory.push({ id: nextId++, role: "assistant", content: stripMochiToolMarkup(reply.text) });

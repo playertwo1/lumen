@@ -243,6 +243,8 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::rotinas::propor_tool())
             .expect("definição de propor rotina deve ser válida");
+        // J10.1 a J10.3: buscar (baixo), propor (baixo, não grava) e concluir (médio) tarefas.
+        crate::tasks::ferramentas::register(&mut registry);
         registry
     }
 

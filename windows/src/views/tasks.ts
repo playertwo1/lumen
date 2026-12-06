@@ -717,3 +717,106 @@ export function chatTodoProposalCard(
 
   return wrap;
 }
+
+// ── J10.2: cartão de várias tarefas (lista da ferramenta `tarefas_propor`) ────
+
+/**
+ * Uma caixa por item. Os de data ambígua começam desmarcados, com um campo de data: a data
+ * nunca é adivinhada, e um item marcado sem data é criado sem data. Nada é gravado sem o clique
+ * em "Criar selecionadas".
+ */
+export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
+  const wrap = h("div", { class: "chat-todo-card chat-todo-list" });
+  wrap.append(h("div", { class: "chat-todo-head" }, h("span", { class: "chat-todo-title", text: "Proposta de tarefas" })));
+  const slot = h("div");
+  wrap.append(slot);
+
+  interface Row {
+    proposal: TodoProposal;
+    check: HTMLInputElement;
+    date: string | null;
+  }
+  const rows: Row[] = [];
+  const list = h("div", { class: "chat-todo-items" });
+  const error = h("div", { class: "task-error" });
+  error.hidden = true;
+
+  for (const proposal of proposals) {
+    const ambiguous = proposal.date_state === "ambiguous";
+    const check = h("input", { type: "checkbox", class: "chat-todo-check", "aria-label": proposal.title }) as HTMLInputElement;
+    check.checked = !ambiguous;
+    const row: Row = { proposal, check, date: proposal.date_state === "explicit" ? proposal.due_date : null };
+    rows.push(row);
+    const info = h("div", { class: "chat-todo-item-info" }, h("span", { class: "chat-todo-item-title", text: proposal.title }));
+    if (row.date) {
+      const time = proposal.time_state === "explicit" ? proposal.due_time : null;
+      info.append(h("span", { class: "chat-todo-item-due", text: formatDueLabel({ due_date: row.date, due_time: time, alert_minutes: 0 }) }));
+    }
+    if (ambiguous) {
+      info.append(h("div", {
+        class: "task-ambiguous-banner",
+        text: proposal.date_phrase ? `Data ambígua ("${proposal.date_phrase}"), confirme o dia` : "Data ambígua, confirme o dia",
+      }));
+      const picker = h("input", { type: "date", class: "task-native-picker", "aria-label": `Data de ${proposal.title}` }) as HTMLInputElement;
+      picker.addEventListener("change", () => {
+        row.date = picker.value || null;
+        if (row.date) check.checked = true;
+        sync();
+      });
+      info.append(picker);
+    }
+    check.addEventListener("change", sync);
+    list.append(h("label", { class: "chat-todo-item" }, check, info));
+  }
+
+  const createBtn = h("button", { type: "button", class: "btn primary", text: "Criar selecionadas" }) as HTMLButtonElement;
+  const discardBtn = h("button", { type: "button", class: "btn secondary", text: "Descartar" }) as HTMLButtonElement;
+  const actions = h("div", { class: "actions" }, discardBtn, createBtn);
+  slot.append(list, error, actions);
+
+  function sync() {
+    createBtn.disabled = !rows.some((r) => r.check.checked);
+  }
+  sync();
+
+  discardBtn.addEventListener("click", () => {
+    clear(slot);
+    slot.append(h("div", { class: "chat-todo-discarded", text: "Proposta descartada." }));
+  });
+
+  createBtn.addEventListener("click", async () => {
+    const chosen = rows.filter((r) => r.check.checked);
+    if (chosen.length === 0) return;
+    createBtn.disabled = true;
+    discardBtn.disabled = true;
+    const saved: TodoItem[] = [];
+    let failed = 0;
+    for (const r of chosen) {
+      const explicitTime = r.proposal.time_state === "explicit" && r.date === r.proposal.due_date ? r.proposal.due_time : null;
+      try {
+        saved.push(await TasksBridge.confirmProposal({
+          text: r.proposal.title,
+          due_date: r.date,
+          due_time: r.date ? explicitTime : null,
+          priority: r.proposal.priority,
+        }));
+      } catch {
+        failed += 1;
+      }
+    }
+    if (saved.length > 0) Sound.play("finish");
+    clear(slot);
+    const done = h("div", { class: "chat-todo-done" });
+    done.append(h("span", { text: saved.length === 1 ? "1 tarefa salva." : `${saved.length} tarefas salvas.` }));
+    if (failed > 0) done.append(h("span", { class: "task-error", text: failed === 1 ? "1 não foi salva." : `${failed} não foram salvas.` }));
+    done.append(h("button", {
+      type: "button",
+      class: "btn secondary",
+      text: "Abrir em Tarefas",
+      onclick: () => void TasksBridge.openPage(saved[0]?.id ?? null),
+    }));
+    slot.append(done);
+  });
+
+  return wrap;
+}

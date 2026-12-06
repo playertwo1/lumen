@@ -135,6 +135,17 @@ export function promiseWhen(p: PromiseCard): string {
   return `${d}/${m}/${y}`;
 }
 
+/**
+ * J10.4: o rascunho da tarefa de uma promessa. A frase da conversa não vai para o título: a tarefa
+ * sincroniza com o celular, e conversa não entra no sync (D2, D24). A data só vem se já existir.
+ */
+export function promiseTaskDraft(p: PromiseCard): { title: string; date: string | null } {
+  return {
+    title: p.name ? t("Keep the promise to {name}", { name: p.name }) : t("Keep the promise"),
+    date: p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : null,
+  };
+}
+
 export function openPromises(list: PromiseCard[]): PromiseCard[] {
   return list.filter((p) => p.state === "open" || p.state === "reminded");
 }

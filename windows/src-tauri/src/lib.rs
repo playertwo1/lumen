@@ -829,9 +829,22 @@ async fn chat_send(
     query: String,
     context: Option<ChatContext>,
     mail: Option<bool>,
+    anexo: Option<tasks::ferramentas::AnexoPedido>,
 ) -> Result<ChatReply, String> {
     let settings = shared.settings.lock().unwrap().clone();
-    mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context, mail).await
+    // J10.8: a tarefa ou nota anexada vai delimitada como dado, só nesta pergunta.
+    let (query, cortado) = match anexo {
+        Some(pedido) => {
+            let (bloco, cortado) = tasks::ferramentas::montar_anexo(&app, &pedido)?;
+            (format!("{bloco}\n\n{query}"), cortado)
+        }
+        None => (query, false),
+    };
+    let mut reply = mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context, mail).await?;
+    if cortado {
+        reply.text.push_str(&format!("\n\n_O anexo foi cortado em {} caracteres._", tasks::ferramentas::MAX_ANEXO));
+    }
+    Ok(reply)
 }
 
 /// J7.7: a resposta do dono (pelo chat próprio do WhatsApp) retoma a tarefa que parou numa pergunta,
@@ -1528,6 +1541,7 @@ pub fn run() {
             notes::notes_markdown,
             notes::notes_export,
             tasks::tasks_state,
+            tasks::ferramentas::chat_anexaveis,
             tasks::tasks_propose_from_text,
             tasks::tasks_voice_start,
             tasks::tasks_voice_stop,
