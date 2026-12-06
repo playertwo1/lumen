@@ -122,6 +122,68 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   internals.invoke = originalInvoke;
 });
 
+test("o campo da pasta aparece só para revisor e triagem, vem de uma lista e só grava com a escolha do dono", async () => {
+  const calls = [];
+  const pasta = "C:/sintetico/copia";
+  let assoc = [];
+  const vista = (semPasta) => ({ sessoes: [pasta, "C:/sintetico/outra"], associacoes: assoc, semPasta });
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "ajudantes_listar") return [cfg({ revisor: true }), cfg({ repo: "dono/so-ci", consertaCi: true })];
+    if (cmd === "ajudantes_pastas") return vista(assoc.length ? [] : ["dono/repo"]);
+    if (cmd === "ajudantes_associar") {
+      assoc = args.pasta ? [{ repo: args.repo, pasta: args.pasta }] : [];
+      return vista(assoc.length ? [] : ["dono/repo"]);
+    }
+    return [];
+  };
+  const page = root();
+  await ajudantesPage(page, makeCtx());
+  await flush();
+  assert.deepEqual(calls.map((c) => c[0]), ["ajudantes_listar", "ajudantes_pastas"]);
+  const selects = page.find("select");
+  assert.equal(selects.length, 1, "só o repositório com revisor tem o campo; o do conserta CI não");
+  assert.match(page.textContent, /Cópia local/);
+  assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
+  assert.deepEqual(selects[0].children.map((o) => o.textContent), ["Sem pasta", "copia", "outra"]);
+  selects[0].value = pasta;
+  selects[0].fire("change");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["ajudantes_associar", { repo: "dono/repo", pasta }]);
+  assert.doesNotMatch(page.textContent, /Sem pasta, este repositório não roda\./);
+  page.find("select")[0].value = "";
+  page.find("select")[0].fire("change");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["ajudantes_associar", { repo: "dono/repo", pasta: null }]);
+  assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
+  internals.invoke = originalInvoke;
+});
+
+test("uma resposta fora do formato das pastas não derruba a página", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    return cmd === "ajudantes_listar" ? [cfg({ triagem: true })] : [];
+  };
+  const page = root();
+  await ajudantesPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Ainda não há pasta de sessão/);
+  internals.invoke = originalInvoke;
+});
+
+test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado", () => {
+  setLanguage("pt-BR");
+  const base = { id: "aj-1", ajudante: "triagem", acaoId: "comentar_issue", repo: "dono/repo", numero: 3, titulo: "t", corpo: "x", terminou: true, agente: "Codex", estado: "awaiting", criadoMs: 0, prazoMs: 1, recibo: null };
+  assert.equal(aj.alvoDaProposta(base), "dono/repo #3");
+  assert.equal(aj.tipoDaProposta(base), "Resposta à issue");
+  assert.equal(aj.tipoDaProposta({ ...base, acaoId: "comentar_pr" }), "Revisão de PR");
+  assert.equal(aj.situacaoDaProposta(base), "Esperando você. Nada foi publicado.");
+  assert.equal(aj.situacaoDaProposta({ ...base, estado: "failed", recibo: { desfecho: "failed", mensagem: "O ajudante não terminou (tempo ou erro do CLI).", emMs: 1, publicado: false } }), "O ajudante não terminou (tempo ou erro do CLI).");
+  assert.equal(aj.nomeDaPasta("C:\\sintetico\\copia\\"), "copia");
+  assert.equal(aj.pastaDe({ sessoes: [], associacoes: [{ repo: "Dono/Repo", pasta: "p" }], semPasta: [] }, "dono/repo"), "p");
+});
+
 test("não há timer na página nem no módulo puro (0 % de CPU sem ajudante ligado)", () => {
   for (const file of ["../src/hub/pages/ajudantes.ts", "../src/core/ajudantes.ts"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");

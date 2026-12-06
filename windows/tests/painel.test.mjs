@@ -528,3 +528,38 @@ test("Esc fecha o painel só quando ele está à mostra, antes de a ilha tratar 
   assert.deepEqual(stopped, ["Escape"], "a ilha não recolhe tudo ao mesmo tempo");
   painel.setShown(false);
 });
+
+test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam que nada foi publicado e dá para descartar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const proposta = {
+    id: "aj-1", ajudante: "revisor", acaoId: "comentar_pr", repo: "dono/repo", numero: 7, titulo: "Título sintético",
+    corpo: "Revisão sintética <img src=x onerror=alert(1)>", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 1, prazoMs: 2, recibo: null,
+  };
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const base = internals.invoke;
+  let lista = [proposta];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "ajudantes_propostas") return lista;
+    if (cmd === "ajudantes_descartar") {
+      lista = [{ ...proposta, estado: "denied", recibo: { desfecho: "denied", mensagem: "Descartada por você; nada foi publicado.", emMs: 3, publicado: false } }];
+      return lista;
+    }
+    return base(cmd, args);
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.match(page.textContent, /Propostas dos ajudantes/);
+  assert.match(page.textContent, /Revisão de PR · dono\/repo #7/);
+  assert.match(page.textContent, /Esperando você\. Nada foi publicado\./);
+  assert.match(page.textContent, /<img src=x onerror=alert\(1\)>/, "o texto do ajudante entra como texto, nunca como HTML");
+  assert.equal(page.find("img").length, 0);
+  assert.ok(!sent.some(([c]) => c === "ajudantes_publicar"), "o painel não publica nada");
+  button(page, "Descartar").fire("click");
+  await flush();
+  assert.match(page.textContent, /Descartada por você; nada foi publicado\./);
+  assert.ok(!button(page, "Descartar"), "decidida não decide de novo");
+  painel.setShown(false);
+});

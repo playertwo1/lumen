@@ -64,8 +64,76 @@ async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<Ajud
   }
 }
 
+// ── A pasta de cada repositório (J12.3, J12.4) ──
+
+export interface PastasView {
+  /** As pastas das sessões, entre as quais o dono escolhe. */
+  sessoes: string[];
+  associacoes: { repo: string; pasta: string }[];
+  /** Repositórios com revisor ou triagem ligados e sem pasta utilizável: esses não rodam. */
+  semPasta: string[];
+}
+
+// Mensagens que o Rust devolve já como chave em inglês; N_ as deixa à vista do teste de i18n.
+export const ERRO_PASTA = N_("Pick a folder from the list.");
+
+export function pastaDe(v: PastasView, repo: string): string {
+  return v.associacoes.find((a) => a.repo.toLowerCase() === repo.toLowerCase())?.pasta ?? "";
+}
+
+/** Só o revisor e a triagem precisam de cópia local nesta etapa. */
+export function precisaDePasta(c: RepoConfig): boolean {
+  return c.revisor || c.triagem;
+}
+
+/** O nome curto da pasta para o menu (o caminho inteiro fica no título). */
+export function nomeDaPasta(pasta: string): string {
+  const partes = pasta.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return partes[partes.length - 1] || pasta;
+}
+
+// ── As propostas dos ajudantes (cartões, sem publicar) ──
+
+export type EstadoDoCartao = "proposed" | "awaiting" | "allowed" | "denied" | "expired" | "executing" | "confirmed" | "failed" | "indeterminate";
+
+export interface Proposta {
+  id: string;
+  ajudante: "revisor" | "triagem" | "consertaCi";
+  acaoId: "comentar_pr" | "comentar_issue" | "pr_rascunho";
+  repo: string;
+  numero: number;
+  titulo: string;
+  corpo: string;
+  terminou: boolean;
+  agente: string;
+  estado: EstadoDoCartao;
+  criadoMs: number;
+  prazoMs: number;
+  recibo: { desfecho: EstadoDoCartao; mensagem: string; emMs: number; publicado: boolean } | null;
+}
+
+/** O rótulo do cartão: `dono/repo #7`. Texto, nunca HTML. */
+export function alvoDaProposta(p: Proposta): string {
+  return `${p.repo} #${p.numero}`;
+}
+
+export function tipoDaProposta(p: Proposta): string {
+  return p.acaoId === "comentar_issue" ? t("Issue reply") : t("PR review");
+}
+
+/** O que o cartão diz sobre onde ele está. Nada é publicado nesta etapa, e o cartão sempre avisa. */
+export function situacaoDaProposta(p: Proposta): string {
+  if (p.estado === "awaiting") return t("Waiting for you. Nothing was published.");
+  if (p.recibo) return p.recibo.mensagem;
+  return t("Nothing was published.");
+}
+
 export const AjudantesBridge = {
   listar: () => ask<RepoConfig[]>("ajudantes_listar"),
   gravar: (config: RepoConfig) => ask<RepoConfig[]>("ajudantes_gravar", { config }),
   remover: (repo: string) => ask<RepoConfig[]>("ajudantes_remover", { repo }),
+  pastas: () => ask<PastasView>("ajudantes_pastas"),
+  associar: (repo: string, pasta: string | null) => ask<PastasView>("ajudantes_associar", { repo, pasta }),
+  propostas: () => ask<Proposta[]>("ajudantes_propostas"),
+  descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
 };

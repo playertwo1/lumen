@@ -9960,6 +9960,42 @@
     },
     "Repository limit reached.": {
       "pt-BR": "Limite de repositórios atingido."
+    },
+    "No folder": {
+      "pt-BR": "Sem pasta"
+    },
+    "Local copy": {
+      "pt-BR": "Cópia local"
+    },
+    "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.": {
+      "pt-BR": "Escolha a pasta com a sua cópia deste repositório, entre as pastas das suas sessões. O Lumen a lê numa worktree separada e nunca a altera."
+    },
+    "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.": {
+      "pt-BR": "Ainda não há pasta de sessão. Abra o Claude Code ou o Codex na sua cópia do repositório e escolha a pasta aqui."
+    },
+    "Without a folder this repository does not run.": {
+      "pt-BR": "Sem pasta, este repositório não roda."
+    },
+    "Pick a folder from the list.": {
+      "pt-BR": "Escolha uma pasta da lista."
+    },
+    "Issue reply": {
+      "pt-BR": "Resposta à issue"
+    },
+    "PR review": {
+      "pt-BR": "Revisão de PR"
+    },
+    "Waiting for you. Nothing was published.": {
+      "pt-BR": "Esperando você. Nada foi publicado."
+    },
+    "Nothing was published.": {
+      "pt-BR": "Nada foi publicado."
+    },
+    "Helper proposals": {
+      "pt-BR": "Propostas dos ajudantes"
+    },
+    "The helper did not finish; this is what it had.": {
+      "pt-BR": "O ajudante não terminou; este é o texto que ele tinha."
     }
   }
 }

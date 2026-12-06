@@ -11,13 +11,17 @@ import {
   algumLigado,
   comAjudante,
   comAutonomo,
+  nomeDaPasta,
+  pastaDe,
+  precisaDePasta,
   repoError,
   semAjudante,
   type AjudantesResult,
+  type PastasView,
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, toggle } from "../ui";
+import { button, select, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
@@ -39,6 +43,41 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.
   let pending: string[] = [];
   let typed = "";
+  // As pastas das sessões e a associação de cada repositório (J12.3, J12.4).
+  let folders: PastasView = { sessoes: [], associacoes: [], semPasta: [] };
+  let foldersLoaded = false;
+
+  function showFolders(result: AjudantesResult<PastasView>) {
+    if (!result.ok) {
+      message.textContent = result.error;
+      return;
+    }
+    const v = result.value;
+    // Uma resposta fora do formato não derruba a página: fica sem pastas.
+    folders = Array.isArray(v?.sessoes) && Array.isArray(v?.associacoes) && Array.isArray(v?.semPasta) ? v : { sessoes: [], associacoes: [], semPasta: [] };
+    message.textContent = "";
+    draw();
+  }
+
+  /** O campo da cópia local: o dono diz qual pasta das sessões é este repositório. Sem isso o ajudante não roda. */
+  function folderField(c: RepoConfig): HTMLElement {
+    const current = pastaDe(folders, c.repo);
+    const options: [string, string][] = [["", t("No folder")]];
+    // A pasta já associada fica na lista mesmo que a sessão tenha fechado.
+    const known = current && !folders.sessoes.includes(current) ? [current, ...folders.sessoes] : folders.sessoes;
+    for (const p of known) options.push([p, nomeDaPasta(p)]);
+    const field = select(options, current, (pasta) => {
+      void AjudantesBridge.associar(c.repo, pasta || null).then(showFolders);
+    });
+    field.title = current;
+    const box = h("div", { class: "av-actions" }, h("span", { text: t("Local copy") }), field);
+    const notes = [h("div", { class: "hub-note", text: t("Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.") })];
+    if (!current && folders.sessoes.length === 0) notes.push(h("div", { class: "hub-note", text: t("No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.") }));
+    if (folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase())) notes.push(h("div", { class: "hub-note ac-error", text: t("Without a folder this repository does not run.") }));
+    const wrap = h("div", { class: "av-list" }, box);
+    wrap.append(...notes);
+    return wrap;
+  }
 
   function cards(): RepoConfig[] {
     const known = new Set(configured.map((c) => c.repo.toLowerCase()));
@@ -54,6 +93,11 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     configured = result.value;
     pending = pending.filter((r) => !configured.some((c) => c.repo.toLowerCase() === r.toLowerCase()));
     draw();
+    // As pastas só são lidas quando algum repositório precisa delas; abrir a página continua só lendo a configuração.
+    if (!foldersLoaded && cards().some(precisaDePasta)) {
+      foldersLoaded = true;
+      void AjudantesBridge.pastas().then(showFolders);
+    }
   }
 
   function save(next: RepoConfig) {
@@ -69,6 +113,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
+    if (precisaDePasta(c)) card.append(folderField(c));
     if (algumLigado(c)) {
       card.append(
         h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on))), h("span", { text: t("Autonomous") })),
