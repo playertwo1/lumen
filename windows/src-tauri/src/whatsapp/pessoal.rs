@@ -1426,7 +1426,7 @@ mod tests {
         assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"waiting"}"#))).is_none());
         assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"authenticated","qr_code":"x"}"#))).is_none());
         // Sem ponte (porta fechada): nada.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = provider::CLOSED_PORT;
         let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
         assert!(block_on(read_qr(&down)).is_none());
     }
@@ -1457,7 +1457,7 @@ mod tests {
     #[test]
     fn the_state_of_the_bridge_is_the_real_one() {
         // Fora do ar: nada ouve na porta.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = provider::CLOSED_PORT;
         let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
         assert_eq!(link_of_error(&block_on(down.status()).unwrap_err()), PessoalLink::Down);
         // Sem aparelho vinculado: a ponte responde, authenticated=false.

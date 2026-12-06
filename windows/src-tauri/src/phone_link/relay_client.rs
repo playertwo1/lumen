@@ -1689,9 +1689,7 @@ mod tests {
         server.join().unwrap();
 
         // Unreachable port maps to Transport without exposing room or secrets.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let closed_port = closed.local_addr().unwrap().port();
-        drop(closed);
+        let closed_port = crate::whatsapp::provider::CLOSED_PORT;
         let dead_target = Target { tls: false, host: "127.0.0.1".into(), port: closed_port };
         let err = mailbox_stats(&dead_target, &creds).unwrap_err();
         assert!(matches!(err, MailboxHttpError::Transport(_)));

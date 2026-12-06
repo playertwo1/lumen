@@ -653,7 +653,7 @@ mod tests {
         assert_eq!((rig.opened().len(), rig.column()), (0, None));
         rig.shared.with(|s| assert!(resposta::get(s, KIND_RECEIPT, A).is_none() && resposta::get(s, KIND_DRAFT, A).is_some()));
         // Ponte fora do ar.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = crate::whatsapp::provider::CLOSED_PORT;
         let down = Provider::new(Kind::Pessoal, parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
         let rig = Rig { provider: down, ..Rig::ok() };
         let (id, token) = rig.card(NOW + 1);
