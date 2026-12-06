@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use super::logic::{is_modifier_code, Combo, ComboEdge};
+use super::logic::{is_modifier_code, mask_step, Combo, ComboEdge, MaskStep};
 use super::KeyEvent;
 
 const VK_ESCAPE: u32 = 0x1B;
@@ -41,6 +41,8 @@ const VK_RWIN: u32 = 0x5C;
 /// Unassigned: pressed and released by Coucou so a held Alt or Win, once let
 /// go, opens neither the app's menu bar nor the Start menu.
 const VK_MASK: u16 = 0xE8;
+/// How long the mask waits after the Alt or Win went down, for it to reach the app.
+const MASK_DELAY_MS: u64 = 50;
 
 /// Modifier keys never count as "another key": AltGr even sends a fake left
 /// Ctrl with every right Alt.
@@ -134,17 +136,30 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
         // its press (the one that completes it), repeats and release.
         let own = !w.modifier[i] && (matches!(edge, ComboEdge::Down | ComboEdge::Repeat) || (up && was_all));
         drop(guard);
+        let step = mask_step(edge, masks, vk);
         match edge {
-            ComboEdge::Down => {
-                // Not from inside the hook: Windows hands it injected keys of its own.
-                if masks {
-                    std::thread::spawn(mask_menu);
-                }
-                send(KeyEvent::Down);
-            }
-            ComboEdge::Repeat => send(KeyEvent::Down),
+            ComboEdge::Down | ComboEdge::Repeat => send(KeyEvent::Down),
             ComboEdge::Up => send(KeyEvent::Up),
             ComboEdge::Part | ComboEdge::Outside => {}
+        }
+        // Never from inside the hook: Windows hands it injected keys of its own.
+        match step {
+            MaskStep::AfterDown => {
+                // The Alt is still inside this hook: wait for it to reach the
+                // app, or the mask lands before it and the menu still opens.
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(MASK_DELAY_MS));
+                    mask_menu();
+                });
+            }
+            MaskStep::BeforeUp => {
+                // Hold the real release back; mask, then let the key go. The
+                // app sees Alt down, mask, Alt up: no menu. Always sent, so
+                // the key is never left held.
+                std::thread::spawn(move || release_masked(vk as u16));
+                return true;
+            }
+            MaskStep::None => {}
         }
         return own;
     }
@@ -164,6 +179,14 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
 /// Win as part of a shortcut, so letting it go opens no menu.
 fn mask_menu() {
     let inputs = [key_input(VK_MASK, false), key_input(VK_MASK, true)];
+    unsafe {
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Releases a held Alt or Win behind a mask (the real release was held back).
+fn release_masked(vk: u16) {
+    let inputs = [key_input(VK_MASK, false), key_input(VK_MASK, true), key_input(vk, true)];
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }

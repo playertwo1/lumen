@@ -2,6 +2,7 @@
 //! editável, scheduler de lembretes e integração com notificações nativas do Windows.
 
 pub mod esp32_sync;
+pub mod ferramentas;
 pub mod model;
 pub mod proposal;
 pub mod store;
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use ring::digest;
@@ -108,6 +109,11 @@ impl LocalState {
         }
         self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
+    }
+
+    /// J10.7: limpa as lápides de 90 dias ou mais e o estado do sync que só servia a elas.
+    fn purge_old_tombstones(&mut self, now_ms: i64) -> Result<usize, String> {
+        sync::purge_old_tombstones(&mut self.store, &mut self.sync, now_ms)
     }
 
     fn toggle_done_and_enqueue(
@@ -289,10 +295,96 @@ pub struct TaskManager {
     sync_exec_lock: Mutex<()>,
     sync_runtime: Mutex<SyncRuntimeState>,
     stop_flag: Arc<AtomicBool>,
+    /// J10.7: a última limpeza de lápides (no máximo uma por dia, sem timer próprio).
+    purged_at_ms: Mutex<Option<i64>>,
+}
+
+const PURGE_EVERY_MS: i64 = 86_400_000;
+
+/// J10.7: limpa as lápides velhas se for a carga (`force`) ou se já passou um dia da última vez.
+fn purge_tombstones_if_due(app: &AppHandle, mgr: &TaskManager, now_ms: i64, force: bool) {
+    {
+        let mut last = mgr.purged_at_ms.lock().unwrap();
+        if !force && last.is_some_and(|t| now_ms.saturating_sub(t) < PURGE_EVERY_MS) {
+            return;
+        }
+        *last = Some(now_ms);
+    }
+    let result = mgr.local.lock().unwrap().purge_old_tombstones(now_ms);
+    match result {
+        Ok(0) => {}
+        Ok(_) => {
+            crate::log::line("tarefas: lápides antigas limpas");
+            emit_tasks_changed(app);
+        }
+        Err(_) => crate::log::line("tarefas: não foi possível limpar as lápides antigas"),
+    }
 }
 
 pub fn folder() -> PathBuf {
     crate::settings::local_dir().join("Todo")
+}
+
+impl TaskManager {
+    /// J9: as tarefas vivas (sem as apagadas), para o vigia "vence hoje" e o resumo. Só leitura.
+    pub fn open_items(&self) -> Vec<TodoItem> {
+        self.local.lock().unwrap().store.active_items()
+    }
+}
+
+/// J10: o `AppHandle` para as ferramentas do chat, que não recebem o app.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+fn app_manager() -> Option<(AppHandle, Arc<TaskManager>)> {
+    let app = APP.get()?.clone();
+    let mgr = get(&app)?;
+    Some((app, mgr))
+}
+
+/// J10.1: todas as tarefas vivas (abertas e feitas), para `tarefas_buscar`. Só leitura.
+pub fn all_open_and_done() -> Option<Vec<TodoItem>> {
+    let (_, mgr) = app_manager()?;
+    let items = mgr.local.lock().unwrap().store.active_items();
+    Some(items)
+}
+
+/// J10.3: a tarefa viva com esse id, relida da loja.
+pub fn item_vivo(id: &str) -> Option<TodoItem> {
+    let (app, _) = app_manager()?;
+    get_item(&app, id)
+}
+
+/// J10.3: conclui pelo mesmo caminho do botão da lista (enfileira no sync e avisa a ilha).
+/// Devolve a tarefa e se ela já estava concluída.
+pub fn concluir_pela_ferramenta(id: &str) -> Result<(TodoItem, bool), String> {
+    let (app, mgr) = app_manager().ok_or_else(|| "as tarefas não estão abertas".to_string())?;
+    let ja_estava = get_item(&app, id).ok_or_else(|| "Tarefa não encontrada.".to_string())?.done;
+    let outcome = toggle_done_for(&app, &mgr, id, Some(true))?;
+    Ok((outcome.item, ja_estava))
+}
+
+fn toggle_done_for(
+    app: &AppHandle,
+    mgr: &TaskManager,
+    id: &str,
+    done: Option<bool>,
+) -> Result<ToggleDoneOutcome, String> {
+    let (outcome, changed) = mgr
+        .local
+        .lock()
+        .unwrap()
+        .toggle_done_and_enqueue(id, done, now_utc_ms())?;
+    dismiss_if_active(app, mgr, id);
+    let _ = mgr.wake_tx.send(());
+    if changed || outcome.next_occurrence.is_some() {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+    emit_tasks_changed(app);
+    emit_task_sync_state(app, mgr);
+    if outcome.item.done {
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-completed", &outcome.item.id);
+    }
+    Ok(outcome)
 }
 
 pub fn get(app: &AppHandle) -> Option<Arc<TaskManager>> {
@@ -320,6 +412,7 @@ pub fn reload_from_disk(app: &AppHandle) {
             sync: SyncStore::load_at(dir),
         };
     }
+    purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
     mgr.fired.lock().unwrap().clear();
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
@@ -332,6 +425,7 @@ pub fn setup(app: &AppHandle) {
     let (sync_wake_tx, sync_wake_rx) = mpsc::channel();
     let stop_flag = Arc::new(AtomicBool::new(false));
     let dir = folder();
+    let _ = APP.set(app.clone());
     let manager = Arc::new(TaskManager {
         local: Mutex::new(LocalState {
             store: TaskStore::load_at(dir.clone()),
@@ -344,8 +438,10 @@ pub fn setup(app: &AppHandle) {
         sync_exec_lock: Mutex::new(()),
         sync_runtime: Mutex::new(SyncRuntimeState::default()),
         stop_flag: stop_flag.clone(),
+        purged_at_ms: Mutex::new(None),
     });
     app.manage(manager.clone());
+    purge_tombstones_if_due(app, &manager, now_utc_ms(), true);
 
     let handle = app.clone();
     let sched_mgr = manager.clone();
@@ -380,6 +476,7 @@ fn scheduler_loop(
 ) {
     while !stop_flag.load(Ordering::Relaxed) {
         let now = now_utc_ms();
+        purge_tombstones_if_due(&app, &mgr, now, false);
         let due_list = collect_due_alarms(&mgr, now);
         for (item, trigger_ms) in due_list {
             let mut fired = mgr.fired.lock().unwrap();
@@ -971,22 +1068,7 @@ pub fn tasks_toggle_done(
     id: String,
     done: Option<bool>,
 ) -> Result<ToggleDoneOutcome, String> {
-    let (outcome, changed) = mgr
-        .local
-        .lock()
-        .unwrap()
-        .toggle_done_and_enqueue(&id, done, now_utc_ms())?;
-    dismiss_if_active(&app, &mgr, &id);
-    let _ = mgr.wake_tx.send(());
-    if changed || outcome.next_occurrence.is_some() {
-        let _ = mgr.sync_wake_tx.send(());
-    }
-    emit_tasks_changed(&app);
-    emit_task_sync_state(&app, &mgr);
-    if outcome.item.done {
-        let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-completed", &outcome.item.id);
-    }
-    Ok(outcome)
+    toggle_done_for(&app, &mgr, &id, done)
 }
 
 #[tauri::command]

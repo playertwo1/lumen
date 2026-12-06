@@ -1209,6 +1209,15 @@ pub async fn discard(cfg: &BackendConfig, id: &str, junk: bool) -> Result<(), St
 /// Desfaz `discard`: tira do Spam (`mail.notJunk`) ou devolve de Excluídos para a Entrada da conta
 /// `account` (a primeira, se não achar). O MailCraft mantém o id da mensagem quando ela muda de pasta.
 pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -> Result<(), String> {
+    restore_impl(cfg, id, account, junk, false).await
+}
+
+/// Bulk recovery never falls back to the inbox of a different account.
+pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
+    restore_impl(cfg, id, account, false, true).await
+}
+
+async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, require_same_account: bool) -> Result<(), String> {
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1220,13 +1229,41 @@ pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -
         match tr.execute("folder.list", json!({})).await {
             Ok(folders) => {
                 let inboxes = extract_inbox_folders(&folders);
-                match inboxes.iter().find(|(_, email)| email.eq_ignore_ascii_case(account)).or(inboxes.first()) {
+                let same = inboxes.iter().find(|(_, email)| !account.trim().is_empty() && email.eq_ignore_ascii_case(account.trim()));
+                let target = if require_same_account { same } else { same.or(inboxes.first()) };
+                match target {
                     Some((inbox, _)) => tr.execute("mail.move", json!({ "folder": inbox, "ids": [numeric_id] })).await,
                     None => Err("Não encontrei a Entrada no MailCraft para devolver a mensagem.".to_string()),
                 }
             }
             Err(e) => Err(e),
         }
+    };
+    tr.close().await;
+    res.map(|_| ())
+}
+
+/// Arquiva uma mensagem (J3.3), a pedido do clique do dono: `mail.move` para a pasta Arquivo da
+/// mesma conta. Uma mensagem por chamada (a trava de `ensure_allowed_command`). Sem pasta Arquivo
+/// na conta, nada é movido. O MailCraft mantém o id da mensagem; o Desfazer é o `restore`.
+pub async fn archive(
+    cfg: &BackendConfig, id: &str, account: &str,
+    before_move: impl FnOnce() -> Result<(), String> + Send,
+) -> Result<(), String> {
+    let numeric_id: u64 = id
+        .trim()
+        .parse()
+        .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
+    let mut tr = Transport::connect(cfg, None).await?;
+    let res = match tr.execute("folder.list", json!({})).await {
+        Ok(folders) => match archive_folder_for(&folders, account) {
+            Some(folder) => match before_move() {
+                Ok(()) => tr.execute("mail.move", json!({ "folder": folder, "ids": [numeric_id] })).await,
+                Err(e) => Err(e),
+            },
+            None => Err("Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido.".to_string()),
+        },
+        Err(e) => Err(e),
     };
     tr.close().await;
     res.map(|_| ())
@@ -1395,6 +1432,42 @@ fn collect_kind_inbox(folders: &[Value], account_email: &str, out: &mut Vec<(u64
     }
 }
 
+/// A pasta de tipo `archive` de cada conta: (id da pasta, e-mail da conta).
+pub fn extract_archive_folders(folders_val: &Value) -> Vec<(u64, String)> {
+    let Some(accounts) = folders_val.get("accounts").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for acc in accounts {
+        let email = acc.get("email").and_then(Value::as_str).map(strip_untrusted_frame).unwrap_or_default();
+        if let Some(folders) = acc.get("folders").and_then(Value::as_array) {
+            collect_kind(folders, "archive", &email, &mut out);
+        }
+    }
+    out
+}
+
+fn collect_kind(folders: &[Value], kind: &str, account_email: &str, out: &mut Vec<(u64, String)>) {
+    for f in folders {
+        if f.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case(kind)) {
+            if let Some(id) = f.get("id").and_then(Value::as_u64) {
+                out.push((id, account_email.to_string()));
+            }
+        }
+        if let Some(children) = f.get("folders").and_then(Value::as_array) {
+            collect_kind(children, kind, account_email, out);
+        }
+    }
+}
+
+/// A pasta Arquivo **da mesma conta**: nunca a de outra (a mensagem não muda de conta).
+pub fn archive_folder_for(folders_val: &Value, account: &str) -> Option<u64> {
+    extract_archive_folders(folders_val)
+        .into_iter()
+        .find(|(_, email)| email.eq_ignore_ascii_case(account.trim()))
+        .map(|(id, _)| id)
+}
+
 fn sum_kind_inbox_unread(folders: &[Value]) -> Option<i64> {
     let mut total = 0i64;
     let mut found = false;
@@ -1541,6 +1614,27 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn the_archive_folder_is_the_one_of_the_same_account() {
+        let folders = json!({ "accounts": [
+            { "email": "pessoal@exemplo.test", "folders": [
+                { "id": 11, "kind": "inbox", "folders": [] },
+                { "id": 12, "kind": "archive", "folders": [] } ] },
+            { "email": "trabalho@exemplo.test", "folders": [
+                { "id": 21, "kind": "inbox", "folders": [] },
+                { "id": 22, "kind": "mail", "folders": [ { "id": 23, "kind": "Archive", "folders": [] } ] } ] },
+            { "email": "sem-arquivo@exemplo.test", "folders": [ { "id": 31, "kind": "inbox", "folders": [] } ] }
+        ] });
+        assert_eq!(archive_folder_for(&folders, "pessoal@exemplo.test"), Some(12));
+        assert_eq!(archive_folder_for(&folders, " Trabalho@Exemplo.test "), Some(23));
+        assert_eq!(archive_folder_for(&folders, "sem-arquivo@exemplo.test"), None, "nunca a pasta de outra conta");
+        assert_eq!(archive_folder_for(&folders, "outra@exemplo.test"), None);
+        // O que o archive usa já é permitido, uma mensagem por vez, e nada pior foi liberado.
+        assert!(ensure_allowed_command("mail.move", &json!({ "folder": 12, "ids": [7] })).is_ok());
+        assert!(ensure_allowed_command("mail.move", &json!({ "folder": 12, "ids": [7, 8] })).is_err());
+        assert!(ensure_allowed_command("mail.archive", &json!({})).is_err());
+    }
 
     #[test]
     fn mailcraft_exe_candidates_stay_inside_mailcraft_folder() {

@@ -10,6 +10,8 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
+import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
   ConfirmProposalInput, CreateTaskInput, TasksSnapshot, TodoItem, TodoProposal,
@@ -354,6 +356,12 @@ export const Bridge = {
     return (await call<LaunchResult>("launch_session", { folder, prompt, agent })) ?? { ok: false, error: "terminalStartFailed" };
   },
 
+  /** A copy of the session folders for the code-delegation tool: only these are projects it may open (J11). */
+  delegateProjects: async (projects: string[]): Promise<void> => {
+    if (IS_SYNTHETIC) return;
+    await call<void>("delegar_projetos_sincronizar", { projetos: projects });
+  },
+
   /** The system's folder picker, `start` open in it; null when cancelled. */
   pickFolder: (start: string | null) => call<string | null>("pick_folder", { start }),
 
@@ -499,8 +507,10 @@ export const Bridge = {
 
   // ── Chat, files, secrets ──────────────────────────────────────────────────
   /** One chat turn. The API key and any file bytes never leave Rust. */
-  chatSend: (query: string, context: ChatContext | null, mail = false) =>
-    callOrThrow<{ text: string }>("chat_send", { query, context, mail }),
+  chatSend: (query: string, context: ChatContext | null, mail = false, anexo: ChatAttachmentRef | null = null) =>
+    callOrThrow<{ text: string }>("chat_send", { query, context, mail, anexo }),
+  /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
+  chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
@@ -639,6 +649,27 @@ export const Bridge = {
   whatsappTest: () => call<WaTestResult>("whatsapp_test"),
   /** "Install WhatsApp" / "Update": GOWA from its GitHub releases, on this click only. */
   whatsappInstall: () => call<void>("whatsapp_install"),
+
+  // ── WhatsApp pessoal, só leitura (src-tauri/src/whatsapp/pessoal.rs) ──────
+  pessoalSettings: () => call<PessoalView>("pessoal_settings"),
+  pessoalSave: (v: { enabled: boolean; autoStart: boolean; bridgePath: string; port: number; approvalPort: number }) =>
+    callOrThrow<void>("pessoal_save", v),
+  /** Liga ou desliga a leitura de um grupo (desligado, a cópia dele é apagada). */
+  pessoalSetGroup: (chat: string, on: boolean) => call<void>("pessoal_set_group", { chat, on }),
+  /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
+  pessoalSetNoRead: (chat: string, on: boolean) => call<void>("pessoal_set_no_read", { chat, on }),
+  pessoalEraseAll: () => call<void>("pessoal_erase_all"),
+  pessoalTest: () => call<PessoalLink>("pessoal_test"),
+  /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
+  pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
+
+  // ── Chat "Mensagem para você mesmo" (src-tauri/src/chat_proprio/mod.rs) ──
+  chatProprioSettings: () => call<ChatProprioView>("chat_proprio_settings"),
+  chatProprioSetEnabled: (enabled: boolean) => callOrThrow<ChatProprioView>("chat_proprio_set_enabled", { enabled }),
+  /** O PIN só é criado aqui (PC). Vai ao Rust e nunca volta. */
+  chatProprioSetPin: (pinText: string) => callOrThrow<ChatProprioView>("chat_proprio_set_pin", { pinText }),
+  chatProprioClearPin: () => callOrThrow<ChatProprioView>("chat_proprio_clear_pin"),
+  chatProprioUnlock: () => callOrThrow<ChatProprioView>("chat_proprio_unlock"),
 
   // ── New versions (src-tauri/src/update.rs) ────────────────────────────────
   updateStatus: () => call<UpdateStatus>("update_status"),
@@ -807,8 +838,21 @@ export interface IntegrationUpdate {
   event: { success: boolean; label: string; detail: string | null } | null;
 }
 
+/** J10.8: o que vai ao Rust é só o tipo e o id; o conteúdo é lido lá. */
+export interface ChatAttachmentRef {
+  tipo: "tarefa" | "nota";
+  id: string;
+}
+
+export interface ChatAttachable extends ChatAttachmentRef {
+  titulo: string;
+  /** Passa do limite de 4.000 caracteres e será cortado. */
+  cortado: boolean;
+}
+
 export type ChatContext =
   | { kind: "file"; name: string; path: string }
+  | { kind: "capture"; name: string; path: string }
   | { kind: "window"; appName: string; title: string; url?: string };
 
 export interface ModelInfo {
@@ -852,6 +896,7 @@ export interface HookStatus {
   settingsPath: string;
   hookPath: string;
   hookReady: boolean;
+  relayError?: string | null;
 }
 
 /** One agent other than Claude Code, as agents.rs reports it. */

@@ -24,7 +24,26 @@ pub struct JournalEntry {
     pub reason: Reason,
     #[serde(default)]
     pub undone: bool,
+    /// O lote de limpeza (J3.3) a que a entrada pertence; `None` nas entradas de uma mensagem só.
+    #[serde(default)]
+    pub batch: Option<String>,
 }
+
+/// O que o quadro guarda do e-mail (J3.1, J3.5): a conta pessoal, a coluna de cada cartão e os
+/// itens que o dono tirou de um grupo. **Só ids que são hash e o nome da conta pessoal**: nenhum
+/// remetente, assunto, corpo ou resumo vai para este arquivo.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct KanbanMail {
+    /// A conta pessoal (`Message.account`). Sem ela, nada de e-mail entra no quadro.
+    pub personal: Option<String>,
+    /// Id do cartão (hash) → (coluna, hora do movimento em ms).
+    pub columns: std::collections::HashMap<String, (String, i64)>,
+    /// Ids (hash) que o dono tirou de um grupo de limpeza: nunca mais são propostos.
+    pub kept: Vec<String>,
+}
+
+const KEEP_KANBAN: usize = 2000;
 
 /// A mail Coucou sent for the chat (a plan the user ran).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -43,6 +62,7 @@ pub struct Store {
     pub backend: super::mailcraft::BackendConfig,
     pub journal: Vec<JournalEntry>,
     pub sent: Vec<SentEntry>,
+    pub kanban: KanbanMail,
     seen: Vec<String>,
     seen_set: std::collections::HashSet<String>,
     dir: Option<PathBuf>,
@@ -50,6 +70,10 @@ pub struct Store {
 
 const KEEP: usize = 500;
 const SEEN: usize = 4000;
+
+fn pending(entry: &JournalEntry) -> bool {
+    entry.batch.is_some() && !entry.undone
+}
 
 impl Store {
     pub fn load(dir: PathBuf) -> Store {
@@ -62,6 +86,7 @@ impl Store {
             backend,
             journal: read(&dir, "journal.json").unwrap_or_default(),
             sent: read(&dir, "sent.json").unwrap_or_default(),
+            kanban: read(&dir, "kanban.json").unwrap_or_default(),
             seen_set: seen.iter().cloned().collect(),
             seen,
             dir: Some(dir),
@@ -123,22 +148,122 @@ impl Store {
         self.write("seen.json", &self.seen);
     }
 
+    fn replace_journal(&mut self, journal: Vec<JournalEntry>) -> Result<(), String> {
+        match &self.dir {
+            Some(dir) => {
+                let bytes = serde_json::to_vec_pretty(&journal).map_err(|e| e.to_string())?;
+                crate::tasks::store::write_atomic(&dir.join("journal.json"), &bytes)?;
+            }
+            None if !cfg!(test) => return Err("Diário local indisponível.".into()),
+            None => {}
+        }
+        self.journal = journal;
+        Ok(())
+    }
+
+    fn trim_journal(journal: &mut Vec<JournalEntry>) {
+        // The newest routine history fills the space left by outstanding batch recoveries.
+        let mut room = KEEP.saturating_sub(journal.iter().filter(|e| pending(e)).count());
+        journal.retain(|e| {
+            if pending(e) { return true; }
+            if room == 0 { return false; }
+            room -= 1;
+            true
+        });
+    }
+
     pub fn record(&mut self, entry: JournalEntry) {
-        self.journal.insert(0, entry);
-        self.journal.truncate(KEEP);
-        self.write("journal.json", &self.journal);
+        let mut journal = self.journal.clone();
+        journal.insert(0, entry);
+        Self::trim_journal(&mut journal);
+        if self.replace_journal(journal).is_err() {
+            crate::log::line("[mail] could not save journal.json");
+        }
+    }
+
+    /// Persist the recovery entry before attempting a remote move.
+    pub fn begin_batch_item(&mut self, entry: JournalEntry) -> Result<(), String> {
+        if self.journal.iter().filter(|e| pending(e)).count() >= KEEP {
+            return Err("Diário cheio de itens pendentes. Desfaça um lote antes de arquivar mais.".into());
+        }
+        if self.journal.iter().any(|e| pending(e) && e.entry_id == entry.entry_id
+            && e.account.eq_ignore_ascii_case(&entry.account))
+        {
+            return Err("Esta mensagem já tem uma tentativa registrada. Use Desfazer antes de tentar de novo.".into());
+        }
+        let mut journal = self.journal.clone();
+        journal.insert(0, entry);
+        Self::trim_journal(&mut journal);
+        self.replace_journal(journal)
+            .map_err(|_| "Não foi possível salvar o Desfazer. A próxima mensagem não foi movida.".into())
+    }
+
+    pub fn finish_undo(&mut self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() { return Ok(()); }
+        let mut journal = self.journal.clone();
+        for entry in &mut journal {
+            if ids.contains(&entry.id) { entry.undone = true; }
+        }
+        self.replace_journal(journal)
+            .map_err(|_| "Mensagens devolvidas, mas sem salvar o resultado do Desfazer. O lote continua disponível.".into())
     }
 
     pub fn mark_undone(&mut self, id: &str) {
-        if let Some(e) = self.journal.iter_mut().find(|e| e.id == id) {
-            e.undone = true;
-            self.write("journal.json", &self.journal);
+        if self.finish_undo(&[id.to_string()]).is_err() {
+            crate::log::line("[mail] could not save journal.json");
         }
     }
 
     pub fn clear_journal(&mut self) {
-        self.journal.clear();
-        self.write("journal.json", &self.journal);
+        let journal = self.journal.iter().filter(|e| pending(e)).cloned().collect();
+        if self.replace_journal(journal).is_err() {
+            crate::log::line("[mail] could not clear journal.json");
+        }
+    }
+
+    /// Escolhe (ou tira, com `None`) a conta pessoal. Trocar de conta esquece as colunas e os
+    /// itens mantidos da anterior.
+    pub fn set_personal(&mut self, account: Option<String>) {
+        let account = account.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        let same = match (&self.kanban.personal, &account) {
+            (Some(a), Some(b)) => super::triage::normalize(a) == super::triage::normalize(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same && self.kanban.personal == account {
+            return;
+        }
+        if !same {
+            self.kanban.columns.clear();
+            self.kanban.kept.clear();
+        }
+        self.kanban.personal = account;
+        self.write("kanban.json", &self.kanban);
+    }
+
+    pub fn set_card_column(&mut self, id: &str, column: &str, now: i64) {
+        self.kanban.columns.insert(id.to_string(), (column.to_string(), now));
+        if self.kanban.columns.len() > KEEP_KANBAN {
+            let mut by_age: Vec<(String, i64)> = self.kanban.columns.iter().map(|(k, v)| (k.clone(), v.1)).collect();
+            by_age.sort_by_key(|(_, ts)| *ts);
+            for (k, _) in by_age.into_iter().take(self.kanban.columns.len() - KEEP_KANBAN) {
+                self.kanban.columns.remove(&k);
+            }
+        }
+        self.write("kanban.json", &self.kanban);
+    }
+
+    pub fn keep_in_inbox(&mut self, ids: &[String]) {
+        let fresh: Vec<String> = ids.iter().filter(|i| !self.kanban.kept.contains(i)).cloned().collect();
+        if fresh.is_empty() {
+            return;
+        }
+        self.kanban.kept.extend(fresh);
+        if self.kanban.kept.len() > KEEP_KANBAN {
+            let drop = self.kanban.kept.len() - KEEP_KANBAN;
+            self.kanban.kept.drain(..drop);
+        }
+        self.write("kanban.json", &self.kanban);
     }
 
     pub fn record_sent(&mut self, entry: SentEntry) {
@@ -183,7 +308,7 @@ mod tests {
         assert_eq!(s.settings.banned.len(), 1, "no duplicate, whatever the case");
         s.mark_seen(&["a".into(), "b".into()]);
         s.record(JournalEntry { id: "j".into(), date: 1, account: "a".into(), store_id: "s".into(), entry_id: "e".into(),
-            sender: "x".into(), subject: "y".into(), action: Action::Junk, reason: Reason::Manual, undone: false });
+            sender: "x".into(), subject: "y".into(), action: Action::Junk, reason: Reason::Manual, undone: false, batch: None });
         let again = Store::load(dir.clone());
         assert!(again.is_seen("a") && !again.is_seen("c"));
         assert_eq!(again.journal.len(), 1);

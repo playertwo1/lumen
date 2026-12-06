@@ -1,0 +1,571 @@
+// Quadro de conversas (J2.3): a projeção pura e a página do Hub, com dados sintéticos. A regra de
+// "precisa de resposta", o resumo e o estado do cartão (colunas, token de uso único) estão testados
+// no Rust (src-tauri/src/whatsapp/resposta.rs e kanban.rs); aqui se confere só o que a tela mostra
+// e o que ela manda de volta.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
+
+const { root } = installFakeDom();
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
+    return {
+      ...loaded,
+      format: "module",
+      source: ts.transpileModule(String(loaded.source), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText,
+    };
+  },
+});
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const kanban = await import("../src/core/kanban.ts");
+const { kanbanPage } = await import("../src/hub/pages/kanban.ts");
+const { setLanguage, lookup } = await import("../src/i18n/i18n.ts");
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const originalInvoke = internals.invoke;
+
+const card = (over = {}) => ({
+  id: "0123456789abcdef",
+  kind: "conversa",
+  column: "precisa",
+  title: "Ana Sintetica",
+  group: false,
+  summary: "Quer o contrato até sexta.",
+  summaryParts: [{ kind: "text", text: "Quer o contrato até sexta." }],
+  sources: [],
+  draft: "Mando até sexta.",
+  draftExpiresAt: 1_700_086_400_000,
+  receipt: null,
+  lastTs: 1_700_000_000_000,
+  status: "ready",
+  moveToken: "tok-1",
+  ...over,
+});
+
+const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+
+test("as colunas saem na ordem do D30 e cada cartão cai na sua", () => {
+  assert.deepEqual(kanban.COLUMN_ORDER, ["precisa", "afazer", "esperando", "feito", "nao"]);
+  const groups = kanban.groupByColumn([card(), card({ id: "b", column: "feito" }), card({ id: "c", column: "precisa" })]);
+  assert.deepEqual(groups.precisa.map((c) => c.id), ["0123456789abcdef", "c"]);
+  assert.equal(groups.feito.length, 1);
+  assert.equal(groups.afazer.length + groups.esperando.length + groups.nao.length, 0);
+  // Um cartão só pode ir para as outras colunas, nunca para a que já está.
+  assert.deepEqual(kanban.moveTargets(card({ column: "esperando" })), ["precisa", "afazer", "feito", "nao"]);
+});
+
+test("os títulos das colunas e as frases novas estão em português", () => {
+  setLanguage("pt-BR");
+  try {
+    assert.deepEqual(kanban.COLUMN_ORDER.map(kanban.columnTitle), ["Precisa de você", "A fazer", "Esperando alguém", "Feito", "Não vou fazer"]);
+    assert.match(kanban.approveHint(), /^Aprovar cria um rascunho na ponte e abre o Approval Gate; nada é enviado/);
+    assert.match(kanban.statusNote(card({ status: "expired" })), /rascunho expirou/);
+    assert.match(kanban.statusNote(card({ status: "noQuota" })), /Sem cota/);
+    assert.match(kanban.statusNote(card({ status: "noBrain" })), /Sem cérebro/);
+    assert.match(kanban.statusNote(card({ status: "stale" })), /rascunho fica oculto/);
+    assert.equal(kanban.statusNote(card()), null);
+    assert.match(kanban.brainNote({ available: false, brain: "ok", cards: [] }), /Ligue/);
+    assert.match(kanban.brainNote({ available: true, brain: "semCota", cards: [] }), /Sem cota/);
+    assert.equal(kanban.brainNote({ available: true, brain: "ok", cards: [] }), null);
+    for (const key of ["Conversation board", "Needs you", "Approving…", "not verified", "Cited message", "Move to…"]) {
+      assert.equal(typeof lookup(key), "string", key);
+    }
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("o rascunho só aparece quando é da última mensagem e o resumo cai para a razão quando falta", () => {
+  assert.equal(kanban.shownDraft(card()), "Mando até sexta.");
+  assert.equal(kanban.shownDraft(card({ status: "stale" })), null);
+  assert.equal(kanban.shownDraft(card({ status: "ready", draft: null })), null);
+  assert.equal(kanban.summaryLine(card()), "Quer o contrato até sexta.");
+  setLanguage("pt-BR");
+  try {
+    assert.match(kanban.summaryLine(card({ summary: null, status: "noQuota" })), /Sem cota/);
+    assert.match(kanban.summaryLine(card({ summary: null, status: "pending" })), /Resumo a caminho/);
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("a página desenha as cinco colunas, o resumo e o rascunho, e sem clique nada é enviado", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const sentCommands = [];
+  internals.invoke = async (cmd, args) => {
+    sentCommands.push({ cmd, args });
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card(),
+          card({ id: "b", title: "Grupo Sintetico", group: true, summary: null, summaryParts: [], draft: null, status: "noQuota", moveToken: "tok-2" }),
+          card({ id: "c", column: "feito", status: "stale", draft: "não deve aparecer", moveToken: "tok-3" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const text = page.textContent;
+  for (const title of ["Precisa de você", "A fazer", "Esperando alguém", "Feito", "Não vou fazer"]) assert.match(text, new RegExp(title));
+  assert.match(text, /Ana Sintetica/);
+  assert.match(text, /Quer o contrato até sexta\./);
+  assert.match(text, /Sem cota: as duas assinaturas estão abaixo de 10 %/);
+  assert.ok(!text.includes("não deve aparecer"), "rascunho de cartão desatualizado não aparece");
+  const approve = page.find("button").filter((b) => b.textContent === "Aprovar");
+  assert.equal(approve.length, 1, "um 'Aprovar', só no cartão com rascunho");
+  assert.notEqual(approve[0].disabled, true);
+  assert.match(text, /Aprovar cria um rascunho na ponte e abre o Approval Gate/);
+  assert.match(text, /rascunho vale até/);
+  assert.ok(page.find("button").some((b) => b.textContent === "Copiar rascunho"));
+  assert.equal(page.find("textarea")[0].value, "Mando até sexta.", "o rascunho aparece num campo editável");
+  assert.ok(!sentCommands.some((c) => /send|approve|enviar/i.test(c.cmd)), "sem clique em Aprovar nenhum comando de envio é chamado");
+});
+
+test("Aprovar manda o token do cartão e o texto que o dono deixou, uma vez só mesmo com clique duplo", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const approvals = [];
+  let release;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") return { available: true, brain: "ok", cards: [card()] };
+    if (cmd === "kanban_approve") {
+      approvals.push(args);
+      await new Promise((resolve) => (release = resolve));
+      return { available: true, brain: "ok", cards: [card({ column: "esperando", draft: null, draftExpiresAt: null, status: "expired", receipt: { ts: 1_700_000_100_000, draftId: "d-123" }, moveToken: "tok-novo" })] };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const field = page.find("textarea")[0];
+  field.value = "Mando até sexta, combinado!";
+  field.fire("input");
+  const approve = page.find("button").find((b) => b.textContent === "Aprovar");
+  approve.fire("click");
+  approve.fire("click");
+  await flush();
+  assert.deepEqual(approvals, [{ id: "0123456789abcdef", token: "tok-1", text: "Mando até sexta, combinado!" }], "um pedido só, com o texto editado");
+  release();
+  await flush();
+  assert.equal(page.find("textarea").length, 0, "o rascunho saiu do cartão");
+  assert.match(page.textContent, /Approval Gate aberto\. Aprove o envio por lá\./);
+  assert.match(page.textContent, /Rascunho criado na ponte em .* \(id d-123\)\. Esperando sua aprovação no Approval Gate\./);
+  assert.equal(page.find("button").filter((b) => b.textContent === "Aprovar").length, 0);
+});
+
+test("um texto vazio desabilita Aprovar e uma recusa do Rust aparece e relê o quadro", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let boards = 0;
+  const approvals = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      boards += 1;
+      return { available: true, brain: "ok", cards: [card({ moveToken: `tok-${boards}` })] };
+    }
+    if (cmd === "kanban_approve") {
+      approvals.push(args);
+      throw "O rascunho expirou (chegou mensagem nova ou passaram 24 h). Nada foi enviado.";
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const field = page.find("textarea")[0];
+  const approve = page.find("button").find((b) => b.textContent === "Aprovar");
+  field.value = "   ";
+  field.fire("input");
+  assert.equal(approve.disabled, true);
+  approve.fire("click");
+  await flush();
+  assert.equal(approvals.length, 0, "texto vazio nem chega ao Rust");
+  field.value = "Oi";
+  field.fire("input");
+  assert.equal(approve.disabled, false);
+  approve.fire("click");
+  await flush();
+  assert.equal(approvals.length, 1);
+  assert.match(page.textContent, /Não foi possível aprovar: O rascunho expirou/);
+  assert.equal(boards, 2, "releu o quadro para pegar os tokens novos");
+});
+
+test("rascunho expirado não tem Aprovar e explica por quê", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) =>
+    cmd === "kanban_board" ? { available: true, brain: "ok", cards: [card({ status: "expired", draft: null, draftExpiresAt: null })] } : undefined;
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.equal(page.find("button").filter((b) => b.textContent === "Aprovar").length, 0);
+  assert.equal(page.find("textarea").length, 0);
+  assert.match(page.textContent, /O rascunho expirou \(chegou mensagem nova ou passaram 24 horas\)/);
+});
+
+test("a citação conferida vira [1] que abre a mensagem de origem e a não verificada fica marcada", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const cited = card({
+    summary: "Ela pede [1] até [?].",
+    summaryParts: [
+      { kind: "text", text: "Ela pede " },
+      { kind: "cite", number: 1 },
+      { kind: "text", text: " até " },
+      { kind: "unverified" },
+      { kind: "text", text: " e " },
+      { kind: "cite", number: 2 },
+    ],
+    sources: [{ number: 1, messageId: "a2", from: "Ana Sintetica", fromMe: false, text: "Pode mandar o <b>contrato</b> até sexta?", ts: 1_700_000_000_000 }],
+  });
+  internals.invoke = async (cmd) => (cmd === "kanban_board" ? { available: true, brain: "ok", cards: [cited] } : undefined);
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.match(page.textContent, /Ela pede \[1\] até não verificada e \[2\]/);
+  assert.ok(!page.textContent.includes("Pode mandar o"), "a mensagem só aparece ao clicar");
+  const cites = page.find("button").filter((b) => /^\[\d\]$/.test(b.textContent));
+  assert.deepEqual(cites.map((b) => b.textContent), ["[1]"], "a [2] não tem mensagem na cópia e não é clicável");
+  cites[0].fire("click");
+  assert.match(page.textContent, /Mensagem citada \[1\] · Ana Sintetica/);
+  assert.ok(page.textContent.includes("Pode mandar o <b>contrato</b> até sexta?"), "o texto entra como texto, nunca como HTML");
+  assert.equal(page.find("b").filter((b) => b.textContent === "contrato").length, 0, "o <b> da mensagem não virou elemento");
+  cites[0].fire("click");
+  assert.ok(!page.textContent.includes("Pode mandar o"), "outro clique fecha");
+  // Um cartão de antes das citações (sem os campos) continua desenhando o resumo.
+  const old = card({ summaryParts: undefined, sources: undefined, receipt: undefined, draftExpiresAt: undefined });
+  internals.invoke = async (cmd) => (cmd === "kanban_board" ? { available: true, brain: "ok", cards: [old] } : undefined);
+  const again = root();
+  await kanbanPage(again, makeCtx());
+  assert.match(again.textContent, /Quer o contrato até sexta\./);
+});
+
+test("mover um cartão manda o token dele e a coluna escolhida; o quadro novo substitui o antigo", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const moves = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") return { available: true, brain: "ok", cards: [card()] };
+    if (cmd === "kanban_move") {
+      moves.push(args);
+      return { available: true, brain: "ok", cards: [card({ column: args.to, moveToken: "tok-novo" })] };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const select = page.find("select")[0];
+  assert.ok(select, "o cartão tem o menu 'Mover para…'");
+  const options = select.find("option").map((o) => o.getAttribute("value")).filter(Boolean);
+  assert.deepEqual(options, ["afazer", "esperando", "feito", "nao"], "sem a coluna em que o cartão já está");
+  select.value = "esperando";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(moves, [{ id: "0123456789abcdef", token: "tok-1", to: "esperando" }]);
+  const waiting = page.find("section").find((s) => s.getAttribute("data-column") === "esperando");
+  assert.match(waiting.textContent, /Ana Sintetica/);
+});
+
+test("um movimento recusado mostra o motivo e relê o quadro (o token antigo já foi usado)", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let boards = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      boards += 1;
+      return { available: true, brain: "ok", cards: [card({ moveToken: `tok-${boards}` })] };
+    }
+    if (cmd === "kanban_move") throw "O pedido não pertence a este cartão (ou já foi usado). Nada foi movido.";
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const select = page.find("select")[0];
+  select.value = "feito";
+  select.fire("change");
+  await flush();
+  assert.match(page.textContent, /Não foi possível mover o cartão: O pedido não pertence/);
+  assert.equal(boards, 2, "releu o quadro para pegar os tokens novos");
+});
+
+test("sem a cópia aberta a página explica o que ligar e não mostra cartão", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => (cmd === "kanban_board" ? { available: false, brain: "ok", cards: [] } : undefined);
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.match(page.textContent, /Ligue “Ler meu WhatsApp pessoal” nos Ajustes/);
+  assert.equal(page.find("select").length, 0);
+});
+
+// ── J3: e-mail no quadro e limpeza em grupos (dados sintéticos) ──
+
+const mailCard = (over = {}) =>
+  card({
+    id: "mail-0123456789abcdef",
+    kind: "email",
+    title: "Remetente Sintetico 1",
+    group: false,
+    summary: "pede resposta sobre o orçamento",
+    summaryParts: [{ kind: "text", text: "pede resposta sobre o orçamento" }],
+    draft: null,
+    draftExpiresAt: null,
+    moveToken: "tok-mail",
+    mail: { sender: "Remetente Sintetico 1", subject: "Assunto sintetico 1" },
+    ...over,
+  });
+
+const groupOf = (id, n) => ({
+  id,
+  token: `tok-${id}`,
+  items: Array.from({ length: n }, (_, i) => ({ id: `mail-${id}-${i}`, sender: `Loja ${i}`, subject: `Oferta ${i}`, date: 1_700_000_000_000 + i * 60_000 })),
+});
+
+const accountsView = (personal = "pessoal@exemplo.test") => ({ accounts: ["pessoal@exemplo.test", "trabalho@exemplo.test"], personal, mailcraft: true, triaged: true });
+
+test("o cartão de e-mail mostra remetente, assunto, resumo e hora, e só tem Responder e Mover (nada de enviar)", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const sent = [];
+  internals.invoke = async (cmd, args) => {
+    sent.push({ cmd, args });
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: true, cards: [mailCard()] };
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") return { state: "ok", groups: [], undo: null };
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const text = page.textContent;
+  assert.match(text, /Remetente Sintetico 1/);
+  assert.match(text, /Assunto sintetico 1/);
+  assert.match(text, /pede resposta sobre o orçamento/);
+  assert.match(text, /recebido /);
+  assert.ok(!/Ligue “Ler meu WhatsApp/.test(text), "só e-mail: o aviso do WhatsApp não aparece enquanto há cartões");
+  assert.deepEqual(page.find("button").map((b) => b.textContent).sort(), ["Responder"]);
+  assert.equal(page.find("textarea").length, 0, "e-mail não tem rascunho do Lumen nem Aprovar");
+  assert.ok(!sent.some((c) => /send|approve|enviar|delete|apagar/i.test(c.cmd)), "nenhum comando de envio ou de apagar é chamado");
+  // Responder pede o rascunho do MailCraft com o id do cartão, sem token nem texto.
+  page.find("button")[0].fire("click");
+  await flush();
+  assert.deepEqual(sent.filter((c) => c.cmd === "kanban_mail_reply"), [{ cmd: "kanban_mail_reply", args: { id: "mail-0123456789abcdef" } }]);
+  assert.match(page.textContent, /Rascunho de resposta aberto\. Nada foi enviado\./);
+});
+
+test("mover um cartão de e-mail usa o mesmo comando e o token de uso único do cartão", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const moves = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") return { available: true, brain: "ok", mailPersonal: true, cards: [mailCard({ moveToken: moves.length ? "tok-novo" : "tok-mail" })] };
+    if (cmd === "kanban_move") {
+      moves.push(args);
+      return { available: true, brain: "ok", mailPersonal: true, cards: [mailCard({ column: "feito", moveToken: "tok-novo" })] };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const select = page.find("select")[0];
+  select.value = "feito";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(moves, [{ id: "mail-0123456789abcdef", token: "tok-mail", to: "feito" }]);
+  assert.match(page.find("section").find((s) => s.getAttribute("data-column") === "feito").textContent, /Remetente Sintetico 1/);
+});
+
+test("a conta pessoal: a lista traz as contas, sem escolha o aviso aparece e escolher chama o Rust e relê", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let personal = null;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: personal !== null, cards: [] };
+    if (cmd === "kanban_mail_accounts") return accountsView(personal);
+    if (cmd === "kanban_mail_cleanup") return { state: personal ? "semTriagem" : "semConta", groups: [], undo: null };
+    if (cmd === "kanban_mail_set_personal") {
+      personal = args.account;
+      return undefined;
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.match(page.textContent, /Conta de e-mail pessoal/);
+  assert.match(page.textContent, /Escolha a conta de e-mail pessoal para trazer e-mails ao quadro\./);
+  assert.match(page.textContent, /Sem escolha, nenhum e-mail entra no quadro\./);
+  const account = page.find("select").find((s) => s.classList.contains("kb-account"));
+  assert.deepEqual(account.children.map((o) => o.textContent), ["Nenhuma conta escolhida", "pessoal@exemplo.test", "trabalho@exemplo.test"]);
+  assert.equal(account.value, "");
+  account.value = "pessoal@exemplo.test";
+  account.fire("change");
+  await flush();
+  assert.deepEqual(calls.filter((c) => c.cmd === "kanban_mail_set_personal").map((c) => c.args), [{ account: "pessoal@exemplo.test" }]);
+  assert.match(page.textContent, /Faça a triagem na página E-mail/);
+  assert.ok(!/Escolha a conta de e-mail pessoal para trazer/.test(page.textContent));
+  // Voltar para "nenhuma" manda null.
+  const again = page.find("select").find((s) => s.classList.contains("kb-account"));
+  again.value = "";
+  again.fire("change");
+  await flush();
+  assert.deepEqual(calls.filter((c) => c.cmd === "kanban_mail_set_personal").map((c) => c.args.account), ["pessoal@exemplo.test", null]);
+});
+
+test("a limpeza mostra o grupo com a lista, tirar um item muda a contagem e o clique manda só os marcados", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const archives = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: true, cards: [] };
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") return { state: "ok", groups: archives.length ? [] : [groupOf("promocoes", 5), groupOf("avisos", 2)], undo: archives.length ? { batch: "lote-1", count: 4, ts: 1_700_000_100_000 } : null };
+    if (cmd === "kanban_mail_archive") {
+      archives.push(args);
+      return { archived: 4, error: null, batch: "lote-1" };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.match(page.textContent, /5 promoções e newsletters: arquivar\?/);
+  assert.match(page.textContent, /2 avisos automáticos: arquivar\?/);
+  assert.match(page.textContent, /Nada sai da caixa sem o seu clique/);
+  assert.equal(archives.length, 0, "ver a proposta não arquiva nada");
+  const promo = page.find("div").find((d) => d.getAttribute("data-group") === "promocoes");
+  assert.match(promo.textContent, /Loja 0/);
+  assert.match(promo.textContent, /Oferta 4/, "a lista inteira do grupo está à vista");
+  const boxes = promo.find("input");
+  assert.equal(boxes.length, 5);
+  assert.ok(boxes.every((b) => b.checked));
+  const archive = promo.find("button").find((b) => /^Arquivar/.test(b.textContent));
+  assert.equal(archive.textContent, "Arquivar 5");
+  boxes[2].checked = false;
+  boxes[2].fire("change");
+  assert.equal(archive.textContent, "Arquivar 4");
+  archive.fire("click");
+  await flush();
+  assert.equal(archives.length, 1);
+  assert.deepEqual(archives[0], {
+    group: "promocoes",
+    token: "tok-promocoes",
+    ids: ["mail-promocoes-0", "mail-promocoes-1", "mail-promocoes-3", "mail-promocoes-4"],
+    keep: ["mail-promocoes-2"],
+  });
+  assert.match(page.textContent, /4 mensagens arquivadas/);
+  const undoStrip = page.find("div").find((d) => d.classList.contains("kb-undo"));
+  assert.ok(undoStrip, "o Desfazer do lote aparece");
+});
+
+test("Desfazer manda o lote e mostra quantas voltaram, inclusive as que falharam", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const undos = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: true, cards: [] };
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") return { state: "ok", groups: [], undo: undos.length ? null : { batch: "lote-9", count: 6, ts: 1_700_000_100_000 } };
+    if (cmd === "kanban_mail_undo") {
+      undos.push(args);
+      return { restored: 5, failed: 1, error: "MailCraft não respondeu" };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.match(page.textContent, /6 mensagens arquivadas/);
+  page.find("button").find((b) => b.textContent === "Desfazer").fire("click");
+  await flush();
+  assert.deepEqual(undos, [{ batch: "lote-9" }]);
+  assert.match(page.textContent, /5 mensagens de volta à Entrada\. 1 não voltaram; tente de novo\./);
+});
+
+test("sem MailCraft, sem conta ou sem triagem a página explica e não propõe grupo", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  assert.equal(kanban.mailNote({ state: "ok", groups: [], undo: null }, true), null);
+  assert.match(kanban.mailNote({ state: "semMailCraft", groups: [], undo: null }, true), /usam o MailCraft/);
+  assert.match(kanban.mailNote({ state: "semConta", groups: [], undo: null }, false), /Escolha a conta de e-mail pessoal/);
+  assert.match(kanban.mailNote({ state: "ok", groups: [], undo: null }, false), /Escolha a conta de e-mail pessoal/);
+  assert.match(kanban.mailNote({ state: "semTriagem", groups: [], undo: null }, true), /Fazer triagem/);
+  assert.equal(kanban.mailNote(null, true), null);
+  assert.equal(kanban.groupTitle("promocoes", 37), "37 promoções e newsletters: arquivar?");
+  assert.deepEqual(kanban.checkedIds(groupOf("avisos", 3).items, new Set(["mail-avisos-1"])), ["mail-avisos-0", "mail-avisos-2"]);
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: false, cards: [] };
+    if (cmd === "kanban_mail_accounts") return { accounts: [], personal: null, mailcraft: true, triaged: false };
+    if (cmd === "kanban_mail_cleanup") return { state: "semConta", groups: [groupOf("promocoes", 3)], undo: null };
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  assert.ok(!/promoções e newsletters: arquivar/.test(page.textContent), "sem conta pessoal nenhum grupo é desenhado");
+  assert.match(page.textContent, /Nenhuma conta de e-mail encontrada/);
+  assert.equal(page.find("button").filter((b) => /Arquivar/.test(b.textContent)).length, 0);
+});
+
+test("a página e a ponte novas não têm comando de envio nem de apagar", async () => {
+  const { readFileSync } = await import("node:fs");
+  const files = ["../src/core/kanban.ts", "../src/hub/pages/kanban.ts"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8"));
+  const invoked = files.flatMap((src) => [...src.matchAll(/"(kanban_[a-z_]+|mail_[a-z_]+)"/g)].map((m) => m[1]));
+  assert.ok(invoked.includes("kanban_mail_archive") && invoked.includes("kanban_mail_undo"));
+  for (const cmd of invoked) assert.ok(!/send|delete|discard|junk/.test(cmd), cmd);
+});

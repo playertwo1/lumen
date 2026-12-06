@@ -4,7 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { onScreen, shouldAnimate } from "../src/hub/frames.ts";
+import { createFpsMeter } from "../src/hub/fpsMeter.ts";
+import { frameDue, frameInterval, onScreen, shouldAnimate } from "../src/hub/frames.ts";
 
 test("the loop runs only with something to draw, the window shown and the page visible", () => {
   assert.equal(shouldAnimate(3, "visible", true), true);
@@ -30,4 +31,50 @@ test("a canvas scrolled out of sight, or not laid out, is skipped", () => {
   assert.equal(onScreen(box(900, 240, 800, 200), 1100, 720), false);
   assert.equal(onScreen(box(0, 1100, 300, 200), 1100, 720), false);
   assert.equal(onScreen(box(100, 240, 0, 0), 1100, 720), false);
+});
+
+// Com o foco, todo requestAnimationFrame é desenhado (taxa da tela, até 120 Hz);
+// atrás de outras janelas, 10 por segundo (D34).
+test("com o foco não há limite de quadros; atrás de outras janelas são 10 por segundo", () => {
+  assert.equal(frameInterval(true), 0);
+  assert.equal(Math.round(frameInterval(false)), 100);
+});
+
+function drawnIn(hz, interval, jitter = 0) {
+  let lastDrawn = -Infinity;
+  let drawn = 0;
+  // Um segundo de quadros da tela, com um pouco de tremor.
+  for (let i = 0; i < hz; i++) {
+    const now = i * (1000 / hz) + (i % 2 ? jitter : -jitter);
+    if (frameDue(now, lastDrawn, interval)) {
+      drawn++;
+      lastDrawn = now;
+    }
+  }
+  return drawn;
+}
+
+test("com o foco, uma tela de 60, 120 ou 144 Hz desenha todos os quadros", () => {
+  assert.equal(drawnIn(60, frameInterval(true), 0.7), 60);
+  assert.equal(drawnIn(120, frameInterval(true), 0.7), 120);
+  assert.equal(drawnIn(144, frameInterval(true), 0.7), 144);
+});
+
+test("atrás de outras janelas, telas de 60 e 120 Hz desenham 10 quadros por segundo", () => {
+  assert.equal(drawnIn(60, frameInterval(false)), 10);
+  assert.equal(drawnIn(120, frameInterval(false)), 10);
+});
+
+test("o primeiro quadro é sempre desenhado", () => {
+  assert.equal(frameDue(0, -Infinity, frameInterval(true)), true);
+  assert.equal(frameDue(0, -Infinity, frameInterval(false)), true);
+});
+
+test("o contador de quadros do modo dev informa a média por segundo", () => {
+  const reports = [];
+  const meter = createFpsMeter((fps) => reports.push(fps), 5000);
+  // 5 s a 120 Hz: o primeiro relatório sai no quadro que fecha a janela.
+  for (let i = 0; i <= 600; i++) meter.tick(i * (1000 / 120));
+  assert.equal(reports.length, 1);
+  assert.ok(Math.abs(reports[0] - 120) < 0.5, `esperava ~120, veio ${reports[0]}`);
 });

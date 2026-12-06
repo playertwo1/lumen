@@ -31,18 +31,25 @@ O usuário faz a tarefa uma vez, o app grava e o modelo extrai uma rotina com pa
 - Motivo do parqueamento: no Understudy isso depende de vídeo da tela, monitor global de teclado e mouse e envio de quadros ao provedor do modelo. Isso captura senhas e conteúdo privado e contraria as regras de registro e de conteúdo de tela das fases M. O código é Swift, só macOS.
 - Checkpoint: sem spec aprovada com esse limite de captura, não gravar nenhum evento global.
 
+### Ponte AG-UI opcional (OpenBot)
+
+Decisão do dono de 2026-12-06: o [PR #24](https://github.com/playertwo1/lumen/pull/24) "Ponte AG-UI opcional" (branch `dot/openbot-04-ponte-ag-ui`) fica parqueado e o PR será fechado; o texto fica no branch.
+
+- [ ] Gatilho de retomada: se um agente externo precisar mostrar estado no Hub.
+- Checkpoint: sem esse caso de uso real, não criar a ponte.
+
 ### Ideias do Understudy rejeitadas (2026-11-11)
 
 Fonte: `understudy-ai/understudy` (MIT). Só reabrir com decisão explícita do proprietário.
 
 - Ferramenta `bash`/shell livre: contraria "Ferramenta, não shell".
 - Localizar controle por captura de tela com segundo modelo (grounding visual): exige um modelo de visão chamado por chave de API a cada clique, envia capturas de tela ao provedor e adivinha posição, o que a M5.5 proíbe. O cérebro por assinatura/CLI não serve para isso.
-- Oito canais de mensagem (Telegram, Slack, WhatsApp…) e gateway HTTP/WebSocket: é acesso de fora da rede local, já excluído em 2026-11-09, e a M1.5 só permite stdio ou loopback. O celular já entra pela ligação local.
+- Oito canais de mensagem (Telegram, Slack, WhatsApp…) e gateway HTTP/WebSocket: é acesso de fora da rede local, já excluído em 2026-11-09, e a M1.5 só permite stdio ou loopback. O celular já entra pela ligação local. **Revisto em 2026-12-05:** o WhatsApp pessoal entra pela 2ª ponte local e o chat "Mensagem para você mesmo" vira canal de avisos e pedidos (D1, D3, D4 do [questionário de 2026-12-04](../questionario/2026-12-04-lumen-ajudante.md); fases J1 e J7). Telegram, Slack e gateway aberto continuam fora.
 - Anexar ao Chrome do usuário por extensão (abas já logadas): contraria o perfil isolado da M6.
-- Agendamento por cron: já excluído em 2026-11-09.
+- Agendamento por cron: já excluído em 2026-11-09. **Revisto em 2026-12-05:** resumo do dia, vigias sem modelo e rotinas com horário e data de fim entram na J9 (D10).
 - Cristalização automática (analisar o histórico de conversas em segundo plano e publicar rotina sozinho): guarda o texto das conversas, gasta a assinatura sem pedido, quebra "0 % de CPU com a ilha escondida" e salva rotina sem clique (M8.2). A parte útil virou "salvar como rotina" na M8.2.
-- Níveis de autonomia que sobem sozinhos (`manual` → `full_auto`): no Understudy é só projeto, sem código de promoção; aqui o risco alto pede clique toda vez e isso não é negociável.
-- Observação passiva contínua e sugestões proativas: vigilância permanente da tela, sem implementação no próprio Understudy.
+- Níveis de autonomia que sobem sozinhos (`manual` → `full_auto`): no Understudy é só projeto, sem código de promoção; aqui o risco alto pede clique toda vez e isso não é negociável. **Revisto em 2026-12-05 só para repositórios:** o nível Autônomo publica review e responde issue sozinho nos repositórios que o dono ligar (D7, fase J12); nada sobe de nível sozinho.
+- Observação passiva contínua e sugestões proativas: vigilância permanente da tela, sem implementação no próprio Understudy. **Revisto em 2026-12-05:** sugestões pró-ativas a partir de WhatsApp, e-mail e agenda entram na J6 (D22); vigiar a tela continua fora.
 - Subagentes, playbooks e workers: a rotina da M8 é uma lista plana de ferramentas; orquestração em estágios não tem caso de uso.
 - Reuso de código: runtime Node sobre `pi-agent-core` e helper Swift para macOS; nada encaixa no Tauri/Rust.
 
@@ -54,7 +61,7 @@ Fonte: [`mhss1/MyBrain`](https://github.com/mhss1/MyBrain), app Android em Kotli
 
 Ordem sugerida, se o dono aprovar: L-MB1 (pequena e independente) → L-MB2 → L-MB3 → L-MB4 → L-MB5. Nenhuma reabre sem decisão do dono e sem spec em `docs/superpowers/specs/`.
 
-#### L-MB1 — Limpar as lápides das tarefas depois de 90 dias (P)
+#### L-MB1 — Limpar as lápides das tarefas depois de 90 dias (P) — **entrou na J10.7 em 2026-12-05**
 
 - **No MyBrain:** `local-sync/.../sync/domain/CleanupDeletedEntitiesUseCase.kt` apaga os registros de exclusão com mais de 90 dias (`TOMBSTONE_RETENTION = 90.days` em `SyncConstants.kt`), num trabalho que roda uma vez por dia.
 - **No Lumen hoje:** a exclusão é lápide (`deleted_at` em `windows/src-tauri/src/tasks/model.rs`, `TaskStore::delete` em `store.rs`), e nada a remove. O arquivo de tarefas só cresce. O sync já poda os `mutation_id` aplicados (`prune_applied_mutations` em `tasks/sync.rs`), mas não as tarefas apagadas.
@@ -64,7 +71,7 @@ Ordem sugerida, se o dono aprovar: L-MB1 (pequena e independente) → L-MB2 → 
 - **Aceite (testes em `tasks/store.rs` e `tasks/sync.rs`):** lápide com 91 dias some; com 89 fica; lápide pendente na outbox fica mesmo com 91 dias; tarefa viva nunca é tocada; recarregar duas vezes não muda nada (idempotente); um envelope remoto antigo de uma tarefa podada não a recria como lápide nem como tarefa viva se a versão dele for a da lápide. `cargo test --lib`.
 - **Rollback:** a remoção só acontece no arquivo local. O backup semanal no Drive (L7) guarda a versão anterior.
 
-#### L-MB2 — Ferramentas de tarefas no assistente (M)
+#### L-MB2 — Ferramentas de tarefas no assistente (M) — **entrou na J10 em 2026-12-05**
 
 - **No MyBrain:** `ai/data/.../tools/TaskToolSet.kt` dá ao modelo `search_tasks`, `create_task`, `create_multiple_tasks` e `update_task_completed`; há conjuntos iguais para notas, diário, favoritos e calendário. Ele **grava direto**, sem confirmação. Isso não vem para cá.
 - **No Lumen hoje:** o registro de ferramentas (`windows/src-tauri/src/mochi/registry.rs`) só tem controle do Windows (`mochi/tools/`: áudio, brilho, apps, janelas, mídia, energia) e o `ping`. A proposta de tarefa existe, mas fora do assistente: `tasks/proposal.rs` gera o cartão a partir do ditado ou do atalho.
@@ -76,7 +83,7 @@ Ordem sugerida, se o dono aprovar: L-MB1 (pequena e independente) → L-MB2 → 
 - **Aceite:** testes do registro (schema, risco, negado por padrão) e do `verify`; teste real pelo chat: "quais tarefas tenho para amanhã?", "me lembra de pagar a conta sexta" (tem que sair cartão com data ambígua, sem gravar) e "marca a tarefa X como feita" (pede clique na primeira vez).
 - **Depende de:** decisão do dono de dar ao assistente acesso às tarefas; encaixa depois da M2 e antes da M8 (rotinas usariam essas ferramentas).
 
-#### L-MB3 — Propor várias tarefas de uma vez (M)
+#### L-MB3 — Propor várias tarefas de uma vez (M) — **entrou na J10 em 2026-12-05**
 
 - **No MyBrain:** `create_multiple_tasks` cria uma lista inteira numa chamada ("organiza minha semana" vira 6 tarefas).
 - **No Lumen hoje:** `build_proposal_prompt` em `tasks/proposal.rs` extrai **uma** proposta por fala. Ditar "comprar pão, ligar pro banco e renovar o seguro" vira uma tarefa só com o texto inteiro.
@@ -84,7 +91,7 @@ Ordem sugerida, se o dono aprovar: L-MB1 (pequena e independente) → L-MB2 → 
 - **Aceite:** testes de `parse_llm_proposal` com lista, lista vazia, 11 itens (corta em 10 e avisa), item sem título (descarta) e JSON de um item só (compatível com o formato atual). Teste real: ditar três tarefas numa frase e desmarcar uma antes de criar.
 - **Vale também para a Segunda Mente** (`create_todo_proposal` também é um item por chamada); combinar o formato do cartão nos dois lados para não divergir.
 
-#### L-MB4 — Cartão do resultado no chat depois da ferramenta (M)
+#### L-MB4 — Cartão do resultado no chat depois da ferramenta (M) — **entrou na J10 em 2026-12-05**
 
 - **No MyBrain:** `ai/data/.../repository/AiToolExecutor.kt` (`extractResultObject`), depois de uma ferramenta criar ou achar um item, lê o item de verdade no banco e mostra um cartão dele na conversa (`ai/presentation/.../components/AiResultItemCards.kt`), além da resposta em texto.
 - **No Lumen hoje:** `mochi/chat_bridge.rs` devolve o resultado ao modelo em `<mochi_tool_result>` e `strip_tool_tags` o remove da resposta; o dono só vê a frase do modelo. Se o modelo resumir errado ("pronto, volume em 20 %" quando a ferramenta falhou), não há nada na tela que mostre o real.
@@ -92,7 +99,7 @@ Ordem sugerida, se o dono aprovar: L-MB1 (pequena e independente) → L-MB2 → 
 - **Visual:** é um elemento novo no chat; segue o estilo existente e não muda as bolhas atuais.
 - **Aceite:** teste de que o resumo vem do `verify` e não da resposta do modelo; teste real com uma ferramenta que falha (app inexistente) e outra que funciona.
 
-#### L-MB5 — Anexar uma tarefa ou nota ao chat (P a M)
+#### L-MB5 — Anexar uma tarefa ou nota ao chat (P a M) — **entrou na J10.8 em 2026-12-05**
 
 - **No MyBrain:** `AttachTaskSheet.kt` e `AttachNoteSheet.kt` deixam escolher uma tarefa ou nota e mandá-la como contexto da mensagem ("me ajuda a quebrar esta tarefa em passos").
 - **No Lumen hoje:** o chat aceita arquivos arrastados, mas não itens do próprio Lumen (tarefas do Hub, notas do Anotador).
@@ -123,7 +130,7 @@ Fonte: [`murtaza-nasir/speakr`](https://github.com/murtaza-nasir/speakr), app we
 
 Ordem sugerida, se o dono aprovar: L-SP1 (junto da M3) → L-SP2 → L-SP3 → L-SP4.
 
-#### L-SP1 — Citação verificada do trecho (M, encaixa na M3)
+#### L-SP1 — Citação verificada do trecho (M, encaixava na M3) — **saiu com a M3 e voltou na J2.7 em 2026-12-05, citando mensagens do WhatsApp**
 
 - **No Speakr:** `src/services/citations.py`. O texto vai ao modelo com marcadores de segmento (`[S12 12:34 Dana]`) e o modelo cita no formato `[S12 "palavras exatas"]`. O app normaliza (minúsculas, espaços) e confere se a citação aparece de fato naquele segmento: se aparece, vira um link numerado `[1]` que abre o trecho; se não, mantém o número mas marca **não verificada**. Uma gramática só serve à resposta inteira e ao texto que chega aos pedaços (streaming), segurando no máximo 400 caracteres de marcador incompleto.
 - **No Lumen hoje:** a M3 (Obsidian) promete "buscar, citar e capturar notas", mas não define como a citação é conferida. O resumo do MailCraft e o do Anotador também não apontam de onde veio cada afirmação.
@@ -131,7 +138,7 @@ Ordem sugerida, se o dono aprovar: L-SP1 (junto da M3) → L-SP2 → L-SP3 → L
 - **Regras:** "conteúdo externo é dado" (o trecho citado nunca vira instrução); nada do conteúdo vai para o registro local, só o id da nota e se a citação foi verificada.
 - **Aceite:** testes do parser em Rust: citação exata, com espaços e maiúsculas diferentes, trecho inexistente, segmento inexistente, marcador cortado no fim do streaming, duas grafias da mesma citação ficando com o mesmo número. Teste real: perguntar algo que está em duas notas e clicar nas duas citações.
 
-#### L-SP2 — Palavras do dicionário como "hotwords" no ditado (P a M, depende de conferência)
+#### L-SP2 — Palavras do dicionário como "hotwords" no ditado (P a M, depende de conferência) — **entrou na J1.8 em 2026-12-05 e ficou N/A (adiado): ver a spec da J1, parte B**
 
 - **No Speakr:** vocabulário próprio e hotwords (global, por pasta ou etiqueta, ou na hora de gravar) puxam o reconhecimento para nomes, siglas e jargão que ele erraria.
 - **No Lumen hoje:** o ditado já tem dicionário e substituições (`windows/src-tauri/src/flow/store.rs`, aplicados por `text::prepare`), mas só **depois** do reconhecimento. O motor é sherpa-onnx com Parakeet (`Cargo.toml`).
@@ -146,7 +153,7 @@ Ordem sugerida, se o dono aprovar: L-SP1 (junto da M3) → L-SP2 → L-SP3 → L
 - **Cuidado:** gravar outras pessoas exige que elas saibam. A spec precisa de aviso visível enquanto grava e de um botão claro de parar; nunca começar sozinho. Conteúdo de clientes não entra (regra do fork).
 - **Aceite:** gravar 30 minutos sintéticos, matar o processo no minuto 20 e recuperar ao menos os 15 primeiros minutos; nada sai da máquina sem o fluxo escolhido na ponte.
 
-#### L-SP4 — Da nota para o evento no Calendar (P)
+#### L-SP4 — Da nota para o evento no Calendar (P) — **entrou na J4.6 em 2026-12-05**
 
 - **No Speakr:** "extração de eventos" acha itens de ação e eventos de agenda na transcrição e gera `.ics` (`src/services/calendar.py`).
 - **No Lumen hoje:** a L8.3 transforma uma ação do Anotador em tarefa; a L7 cria evento no Calendar com confirmação. Falta ligar os dois para eventos.
@@ -175,7 +182,7 @@ Fonte: [`leon-ai/leon`](https://github.com/leon-ai/leon), assistente pessoal em 
 
 Ordem sugerida, se o dono aprovar: L-LE1 (antes da M5/M6, que têm mais passos) → L-LE2 e L-LE3 (com a M5/M6) → L-LE4 → L-LE5 (dentro da M9.2).
 
-#### L-LE1 — Guardas no laço do assistente (M)
+#### L-LE1 — Guardas no laço do assistente (M) — **entrou na J9.7 e na J9.8 em 2026-12-05**
 
 - **No Leon:** antes de executar, o laço valida e **repara** argumentos pelo schema, **bloqueia chamadas repetidas** idênticas, devolve **todo** sucesso ou falha como observação estruturada ao mesmo laço, tem prazo total por turno (modelo, tentativas, ferramentas e revisão dividem o mesmo prazo e reservam tempo para a resposta) e, ao estourar, relata o que ficou incompleto em vez de continuar.
 - **No Lumen hoje:** `mochi/chat_bridge.rs` limita o laço a `MAX_TOOL_STEPS = 8` e o registro (`mochi/registry.rs`) valida o schema e tem timeout por ferramenta. Não há bloqueio de chamada repetida nem prazo do turno inteiro.
@@ -193,21 +200,21 @@ Ordem sugerida, se o dono aprovar: L-LE1 (antes da M5/M6, que têm mais passos) 
 - **Como seria:** agrupar por área (sistema, notas, interface, web). O primeiro pedido leva só os grupos; uma ferramenta interna `abrir_grupo` devolve os schemas do grupo pedido. O registro continua negado por padrão: abrir um grupo não habilita nada.
 - **Quando:** só se a medição mostrar ganho. Medir tokens e tempo do primeiro pedido com todas as ferramentas da M6 antes de decidir.
 
-#### L-LE3 — Resultado grande vira artefato com prévia (M, com a M3/M6)
+#### L-LE3 — Resultado grande vira artefato com prévia (M, com a M3/M6) — **entrou na J16.a em 2026-12-05**
 
 - **No Leon:** saída grande de ferramenta fica num registro de artefato; o modelo recebe uma prévia limitada e um identificador para pedir mais páginas. O contexto tem orçamento fixo e trocas antigas são compactadas quando preciso.
 - **No Lumen hoje:** o resultado da ferramenta vai inteiro em `<mochi_tool_result>`. Para volume e brilho isso é pequeno; uma página web (M6) ou uma nota longa (M3) não é.
 - **Como seria:** acima de um limite (definir na spec), o resultado fica só na memória do processo durante a conversa e o modelo recebe as primeiras linhas, o tamanho total e uma ferramenta `ler_mais(id, página)`. Nada vai para disco nem para o registro local.
 - **Aceite:** teste com resultado de 200 KB: o pedido ao modelo fica abaixo do limite e a página 3 traz o trecho certo.
 
-#### L-LE4 — Pausa para perguntar sem perder o plano (P a M)
+#### L-LE4 — Pausa para perguntar sem perder o plano (P a M) — **entrou na J7.7 em 2026-12-05**
 
 - **No Leon:** quando falta uma informação, o laço pausa com o plano e o estado guardados; a resposta do dono retoma a mesma tarefa.
 - **No Lumen hoje:** se o modelo pergunta algo no meio, a resposta do dono começa um turno novo, e o que já foi feito no turno anterior só aparece como histórico.
 - **Como seria:** uma ferramenta interna `perguntar_ao_dono(pergunta, opções?)` encerra o turno marcando-o como "aguardando"; a próxima mensagem retoma com as observações já obtidas. Útil para a M4 (voz: "qual dos dois monitores?") e a M8 (rotinas).
 - **Aceite:** teste com modelo falso que pergunta no passo 2 e termina no passo 3 depois da resposta, sem repetir o passo 1.
 
-#### L-LE5 — Memória do Leon como candidata na M9.2 (avaliação)
+#### L-LE5 — Memória do Leon como candidata na M9.2 (avaliação) — **entrou na J13.2 em 2026-12-05**
 
 - **No Leon:** memória em camadas (contexto temporário, fatos e preferências duráveis, resumo diário, memória de conversa), separadas por perfil; um `OWNER.md` legível e curado como perfil do dono; extração em segundo plano que reconcilia correções com os registros relevantes e **rejeita substituições velhas** (uma informação antiga não apaga uma mais nova); busca pelo QMD, com índice atualizado só onde mudou.
 - **Para a M9.2:** entra na tabela ao lado de Mem0 e Graphiti como "modelo de memória sem serviço novo". O dono já usa o QMD no cofre, e um `OWNER.md` legível e editável combina com a regra de nada escondido. Avaliar com as mesmas 10 perguntas da M9.1.
@@ -231,4 +238,16 @@ Ordem sugerida, se o dono aprovar: L-LE1 (antes da M5/M6, que têm mais passos) 
 - Plugin Obsidian Local REST API: o cofre é lido direto pelos arquivos.
 - Chave de API paga obrigatória e modelo local como cérebro.
 - Acesso do celular pela internet (fora da rede local).
-- Agendamento de rotinas por horário.
+- Agendamento de rotinas por horário. **Revisto em 2026-12-05:** entra na J9 (D10).
+
+### Retirado dos planos pelo questionário de 2026-12-04 (fechado em 2026-12-05)
+
+Fonte: [questionário de 2026-12-04](../questionario/2026-12-04-lumen-ajudante.md). Só volta com decisão nova do dono.
+
+- **M3 — Obsidian** (D6): arquivada em [arquivadas/etapas/m3-obsidian.md](../arquivadas/etapas/m3-obsidian.md). A L-SP1 (citação verificada), que dependia dela, saiu junto e voltou na J2.7 para citar mensagens.
+- **M7 — Android** (D6): arquivada em [arquivadas/etapas/m7-android.md](../arquivadas/etapas/m7-android.md). O celular fica coberto pelo WhatsApp (J7) e pela Segunda Mente.
+- **LiteLLM e Langfuse** (D6, antigas M9.4–M9.6): sem caso de uso com o cérebro por assinatura. A memória da M9 virou a [J13](ajudante/J13-memoria.md).
+- **Turno da noite** (D8): ajudante que pega uma issue marcada à noite e abre PR rascunho; gasta cota de madrugada.
+- **Bloqueios de agenda criados sozinho** (D32): para depois da J4.
+- **Placa ESP32 — L9, L10, L11** (D18): dispensadas pelo dono, sem prova real; arquivadas em `arquivadas/etapas/`. O código continua no app.
+- **Computador na nuvem ou servidor 24 h** (D19): o Lumen só trabalha com o PC ligado.

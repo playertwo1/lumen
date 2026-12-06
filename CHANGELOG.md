@@ -1,5 +1,47 @@
 # Changelog
 
+## Windows 0.7.49 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP10, CP10b e Alt esquerdo no Bloco de Notas)*
+
+Reúne as mudanças já na main (PRs #35, #51, #52 e #54 e a correção da pílula do ditado).
+
+- **Tarefas pelo chat (J10, PR #52):** o chat do Lumen ganha ferramentas para buscar tarefas, propor várias de uma vez (cartão com até 10 itens; data ambígua marca só aquele item) e concluir tarefa pelo mesmo caminho do botão da lista. O resultado mostrado vem da leitura da tarefa depois da ação. Na página Avisos, uma promessa vira tarefa com o botão Virar tarefa (a frase da conversa não vai para o título). Lápides de tarefas com 90 dias ou mais são limpas sozinhas. O botão de clipe do chat anexa uma tarefa, nota ou outro item como dado, cortado em 4.000 caracteres. Essas ferramentas só existem no chat do Lumen, não nos agentes externos nem nas rotinas.
+- **Contexto da tela no chat (J10b, PR #54):** no recorte da tela (Ctrl+Alt+P, desligado por padrão), a captura espera até 2 s pela imagem depois que o recorte fecha, e a imagem segue com a pergunta, uma vez só. Claude, ChatGPT e serviços compatíveis com OpenAI recebem a imagem; o Claude Code lê da pasta de capturas, sem web no turno. Gemini, Codex, Antigravity, Cursor, Copilot e servidor local não recebem imagem: o chip fica só com o nome e o modelo é avisado de que a imagem não pôde ser lida.
+- **Ditado com Alt esquerdo (PR #51):** com o Alt esquerdo como tecla de ditado, o Windows não abre mais o menu do aplicativo (as dicas de tecla do Bloco de Notas) e o Ctrl+V que vem logo depois não é mais engolido. O Alt direito e as outras teclas ficam como estavam.
+- **Pílula do ditado não trava (a6152c7e):** ao soltar a tecla, se o microfone demorar a fechar (driver com falhas seguidas de áudio), o ditado espera no máximo 1 s e segue; o dispositivo termina de fechar sozinho. Antes a pílula podia ficar presa por mais de um minuto e as teclas seguintes iam para a fila.
+- **Limpeza do e-mail com Desfazer (PR #35):** a limpeza em lote grava cada movimento no diário local antes de movê-lo, sem guardar assunto nem remetente. Se a gravação falhar, ela para antes do próximo e-mail; se a resposta do MailCraft se perder ou o app fechar no meio, o Desfazer continua disponível ao reabrir. Arquivar continua exigindo o seu clique, não há nova tentativa automática, e o Desfazer só usa a Entrada da mesma conta. Não recupera lotes que a versão anterior não chegou a gravar.
+
+## Windows 0.7.48 — 5 de dezembro de 2026 *(Lumen; validação real pendente; J9 iniciada antes do CP8 por decisão do dono, o CP9 aguarda o teste real)*
+
+Reúne as mudanças já na main (PRs #42, #33, #43, #44, #45 e #46).
+
+- **Limite de consultas do GitHub no atualizador (PR #42):** quando a API do GitHub limita as consultas (60 por hora por computador), o atualizador diz "O GitHub limitou as consultas deste computador. Tente de novo depois das HH:MM." e não consulta de novo até essa hora. Antes aparecia como erro genérico.
+- **QR do WhatsApp pessoal no Hub (PR #42):** o QR de pareamento da ponte pessoal aparece no Hub (WhatsApp pessoal) e se renova sozinho.
+- **Ilha grande (PRs #43 e #46):** clicar no personagem com a ilha aberta faz a própria ilha crescer a partir do topo da tela (cerca de 70% da largura), sem janela separada. Abas: **Conversas** (WhatsApp, com resposta sugerida e **Aprovar**, que só cria o rascunho e abre o Approval Gate), **E-mails** (corpo do e-mail, **Resumir caixa** e **Fazer triagem** dentro da ilha, **Excluir** em dois cliques com **Desfazer**, **Responder** em rascunho) e **Agentes** (Trabalhando, Aguardando, Terminou, atividade e cartão de permissão com **Aprovar**/**Negar** só com clique). Esc ou clique no personagem fecha. Respeita movimento reduzido.
+- **Resumo do dia, vigias e rotinas (J9, PRs #44 e #45):** resumo diário com contagens às 08:00; vigias sem modelo (mensagem de uma pessoa, e-mail de um remetente, CI pelo `gh` do dono, tarefa que vence hoje, cota baixa); aviso 30 min antes de compromisso; rotinas aprovadas pelo dono (por pedido, por horário com data de fim ou por vigia), com guardas no laço (5 resultados iguais, 30 rodadas, sem repetir a mesma chamada, prazo de 120 s por turno). Tudo desligado por padrão; passo de risco alto pede clique sempre.
+- **Personagens novos (PR #33):** Claude e Claude Desktop com corpo terracota e olhos retangulares, Codex como nuvem clara e Antigravity azul com faixa colorida e partículas. O teclado fica maior e aparece o gabinete em Trabalhando, e há ✓ em Concluído. Surgem ações ociosas (pensamento, cochilo, compilar e outras) que respeitam movimento reduzido; entre uma ação e outra a ilha não gasta quadros.
+
+## Windows 0.7.47 — 5 de dezembro de 2026 *(Lumen; etapa J inteira, J1 a J7 desligadas por padrão, validação real pendente)*
+
+Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale assim que instala; J1 a J7 ficam desligadas até o dono ligar. Tudo aguarda o teste real dele (semana de uso da J8).
+
+- **Segurança do pipe e menos CPU (J0):** correções do upstream no Lumen: o canal local entre o hook e o app fica mais fechado e o app gasta menos CPU em repouso.
+- **WhatsApp pessoal, só leitura (J1):** segunda ponte no número pessoal, com leitura das conversas, cópia local cifrada (chave no Credential Manager) e transcrição de áudios por voz. Para outras pessoas nada sai sem o seu clique; a única exceção é o chat consigo mesmo da J7.
+- **Rascunhos e quadro (J2):** um quadro mostra quem precisa de resposta e guarda rascunhos de resposta; nada sai sem o seu clique.
+- **E-mail em cartões (J3):** o e-mail entra no mesmo quadro, em cartões, com limpeza da caixa em lote só depois de você aprovar.
+- **Agenda (J4):** agenda unificada, eventos achados nas conversas e plano do dia.
+- **Orbit em mão dupla (J5):** o Orbit aparece no quadro, no resumo e na agenda, e o Lumen também escreve nele.
+- **Avisos proativos (J6):** aviso de conversa esperando resposta, cobrança de promessas e sugestões.
+- **Chat "Mensagem para você mesmo" (J7):** você conversa com o Lumen pelo seu próprio WhatsApp, recebe avisos e faz pedidos; ações com risco pedem aprovação por número e há PIN com bloqueio. Precisa da ponte com a rota `POST /api/self-send` (playertwo1/whatsapp-pj-mcp#11); sem ela, o chat próprio não funciona.
+
+## Windows 0.7.46 — 5 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Placa vê os agentes que estão trabalhando:** o status mandado à placa ESP32 tem no máximo 4 sessões por provedor, e as que esperavam resposta (até 2 h) vinham na frente das que estavam rodando, então a placa não via o trabalho em andamento. Agora espera ou erro com mais de 2 min fica atrás de quem está trabalhando.
+- **Status dos agentes mais rápido:** a varredura dos registros do Claude Code deixou de consultar o disco uma vez a mais por arquivo; com milhares de arquivos, a resposta passava do tempo que a placa espera pela Wi-Fi e ela mostrava "PC desligado".
+
+## Windows 0.7.45 — 5 de dezembro de 2026 *(Lumen; piloto desligado por padrão, validação real pendente)*
+
+- **Piloto dos cartões de ação (OpenBot 01):** uma página **Cartões de ação** no Hub, que só aparece com `"actionCardsPilot": true` no `settings.json`. Ela mostra cartões de CI em leitura vindos de dados fictícios (repositório, workflow, job, SHA curto, conclusão, hora, fonte e link limitado ao GitHub) e uma ação **simulada** com selo Simulação, **Permitir uma vez** e **Negar**, e recibo. Nada é executado no GitHub e não há chamada de rede. Desligado, o Hub fica igual ao da 0.7.44.
+
 ## Windows 0.7.44 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Ditar ideia termina sem erro:** na 0.7.43 a escuta usava o modelo do ditado, mas ao parar a transcrição final ainda caía no Parakeet e falhava com "Baixe primeiro o modelo de voz". Toda ideia cria um `system.wav` vazio, e o Lumen o tomava por chamada. Agora a nota diz que é uma ideia: a transcrição final usa o modelo do ditado, ignora o áudio do sistema e não depende do Parakeet. Gravações que já falharam podem usar **Tentar novamente**.

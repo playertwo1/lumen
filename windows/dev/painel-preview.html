@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head><meta charset="utf-8" /><title>Lumen — ilha grande (dados falsos)</title>
+  <style>html,body{background:#1b1c20 !important;margin:0}</style></head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
+      // Abra com ?cenario=conversas|emails|triagem|resumo|agentes|trabalhando|concluido
+      // (sem o parâmetro, abre a ilha compacta).
+      const params = new URLSearchParams(location.search);
+      const now = new Date(); now.setHours(9, 24, 0, 0);
+      const at = (h, m) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
+      const card = (id, kind, title, extra = {}) => ({
+        id, kind, column: "precisa", title, group: false, summary: null, summaryParts: [], sources: [],
+        draft: null, draftExpiresAt: null, receipt: null, lastTs: at(9, 21), status: "ready", moveToken: "tok-" + id, mail: null, ...extra,
+      });
+      const board = {
+        available: true, brain: "ok", mailPersonal: true,
+        cards: [
+          card("c1", "conversa", "Lia Valverde", { summary: "A oficina ficou para sábado?", draft: "Posso levar os materiais.", draftExpiresAt: Date.now() + 3600e3 }),
+          card("c2", "conversa", "Caio Nogueira", { summary: "Te envio o orçamento hoje." }),
+          card("c3", "conversa", "Nina Prado", { summary: "Conseguimos adiantar a reunião." }),
+          card("c4", "conversa", "Bia Martins", { summary: "Você confirma a presença?" }),
+          card("c5", "conversa", "Rui Campos", { summary: "O material já chegou aqui." }),
+          card("c6", "conversa", "Ivo Teixeira", { summary: "Atualiza você ainda hoje." }),
+          card("e1", "email", "Materiais da oficina", { lastTs: at(9, 24), mail: { sender: "Clara Fontes", subject: "Materiais da oficina" } }),
+          card("e2", "email", "Revisão da pauta", { lastTs: at(9, 10), mail: { sender: "Davi Ramos", subject: "Revisão da pauta" } }),
+          card("e3", "email", "Reserva da sala", { lastTs: at(8, 40), mail: { sender: "Bia Martins", subject: "Reserva da sala" } }),
+          card("e4", "email", "Confirmação de entrega", { lastTs: at(8, 15), mail: { sender: "Rui Campos", subject: "Confirmação de entrega" } }),
+          card("e5", "email", "Horários de sábado", { lastTs: at(8, 1), mail: { sender: "Nina Prado", subject: "Horários de sábado" } }),
+        ],
+      };
+      const msgs = [
+        [false, "Oi! Você viu o aviso da oficina?", 9, 17], [true, "Vi, sim.", 9, 18], [false, "A oficina ficou para sábado?", 9, 19],
+        [true, "Sim, às 10h.", 9, 20], [false, "Ótimo! Já reservei a sala.", 9, 21],
+      ].map(([fromMe, text, h, m], i) => ({ id: "m" + i, fromMe, from: fromMe ? "" : "Lia Valverde", text, ts: at(h, m) }));
+      const mm = (n, s, a, subj) => ({ entryId: n, storeId: "mailcraft", account: "conta@sintetico.test", senderName: s, address: a, subject: subj, date: at(9, 24), unread: false, flagged: false, local: "" });
+      const items = [
+        { message: mm("1", "Clara Fontes", "clara@sintetico.test", "Materiais da oficina"), category: "importante", recommend: "ler", reason: "Prazo neste sábado" },
+        { message: mm("3", "Bia Martins", "bia@sintetico.test", "Reserva da sala"), category: "responder", recommend: "ler", reason: "Confirmação pendente" },
+        { message: mm("2", "Davi Ramos", "davi@sintetico.test", "Revisão da pauta"), category: "informativo", recommend: "manter", reason: "Atualização do projeto" },
+      ];
+      window.__calls = [];
+      window.__answers = {
+        boot: { settings: { language: "pt-BR", activeIntegrations: ["agent_antigravity", "agent_codex", "integration_youtubemusic", "integration_mail"] }, cursorPoll: false },
+        painel_expandir: () => (window.__calls.push("painel_expandir"), { width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
+        painel_tamanho: () => ({ width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
+        painel_recolher: () => (window.__calls.push("painel_recolher"), null),
+        painel_board: () => board,
+        painel_messages: () => ({ messages: msgs, more: "" }),
+        painel_approve: (a) => (window.__calls.push("painel_approve:" + a.id), board),
+        painel_mail_state: () => "ok",
+        painel_mail_detail: () => ({ text: "Oi! Separei os materiais para a oficina de sábado.\n\nA caixa já está na sala. Se faltar alguma coisa, me avise.\n\nAté sábado,\nClara", attachments: [] }),
+        painel_mail_reply: (a) => (window.__calls.push("painel_mail_reply:" + a.id), null),
+        painel_mail_open: (a) => (window.__calls.push("painel_mail_open:" + a.id), null),
+        painel_mail_delete: (a) => (window.__calls.push("painel_mail_delete:" + a.id), null),
+        painel_mail_desfazer: () => (window.__calls.push("painel_mail_desfazer"), null),
+        mail_act: (a) => (window.__calls.push("mail_act:" + a.kind), null),
+        mail_open: (a) => (window.__calls.push("mail_open"), null),
+        mail_classify: () => ({ items, note: null }),
+        mail_summarize_inbox: () => ({
+          count: 5, unread: 2, backend: "mailcraft", warnings: [],
+          summary: "## Prioridades\nMateriais da oficina chegam antes de sábado.\n\n## Pendências\nConfirme a reserva da sala com Bia Martins.\n\n## Avisos\nDavi Ramos enviou uma revisão da pauta.",
+        }),
+      };
+      await import("./tauri-mock.ts");
+      await import("/src/main.ts");
+      const I = window.__island, S = window.__state;
+      await new Promise((r) => setTimeout(r, 400));
+      const byId = (id) => S.tasks.find((t) => t.id === id);
+      const claude = byId("agent_claude-desktop"), codex = byId("agent_codex");
+      claude.name = "Claude Code"; claude.state = "working"; claude.sessionId = "s-claude"; claude.sessionCwd = "C:\\projetos\\revisao-da-agenda";
+      claude.steps = ["Sessão iniciada", "Arquivos analisados", "Verificando alterações"];
+      codex.state = "approval"; codex.sessionId = "s-codex"; codex.sessionCwd = "C:\\projetos\\oficina-digital"; codex.steps = ["Lê · package.json"];
+      const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais." };
+      S.tasks.push(gemini);
+      if (params.get("sem-permissao") === null) S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+      S.notify();
+      const c = params.get("cenario");
+      if (c) {
+        I.alert("overview");
+        await new Promise((r) => setTimeout(r, 300));
+        await I.openPainel();
+        await new Promise((r) => setTimeout(r, 900));
+        const click = (txt) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === txt)?.click();
+        const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
+        if (c !== "conversas") {
+          if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
+          else click("Agentes");
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        if (c === "triagem") { click("Fazer triagem"); }
+        if (c === "resumo") { click("Resumir caixa"); }
+        if (c === "trabalhando") row("Claude Code");
+        if (c === "concluido") row("Gemini");
+      }
+    </script>
+  </body>
+</html>

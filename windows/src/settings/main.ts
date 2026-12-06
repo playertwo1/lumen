@@ -40,6 +40,7 @@ import { mcpSection } from "./mcp";
 import { chatGptAccountSection } from "./chatgpt";
 import { phoneSection } from "./phone";
 import { whatsappSection } from "./whatsapp";
+import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { esp32Section } from "./esp32";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updateRows, updatesListener } from "./updates";
@@ -235,6 +236,12 @@ function claudeSection(status: HookStatus): HTMLElement {
         text: t("coucou-hook.exe is not in place yet. Restart Coucou; if it still fails, build it with `cargo build -p coucou-hook`."),
       }));
     }
+    if (status.relayError) {
+      body.append(h("div", {
+        class: "notice warn",
+        text: t("The hook relay could not start ({error}). Hooks will not reach Coucou.", { error: status.relayError }),
+      }));
+    }
 
     const actions = h("div", { class: "row" });
     const install = h("button", {
@@ -260,6 +267,11 @@ function claudeSection(status: HookStatus): HTMLElement {
   }
 
   draw();
+  void onEvent<string | null>("pipe-error", (err) => {
+    if (!section.isConnected) return;
+    status.relayError = err ?? null;
+    redraw();
+  });
   return section;
 }
 
@@ -1366,7 +1378,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
 
 /** WhatsApp (experimental), under the other integrations: its pill is turned on from its own switch. */
 function whatsappSections(): HTMLElement[] {
-  if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [];
+  if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [whatsappPessoalSection({ toggle })];
   return [whatsappSection({
     toggle,
     maxPills: MAX_ACTIVE,
@@ -1382,7 +1394,7 @@ function whatsappSections(): HTMLElement[] {
       }
       declaredChanged();
     },
-  })];
+  }), whatsappPessoalSection({ toggle })];
 }
 
 // ── General section ───────────────────────────────────────────────────────────
@@ -1535,6 +1547,11 @@ export function generalSection(): HTMLElement {
       toggle(settings.alertsFromAllPills, (v) => { settings.alertsFromAllPills = v; void save(); }),
     ),
     h("div", { class: "hint", text: t("When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.") }),
+    h("div", { class: "row" },
+      h("label", { text: t("Clicking an agent opens its window") }),
+      toggle(settings.clickOpensWindow, (v) => { settings.clickOpensWindow = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: t("A click on a session's pill brings its terminal or editor forward, as Open terminal does.") }),
     h("div", { class: "row" },
       h("label", { text: t("Show clock in the island") }),
       toggle(settings.showClock, (v) => { settings.showClock = v; void save(); }),

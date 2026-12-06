@@ -17,7 +17,8 @@ export type PageId =
   | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
   | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
   | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
-  | "actionCards";
+  | "actionCards" | "kanban" | "agenda" | "avisos" | "vigia"
+  | "rotinas";
 
 interface PageDef {
   id: PageId;
@@ -62,7 +63,16 @@ export const PILOT_PAGES: PageDef[] = [
   { id: "actionCards", icon: "bolt", title: () => "Cartões de ação" },
 ];
 
-const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...PILOT_PAGES];
+/** O ajudante de mensagens (etapa J): o quadro das conversas que esperam o dono. Só Windows, como o Mail. */
+export const ASSISTANT_PAGES: PageDef[] = [
+  { id: "kanban", icon: "check", title: () => t("Conversation board") },
+  { id: "agenda", icon: "calendar", title: () => t("Agenda") },
+  { id: "avisos", icon: "bolt", title: () => t("Notices") },
+  { id: "vigia", icon: "clock", title: () => t("Summary and watchers") },
+  { id: "rotinas", icon: "clock", title: () => t("Routines") },
+];
+
+const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];
 
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
@@ -278,6 +288,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   group("Flow", FLOW_PAGES);
   const notchGroup = group(t("Notch"), NOTCH_PAGES);
   if (status.platform === "windows") group("Mail", MAIL_PAGES);
+  if (status.platform === "windows") group(t("Assistant"), ASSISTANT_PAGES);
   // Flag desligada (o padrão): o menu fica exatamente como era, sem grupo nem página.
   if (pilotOn) group("Piloto", PILOT_PAGES);
 

@@ -2,6 +2,62 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.49 — J10 (tarefas pelo chat), J10b (contexto da tela) e correções
+
+- [x] Pedido do dono em 2026-12-06: publicar a J10, a J10b, os PRs #35 e #51 e a correção da pílula do ditado (`a6152c7e`, que entrou na `main` sem PR, por outra sessão). Release pelo PR #55 (merge `cd3ba08d`); tag `windows-v0.7.49`.
+- [x] Preflight: [workflow `47643988542`](https://github.com/playertwo1/lumen/actions/runs/47643988542) verde; upgrade sintético MSI/NSIS passou; Defender sem ameaças.
+- [x] Validações locais na branch da release: `test-whats-new` ok (4 itens pt-BR), `tsc` limpo, `npm test` 947 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok, `cargo test --lib` 1524 passaram/0 falharam/15 ignorados. CI do PR #55: build e test verdes.
+- [x] [Workflow da tag `47649722102`](https://github.com/playertwo1/lumen/actions/runs/47649722102) verde. Release publicada em 2026-12-06T12:52Z; `windows-latest` atualizado (`Lumen-Windows-setup.exe` e `Lumen-Windows.msi`). SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.49-setup.exe` (21077049 bytes): `2d389b9fae6535ddea9bcd8e2e73f75389cf0c7d516e8922da296683b205cd69`
+  - MSI `Lumen-Windows-0.7.49.msi` (25292800 bytes): `ad3c4eed0c5e098b23c99fc96f01d9a3cd76aecb4794b4d01c67ee86eb2049bf`
+- [x] Observação: o Ctrl+Alt+F nasce ligado desde a Fase 1.5; o doc da J10b dizia o contrário.
+- [x] A J11 está em PR próprio (#56), sem merge e fora desta release.
+- [ ] **NOT_RUN:** CP10 (roteiro em [J10](../../roadmap/ajudante/J10-tarefas-chat.md)); CP10b (Ctrl+Alt+F num navegador, em outro app e na área de trabalho; recorte real perguntado a cada cérebro, inclusive se o Claude Code lê o PNG); Alt esquerdo no Bloco de Notas; Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar.
+
+### Windows 0.7.48 — ilha grande, personagens novos e J9 (resumo, vigias, rotinas e guardas)
+
+- [x] Pedido do dono em 2026-12-05: publicar a 0.7.48 com a ilha grande, os personagens novos e a J9. Conteúdo: PRs #42 (limite do GitHub no atualizador e QR no Hub), #33 (personagens novos e ações ociosas), #43 e #46 (ilha grande: a própria ilha cresce, com as abas Conversas, E-mails e Agentes), #48 (corrida ao reabrir a ilha grande), #44 e #45 (J9: resumo do dia, vigias, rotinas e guardas) e #47 (notas). Tag `windows-v0.7.48` em `c7980f2b` (`main`).
+- [x] Primeira tentativa cancelada pelo dono antes de sair: a tag estava em `777e2a5d` e o painel abria numa janela separada. A tag foi apagada e recriada em `c7980f2b`, já com a ilha grande e a correção de reabrir (#48).
+- [x] Preflight: [workflow `47592455003`](https://github.com/playertwo1/lumen/actions/runs/47592455003) verde; Defender sem ameaças nos instaladores do preflight.
+- [x] [Workflow da tag `47594030072`](https://github.com/playertwo1/lumen/actions/runs/47594030072) verde. Release "Lumen para Windows 0.7.48" publicada em 2026-12-06T01:53:28Z; `windows-latest` aponta para os mesmos digests. SHA-256 conferido com os digests do GitHub e com o download; Defender sem ameaças nos instaladores publicados. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.48-setup.exe`: `caf901a2e5ea055759610cc7383d43c275d212deb8628e37f27bfa52978aa751`
+  - MSI `Lumen-Windows-0.7.48.msi`: `8e402ac9beba68e44c9192d9430fcac87679e0f52c99a65e199b113ec1d77f76`
+- [x] Instalada no PC do dono antes da publicação, a partir de um build local de `c7980f2b` (Defender sem ameaças); a validação real continua pendente.
+- [x] Os testes de CI do Linux foram desligados no GitHub pelo dono (workflow `disabled_manually`); não contam como verificação desta release.
+- [ ] **NOT_RUN:** teste real da ilha grande (abrir, reabrir em menos de 600 ms, abas Conversas/E-mails/Agentes) e dos personagens novos; CP9 da J9 (resumo do dia por 3 dias, CI com `gh` logado, CPU com 3 vigias, rotina real com horário, cliques de risco alto, prazo de 120 s com modelo real). A J9 começou antes do CP8 por decisão do dono; a J8 segue aberta.
+
+### Windows 0.7.47 — etapa J (Lumen ajudante), J0 a J7
+
+- [x] Pedido do dono em 2026-12-05: publicar J0–J7 (etapa J, Lumen ajudante; PRs #28–#32, #34, #38–#41) para instalar e começar a semana de uso real da J8. O número é 0.7.47 porque a 0.7.46 (placa ESP32) já tinha saído sem a etapa J. Commits: release `2b0a33ac` e correção de texto `029526b1`; `main` avançada por fast-forward até `029526b1`; tag `windows-v0.7.47` em `029526b1`.
+- [x] Validações locais: notas da versão, `tsc --noEmit` limpo, 900 testes JavaScript, `npm run build`, `gen-strings` e `cargo test --lib` (1.389 aprovados, 0 falhas, 15 ignorados).
+- [x] Preflight: [workflow Windows no branch `release/windows-0.7.47`](https://github.com/playertwo1/lumen/actions/runs/47555729919) verde, incluindo o upgrade sintético MSI/NSIS com dados preservados; Defender sem ameaças nos 4 artefatos.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47557901080) verde. Release "Lumen para Windows 0.7.47" publicada em 2026-12-05T19:33:10Z; `windows-latest` atualizado com os mesmos digests. SHA-256 conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.47-setup.exe`: `111c4734599b84a9c27118209ee8a112a16feb789d0ffc1330ee53402a24ec55`
+  - MSI `Lumen-Windows-0.7.47.msi`: `1887adcb94ce2bd49df335e02bf20dba0d0da1397ed8685ad374de8c46368032`
+- [x] Ponte: [`whatsapp-pj-mcp#11`](https://github.com/playertwo1/whatsapp-pj-mcp/pull/11) (`POST /api/self-send`) mergeado como `89dfb9f8`. O dono precisa atualizar e recompilar a cópia da ponte usada pelo WhatsApp pessoal para o chat próprio da J7 funcionar.
+- [ ] **NOT_RUN:** instalar a 0.7.47; teste real de J0–J7 (cada fase está "código pronto; aguarda teste real"); semana de uso da J8 (J8.1–J8.4, [J8-conferencia.md](../../roadmap/ajudante/J8-conferencia.md)); nenhuma fase J9+ antes do registro da J8.
+
+### Windows 0.7.46 — placa vê os agentes trabalhando e status dos agentes mais rápido
+
+- [x] Pedido do dono em 2026-12-05 ("faz commit merge push e a release"), depois do relato de que a placa ESP32 mostrava "PC desligado" e não via os agentes rodando. Commit/tag `2fe96d67b015ef80e39a8d66b8b63143f12dfbac`: espera ou erro com mais de 2 min ordena abaixo de "working" no `/api/agent-status` (com o corte em 4 jobs, sessões paradas escondiam as ativas), e a varredura de `~/.claude/projects` usa `entry.file_type()` em vez de `path.is_dir()`.
+- [x] Validações locais: notas da versão, `tsc --noEmit`, 855 testes JavaScript e 1.144 testes Rust (14 ignorados) aprovados, com o teste novo `stale_waiting_does_not_hide_working_jobs`.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47501350685) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.46) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.46-setup.exe`: `83fd3ea8a6abffd5794bd5231ae424faeaeae9983c8f1c7bcabcb011a13083b7`
+  - MSI `Lumen-Windows-0.7.46.msi`: `0a4cbd6dfa944fb257b2f6e031d0a0ad5c0d46f22cd207710acc3b6c53b95fea`
+- [x] Instalado no PC do dono pelo setup (0.7.43 → 0.7.46, silencioso). `/api/agent-status` caiu de 0,4–0,7 s para cerca de 0,08 s pela rede local, com as sessões trabalhando listadas antes das que esperam há muito tempo.
+- [ ] **NOT_RUN:** acompanhar na placa, no uso real, se o Clawd e a página Agentes seguem os agentes sem voltar a "PC desligado".
+
+### Windows 0.7.45 — piloto dos cartões de ação (OpenBot 01)
+
+- [x] Pedido do dono em 2026-12-05, depois do merge da PR #25 (etapa 01 do OpenBot). Commit/tag `a0bcdc54`: página **Cartões de ação** no Hub atrás de `actionCardsPilot` (padrão `false`, só pelo `settings.json`), com cartões de CI em leitura vindos de fixture sintética e ação simulada com decisão de uso único e recibo. Sem rede e sem execução real.
+- [x] Validações: notas da versão, `tsc --noEmit` e 855 testes JavaScript aprovados localmente na `main` da release. `npm run build` e os 1.143 testes Rust (14 ignorados) aprovados na PR #25 e no CI da PR, sobre o mesmo código; não reexecutados localmente depois do merge.
+- [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47470456602) verde, incluindo o upgrade sintético MSI/NSIS.
+- [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.45) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.45-setup.exe`: `2769f253bf6a039bbdef86b2b95b310042965184b81eea1ae6a9609f80ef4a14`
+  - MSI `Lumen-Windows-0.7.45.msi`: `88786b0f03c8502d792ec8a65cec3a4d491a262604277f29b2b485600ddbd791`
+- [ ] **NOT_RUN:** instalação e validação real do piloto no Windows (página, teclado, zoom, movimento reduzido, os três cenários simulados e o Hub igual com a opção desligada).
+
 ### Windows 0.7.44 — ditar ideia termina sem erro
 
 - [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao Parakeet. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.

@@ -16,6 +16,9 @@ pub enum Kind {
     Openwa,
     /// The WhatsApp bridge of the Orbit project: read-only, no token, no webhook.
     Orbit,
+    /// A segunda instância da mesma ponte, vinculada ao número pessoal (J1): só leitura, porta e
+    /// pasta de dados próprias, nunca a do Orbit.
+    Pessoal,
 }
 
 impl Kind {
@@ -23,6 +26,7 @@ impl Kind {
         match name {
             "openwa" => Kind::Openwa,
             "orbit" => Kind::Orbit,
+            "pessoal" => Kind::Pessoal,
             _ => Kind::Gowa,
         }
     }
@@ -32,6 +36,7 @@ impl Kind {
             Kind::Gowa => "http://127.0.0.1:3000",
             Kind::Openwa => "http://127.0.0.1:2785",
             Kind::Orbit => "http://127.0.0.1:8080",
+            Kind::Pessoal => "http://127.0.0.1:8092",
         }
     }
 
@@ -41,6 +46,7 @@ impl Kind {
             Kind::Gowa => "x-hub-signature-256",
             Kind::Openwa => "x-openwa-signature",
             Kind::Orbit => "x-orbit-signature",
+            Kind::Pessoal => "x-pessoal-signature",
         }
     }
 }
@@ -86,7 +92,7 @@ pub fn parse_webhook(kind: Kind, body: &[u8], me: Option<&str>) -> Option<Webhoo
         Kind::Gowa => parse_gowa(&json, me),
         Kind::Openwa => parse_openwa(&json, me),
         // The Orbit bridge has no webhook: nothing is ever delivered to Coucou.
-        Kind::Orbit => WebhookEvent::Ignored,
+        Kind::Orbit | Kind::Pessoal => WebhookEvent::Ignored,
     })
 }
 
@@ -434,6 +440,51 @@ pub mod orbit {
         Some(Status { link, me: if authed { text(v.get("device_jid")) } else { None } })
     }
 
+    /// `GET /api/auth/qr` → `{state, qr_code, expires_at}`: the text of the pairing code and when it
+    /// stops working (epoch seconds, or an RFC 3339 time; milliseconds out). None with no code to
+    /// show, or when the state says the phone is already linked. The text goes straight to the QR
+    /// drawing: it is never logged or sent to the window.
+    pub fn qr(data: &[u8]) -> Option<(String, Option<i64>)> {
+        let v: Value = serde_json::from_slice(data).ok()?;
+        let state = text(v.get("state")).unwrap_or_default().to_ascii_lowercase();
+        if matches!(state.as_str(), "authenticated" | "connected" | "linked" | "paired") {
+            return None;
+        }
+        let code = text(v.get("qr_code"))?;
+        let expires = v.get("expires_at").and_then(|e| match e {
+            Value::Number(_) => epoch_ms(Some(e)),
+            Value::String(s) => epoch_ms(Some(e)).or_else(|| rfc3339_ms(s)),
+            _ => None,
+        });
+        Some((code, expires))
+    }
+
+    /// "2026-12-05T17:22:10Z" or with a "-03:00" offset (and optional fraction) as epoch ms.
+    fn rfc3339_ms(s: &str) -> Option<i64> {
+        let s = s.trim();
+        let (date, rest) = s.split_once(['T', ' '])?;
+        let mut d = date.split('-');
+        let (y, m, day) = (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
+        let split = rest.find(['Z', 'z', '+', '-']);
+        let (clock, zone) = match split {
+            Some(i) => rest.split_at(i),
+            None => (rest, "Z"),
+        };
+        let clock = clock.split('.').next()?;
+        let mut c = clock.split(':');
+        let (h, mi, sec) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?, c.next().unwrap_or("0").parse::<i64>().ok()?);
+        let offset = match zone {
+            "Z" | "z" => 0,
+            z => {
+                let sign = if z.starts_with('-') { -1 } else { 1 };
+                let (oh, om) = z[1..].split_once(':')?;
+                sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
+            }
+        };
+        let days = crate::tasks::model::days_from_civil(y, m, day);
+        Some((days * 86_400 + h * 3600 + mi * 60 + sec - offset) * 1000)
+    }
+
     /// `GET /api/chats` → `{chats: [{jid, name, last_message_time (s), unread_count, …}]}`, newest first.
     pub fn chats(data: &[u8]) -> Vec<(String, String, i64)> {
         let Ok(v) = serde_json::from_slice::<Value>(data) else { return vec![] };
@@ -467,6 +518,12 @@ pub mod orbit {
                 let mut msg = Message::new(&id, &chat, &sender, body, epoch_ms(m.get("timestamp")).unwrap_or(0));
                 msg.sender_name = text(m.get("sender_display")).unwrap_or_default();
                 msg.media = openwa_media(kind, text(m.get("attachment").and_then(|a| a.get("filename"))));
+                // A ponte diz quanto dura um áudio (`attachment.duration_seconds`): a J1.6 decide
+                // por isso se ele é transcrito já ou entra na fila.
+                let seconds = m.get("attachment").and_then(|a| a.get("duration_seconds")).and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok());
+                if let Media::Audio { seconds: s } | Media::Voice { seconds: s } = &mut msg.media {
+                    *s = seconds;
+                }
                 msg.from_me = m.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
                 let group = model::is_group(&chat);
                 msg.chat_name = if group { chat_name.clone() } else { None };

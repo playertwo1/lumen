@@ -1931,6 +1931,72 @@ fn format_offset_rfc3339(offset_minutes: i64) -> String {
     format!("{sign}{:02}:{:02}", abs / 60, abs % 60)
 }
 
+/// O campo `timeZone` do Calendar: só os nomes IANA; um deslocamento fixo ("+01:00") já vai no `dateTime`.
+fn tz_field(tz: &str) -> Option<String> {
+    if tz.starts_with('+') || tz.starts_with('-') { None } else { Some(tz.to_string()) }
+}
+
+/// Início e fim do evento a partir da data (`aaaa-mm-dd`), da hora opcional e do fuso. Sem hora, o
+/// evento é de dia inteiro. Compartilhado entre a tarefa (L7) e a proposta de evento (J4).
+fn start_end_payloads(
+    date_raw: &str,
+    time_opt: Option<&str>,
+    duration_minutes: Option<i32>,
+    tz: &str,
+) -> Result<(CalendarDateTimePayload, CalendarDateTimePayload), String> {
+    let (y, m, d) = parse_date(date_raw).ok_or_else(|| "Data inválida.".to_string())?;
+    let (start, end) = if let Some(time_str) = time_opt {
+        let (hh, mm) = parse_time(time_str).ok_or_else(|| "Horário inválido.".to_string())?;
+        let duration = duration_minutes.unwrap_or(30).clamp(5, 480) as i64;
+        let tz = if tz.trim().is_empty() { TODO_TIME_ZONE } else { tz.trim() };
+        let offset = effective_offset_minutes(tz);
+        let offset_str = format_offset_rfc3339(offset);
+
+        let start_day = days_from_civil(y, m, d);
+        let start_total_min = hh * 60 + mm;
+        let end_total_min = start_total_min + duration;
+        let extra_days = end_total_min.div_euclid(1440);
+        let end_tod_min = end_total_min.rem_euclid(1440);
+        let (ey, em, ed) = civil_from_days(start_day + extra_days);
+        let end_date_str = format_date(ey, em, ed);
+
+        let start_iso = format!("{date_raw}T{hh:02}:{mm:02}:00{offset_str}");
+        let end_iso = format!(
+            "{end_date_str}T{:02}:{:02}:00{offset_str}",
+            end_tod_min / 60,
+            end_tod_min % 60
+        );
+        (
+            CalendarDateTimePayload {
+                date_time: Some(start_iso),
+                time_zone: tz_field(tz),
+                date: None,
+            },
+            CalendarDateTimePayload {
+                date_time: Some(end_iso),
+                time_zone: tz_field(tz),
+                date: None,
+            },
+        )
+    } else {
+        let next_day = civil_from_days(days_from_civil(y, m, d) + 1);
+        let end_date = format_date(next_day.0, next_day.1, next_day.2);
+        (
+            CalendarDateTimePayload {
+                date_time: None,
+                time_zone: None,
+                date: Some(date_raw.to_string()),
+            },
+            CalendarDateTimePayload {
+                date_time: None,
+                time_zone: None,
+                date: Some(end_date),
+            },
+        )
+    };
+    Ok((start, end))
+}
+
 fn build_calendar_event_payload(
     task: &TodoItem,
     input: &GoogleCreateEventInput,
@@ -1953,7 +2019,7 @@ fn build_calendar_event_payload(
     if !is_valid_date(date_raw) {
         return Err(format!("Data inválida para evento do Calendar: {date_raw}"));
     }
-    let (y, m, d) = parse_date(date_raw).ok_or_else(|| "Data inválida.".to_string())?;
+    parse_date(date_raw).ok_or_else(|| "Data inválida.".to_string())?;
 
     let time_opt = match input
         .override_time
@@ -1971,59 +2037,8 @@ fn build_calendar_event_payload(
         None => None,
     };
 
-    let (start, end) = if let Some(time_str) = time_opt {
-        let (hh, mm) = parse_time(time_str).ok_or_else(|| "Horário inválido.".to_string())?;
-        let duration = input.duration_minutes.unwrap_or(30).clamp(5, 480) as i64;
-        let tz = if task.time_zone.trim().is_empty() {
-            TODO_TIME_ZONE
-        } else {
-            task.time_zone.trim()
-        };
-        let offset = effective_offset_minutes(tz);
-        let offset_str = format_offset_rfc3339(offset);
-
-        let start_day = days_from_civil(y, m, d);
-        let start_total_min = hh * 60 + mm;
-        let end_total_min = start_total_min + duration;
-        let extra_days = end_total_min.div_euclid(1440);
-        let end_tod_min = end_total_min.rem_euclid(1440);
-        let (ey, em, ed) = civil_from_days(start_day + extra_days);
-        let end_date_str = format_date(ey, em, ed);
-
-        let start_iso = format!("{date_raw}T{hh:02}:{mm:02}:00{offset_str}");
-        let end_iso = format!(
-            "{end_date_str}T{:02}:{:02}:00{offset_str}",
-            end_tod_min / 60,
-            end_tod_min % 60
-        );
-        (
-            CalendarDateTimePayload {
-                date_time: Some(start_iso),
-                time_zone: Some(tz.to_string()),
-                date: None,
-            },
-            CalendarDateTimePayload {
-                date_time: Some(end_iso),
-                time_zone: Some(tz.to_string()),
-                date: None,
-            },
-        )
-    } else {
-        let next_day = civil_from_days(days_from_civil(y, m, d) + 1);
-        let end_date = format_date(next_day.0, next_day.1, next_day.2);
-        (
-            CalendarDateTimePayload {
-                date_time: None,
-                time_zone: None,
-                date: Some(date_raw.to_string()),
-            },
-            CalendarDateTimePayload {
-                date_time: None,
-                time_zone: None,
-                date: Some(end_date),
-            },
-        )
-    };
+    let tz = task.time_zone.clone();
+    let (start, end) = start_end_payloads(date_raw, time_opt, input.duration_minutes, &tz)?;
 
     let description = clean_opt(input.description.as_deref()).or_else(|| {
         if task.subtasks.is_empty() {
@@ -2079,6 +2094,116 @@ async fn create_event_from_task_with(
         .map_err(|_| "Resposta inválida ao criar evento no Google Calendar.".to_string())?;
     map_calendar_event(created)
         .ok_or_else(|| "Evento criado no Calendar veio sem identificador válido.".into())
+}
+
+// ---------- J4: evento proposto e leitura da agenda para a visão unificada ----------
+
+/// Um evento que o dono aceitou criar (J4.2, J4.4, J4.6): a proposta já foi conferida em
+/// `agenda::proposta`; aqui só se monta o pedido e se fala com o Calendar.
+#[derive(Debug, Clone)]
+pub struct ProposalEvent {
+    pub summary: String,
+    pub description: Option<String>,
+    /// `aaaa-mm-dd`.
+    pub date: String,
+    /// `hh:mm`; sem hora, evento de dia inteiro.
+    pub time: Option<String>,
+    pub duration_minutes: i32,
+    /// "America/Sao_Paulo", "UTC" ou um deslocamento fixo ("+01:00").
+    pub time_zone: String,
+    /// Convidados: com eles o Calendar avisa as pessoas, então o clique é pedido toda vez (J4.3).
+    pub guests: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+struct CalendarAttendeePayload {
+    email: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+struct ProposalEventPayload {
+    summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    start: CalendarDateTimePayload,
+    end: CalendarDateTimePayload,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attendees: Vec<CalendarAttendeePayload>,
+}
+
+fn build_proposal_payload(ev: &ProposalEvent) -> Result<ProposalEventPayload, String> {
+    let summary = ev.summary.trim();
+    if summary.is_empty() {
+        return Err("O evento precisa de um título.".into());
+    }
+    if !is_valid_date(&ev.date) {
+        return Err("Data inválida para o evento.".into());
+    }
+    if let Some(t) = ev.time.as_deref() {
+        if !is_valid_time(t) {
+            return Err("Horário inválido para o evento.".into());
+        }
+    }
+    let (start, end) = start_end_payloads(&ev.date, ev.time.as_deref(), Some(ev.duration_minutes), &ev.time_zone)?;
+    Ok(ProposalEventPayload {
+        summary: summary.to_string(),
+        description: clean_opt(ev.description.as_deref()),
+        start,
+        end,
+        attendees: ev.guests.iter().map(|email| CalendarAttendeePayload { email: email.clone() }).collect(),
+    })
+}
+
+async fn create_proposed_event_with(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    ev: &ProposalEvent,
+) -> Result<GoogleCalendarEvent, String> {
+    let payload = build_proposal_payload(ev)?;
+    let token = ensure_valid_access_token(store, endpoints).await?;
+    let mut url = Url::parse(&endpoints.calendar_events_url)
+        .map_err(|_| "URL do Google Calendar inválida.".to_string())?;
+    // Sem convidados, ninguém é avisado; com convidados, o Calendar manda o convite (o dono clicou).
+    url.query_pairs_mut().append_pair("sendUpdates", if ev.guests.is_empty() { "none" } else { "all" });
+    let http = net::client(&url, REQUEST_TIMEOUT)?;
+    let resp = http
+        .post(url)
+        .bearer_auth(&token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao criar evento no Google Calendar: {e}"))?;
+    let status = resp.status();
+    let body = net::read_capped(resp, net::MAX_BODY).await?;
+    if !status.is_success() {
+        return Err(format!(
+            "Google Calendar recusou criar o evento ({status}): {}",
+            net::error_detail(&body)
+        ));
+    }
+    let created: CalendarEventRaw = serde_json::from_slice(&body)
+        .map_err(|_| "Resposta inválida ao criar evento no Google Calendar.".to_string())?;
+    map_calendar_event(created)
+        .ok_or_else(|| "Evento criado no Calendar veio sem identificador válido.".into())
+}
+
+/// Cria o evento já aceito pelo dono. Só `agenda::proposta` chama, depois do clique e do token.
+pub async fn create_proposed_event(ev: &ProposalEvent) -> Result<GoogleCalendarEvent, String> {
+    create_proposed_event_with(&SystemCredentialStore, &GoogleEndpoints::default(), ev).await
+}
+
+/// A leitura da agenda principal numa janela, a mesma de `google_agenda_snapshot` (estados "não
+/// conectado", "reconectar" e "sem conexão" incluídos). Usada pela visão unificada (J4.1).
+pub async fn agenda_in_range(time_min: &str, time_max: &str) -> GoogleAgendaSnapshot {
+    agenda_snapshot_with(
+        &SystemCredentialStore,
+        &GoogleEndpoints::default(),
+        &AGENDA_CACHE,
+        Some(time_min),
+        Some(time_max),
+        now_utc_ms(),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -2617,6 +2742,34 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root_src);
         let _ = fs::remove_dir_all(&root_dst);
+    }
+
+    #[test]
+    fn proposal_payload_has_attendees_only_when_the_owner_listed_guests() {
+        let mut ev = ProposalEvent {
+            summary: "Reunião".into(),
+            description: None,
+            date: "2026-12-08".into(),
+            time: Some("15:00".into()),
+            duration_minutes: 60,
+            time_zone: "America/Sao_Paulo".into(),
+            guests: vec![],
+        };
+        let json = serde_json::to_value(build_proposal_payload(&ev).unwrap()).unwrap();
+        assert!(json.get("attendees").is_none());
+        assert_eq!(json["start"]["dateTime"], "2026-12-08T15:00:00-03:00");
+        assert_eq!(json["start"]["timeZone"], "America/Sao_Paulo");
+        assert_eq!(json["end"]["dateTime"], "2026-12-08T16:00:00-03:00");
+        ev.guests = vec!["convidado@example.com".into()];
+        let json = serde_json::to_value(build_proposal_payload(&ev).unwrap()).unwrap();
+        assert_eq!(json["attendees"][0]["email"], "convidado@example.com");
+        // Deslocamento fixo: vai só no dateTime, sem timeZone.
+        ev.time_zone = "+01:00".into();
+        let json = serde_json::to_value(build_proposal_payload(&ev).unwrap()).unwrap();
+        assert_eq!(json["start"]["dateTime"], "2026-12-08T15:00:00+01:00");
+        assert!(json["start"].get("timeZone").is_none());
+        ev.date = "2026-13-40".into();
+        assert!(build_proposal_payload(&ev).is_err());
     }
 
     #[tokio::test]

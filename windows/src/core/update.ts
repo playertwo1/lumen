@@ -10,7 +10,7 @@ export type UpdatePhase =
   | { kind: "installing" }
   | { kind: "error"; message: string };
 
-export type UpdateCheck = "none" | "checking" | "upToDate" | "unreachable";
+export type UpdateCheck = "none" | "checking" | "upToDate" | "unreachable" | "rateLimited";
 
 export interface UpdateStatus {
   /** null: not asked yet. true: Coucou may look at GitHub on its own. */
@@ -23,6 +23,8 @@ export interface UpdateStatus {
   canInstall: boolean;
   phase: UpdatePhase;
   check: UpdateCheck;
+  /** With `rateLimited`: the sentence from Rust, with the local time GitHub lets us ask again. */
+  checkMessage?: string | null;
   platform: "windows" | "linux";
 }
 
@@ -70,6 +72,14 @@ export function percent(fraction: number): number {
 export function headerLine(headline: string | null | undefined, youHave: string): string {
   const h = headline?.trim();
   return h ? `${h}  ·  ${youHave}` : youHave;
+}
+
+/** The line next to "Check now": up to date, the rate-limit sentence from Rust, or "couldn't reach". */
+export function checkFeedback(status: Pick<UpdateStatus, "check" | "checkMessage">, t: (key: string) => string): string {
+  if (status.check === "upToDate") return t("Coucou is up to date");
+  if (status.check === "rateLimited") return status.checkMessage?.trim() || t("GitHub limited this computer's checks.");
+  if (status.check === "unreachable") return t("Couldn't reach GitHub");
+  return "";
 }
 
 /** Download, check, install: the card shows progress and offers nothing else meanwhile. */

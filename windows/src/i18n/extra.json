@@ -3007,6 +3007,15 @@
       "ko": "미리 보기가 오래됐어요. 아무것도 쓰지 않았으니 새 변경 사항을 확인해 주세요.",
       "ja": "プレビューが古くなっています。何も書き込んでいません — 新しい差分を確認してください。"
     },
+    "Clicking an agent opens its window": {
+      "pt-BR": "Clicar em um agente abre a janela dele"
+    },
+    "A click on a session's pill brings its terminal or editor forward, as Open terminal does.": {
+      "pt-BR": "Um clique na pílula de uma sessão traz o terminal ou o editor dela para a frente, como Abrir terminal."
+    },
+    "The hook relay could not start ({error}). Hooks will not reach Coucou.": {
+      "pt-BR": "Não foi possível iniciar o relay dos hooks ({error}). Os hooks não chegarão ao Lumen."
+    },
     "The relay isn't installed yet.": {
       "zh-Hans": "中继尚未安装。",
       "hi": "रिले अभी इंस्टॉल नहीं है।",
@@ -8619,6 +8628,1188 @@
       "tr": "Antigravity plan kullanımınızı (5 saatlik ve haftalık sınırlar) adanın başlığında gösterir. Araç göründüğünde Coucou, Antigravity CLI'a (agy) sorar; hiçbir şey kurulmaz. agy'de oturum açılmış olmalı.",
       "ko": "섬 헤더에 Antigravity 요금제 사용량(5시간 및 주간 한도)을 표시합니다. 알약이 보일 때 Coucou가 Antigravity CLI(agy)에 물어보며, 아무것도 설치되지 않습니다. agy에 로그인되어 있어야 합니다.",
       "ja": "アイランドのヘッダーに Antigravity プランの使用状況（5 時間と週間の上限）を表示します。ピルが表示されるとき、Coucou は Antigravity CLI（agy）に問い合わせます。何もインストールされません。agy にサインインしている必要があります。"
+    },
+    "The bridge address isn’t valid": {
+      "pt-BR": "O endereço da ponte não é válido"
+    },
+    "The bridge is up and connecting to WhatsApp…": {
+      "pt-BR": "A ponte está no ar e conectando ao WhatsApp…"
+    },
+    "The bridge is up, but no phone is linked to this number yet": {
+      "pt-BR": "A ponte está no ar, mas nenhum aparelho está vinculado a este número ainda"
+    },
+    "GitHub limited this computer's checks. Try again after {time}.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador. Tente de novo depois das {time}."
+    },
+    "GitHub limited this computer's checks.": {
+      "pt-BR": "O GitHub limitou as consultas deste computador."
+    },
+    "The bridge is down: nothing answers on its port": {
+      "pt-BR": "A ponte está fora do ar: nada responde na porta dela"
+    },
+    "The bridge answered with an error: {detail}": {
+      "pt-BR": "A ponte respondeu com um erro: {detail}"
+    },
+    "Individual chat: read": {
+      "pt-BR": "Conversa individual: lida"
+    },
+    "Group you turned on: read": {
+      "pt-BR": "Grupo que você ligou: lido"
+    },
+    "Group not turned on: not read": {
+      "pt-BR": "Grupo não ligado: não é lido"
+    },
+    "Marked not to read": {
+      "pt-BR": "Marcada para não ler"
+    },
+    "Not a conversation": {
+      "pt-BR": "Não é uma conversa"
+    },
+    "No encrypted copy: the Windows credential store gave no key, so nothing is read or saved.": {
+      "pt-BR": "Sem cópia cifrada: o cofre de credenciais do Windows não deu a chave, então nada é lido nem guardado."
+    },
+    "Encrypted copy on this computer: {messages} messages in {chats} chats. The key is in the Windows Credential Manager.": {
+      "pt-BR": "Cópia cifrada neste computador. Mensagens: {messages}. Conversas: {chats}. A chave fica no Gerenciador de Credenciais do Windows."
+    },
+    "The earlier copy would not open with this key; it was set aside and a new one started.": {
+      "pt-BR": "A cópia anterior não abriu com esta chave; foi posta de lado e uma nova começou."
+    },
+    "Erase all copies": {
+      "pt-BR": "Apagar todas as cópias"
+    },
+    "Advanced: bridge program and ports": {
+      "pt-BR": "Avançado: programa da ponte e portas"
+    },
+    "Path to the bridge program (whatsapp-bridge.exe)": {
+      "pt-BR": "Caminho do programa da ponte (whatsapp-bridge.exe)"
+    },
+    "Save personal WhatsApp": {
+      "pt-BR": "Salvar WhatsApp pessoal"
+    },
+    "Stop reading this group": {
+      "pt-BR": "Parar de ler este grupo"
+    },
+    "Read this group": {
+      "pt-BR": "Ler este grupo"
+    },
+    "Don’t read this chat": {
+      "pt-BR": "Não ler esta conversa"
+    },
+    "Read this chat again": {
+      "pt-BR": "Voltar a ler esta conversa"
+    },
+    "Messages kept: {count}": {
+      "pt-BR": "Mensagens guardadas: {count}"
+    },
+    "Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.": {
+      "pt-BR": "O Lumen inicia a ponte só neste computador (127.0.0.1), com pasta de dados própria em {path}. Uma ponte que você mesmo iniciou nunca é parada pelo Lumen."
+    },
+    "When Lumen starts the bridge, the QR code to link your number appears here. If you start the bridge by hand, scan its QR code or use --pair-phone, and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.": {
+      "pt-BR": "Quando o Lumen sobe a ponte, o QR code para vincular o seu número aparece aqui. Se você subir a ponte à mão, leia o QR code dela ou use --pair-phone, e vincule em WhatsApp › Aparelhos conectados. Nada da ponte do Orbit é tocado."
+    },
+    "QR code to link your phone": {
+      "pt-BR": "QR code para vincular o celular"
+    },
+    "On your phone: WhatsApp › Linked devices › Link a device": {
+      "pt-BR": "No celular: WhatsApp › Aparelhos conectados › Conectar aparelho"
+    },
+    "No conversations listed yet. They appear once the bridge is connected.": {
+      "pt-BR": "Nenhuma conversa listada ainda. Elas aparecem quando a ponte estiver conectada."
+    },
+    "Bridge port": {
+      "pt-BR": "Porta da ponte"
+    },
+    "Approval Gate port": {
+      "pt-BR": "Porta do Approval Gate"
+    },
+    "Start the bridge automatically": {
+      "pt-BR": "Iniciar a ponte automaticamente"
+    },
+    "Conversations Lumen reads": {
+      "pt-BR": "Conversas que o Lumen lê"
+    },
+    "Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.": {
+      "pt-BR": "As conversas individuais são lidas. Os grupos só quando você ligar. “Não ler esta conversa” pula a conversa e apaga a cópia dela."
+    },
+    "Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.": {
+      "pt-BR": "Nada é enviado por aqui: esta ponte só é lida. O texto fica só na cópia cifrada e nunca vai para os logs."
+    },
+    "Personal WhatsApp (read-only)": {
+      "pt-BR": "WhatsApp pessoal (somente leitura)"
+    },
+    "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.": {
+      "pt-BR": "O Lumen lê seu WhatsApp pessoal por uma segunda instância da ponte, com porta, pasta e aparelho vinculado próprios, separada da do Orbit."
+    },
+    "Read my personal WhatsApp": {
+      "pt-BR": "Ler meu WhatsApp pessoal"
+    },
+    "and more messages": {
+      "pt-BR": "e mais mensagens"
+    },
+    "and 1 more message": {
+      "pt-BR": "e mais 1 mensagem"
+    },
+    "and {count} more messages": {
+      "pt-BR": "e mais {count} mensagens"
+    },
+    "Voice notes waiting to be transcribed: {count}": {
+      "pt-BR": "Áudios aguardando transcrição: {count}"
+    },
+    "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.": {
+      "pt-BR": "Só as últimas 48 horas, até 50 mensagens por conversa, são lidas; o resto aparece como “e mais N mensagens”. Os áudios são transcritos neste computador com o modelo do ditado, sem internet. Se o modelo não estiver instalado, ou faltar o ffmpeg para um recado de voz, eles ficam como “[áudio]”."
+    },
+    "Needs you": {
+      "pt-BR": "Precisa de você"
+    },
+    "Up next": {
+      "pt-BR": "A fazer"
+    },
+    "Waiting on others": {
+      "pt-BR": "Esperando alguém"
+    },
+    "Finished": {
+      "pt-BR": "Feito"
+    },
+    "Won’t do": {
+      "pt-BR": "Não vou fazer"
+    },
+    "Assistant": {
+      "pt-BR": "Assistente"
+    },
+    "Conversation board": {
+      "pt-BR": "Quadro de conversas"
+    },
+    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.": {
+      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada sai sem a sua aprovação no Approval Gate."
+    },
+    "Summary on the way": {
+      "pt-BR": "Resumo a caminho"
+    },
+    "A newer message arrived; the draft stays hidden until the summary is redone": {
+      "pt-BR": "Chegou mensagem nova; o rascunho fica oculto até o resumo ser refeito"
+    },
+    "No quota: both subscriptions are under 10%": {
+      "pt-BR": "Sem cota: as duas assinaturas estão abaixo de 10 %"
+    },
+    "No brain: sign in to Claude or ChatGPT/Codex": {
+      "pt-BR": "Sem cérebro: entre no Claude ou no ChatGPT/Codex"
+    },
+    "Turn on “Read my personal WhatsApp” in Settings to see your conversations here.": {
+      "pt-BR": "Ligue “Ler meu WhatsApp pessoal” nos Ajustes para ver suas conversas aqui."
+    },
+    "Draft reply": {
+      "pt-BR": "Rascunho de resposta"
+    },
+    "Copy draft": {
+      "pt-BR": "Copiar rascunho"
+    },
+    "Draft copied": {
+      "pt-BR": "Rascunho copiado"
+    },
+    "Approve": {
+      "pt-BR": "Aprovar"
+    },
+    "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there": {
+      "pt-BR": "Aprovar cria um rascunho na ponte e abre o Approval Gate; nada é enviado até você aprovar lá"
+    },
+    "Move to…": {
+      "pt-BR": "Mover para…"
+    },
+    "Group chat": {
+      "pt-BR": "Grupo"
+    },
+    "last message {time}": {
+      "pt-BR": "última mensagem {time}"
+    },
+    "Could not move the card: {error}": {
+      "pt-BR": "Não foi possível mover o cartão: {error}"
+    },
+    "The draft expired (a newer message arrived or 24 hours passed)": {
+      "pt-BR": "O rascunho expirou (chegou mensagem nova ou passaram 24 horas)"
+    },
+    "Approving…": {
+      "pt-BR": "Aprovando…"
+    },
+    "Approval Gate opened. Approve the sending there.": {
+      "pt-BR": "Approval Gate aberto. Aprove o envio por lá."
+    },
+    "Could not approve: {error}": {
+      "pt-BR": "Não foi possível aprovar: {error}"
+    },
+    "Edit the draft before approving": {
+      "pt-BR": "Editar o rascunho antes de aprovar"
+    },
+    "not verified": {
+      "pt-BR": "não verificada"
+    },
+    "Cited message": {
+      "pt-BR": "Mensagem citada"
+    },
+    "Open the cited message {number}": {
+      "pt-BR": "Abrir a mensagem citada {number}"
+    },
+    "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.": {
+      "pt-BR": "Rascunho criado na ponte em {time} (id {id}). Esperando sua aprovação no Approval Gate."
+    },
+    "draft valid until {time}": {
+      "pt-BR": "rascunho vale até {time}"
+    },
+    "{count} promotions and newsletters: archive?": {
+      "pt-BR": "{count} promoções e newsletters: arquivar?"
+    },
+    "{count} automatic notices: archive?": {
+      "pt-BR": "{count} avisos automáticos: arquivar?"
+    },
+    "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.": {
+      "pt-BR": "O e-mail no quadro e a limpeza usam o MailCraft: escolha o MailCraft como provedor ativo."
+    },
+    "Choose your personal e-mail account to bring e-mails to the board.": {
+      "pt-BR": "Escolha a conta de e-mail pessoal para trazer e-mails ao quadro."
+    },
+    "Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.": {
+      "pt-BR": "Faça a triagem na página E-mail (botão “Fazer triagem”) para o Lumen trazer e-mails e propor limpezas."
+    },
+    "received {time}": {
+      "pt-BR": "recebido {time}"
+    },
+    "Opens the reply draft in your mail app. Nothing is sent from here.": {
+      "pt-BR": "Abre o rascunho de resposta no seu e-mail. Nada é enviado daqui."
+    },
+    "Personal e-mail account": {
+      "pt-BR": "Conta de e-mail pessoal"
+    },
+    "No account chosen": {
+      "pt-BR": "Nenhuma conta escolhida"
+    },
+    "No e-mail account found. Open MailCraft and open the board again.": {
+      "pt-BR": "Nenhuma conta de e-mail encontrada. Abra o MailCraft e abra o quadro de novo."
+    },
+    "Only the account you choose shows up here. With none chosen, no e-mail enters the board.": {
+      "pt-BR": "Só a conta que você escolher aparece aqui. Sem escolha, nenhum e-mail entra no quadro."
+    },
+    "{count} messages archived": {
+      "pt-BR": "{count} mensagens arquivadas"
+    },
+    "Proposed cleanup": {
+      "pt-BR": "Limpeza proposta"
+    },
+    "Nothing leaves your inbox until you click. Uncheck what you want to keep; everything archived can be undone.": {
+      "pt-BR": "Nada sai da caixa sem o seu clique. Desmarque o que quiser manter; tudo o que for arquivado pode ser desfeito."
+    },
+    "Archive {count}": {
+      "pt-BR": "Arquivar {count}"
+    },
+    "Show the list": {
+      "pt-BR": "Ver a lista"
+    },
+    "Could not save the account: {error}": {
+      "pt-BR": "Não foi possível salvar a conta: {error}"
+    },
+    "Reply draft opened. Nothing was sent.": {
+      "pt-BR": "Rascunho de resposta aberto. Nada foi enviado."
+    },
+    "Could not open the reply: {error}": {
+      "pt-BR": "Não foi possível abrir a resposta: {error}"
+    },
+    "Archiving…": {
+      "pt-BR": "Arquivando…"
+    },
+    "Could not archive: {error}": {
+      "pt-BR": "Não foi possível arquivar: {error}"
+    },
+    "{count} archived; stopped: {error}": {
+      "pt-BR": "{count} arquivadas; parou: {error}"
+    },
+    "Could not undo: {error}": {
+      "pt-BR": "Não foi possível desfazer: {error}"
+    },
+    "{count} messages back in the inbox": {
+      "pt-BR": "{count} mensagens de volta à Entrada"
+    },
+    "{count} could not be returned; try again.": {
+      "pt-BR": "{count} não voltaram; tente de novo."
+    },
+    "(no title)": {
+      "pt-BR": "(sem título)"
+    },
+    "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.": {
+      "pt-BR": "Uma agenda não respondeu, então os horários livres podem estar errados. O plano não pode ser aceito agora."
+    },
+    "A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.": {
+      "pt-BR": "É só uma proposta. Nada vai para a sua agenda até você aceitar. Horário de silêncio: {from}h às {to}h."
+    },
+    "Accept plan": {
+      "pt-BR": "Aceitar plano"
+    },
+    "Agenda": {
+      "pt-BR": "Agenda"
+    },
+    "All day": {
+      "pt-BR": "Dia inteiro"
+    },
+    "Blocks must stay inside the working hours and not overlap.": {
+      "pt-BR": "Os blocos precisam ficar dentro do horário útil e não podem se sobrepor."
+    },
+    "Commitments found in your personal WhatsApp conversations and e-mails. Each one waits for your click.": {
+      "pt-BR": "Compromissos achados nas suas conversas do WhatsApp pessoal e nos e-mails. Cada um espera o seu clique."
+    },
+    "Could not create the event.": {
+      "pt-BR": "Não foi possível criar o evento."
+    },
+    "Create and invite {count}": {
+      "pt-BR": "Criar e convidar {count}"
+    },
+    "Create in Google Calendar": {
+      "pt-BR": "Criar no Google Agenda"
+    },
+    "Creating…": {
+      "pt-BR": "Criando…"
+    },
+    "Date": {
+      "pt-BR": "Data"
+    },
+    "Day": {
+      "pt-BR": "Dia"
+    },
+    "Did not fit today: {titles}": {
+      "pt-BR": "Não couberam hoje: {titles}"
+    },
+    "Dismiss": {
+      "pt-BR": "Dispensar"
+    },
+    "Duration": {
+      "pt-BR": "Duração"
+    },
+    "E-mail": {
+      "pt-BR": "E-mail"
+    },
+    "Event created in Google Calendar.": {
+      "pt-BR": "Evento criado no Google Agenda."
+    },
+    "Fill in the date.": {
+      "pt-BR": "Preencha a data."
+    },
+    "Fill in the time.": {
+      "pt-BR": "Preencha a hora."
+    },
+    "Guests (e-mails, optional)": {
+      "pt-BR": "Convidados (e-mails, opcional)"
+    },
+    "I confirm: these people will receive an invitation.": {
+      "pt-BR": "Eu confirmo: essas pessoas vão receber um convite."
+    },
+    "More than one date in the text. Fill in the date.": {
+      "pt-BR": "Há mais de uma data no texto. Preencha a data."
+    },
+    "More than one time in the text. Fill in the time.": {
+      "pt-BR": "Há mais de uma hora no texto. Preencha a hora."
+    },
+    "Morning or afternoon? Fill in the time.": {
+      "pt-BR": "Manhã ou tarde? Preencha a hora."
+    },
+    "No cards in “To do” on the board. Nothing to plan.": {
+      "pt-BR": "Não há cartões em “A fazer” no quadro. Nada a planejar."
+    },
+    "Notes": {
+      "pt-BR": "Anotador"
+    },
+    "Nothing is created until you click.": {
+      "pt-BR": "Nada é criado até você clicar."
+    },
+    "Nothing scheduled": {
+      "pt-BR": "Nada marcado"
+    },
+    "Only the period of the day. Fill in the time.": {
+      "pt-BR": "Só o período do dia. Preencha a hora."
+    },
+    "Open the event": {
+      "pt-BR": "Abrir o evento"
+    },
+    "Plan for": {
+      "pt-BR": "Plano de"
+    },
+    "Plan the day": {
+      "pt-BR": "Planejar o dia"
+    },
+    "Planning…": {
+      "pt-BR": "Planejando…"
+    },
+    "Proposed events": {
+      "pt-BR": "Eventos propostos"
+    },
+    "That date does not exist. Fill in the date.": {
+      "pt-BR": "Essa data não existe. Preencha a data."
+    },
+    "That date has passed. Fill in the date.": {
+      "pt-BR": "Essa data já passou. Preencha a data."
+    },
+    "That time does not exist. Fill in the time.": {
+      "pt-BR": "Essa hora não existe. Preencha a hora."
+    },
+    "That time has passed. Fill in the time.": {
+      "pt-BR": "Esse horário já passou. Preencha a hora."
+    },
+    "The text says {zone}: date and time count there.": {
+      "pt-BR": "O texto diz {zone}: data e hora valem nesse fuso."
+    },
+    "The time does not fit the period. Fill in the time.": {
+      "pt-BR": "A hora não combina com o período. Preencha a hora."
+    },
+    "Time": {
+      "pt-BR": "Hora"
+    },
+    "Title": {
+      "pt-BR": "Título"
+    },
+    "Today is that weekday. Fill in the date.": {
+      "pt-BR": "Hoje é esse dia da semana. Preencha a data."
+    },
+    "View": {
+      "pt-BR": "Visão"
+    },
+    "Which month? Fill in the date.": {
+      "pt-BR": "Qual mês? Preencha a data."
+    },
+    "Which week? Fill in the date.": {
+      "pt-BR": "Qual semana? Preencha a data."
+    },
+    "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.": {
+      "pt-BR": "Seu dia e sua semana com o Google Agenda e o Cal.com juntos. Nada é criado sem o seu clique."
+    },
+    "in": {
+      "pt-BR": "em"
+    },
+    "not connected": {
+      "pt-BR": "não conectada"
+    },
+    "sign in again": {
+      "pt-BR": "entre de novo"
+    },
+    "unavailable": {
+      "pt-BR": "indisponível"
+    },
+    "{count} blocks added to your calendar": {
+      "pt-BR": "{count} blocos adicionados à sua agenda"
+    },
+    "{count} created; stopped: {error}": {
+      "pt-BR": "{count} criados; parou: {error}"
+    },
+    "{count} min": {
+      "pt-BR": "{count} min"
+    },
+    "Orbit (work)": {
+      "pt-BR": "Orbit (trabalho)"
+    },
+    "Orbit folder": {
+      "pt-BR": "Pasta do Orbit"
+    },
+    "Connect Orbit": {
+      "pt-BR": "Conectar o Orbit"
+    },
+    "Turn off Orbit": {
+      "pt-BR": "Desligar o Orbit"
+    },
+    "Orbit not connected. Choose the Orbit folder to see your work pendencies here.": {
+      "pt-BR": "Orbit não conectado. Escolha a pasta do Orbit para ver aqui as pendências do trabalho."
+    },
+    "Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.": {
+      "pt-BR": "Orbit não conectado: não foi possível abri-lo ou ele não respondeu. O resto do quadro segue funcionando."
+    },
+    "Due {date}": {
+      "pt-BR": "Prazo {date}"
+    },
+    "Overdue": {
+      "pt-BR": "Atrasada"
+    },
+    "{title}, already done": {
+      "pt-BR": "{title}, já concluída"
+    },
+    "{title}, due {date}": {
+      "pt-BR": "{title}, prazo {date}"
+    },
+    "{title}, no due date": {
+      "pt-BR": "{title}, sem prazo"
+    },
+    "This item changed in Orbit. Nothing was written. It is now: {state}": {
+      "pt-BR": "Este item mudou no Orbit. Nada foi gravado. Agora está: {state}"
+    },
+    "This item changed in Orbit and is no longer on the board. Nothing was written.": {
+      "pt-BR": "Este item mudou no Orbit e não está mais no quadro. Nada foi gravado."
+    },
+    "Complete in Orbit": {
+      "pt-BR": "Concluir no Orbit"
+    },
+    "Reply to PJ client": {
+      "pt-BR": "Responder cliente PJ"
+    },
+    "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.": {
+      "pt-BR": "Abre o Orbit. Nada é enviado daqui; as mensagens PJ passam só pelo Approval Gate do Orbit."
+    },
+    "Orbit opened. Nothing was sent.": {
+      "pt-BR": "Orbit aberto. Nada foi enviado."
+    },
+    "Completing…": {
+      "pt-BR": "Concluindo…"
+    },
+    "Pendency completed in Orbit.": {
+      "pt-BR": "Pendência concluída no Orbit."
+    },
+    "Could not complete: {error}": {
+      "pt-BR": "Não foi possível concluir: {error}"
+    },
+    "Pendency created in Orbit.": {
+      "pt-BR": "Pendência criada no Orbit."
+    },
+    "Could not create: {error}": {
+      "pt-BR": "Não foi possível criar: {error}"
+    },
+    "Created. Orbit warned of {count} similar pendencies.": {
+      "pt-BR": "Criada. O Orbit avisou de {count} pendências parecidas."
+    },
+    "Could not search: {error}": {
+      "pt-BR": "Não foi possível buscar: {error}"
+    },
+    "No client found.": {
+      "pt-BR": "Nenhum cliente encontrado."
+    },
+    "Client name": {
+      "pt-BR": "Nome do cliente"
+    },
+    "Choose the client": {
+      "pt-BR": "Escolha o cliente"
+    },
+    "What to do": {
+      "pt-BR": "O que fazer"
+    },
+    "Date (optional)": {
+      "pt-BR": "Data (opcional)"
+    },
+    "Time (optional)": {
+      "pt-BR": "Hora (opcional)"
+    },
+    "Create in Orbit": {
+      "pt-BR": "Criar no Orbit"
+    },
+    "New pendency in Orbit": {
+      "pt-BR": "Nova pendência no Orbit"
+    },
+    "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
+      "pt-BR": "Criada no Orbit pelo MCP dele; o Orbit registra na auditoria dele. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
+    },
+    "{count} h": {
+      "pt-BR": "{count} h"
+    },
+    "A conversation": {
+      "pt-BR": "Uma conversa"
+    },
+    "{name} is waiting for your reply": {
+      "pt-BR": "{name} espera a sua resposta"
+    },
+    "You promised {name}": {
+      "pt-BR": "Você prometeu a {name}"
+    },
+    "This looks like an appointment. Create it?": {
+      "pt-BR": "Isso parece um compromisso. Crio na agenda?"
+    },
+    "You send this same reply every week": {
+      "pt-BR": "Você manda esta mesma resposta toda semana"
+    },
+    "Low quota: Lumen stopped analysing": {
+      "pt-BR": "Cota baixa: o Lumen parou de analisar"
+    },
+    "A draft is ready on the board.": {
+      "pt-BR": "Há um rascunho pronto no quadro."
+    },
+    "No draft yet. Open the board to see the summary.": {
+      "pt-BR": "Ainda sem rascunho. Abra o quadro para ver o resumo."
+    },
+    "Today is the day. Mark it done or dismiss it.": {
+      "pt-BR": "Hoje é o dia. Marque como feita ou dispense."
+    },
+    "Open the Agenda to review the proposed event. Nothing is created without your click.": {
+      "pt-BR": "Abra a Agenda para revisar o evento proposto. Nada é criado sem o seu clique."
+    },
+    "Maybe this deserves a routine. Nothing was changed.": {
+      "pt-BR": "Talvez isso mereça uma rotina. Nada foi alterado."
+    },
+    "Both subscriptions are under 10%. Analyses resume when the quota returns.": {
+      "pt-BR": "As duas assinaturas estão abaixo de 10%. As análises voltam quando a cota voltar."
+    },
+    "No date yet: choose one": {
+      "pt-BR": "Sem data ainda: escolha uma"
+    },
+    "Lumen: a conversation is waiting": {
+      "pt-BR": "Lumen: uma conversa está esperando"
+    },
+    "Lumen: {count} conversations are waiting": {
+      "pt-BR": "Lumen: {count} conversas estão esperando"
+    },
+    "Lumen: {count} new notices": {
+      "pt-BR": "Lumen: {count} avisos novos"
+    },
+    "Notices": {
+      "pt-BR": "Avisos"
+    },
+    "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.": {
+      "pt-BR": "O que o Lumen notou por conta própria: conversas esperando, promessas e sugestões. Ele só propõe; nada é enviado nem gravado sem o seu clique."
+    },
+    "Open the board": {
+      "pt-BR": "Abrir o quadro"
+    },
+    "Open the Agenda": {
+      "pt-BR": "Abrir a Agenda"
+    },
+    "Save date": {
+      "pt-BR": "Salvar data"
+    },
+    "You made a promise": {
+      "pt-BR": "Você fez uma promessa"
+    },
+    "Quiet from": {
+      "pt-BR": "Silêncio a partir de"
+    },
+    "Quiet until": {
+      "pt-BR": "Silêncio até"
+    },
+    "Quiet hours": {
+      "pt-BR": "Horário de silêncio"
+    },
+    "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.": {
+      "pt-BR": "Nada é avisado nesta janela. Só conversa esperando sai na hora; o resto é agrupado a cada {count} h."
+    },
+    "Waiting limit per conversation": {
+      "pt-BR": "Limite de espera por conversa"
+    },
+    "A conversation without your reply becomes a notice after this many hours. The default is {hours}.": {
+      "pt-BR": "Uma conversa sem resposta sua vira aviso depois destas horas. O padrão é {hours}."
+    },
+    "Both subscriptions are under 10%: Lumen stopped analysing.": {
+      "pt-BR": "As duas assinaturas estão abaixo de 10%: o Lumen parou de analisar."
+    },
+    "Quiet hours now: notices wait.": {
+      "pt-BR": "Agora é horário de silêncio: os avisos esperam."
+    },
+    "No notices right now.": {
+      "pt-BR": "Nenhum aviso no momento."
+    },
+    "Your promises": {
+      "pt-BR": "Suas promessas"
+    },
+    "No promises found in your conversations.": {
+      "pt-BR": "Nenhuma promessa encontrada nas suas conversas."
+    },
+    "Lumen notice": {
+      "pt-BR": "Aviso do Lumen"
+    },
+    "A conversation is waiting for your reply.": {
+      "pt-BR": "Uma conversa espera a sua resposta."
+    },
+    "{n} conversations are waiting for your reply.": {
+      "pt-BR": "{n} conversas esperam a sua resposta."
+    },
+    "{n} new notices: promises and suggestions.": {
+      "pt-BR": "{n} avisos novos: promessas e sugestões."
+    },
+    "“Message yourself” chat": {
+      "pt-BR": "Chat “Mensagem para você mesmo”"
+    },
+    "Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.": {
+      "pt-BR": "O Lumen manda os avisos para o seu próprio número e você responde por lá: “o que espera por mim?”, “resume a conversa com NOME”, 1 para permitir e 2 para negar uma ação. Só para o seu número; para qualquer outra pessoa, nada sai sem o seu clique."
+    },
+    "Use the “Message yourself” chat": {
+      "pt-BR": "Usar o chat “Mensagem para você mesmo”"
+    },
+    "Needs the personal WhatsApp connected.": {
+      "pt-BR": "Precisa do WhatsApp pessoal conectado."
+    },
+    "The bridge has no send-to-yourself route. Update the bridge and restart it.": {
+      "pt-BR": "A ponte não tem a rota de envio para você mesmo. Atualize a ponte e reinicie."
+    },
+    "PIN for high-risk actions": {
+      "pt-BR": "PIN para ações de risco alto"
+    },
+    "PIN created.": {
+      "pt-BR": "PIN criado."
+    },
+    "No PIN created: high-risk actions can’t be approved from WhatsApp.": {
+      "pt-BR": "Nenhum PIN criado: ações de risco alto não podem ser aprovadas pelo WhatsApp."
+    },
+    "PIN created, but high-risk approval from WhatsApp is blocked after 3 wrong PINs.": {
+      "pt-BR": "PIN criado, mas a aprovação de risco alto pelo WhatsApp está bloqueada depois de 3 PINs errados."
+    },
+    "New PIN (4 digits)": {
+      "pt-BR": "Novo PIN (4 dígitos)"
+    },
+    "Save PIN": {
+      "pt-BR": "Salvar PIN"
+    },
+    "Create PIN": {
+      "pt-BR": "Criar PIN"
+    },
+    "Change PIN": {
+      "pt-BR": "Trocar PIN"
+    },
+    "Remove PIN": {
+      "pt-BR": "Remover PIN"
+    },
+    "Unblock high-risk approval": {
+      "pt-BR": "Desbloquear aprovação de risco alto"
+    },
+    "The PIN must have exactly 4 digits.": {
+      "pt-BR": "O PIN deve ter exatamente 4 dígitos."
+    },
+    "PIN saved.": {
+      "pt-BR": "PIN salvo."
+    },
+    "The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.": {
+      "pt-BR": "O PIN só é criado ou trocado aqui, neste computador. Fica guardado como hash com sal no cofre do sistema e nunca aparece em logs nem no chat. 1 permite e 2 nega risco baixo e médio; o risco alto pede 1 e depois o PIN."
+    },
+    "Big panel": {
+      "pt-BR": "Painel grande"
+    },
+    "No conversation is waiting for you.": {
+      "pt-BR": "Nenhuma conversa está esperando você."
+    },
+    "No e-mail is waiting for you.": {
+      "pt-BR": "Nenhum e-mail está esperando você."
+    },
+    "Edited {file}": {
+      "pt-BR": "Editou {file}"
+    },
+    "Working…": {
+      "pt-BR": "Trabalhando…"
+    },
+    "Idle": {
+      "pt-BR": "Parado"
+    },
+    "Sleeping": {
+      "pt-BR": "Dormindo"
+    },
+    "Waiting for your approval": {
+      "pt-BR": "Esperando sua aprovação"
+    },
+    "Asking you a question": {
+      "pt-BR": "Fazendo uma pergunta a você"
+    },
+    "Finished running": {
+      "pt-BR": "Terminou"
+    },
+    "Rate limit reached": {
+      "pt-BR": "Limite de uso atingido"
+    },
+    "No agent is working right now. Sessions of Claude Code, Codex and the others show up here as soon as they start.": {
+      "pt-BR": "Nenhum agente está trabalhando agora. As sessões do Claude Code, do Codex e dos outros aparecem aqui assim que começam."
+    },
+    "Choose a conversation.": {
+      "pt-BR": "Escolha uma conversa."
+    },
+    "Choose an e-mail.": {
+      "pt-BR": "Escolha um e-mail."
+    },
+    "Choose a session.": {
+      "pt-BR": "Escolha uma sessão."
+    },
+    "Show the card": {
+      "pt-BR": "Ver o cartão"
+    },
+    "Waiting for you: {tool}. Approve on the island card.": {
+      "pt-BR": "Esperando você: {tool}. Aprove no cartão da ilha."
+    },
+    "Waiting for your answer. Reply on the island card.": {
+      "pt-BR": "Esperando sua resposta. Responda no cartão da ilha."
+    },
+    "Attachments": {
+      "pt-BR": "Anexos"
+    },
+    "Conversations": {
+      "pt-BR": "Conversas"
+    },
+    "E-mails": {
+      "pt-BR": "E-mails"
+    },
+    "Esc or click the character to close": {
+      "pt-BR": "Esc ou clique no personagem para fechar"
+    },
+    "Suggested reply": {
+      "pt-BR": "Resposta sugerida"
+    },
+    "Summarize inbox": {
+      "pt-BR": "Resumir caixa"
+    },
+    "Run triage": {
+      "pt-BR": "Fazer triagem"
+    },
+    "Delete e-mail": {
+      "pt-BR": "Excluir"
+    },
+    "Reply as draft": {
+      "pt-BR": "Responder em rascunho"
+    },
+    "Sessions": {
+      "pt-BR": "Sessões"
+    },
+    "Working": {
+      "pt-BR": "Trabalhando"
+    },
+    "Waiting": {
+      "pt-BR": "Aguardando"
+    },
+    "Ended": {
+      "pt-BR": "Terminou"
+    },
+    "Session activity": {
+      "pt-BR": "Atividade da sessão"
+    },
+    "Permission requested": {
+      "pt-BR": "Permissão solicitada"
+    },
+    "Messages analyzed: {n}": {
+      "pt-BR": "Mensagens analisadas: {n}"
+    },
+    "Inbox summary": {
+      "pt-BR": "Resumo da caixa de entrada"
+    },
+    "MailCraft triage": {
+      "pt-BR": "Triagem do MailCraft"
+    },
+    "Review": {
+      "pt-BR": "Revisar"
+    },
+    "Keep": {
+      "pt-BR": "Manter"
+    },
+    "All messages": {
+      "pt-BR": "Todas"
+    },
+    "Important ones": {
+      "pt-BR": "Importantes"
+    },
+    "Summarizing the inbox…": {
+      "pt-BR": "Resumindo a caixa de entrada…"
+    },
+    "Running the triage…": {
+      "pt-BR": "Fazendo a triagem…"
+    },
+    "Moved to Deleted items.": {
+      "pt-BR": "Movido para Excluídos."
+    },
+    "Back in the inbox.": {
+      "pt-BR": "De volta à Caixa de entrada."
+    },
+    "No activity recorded yet.": {
+      "pt-BR": "Nenhuma atividade registrada ainda."
+    },
+    "Delete e-mail?": {
+      "pt-BR": "Excluir?"
+    },
+    "Session completed": {
+      "pt-BR": "Sessão concluída"
+    },
+    "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.": {
+      "pt-BR": "30 minutos antes de um compromisso da sua agenda, o Lumen manda as últimas mensagens com a pessoa, as tarefas ligadas e as promessas em aberto. É o único aviso que sai na hora, fora do silêncio."
+    },
+    "A check missed while the computer was off is skipped, not made up, and 10 failures in a row turn a watcher off.": {
+      "pt-BR": "Uma checagem perdida com o computador desligado é pulada, não recuperada, e 10 falhas seguidas desligam o vigia."
+    },
+    "A daily summary, watchers that only warn you when something changes and a notice 30 minutes before an appointment. Everything is off until you turn it on; watchers never call a model.": {
+      "pt-BR": "Um resumo do dia, vigias que só avisam quando algo muda e um aviso 30 minutos antes de um compromisso. Tudo vem desligado até você ligar; os vigias nunca chamam um modelo."
+    },
+    "A person's message": {
+      "pt-BR": "Mensagem de uma pessoa"
+    },
+    "A task is due today": {
+      "pt-BR": "Tarefa vence hoje"
+    },
+    "Add a watcher": {
+      "pt-BR": "Adicionar um vigia"
+    },
+    "Add watcher": {
+      "pt-BR": "Adicionar vigia"
+    },
+    "An e-mail from a sender": {
+      "pt-BR": "E-mail de um remetente"
+    },
+    "CI failed in a repository": {
+      "pt-BR": "CI falhou num repositório"
+    },
+    "Checked: nothing new": {
+      "pt-BR": "Conferido: nada de novo"
+    },
+    "Choose the conversation": {
+      "pt-BR": "Escolha a conversa"
+    },
+    "Choose the conversation.": {
+      "pt-BR": "Escolha a conversa."
+    },
+    "Commit {sha}, workflow {workflow}": {
+      "pt-BR": "Commit {sha}, workflow {workflow}"
+    },
+    "Conversation": {
+      "pt-BR": "Conversa"
+    },
+    "Could not read": {
+      "pt-BR": "Não foi possível ler"
+    },
+    "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.": {
+      "pt-BR": "Contagens do que precisa de você: conversas, tarefas, compromissos, e-mails, Orbit, cota, CI e builds locais. Se o computador estava desligado, sai na primeira vez que o Lumen abre depois do horário escolhido."
+    },
+    "Daily summary": {
+      "pt-BR": "Resumo do dia"
+    },
+    "Every {count} min": {
+      "pt-BR": "A cada {count} min"
+    },
+    "Interval in minutes": {
+      "pt-BR": "Intervalo em minutos"
+    },
+    "It goes to the island and to the “Message yourself” chat.": {
+      "pt-BR": "Vai para a ilha e para o chat “Mensagem para você”."
+    },
+    "Last run cancelled, skipped or none": {
+      "pt-BR": "Última execução cancelada, pulada ou nenhuma"
+    },
+    "Last run failed": {
+      "pt-BR": "Última execução falhou"
+    },
+    "Last run in progress": {
+      "pt-BR": "Última execução em andamento"
+    },
+    "Last run passed": {
+      "pt-BR": "Última execução passou"
+    },
+    "Last run unknown: could not read": {
+      "pt-BR": "Última execução desconhecida: não foi possível ler"
+    },
+    "Last runs": {
+      "pt-BR": "Últimas execuções"
+    },
+    "Next check: {time}": {
+      "pt-BR": "Próxima checagem: {time}"
+    },
+    "No watchers yet.": {
+      "pt-BR": "Nenhum vigia ainda."
+    },
+    "Notice before an appointment": {
+      "pt-BR": "Aviso antes do compromisso"
+    },
+    "Quiet hours and the grouping of notices are the ones on the Notices page.": {
+      "pt-BR": "O silêncio e o agrupamento dos avisos são os da página Avisos."
+    },
+    "Quota under 20%": {
+      "pt-BR": "Cota abaixo de 20%"
+    },
+    "Reading failed": {
+      "pt-BR": "A leitura falhou"
+    },
+    "Remove watcher": {
+      "pt-BR": "Remover vigia"
+    },
+    "Repository (owner/name)": {
+      "pt-BR": "Repositório (dono/nome)"
+    },
+    "Send the summary every day at": {
+      "pt-BR": "Mandar o resumo todo dia às"
+    },
+    "Send the summary now": {
+      "pt-BR": "Mandar o resumo agora"
+    },
+    "Sender address (part of it)": {
+      "pt-BR": "Endereço do remetente (parte dele)"
+    },
+    "Summary and watchers": {
+      "pt-BR": "Resumo e vigias"
+    },
+    "Summary hour": {
+      "pt-BR": "Hora do resumo"
+    },
+    "Summary minute": {
+      "pt-BR": "Minuto do resumo"
+    },
+    "The limit of watchers was reached.": {
+      "pt-BR": "O limite de vigias foi atingido."
+    },
+    "The “Message yourself” chat is off: the summary only goes to the island and the notification.": {
+      "pt-BR": "O chat “Mensagem para você” está desligado: o resumo só vai para a ilha e a notificação."
+    },
+    "Turned off after 10 failures in a row. Turn it on to try again.": {
+      "pt-BR": "Desligado depois de 10 falhas seguidas. Ligue para tentar de novo."
+    },
+    "Turned off after failures": {
+      "pt-BR": "Desligado depois de falhas"
+    },
+    "Type part of the sender's address (3 to 80 characters, no spaces).": {
+      "pt-BR": "Digite parte do endereço do remetente (3 a 80 caracteres, sem espaços)."
+    },
+    "Use the form owner/repository.": {
+      "pt-BR": "Use o formato dono/repositório."
+    },
+    "Warned you": {
+      "pt-BR": "Avisou você"
+    },
+    "Warns about a new unread e-mail whose address contains the text. Reads what MailCraft already read.": {
+      "pt-BR": "Avisa de um e-mail novo não lido cujo endereço contém o texto. Lê o que o MailCraft já leu."
+    },
+    "Warns once for each task that is due today.": {
+      "pt-BR": "Avisa uma vez por tarefa que vence hoje."
+    },
+    "Warns once when the worst subscription falls under 20%.": {
+      "pt-BR": "Avisa uma vez quando a pior assinatura cai abaixo de 20%."
+    },
+    "Warns when the latest run of the repository fails. Reads through your own gh login, with no token in Lumen. With no network the state is unknown, never passed.": {
+      "pt-BR": "Avisa quando a última execução do repositório falha. Lê pelo seu próprio login do gh, sem token no Lumen. Sem rede o estado fica desconhecido, nunca “passou”."
+    },
+    "Warns when the person sends a new message. Reads the encrypted copy of the conversation.": {
+      "pt-BR": "Avisa quando a pessoa manda uma mensagem nova. Lê a cópia cifrada da conversa."
+    },
+    "Watcher type": {
+      "pt-BR": "Tipo de vigia"
+    },
+    "Watchers": {
+      "pt-BR": "Vigias"
+    },
+    "Window skipped": {
+      "pt-BR": "Janela pulada"
+    },
+    "{count} failures in a row": {
+      "pt-BR": "{count} falhas seguidas"
+    },
+    "An appointment starts in 30 minutes.": {
+      "pt-BR": "Um compromisso começa em 30 minutos."
+    },
+    "Your daily summary is ready.": {
+      "pt-BR": "O seu resumo do dia está pronto."
+    },
+    "{n} watcher alerts. Open Summary and watchers.": {
+      "pt-BR": "{n} alertas dos vigias. Abra Resumo e vigias."
+    },
+    "A watcher was turned off after 10 failures in a row.": {
+      "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas."
+    },
+    "Approve and save": {
+      "pt-BR": "Aprovar e salvar"
+    },
+    "Available tools: {list}": {
+      "pt-BR": "Ferramentas disponíveis: {list}"
+    },
+    "Discard": {
+      "pt-BR": "Descartar"
+    },
+    "Edit the routine": {
+      "pt-BR": "Editar a rotina"
+    },
+    "Every day at {time}": {
+      "pt-BR": "Todo dia às {time}"
+    },
+    "High risk: asks for a click every time": {
+      "pt-BR": "Risco alto: pede um clique toda vez"
+    },
+    "Invalid routine: it will not run": {
+      "pt-BR": "Rotina inválida: ela não vai rodar"
+    },
+    "Last run: finished": {
+      "pt-BR": "Última execução: concluída"
+    },
+    "Last run: stopped at step {n}": {
+      "pt-BR": "Última execução: parou no passo {n}"
+    },
+    "Last run: stopped early": {
+      "pt-BR": "Última execução: parou antes do fim"
+    },
+    "Low risk": {
+      "pt-BR": "Risco baixo"
+    },
+    "Lumen proposes the routine {name}": {
+      "pt-BR": "O Lumen propõe a rotina {name}"
+    },
+    "Medium risk": {
+      "pt-BR": "Risco médio"
+    },
+    "New routine": {
+      "pt-BR": "Nova rotina"
+    },
+    "No routines yet. Nothing runs by itself.": {
+      "pt-BR": "Nenhuma rotina ainda. Nada roda sozinho."
+    },
+    "Nothing was saved or run. Check every step before approving.": {
+      "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
+    },
+    "One step per line: the tool id, then its arguments as JSON. Saving never runs it, and a change asks for your approval again.": {
+      "pt-BR": "Um passo por linha: o id da ferramenta e depois os argumentos em JSON. Salvar nunca executa, e uma mudança pede a sua aprovação de novo."
+    },
+    "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
+      "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
+    },
+    "Routine name": {
+      "pt-BR": "Nome da rotina"
+    },
+    "Routines": {
+      "pt-BR": "Rotinas"
+    },
+    "Run": {
+      "pt-BR": "Rodar"
+    },
+    "Running the routine…": {
+      "pt-BR": "Rodando a rotina…"
+    },
+    "Runs when a watcher fires": {
+      "pt-BR": "Roda quando um vigia dispara"
+    },
+    "Step {n}: the arguments are not valid JSON": {
+      "pt-BR": "Passo {n}: os argumentos não são um JSON válido"
+    },
+    "Steps": {
+      "pt-BR": "Passos"
+    },
+    "Unknown tool": {
+      "pt-BR": "Ferramenta desconhecida"
+    },
+    "Until": {
+      "pt-BR": "Até"
+    },
+    "No watcher": {
+      "pt-BR": "Nenhum vigia"
+    },
+    "A watcher that no longer exists": {
+      "pt-BR": "Um vigia que não existe mais"
+    },
+    "Watcher id": {
+      "pt-BR": "Id do vigia"
+    },
+    "Your routines": {
+      "pt-BR": "Suas rotinas"
+    },
+    "{time} until {date}": {
+      "pt-BR": "{time} até {date}"
+    },
+    "Keep the promise to {name}": {
+      "pt-BR": "Cumprir promessa a {name}"
+    },
+    "Keep the promise": {
+      "pt-BR": "Cumprir promessa"
+    },
+    "Make it a task": {
+      "pt-BR": "Virar tarefa"
+    },
+    "Task title": {
+      "pt-BR": "Título da tarefa"
+    },
+    "Confirm task": {
+      "pt-BR": "Confirmar tarefa"
+    },
+    "Write the task title first.": {
+      "pt-BR": "Escreva o título da tarefa antes."
+    },
+    "Task saved.": {
+      "pt-BR": "Tarefa salva."
+    },
+    "The task was not saved.": {
+      "pt-BR": "A tarefa não foi salva."
+    },
+    "Task proposal": {
+      "pt-BR": "Proposta de tarefa"
+    },
+    "Only a Lumen screen capture can be sent with a question.": {
+      "pt-BR": "Só uma captura de tela do Lumen pode seguir com a pergunta."
     }
   }
 }

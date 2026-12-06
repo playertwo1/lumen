@@ -512,6 +512,33 @@ mod tests {
         }
     }
 
+    /// J11 (aceite): o pedido delegado chega ao `Command` como um argumento só, sem abrir processo.
+    #[test]
+    fn delegated_hostile_prompt_reaches_the_command_as_one_literal_argument() {
+        let fixture = "aspas \"x\" 'y'; ponto e virgula & | ^ %PATH% $(whoami) `z`
+segunda linha 你好";
+        let direct = LaunchProgram { executable: PathBuf::from("synthetic-agent"), prefix_args: Vec::new() };
+        let shim = LaunchProgram { executable: PathBuf::from("synthetic-node"), prefix_args: vec!["entry.js".into()] };
+        for agent in [LaunchAgent::Claude, LaunchAgent::Codex] {
+            for (program, expected) in [(&direct, vec![fixture.to_string()]), (&shim, vec!["entry.js".to_string(), fixture.to_string()])] {
+                let spawn = windows_agent_spawn(r"C:\synthetic\project", agent, program, fixture);
+                assert_eq!(spawn.args, expected);
+                assert!(spawn.env.is_empty());
+                // O mesmo `Command` que `start` monta: os argumentos saem iguais, sem shell no meio.
+                let mut cmd = Command::new(&spawn.program);
+                cmd.args(&spawn.args);
+                let got: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+                assert_eq!(got, expected);
+                let exe = Path::new(&spawn.program).file_stem().unwrap().to_string_lossy().to_ascii_lowercase();
+                assert!(!["cmd", "powershell", "pwsh", "sh", "bash", "wt"].contains(&exe.as_str()), "{exe}");
+            }
+        }
+        // No Linux o texto viaja só no ambiente do terminal, nunca na linha de comando.
+        let linux = linux_agent_spawn("synthetic-term", "/bin/sh", "/synthetic/project", fixture, LaunchAgent::Claude, &direct);
+        assert_eq!(linux.env, vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]);
+        assert!(linux.args.iter().all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
+    }
+
     #[test]
     fn codex_resume_uses_only_a_validated_session_id_as_a_literal_argument() {
         assert_eq!(resume_codex_args("synthetic-session-1"), s(&["resume", "synthetic-session-1"]));

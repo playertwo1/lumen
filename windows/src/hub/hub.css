@@ -5485,3 +5485,78 @@ button.hub-icon.tasks-cal-close {
 .ac-actions { display: flex; gap: 8px; margin-top: 4px; }
 .ac-receipt { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hub-line); }
 .ac-error { color: var(--hub-red); }
+
+/* Quadro de conversas (J2.3): colunas lado a lado, cartões no mesmo estilo dos cartões de ação. */
+
+.kb-note { margin: 4px 0 10px; }
+.kb-board { display: grid; grid-template-columns: repeat(5, minmax(230px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
+.kb-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.kb-column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.kb-cards { display: flex; flex-direction: column; gap: 8px; }
+.kb-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.kb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kb-title, .kb-summary, .kb-draft { overflow-wrap: anywhere; }
+.kb-draft { white-space: pre-wrap; padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); }
+.kb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kb-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.kb-move { max-width: 150px; }
+.kb-empty { padding: 10px 2px; }
+/* J2.4 e J2.7: rascunho editável no cartão, citações do resumo e recibo do "Aprovar". */
+.kb-draft-edit { width: 100%; box-sizing: border-box; border: 1px solid var(--hub-line); font: inherit; resize: vertical; }
+.kb-cite { all: unset; cursor: pointer; color: var(--hub-accent); font-weight: 600; padding: 0 2px; border-radius: 4px; }
+.kb-cite:hover, .kb-cite:focus-visible { background: var(--hub-accent-soft); }
+.kb-cite.gone { cursor: default; color: var(--hub-muted); }
+.kb-unverified { margin: 0 2px; }
+.kb-source { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 6px; background: var(--hub-field); }
+.kb-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-receipt { overflow-wrap: anywhere; }
+/* E-mail no quadro (J3): conta pessoal, limpeza em grupos, Desfazer. Borda inteira, sem barra lateral. */
+.kb-mail { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
+.kb-mail:empty { display: none; }
+.kb-mail-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kb-account { max-width: 280px; }
+.kb-mail-subject { overflow-wrap: anywhere; font-weight: 500; }
+.kb-clean-head { margin-top: 4px; }
+.kb-clean, .kb-undo { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.kb-undo { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.kb-clean-list summary { cursor: pointer; color: var(--hub-muted); }
+.kb-clean-rows { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; margin-top: 6px; padding: 6px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.kb-clean-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kb-clean-text { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+
+/* Agenda (J4): dia e semana, propostas de evento e plano do dia. Borda inteira, sem barra lateral. */
+.ag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.ag-mode { display: inline-flex; gap: 4px; }
+.ag-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ag-source[data-state="not_connected"], .ag-source[data-state="offline"], .ag-source[data-state="reconnect"] { color: var(--hub-muted); }
+.ag-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; margin-bottom: 16px; }
+.ag-day { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.ag-events { display: flex; flex-direction: column; gap: 6px; }
+.ag-event { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.ag-event-title, .ag-excerpt, .ag-block-title { overflow-wrap: anywhere; }
+.ag-proposals, .ag-plan { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.ag-proposals:empty, .ag-plan:empty { display: none; }
+.ag-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.ag-excerpt { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); }
+.ag-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-fields .hub-input:first-child { flex: 1 1 220px; }
+.ag-invite { display: flex; align-items: center; gap: 8px; }
+.ag-invite[hidden] { display: none; }
+.ag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ag-blocks { display: flex; flex-direction: column; gap: 6px; }
+.ag-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
+.ag-block-title { flex: 1 1 160px; }
+.notes-event-slot { margin-top: 4px; }
+.notes-event-slot:empty { display: none; }
+
+/* Avisos (J6): a lista, o cartão e os ajustes, no estilo da página Agenda (borda inteira, sem barra lateral). */
+.av-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.av-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.av-title { font-weight: 600; overflow-wrap: anywhere; }
+.av-quote, .av-context { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); overflow-wrap: anywhere; }
+.av-context { color: var(--hub-muted); }
+.av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.av-limits { display: flex; flex-direction: column; gap: 6px; }
+.av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.av-limit .hub-input { width: 84px; }

@@ -18,6 +18,7 @@ import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
 import { recordAgentWork } from "../mochi/work-streak";
 import { createLocalRunWatcher } from "./local-runs";
+import { VigiaBridge } from "../core/vigia";
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
@@ -46,6 +47,8 @@ function recordLocalRun(payload: HookPayload, agentId: string) {
     : run.status === 1 ? t("Failed")
       : run.status === 2 ? t("Cancelled") : t("Unknown");
   State.appendStep(agentId, `${run.label} · ${mark} · ${projectName}`);
+  // J9.9: só o número (0 passou, 1 falhou) vai ao resumo do dia; nada do comando nem da saída.
+  void VigiaBridge.noteBuild(run.status);
   return run.status;
 }
 
@@ -419,6 +422,9 @@ function recordDiff(agentId: string, payload: HookPayload) {
 export function registerHookHandlers(island: Island) {
   // The last plan numbers seen survive a restart, as on the Mac.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
+  // The delegation tool (J11) only opens projects from this list: Rust keeps a copy.
+  Launch.onProjects = (list) => void Bridge.delegateProjects(list);
+  void Bridge.delegateProjects(Launch.projects);
   void onEvent<HookPayload>("hook", (payload) => handleHook(island, payload));
   // The relay stopped waiting without a decision and the terminal has taken
   // over: a card still up for that request would be lying (#857).

@@ -13,11 +13,15 @@
 // OUTLOOK.EXE runs: Coucou never starts Outlook, and a closed Outlook costs nothing.
 // Coucou never deletes a message.
 
+pub mod cartoes;
 pub mod classify;
+pub mod limpeza;
 pub mod mailcraft;
 pub mod outlook;
+pub mod painel;
 pub mod pdf;
 pub mod plan;
+pub mod quadro;
 pub mod store;
 pub mod triage;
 
@@ -318,6 +322,7 @@ async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), Str
         action: action.clone(),
         reason,
         undone: false,
+        batch: None,
     });
     let id = m.id();
     match action {
@@ -1013,7 +1018,25 @@ pub fn mail_journal_clear() {
 /// Puts back a message the journal shows as sorted.
 #[tauri::command]
 pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
+    let _operation = quadro::CLEANUP_LOCK.try_lock().map_err(|_| "Aguarde a operação de limpeza em andamento.".to_string())?;
     let entry = rt().store.journal.iter().find(|e| e.id == id && !e.undone).cloned().ok_or("not found")?;
+    if entry.store_id == "mailcraft" {
+        // Uma mensagem arquivada pelo MailCraft (J3.3): volta para a Entrada da conta dela.
+        let backend = active_backend();
+        if entry.batch.is_some() {
+            if !backend.is_mailcraft() { return Err("Selecione o MailCraft para desfazer esta limpeza.".into()); }
+            mailcraft::restore_archived(&backend, &entry.entry_id, &entry.account).await?;
+        } else {
+            mailcraft::restore(&backend, &entry.entry_id, &entry.account, false).await?;
+        }
+        let saved = {
+            let mut r = rt();
+            r.inbox_cache = None;
+            r.store.finish_undo(&[id])
+        };
+        emit_card(&app, true);
+        return saved;
+    }
     outlook::run(outlook::undo_script(&entry.entry_id, &entry.store_id, &entry.action), TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;

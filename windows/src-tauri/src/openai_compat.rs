@@ -88,7 +88,7 @@ pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &s
     let mut prefix = String::new();
     let mut image = None;
     match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) => match read_attachment(path) {
+        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => match read_attachment(path) {
             Some(Attachment::ImageDataUrl(url)) => {
                 image = Some(json!({ "type": "image_url", "image_url": { "url": url } }));
                 prefix = format!("{}\n\n", chat::file_context_block(name, None));
@@ -400,6 +400,22 @@ mod tests {
         let body = request_body(p("openai"), "gpt-5", "sys", &[], &user, MAX_TOKENS);
         assert_eq!(body["max_completion_tokens"], MAX_TOKENS);
         assert!(body.get("max_tokens").is_none());
+    }
+
+    #[test]
+    fn a_screen_capture_goes_as_an_image_on_any_turn() {
+        let dir = std::env::temp_dir().join(format!("coucou-oai-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("capture-1.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+        let ctx = ChatContext::Capture { name: "capture-1.png".into(), path: png.to_string_lossy().into() };
+        for first in [true, false] {
+            let msg = user_message(first, Some(&ctx), "what is on screen?");
+            let parts = msg["content"].as_array().unwrap();
+            assert_eq!(parts[0]["type"], "image_url");
+            assert!(parts[0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

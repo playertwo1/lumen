@@ -1,6 +1,96 @@
 {
   "releases": [
     {
+      "version": "0.7.49",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Tarefas pelo chat" },
+          "detail": { "pt-BR": "Peça para buscar, propor e concluir tarefas. Promessas dos Avisos viram tarefa com um clique." }
+        },
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Contexto da tela no chat" },
+          "detail": { "pt-BR": "O recorte da tela segue com a pergunta para Claude, ChatGPT e compatíveis." }
+        },
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Ditado com Alt esquerdo" },
+          "detail": { "pt-BR": "O Alt esquerdo não abre mais o menu do aplicativo nem engole o Ctrl+V." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Limpeza do e-mail com Desfazer" },
+          "detail": { "pt-BR": "Se a limpeza em lote for interrompida, o Desfazer continua disponível ao reabrir." }
+        }
+      ]
+    },
+    {
+      "version": "0.7.48",
+      "items": [
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Ilha grande" },
+          "detail": { "pt-BR": "Clique no personagem: a ilha cresce com conversas, e-mails e agentes. Nada sai sem o seu clique." }
+        },
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Resumo do dia, vigias e rotinas" },
+          "detail": { "pt-BR": "Resumo às 08:00, vigias e rotinas que você aprova. Tudo desligado até você ligar." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Personagens novos e ações ociosas" },
+          "detail": { "pt-BR": "Claude, Codex e Antigravity com visual próprio, e o personagem pensa, cochila e compila." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Atualizador e QR do WhatsApp" },
+          "detail": { "pt-BR": "O atualizador diz até que horas tentar de novo, e o QR do WhatsApp pessoal aparece no Hub." }
+        }
+      ]
+    },
+    {
+      "version": "0.7.47",
+      "items": [
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Lumen ajudante (etapa J)" },
+          "detail": { "pt-BR": "WhatsApp pessoal, quadro de respostas, e-mail e agenda juntos. Tudo desligado até você ligar." }
+        },
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Avisos e chat com você mesmo" },
+          "detail": { "pt-BR": "Avisos de conversa esperando e pedidos pelo seu WhatsApp, com aprovação por número e PIN." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Pipe mais seguro, menos CPU" },
+          "detail": { "pt-BR": "Correções do upstream fecham o canal local do hook e economizam CPU em repouso." }
+        }
+      ]
+    },
+    {
+      "version": "0.7.46",
+      "items": [
+        {
+          "icon": "bug",
+          "title": { "pt-BR": "Placa mostra os agentes trabalhando" },
+          "detail": { "pt-BR": "Sessões paradas não escondem mais as que estão rodando, e o status chega a tempo pela Wi-Fi." }
+        }
+      ]
+    },
+    {
+      "version": "0.7.45",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Piloto dos cartões de ação" },
+          "detail": { "pt-BR": "Cartões de CI em leitura e uma ação simulada com aprovação e recibo, atrás de uma opção desligada." }
+        }
+      ]
+    },
+    {
       "version": "0.7.44",
       "items": [
         {

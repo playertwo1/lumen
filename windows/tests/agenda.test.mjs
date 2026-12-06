@@ -1,0 +1,190 @@
+// Quadro de conversas (J2.3): a projeção pura e a página do Hub, com dados sintéticos. A regra de
+// "precisa de resposta", o resumo e o estado do cartão (colunas, token de uso único) estão testados
+// no Rust (src-tauri/src/whatsapp/resposta.rs e kanban.rs); aqui se confere só o que a tela mostra
+// e o que ela manda de volta.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
+
+const { root } = installFakeDom();
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
+    return {
+      ...loaded,
+      format: "module",
+      source: ts.transpileModule(String(loaded.source), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText,
+    };
+  },
+});
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const agenda = await import("../src/core/agenda.ts");
+const { agendaPage, proposalCard } = await import("../src/hub/pages/agenda.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const originalInvoke = internals.invoke;
+const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+
+const proposal = (over = {}) => ({
+  id: "ev-1",
+  token: "tok-1",
+  origin: "whatsapp",
+  from: "Ana Sintetica",
+  excerpt: "Reunião terça 15h?",
+  title: "Reunião",
+  date: "2026-12-08",
+  time: "15:00",
+  dateNote: null,
+  timeNote: null,
+  durationMin: 30,
+  zone: null,
+  startMs: 1_796_752_800_000,
+  complete: true,
+  ts: 1_700_000_000_000,
+  ...over,
+});
+
+test("os dias, os fusos e as notas de ambiguidade em português", () => {
+  setLanguage("pt-BR");
+  try {
+    // 08/12/2026 18:00 UTC = 15:00 em São Paulo.
+    const ms = Date.UTC(2026, 11, 8, 18, 0);
+    assert.equal(agenda.clockIn(ms, "America/Sao_Paulo"), "15:00");
+    assert.equal(agenda.dateIn(ms, "America/Sao_Paulo"), "2026-12-08");
+    assert.equal(agenda.clockIn(ms, "+02:00"), "20:00");
+    assert.equal(agenda.dayTitle("2026-12-08"), "terça, 08/12");
+    assert.equal(agenda.addDays("2026-12-31", 1), "2027-01-01");
+    assert.equal(agenda.mondayOf("2026-12-06"), "2026-11-30");
+    assert.equal(agenda.visibleDays("week", "2026-12-08").length, 7);
+    assert.deepEqual(agenda.visibleDays("day", "2026-12-08"), ["2026-12-08"]);
+    const ev = { id: "g1", source: "google", title: "Call", startMs: ms, endMs: ms + 3_600_000, allDay: false, tz: "America/New_York" };
+    assert.equal(agenda.whenLabel(ev), "15:00–16:00 (13:00 em New York)");
+    assert.equal(agenda.whenLabel({ ...ev, tz: "America/Sao_Paulo" }), "15:00–16:00");
+    assert.equal(agenda.whenLabel({ ...ev, allDay: true }), "Dia inteiro");
+    assert.equal(agenda.eventsOfDay([ev], "2026-12-08").length, 1);
+    assert.equal(agenda.eventsOfDay([ev], "2026-12-09").length, 0);
+    assert.equal(agenda.sourceNote({ id: "calcom", label: "Cal.com", state: "not_connected" }), "não conectada");
+    assert.equal(agenda.sourceNote({ id: "google", label: "Google", state: "ok" }), null);
+    assert.match(agenda.ambiguityNote("semana", "date"), /Qual semana/);
+    assert.match(agenda.ambiguityNote("manha_ou_tarde", "time"), /Manhã ou tarde/);
+    assert.deepEqual(agenda.parseGuests("a@x.com, b@y.com;  c@z.com"), ["a@x.com", "b@y.com", "c@z.com"]);
+    assert.equal(agenda.cardReady("Reunião", "2026-12-08", "15:00"), true);
+    assert.equal(agenda.cardReady("Reunião", "", "15:00"), false);
+    assert.equal(agenda.createLabel([]), "Criar no Google Agenda");
+    assert.equal(agenda.createLabel(["a@x.com"]), "Criar e convidar 1");
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("os blocos do plano andam de 15 em 15 min e saem do dia útil ou se sobrepõem só no aviso", () => {
+  const plan = { windowStartMs: 1000 * 60 * 60, windowEndMs: 1000 * 60 * 60 * 5 };
+  const a = { taskId: "a", title: "A", startMs: 1000 * 60 * 60, endMs: 1000 * 60 * 90 };
+  const b = { taskId: "b", title: "B", startMs: 1000 * 60 * 90, endMs: 1000 * 60 * 120 };
+  assert.equal(agenda.blocksFit(plan, [a, b], []), true);
+  assert.equal(agenda.blocksFit(plan, [a, agenda.shiftBlock(b, -1)], []), false, "sobrepõe o bloco vizinho");
+  assert.equal(agenda.blocksFit(plan, [agenda.shiftBlock(a, -1)], []), false, "sai antes do dia útil");
+  const ev = { id: "e", source: "google", title: "E", startMs: 1000 * 60 * 100, endMs: 1000 * 60 * 110, allDay: false, tz: null };
+  assert.equal(agenda.blocksFit(plan, [a, b], [ev]), false, "sobrepõe um evento");
+});
+
+test("a página mostra a fonte desconectada, os dias, e nada é criado só de abrir", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const seen = [];
+  const now = Date.now();
+  internals.invoke = async (cmd) => {
+    seen.push(cmd);
+    if (cmd === "agenda_view") {
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [
+          { id: "google", label: "Google Agenda", state: "ok" },
+          { id: "calcom", label: "Cal.com", state: "not_connected" },
+        ],
+        events: [{ id: "google:1", source: "google", title: "Dentista Sintetico", startMs: now, endMs: now + 3_600_000, allDay: false, tz: null }],
+      };
+    }
+    if (cmd === "agenda_proposals") return [proposal()];
+    return undefined;
+  };
+  const page = root();
+  await agendaPage(page, makeCtx());
+  await flush();
+  const text = page.textContent;
+  assert.match(text, /Cal\.com: não conectada/);
+  assert.match(text, /Dentista Sintetico/);
+  assert.match(text, /Reunião terça 15h\?/);
+  assert.ok(!seen.some((c) => c === "agenda_create" || c === "agenda_plan_accept"), "abrir a página não cria nada");
+  assert.ok(page.find("button").some((b) => b.textContent === "Planejar o dia"));
+});
+
+test("o cartão cria só no clique; data ambígua fica vazia e com convidados pede o clique de novo", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const created = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "agenda_create") {
+      created.push(args.input);
+      return { created: { id: "g9", link: null }, error: null, token: null };
+    }
+    return undefined;
+  };
+  // Ambígua: sem data, o botão fica desligado e o motivo aparece.
+  const vague = proposalCard(proposal({ date: null, dateNote: "semana", complete: false, startMs: null }), () => {});
+  assert.match(vague.textContent, /Qual semana/);
+  const vagueCreate = vague.find("button").find((b) => b.textContent === "Criar no Google Agenda");
+  assert.equal(vagueCreate.disabled, true);
+  vagueCreate.fire("click");
+  await flush();
+  assert.equal(created.length, 0, "sem data não sai pedido");
+
+  // Clara: nada é criado até o clique.
+  const card = proposalCard(proposal(), () => {});
+  await flush();
+  assert.equal(created.length, 0, "o cartão sozinho não cria");
+  const create = card.find("button").find((b) => b.textContent === "Criar no Google Agenda");
+  assert.notEqual(create.disabled, true);
+
+  // Com convidados: o botão muda e só liga depois da confirmação dos convidados.
+  const guests = card.find("input").find((i) => i.getAttribute("aria-label") === "Convidados (e-mails, opcional)");
+  guests.value = "ana@exemplo.com";
+  guests.fire("input");
+  const invite = card.find("button").find((b) => b.textContent === "Criar e convidar 1");
+  assert.equal(invite.disabled, true, "convidados pedem a confirmação");
+  invite.fire("click");
+  await flush();
+  assert.equal(created.length, 0);
+  const box = card.find("input").find((i) => i.getAttribute("type") === "checkbox");
+  box.checked = true;
+  box.fire("change");
+  assert.notEqual(invite.disabled, true);
+  invite.fire("click");
+  await flush();
+  assert.equal(created.length, 1);
+  assert.deepEqual(
+    { id: created[0].id, token: created[0].token, confirmed: created[0].confirmed, guestsConfirmed: created[0].guestsConfirmed, guests: created[0].guests },
+    { id: "ev-1", token: "tok-1", confirmed: true, guestsConfirmed: true, guests: ["ana@exemplo.com"] },
+  );
+});

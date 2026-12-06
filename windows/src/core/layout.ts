@@ -30,7 +30,8 @@ export type IslandViewName =
   | "wardrobe"
   | "update"
   | "whatsNew"
-  | "launch";
+  | "launch"
+  | "painel";
 
 export type BotStateName =
   | "idle"
@@ -112,6 +113,9 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   taskCapture: { height: 192, botX: 60, botY: null, botDiameter: 52, agentMode: "none" },
   taskConfirm: { height: 292, botX: 56, botY: 56, botDiameter: 48, agentMode: "none" },
   taskReminder: { height: 204, botX: 56, botY: null, botDiameter: 50, agentMode: "none" },
+  // O painel grande: a ilha cresce (o tamanho vem do monitor, ver Island.painelSize) e o personagem
+  // fica no canto de cima, à esquerda. A altura daqui só ordena "cresceu" de "encolheu".
+  painel: { height: 1000, botX: 84, botY: 78, botDiameter: 88, agentMode: "none" },
 };
 
 // The upload views above are only the fallback geometry. Once a file is actually

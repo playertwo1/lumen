@@ -229,6 +229,24 @@ impl ToolRegistry {
             .register_and_enable(ping_tool())
             .expect("definição padrão de ping deve ser válida");
         super::tools::register_m2(&mut registry);
+        // J2.4: "Aprovar" do quadro de conversas. Risco alto; só existe para o clique no cartão.
+        registry
+            .register_and_enable(crate::whatsapp::aprovar::tool())
+            .expect("definição de aprovar resposta deve ser válida");
+        // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
+        crate::orbit::register(&mut registry);
+        // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).
+        registry
+            .register_and_enable(super::chat_bridge::ask_tool())
+            .expect("definição de perguntar ao dono deve ser válida");
+        // J9.5: `propor_rotina`. Risco baixo (só guarda a proposta em memória); só no chat do Lumen.
+        registry
+            .register_and_enable(crate::rotinas::propor_tool())
+            .expect("definição de propor rotina deve ser válida");
+        // J10.1 a J10.3: buscar (baixo), propor (baixo, não grava) e concluir (médio) tarefas.
+        crate::tasks::ferramentas::register(&mut registry);
+        // J11.1: `delegar_codigo`. Risco médio fixo; só no chat do Lumen (capacidade própria).
+        crate::delegar::register(&mut registry);
         registry
     }
 
@@ -280,6 +298,16 @@ impl ToolRegistry {
     /// Indica se uma ferramenta existe e está explicitamente habilitada.
     pub fn is_enabled(&self, id: &str) -> bool {
         self.tools.contains_key(id) && self.enabled.contains(id)
+    }
+
+    /// A definição de uma ferramenta habilitada, sem olhar a disponibilidade neste instante: serve
+    /// para validar argumentos (rotinas, J9.5). Executar continua passando por `get_if_available`.
+    pub fn definition(&self, id: &str) -> Option<Arc<ToolDefinition>> {
+        if self.enabled.contains(id) {
+            self.tools.get(id).map(Arc::clone)
+        } else {
+            None
+        }
     }
 
     /// Lista apenas as ferramentas habilitadas cujo `check_availability` retorna `Available`.

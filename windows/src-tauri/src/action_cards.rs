@@ -288,13 +288,13 @@ pub struct ActionCardStore {
     executor: Arc<dyn ActionExecutor>,
 }
 
-fn random_hex(bytes: usize) -> Result<String, CardError> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String, CardError> {
     let mut buf = vec![0u8; bytes];
     SystemRandom::new().fill(&mut buf).map_err(|_| CardError::Internal)?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn tokens_match(a: &str, b: &str) -> bool {
+pub(crate) fn tokens_match(a: &str, b: &str) -> bool {
     a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 

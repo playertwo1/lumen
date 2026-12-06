@@ -2,7 +2,7 @@
 // Mac's tests/ShortcutTests.swift) and what the island does with them
 // (src/island/shortcuts.ts), driven through the real bridge.
 
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { calls, emit, sent } from "./tauri.mjs";
@@ -13,6 +13,7 @@ import {
 } from "../src/core/shortcuts.ts";
 import { registerShortcutHandlers, runGlobalShortcut, runIslandKey } from "../src/island/shortcuts.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { Sound } from "../src/core/sound.ts";
 
 const MAC_IDS = [
   "toggleIsland", "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow",
@@ -330,9 +331,30 @@ test("the front window from Ctrl+Alt+F rides with the next question, in the chat
 
 test("Ctrl+Alt+F with no window to attach changes nothing", () => {
   State.windowContext = null;
-  emit("window-context", null);
-  assert.equal(State.windowContext, null);
-  assert.deepEqual(did, ["emote:annoyed"]);
+  const sound = mock.method(Sound, "play", () => {});
+  try {
+    emit("window-context", null);
+    assert.equal(State.windowContext, null);
+    assert.deepEqual(did, ["emote:annoyed"]);
+    // Desktop, taskbar or Coucou itself in front: Mochi frowns and the error sound plays.
+    assert.deepEqual(sound.mock.calls.map((c) => c.arguments[0]), ["error"]);
+  } finally {
+    sound.mock.restore();
+  }
+});
+
+test("Ctrl+Alt+F in a browser carries the address, in another app only app and title", () => {
+  State.windowContext = null;
+  const sound = mock.method(Sound, "play", () => {});
+  try {
+    emit("window-context", { kind: "window", appName: "Edge", title: "Docs", url: "https://example.com/a" });
+    assert.deepEqual(State.windowContext, { appName: "Edge", title: "Docs", url: "https://example.com/a" });
+    emit("window-context", { kind: "window", appName: "Notepad", title: "notes.txt", url: null });
+    assert.deepEqual(State.windowContext, { appName: "Notepad", title: "notes.txt", url: null });
+    assert.deepEqual(sound.mock.calls.map((c) => c.arguments[0]), ["approve", "approve"]);
+  } finally {
+    sound.mock.restore();
+  }
 });
 
 test("a global shortcut arrives as an event and opens the chat", () => {

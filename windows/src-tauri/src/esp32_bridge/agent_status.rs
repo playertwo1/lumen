@@ -196,9 +196,19 @@ impl ProviderStore {
             })
             .count();
 
+        // Espera ou erro antigo (mais de 2 min) cai abaixo de quem está trabalhando: com o corte
+        // em PUBLIC_JOB_LIMIT, sessões paradas há uma hora escondiam as que estavam rodando.
+        let display_priority = |j: &AgentJob| {
+            let p = state_priority(&j.state);
+            if (j.state == "waiting" || j.state == "error") && j.updated_ms > 120_000 {
+                p - 3
+            } else {
+                p
+            }
+        };
         public_jobs.sort_by(|a, b| {
-            let pa = state_priority(&a.state);
-            let pb = state_priority(&b.state);
+            let pa = display_priority(a);
+            let pb = display_priority(b);
             pb.cmp(&pa)
                 .then_with(|| a.updated_ms.cmp(&b.updated_ms))
                 .then_with(|| a.task_id.cmp(&b.task_id))
@@ -725,7 +735,12 @@ where
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // file_type() vem da própria listagem; path.is_dir() faria um stat por arquivo
+        // (milhares em ~/.claude/projects, centenas de ms por pedido no Windows).
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
             collect_files_matching(&path, filter, files);
         } else if filter(&path) {
             if let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) {
@@ -2000,6 +2015,32 @@ mod tests {
             normalize_model("gpt-4-0125-preview").as_deref(),
             Some("GPT-4 PREVIEW")
         );
+    }
+
+    #[test]
+    fn stale_waiting_does_not_hide_working_jobs() {
+        let now = 10_000_000;
+        let mut store = ProviderStore::default();
+        let ev = |id: &str, state: &str, at: i64| Event {
+            state: state.to_string(),
+            activity: None,
+            task_id: id.to_string(),
+            project: None,
+            model: None,
+            effort: None,
+            order_at_ms: at,
+        };
+        for i in 0..4 {
+            store.apply(ev(&format!("velho{i}"), "waiting", now - 3_600_000 + i));
+        }
+        store.apply(ev("recente", "waiting", now - 30_000));
+        store.apply(ev("roda1", "working", now - 5_000));
+        store.apply(ev("roda2", "working", now - 1_000));
+
+        let snap = store.snapshot(now);
+        let ids: Vec<&str> = snap.jobs.iter().map(|j| j.task_id.as_str()).collect();
+        assert_eq!(ids, ["recente", "roda2", "roda1", "velho3"]);
+        assert_eq!(snap.active_count, 3);
     }
 
     #[test]

@@ -12,13 +12,20 @@
 // The island draws what `IslandView` says (src/views/whatsapp.ts), Settings what `SettingsView`
 // says (src/settings/whatsapp.ts); both only ever see status codes, which they translate.
 
+pub mod aprovar;
 pub mod archive;
+pub mod citacao;
 pub mod gateway;
 pub mod install;
+pub mod kanban;
 pub mod model;
+pub mod pessoal;
 pub mod prefs;
 pub mod process;
 pub mod provider;
+pub mod resposta;
+pub mod store;
+pub mod voz;
 pub mod webhook;
 
 use std::collections::HashSet;
@@ -346,6 +353,9 @@ fn webhook_secret() -> String {
 
 /// Called once at launch.
 pub fn start(app: &AppHandle, active_integrations: &[String]) {
+    // O WhatsApp pessoal (J1) é outro controlador: o do Orbit abaixo não muda.
+    crate::chat_proprio::start(app);
+    pessoal::start(app);
     let _ = APP.set(app.clone());
     {
         let mut c = ctl();
@@ -373,6 +383,7 @@ pub fn sync(active_integrations: &[String]) {
 
 /// Coucou quits: GOWA goes with it, and so does everything in memory.
 pub fn shutdown() {
+    pessoal::shutdown();
     {
         let mut c = ctl();
         c.generation += 1;
@@ -435,7 +446,7 @@ fn begin() {
         (c.generation, c.prefs.port, kind)
     };
     // The Orbit bridge posts nothing: no port to open, Coucou polls it.
-    if kind != Kind::Orbit {
+    if matches!(kind, Kind::Gowa | Kind::Openwa) {
         start_listener(gen, port, kind, secret);
     }
     spawn_ticker(gen);

@@ -362,6 +362,25 @@ impl SyncStore {
         Ok(removed)
     }
 
+    /// J10.7: a lápide fica enquanto está na outbox ou tem conflito aberto.
+    pub fn holds_item(&self, entity_id: &str) -> bool {
+        self.state.outbox.iter().any(|e| e.envelope.entity_id == entity_id)
+            || self.state.conflicts.values().any(|c| c.entity_id == entity_id)
+    }
+
+    /// J10.7: o estado do sync que só servia à lápide que saiu.
+    pub fn forget_items(&mut self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        for id in ids {
+            self.state.base_copies.remove(id);
+            self.state.extra_fields.remove(id);
+            self.state.item_meta.remove(id);
+        }
+        self.persist()
+    }
+
     pub fn clear_conflicts_for_entity(&mut self, entity_id: &str) {
         self.state.conflicts.retain(|_, c| c.entity_id != entity_id);
     }
@@ -1061,6 +1080,17 @@ fn apply_pulled_batch(
                     .get(id)
                     .is_some_and(|b| local_opt.as_ref().is_some_and(|l| b.version == l.version));
 
+                // J10.7: tarefa que o PC não conhece com envelope de 90 dias ou mais é a de uma
+                // lápide já limpa (ou algo tão velho quanto): não ressuscita.
+                if local_opt.is_none()
+                    && rfc3339_ms(Some(&envelope.updated_at))
+                        .is_some_and(|ms| now_ms.saturating_sub(ms) >= NINETY_DAYS_MS)
+                {
+                    sync.record_applied(envelope.mutation_id.clone(), now_ms);
+                    max_seq = max_seq.max(*seq);
+                    continue;
+                }
+
                 match local_opt {
                     None => {
                         store.upsert_remote(remote_item.clone())?;
@@ -1725,6 +1755,14 @@ fn collect_subtask_order(
     order
 }
 
+/// J10.7: tira as lápides de 90 dias ou mais (menos as presas na outbox ou num conflito aberto) e,
+/// na mesma passada, o estado do sync que só servia a elas. Rodar duas vezes não muda nada.
+pub fn purge_old_tombstones(store: &mut TaskStore, sync: &mut SyncStore, now_ms: i64) -> Result<usize, String> {
+    let saem = store.purge_tombstones(now_ms, NINETY_DAYS_MS, |id| sync.holds_item(id))?;
+    sync.forget_items(&saem)?;
+    Ok(saem.len())
+}
+
 fn should_sync_in_snapshot(item: &TodoItem, now_ms: i64) -> bool {
     if !item.is_tombstoned() {
         return true;
@@ -2089,6 +2127,142 @@ mod tests {
         assert_eq!(entry.envelope.new_version, 2);
         assert_ne!(entry.envelope.mutation_id, m1);
         assert_eq!(entry.envelope.payload["text"], "Comprar café em grãos");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    // ── J10.7: lápides ───────────────────────────────────────────────────────
+
+    const DIA: i64 = 86_400_000;
+
+    fn lapide(id: &str, apagada_ms: i64) -> TodoItem {
+        let mut item = sample_item(id, "Synthetic", 2);
+        item.deleted_at = Some(iso_utc(apagada_ms));
+        item
+    }
+
+    fn com_estado(sync: &mut SyncStore, item: &TodoItem) {
+        sync.state.base_copies.insert(item.id.clone(), item.clone());
+        sync.state.item_meta.insert(item.id.clone(), ItemSyncMeta::default());
+        let mut extras = BTreeMap::new();
+        extras.insert("futuro".to_string(), Value::from(1));
+        sync.state.extra_fields.insert(item.id.clone(), extras);
+    }
+
+    #[test]
+    fn lapides_de_91_dias_saem_e_as_de_89_ficam_com_o_estado_do_sync() {
+        let dir = temp_dir("lapides");
+        let now = 1_796_569_200_000;
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        let velha = lapide("velha", now - 91 * DIA);
+        let nova = lapide("nova", now - 89 * DIA);
+        let viva = sample_item("viva", "Synthetic", 1);
+        for item in [&velha, &nova, &viva] {
+            store.upsert_remote(item.clone()).unwrap();
+            com_estado(&mut sync, item);
+        }
+
+        assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 1);
+        assert!(store.find_any("velha").is_none());
+        assert!(store.find_any("nova").is_some());
+        assert_eq!(store.find_any("viva"), Some(&viva));
+        for mapa_tem in [
+            sync.state.base_copies.contains_key("velha"),
+            sync.state.item_meta.contains_key("velha"),
+            sync.state.extra_fields.contains_key("velha"),
+        ] {
+            assert!(!mapa_tem);
+        }
+        assert!(sync.state.base_copies.contains_key("nova"));
+        assert!(sync.state.base_copies.contains_key("viva"));
+
+        // Rodar de novo, e carregar do disco, não muda nada.
+        assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 0);
+        let mut store2 = TaskStore::load_at(dir.clone());
+        let mut sync2 = SyncStore::load_at(dir.clone());
+        assert_eq!(purge_old_tombstones(&mut store2, &mut sync2, now).unwrap(), 0);
+        assert_eq!(store2.all_items().len(), 2);
+        assert!(!sync2.state.item_meta.contains_key("velha"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lapide_na_outbox_ou_com_conflito_aberto_fica() {
+        let dir = temp_dir("lapides-presas");
+        let now = 1_796_569_200_000;
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        let na_outbox = lapide("na-outbox", now - 120 * DIA);
+        let em_conflito = lapide("em-conflito", now - 120 * DIA);
+        for item in [&na_outbox, &em_conflito] {
+            store.upsert_remote(item.clone()).unwrap();
+        }
+        sync.enqueue_local_mutation(&na_outbox, 1, now).unwrap();
+        sync.state.conflicts.insert(
+            "em-conflito:text".into(),
+            TaskTextConflict {
+                id: "em-conflito:text".into(),
+                entity_id: "em-conflito".into(),
+                field: "text".into(),
+                local_text: "A".into(),
+                remote_text: "B".into(),
+                winner_side: "remote".into(),
+                winner_text: "B".into(),
+                loser_text: "A".into(),
+                local_updated_at: iso_utc(now - 120 * DIA),
+                remote_updated_at: iso_utc(now - 120 * DIA),
+                conflict_state: "open".into(),
+            },
+        );
+
+        assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 0);
+        assert!(store.find_any("na-outbox").is_some());
+        assert!(store.find_any("em-conflito").is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn envelope_de(item: &TodoItem, updated_ms: i64) -> PulledItem {
+        PulledItem::Task {
+            seq: 1,
+            envelope: SyncEnvelope {
+                contract_version: 1,
+                mutation_id: new_uuid_v4(),
+                device_id: "celular-sintetico".into(),
+                origin_role: "phone".into(),
+                entity_type: "task".into(),
+                entity_id: item.id.clone(),
+                base_version: 0,
+                new_version: item.version,
+                updated_at: iso_utc(updated_ms),
+                payload: serialize_task_payload(item, None),
+            },
+            item: item.clone(),
+            extra_fields: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn envelope_remoto_antigo_nao_ressuscita_a_tarefa_limpa() {
+        let dir = temp_dir("lapides-ressurreicao");
+        let now = 1_796_569_200_000;
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        store.upsert_remote(lapide("limpa", now - 95 * DIA)).unwrap();
+        assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 1);
+
+        // A versão viva da tarefa, de antes de ela ser apagada, chega atrasada.
+        let viva_antiga = sample_item("limpa", "Synthetic", 1);
+        let pulled = vec![envelope_de(&viva_antiga, now - 100 * DIA)];
+        let out = apply_pulled_batch(&mut store, &mut sync, &pulled, now).unwrap();
+        assert!(!out.changed_tasks);
+        assert!(store.find_any("limpa").is_none());
+        assert_eq!(out.max_seq, 1);
+
+        // Uma tarefa nova de verdade (envelope recente) continua entrando.
+        let nova = sample_item("nova-remota", "Synthetic", 1);
+        let out = apply_pulled_batch(&mut store, &mut sync, &[envelope_de(&nova, now - DIA)], now).unwrap();
+        assert!(out.changed_tasks);
+        assert!(store.find_any("nova-remota").is_some());
         let _ = fs::remove_dir_all(dir);
     }
 

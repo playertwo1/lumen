@@ -1,6 +1,6 @@
 # Spec — L9: Ponte nativa do Lumen com a placa ESP32-S3 AMOLED
 
-**Data:** 2026-11-27 · **Etapa:** [L9](../roadmap/l9-placa-esp32.md) · **Referência do firmware:** `esp32-s3-amoled-2-16` (`firmware/main/hub.c`, `firmware/main/extras.c`, `tools/lumen_bridge/README.md`, `tools/tokenserver/README.md`)
+**Data:** 2026-11-27 · **Etapa:** [L9](../../arquivadas/etapas/l9-placa-esp32.md) · **Referência do firmware:** `esp32-s3-amoled-2-16` (`firmware/main/hub.c`, `firmware/main/extras.c`, `tools/lumen_bridge/README.md`, `tools/tokenserver/README.md`)
 
 ## 1. Objetivo
 

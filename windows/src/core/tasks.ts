@@ -453,55 +453,101 @@ function asPriority(value: unknown): TodoPriority {
   return "normal";
 }
 
+/** Um item de proposta normalizado; `null` sem título. Datas só ficam se forem `explicit` e válidas. */
+function parseProposalObject(raw: Record<string, unknown>, fallbackId: string): TodoProposal | null {
+  const title = typeof raw.title === "string"
+    ? raw.title.trim()
+    : typeof raw.text === "string"
+      ? raw.text.trim()
+      : "";
+  if (!title) return null;
+  let date_state = asProposalState(raw.date_state);
+  let due_date = typeof raw.due_date === "string" && isValidIsoDate(raw.due_date) ? raw.due_date : null;
+  if (date_state !== "explicit" || !due_date) {
+    due_date = null;
+    if (date_state === "explicit") date_state = "unspecified";
+  }
+  let time_state = asProposalState(raw.time_state);
+  let due_time = typeof raw.due_time === "string" && isValidClockTime(raw.due_time) ? raw.due_time : null;
+  if (time_state !== "explicit" || !due_time) {
+    due_time = null;
+    if (time_state === "explicit") time_state = "unspecified";
+  }
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : fallbackId,
+    title,
+    date_state,
+    due_date,
+    date_phrase: date_state === "ambiguous" && typeof raw.date_phrase === "string" ? raw.date_phrase : null,
+    time_state,
+    due_time,
+    time_phrase: time_state === "ambiguous" && typeof raw.time_phrase === "string" ? raw.time_phrase : null,
+    priority: asPriority(raw.priority),
+  };
+}
+
+/** J10.2: no máximo tantos itens num cartão de várias tarefas. */
+export const MAX_CHAT_PROPOSALS = 10;
+
 /**
  * Extrai um bloco ```lumen-todo { ... } ``` da resposta do chat sem inventar datas/horas
- * quando o estado estiver `ambiguous` ou `unspecified`.
+ * quando o estado estiver `ambiguous` ou `unspecified`. Um objeto só é o cartão de uma tarefa
+ * (formato de antes da J10); `{"itens":[…]}` é a lista da ferramenta `tarefas_propor` (J10.2).
  */
 export function splitTodoProposal(markdown: string): {
   text: string;
   proposal: TodoProposal | null;
+  proposals: TodoProposal[];
   isAmbiguous: boolean;
 } {
+  const none = { text: markdown, proposal: null, proposals: [], isAmbiguous: false };
   const match = markdown.match(TODO_FENCE_RE);
-  if (!match) {
-    return { text: markdown, proposal: null, isAmbiguous: false };
-  }
+  if (!match) return none;
   const stripped = markdown.replace(match[0], "").replace(/\n{3,}/g, "\n\n").trim();
   try {
     const raw = JSON.parse(match[1].trim()) as Record<string, unknown>;
-    const title = typeof raw.title === "string"
-      ? raw.title.trim()
-      : typeof raw.text === "string"
-        ? raw.text.trim()
-        : "";
-    if (!title) {
-      return { text: markdown, proposal: null, isAmbiguous: false };
+    if (Array.isArray(raw.itens)) {
+      const stamp = Date.now();
+      const proposals = raw.itens
+        .slice(0, MAX_CHAT_PROPOSALS)
+        .map((item, i) => (item && typeof item === "object" ? parseProposalObject(item as Record<string, unknown>, `chat-${stamp}-${i}`) : null))
+        .filter((p): p is TodoProposal => p !== null);
+      if (proposals.length === 0) return none;
+      return { text: stripped, proposal: null, proposals, isAmbiguous: proposals.some(isAmbiguousProposal) };
     }
-    let date_state = asProposalState(raw.date_state);
-    let due_date = typeof raw.due_date === "string" && isValidIsoDate(raw.due_date) ? raw.due_date : null;
-    if (date_state !== "explicit" || !due_date) {
-      due_date = null;
-      if (date_state === "explicit") date_state = "unspecified";
-    }
-    let time_state = asProposalState(raw.time_state);
-    let due_time = typeof raw.due_time === "string" && isValidClockTime(raw.due_time) ? raw.due_time : null;
-    if (time_state !== "explicit" || !due_time) {
-      due_time = null;
-      if (time_state === "explicit") time_state = "unspecified";
-    }
-    const proposal: TodoProposal = {
-      id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `chat-${Date.now()}`,
-      title,
-      date_state,
-      due_date,
-      date_phrase: date_state === "ambiguous" && typeof raw.date_phrase === "string" ? raw.date_phrase : null,
-      time_state,
-      due_time,
-      time_phrase: time_state === "ambiguous" && typeof raw.time_phrase === "string" ? raw.time_phrase : null,
-      priority: asPriority(raw.priority),
-    };
-    return { text: stripped, proposal, isAmbiguous: isAmbiguousProposal(proposal) };
+    const proposal = parseProposalObject(raw, `chat-${Date.now()}`);
+    if (!proposal) return none;
+    return { text: stripped, proposal, proposals: [], isAmbiguous: isAmbiguousProposal(proposal) };
   } catch {
-    return { text: markdown, proposal: null, isAmbiguous: false };
+    return none;
   }
+}
+
+/** J10.5: uma linha do resultado real, montada pelo Rust a partir do `verify`. */
+export interface ReceiptLine {
+  ok: boolean;
+  texto: string;
+}
+
+const RECEIPT_FENCE_RE = /```lumen-recibo\s*\r?\n([\s\S]*?)```/g;
+
+/** Separa da resposta os blocos ```lumen-recibo``` (o Rust tira os do modelo antes de pôr o dele). */
+export function splitReceipt(markdown: string): { text: string; lines: ReceiptLine[] } {
+  const lines: ReceiptLine[] = [];
+  const text = markdown.replace(RECEIPT_FENCE_RE, (_all, body: string) => {
+    try {
+      const raw = JSON.parse(body.trim()) as { linhas?: unknown };
+      if (Array.isArray(raw.linhas)) {
+        for (const l of raw.linhas) {
+          if (l && typeof l === "object" && typeof (l as ReceiptLine).texto === "string") {
+            lines.push({ ok: (l as ReceiptLine).ok === true, texto: (l as ReceiptLine).texto });
+          }
+        }
+      }
+    } catch {
+      // Bloco ilegível: não vira linha, e sai do texto do mesmo jeito.
+    }
+    return "";
+  }).replace(/```lumen-recibo[\s\S]*$/, "").replace(/\n{3,}/g, "\n\n").trim();
+  return { text, lines };
 }

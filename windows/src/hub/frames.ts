@@ -18,6 +18,24 @@ export function shouldAnimate(live: number, pageVisibility: string, windowShown:
   return live > 0 && windowShown && pageVisibility === "visible";
 }
 
+/** Frames a second the canvases are drawn at behind other windows. With the
+ *  focus there is no limit: every animation frame is drawn, at the screen's
+ *  rate (up to 120 Hz; D34). Hidden windows draw nothing (`shouldAnimate`). */
+export const FPS_BACKGROUND = 10;
+
+/** Milliseconds between two drawn frames: 0 with the focus (every frame). */
+export function frameInterval(focused: boolean): number {
+  return focused ? 0 : 1000 / FPS_BACKGROUND;
+}
+
+/** Whether the animation frame at `now` is drawn: one `interval` after the
+ *  last drawn one, give or take a quarter of a 60 Hz frame, so that a 60 Hz
+ *  screen draws one frame in six behind other windows even when they jitter.
+ *  With `interval` 0 every frame is due. */
+export function frameDue(now: number, lastDrawn: number, interval: number): boolean {
+  return now - lastDrawn >= interval - 4;
+}
+
 /** Whether a canvas at `box` shows at least one pixel of a `width`×`height`
  *  viewport: one scrolled out of the page, or not laid out, is not drawn. */
 export function onScreen(box: Box, width: number, height: number): boolean {

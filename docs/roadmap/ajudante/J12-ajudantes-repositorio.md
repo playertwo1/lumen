@@ -1,0 +1,28 @@
+# J12 — Ajudantes de repositório e nível Autônomo
+
+**Estado:** Condicional a CP8. **Checkpoint:** CP12. **Índice:** [Lumen ajudante](../ajudante.md).
+
+**Resultado:** três ajudantes (revisor de PR, triagem de issue, conserta CI) trabalham numa worktree sem rede além do provedor do modelo; o que fazem vira rascunho com clique, ou é publicado sozinho e avisado depois nos repositórios em que o dono ligou o Autônomo. Ideia dos Mochis de repositório do upstream.
+
+**Pré-requisito:** CP8 com decisão "seguir".
+
+## Subfases
+- [ ] **J12.0** Equipe GitHub do Lúmen, primeira subfase (decisão do dono de 2026-12-06): retomar o branch `dot/equipe-github-coucou-openbot-v1` do [PR #26](https://github.com/playertwo1/lumen/pull/26) "Equipe GitHub do Lúmen: abrir PR em rascunho com aprovação". O código já está feito: pílula GitHub → Nova PR em rascunho, token fine-grained dedicado no Credential Manager, prévia e aprovação de risco alto na ilha sem "Sempre permitir", sem push nem merge, recibo com link verificado. Falta pôr o branch em dia com a main, rodar os testes Rust (`cargo test --lib`) e fazer um POST real de PR em rascunho, que nunca rodaram. O PR #26 será fechado e o branch fica guardado; a entrega sai por um PR novo. (D7, D23)
+- [ ] **J12.1** Tela de ajudantes: liga cada ajudante por repositório e liga/desliga o Autônomo por repositório. (D7, D8)
+- [ ] **J12.2** Execução numa git worktree própria com o CLI oficial escolhido pela cota; dentro dela, nenhuma rede além do provedor do modelo: sem `git push`, `gh`, `curl`. (D7, D9, D23)
+- [ ] **J12.3** Revisor de PR: revisa cada PR novo com o diff na entrada, no idioma do PR; limite de turnos e tempo por revisão definido na spec. (D8)
+- [ ] **J12.4** Triagem de issue: responde cada issue nova (o que falta, duplicada). (D8)
+- [ ] **J12.5** Conserta CI: quando o CI da main falha, investiga e deixa um PR rascunho com a correção. (D8)
+- [ ] **J12.6** Publicação pelo Lumen com o `gh` do dono: rascunho com clique; no Autônomo, publica sozinho, até 10 comentários por repositório por dia, com uma linha dizendo que foi escrito pelo assistente, e avisa no chat próprio e no kanban (Feito, com link). (D7, D23)
+- [ ] **J12.7** Nunca, nem no Autônomo: merge, push na main, aprovar PR, fechar issue, apagar branch, enviar e-mail. (D7)
+
+## Referências (decisão do dono de 2026-12-06)
+Os PRs de spec do OpenBot serão fechados; o texto fica nos branches. Reaproveitar, sem novo executor:
+- [PR #21](https://github.com/playertwo1/lumen/pull/21) "Cartões de ação com prévia e recibo" (branch `dot/openbot-01-cartoes-de-acao`): estados proposto → aguardando → permitido/negado/expirado → executando → confirmado/falhou/indeterminado, sempre com recibo.
+- [PR #23](https://github.com/playertwo1/lumen/pull/23) "Fila «Precisa de você»" (branch `dot/openbot-03-fila-precisa-de-voce`): uma fila única de decisões por origem, sessão e request.
+- Sobreposição: o vigia de CI da [J9.9](J9-resumo-vigias.md) e a aba Agentes da ilha grande (PR #46) já cobrem parte disso. Reaproveitá-los em vez de duplicar.
+
+## Aceite (CP12)
+- Testes: worktree sem acesso a `gh`/`git push`; repositório sem Autônomo nunca publica sem clique; 11º comentário do dia vira rascunho; nenhuma das ações proibidas existe no código de publicação.
+- J12.0: testes Rust do branch do PR #26 passam depois de atualizado com a main; o POST real abre um PR em rascunho só depois do clique de risco alto, sem push nem merge, e o recibo traz o link verificado.
+- Real: o dono liga o Autônomo num repositório de teste e confere uma review e uma resposta de issue publicadas e avisadas. Fica aberto até o relato.

@@ -933,3 +933,84 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
   assert.equal(sent("tasks_toggle_subtask").length, 1);
   assert.equal(inspector.querySelector(".hub-input").value, "Preparar pauta final da semana");
 });
+
+// ── J10: tarefas pelo chat ───────────────────────────────────────────────────
+
+const { chatTodoListCard } = await import("../src/views/tasks.ts");
+const { splitReceipt } = await import("../src/core/tasks.ts");
+const { filterAttachables } = await import("../src/views/attach.ts");
+
+function listFence(itens) {
+  return ["Veja:", "```lumen-todo", JSON.stringify({ itens }), "```"].join("\n");
+}
+
+test("J10.2: o bloco de um item continua abrindo o cartão de uma tarefa", () => {
+  const md = ["Ok.", "```lumen-todo", JSON.stringify({ title: "Pagar guia", date_state: "unspecified", time_state: "unspecified" }), "```"].join("\n");
+  const out = splitTodoProposal(md);
+  assert.equal(out.proposal.title, "Pagar guia");
+  assert.deepEqual(out.proposals, []);
+});
+
+test("J10.2: uma lista vira várias propostas, corta em 10 e só a ambígua fica marcada como ambígua", () => {
+  const itens = [
+    { title: "Pagar a conta", date_state: "ambiguous", date_phrase: "sexta", due_date: "2026-12-11" },
+    { title: "Mandar o orçamento", date_state: "explicit", due_date: "2026-12-08" },
+    { title: "" },
+    ...Array.from({ length: 10 }, (_, i) => ({ title: `Extra ${i}` })),
+  ];
+  const { text, proposal, proposals } = splitTodoProposal(listFence(itens));
+  assert.equal(text, "Veja:");
+  assert.equal(proposal, null);
+  assert.equal(proposals.length, 9, "13 itens cortados em 10, e o sem título descartado");
+  assert.equal(proposals[0].date_state, "ambiguous");
+  assert.equal(proposals[0].due_date, null);
+  assert.equal(proposals[1].due_date, "2026-12-08");
+  assert.equal(proposals[2].date_state, "unspecified");
+});
+
+test("J10.5: a linha do resultado sai do texto e vira lista; bloco ilegível some sem linha", () => {
+  const md = "Pronto.\n\n```lumen-recibo\n" + JSON.stringify({ linhas: [{ ok: true, texto: "Tarefa concluída: Pão" }, { ok: false, texto: "Falhou: concluir tarefa." }] }) + "\n```";
+  const { text, lines } = splitReceipt(md);
+  assert.equal(text, "Pronto.");
+  assert.deepEqual(lines, [{ ok: true, texto: "Tarefa concluída: Pão" }, { ok: false, texto: "Falhou: concluir tarefa." }]);
+  assert.deepEqual(splitReceipt("A\n```lumen-recibo\nnão é json\n```"), { text: "A", lines: [] });
+});
+
+test("J10.2: o cartão de várias tarefas não grava sem clique e cria só as marcadas", async () => {
+  let n = 0;
+  customInvoke = (cmd, args) => {
+    if (cmd !== "tasks_confirm_proposal") return undefined;
+    n += 1;
+    return fakeTodo({ id: `s-${n}`, text: args.input.text, due_date: args.input.due_date });
+  };
+  const { proposals } = splitTodoProposal(listFence([
+    { title: "Comprar pão" },
+    { title: "Pagar a conta", date_state: "ambiguous", date_phrase: "sexta" },
+    { title: "Mandar o orçamento", date_state: "explicit", due_date: "2026-12-08", time_state: "explicit", due_time: "09:30" },
+  ]));
+  const card = chatTodoListCard(proposals);
+  assert.equal(calls.length, 0, "montar o cartão não grava");
+  const checks = card.find("INPUT").filter((i) => i.getAttribute("type") === "checkbox");
+  assert.deepEqual(checks.map((c) => c.checked), [true, false, true], "a ambígua começa desmarcada");
+  assert.ok(card.textContent.includes('Data ambígua ("sexta")'));
+  checks[0].checked = false;
+  checks[0].fire("change");
+  card.find("BUTTON").find((b) => b.textContent === "Criar selecionadas").fire("click");
+  await flush();
+  await flush();
+  const saved = sent("tasks_confirm_proposal").map((a) => a.input);
+  assert.deepEqual(saved, [{ text: "Mandar o orçamento", due_date: "2026-12-08", due_time: "09:30", priority: "normal" }]);
+  assert.ok(card.textContent.includes("1 tarefa salva."));
+});
+
+test("J10.8: a busca do anexo ignora acento e caixa e separa tarefas de notas", () => {
+  const items = [
+    { tipo: "tarefa", id: "t1", titulo: "Reunião com o síndico", cortado: false },
+    { tipo: "nota", id: "n1", titulo: "Notas da reuniao", cortado: true },
+    { tipo: "tarefa", id: "t2", titulo: "Comprar pão", cortado: false },
+  ];
+  const out = filterAttachables(items, "REUNIAO");
+  assert.deepEqual(out.tarefas.map((i) => i.id), ["t1"]);
+  assert.deepEqual(out.notas.map((i) => i.id), ["n1"]);
+  assert.equal(filterAttachables(items, "").tarefas.length, 2);
+});

@@ -13,6 +13,33 @@ use super::model::{self, Message};
 /// Ceiling for one answer of the gateway (a QR PNG is about 2 KB, a page of messages a few).
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 
+/// A única rota que não é GET e que a ponte pessoal pode chamar (J1.6): `POST /api/media/content`
+/// da ponte, que **lê** um anexo já recebido (baixa do WhatsApp para a pasta de mídia da própria
+/// ponte) e devolve os bytes, sem caminho de arquivo. Não envia nada a ninguém: o corpo é só
+/// `{chat_jid, message_id, max_bytes}`. Lido em `whatsapp-bridge/media_download.go`
+/// (`handleMediaContent`). Qualquer outro caminho, ou outro método, continua recusado.
+pub const MEDIA_CONTENT_PATH: &str = "/api/media/content";
+
+/// A segunda e última rota POST liberada à ponte pessoal (J2.4): `POST /api/sends`, que só **cria
+/// um rascunho** no Approval Gate da ponte (`handleCreateDraft`, `whatsapp-bridge/sends.go`) e
+/// devolve `draft_id`, `expires_at` e `approval_url`. Nada sai por ela: quem envia é o Approval Gate,
+/// depois que um humano aprova lá. Só o caminho exato, sem query.
+pub const SENDS_PATH: &str = "/api/sends";
+
+/// A terceira e última rota POST liberada à ponte pessoal (J7.1): `POST /api/self-send`, que a
+/// ponte (`whatsapp-bridge/self_send.go`, só com `WHATSAPP_SELF_SEND=1`) aceita **apenas** com o
+/// número da própria conta como destino; qualquer outro destino ela recusa. É como o Lumen fala com
+/// o dono no chat "Mensagem para você mesmo" (D3). Só o caminho exato, sem query.
+pub const SELF_SEND_PATH: &str = "/api/self-send";
+
+/// O que a ponte devolve ao criar um rascunho de envio. Só o que o Lumen usa: nunca o texto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeDraft {
+    pub draft_id: String,
+    /// Onde o Approval Gate espera o clique do dono (vazio se a ponte não tem Gate).
+    pub approval_url: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WaError {
     /// Nothing answers at that URL.
@@ -72,6 +99,9 @@ pub struct Http {
     base: Url,
     headers: Vec<(&'static str, String)>,
     client: reqwest::Client,
+    /// A ponte pessoal só lê: qualquer método diferente de GET é recusado aqui, antes da rede. A
+    /// única exceção é o POST da rota de leitura de mídia (`MEDIA_CONTENT_PATH`).
+    read_only: bool,
 }
 
 impl Http {
@@ -82,10 +112,33 @@ impl Http {
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| WaError::Unreachable)?;
-        Ok(Http { base, headers, client })
+        Ok(Http { base, headers, client, read_only: false })
+    }
+
+    /// Só GET: o que a ponte pessoal usa (J1, "nenhum envio").
+    pub fn read_only(base: Url) -> Result<Http, WaError> {
+        let mut http = Http::new(base, vec![])?;
+        http.read_only = true;
+        Ok(http)
+    }
+
+    /// Num `Http` só leitura passam o GET e o POST de três rotas exatas, sem query: a leitura de
+    /// mídia, a criação de rascunho de envio (que só cria o rascunho) e o envio ao próprio dono.
+    fn allows(&self, method: &Method, path: &str, query: &[(&str, String)]) -> bool {
+        !self.read_only
+            || *method == Method::GET
+            || (*method == Method::POST && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH || path == SELF_SEND_PATH) && query.is_empty())
     }
 
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
+        self.call_capped(method, path, query, body, timeout, MAX_ANSWER).await
+    }
+
+    /// Como `call`, com outro teto para a resposta (a mídia é maior que uma página de mensagens).
+    async fn call_capped(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration, cap: usize) -> Result<(Vec<u8>, u16), WaError> {
+        if !self.allows(&method, path, query) {
+            return Err(WaError::Refused("A ponte pessoal só lê.".into()));
+        }
         let url = endpoint(&self.base, path, query).ok_or(WaError::Unreachable)?;
         let mut req = self.client.request(method, url.clone()).timeout(timeout).header("Accept", "application/json");
         for (k, v) in &self.headers {
@@ -100,7 +153,7 @@ impl Http {
             return Err(WaError::Unreachable);
         }
         let code = response.status().as_u16();
-        let data = crate::net::read_capped(response, MAX_ANSWER).await.map_err(|_| WaError::Unreachable)?;
+        let data = crate::net::read_capped(response, cap).await.map_err(|_| WaError::Unreachable)?;
         Ok((data, code))
     }
 
@@ -119,6 +172,9 @@ pub enum Provider {
     Openwa { http: Http, session: tokio::sync::Mutex<Option<String>> },
     /// Read-only: no token (the bridge has none), no QR, no webhook, no send, no receipt.
     Orbit { http: Http },
+    /// A ponte pessoal: as mesmas rotas de leitura do Orbit, em outra instância, e com um `Http`
+    /// que não deixa passar nada além de GET.
+    Pessoal { http: Http },
 }
 
 /// A QR to show: a `data:image/png;base64,…` URL and how long it stays valid.
@@ -141,6 +197,7 @@ impl Provider {
             }
             // The bridge takes no credential: a stored one is not sent anywhere.
             Kind::Orbit => Provider::Orbit { http: Http::new(base, vec![])? },
+            Kind::Pessoal => Provider::Pessoal { http: Http::read_only(base)? },
         })
     }
 
@@ -268,7 +325,7 @@ impl Provider {
         match self {
             Provider::Gowa { http, device } => Ok(Self::gowa_device(http, device).await?.1),
             Provider::Openwa { http, session } => Ok(openwa::status(&Self::openwa_session(http, session).await?)),
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 let (data, code) = http.get("/api/status", &[]).await?;
                 Self::orbit_check(&data, code)?;
                 gateway::orbit::status(&data).ok_or(WaError::Refused("resposta da ponte".into()))
@@ -307,8 +364,21 @@ impl Provider {
                 Ok(openwa::qr_data_url(&data).map(|data_url| Qr { data_url, seconds: 15 }))
             }
             // Linked in Orbit, not here: nothing to show.
-            Provider::Orbit { .. } => Ok(None),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(None),
         }
+    }
+
+    /// The pairing code of the personal bridge (`GET /api/auth/qr`): its text and when it expires
+    /// (epoch ms, when the bridge says). Only the personal bridge is asked: Orbit's is never read
+    /// for it. None when there is no code to show (already linked, not ready yet, other answer).
+    pub async fn bridge_qr(&self) -> Result<Option<(String, Option<i64>)>, WaError> {
+        let Provider::Pessoal { http } = self else { return Ok(None) };
+        let (data, code) = http.get("/api/auth/qr", &[]).await?;
+        if code == 404 || code == 409 || code == 400 {
+            return Ok(None);
+        }
+        Self::orbit_check(&data, code)?;
+        Ok(gateway::orbit::qr(&data))
     }
 
     /// Tells the gateway to post new messages to Coucou's local webhook, signed with `secret`.
@@ -334,7 +404,7 @@ impl Provider {
                 Self::openwa_check(&data, code)
             }
             // The bridge posts nothing: Coucou polls it (every 20 s, as the fallback does).
-            Provider::Orbit { .. } => Ok(()),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(()),
         }
     }
 
@@ -361,7 +431,7 @@ impl Provider {
                 let q = [("since", since_ms.to_string()), ("limit", "50".into()), ("inlineMedia", "false".into())];
                 openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
             }
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 // The bridge reads one chat at a time, and `since` is in seconds.
                 let (data, code) = http.get("/api/chats", &[("limit", "20".into())]).await?;
                 Self::orbit_check(&data, code)?;
@@ -395,7 +465,7 @@ impl Provider {
                 let q = [("chatId", openwa::chat_id(chat)), ("limit", limit.to_string()), ("inlineMedia", "false".into())];
                 openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
             }
-            Provider::Orbit { http } => {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
                 let (data, code) = http.get("/api/messages", &[("chat_jid", chat.to_string()), ("limit", limit.to_string())]).await?;
                 Self::orbit_check(&data, code)?;
                 gateway::orbit::messages(&data, me)
@@ -403,6 +473,95 @@ impl Provider {
         };
         out.sort_by_key(|m| m.date);
         Ok(out)
+    }
+
+    /// The bridge's chats (jid, name, last message in ms), newest first, up to `limit` (the bridge
+    /// caps it at 200). Only the Orbit and personal bridges have this list.
+    pub async fn bridge_chats(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
+        match self {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
+                let (data, code) = http.get("/api/chats", &[("limit", limit.min(200).to_string())]).await?;
+                Self::orbit_check(&data, code)?;
+                Ok(gateway::orbit::chats(&data))
+            }
+            _ => Err(WaError::Refused("sem lista de conversas".into())),
+        }
+    }
+
+    /// The latest `limit` messages of one chat of the bridge, newer than `since_ms` when given.
+    pub async fn bridge_messages(&self, chat: &str, limit: usize, since_ms: Option<i64>, me: Option<&str>) -> Result<Vec<Message>, WaError> {
+        match self {
+            Provider::Orbit { http } | Provider::Pessoal { http } => {
+                let mut q = vec![("chat_jid", chat.to_string()), ("limit", limit.min(500).to_string())];
+                if let Some(ms) = since_ms.filter(|ms| *ms > 0) {
+                    q.push(("since", (ms / 1000).to_string()));
+                }
+                let (data, code) = http.get("/api/messages", &q).await?;
+                Self::orbit_check(&data, code)?;
+                let mut out = gateway::orbit::messages(&data, me);
+                out.sort_by_key(|m| m.date);
+                Ok(out)
+            }
+            _ => Err(WaError::Refused("sem leitura por conversa".into())),
+        }
+    }
+
+    /// Os bytes do anexo de uma mensagem já recebida (J1.6), até `max_bytes` (a ponte aceita no
+    /// máximo 25 MiB). É a única chamada não-GET da ponte pessoal e só lê: a ponte baixa o anexo do
+    /// WhatsApp e devolve o conteúdo; nada é enviado a ninguém.
+    pub async fn bridge_media(&self, chat: &str, message_id: &str, max_bytes: u64) -> Result<Vec<u8>, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"chat_jid": chat, "message_id": message_id, "max_bytes": max_bytes});
+                let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
+                let (data, code) = http.call_capped(Method::POST, MEDIA_CONTENT_PATH, &[], Some(body), Duration::from_secs(70), cap).await?;
+                Self::orbit_check(&data, code)?;
+                Ok(data)
+            }
+            _ => Err(WaError::Refused("sem leitura de mídia".into())),
+        }
+    }
+
+    /// Cria na ponte pessoal o **rascunho** de uma mensagem de texto (J2.4): `POST /api/sends`. Não
+    /// envia nada: a ponte guarda o rascunho por 1 h e o Approval Gate manda só depois que o dono
+    /// aprova lá. `rationale` é um texto fixo do Lumen, nunca conteúdo de conversa.
+    pub async fn create_send_draft(&self, recipient_jid: &str, text: &str, rationale: &str) -> Result<BridgeDraft, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"send_type": "text", "recipient_jid": recipient_jid, "text": text, "rationale": rationale});
+                let (data, code) = http.call(Method::POST, SENDS_PATH, &[], Some(body), Duration::from_secs(15)).await?;
+                Self::orbit_check(&data, code)?;
+                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let draft_id = value.get("draft_id").and_then(Value::as_str).unwrap_or("").to_string();
+                if draft_id.is_empty() {
+                    return Err(WaError::Refused("a ponte não devolveu o id do rascunho".into()));
+                }
+                let approval_url = value.get("approval_url").and_then(Value::as_str).unwrap_or("").to_string();
+                Ok(BridgeDraft { draft_id, approval_url })
+            }
+            _ => Err(WaError::Refused("rascunho só pela ponte pessoal".into())),
+        }
+    }
+
+    /// Envia um texto ao **próprio dono** (J7.1): `POST /api/self-send` na ponte pessoal. `me` é o
+    /// número da conta vinculada; a ponte compara com o dela e recusa qualquer outro destino, então
+    /// nem um erro aqui consegue mandar algo a outra pessoa. Devolve o id da mensagem enviada, que o
+    /// chamador guarda para nunca relê-la como pedido.
+    pub async fn send_to_self(&self, me: &str, text: &str) -> Result<String, WaError> {
+        match self {
+            Provider::Pessoal { http } => {
+                let body = json!({"recipient_jid": me, "text": text});
+                let (data, code) = http.call(Method::POST, SELF_SEND_PATH, &[], Some(body), Duration::from_secs(35)).await?;
+                Self::orbit_check(&data, code)?;
+                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let id = value.get("message_id").and_then(Value::as_str).unwrap_or("").to_string();
+                if id.is_empty() {
+                    return Err(WaError::Refused("a ponte não devolveu o id da mensagem".into()));
+                }
+                Ok(id)
+            }
+            _ => Err(WaError::Refused("envio a si só pela ponte pessoal".into())),
+        }
     }
 
     /// Sends a text to an existing chat; the new message's id when the gateway gives it.
@@ -418,6 +577,7 @@ impl Provider {
             }
             // Never from here: the bridge only takes drafts a person approves in Orbit.
             Provider::Orbit { .. } => Err(WaError::Refused("A ponte do Orbit só lê aqui. Responda pelo Orbit.".into())),
+            Provider::Pessoal { .. } => Err(WaError::Refused("A ponte pessoal só lê nesta etapa.".into())),
         }
     }
 
@@ -433,7 +593,7 @@ impl Provider {
                 Self::openwa_scoped(http, session, Method::POST, "/chats/read", &[], Some(json!({"chatId": openwa::chat_id(chat)}))).await.map(|_| ())
             }
             // The bridge has no receipt route, and Coucou never writes to WhatsApp from here.
-            Provider::Orbit { .. } => Ok(()),
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(()),
         }
     }
 
@@ -453,7 +613,7 @@ impl Provider {
                 v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
             }
             // The names come with the chat list in the polling and with each conversation's messages.
-            Provider::Orbit { .. } => None,
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => None,
         }
     }
 }
@@ -569,6 +729,106 @@ mod tests {
         assert!(block_on(provider.group_name("120363000000000001@g.us")).is_none());
         // The bridge is down: that is what the status says.
         assert_eq!(block_on(provider.status()), Err(WaError::Unreachable));
+    }
+
+    #[test]
+    fn the_personal_bridge_only_ever_gets_a_get() {
+        // Nada ouve nesta porta: um GET falharia como Unreachable, e um POST nem chega à rede.
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        // PUT, PATCH e DELETE nunca passam, nem nas duas rotas liberadas ao POST.
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, "/api/sends", &[], Some(json!({"text": "x"})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), WaError::Refused("A ponte pessoal só lê.".into()));
+        }
+        assert_eq!(block_on(http.call(Method::GET, "/api/status", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+        // A exceção da J1.6 é só o POST da rota exata de leitura de mídia: ele chega à rede
+        // (porta fechada: Unreachable); nenhuma outra rota, variante do caminho ou outro método.
+        let media = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(media.unwrap_err(), WaError::Unreachable);
+        let refused = WaError::Refused("A ponte pessoal só lê.".into());
+        for path in ["/api/media/download", "/api/media/content/", "/api/media/content/x", "/api/media", "/api/sends/", "/api/sends/file", "/api/sends/abc/confirm", "/api/send", "/API/sends", "//api/sends", "/api/sends%2f", "/api/sends?x=1", "/api/auth/reconnect", "/api/admin/request-history", "/API/media/content", "//api/media/content"] {
+            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused, "{path}");
+        }
+        let with_query = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(with_query.unwrap_err(), refused);
+        // POST /api/sends exato chega à rede (porta fechada: Unreachable); com query, não.
+        let sends = block_on(http.call(Method::POST, SENDS_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(sends.unwrap_err(), WaError::Unreachable);
+        let sends_query = block_on(http.call(Method::POST, SENDS_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(sends_query.unwrap_err(), refused);
+        // Rascunho de envio só existe na ponte pessoal.
+        let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
+        assert!(matches!(block_on(orbit.create_send_draft("5500000000001@s.whatsapp.net", "oi", "r")), Err(WaError::Refused(_))));
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused);
+        }
+        // O Orbit continua como era: o mesmo POST chegaria à rede (aqui, porta fechada).
+        let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap() else { panic!() };
+        assert_eq!(block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+    }
+
+    #[test]
+    fn the_self_send_route_is_the_third_post_and_only_that_exact_path() {
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        // Exata e sem query: chega à rede (porta fechada: Unreachable).
+        let exact = block_on(http.call(Method::POST, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(exact.unwrap_err(), WaError::Unreachable);
+        let refused = WaError::Refused("A ponte pessoal só lê.".into());
+        let with_query = block_on(http.call(Method::POST, SELF_SEND_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        assert_eq!(with_query.unwrap_err(), refused);
+        for path in ["/api/self-send/", "/api/self-send/x", "/api/self_send", "/API/self-send", "//api/self-send", "/api/self-send%2f", "/api/self-sends", "/api/self-send/file"] {
+            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused, "{path}");
+        }
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = block_on(http.call(method, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            assert_eq!(answer.unwrap_err(), refused);
+        }
+        // Só a ponte pessoal envia a si; as outras recusam sem tocar a rede.
+        let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
+        assert!(matches!(block_on(orbit.send_to_self("5500000000099@s.whatsapp.net", "oi")), Err(WaError::Refused(_))));
+    }
+
+    /// Uma ponte falsa que guarda o pedido inteiro (linha, cabeçalho e corpo) e responde um JSON.
+    fn capturing_bridge(status: &'static str, body: &'static str) -> (Url, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (seen, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Some(mut conn) = listener.incoming().flatten().next() {
+                let mut buf = [0u8; 8192];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let _ = seen.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(body.as_bytes());
+            }
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn send_to_self_posts_the_owner_number_and_returns_the_message_id() {
+        let (base, rx) = capturing_bridge("200 OK", r#"{"message_id":"WA-1"}"#);
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        let id = block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "◆ Lumen: teste sintético")).unwrap();
+        assert_eq!(id, "WA-1");
+        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(request.starts_with("POST /api/self-send HTTP/1.1"), "{request}");
+        assert!(request.contains(r#""recipient_jid":"5500000000099@s.whatsapp.net""#), "{request}");
+    }
+
+    #[test]
+    fn send_to_self_reports_a_bridge_that_refuses_or_has_no_route() {
+        let (base, _rx) = capturing_bridge("403 Forbidden", r#"{"error":"recipient is not the account owner"}"#);
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        assert_eq!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused("recipient is not the account owner".into())));
+        let (base, _rx) = capturing_bridge("200 OK", "{}");
+        let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
+        assert!(matches!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused(_))));
     }
 
     #[test]

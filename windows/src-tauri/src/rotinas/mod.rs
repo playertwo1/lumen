@@ -1,0 +1,573 @@
+// Rotinas do Lumen (J9.5 a J9.8, D10, D23): listas ordenadas de chamadas de ferramentas do registro
+// que o dono aprova inteiras e que rodam por pedido, por horário com data de fim ou por um vigia.
+// **O modelo propõe; só o clique do dono no Hub salva e aprova.** Spec:
+// `docs/superpowers/specs/2026-12-05-j9b-rotinas-guardas.md`.
+//
+// Mapa:
+// - `modelo`     a rotina, a validação pelo schema, a impressão aprovada e o arquivo;
+// - `executor`   roda os passos pelo mesmo caminho de qualquer ferramenta, para no primeiro que falha;
+// - `agendador`  a conta do horário com data de fim (relógio de fora);
+// - `gatilho`    a frase "rodar NOME" e o ligação com o vigia;
+// - este arquivo a ligação com o app: comandos do Hub, a ferramenta `propor_rotina`, a tarefa de espera.
+//
+// CPU (D10): a tarefa de espera só existe enquanto há rotina aprovada com horário a cumprir
+// (`agendador::precisa_tarefa`); sem isso não há timer nenhum. Log: só frases fixas, sem nome de
+// rotina, argumento ou resultado.
+
+pub mod agendador;
+pub mod executor;
+pub mod gatilho;
+pub mod modelo;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use self::executor::Relato;
+use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
+use crate::mochi::approval_bridge::TauriApprovalRequester;
+use crate::mochi::chat_bridge::ASK_CAPABILITY;
+use crate::mochi::guardas::PRAZO_TURNO;
+use crate::mochi::registry::{Availability, RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::MochiRuntime;
+use crate::whatsapp::gateway::now_ms;
+
+/// O evento que avisa o Hub de que a lista mudou.
+pub const CHANGED_EVENT: &str = "rotinas-changed";
+/// No máximo tantas propostas do modelo esperam o dono (só em memória).
+pub const MAX_PROPOSTAS: usize = 3;
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static GERACAO: AtomicU64 = AtomicU64::new(0);
+static LOJA: LazyLock<Mutex<Loja>> = LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
+static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
+
+#[derive(Clone, Debug, PartialEq)]
+struct Proposta {
+    id: String,
+    entrada: Entrada,
+}
+
+fn loja() -> MutexGuard<'static, Loja> {
+    LOJA.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn propostas() -> MutexGuard<'static, Vec<Proposta>> {
+    PROPOSTAS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn persistir(loja: &Loja) {
+    if !modelo::gravar(&modelo::pasta(), loja) {
+        crate::log::line("rotinas: não foi possível gravar");
+    }
+}
+
+fn avisar_hub() {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(crate::HUB_LABEL, CHANGED_EVENT, ());
+    }
+}
+
+/// O Lumen abre: guarda o `AppHandle` e arma o agendador, se houver rotina com horário.
+pub fn start(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    rearmar(app);
+}
+
+// ── A ferramenta com que o modelo propõe (J9.5) ───────────────────────────────
+
+/// `propor_rotina`: risco baixo porque **não grava nada em disco**. A proposta fica só na memória e
+/// vira um cartão no Hub; o dono vê todos os passos e é o clique dele que salva e aprova.
+pub fn propor_tool() -> ToolDefinition {
+    fn exec(args: Value, _ctx: crate::mochi::registry::ExecutionContext) -> crate::mochi::registry::ToolFuture {
+        Box::pin(async move { guardar_proposta(args) })
+    }
+    ToolDefinition {
+        id: modelo::PROPOR_TOOL_ID,
+        description: "Propõe ao dono uma rotina: uma lista ordenada de chamadas de ferramentas (cada passo com a ferramenta e seus argumentos) que ele revisa e aprova no Hub. Você NÃO salva nem executa nada: a proposta só vira rotina se ele aprovar. Use só quando ele pedir para guardar uma sequência.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "nome": {"type": "string", "minLength": 1, "maxLength": 40},
+                "passos": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ferramenta": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "argumentos": {"type": "object", "additionalProperties": true}
+                        },
+                        "required": ["ferramenta"],
+                        "additionalProperties": false
+                    }
+                },
+                "horario": {
+                    "type": "object",
+                    "properties": {
+                        "hora": {"type": "integer", "minimum": 0, "maximum": 23},
+                        "minuto": {"type": "integer", "minimum": 0, "maximum": 59},
+                        "ate": {"type": "string", "minLength": 10, "maxLength": 10}
+                    },
+                    "required": ["hora", "minuto"],
+                    "additionalProperties": false
+                }
+            },
+            "required": ["nome", "passos"],
+            "additionalProperties": false
+        }),
+        risk: RiskLevel::Low,
+        timeout: std::time::Duration::from_secs(5),
+        check_availability: |ctx| {
+            if ctx.has_capability(ASK_CAPABILITY) {
+                Availability::Available
+            } else {
+                Availability::Unavailable { reason: "só no chat do Lumen".into() }
+            }
+        },
+        dry_run: |_| Ok("Propor uma rotina ao dono (nada é salvo sem a aprovação dele).".to_string()),
+        execute: exec,
+        verify: |_, out| {
+            if out.get("ok") == Some(&json!(true)) {
+                Ok(())
+            } else {
+                Err(ToolError::VerificationFailed("proposta não guardada".into()))
+            }
+        },
+        audit_summary: |_, _| "proposta de rotina".to_string(),
+    }
+}
+
+fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
+    let mut entrada: Entrada = serde_json::from_value(args).map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+    entrada.id = None;
+    entrada.vigia = None;
+    let registro = ToolRegistry::with_default_tools();
+    let passos = modelo::validar(&entrada.nome, &entrada.passos, &entrada.horario, &entrada.vigia, &registro, Some(&modelo::dia_de(now_ms())))
+        .map_err(ToolError::InvalidInput)?;
+    entrada.passos = passos;
+    entrada.nome = entrada.nome.trim().to_string();
+    {
+        let mut lista = propostas();
+        lista.retain(|p| p.entrada.nome != entrada.nome);
+        let id = format!("pr-{}", &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]);
+        lista.push(Proposta { id, entrada });
+        while lista.len() > MAX_PROPOSTAS {
+            lista.remove(0);
+        }
+    }
+    avisar_hub();
+    Ok(json!({ "ok": true, "aviso": "A proposta espera o dono no Hub. Nada foi salvo nem executado." }))
+}
+
+// ── As telas do Hub ───────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PassoView {
+    pub ferramenta: String,
+    pub descricao: String,
+    pub risco: Option<RiskLevel>,
+    pub argumentos: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotinaView {
+    pub id: String,
+    pub nome: String,
+    pub passos: Vec<PassoView>,
+    pub horario: Option<Horario>,
+    pub vigia: Option<String>,
+    pub aprovada: bool,
+    pub impressao: String,
+    pub erro: Option<String>,
+    pub ultima: Option<UltimaExecucao>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropostaView {
+    pub id: String,
+    pub nome: String,
+    pub passos: Vec<PassoView>,
+    pub horario: Option<Horario>,
+    pub erro: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FerramentaView {
+    pub id: String,
+    pub descricao: String,
+    pub risco: RiskLevel,
+    pub esquema: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub rotinas: Vec<RotinaView>,
+    pub propostas: Vec<PropostaView>,
+    pub ferramentas: Vec<FerramentaView>,
+    pub max_passos: usize,
+    pub max_nome: usize,
+    pub vigias: Vec<crate::vigia::Opcao>,
+}
+
+fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
+    passos
+        .iter()
+        .map(|p| {
+            let def = registro.definition(&p.ferramenta);
+            PassoView {
+                ferramenta: p.ferramenta.clone(),
+                descricao: def.as_ref().map_or_else(|| "Ferramenta desconhecida ou desligada.".to_string(), |d| d.description.to_string()),
+                risco: def.as_ref().map(|d| d.risk),
+                argumentos: p.argumentos.clone(),
+            }
+        })
+        .collect()
+}
+
+async fn montar_view(runtime: &MochiRuntime) -> View {
+    let registro = runtime.registry.as_ref();
+    let contexto = crate::mochi::host::context(false).await.with_capability(ASK_CAPABILITY);
+    let ferramentas = registro
+        .list_available(&contexto)
+        .into_iter()
+        .filter(|d| d.id != crate::mochi::chat_bridge::ASK_TOOL_ID && d.id != modelo::PROPOR_TOOL_ID && !crate::tasks::ferramentas::e_de_tarefa(&d.id))
+        .map(|d| FerramentaView { id: d.id, descricao: d.description, risco: d.risk, esquema: d.input_schema })
+        .collect();
+    let rotinas = loja()
+        .rotinas
+        .iter()
+        .map(|r| RotinaView {
+            id: r.id.clone(),
+            nome: r.nome.clone(),
+            passos: passos_view(&r.passos, registro),
+            horario: r.horario.clone(),
+            vigia: r.vigia.clone(),
+            aprovada: r.aprovada(),
+            impressao: r.impressao(),
+            erro: modelo::validar(&r.nome, &r.passos, &r.horario, &r.vigia, registro, None).err(),
+            ultima: r.ultima.clone(),
+        })
+        .collect();
+    let propostas = propostas()
+        .iter()
+        .map(|p| PropostaView {
+            id: p.id.clone(),
+            nome: p.entrada.nome.clone(),
+            passos: passos_view(&p.entrada.passos, registro),
+            horario: p.entrada.horario.clone(),
+            erro: modelo::validar(&p.entrada.nome, &p.entrada.passos, &p.entrada.horario, &None, registro, None).err(),
+        })
+        .collect();
+    View { rotinas, propostas, ferramentas, max_passos: modelo::MAX_PASSOS, max_nome: modelo::MAX_NOME, vigias: crate::vigia::opcoes() }
+}
+
+fn only_hub(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+}
+
+#[tauri::command]
+pub async fn rotinas_view(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>) -> Result<View, String> {
+    only_hub(&window)?;
+    Ok(montar_view(&runtime).await)
+}
+
+/// Salva uma rotina nova ou a mudança de uma existente. **Não aprova**: o dono revisa e clica em Aprovar.
+#[tauri::command]
+pub async fn rotinas_salvar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, entrada: Entrada) -> Result<View, String> {
+    only_hub(&window)?;
+    {
+        let mut l = loja();
+        l.salvar(entrada, &runtime.registry, now_ms())?;
+        persistir(&l);
+    }
+    rearmar(&app);
+    Ok(montar_view(&runtime).await)
+}
+
+/// O clique "Aprovar": vale só para a impressão que o dono viu.
+#[tauri::command]
+pub async fn rotinas_aprovar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String, impressao: String) -> Result<View, String> {
+    only_hub(&window)?;
+    {
+        let mut l = loja();
+        l.aprovar(&id, &impressao, &runtime.registry, now_ms())?;
+        persistir(&l);
+    }
+    rearmar(&app);
+    Ok(montar_view(&runtime).await)
+}
+
+#[tauri::command]
+pub async fn rotinas_apagar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    {
+        let mut l = loja();
+        l.apagar(&id);
+        persistir(&l);
+    }
+    rearmar(&app);
+    Ok(montar_view(&runtime).await)
+}
+
+/// "Aprovar e salvar" no cartão de uma proposta do modelo: o cartão mostrou todos os passos.
+#[tauri::command]
+pub async fn rotinas_proposta_aprovar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let proposta = propostas().iter().find(|p| p.id == id).cloned().ok_or_else(|| "A proposta não existe mais.".to_string())?;
+    {
+        let mut l = loja();
+        let agora = now_ms();
+        let salvo = l.salvar(proposta.entrada.clone(), &runtime.registry, agora)?;
+        let impressao = l.achar(&salvo).map(|r| r.impressao()).unwrap_or_default();
+        if let Err(erro) = l.aprovar(&salvo, &impressao, &runtime.registry, agora) {
+            l.apagar(&salvo);
+            return Err(erro);
+        }
+        persistir(&l);
+    }
+    propostas().retain(|p| p.id != id);
+    rearmar(&app);
+    Ok(montar_view(&runtime).await)
+}
+
+#[tauri::command]
+pub async fn rotinas_proposta_descartar(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    propostas().retain(|p| p.id != id);
+    Ok(montar_view(&runtime).await)
+}
+
+/// O botão "Rodar": o texto do relato (o que foi feito e o que faltou).
+#[tauri::command]
+pub async fn rotinas_rodar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<String, String> {
+    only_hub(&window)?;
+    let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
+    Ok(relato.texto(&nome))
+}
+
+// ── Rodar ─────────────────────────────────────────────────────────────────────
+
+fn frase_de_log(codigo: &str) -> &'static str {
+    match codigo {
+        "concluida" => "rotinas: rotina concluída",
+        "falhou" => "rotinas: passo falhou",
+        "pausada" => "rotinas: parou na pausa",
+        "cancelada" => "rotinas: cancelada",
+        "prazo" => "rotinas: prazo do turno acabou",
+        "iguais" => "rotinas: parou por resultados iguais",
+        "teto" => "rotinas: teto de rodadas",
+        _ => "rotinas: não rodou",
+    }
+}
+
+/// Roda uma rotina pelo mesmo caminho das ferramentas do chat e grava só o código do resultado.
+pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> (String, Relato) {
+    let rotina = loja().achar(id).cloned();
+    let Some(rotina) = rotina else {
+        return (String::new(), Relato { fim: executor::Fim::NaoRodou, motivo: Some("a rotina não existe mais.".into()), passos: Vec::new() });
+    };
+    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
+    let app_for_requester = app.clone();
+    let runtime_for_requester = runtime.clone();
+    let relato = executor::executar(
+        runtime,
+        &tool_ctx,
+        move |run_id| Box::new(TauriApprovalRequester::for_run(app_for_requester, runtime_for_requester, run_id)),
+        app,
+        &rotina,
+        &runtime.registry,
+        PRAZO_TURNO,
+    )
+    .await;
+    crate::log::line(frase_de_log(relato.codigo()));
+    {
+        let mut l = loja();
+        if let Some(r) = l.achar_mut(id) {
+            r.ultima = Some(UltimaExecucao { em_ms: now_ms(), fim: relato.codigo().to_string(), passo: relato.passo_que_parou() });
+        }
+        persistir(&l);
+    }
+    avisar_hub();
+    (rotina.nome, relato)
+}
+
+// ── Gatilho: pedido ───────────────────────────────────────────────────────────
+
+/// "rodar NOME" no chat do Lumen (e na voz, que entra pelo mesmo caminho). Só responde quando existe
+/// uma rotina com esse nome; senão devolve `None` e o texto segue como conversa normal.
+pub async fn pedido_no_chat(app: &AppHandle, runtime: &MochiRuntime, texto: &str) -> Option<String> {
+    let nome = gatilho::parse_pedido(texto)?;
+    let id = loja().achar_por_nome(&nome)?.id.clone();
+    let (nome, relato) = rodar_rotina(app, runtime, &id).await;
+    Some(relato.texto(&nome))
+}
+
+/// "rodar NOME" no chat próprio da J7: sempre responde, achando ou não a rotina.
+pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return "Não consegui rodar agora. Abra o Lumen no computador.".into();
+    };
+    let achada = loja().achar_por_nome(nome).map(|r| r.id.clone());
+    match achada {
+        Some(id) => {
+            let (nome, relato) = rodar_rotina(app, &runtime, &id).await;
+            relato.texto(&nome)
+        }
+        None => "Não achei uma rotina com esse nome.".into(),
+    }
+}
+
+// ── Gatilho: vigia (chamado pelo vigia) ──────────────────────────────
+
+/// Chamada pelo vigia quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
+/// ele. Não roda se já há uma execução em andamento ou se o Lumen está em pausa. Devolve quantas rodaram.
+pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
+    let Some(runtime) = app.try_state::<MochiRuntime>() else { return 0 };
+    let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let snapshot = loja().clone();
+    let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
+        let app = app.clone();
+        let runtime = runtime.inner().clone();
+        async move { rodar_rotina(&app, &runtime, &id).await.1 }
+    })
+    .await;
+    relatos.len()
+}
+
+/// O vigia disparou: só cria a tarefa se há rotina aprovada ligada a ele, e não espera por ela
+/// (uma rotina pode esperar o clique do dono; o ciclo do vigia não).
+pub fn disparar_por_vigia_em_segundo_plano(app: &AppHandle, vigia_id: &str) {
+    if gatilho::rotinas_do_vigia(&loja(), vigia_id).is_empty() {
+        return;
+    }
+    let (app, id) = (app.clone(), vigia_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        disparar_por_vigia(&app, &id).await;
+    });
+}
+
+// ── Gatilho: horário ──────────────────────────────────────────────────────────
+
+/// Recria (ou encerra) a tarefa de espera. Sem rotina aprovada com horário a cumprir, não cria nada.
+pub fn rearmar(app: &AppHandle) {
+    let minha = GERACAO.fetch_add(1, Ordering::SeqCst) + 1;
+    if !agendador::precisa_tarefa(&loja(), now_ms()) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { laco(app, minha).await });
+}
+
+async fn laco(app: AppHandle, minha: u64) {
+    loop {
+        if GERACAO.load(Ordering::SeqCst) != minha {
+            return;
+        }
+        let devidas = agendador::devidas(&loja(), now_ms());
+        for id in devidas {
+            if GERACAO.load(Ordering::SeqCst) != minha {
+                return;
+            }
+            rodar_agendada(&app, &id).await;
+        }
+        let espera = agendador::dormir(&loja(), now_ms());
+        match espera {
+            Some(duracao) => tokio::time::sleep(duracao).await,
+            None => return,
+        }
+    }
+}
+
+async fn rodar_agendada(app: &AppHandle, id: &str) {
+    let Some(runtime) = app.try_state::<MochiRuntime>() else { return };
+    // Outra execução em andamento ou a pausa rápida: não atropela; a janela de 5 minutos segue valendo.
+    if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return;
+    }
+    {
+        let mut l = loja();
+        let hoje = modelo::dia_de(now_ms());
+        if let Some(r) = l.achar_mut(id) {
+            r.ultimo_dia = Some(hoje);
+        }
+        persistir(&l);
+    }
+    rodar_rotina(app, &runtime, id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves() {
+        let def = propor_tool();
+        assert_eq!(def.risk, RiskLevel::Low);
+        let sem = crate::mochi::registry::ToolContext::new();
+        assert!(matches!((def.check_availability)(&sem), Availability::Unavailable { .. }));
+        let chat = crate::mochi::registry::ToolContext::new().with_capability(ASK_CAPABILITY);
+        assert_eq!((def.check_availability)(&chat), Availability::Available);
+    }
+
+    #[test]
+    fn a_proposal_is_kept_in_memory_only_and_validated() {
+        // Passo inválido: recusado, nada fica.
+        let ruim = json!({ "nome": "x-teste-ruim", "passos": [{ "ferramenta": "nao_existe", "argumentos": {} }] });
+        assert!(guardar_proposta(ruim).is_err());
+        assert!(propostas().iter().all(|p| p.entrada.nome != "x-teste-ruim"));
+        // Passo válido do registro padrão: vira proposta em memória, sem tocar o arquivo das rotinas.
+        let boa = json!({ "nome": "x-teste-boa", "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
+        let saida = guardar_proposta(boa).unwrap();
+        assert_eq!(saida["ok"], json!(true));
+        assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
+        // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
+        for proibida in ["propor_rotina", "perguntar_ao_dono", "tarefas_buscar", "tarefas_propor", "tarefas_concluir"] {
+            let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
+            assert!(guardar_proposta(r).is_err(), "{proibida}");
+        }
+        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+    }
+
+    #[test]
+    fn at_most_three_proposals_wait_for_the_owner() {
+        for i in 0..5 {
+            let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
+            guardar_proposta(r).unwrap();
+        }
+        let n = propostas().iter().filter(|p| p.entrada.nome.starts_with("x-teste-max-")).count();
+        assert!(n <= MAX_PROPOSTAS);
+        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+    }
+
+    #[test]
+    fn the_log_gets_fixed_phrases_only() {
+        for codigo in ["concluida", "falhou", "pausada", "cancelada", "prazo", "iguais", "teto", "nao_rodou", "qualquer"] {
+            let frase = frase_de_log(codigo);
+            assert!(frase.starts_with("rotinas: "));
+            assert!(!frase.contains('{'));
+        }
+    }
+
+    #[test]
+    fn no_timer_exists_outside_the_scheduler_task() {
+        // O único `sleep` deste módulo está no laço do agendador, que só nasce com `precisa_tarefa`.
+        let fonte = include_str!("mod.rs");
+        let corpo = fonte.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(corpo.matches("tokio::time::sleep").count(), 1);
+        assert!(corpo.contains("if !agendador::precisa_tarefa"));
+        for arquivo in [include_str!("modelo.rs"), include_str!("executor.rs"), include_str!("gatilho.rs"), include_str!("agendador.rs")] {
+            let corpo = arquivo.split("#[cfg(test)]").next().unwrap();
+            assert!(!corpo.contains("tokio::time::sleep") && !corpo.contains("thread::sleep") && !corpo.contains("interval("));
+        }
+    }
+}
