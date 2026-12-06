@@ -701,6 +701,16 @@ pub async fn complete(provider: &str, model: &str, system: &str, prompt: &str) -
     complete_cli(cli, model, system, prompt).await
 }
 
+/// The one folder Claude Code may read this turn: the inbox for the first question's dropped
+/// file, the captures folder for a screen capture (any turn). Nothing else is readable.
+pub(crate) fn claude_read_dir(first: bool, context: Option<&ChatContext>) -> Option<PathBuf> {
+    match context {
+        Some(ChatContext::File { .. }) if first => Some(crate::files::inbox_dir()),
+        Some(ChatContext::Capture { .. }) => Some(crate::capture::captures_dir()),
+        _ => None,
+    }
+}
+
 /// Executa uma chamada única pelo assinante CLI sem gravar no `Chat`.
 pub(crate) async fn step(
     provider: &str,
@@ -718,11 +728,11 @@ pub(crate) async fn step(
             &[("tool", tool)],
         ));
     };
-    let reads_file = first && matches!(context, Some(ChatContext::File { .. }));
+    let claude_dir = if cli == Cli::Claude { claude_read_dir(first, context) } else { None };
+    let reads_file = if cli == Cli::Claude { claude_dir.is_some() } else { first && matches!(context, Some(ChatContext::File { .. })) };
     let system = chat::system_prompt_with_appendix(!reads_file, system_appendix);
     if cli == Cli::Claude {
-        // Reading a dropped file, Claude Code reads it itself and gets no web at all.
-        let inbox = crate::files::inbox_dir();
+        // Reading a dropped file or a screen capture, Claude Code reads it itself and gets no web at all.
         let tools: &[&str] = if reads_file { &["Read"] } else { &["WebSearch", "WebFetch"] };
         let prompt = claude_code::chat_prompt(history, first, context, query);
         claude_code::ask(&claude_code::Request {
@@ -730,7 +740,7 @@ pub(crate) async fn step(
             system: &system,
             prompt: &prompt,
             tools,
-            read_dir: reads_file.then_some(inbox.as_path()),
+            read_dir: claude_dir.as_deref(),
             timeout: CHAT_TIMEOUT,
         })
         .await
@@ -788,6 +798,11 @@ fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, qu
         },
         Some(ChatContext::Window { app_name, title, url }) => {
             out.push_str(&chat::window_line(app_name, title, url.as_deref()));
+            out.push_str("\n\n");
+        }
+        // These tools get no image: they hear only that a capture exists.
+        Some(ChatContext::Capture { name, .. }) => {
+            out.push_str(&chat::capture_context_block(name, Some(chat::CAPTURE_NOT_READ)));
             out.push_str("\n\n");
         }
         None => {}
@@ -971,6 +986,28 @@ mod tests {
         assert!(p.starts_with(&format!("{}\n\n", chat::file_context_block("notes.txt", Some("secret plan")))) && p.ends_with("Sum it up"));
         assert!(!chat::plain_question(true, Some(&file), "Sum it up").contains("secret plan"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_capture_gives_claude_code_the_captures_folder_and_other_tools_only_a_note() {
+        let cap = ChatContext::Capture { name: "capture-1.png".into(), path: "C:\\x\\CoucouCaptures\\capture-1.png".into() };
+        // Claude Code reads the image itself, from the captures folder only, on any turn.
+        assert_eq!(claude_read_dir(true, Some(&cap)), Some(crate::capture::captures_dir()));
+        assert_eq!(claude_read_dir(false, Some(&cap)), Some(crate::capture::captures_dir()));
+        // A dropped file keeps its inbox and first-turn rule; a window reads nothing.
+        let file = ChatContext::File { name: "a.txt".into(), path: "x".into() };
+        assert_eq!(claude_read_dir(true, Some(&file)), Some(crate::files::inbox_dir()));
+        assert_eq!(claude_read_dir(false, Some(&file)), None);
+        let win = ChatContext::Window { app_name: "Code".into(), title: "x".into(), url: None };
+        assert_eq!(claude_read_dir(true, Some(&win)), None);
+        assert_eq!(claude_read_dir(true, None), None);
+        // The other tools hear that a capture exists, with no path and no bytes.
+        let p = chat_prompt(&[], false, Some(&cap), "What is this?");
+        assert!(p.contains("kind: screen_capture") && p.contains("capture-1.png") && p.contains(chat::CAPTURE_NOT_READ), "{p}");
+        assert!(!p.contains("CoucouCaptures") && p.ends_with("What is this?"));
+        // The claude prompt carries the path so Read can open it.
+        let c = claude_code::chat_prompt(&[], false, Some(&cap), "What is this?");
+        assert!(c.contains("CoucouCaptures") && c.ends_with("What is this?"), "{c}");
     }
 
     #[test]

@@ -297,6 +297,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Task saved.",
   "The task was not saved.",
   "Task proposal",
+  "Only a Lumen screen capture can be sent with a question.",
   "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.",
   "Open the board",
   "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",

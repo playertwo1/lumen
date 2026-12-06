@@ -83,7 +83,7 @@ fn models_endpoint(messages: &Url) -> Url {
 fn user_content(first: bool, context: Option<&ChatContext>, query: &str) -> Vec<Value> {
     let mut content: Vec<Value> = Vec::new();
     match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) => push_file_blocks(&mut content, name, path),
+        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => push_file_blocks(&mut content, name, path),
         Some(ChatContext::Window { app_name, title, url }) => {
             let line = chat::window_line(app_name, title, url.as_deref());
             content.push(json!({ "type": "text", "text": line }));
@@ -354,6 +354,22 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_capture_goes_as_an_image_block_on_any_turn() {
+        let dir = std::env::temp_dir().join(format!("coucou-claude-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("capture-1.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+        let ctx = ChatContext::Capture { name: "capture-1.png".into(), path: png.to_string_lossy().into() };
+        for first in [true, false] {
+            let blocks = user_content(first, Some(&ctx), "what is on screen?");
+            assert_eq!(blocks[0]["type"], "image");
+            assert_eq!(blocks[0]["source"]["media_type"], "image/png");
+            assert_eq!(blocks.last().unwrap()["text"], "what is on screen?");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     #[ignore = "Uses the configured Claude API key for model discovery and one short synthetic request"]

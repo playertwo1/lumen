@@ -9807,6 +9807,9 @@
     },
     "Task proposal": {
       "pt-BR": "Proposta de tarefa"
+    },
+    "Only a Lumen screen capture can be sent with a question.": {
+      "pt-BR": "Só uma captura de tela do Lumen pode seguir com a pergunta."
     }
   }
 }
