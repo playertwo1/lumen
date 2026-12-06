@@ -71,6 +71,10 @@ pub struct Store {
 const KEEP: usize = 500;
 const SEEN: usize = 4000;
 
+fn pending(entry: &JournalEntry) -> bool {
+    entry.batch.is_some() && !entry.undone
+}
+
 impl Store {
     pub fn load(dir: PathBuf) -> Store {
         let seen: Vec<String> = read(&dir, "seen.json").unwrap_or_default();
@@ -144,35 +148,77 @@ impl Store {
         self.write("seen.json", &self.seen);
     }
 
-    pub fn record(&mut self, entry: JournalEntry) {
-        self.journal.insert(0, entry);
-        self.journal.truncate(KEEP);
-        self.write("journal.json", &self.journal);
+    fn replace_journal(&mut self, journal: Vec<JournalEntry>) -> Result<(), String> {
+        match &self.dir {
+            Some(dir) => {
+                let bytes = serde_json::to_vec_pretty(&journal).map_err(|e| e.to_string())?;
+                crate::tasks::store::write_atomic(&dir.join("journal.json"), &bytes)?;
+            }
+            None if !cfg!(test) => return Err("Diário local indisponível.".into()),
+            None => {}
+        }
+        self.journal = journal;
+        Ok(())
     }
 
-    /// Várias entradas de uma vez (um lote): grava o arquivo uma vez só. A primeira da lista fica no
-    /// topo do diário.
-    pub fn record_many(&mut self, entries: Vec<JournalEntry>) {
-        if entries.is_empty() {
-            return;
+    fn trim_journal(journal: &mut Vec<JournalEntry>) {
+        // The newest routine history fills the space left by outstanding batch recoveries.
+        let mut room = KEEP.saturating_sub(journal.iter().filter(|e| pending(e)).count());
+        journal.retain(|e| {
+            if pending(e) { return true; }
+            if room == 0 { return false; }
+            room -= 1;
+            true
+        });
+    }
+
+    pub fn record(&mut self, entry: JournalEntry) {
+        let mut journal = self.journal.clone();
+        journal.insert(0, entry);
+        Self::trim_journal(&mut journal);
+        if self.replace_journal(journal).is_err() {
+            crate::log::line("[mail] could not save journal.json");
         }
-        let mut all = entries;
-        all.append(&mut self.journal);
-        all.truncate(KEEP);
-        self.journal = all;
-        self.write("journal.json", &self.journal);
+    }
+
+    /// Persist the recovery entry before attempting a remote move.
+    pub fn begin_batch_item(&mut self, entry: JournalEntry) -> Result<(), String> {
+        if self.journal.iter().filter(|e| pending(e)).count() >= KEEP {
+            return Err("Diário cheio de itens pendentes. Desfaça um lote antes de arquivar mais.".into());
+        }
+        if self.journal.iter().any(|e| pending(e) && e.entry_id == entry.entry_id
+            && e.account.eq_ignore_ascii_case(&entry.account))
+        {
+            return Err("Esta mensagem já tem uma tentativa registrada. Use Desfazer antes de tentar de novo.".into());
+        }
+        let mut journal = self.journal.clone();
+        journal.insert(0, entry);
+        Self::trim_journal(&mut journal);
+        self.replace_journal(journal)
+            .map_err(|_| "Não foi possível salvar o Desfazer. A próxima mensagem não foi movida.".into())
+    }
+
+    pub fn finish_undo(&mut self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() { return Ok(()); }
+        let mut journal = self.journal.clone();
+        for entry in &mut journal {
+            if ids.contains(&entry.id) { entry.undone = true; }
+        }
+        self.replace_journal(journal)
+            .map_err(|_| "Mensagens devolvidas, mas sem salvar o resultado do Desfazer. O lote continua disponível.".into())
     }
 
     pub fn mark_undone(&mut self, id: &str) {
-        if let Some(e) = self.journal.iter_mut().find(|e| e.id == id) {
-            e.undone = true;
-            self.write("journal.json", &self.journal);
+        if self.finish_undo(&[id.to_string()]).is_err() {
+            crate::log::line("[mail] could not save journal.json");
         }
     }
 
     pub fn clear_journal(&mut self) {
-        self.journal.clear();
-        self.write("journal.json", &self.journal);
+        let journal = self.journal.iter().filter(|e| pending(e)).cloned().collect();
+        if self.replace_journal(journal).is_err() {
+            crate::log::line("[mail] could not clear journal.json");
+        }
     }
 
     /// Escolhe (ou tira, com `None`) a conta pessoal. Trocar de conta esquece as colunas e os

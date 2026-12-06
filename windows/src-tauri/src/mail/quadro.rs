@@ -79,11 +79,11 @@ pub fn kanban_move(tokens: &mut HashMap<String, String>, id: &str, token: &str, 
 struct MailCraftBox(mailcraft::BackendConfig);
 
 impl Mailbox for MailCraftBox {
-    async fn archive(&self, entry_id: &str, account: &str) -> Result<(), String> {
-        mailcraft::archive(&self.0, entry_id, account).await
+    async fn archive(&self, entry_id: &str, account: &str, before_move: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
+        mailcraft::archive(&self.0, entry_id, account, before_move).await
     }
     async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String> {
-        mailcraft::restore(&self.0, entry_id, account, false).await
+        mailcraft::restore_archived(&self.0, entry_id, account).await
     }
 }
 
@@ -176,6 +176,9 @@ pub async fn kanban_mail_reply(window: WebviewWindow, id: String) -> Result<(), 
 // ── Limpeza em grupos (J3.3, J3.4) ────────────────────────────────────────────
 
 /// Os tokens de uso único dos botões "Arquivar", um por grupo.
+// Prevent another request from undoing a recorded attempt before its remote move completes.
+pub(super) static CLEANUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const BUSY: &str = "Aguarde a operação de limpeza em andamento.";
 static GROUP_TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Serialize)]
@@ -286,6 +289,7 @@ pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: S
     if !backend.is_mailcraft() {
         return Err("A limpeza em grupos usa o MailCraft: escolha o MailCraft como provedor ativo.".into());
     }
+    let _operation = CLEANUP_LOCK.try_lock().map_err(|_| BUSY.to_string())?;
     let proposal = {
         let mut tokens = GROUP_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
         let mut r = rt();
@@ -304,18 +308,20 @@ pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: S
     };
     let (found, keep) = proposal;
     let chosen: Vec<String> = ids.into_iter().filter(|i| !keep.contains(i)).collect();
-    let out = limpeza::archive_chosen(&MailCraftBox(backend), &found, &chosen).await;
     let batch = new_id();
+    let now = now_ms();
+    let out = limpeza::archive_chosen(&MailCraftBox(backend), &found, &chosen, |index, message| {
+        limpeza::record_attempt(&mut rt().store, &batch, now, index, message)
+    }).await;
     let archived = out.done.len();
     if archived > 0 {
         let mut r = rt();
-        limpeza::record_batch(&mut r.store, &batch, now_ms(), &out.done);
         forget(&mut r, &out.done);
         drop(r);
         emit_card(&app, true);
     }
     crate::log::line(format!("[mail] limpeza: {archived} arquivadas"));
-    Ok(ArchiveResult { archived, error: out.failed, batch: (archived > 0).then_some(batch) })
+    Ok(ArchiveResult { archived, error: out.failed, batch: out.recoverable.then_some(batch) })
 }
 
 #[derive(Serialize)]
@@ -337,19 +343,19 @@ pub async fn kanban_mail_undo(app: AppHandle, window: WebviewWindow, batch: Stri
     if !backend.is_mailcraft() {
         return Err("O Desfazer da limpeza usa o MailCraft: escolha o MailCraft como provedor ativo.".into());
     }
+    let _operation = CLEANUP_LOCK.try_lock().map_err(|_| BUSY.to_string())?;
     let entries = limpeza::batch_entries(&rt().store, &batch);
     if entries.is_empty() {
         return Err("Esse lote não tem mais nada a desfazer.".into());
     }
     let out = limpeza::undo_batch(&MailCraftBox(backend), &entries).await;
-    {
+    let saved = {
         let mut r = rt();
-        for id in &out.restored {
-            r.store.mark_undone(id);
-        }
         r.inbox_cache = None;
-    }
+        r.store.finish_undo(&out.restored)
+    };
     emit_card(&app, true);
+    saved?;
     crate::log::line(format!("[mail] limpeza: {} devolvidas, {} falhas", out.restored.len(), out.failed));
     Ok(UndoResult { restored: out.restored.len(), failed: out.failed, error: out.first_error })
 }

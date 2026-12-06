@@ -1209,6 +1209,15 @@ pub async fn discard(cfg: &BackendConfig, id: &str, junk: bool) -> Result<(), St
 /// Desfaz `discard`: tira do Spam (`mail.notJunk`) ou devolve de Excluídos para a Entrada da conta
 /// `account` (a primeira, se não achar). O MailCraft mantém o id da mensagem quando ela muda de pasta.
 pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -> Result<(), String> {
+    restore_impl(cfg, id, account, junk, false).await
+}
+
+/// Bulk recovery never falls back to the inbox of a different account.
+pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
+    restore_impl(cfg, id, account, false, true).await
+}
+
+async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, require_same_account: bool) -> Result<(), String> {
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1220,7 +1229,9 @@ pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -
         match tr.execute("folder.list", json!({})).await {
             Ok(folders) => {
                 let inboxes = extract_inbox_folders(&folders);
-                match inboxes.iter().find(|(_, email)| email.eq_ignore_ascii_case(account)).or(inboxes.first()) {
+                let same = inboxes.iter().find(|(_, email)| !account.trim().is_empty() && email.eq_ignore_ascii_case(account.trim()));
+                let target = if require_same_account { same } else { same.or(inboxes.first()) };
+                match target {
                     Some((inbox, _)) => tr.execute("mail.move", json!({ "folder": inbox, "ids": [numeric_id] })).await,
                     None => Err("Não encontrei a Entrada no MailCraft para devolver a mensagem.".to_string()),
                 }
@@ -1235,7 +1246,10 @@ pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -
 /// Arquiva uma mensagem (J3.3), a pedido do clique do dono: `mail.move` para a pasta Arquivo da
 /// mesma conta. Uma mensagem por chamada (a trava de `ensure_allowed_command`). Sem pasta Arquivo
 /// na conta, nada é movido. O MailCraft mantém o id da mensagem; o Desfazer é o `restore`.
-pub async fn archive(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
+pub async fn archive(
+    cfg: &BackendConfig, id: &str, account: &str,
+    before_move: impl FnOnce() -> Result<(), String> + Send,
+) -> Result<(), String> {
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1243,7 +1257,10 @@ pub async fn archive(cfg: &BackendConfig, id: &str, account: &str) -> Result<(),
     let mut tr = Transport::connect(cfg, None).await?;
     let res = match tr.execute("folder.list", json!({})).await {
         Ok(folders) => match archive_folder_for(&folders, account) {
-            Some(folder) => tr.execute("mail.move", json!({ "folder": folder, "ids": [numeric_id] })).await,
+            Some(folder) => match before_move() {
+                Ok(()) => tr.execute("mail.move", json!({ "folder": folder, "ids": [numeric_id] })).await,
+                Err(e) => Err(e),
+            },
             None => Err("Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido.".to_string()),
         },
         Err(e) => Err(e),

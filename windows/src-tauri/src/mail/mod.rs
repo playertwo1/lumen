@@ -1018,16 +1018,24 @@ pub fn mail_journal_clear() {
 /// Puts back a message the journal shows as sorted.
 #[tauri::command]
 pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
+    let _operation = quadro::CLEANUP_LOCK.try_lock().map_err(|_| "Aguarde a operação de limpeza em andamento.".to_string())?;
     let entry = rt().store.journal.iter().find(|e| e.id == id && !e.undone).cloned().ok_or("not found")?;
     if entry.store_id == "mailcraft" {
         // Uma mensagem arquivada pelo MailCraft (J3.3): volta para a Entrada da conta dela.
-        mailcraft::restore(&active_backend(), &entry.entry_id, &entry.account, false).await?;
-        let mut r = rt();
-        r.store.mark_undone(&id);
-        r.inbox_cache = None;
-        drop(r);
+        let backend = active_backend();
+        if entry.batch.is_some() {
+            if !backend.is_mailcraft() { return Err("Selecione o MailCraft para desfazer esta limpeza.".into()); }
+            mailcraft::restore_archived(&backend, &entry.entry_id, &entry.account).await?;
+        } else {
+            mailcraft::restore(&backend, &entry.entry_id, &entry.account, false).await?;
+        }
+        let saved = {
+            let mut r = rt();
+            r.inbox_cache = None;
+            r.store.finish_undo(&[id])
+        };
         emit_card(&app, true);
-        return Ok(());
+        return saved;
     }
     outlook::run(outlook::undo_script(&entry.entry_id, &entry.store_id, &entry.action), TIMEOUT)
         .await
