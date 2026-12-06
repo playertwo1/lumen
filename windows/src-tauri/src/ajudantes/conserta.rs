@@ -3,10 +3,10 @@
 //! rede além do modelo, 25 turnos e 20 minutos), e a saída é uma PROPOSTA de correção: o texto do
 //! ajudante e o diff que ele deixou na worktree, num cartão da aba Agentes.
 //!
-//! Nada sai daqui para o GitHub e nada é enviado: a worktree some ao fim, o diff fica só no cartão e o
-//! Lumen não faz commit, nem envio de branch, nem abre PR. Abrir o PR em rascunho a partir do cartão (que
-//! exigiria publicar uma branch nova) fica pendente: quando existir, será pelo fluxo da J12.0, com
-//! clique de risco alto toda vez, e nunca na main.
+//! Nada sai daqui para o GitHub e nada é enviado: a worktree some ao fim, o diff e o conteúdo novo dos
+//! arquivos ficam só no cartão (em memória) e este arquivo não faz commit, nem cria branch, nem abre PR.
+//! Abrir o PR em rascunho a partir do cartão é o `abrir_pr` (J12.5): pela API do GitHub, só dentro do
+//! clique de risco alto, com uma branch nova `lumen/conserta-ci-<execução>`, e nunca na main.
 //!
 //! A parte pura (`planejar`, o pedido, os desfechos) é testada com fakes; quem chama é o ciclo do
 //! vigia (`ajudantes::ao_ler_ci`), sem laço nem timer próprios.
@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use super::config::{self, Ajudante, RepoConfig};
 use super::descoberta::Tratados;
-use super::executor::{executar_com_diff, Erro, Pedido, Processos};
-use super::fila::Fila;
+use super::executor::{executar_com_diff, Erro, Mudanca, Pedido, Processos};
+use super::fila::{DadosPr, Fila};
 use super::pedido;
 use crate::delegar::Preferencia;
 use crate::launch::LaunchAgent;
@@ -36,6 +36,8 @@ pub struct Disparo {
     pub sha: String,
     pub workflow: String,
     pub run_id: i64,
+    /// A branch da execução (a base do PR em rascunho): `main` ou `master`.
+    pub branch: String,
     /// Identifica "esta execução já foi tratada", sem guardar nada do conteúdo.
     pub chave: String,
     pub repo_local: PathBuf,
@@ -70,7 +72,7 @@ pub fn planejar(cfg: &[RepoConfig], lidos: &[(String, CiInfo)], tratados: &Trata
             continue;
         }
         let Some(repo_local) = pasta_de(&repo) else { continue };
-        saida.push(Disparo { repo, sha: ci.sha.clone(), workflow: ci.workflow.clone(), run_id: ci.run_id, chave: k, repo_local });
+        saida.push(Disparo { repo, sha: ci.sha.clone(), workflow: ci.workflow.clone(), run_id: ci.run_id, branch: ci.branch.clone(), chave: k, repo_local });
     }
     saida
 }
@@ -78,7 +80,7 @@ pub fn planejar(cfg: &[RepoConfig], lidos: &[(String, CiInfo)], tratados: &Trata
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Desfecho {
     /// O ajudante deixou uma alteração: texto e diff.
-    Correcao { texto: String, diff: String, terminou: bool, agente: &'static str },
+    Correcao { texto: String, diff: String, mudancas: Result<Vec<Mudanca>, &'static str>, terminou: bool, agente: &'static str },
     /// Terminou sem alterar nada ou falhou; o cartão registra por quê.
     Falha(String),
     /// Nenhum CLI utilizável agora: não marca a execução e tenta na próxima leitura.
@@ -118,7 +120,7 @@ pub fn rodar_um(proc_: &dyn Processos, base: &Path, d: &Disparo, log: &str, agor
     }
     match r {
         Ok(res) if res.diff.trim().is_empty() => Desfecho::Falha("O ajudante terminou sem propor nenhuma alteração.".into()),
-        Ok(res) => Desfecho::Correcao { texto: res.texto, diff: res.diff, terminou: res.terminou, agente: agente(res.agente) },
+        Ok(res) => Desfecho::Correcao { texto: res.texto, diff: res.diff, mudancas: res.mudancas, terminou: res.terminou, agente: agente(res.agente) },
         Err(Erro::SemAgente(_)) => Desfecho::SemAgente,
         Err(e) => Desfecho::Falha(mensagem(&e)),
     }
@@ -131,8 +133,15 @@ fn titulo(d: &Disparo) -> String {
 /// Registra o desfecho: cartão (proposta ou falho) e execução tratada. Devolve se a rodada segue.
 pub fn aplicar(fila: &mut Fila, tratados: &mut Tratados, d: &Disparo, desfecho: Desfecho, agora_ms: u64) -> bool {
     match desfecho {
-        Desfecho::Correcao { texto, diff, terminou, agente } => {
-            fila.propor_correcao(&d.repo, &titulo(d), &texto, &diff, terminou, agente, agora_ms);
+        Desfecho::Correcao { texto, diff, mudancas, terminou, agente } => {
+            let id = fila.propor_correcao(&d.repo, &titulo(d), &texto, &diff, terminou, agente, agora_ms);
+            // O PR em rascunho só abre de uma correção que terminou: texto parcial não vira PR.
+            let dados = match mudancas {
+                Ok(m) if terminou => Ok(DadosPr { run_id: d.run_id, base: d.branch.clone(), sha: d.sha.clone(), workflow: d.workflow.clone(), mudancas: m }),
+                Ok(_) => Err("O ajudante não terminou; o PR em rascunho não abre de uma correção pela metade."),
+                Err(m) => Err(m),
+            };
+            fila.anexar_pr(&id, dados);
             tratados.marcar(d.chave.clone());
             true
         }
@@ -283,6 +292,10 @@ mod tests {
             if e_git && self.git_falha_no_commit && args.contains("worktree add") && args.contains("abc1234") {
                 return Ok(Saida { codigo: Some(128), texto: String::new() });
             }
+            if e_git && args.contains("--raw") {
+                let bruto = if self.sem_mudanca { String::new() } else { format!(":100644 100644 a b M\0src/a.rs\0") };
+                return Ok(Saida { codigo: Some(0), texto: bruto });
+            }
             let texto = if !e_git {
                 "Causa: teste sintético quebrado. Mudei uma linha.".to_string()
             } else if args.contains("diff --cached") && !self.sem_mudanca {
@@ -291,6 +304,9 @@ mod tests {
                 String::new()
             };
             Ok(Saida { codigo: Some(0), texto })
+        }
+        fn ler_arquivo(&self, _: &Path, _: usize) -> Result<Vec<u8>, String> {
+            Ok(b"novo".to_vec())
         }
     }
 
@@ -310,7 +326,7 @@ mod tests {
     fn roda_no_executor_com_os_limites_da_spec_e_deixa_so_o_diff() {
         let f = Fake::default();
         let d = rodar_um(&f, &base(), &disparo(), "erro sintético no passo test", 1);
-        let Desfecho::Correcao { texto, diff, terminou, agente } = d else { panic!("{d:?}") };
+        let Desfecho::Correcao { texto, diff, terminou, agente, .. } = d else { panic!("{d:?}") };
         assert!(texto.contains("Causa") && diff.starts_with("diff --git") && terminou && agente == "Claude Code");
         let cli = f.chamadas.borrow().iter().find(|c| c.programa != Path::new("git")).cloned().unwrap();
         let args = cli.args.join(" ");
@@ -376,7 +392,7 @@ mod tests {
         let mut t = Tratados::default();
         let mut fila = Fila::default();
         let d = disparo();
-        let r = Desfecho::Correcao { texto: "Causa e mudança.".into(), diff: "diff --git a/x b/x\n".into(), terminou: true, agente: "Claude Code" };
+        let r = Desfecho::Correcao { texto: "Causa e mudança.".into(), diff: "diff --git a/x b/x\n".into(), mudancas: Ok(vec![]), terminou: true, agente: "Claude Code" };
         assert!(aplicar(&mut fila, &mut t, &d, r, 9));
         let c = fila.lista(9).remove(0);
         assert_eq!((c.estado, c.acao, c.numero), (CardState::Awaiting, Acao::PrRascunho, 0));
@@ -388,9 +404,39 @@ mod tests {
     }
 
     #[test]
+    fn a_correcao_que_terminou_e_tem_mudancas_enviaveis_pode_abrir_o_pr() {
+        let f = Fake::default();
+        let d = disparo();
+        let r = rodar_um(&f, &base(), &d, "", 1);
+        let mut t = Tratados::default();
+        let mut fila = Fila::default();
+        assert!(aplicar(&mut fila, &mut t, &d, r, 9));
+        let c = fila.lista(9).remove(0);
+        assert!(c.pode_abrir_pr && c.aviso.is_empty());
+        let alvo = fila.preparar_pr(&c.id, 9).unwrap();
+        assert_eq!((alvo.dados.run_id, alvo.dados.base.as_str(), alvo.dados.sha.as_str()), (42, "main", "abc1234"));
+        assert_eq!(alvo.dados.mudancas.len(), 1);
+        assert_eq!(alvo.dados.mudancas[0].conteudo.as_deref(), Some(&b"novo"[..]));
+    }
+
+    #[test]
+    fn correcao_pela_metade_ou_com_mudanca_nao_enviavel_mostra_o_diff_mas_nao_abre_pr() {
+        let d = disparo();
+        let boa = || vec![Mudanca { caminho: "a.rs".into(), modo: "100644", conteudo: Some(vec![1]) }];
+        for (terminou, mudancas) in [(false, Ok(boa())), (true, Err("grande demais"))] {
+            let mut fila = Fila::default();
+            let r = Desfecho::Correcao { texto: "t".into(), diff: "diff".into(), mudancas, terminou, agente: "Claude Code" };
+            aplicar(&mut fila, &mut Tratados::default(), &d, r, 9);
+            let c = fila.lista(9).remove(0);
+            assert!(!c.pode_abrir_pr && !c.aviso.is_empty() && c.diff == "diff", "{terminou}");
+            assert!(fila.preparar_pr(&c.id, 9).is_err());
+        }
+    }
+
+    #[test]
     fn o_registro_leva_so_ajudante_hash_e_resultado() {
         let d = disparo();
-        let l = linha_de_registro(&d, &Desfecho::Correcao { texto: "segredo".into(), diff: "diff secreto".into(), terminou: true, agente: "Claude Code" });
+        let l = linha_de_registro(&d, &Desfecho::Correcao { texto: "segredo".into(), diff: "diff secreto".into(), mudancas: Ok(vec![]), terminou: true, agente: "Claude Code" });
         assert!(l.starts_with("ajudantes: conserta-ci repo-") && l.ends_with("proposta"), "{l}");
         assert!(!l.contains("dono") && !l.contains("segredo") && !l.contains("abc1234") && !l.contains("sintético"));
     }

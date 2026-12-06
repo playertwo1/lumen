@@ -106,6 +106,8 @@ export interface Proposta {
   corpo: string;
   /** A correção do conserta CI, em diff; vazio nos outros ajudantes. */
   diff: string;
+  /** O cartão pode abrir o PR em rascunho (só o do conserta CI com mudanças que o Lumen consegue enviar). */
+  podeAbrirPr: boolean;
   /** Uma nota do Lumen sobre o cartão (por exemplo, o limite do dia do Autônomo). */
   aviso: string;
   terminou: boolean;
@@ -126,9 +128,14 @@ export function tipoDaProposta(p: Proposta): string {
   return p.acaoId === "comentar_issue" ? t("Issue reply") : t("PR review");
 }
 
-/** O cartão pode ser publicado com um clique? Só comentário que espera o dono; o PR em rascunho do conserta CI ainda não abre daqui. */
+/** O cartão pode ser publicado com um clique? Só comentário que espera o dono; o PR em rascunho do conserta CI tem o botão próprio (`podeAbrirPrRascunho`). */
 export function podePublicar(p: Proposta): boolean {
   return p.estado === "awaiting" && p.acaoId !== "pr_rascunho" && p.corpo.trim() !== "";
+}
+
+/** O botão "Abrir PR em rascunho": só no cartão do conserta CI que espera o dono e tem mudanças enviáveis. O clique de risco alto vem na ilha, toda vez. */
+export function podeAbrirPrRascunho(p: Proposta): boolean {
+  return p.estado === "awaiting" && p.acaoId === "pr_rascunho" && p.podeAbrirPr;
 }
 
 /** O que o cartão diz sobre onde ele está. */
@@ -146,6 +153,15 @@ export const ERROS_DE_PUBLICACAO = [
   N_("This proposal was already decided."),
   N_("Proposal not found."),
   N_("Daily limit reached for this repository: publish it with your click."),
+  // O PR em rascunho do conserta CI (J12.5).
+  N_("This proposal cannot open a draft PR."),
+  N_("Open the Lumen island and turn off the pause to open a draft PR."),
+  N_("A draft PR is already being opened."),
+  N_("The repository, the commit or the token changed or cannot be used; nothing was created."),
+  N_("The branch already exists on GitHub; nothing was created or overwritten."),
+  N_("Could not read GitHub; nothing was created."),
+  N_("Draft PR not opened: confirmation missing or declined; nothing was created."),
+  N_("Review the repository, the branch and the title; nothing was created."),
 ];
 
 export const AjudantesBridge = {
@@ -157,4 +173,5 @@ export const AjudantesBridge = {
   propostas: () => ask<Proposta[]>("ajudantes_propostas"),
   descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
   publicar: (id: string) => ask<Proposta[]>("ajudantes_publicar", { id }),
+  abrirPr: (id: string) => ask<Proposta[]>("ajudantes_abrir_pr", { id }),
 };

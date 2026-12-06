@@ -1294,6 +1294,7 @@ pub fn run() {
             ajudantes::ajudantes_propostas,
             ajudantes::ajudantes_descartar,
             ajudantes::ajudantes_publicar,
+            ajudantes::ajudantes_abrir_pr,
             ajudantes::ajudantes_rodar_agora,
             launch::open_codex_session,
             launch::pick_folder,

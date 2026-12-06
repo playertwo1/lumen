@@ -77,6 +77,96 @@ pub trait Processos {
     fn programa_git(&self) -> Option<PathBuf>;
     fn nomes_do_ambiente(&self) -> Vec<String>;
     fn rodar(&self, comando: &Comando) -> Result<Saida, String>;
+    /// Lê um arquivo da worktree (só os que o `git` listou como alterados). Sem leitura, o PR em rascunho
+    /// do conserta CI não abre, mas o diff continua no cartão.
+    fn ler_arquivo(&self, _caminho: &Path, _max: usize) -> Result<Vec<u8>, String> {
+        Err("sem leitura de arquivos".into())
+    }
+}
+
+/// Uma alteração que o ajudante deixou na worktree, no formato que a API do GitHub precisa (J12.5): o
+/// conteúdo novo inteiro (ou nada, se o arquivo foi apagado) e o modo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mudanca {
+    pub caminho: String,
+    /// `100644` ou `100755`; nunca link simbólico nem submódulo.
+    pub modo: &'static str,
+    /// `None`: o arquivo foi apagado.
+    pub conteudo: Option<Vec<u8>>,
+}
+
+pub const MAX_ARQUIVOS: usize = 40;
+pub const MAX_ARQUIVO: usize = 256 * 1024;
+pub const MAX_TOTAL: usize = 1024 * 1024;
+
+/// O caminho de um arquivo do repositório, relativo e sem truque. Fora daqui o PR não abre: nada em
+/// `.git` nem em `.github` (workflows e configuração do GitHub), nada de `..`, barra invertida ou letra de unidade.
+pub fn caminho_valido(c: &str) -> bool {
+    !c.is_empty()
+        && c.len() <= 240
+        && !c.starts_with('/')
+        && !c.contains('\\')
+        && !c.contains(':')
+        && !c.chars().any(char::is_control)
+        && c.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && !p.trim_end().is_empty() && !p.ends_with('.') && !p.ends_with(' '))
+        && !c.split('/').any(|p| p.eq_ignore_ascii_case(".git") || p.eq_ignore_ascii_case(".github"))
+}
+
+/// Lê a saída de `git diff --cached --raw -z --no-renames --no-abbrev` e devolve (status, modo, caminho) de cada
+/// arquivo. Qualquer coisa fora do esperado recusa o conjunto inteiro.
+fn ler_lista_bruta(texto: &str) -> Result<Vec<(char, &'static str, String)>, &'static str> {
+    const RECUSA: &str = "A alteração tem um tipo de arquivo que o Lumen não envia.";
+    let mut saida = Vec::new();
+    let mut partes = texto.split('\0').filter(|p| !p.is_empty());
+    while let Some(meta) = partes.next() {
+        let caminho = partes.next().ok_or(RECUSA)?;
+        let campos: Vec<&str> = meta.strip_prefix(':').ok_or(RECUSA)?.split_whitespace().collect();
+        if campos.len() != 5 {
+            return Err(RECUSA);
+        }
+        let status = campos[4].chars().next().ok_or(RECUSA)?;
+        let modo = |m: &str| match m {
+            "100644" => Some("100644"),
+            "100755" => Some("100755"),
+            _ => None,
+        };
+        let modo = match status {
+            'A' | 'M' => modo(campos[1]).ok_or(RECUSA)?,
+            'D' => modo(campos[0]).ok_or(RECUSA)?,
+            _ => return Err(RECUSA),
+        };
+        if !caminho_valido(caminho) {
+            return Err("A alteração mexe num caminho que o Lumen não envia (por exemplo .github).");
+        }
+        saida.push((status, modo, caminho.to_string()));
+    }
+    if saida.len() > MAX_ARQUIVOS {
+        return Err("A alteração é grande demais para abrir como PR.");
+    }
+    Ok(saida)
+}
+
+fn ler_mudancas(proc_: &dyn Processos, pasta: &Path, bruto: &str) -> Result<Vec<Mudanca>, &'static str> {
+    let lista = ler_lista_bruta(bruto)?;
+    let mut total = 0usize;
+    let mut saida = Vec::new();
+    for (status, modo, caminho) in lista {
+        let conteudo = if status == 'D' {
+            None
+        } else {
+            let bytes = proc_.ler_arquivo(&pasta.join(&caminho), MAX_ARQUIVO).map_err(|_| "Não consegui ler um arquivo alterado.")?;
+            if bytes.len() > MAX_ARQUIVO {
+                return Err("A alteração é grande demais para abrir como PR.");
+            }
+            total += bytes.len();
+            Some(bytes)
+        };
+        if total > MAX_TOTAL {
+            return Err("A alteração é grande demais para abrir como PR.");
+        }
+        saida.push(Mudanca { caminho, modo, conteudo });
+    }
+    Ok(saida)
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +201,9 @@ pub struct Resultado {
     pub terminou: bool,
     /// As mudanças que o CLI deixou na worktree (só quando se pediu `executar_com_diff`); vazio sem mudança.
     pub diff: String,
+    /// As mesmas mudanças, com o conteúdo novo, para abrir o PR em rascunho (J12.5). `Err`: o diff existe mas
+    /// não pode virar PR, com o motivo. Vazio sem `executar_com_diff` ou sem mudança.
+    pub mudancas: Result<Vec<Mudanca>, &'static str>,
 }
 
 fn referencia_valida(r: &str) -> bool {
@@ -286,6 +379,7 @@ fn executar_interno(proc_: &dyn Processos, base: &Path, p: &Pedido, com_diff: bo
 
     // O diff sai antes de a worktree sumir. Falha ao ler o diff é diff vazio, nunca erro do ajudante.
     let mut diff = String::new();
+    let mut mudancas: Result<Vec<Mudanca>, &'static str> = Ok(Vec::new());
     if com_diff && rodou.is_ok() {
         let marcar = comando_git(&git, &amb, &["add", "-A"], &pasta);
         if proc_.rodar(&marcar).is_ok_and(|s| s.codigo == Some(0)) {
@@ -295,6 +389,19 @@ fn executar_interno(proc_: &dyn Processos, base: &Path, p: &Pedido, com_diff: bo
                     diff = limitar(&s.texto);
                 }
             }
+            // A lista dos arquivos alterados e o conteúdo novo de cada um, para o PR em rascunho. Só leitura.
+            if !diff.trim().is_empty() {
+                let lista = comando_git(&git, &amb, &["diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev"], &pasta);
+                mudancas = match proc_.rodar(&lista) {
+                    Ok(s) if s.codigo == Some(0) && s.texto.len() <= 4 * MAX_SAIDA => ler_mudancas(proc_, &pasta, &s.texto),
+                    _ => Err("Não consegui listar os arquivos alterados."),
+                };
+                if mudancas.as_ref().is_ok_and(Vec::is_empty) {
+                    mudancas = Err("Não consegui listar os arquivos alterados.");
+                }
+            }
+        } else {
+            mudancas = Err("Não consegui listar os arquivos alterados.");
         }
     }
 
@@ -303,7 +410,7 @@ fn executar_interno(proc_: &dyn Processos, base: &Path, p: &Pedido, com_diff: bo
     let _ = proc_.rodar(&remover_wt);
 
     match rodou {
-        Ok(s) => Ok(Resultado { agente: escolha.agente, motivo: escolha.motivo, terminou: s.codigo == Some(0), texto: limitar(&s.texto), diff }),
+        Ok(s) => Ok(Resultado { agente: escolha.agente, motivo: escolha.motivo, terminou: s.codigo == Some(0), texto: limitar(&s.texto), diff, mudancas }),
         Err(e) => Err(Erro::Cli(e)),
     }
 }
@@ -380,6 +487,18 @@ impl Processos for Real {
         let bytes = leitor.join().unwrap_or_default();
         Ok(Saida { codigo, texto: String::from_utf8_lossy(&bytes).into_owned() })
     }
+
+    fn ler_arquivo(&self, caminho: &Path, max: usize) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        // Arquivo comum, nunca link simbólico, e no máximo `max` bytes.
+        let meta = std::fs::symlink_metadata(caminho).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.len() > max as u64 {
+            return Err("não é um arquivo comum ou é grande demais".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(caminho).and_then(|f| f.take(max as u64 + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
 }
 
 #[cfg(test)]
@@ -396,6 +515,8 @@ mod tests {
         chamadas: RefCell<Vec<Comando>>,
         cli_falha: bool,
         git_falha: bool,
+        bruto: String,
+        arquivos: RefCell<Vec<(String, Vec<u8>)>>,
     }
 
     impl Default for Fake {
@@ -408,6 +529,8 @@ mod tests {
                 chamadas: RefCell::new(vec![]),
                 cli_falha: false,
                 git_falha: false,
+                bruto: ":100644 100644 aaaa bbbb M\0src/a.rs\0".into(),
+                arquivos: RefCell::new(vec![("src/a.rs".into(), b"novo".to_vec())]),
             }
         }
     }
@@ -437,7 +560,13 @@ mod tests {
             if !e_git && self.cli_falha {
                 return Err("o prazo acabou".into());
             }
+            if e_git && c.args.iter().any(|a| a == "--raw") {
+                return Ok(Saida { codigo: Some(0), texto: self.bruto.clone() });
+            }
             Ok(Saida { codigo: Some(0), texto: "revisão sintética".into() })
+        }
+        fn ler_arquivo(&self, caminho: &Path, _max: usize) -> Result<Vec<u8>, String> {
+            self.arquivos.borrow().iter().find(|(c, _)| caminho.ends_with(c)).map(|(_, b)| b.clone()).ok_or_else(|| "sem arquivo".to_string())
         }
     }
 
@@ -525,7 +654,9 @@ mod tests {
         let git: Vec<String> = chamadas.iter().filter(|c| c.programa == Path::new("git")).map(|c| c.args.join(" ")).collect();
         assert!(git[0].contains("worktree add"), "{git:?}");
         assert!(git[1].ends_with("add -A") && git[2].ends_with("diff --cached --no-color --no-ext-diff"), "{git:?}");
-        assert!(git[3].contains("worktree remove --force"), "{git:?}");
+        assert!(git[3].ends_with("diff --cached --raw -z --no-renames --no-abbrev"), "{git:?}");
+        assert!(git[4].contains("worktree remove --force"), "{git:?}");
+        assert_eq!(r.mudancas, Ok(vec![Mudanca { caminho: "src/a.rs".into(), modo: "100644", conteudo: Some(b"novo".to_vec()) }]));
         for c in chamadas.iter() {
             assert!(!c.args.iter().any(|a| a == "push" || a == "commit" || a == "fetch" || a == "remote"), "{:?}", c.args);
         }
@@ -534,6 +665,50 @@ mod tests {
         let r2 = executar(&fake2, &base(), &pedido()).unwrap();
         assert!(r2.diff.is_empty());
         assert_eq!(fake2.chamadas.borrow().len(), 3);
+    }
+
+    fn mudancas_de(bruto: &str, arquivos: Vec<(&str, Vec<u8>)>) -> Result<Vec<Mudanca>, &'static str> {
+        let fake = Fake { bruto: bruto.into(), arquivos: RefCell::new(arquivos.into_iter().map(|(c, b)| (c.to_string(), b)).collect()), ..Fake::default() };
+        executar_com_diff(&fake, &base(), &pedido()).unwrap().mudancas
+    }
+
+    #[test]
+    fn as_mudancas_vem_da_lista_do_git_e_so_de_arquivo_comum() {
+        let ok = mudancas_de(":000000 100755 a b A\0bin/x.sh\0:100644 000000 a b D\0velho.txt\0", vec![("bin/x.sh", b"#!/bin/sh".to_vec())]).unwrap();
+        assert_eq!(ok.len(), 2);
+        assert_eq!((ok[0].modo, ok[0].conteudo.as_deref()), ("100755", Some(&b"#!/bin/sh"[..])));
+        assert_eq!((ok[1].caminho.as_str(), ok[1].conteudo.clone()), ("velho.txt", None), "apagar não lê o arquivo");
+        // Link simbólico, submódulo, troca de tipo, renomeação e linha torta recusam o conjunto inteiro.
+        for ruim in [":000000 120000 a b A\0ln\0", ":000000 160000 a b A\0sub\0", ":100644 120000 a b T\0x\0", ":100644 100644 a b R100\0x\0", "lixo\0x\0", ":100644 100644 a b M\0", ":100644 100644 a M\0x\0"] {
+            assert!(mudancas_de(ruim, vec![("x", b"1".to_vec()), ("ln", b"1".to_vec())]).is_err(), "{ruim:?}");
+        }
+    }
+
+    #[test]
+    fn caminho_perigoso_ou_dentro_de_dot_github_nao_vira_pr() {
+        for ruim in ["../fora.txt", "a/../b", "/abs", "C:/x", "a\\b",".git/config", "sub/.GIT/x", ".github/workflows/ci.yml", "a//b", "a/./b", "", "a/b.", "x\0y"] {
+            assert!(!caminho_valido(ruim), "{ruim:?}");
+            assert!(mudancas_de(&format!(":100644 100644 a b M\0{ruim}\0"), vec![]).is_err(), "{ruim:?}");
+        }
+        for bom in ["src/a.rs", "README.md", "windows/src-tauri/Cargo.toml", ".gitignore", "a/b/c-d_e.f"] {
+            assert!(caminho_valido(bom), "{bom:?}");
+        }
+    }
+
+    #[test]
+    fn mudanca_grande_demais_ou_sem_leitura_nao_vira_pr_mas_o_diff_fica() {
+        let muitos: String = (0..=MAX_ARQUIVOS).map(|i| format!(":100644 100644 a b M\0f{i}.txt\0")).collect();
+        assert!(mudancas_de(&muitos, vec![]).is_err());
+        let grande = vec![0u8; MAX_ARQUIVO + 1];
+        assert!(mudancas_de(":100644 100644 a b M\0a.bin\0", vec![("a.bin", grande)]).is_err());
+        let varios: String = (0..5).map(|i| format!(":100644 100644 a b M\0g{i}.bin\0")).collect();
+        let arquivos = (0..5).map(|i| (format!("g{i}.bin"), vec![1u8; MAX_ARQUIVO])).collect::<Vec<_>>();
+        let fake = Fake { bruto: varios, arquivos: RefCell::new(arquivos), ..Fake::default() };
+        let r = executar_com_diff(&fake, &base(), &pedido()).unwrap();
+        assert!(r.mudancas.is_err(), "mais de 1 MiB no total");
+        assert!(!r.diff.is_empty());
+        // Sem poder ler o arquivo.
+        assert!(mudancas_de(":100644 100644 a b M\0nao-existe.txt\0", vec![]).is_err());
     }
 
     #[test]

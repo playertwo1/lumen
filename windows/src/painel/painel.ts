@@ -63,7 +63,7 @@ import {
   type TriageFilter,
   type TriageTag,
 } from "../core/painel";
-import { AjudantesBridge, alvoDaProposta, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
+import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { t, tl } from "../i18n/i18n";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
@@ -645,7 +645,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (p.diff) {
       out.push(h("div", { class: "pn-small", text: t("Proposed change") }));
       out.push(h("div", { class: "pn-code", text: p.diff }));
-      if (p.estado === "awaiting") out.push(h("div", { class: "pn-small", text: t("Opening the draft PR from this card is not available yet.") }));
     }
     if (p.estado === "awaiting") {
       const refresh = (r: { ok: boolean; value?: unknown }) => {
@@ -660,6 +659,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             if (!r.ok) proposalError = { id: p.id, text: r.error };
             refresh(r);
             // A lista pode ter mudado por baixo (outro clique ou o Autônomo): relê para o cartão mostrar o recibo.
+            void AjudantesBridge.propostas().then(refresh);
+          });
+        }));
+      }
+      if (podeAbrirPrRascunho(p)) {
+        // O clique de risco alto vem na ilha, toda vez; este botão só pede a prévia.
+        buttons.push(actionButton(t("Open draft PR"), () => {
+          proposalError = null;
+          void AjudantesBridge.abrirPr(p.id).then((r) => {
+            if (!r.ok) proposalError = { id: p.id, text: r.error };
+            refresh(r);
             void AjudantesBridge.propostas().then(refresh);
           });
         }));

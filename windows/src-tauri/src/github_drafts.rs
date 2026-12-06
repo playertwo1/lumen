@@ -15,7 +15,7 @@ use crate::mochi::{
 use crate::mochi::{AuditDecision, AuditResult};
 
 const API: &str = "https://api.github.com";
-const KEY: &str = "github-pr-token";
+pub(crate) const KEY: &str = "github-pr-token";
 const TOOL_ID: &str = "github_create_draft";
 const AUDIT_SUMMARY: &str = "PR em rascunho no GitHub";
 static WRITING: AtomicBool = AtomicBool::new(false);
@@ -44,20 +44,20 @@ pub struct RepoPage {
 
 #[derive(Deserialize)]
 pub struct DraftInput {
-    repo: String,
-    head: String,
-    base: String,
-    title: String,
-    body: String,
+    pub(crate) repo: String,
+    pub(crate) head: String,
+    pub(crate) base: String,
+    pub(crate) title: String,
+    pub(crate) body: String,
 }
 
 #[derive(Serialize, Debug)]
 pub struct DraftReceipt {
-    url: String,
-    same_head: bool,
+    pub(crate) url: String,
+    pub(crate) same_head: bool,
 }
 
-fn repo_name(raw: &str) -> bool {
+pub(crate) fn repo_name(raw: &str) -> bool {
     let Some((owner, name)) = raw.split_once('/') else { return false };
     !owner.is_empty() && owner.len() <= 39 && !name.is_empty() && name.len() <= 100
         && !matches!(name, "." | "..")
@@ -65,14 +65,14 @@ fn repo_name(raw: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
 }
 
-fn branch(name: &str) -> bool {
+pub(crate) fn branch(name: &str) -> bool {
     !name.is_empty() && name.len() <= 150 && !name.contains("..")
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'/'))
         && !name.starts_with('-')
         && name.split('/').all(|p| !p.is_empty() && !p.starts_with('.') && !p.ends_with('.') && !p.ends_with(".lock"))
 }
 
-fn validate(d: &DraftInput) -> bool {
+pub(crate) fn validate(d: &DraftInput) -> bool {
     repo_name(&d.repo) && branch(&d.base) && branch(&d.head) && d.head != d.base
         && !d.title.trim().is_empty() && d.title.chars().count() <= 150
         && !d.title.chars().any(char::is_control) && d.body.len() <= 16_000
@@ -85,7 +85,7 @@ pub(crate) fn api_url(parts: &[&str]) -> Url {
     url
 }
 
-fn eligible(repo: &Value) -> bool {
+pub(crate) fn eligible(repo: &Value) -> bool {
     repo["permissions"]["push"].as_bool() == Some(true)
         && repo["archived"].as_bool() == Some(false)
         && repo["disabled"].as_bool() != Some(true)
@@ -236,14 +236,14 @@ async fn inspect_repo<P: Ports>(p: &P, d: &DraftInput) -> Result<(u64, String), 
     Ok((repo_id, sha.to_owned()))
 }
 
-fn pr_payload(d: &DraftInput) -> Value {
+pub(crate) fn pr_payload(d: &DraftInput) -> Value {
     json!({"head": d.head, "base": d.base, "title": d.title.trim(), "body": d.body, "draft": true})
 }
 
 const UNCERTAIN: &str = "O GitHub pode ter criado a PR. Confira no navegador antes de tentar novamente.";
 
 /// Só devolve o recibo se a PR lida de volta do GitHub for um rascunho aberto, deste repositório e destas branches.
-fn receipt(data: &Value, d: &DraftInput, number: u64, sha: &str) -> Result<DraftReceipt, String> {
+pub(crate) fn receipt(data: &Value, d: &DraftInput, number: u64, sha: &str) -> Result<DraftReceipt, String> {
     let repo = d.repo.as_str();
     if data["number"].as_u64() != Some(number)
         || data["draft"].as_bool() != Some(true)
