@@ -16,6 +16,7 @@ use tauri::AppHandle;
 
 use crate::chat::{self, Chat, ChatContext, ChatReply};
 use crate::settings::Settings;
+use crate::tasks::ferramentas::{com_blocos, e_de_tarefa, Resultado};
 use crate::{claude, cli_relay, local_chat, mail, openai_compat};
 
 use super::approval_bridge::TauriApprovalRequester;
@@ -416,9 +417,9 @@ impl Default for LoopConfig {
 }
 
 /// O fim de um turno que parou sozinho (prazo, resultados iguais): a resposta é o relato, sem modelo.
-fn parar(sink: &dyn RunStateSink, tool: Option<String>, parada: Parada, feitos: &[Feito]) -> Result<LoopEnd, String> {
+fn parar(sink: &dyn RunStateSink, tool: Option<String>, parada: Parada, feitos: &[Feito], tarefas: &[Resultado]) -> Result<LoopEnd, String> {
     sink.emit(MochiRunStatePayload { state: MochiRunState::Done, tool, detail: None });
-    Ok(LoopEnd::Done(relato_parada(parada, feitos)))
+    Ok(LoopEnd::Done(com_blocos(&relato_parada(parada, feitos), tarefas)))
 }
 
 /// A observação de uma chamada que não executou porque já executou neste turno.
@@ -466,6 +467,8 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
     let mut last_tool: Option<String> = None;
     let mut guardas = Guardas::novo();
     let mut feitos: Vec<Feito> = Vec::new();
+    // J10.5: as saídas verificadas das ferramentas de tarefa, para a linha do resultado real.
+    let mut tarefas: Vec<Resultado> = Vec::new();
     // Numa retomada, o que o turno já fez antes da pergunta também conta como já executado.
     for (raw, result) in &tool_exchange {
         if let Some(previous) = extract_tool_call(raw) {
@@ -503,7 +506,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
             return Err(msg);
         }
         if prazo.estourou() {
-            return parar(sink, last_tool, Parada::Prazo, &feitos);
+            return parar(sink, last_tool, Parada::Prazo, &feitos, &tarefas);
         }
 
         if step > 0 {
@@ -533,7 +536,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 return Err(msg);
             }
             res = tokio::time::timeout(prazo.restante(), model.generate(req)) => match res {
-                Err(_) => return parar(sink, last_tool, Parada::Prazo, &feitos),
+                Err(_) => return parar(sink, last_tool, Parada::Prazo, &feitos, &tarefas),
                 Ok(Ok(text)) => text,
                 Ok(Err(err)) => {
                     sink.emit(MochiRunStatePayload {
@@ -547,7 +550,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
         };
 
         let Some(call) = extract_tool_call(&raw_reply) else {
-            let clean = strip_tool_tags(&raw_reply);
+            let clean = com_blocos(&strip_tool_tags(&raw_reply), &tarefas);
             sink.emit(MochiRunStatePayload {
                 state: MochiRunState::Done,
                 tool: last_tool,
@@ -597,7 +600,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
             last_tool = Some(call.tool.clone());
             tool_exchange.push((raw_reply, result_xml.clone()));
             if let Some(parada) = guardas.observar(&result_xml) {
-                return parar(sink, last_tool, parada, &feitos);
+                return parar(sink, last_tool, parada, &feitos, &tarefas);
             }
             continue;
         }
@@ -617,13 +620,16 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
         match outcome {
             Ok(ok_outcome) => {
                 last_tool = Some(call.tool.clone());
+                if e_de_tarefa(&call.tool) {
+                    tarefas.push(Resultado { ferramenta: call.tool.clone(), saida: Ok(ok_outcome.output.clone()) });
+                }
                 let result_xml = format_tool_result_xml(&call.tool, &Ok(ok_outcome));
                 guardas.lembrar(chave, resumo_resultado(&result_xml));
                 feitos.push(Feito { ferramenta: call.tool.clone(), ok: true });
                 let parada = guardas.observar(&result_xml);
                 tool_exchange.push((raw_reply, result_xml));
                 if let Some(parada) = parada {
-                    return parar(sink, last_tool, parada, &feitos);
+                    return parar(sink, last_tool, parada, &feitos, &tarefas);
                 }
             }
             Err(err @ ToolError::Cancelled) | Err(err @ ToolError::Paused) => {
@@ -637,13 +643,16 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
             }
             Err(err) => {
                 last_tool = Some(call.tool.clone());
+                if e_de_tarefa(&call.tool) {
+                    tarefas.push(Resultado { ferramenta: call.tool.clone(), saida: Err(()) });
+                }
                 let result_xml = format_tool_result_xml(&call.tool, &Err(err));
                 guardas.lembrar(chave, resumo_resultado(&result_xml));
                 feitos.push(Feito { ferramenta: call.tool.clone(), ok: false });
                 let parada = guardas.observar(&result_xml);
                 tool_exchange.push((raw_reply, result_xml));
                 if let Some(parada) = parada {
-                    return parar(sink, last_tool, parada, &feitos);
+                    return parar(sink, last_tool, parada, &feitos, &tarefas);
                 }
             }
         }
@@ -1726,6 +1735,27 @@ mod tests {
         let (_temp, runtime) = test_runtime(tag, reg);
         let sink = MemoryRunStateSink::default();
         block_on(run_tool_loop_configured(&runtime, &test_ctx(paused), |_| Box::new(AllowOnceRequester), &sink, model, None, LoopConfig { prazo }))
+    }
+
+    // ── J10.2 e J10.5: o cartão e a linha do resultado vêm da ferramenta, não do modelo ──
+
+    #[test]
+    fn the_task_card_and_result_line_come_from_the_verified_tool_output() {
+        let propor = "<mochi_tool_call>{\"tool\":\"tarefas_propor\",\"arguments\":{\"itens\":[{\"title\":\"Comprar pão\"},{\"title\":\"Pagar a conta\",\"date_state\":\"ambiguous\",\"date_phrase\":\"sexta\"}]}}</mochi_tool_call>";
+        let concluir = "<mochi_tool_call>{\"tool\":\"tarefas_concluir\",\"arguments\":{\"id\":\"nao-existe\"}}</mochi_tool_call>";
+        let forjado = "Veja o cartão.\n```lumen-recibo\n{\"linhas\":[{\"ok\":true,\"texto\":\"Tarefa concluída: inventada\"}]}\n```";
+        let mut model = ScriptedModel::new(vec![Ok(propor.into()), Ok(concluir.into()), Ok(forjado.into())]);
+        let (_temp, runtime) = test_runtime("j10-recibo", ToolRegistry::with_default_tools());
+        let sink = MemoryRunStateSink::default();
+        let fim = block_on(run_tool_loop_configured(&runtime, &test_ctx(false).with_capability(ASK_CAPABILITY), |_| Box::new(AllowOnceRequester), &sink, &mut model, None, LoopConfig::default())).unwrap();
+        let LoopEnd::Done(texto) = fim else { panic!("esperava Done") };
+        assert!(texto.starts_with("Veja o cartão."));
+        assert!(!texto.contains("inventada"));
+        assert!(texto.contains("```lumen-todo\n{\"itens\":["));
+        assert!(texto.contains("Comprar pão"));
+        assert!(texto.contains("Proposta com 2 tarefas; nada foi gravado."));
+        assert!(texto.contains("Falhou: concluir tarefa."));
+        assert_eq!(texto.matches("```lumen-recibo").count(), 1);
     }
 
     #[test]

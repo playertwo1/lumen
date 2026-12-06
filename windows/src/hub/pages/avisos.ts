@@ -5,7 +5,7 @@
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
 import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
+import { TasksBridge, onEvent } from "../../core/bridge";
 import {
   AvisosBridge,
   MAX_HOURS,
@@ -16,6 +16,7 @@ import {
   hourLabel,
   hoursLabel,
   openPromises,
+  promiseTaskDraft,
   promiseWhen,
   type Aviso,
   type AvisosResult,
@@ -77,13 +78,51 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       }, "", true),
       button(t("Done"), () => void AvisosBridge.closePromise(p.id, true).then(show), "primary", true),
       button(t("Dismiss"), () => void AvisosBridge.closePromise(p.id, false).then(show), "", true),
+      button(t("Make it a task"), () => openDraft(), "", true),
     );
+    const draftSlot = h("div");
     const card = h("div", { class: "av-card", "data-state": p.state },
       h("div", { class: "av-title", text: p.name ? t("You promised {name}", { name: p.name }) : t("You made a promise") }),
       h("div", { class: "hub-note", text: promiseWhen(p) }),
     );
     for (const m of p.context) card.append(h("div", { class: "av-context", text: m.text }));
-    card.append(h("div", { class: "av-quote", text: p.said }), actions);
+    card.append(h("div", { class: "av-quote", text: p.said }), actions, draftSlot);
+
+    // J10.4: o cartão de proposta, ali mesmo. Só o clique em "Confirm task" grava.
+    function openDraft() {
+      if (draftSlot.childNodes.length > 0) return;
+      const draft = promiseTaskDraft(p);
+      const title = h("input", { type: "text", class: "hub-input", value: draft.title, "aria-label": t("Task title") }) as HTMLInputElement;
+      const day = h("input", { type: "date", class: "hub-input", value: draft.date ?? "", "aria-label": t("Date") }) as HTMLInputElement;
+      title.value = draft.title;
+      day.value = draft.date ?? "";
+      const status = h("div", { class: "hub-note" });
+      const confirm = button(t("Confirm task"), () => {
+        const text = title.value.trim();
+        if (!text) {
+          status.textContent = t("Write the task title first.");
+          return;
+        }
+        confirm.disabled = true;
+        TasksBridge.confirmProposal({ text, due_date: day.value || null })
+          .then(() => {
+            clear(draftSlot);
+            draftSlot.append(h("div", { class: "hub-note", text: t("Task saved.") }));
+          })
+          .catch(() => {
+            confirm.disabled = false;
+            status.textContent = t("The task was not saved.");
+          });
+      }, "primary", true);
+      const cancel = button(t("Cancel"), () => clear(draftSlot), "", true);
+      draftSlot.append(
+        h("div", { class: "av-title", text: t("Task proposal") }),
+        h("div", { class: "av-actions" }, title, day),
+        status,
+        h("div", { class: "av-actions" }, confirm, cancel),
+      );
+      title.focus();
+    }
     return card;
   }
 

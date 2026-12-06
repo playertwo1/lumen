@@ -501,8 +501,10 @@ export const Bridge = {
 
   // ── Chat, files, secrets ──────────────────────────────────────────────────
   /** One chat turn. The API key and any file bytes never leave Rust. */
-  chatSend: (query: string, context: ChatContext | null, mail = false) =>
-    callOrThrow<{ text: string }>("chat_send", { query, context, mail }),
+  chatSend: (query: string, context: ChatContext | null, mail = false, anexo: ChatAttachmentRef | null = null) =>
+    callOrThrow<{ text: string }>("chat_send", { query, context, mail, anexo }),
+  /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
+  chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
@@ -828,6 +830,18 @@ export interface IntegrationUpdate {
   data: Record<string, unknown>;
   error: string | null;
   event: { success: boolean; label: string; detail: string | null } | null;
+}
+
+/** J10.8: o que vai ao Rust é só o tipo e o id; o conteúdo é lido lá. */
+export interface ChatAttachmentRef {
+  tipo: "tarefa" | "nota";
+  id: string;
+}
+
+export interface ChatAttachable extends ChatAttachmentRef {
+  titulo: string;
+  /** Passa do limite de 4.000 caracteres e será cortado. */
+  cortado: boolean;
 }
 
 export type ChatContext =

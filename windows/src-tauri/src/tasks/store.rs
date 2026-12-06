@@ -541,6 +541,29 @@ impl TaskStore {
     /// Grava `todo.json`. Em falha, desfaz a alteração em memória (volta à
     /// última lista confirmada) e devolve o erro, para o chamador não anunciar
     /// sucesso nem sincronizar algo que não foi salvo.
+    /// J10.7: tira as lápides apagadas há `idade_ms` ou mais, menos as que `manter` segura (na
+    /// outbox ou com conflito aberto). Tarefa viva nunca sai. Devolve os ids que saíram.
+    pub fn purge_tombstones(
+        &mut self,
+        now_ms: i64,
+        idade_ms: i64,
+        manter: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, String> {
+        let velha = |item: &TodoItem| {
+            item.is_tombstoned()
+                && crate::whatsapp::gateway::rfc3339_ms(item.deleted_at.as_deref())
+                    .is_some_and(|del| now_ms.saturating_sub(del) >= idade_ms)
+                && !manter(&item.id)
+        };
+        let saem: Vec<String> = self.items.iter().filter(|i| velha(i)).map(|i| i.id.clone()).collect();
+        if saem.is_empty() {
+            return Ok(saem);
+        }
+        self.items.retain(|i| !saem.contains(&i.id));
+        self.persist_items()?;
+        Ok(saem)
+    }
+
     fn persist_items(&mut self) -> Result<(), String> {
         let envelope = TodoEnvelope {
             schema_version: TODO_SCHEMA_VERSION,

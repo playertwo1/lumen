@@ -213,6 +213,26 @@ fn note_dir(id: &str) -> PathBuf {
     folder().join(id)
 }
 
+/// J10.8: as notas mais recentes que podem ir anexadas ao chat (id, título, tamanho do texto).
+pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, usize)> {
+    let Some(taker) = get(app) else { return Vec::new() };
+    let mut notas = taker.notes.lock().unwrap().clone();
+    notas.sort_by(|a, b| b.start.cmp(&a.start));
+    notas
+        .iter()
+        .filter(|n| n.status == Status::Ready)
+        .take(n)
+        .map(|n| (n.id.clone(), n.title.clone(), markdown(n).chars().count()))
+        .collect()
+}
+
+/// J10.8: a nota como texto para o anexo (título e Markdown).
+pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
+    let taker = get(app)?;
+    let notas = taker.notes.lock().unwrap();
+    notas.iter().find(|n| n.id == id).map(|n| (n.title.clone(), markdown(n)))
+}
+
 fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
     app.try_state::<Arc<NoteTaker>>().map(|s| s.inner().clone())
 }

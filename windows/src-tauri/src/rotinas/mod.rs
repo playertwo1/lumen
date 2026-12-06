@@ -240,7 +240,7 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
     let ferramentas = registro
         .list_available(&contexto)
         .into_iter()
-        .filter(|d| d.id != crate::mochi::chat_bridge::ASK_TOOL_ID && d.id != modelo::PROPOR_TOOL_ID)
+        .filter(|d| d.id != crate::mochi::chat_bridge::ASK_TOOL_ID && d.id != modelo::PROPOR_TOOL_ID && !crate::tasks::ferramentas::e_de_tarefa(&d.id))
         .map(|d| FerramentaView { id: d.id, descricao: d.description, risco: d.risk, esquema: d.input_schema })
         .collect();
     let rotinas = loja()
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(saida["ok"], json!(true));
         assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
         // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
-        for proibida in ["propor_rotina", "perguntar_ao_dono"] {
+        for proibida in ["propor_rotina", "perguntar_ao_dono", "tarefas_buscar", "tarefas_propor", "tarefas_concluir"] {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }

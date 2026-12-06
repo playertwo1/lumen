@@ -9780,6 +9780,33 @@
     },
     "{time} until {date}": {
       "pt-BR": "{time} até {date}"
+    },
+    "Keep the promise to {name}": {
+      "pt-BR": "Cumprir promessa a {name}"
+    },
+    "Keep the promise": {
+      "pt-BR": "Cumprir promessa"
+    },
+    "Make it a task": {
+      "pt-BR": "Virar tarefa"
+    },
+    "Task title": {
+      "pt-BR": "Título da tarefa"
+    },
+    "Confirm task": {
+      "pt-BR": "Confirmar tarefa"
+    },
+    "Write the task title first.": {
+      "pt-BR": "Escreva o título da tarefa antes."
+    },
+    "Task saved.": {
+      "pt-BR": "Tarefa salva."
+    },
+    "The task was not saved.": {
+      "pt-BR": "A tarefa não foi salva."
+    },
+    "Task proposal": {
+      "pt-BR": "Proposta de tarefa"
     }
   }
 }

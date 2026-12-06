@@ -134,7 +134,8 @@ pub fn validar(
     for (i, passo) in passos.iter().enumerate() {
         let n = i + 1;
         let id = passo.ferramenta.trim();
-        if id == ASK_TOOL_ID || id == PROPOR_TOOL_ID {
+        // As ferramentas de tarefa (J10) só existem no chat do Lumen, onde o cartão aparece.
+        if id == ASK_TOOL_ID || id == PROPOR_TOOL_ID || crate::tasks::ferramentas::e_de_tarefa(id) {
             return Err(format!("Passo {n}: esta ferramenta não pode ser passo de rotina."));
         }
         let Some(definicao) = registro.definition(id) else {

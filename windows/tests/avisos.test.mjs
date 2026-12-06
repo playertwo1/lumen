@@ -136,3 +136,36 @@ test("não há timer na página nem no módulo puro (D10: 0 % de CPU com a ilha 
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   assert.match(main, /proativo-aviso/);
 });
+
+test("J10.4: Virar tarefa abre o cartão com a data da promessa e só grava no clique", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "tasks_confirm_proposal") return { id: "t-1", text: args.input.text };
+    return view();
+  };
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  const before = calls.length;
+  page.find("button").filter((b) => b.textContent === "Virar tarefa")[0].fire("click");
+  await flush();
+  assert.equal(calls.length, before, "abrir o cartão não grava nada");
+  const title = page.find("input").find((n) => n.getAttribute("aria-label") === "Título da tarefa");
+  assert.equal(title.value, "Cumprir promessa a Ana Sintetica");
+  assert.ok(!title.value.includes("contrato"), "a frase da conversa não vai para o título");
+  const confirm = page.find("button").find((b) => b.textContent === "Confirmar tarefa");
+  confirm.fire("click");
+  await flush();
+  const saved = calls.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 1);
+  assert.deepEqual(saved[0][1].input, { text: "Cumprir promessa a Ana Sintetica", due_date: "2026-12-11" });
+  internals.invoke = originalInvoke;
+});
+
+test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
+  const draft = avisos.promiseTaskDraft({ id: "p", name: "", date: null, why: "semana", state: "open", said: "sexta", context: [] });
+  assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
+});
