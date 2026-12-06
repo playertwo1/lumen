@@ -2,6 +2,19 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.50 — J11 (delegar código) e J12 (ajudantes de repositório)
+
+- [x] Pedido do dono em 2026-12-06: "Faça o exe release". Conteúdo: PRs #56 (J11), #58, #59, #60, #61 e #64 (J12); a #62 (avaliação de memória) só tem documentação e a #63 só mexe em testes. Release pelo PR #65 (merge `a0d45d6a`); tag `windows-v0.7.50`. A J14 (PR #66) entrou na `main` depois da tag e não está nesta versão.
+- [x] Preflight: [workflow `47698106514`](https://github.com/playertwo1/lumen/actions/runs/47698106514) verde, com os testes Rust e o upgrade sintético MSI/NSIS; Defender sem ameaças nos instaladores do preflight.
+- [x] Validações locais na branch da release: `test-whats-new` ok (4 itens pt-BR), `tsc` limpo, `npm test` 957 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok. No `cargo test --lib`, 1678 passaram e 1 falhou: o teste `esp32_bridge::mqtt` com a máquina carregada. Ele passou quando rodou sozinho e no CI, e foi consertado depois no PR #68 (suíte completa com 0 falhas).
+- [x] [Workflow da tag `47701026342`](https://github.com/playertwo1/lumen/actions/runs/47701026342) verde. Release publicada em 2026-12-06T21:17:13Z; `windows-latest` atualizado com os mesmos digests. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.50-setup.exe` (21166904 bytes): `8f901aa73f48c9ae844fe922ad13208407ced48406a9d2bc38384b8275e3c6e6`
+  - MSI `Lumen-Windows-0.7.50.msi` (25419776 bytes): `2bfc2db3711884bf1434f3decff1aa0a81be40c1c668d9498c773254af31015a`
+- [ ] **NOT_RUN:**
+  - CP11: pedir pelo chat a delegação de código ao Claude Code e ao Codex, e conferir a escolha do `auto`.
+  - CP12: ligar um ajudante num repositório de teste, publicar um comentário real com o clique, testar o Autônomo e abrir um PR em rascunho pelo cartão Correção de CI. Para isso o token `github-pr-token` precisa de Pull requests e Contents com leitura e escrita.
+  - POST real da J12.0.
+
 ### Windows 0.7.49 — J10 (tarefas pelo chat), J10b (contexto da tela) e correções
 
 - [x] Pedido do dono em 2026-12-06: publicar a J10, a J10b, os PRs #35 e #51 e a correção da pílula do ditado (`a6152c7e`, que entrou na `main` sem PR, por outra sessão). Release pelo PR #55 (merge `cd3ba08d`); tag `windows-v0.7.49`.
