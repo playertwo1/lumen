@@ -16,6 +16,7 @@ mod agenda;
 mod orbit;
 mod painel;
 mod proativo;
+mod rotinas;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
@@ -1435,6 +1436,13 @@ pub fn run() {
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
             proativo::proativo_set_quiet,
+            rotinas::rotinas_view,
+            rotinas::rotinas_salvar,
+            rotinas::rotinas_aprovar,
+            rotinas::rotinas_apagar,
+            rotinas::rotinas_proposta_aprovar,
+            rotinas::rotinas_proposta_descartar,
+            rotinas::rotinas_rodar,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
@@ -1587,6 +1595,7 @@ pub fn run() {
             tasks::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
+            rotinas::start(&handle);
             esp32_bridge::setup(&handle);
 
             if let Some(win) = island::window(&handle) {

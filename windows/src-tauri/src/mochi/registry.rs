@@ -239,6 +239,10 @@ impl ToolRegistry {
         registry
             .register_and_enable(super::chat_bridge::ask_tool())
             .expect("definição de perguntar ao dono deve ser válida");
+        // J9.5: `propor_rotina`. Risco baixo (só guarda a proposta em memória); só no chat do Lumen.
+        registry
+            .register_and_enable(crate::rotinas::propor_tool())
+            .expect("definição de propor rotina deve ser válida");
         registry
     }
 
@@ -290,6 +294,16 @@ impl ToolRegistry {
     /// Indica se uma ferramenta existe e está explicitamente habilitada.
     pub fn is_enabled(&self, id: &str) -> bool {
         self.tools.contains_key(id) && self.enabled.contains(id)
+    }
+
+    /// A definição de uma ferramenta habilitada, sem olhar a disponibilidade neste instante: serve
+    /// para validar argumentos (rotinas, J9.5). Executar continua passando por `get_if_available`.
+    pub fn definition(&self, id: &str) -> Option<Arc<ToolDefinition>> {
+        if self.enabled.contains(id) {
+            self.tools.get(id).map(Arc::clone)
+        } else {
+            None
+        }
     }
 
     /// Lista apenas as ferramentas habilitadas cujo `check_availability` retorna `Available`.
