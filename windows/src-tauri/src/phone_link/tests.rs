@@ -2047,9 +2047,7 @@ fn renew_pairing_rotates_locally_when_relay_returns_410_or_is_unreachable() {
         assert_ne!(token_after_410, old_token);
 
         // Case 2: relay is unreachable (closed loopback port).
-        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_port = closed_listener.local_addr().unwrap().port();
-        drop(closed_listener);
+        let closed_port = crate::whatsapp::provider::CLOSED_PORT;
 
         super::renew_pairing_with_revoke(&hub, &token, &store, Some(&format!("ws://127.0.0.1:{closed_port}"))).await.unwrap();
         let (room_after_offline, key_after_offline) = relay::pairing(&store).unwrap();

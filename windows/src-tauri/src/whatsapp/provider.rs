@@ -618,6 +618,12 @@ impl Provider {
     }
 }
 
+/// Porta de teste que recusa conexão sempre. Fica fora da faixa dinâmica do SO (Windows 49152+,
+/// Linux 32768+), então nenhum `bind("127.0.0.1:0")` de teste em paralelo a recebe; soltar um
+/// listener de porta 0 deixava a porta livre para outro teste reaproveitar.
+#[cfg(test)]
+pub(crate) const CLOSED_PORT: u16 = 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,8 +693,7 @@ mod tests {
 
     /// A port nothing listens on: any call there fails as Unreachable.
     fn closed_port() -> Url {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        parse_base(&format!("http://127.0.0.1:{port}")).unwrap()
+        parse_base(&format!("http://127.0.0.1:{CLOSED_PORT}")).unwrap()
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
