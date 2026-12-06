@@ -24,6 +24,50 @@ pub fn kanban_cards(tokens: &mut HashMap<String, String>) -> (Vec<Card>, bool) {
     (cartoes::build(&r.classified, &r.store.kanban, tokens), r.store.kanban.personal.is_some())
 }
 
+/// Os assuntos da última triagem da conta pessoal, para a agenda propor eventos (J4.2): (id do cartão,
+/// remetente, assunto, hora). Só leitura, só a conta pessoal escolhida (J3.5), sem promoção nem spam,
+/// e só o assunto: o corpo da mensagem nunca é lido.
+pub fn personal_subjects() -> Vec<(String, String, String, i64)> {
+    let r = rt();
+    r.classified
+        .iter()
+        .filter(|i| cartoes::is_personal(&r.store.kanban, &i.message) && !matches!(i.category.as_str(), "promocao" | "spam"))
+        .map(|i| {
+            let m = &i.message;
+            let sender = if m.sender_name.trim().is_empty() { m.address.clone() } else { m.sender_name.clone() };
+            (cartoes::card_id(m), sender, m.subject.clone(), m.date)
+        })
+        .collect()
+}
+
+/// J9.2: os e-mails não lidos da última leitura da caixa que vieram de um remetente (trecho do
+/// endereço, em minúsculas), como ids em hash. Só leitura; a conta pessoal quando ela foi escolhida.
+/// `None` quando a caixa ainda não foi lida (o vigia conta isso como falha de leitura).
+pub fn unread_from(needle: &str) -> Option<Vec<String>> {
+    let r = rt();
+    if r.last.is_empty() {
+        return None;
+    }
+    let personal = r.store.kanban.personal.is_some();
+    Some(
+        r.last
+            .iter()
+            .filter(|m| m.unread && (!personal || cartoes::is_personal(&r.store.kanban, m)) && m.address.to_lowercase().contains(needle))
+            .map(cartoes::card_id)
+            .collect(),
+    )
+}
+
+/// J9.1: quantos e-mails não lidos há na última leitura (da conta pessoal, se escolhida).
+pub fn unread_count() -> Option<usize> {
+    let r = rt();
+    if r.last.is_empty() {
+        return None;
+    }
+    let personal = r.store.kanban.personal.is_some();
+    Some(r.last.iter().filter(|m| m.unread && (!personal || cartoes::is_personal(&r.store.kanban, m))).count())
+}
+
 /// Move um cartão de e-mail (as regras da J2 estão em `cartoes::move_card`).
 pub fn kanban_move(tokens: &mut HashMap<String, String>, id: &str, token: &str, to: Column) -> Result<(), MoveError> {
     let mut guard = rt();

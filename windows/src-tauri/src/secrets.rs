@@ -142,8 +142,12 @@ pub const GOOGLE_INTERNAL_KEYS: &[&str] = &[
 /// do Google e da placa.
 pub const PESSOAL_INTERNAL_KEYS: &[&str] = &["pessoal-store-key"];
 
+/// J7.5: o hash do PIN do risco alto pelo WhatsApp e o bloqueio por erros. Só no Credential Manager e
+/// só para o Rust (`chat_proprio::pin`); fora da webview, como as outras chaves internas.
+pub const CHAT_PROPRIO_INTERNAL_KEYS: &[&str] = &["chat-proprio-pin", "chat-proprio-lock"];
+
 fn is_pessoal_internal_key(key: &str) -> bool {
-    PESSOAL_INTERNAL_KEYS.contains(&key)
+    PESSOAL_INTERNAL_KEYS.contains(&key) || CHAT_PROPRIO_INTERNAL_KEYS.contains(&key)
 }
 
 fn is_google_internal_key(key: &str) -> bool {
@@ -380,7 +384,7 @@ mod tests {
 
     #[test]
     fn pessoal_internal_keys_are_accepted_by_internal_store_and_hidden_from_webview() {
-        for key in PESSOAL_INTERNAL_KEYS {
+        for key in PESSOAL_INTERNAL_KEYS.iter().chain(CHAT_PROPRIO_INTERNAL_KEYS) {
             assert!(is_internal(key), "{key}");
             assert!(!KNOWN_KEYS.contains(key), "{key}");
             assert!(entry(key).is_none(), "{key}");

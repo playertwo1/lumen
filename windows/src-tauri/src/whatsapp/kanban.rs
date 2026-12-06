@@ -193,7 +193,7 @@ pub fn card_id(chat: &str) -> String {
 }
 
 /// A coluna em que a conversa está agora, ou `None` quando ela não tem cartão.
-fn column_of(store: &Store, chat: &str) -> Option<Column> {
+pub(crate) fn column_of(store: &Store, chat: &str) -> Option<Column> {
     let want = resposta::effective(store, chat);
     let last_ts = store.chat(chat)?.messages.last()?.ts;
     let moved = resposta::get(store, KIND_COLUMN, chat).and_then(|i| Column::from_slug(&i.text).map(|c| (c, i.ts)));
@@ -353,7 +353,7 @@ pub(crate) fn tokens() -> &'static Mutex<HashMap<String, String>> {
     &TOKENS
 }
 
-fn board() -> Board {
+pub(crate) fn board() -> Board {
     let brain = resposta::status();
     let now = super::gateway::now_ms();
     let cards = pessoal::with_store(|store| build(store, brain, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), now));
@@ -373,6 +373,20 @@ fn board() -> Board {
         },
         cards,
     }
+}
+
+/// Os cartões da coluna "A fazer", do que espera há mais tempo para o mais novo, como (id, rótulo):
+/// o insumo do plano do dia (J4.4). O rótulo é o assunto, no e-mail, ou o nome da conversa. Só leitura.
+pub(crate) fn todo_cards() -> Vec<(String, String)> {
+    let mut cards: Vec<Card> = board().cards.into_iter().filter(|c| c.column == Column::ToDo).collect();
+    cards.sort_by_key(|c| c.last_ts);
+    cards
+        .into_iter()
+        .map(|c| {
+            let label = c.mail.as_ref().map(|m| m.subject.clone()).filter(|s| !s.trim().is_empty()).unwrap_or(c.title);
+            (c.id, label)
+        })
+        .collect()
 }
 
 #[tauri::command]

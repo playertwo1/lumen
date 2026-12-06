@@ -54,6 +54,32 @@ export interface PessoalView {
   bridgeDir: string;
 }
 
+/** O QR de pareamento que o Rust já desenhou (pessoal_qr): só o SVG e quando expira (epoch ms). */
+export interface PessoalQr {
+  svg: string;
+  expiresAt: number | null;
+}
+
+/** Quanto o QR vale a pena sendo pedido: a ponte do Lumen no ar, ligada e sem aparelho vinculado. */
+export function pessoalQrWanted(view: Pick<PessoalView, "link" | "bridgeRunning" | "prefs"> | null): boolean {
+  return !!view && view.prefs.enabled && view.bridgeRunning && view.link.state === "noDevice";
+}
+
+const QR_MIN_MS = 5_000;
+const QR_MAX_MS = 60_000;
+const QR_UNKNOWN_MS = 20_000;
+
+/** Daqui a quanto pedir o QR de novo: um pouco antes de expirar, nunca mais rápido que 5 s nem mais lento que 60 s. */
+export function pessoalQrDelay(expiresAt: number | null | undefined, now: number): number {
+  if (expiresAt == null || !Number.isFinite(expiresAt)) return QR_UNKNOWN_MS;
+  return Math.max(QR_MIN_MS, Math.min(QR_MAX_MS, expiresAt - now - 2_000));
+}
+
+/** O SVG como endereço de imagem: vai num <img>, nunca como HTML. */
+export function pessoalQrSrc(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 /** O estado real da ponte, em palavras. */
 export function pessoalLinkLabel(link: PessoalLink, me: string | null = null): string {
   switch (link.state) {

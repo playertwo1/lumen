@@ -440,6 +440,51 @@ pub mod orbit {
         Some(Status { link, me: if authed { text(v.get("device_jid")) } else { None } })
     }
 
+    /// `GET /api/auth/qr` → `{state, qr_code, expires_at}`: the text of the pairing code and when it
+    /// stops working (epoch seconds, or an RFC 3339 time; milliseconds out). None with no code to
+    /// show, or when the state says the phone is already linked. The text goes straight to the QR
+    /// drawing: it is never logged or sent to the window.
+    pub fn qr(data: &[u8]) -> Option<(String, Option<i64>)> {
+        let v: Value = serde_json::from_slice(data).ok()?;
+        let state = text(v.get("state")).unwrap_or_default().to_ascii_lowercase();
+        if matches!(state.as_str(), "authenticated" | "connected" | "linked" | "paired") {
+            return None;
+        }
+        let code = text(v.get("qr_code"))?;
+        let expires = v.get("expires_at").and_then(|e| match e {
+            Value::Number(_) => epoch_ms(Some(e)),
+            Value::String(s) => epoch_ms(Some(e)).or_else(|| rfc3339_ms(s)),
+            _ => None,
+        });
+        Some((code, expires))
+    }
+
+    /// "2026-12-05T17:22:10Z" or with a "-03:00" offset (and optional fraction) as epoch ms.
+    fn rfc3339_ms(s: &str) -> Option<i64> {
+        let s = s.trim();
+        let (date, rest) = s.split_once(['T', ' '])?;
+        let mut d = date.split('-');
+        let (y, m, day) = (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
+        let split = rest.find(['Z', 'z', '+', '-']);
+        let (clock, zone) = match split {
+            Some(i) => rest.split_at(i),
+            None => (rest, "Z"),
+        };
+        let clock = clock.split('.').next()?;
+        let mut c = clock.split(':');
+        let (h, mi, sec) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?, c.next().unwrap_or("0").parse::<i64>().ok()?);
+        let offset = match zone {
+            "Z" | "z" => 0,
+            z => {
+                let sign = if z.starts_with('-') { -1 } else { 1 };
+                let (oh, om) = z[1..].split_once(':')?;
+                sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
+            }
+        };
+        let days = crate::tasks::model::days_from_civil(y, m, day);
+        Some((days * 86_400 + h * 3600 + mi * 60 + sec - offset) * 1000)
+    }
+
     /// `GET /api/chats` → `{chats: [{jid, name, last_message_time (s), unread_count, …}]}`, newest first.
     pub fn chats(data: &[u8]) -> Vec<(String, String, i64)> {
         let Ok(v) = serde_json::from_slice::<Value>(data) else { return vec![] };

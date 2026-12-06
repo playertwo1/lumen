@@ -5523,3 +5523,40 @@ button.hub-icon.tasks-cal-close {
 .kb-clean-rows { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; margin-top: 6px; padding: 6px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
 .kb-clean-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .kb-clean-text { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+
+/* Agenda (J4): dia e semana, propostas de evento e plano do dia. Borda inteira, sem barra lateral. */
+.ag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.ag-mode { display: inline-flex; gap: 4px; }
+.ag-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ag-source[data-state="not_connected"], .ag-source[data-state="offline"], .ag-source[data-state="reconnect"] { color: var(--hub-muted); }
+.ag-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; margin-bottom: 16px; }
+.ag-day { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.ag-events { display: flex; flex-direction: column; gap: 6px; }
+.ag-event { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.ag-event-title, .ag-excerpt, .ag-block-title { overflow-wrap: anywhere; }
+.ag-proposals, .ag-plan { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.ag-proposals:empty, .ag-plan:empty { display: none; }
+.ag-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.ag-excerpt { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); }
+.ag-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-fields .hub-input:first-child { flex: 1 1 220px; }
+.ag-invite { display: flex; align-items: center; gap: 8px; }
+.ag-invite[hidden] { display: none; }
+.ag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ag-blocks { display: flex; flex-direction: column; gap: 6px; }
+.ag-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
+.ag-block-title { flex: 1 1 160px; }
+.notes-event-slot { margin-top: 4px; }
+.notes-event-slot:empty { display: none; }
+
+/* Avisos (J6): a lista, o cartão e os ajustes, no estilo da página Agenda (borda inteira, sem barra lateral). */
+.av-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.av-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.av-title { font-weight: 600; overflow-wrap: anywhere; }
+.av-quote, .av-context { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); overflow-wrap: anywhere; }
+.av-context { color: var(--hub-muted); }
+.av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.av-limits { display: flex; flex-direction: column; gap: 6px; }
+.av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.av-limit .hub-input { width: 84px; }

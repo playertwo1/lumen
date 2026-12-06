@@ -7,7 +7,9 @@ import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
-import { createMiniBot, pruneMiniBots } from "../mochi/minibots";
+import { pruneMiniBots } from "../mochi/minibots";
+import { buildPill } from "./pills";
+import { buildPainel } from "../painel/painel";
 import { buildPrompt } from "./chat";
 import { buildChoose, buildUpload, buildUploading } from "./upload";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
@@ -74,6 +76,10 @@ export interface ViewActions {
   holdOpen(on: boolean): void;
   /** A Claude Code session was started from the launch card: Mochi is pleased, the island folds. */
   launched(): void;
+  /** The big panel shrinks back to the island it grew from. */
+  closePainel(): void;
+  /** Brings up the card a session is waiting on (the big panel's "Show the card"). */
+  showCardFor(pillId: string): void;
 }
 
 export interface ViewHost {
@@ -219,6 +225,8 @@ export function buildHeader(actions: ViewActions): ViewHost {
       closeBtn.style.display = State.pendingApproval ? "none" : "";
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
+      // The big panel has its own top: the character, the tabs and the pills.
+      el.style.display = v === "painel" ? "none" : "";
     },
   };
 
@@ -560,11 +568,11 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
             spotifyPill = buildSpotifyPill(t, () => actions.setFocus(t.id));
             pills.append(spotifyPill.el);
           } else if (t.id === COUCOUDORO_ID) {
-            const pill = buildPill(t, actions);
+            const pill = buildPill(t, () => actions.setFocus(t.id));
             coucoudoroPill = bindCoucoudoroPill(pill);
             pills.append(pill);
           } else {
-            pills.append(buildPill(t, actions));
+            pills.append(buildPill(t, () => actions.setFocus(t.id)));
           }
         }
         pruneMiniBots();
@@ -587,48 +595,6 @@ export function hasSessionTicker(task: AgentTask): boolean {
   const isSession = category === "workspace" || category === "agent" ||
     (category == null && task.id.startsWith("agent_"));
   return isSession && (task.state !== "idle" || task.steps.length > 0);
-}
-
-function buildPill(task: AgentTask, actions: ViewActions): HTMLElement {
-  const label = task.id === "integration_claude" ? pillDefinition(task.id)!.name : task.name;
-  const canvas = createMiniBot(task, 24);
-  const pill = h(
-    "div",
-    { class: "pill", onclick: () => actions.setFocus(task.id) },
-    canvas,
-    h("span", { class: "lbl", text: label }),
-  );
-  pill.style.borderColor = `${task.color}24`;
-  pill.addEventListener("mouseenter", () => {
-    pill.style.background = `${task.color}2e`;
-    pill.style.borderColor = `${task.color}8c`;
-    pill.style.boxShadow = `0 2px 10px ${task.color}59`;
-    (pill.querySelector(".lbl") as HTMLElement).style.color = lighten(task.color, 0.3);
-  });
-  pill.addEventListener("mouseleave", () => {
-    pill.style.background = "";
-    pill.style.borderColor = `${task.color}24`;
-    pill.style.boxShadow = "";
-    (pill.querySelector(".lbl") as HTMLElement).style.color = "";
-  });
-
-  if (task.pillBadge) {
-    const colors = { approval: "#F5A524", finished: "#22C55E", error: "#F4505E" } as const;
-    const icons = { approval: ICONS.bang, finished: ICONS.check, error: ICONS.xmark } as const;
-    const inner = h("i", { style: `background:${colors[task.pillBadge]}` }, svg(icons[task.pillBadge], 6, { stroke: task.pillBadge === "finished" ? 3 : 0 }));
-    const badge = h("div", { class: "pill-badge" }, inner);
-    badge.style.boxShadow = `0 0 4px ${colors[task.pillBadge]}99`;
-    pill.append(badge);
-  }
-  return pill;
-}
-
-function lighten(hex: string, amount: number): string {
-  const v = parseInt(hex.replace("#", ""), 16);
-  const c = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) =>
-    Math.min(255, Math.round(x + amount * 255)),
-  );
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
 // ── Empty ─────────────────────────────────────────────────────────────────────
@@ -1109,6 +1075,7 @@ export function buildViews(
   map.set("taskCapture", buildTaskCaptureView(actions));
   map.set("taskConfirm", buildTaskConfirmView(actions));
   map.set("taskReminder", buildTaskReminderView(actions));
+  map.set("painel", buildPainel(actions));
   // Not in the Windows v1: sending a file by email, window attach + web result.
   map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
   map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));

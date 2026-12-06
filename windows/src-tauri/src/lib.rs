@@ -12,10 +12,17 @@ std::arch::global_asm!(
 mod action_cards;
 mod agent_hooks;
 mod agent_usage;
+mod agenda;
+mod orbit;
+mod painel;
+mod proativo;
+mod vigia;
+mod rotinas;
 mod agents;
 mod agy_approvals;
 mod agy_rules;
 mod chat;
+mod chat_proprio;
 mod claude;
 mod claude_code;
 mod cli_relay;
@@ -241,6 +248,10 @@ fn language_changed(app: &AppHandle) {
 fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: Option<f64>, height: Option<f64>) {
     let pref = shared.settings.lock().unwrap().screen.clone();
     shared.gate.collapsed.store(collapsed, Ordering::Relaxed);
+    // A folded island is never the big panel's: it comes back at the usual size.
+    if collapsed {
+        island::set_big(false);
+    }
     // An older page sends no size: the wake strip, as before.
     let size = island::clamp_collapsed((width.unwrap_or(island::STRIP_W), height.unwrap_or(island::STRIP_H)));
     *shared.gate.collapsed_size.lock().unwrap() = size;
@@ -823,6 +834,17 @@ async fn chat_send(
     mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context, mail).await
 }
 
+/// J7.7: a resposta do dono (pelo chat próprio do WhatsApp) retoma a tarefa que parou numa pergunta,
+/// pelo mesmo caminho do chat do Lumen: `chat_send_with_mochi` vê a tarefa parada e trata `answer`
+/// como a resposta dela.
+pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<ChatReply, String> {
+    let shared = app.state::<Shared>();
+    let chat = app.state::<Chat>();
+    let runtime = app.state::<mochi::MochiRuntime>();
+    let settings = shared.settings.lock().unwrap().clone();
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None).await
+}
+
 /// The models a provider offers, for the picker in the chat view. Only asked
 /// once the user picked that provider, and only with its key or address.
 #[tauri::command]
@@ -1393,9 +1415,63 @@ pub fn run() {
             whatsapp::pessoal::pessoal_set_no_read,
             whatsapp::pessoal::pessoal_erase_all,
             whatsapp::pessoal::pessoal_test,
+            whatsapp::pessoal::pessoal_qr,
+            chat_proprio::chat_proprio_settings,
+            chat_proprio::chat_proprio_set_enabled,
+            chat_proprio::chat_proprio_set_pin,
+            chat_proprio::chat_proprio_clear_pin,
+            chat_proprio::chat_proprio_unlock,
+            agenda::agenda_view,
+            agenda::agenda_proposals,
+            agenda::agenda_propose_text,
+            agenda::agenda_detect,
+            agenda::agenda_dismiss,
+            agenda::agenda_create,
+            agenda::agenda_plan,
+            agenda::agenda_plan_accept,
+            orbit::orbit_board,
+            orbit::orbit_set_root,
+            orbit::orbit_clients,
+            orbit::orbit_open,
+            orbit::orbit_complete,
+            orbit::orbit_create,
+            proativo::proativo_view,
+            proativo::proativo_dismiss,
+            proativo::proativo_promise_close,
+            proativo::proativo_promise_date,
+            proativo::proativo_set_limit,
+            proativo::proativo_set_quiet,
+            vigia::vigia_view,
+            vigia::vigia_set_summary,
+            vigia::vigia_set_before,
+            vigia::vigia_add,
+            vigia::vigia_set_enabled,
+            vigia::vigia_set_interval,
+            vigia::vigia_remove,
+            vigia::vigia_summary_now,
+            vigia::vigia_note_build,
+            rotinas::rotinas_view,
+            rotinas::rotinas_salvar,
+            rotinas::rotinas_aprovar,
+            rotinas::rotinas_apagar,
+            rotinas::rotinas_proposta_aprovar,
+            rotinas::rotinas_proposta_descartar,
+            rotinas::rotinas_rodar,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            painel::painel_expandir,
+            painel::painel_tamanho,
+            painel::painel_recolher,
+            painel::painel_board,
+            painel::painel_messages,
+            painel::painel_approve,
+            mail::painel::painel_mail_state,
+            mail::painel::painel_mail_detail,
+            mail::painel::painel_mail_reply,
+            mail::painel::painel_mail_open,
+            mail::painel::painel_mail_delete,
+            mail::painel::painel_mail_desfazer,
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
@@ -1529,6 +1605,7 @@ pub fn run() {
             tasks::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
+            rotinas::start(&handle);
             esp32_bridge::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
@@ -1562,6 +1639,8 @@ pub fn run() {
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
             mail::start(handle.clone());
+            // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
+            vigia::start(&handle);
             spotify::sync(&handle, &loaded.active_integrations);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);

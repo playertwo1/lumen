@@ -1,7 +1,7 @@
 // Mini Mochis (pills + compact grid) — port of MiniBotCanvasView.
 // Each canvas owns a BotEngine; the island's frame loop ticks every live one.
 
-import { BotEngine, hexToRGB } from "./engine";
+import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
 import type { AgentTask } from "../core/state";
 
 interface MiniBot {
@@ -16,9 +16,8 @@ interface MiniBot {
 const live = new Map<HTMLCanvasElement, MiniBot>();
 
 function setMiniAgent(engine: BotEngine, task: AgentTask) {
-  const lumenEngine = engine as BotEngine & { setAgent?: (agentId: string | null) => string };
-  const character = lumenEngine.setAgent?.(task.id);
-  engine.bodyColor = character === undefined || character !== "generic" ? hexToRGB(task.color) : null;
+  const character = engine.setAgent(task.id);
+  engine.bodyColor = character === "generic" || keepsCharacterPalette(character) ? null : hexToRGB(task.color);
 }
 
 /**

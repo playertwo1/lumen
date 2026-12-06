@@ -1,6 +1,51 @@
 {
   "releases": [
     {
+      "version": "0.7.48",
+      "items": [
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Ilha grande" },
+          "detail": { "pt-BR": "Clique no personagem: a ilha cresce com conversas, e-mails e agentes. Nada sai sem o seu clique." }
+        },
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Resumo do dia, vigias e rotinas" },
+          "detail": { "pt-BR": "Resumo às 08:00, vigias e rotinas que você aprova. Tudo desligado até você ligar." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Personagens novos e ações ociosas" },
+          "detail": { "pt-BR": "Claude, Codex e Antigravity com visual próprio, e o personagem pensa, cochila e compila." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Atualizador e QR do WhatsApp" },
+          "detail": { "pt-BR": "O atualizador diz até que horas tentar de novo, e o QR do WhatsApp pessoal aparece no Hub." }
+        }
+      ]
+    },
+    {
+      "version": "0.7.47",
+      "items": [
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Lumen ajudante (etapa J)" },
+          "detail": { "pt-BR": "WhatsApp pessoal, quadro de respostas, e-mail e agenda juntos. Tudo desligado até você ligar." }
+        },
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Avisos e chat com você mesmo" },
+          "detail": { "pt-BR": "Avisos de conversa esperando e pedidos pelo seu WhatsApp, com aprovação por número e PIN." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Pipe mais seguro, menos CPU" },
+          "detail": { "pt-BR": "Correções do upstream fecham o canal local do hook e economizam CPU em repouso." }
+        }
+      ]
+    },
+    {
       "version": "0.7.46",
       "items": [
         {

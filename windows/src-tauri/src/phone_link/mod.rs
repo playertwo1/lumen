@@ -21,7 +21,7 @@ mod discovery;
 mod hub;
 #[cfg(test)]
 mod interop;
-mod pairing;
+pub(crate) mod pairing;
 pub(crate) mod relay_client;
 pub(crate) mod relay_crypto;
 mod server;

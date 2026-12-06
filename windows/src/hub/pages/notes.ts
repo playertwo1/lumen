@@ -22,6 +22,8 @@ import type { HubContext } from "../shell";
 import { emptyState, glowCard } from "../hero";
 import { button, icon, iconButton, segmented } from "../ui";
 import { modelsControl } from "./flowsettings";
+import { AgendaBridge } from "../../core/agenda";
+import { proposalCard } from "./agenda";
 
 const lang = () => document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 const pageAccent = () => (LUMEN_WINDOWS ? "#E99A3D" : "#3B9EFF");
@@ -1276,13 +1278,44 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return el;
   }
 
+  /**
+   * J4.6: a frase com data ou hora ganha "Virar evento", que abre o mesmo cartão da agenda já
+   * preenchido. O que for ambíguo fica vazio para o dono. Nada é criado sem o clique do cartão.
+   */
+  function markEventLines(note: Note, slots: HTMLElement[]): void {
+    if (note.lines.length === 0 || note.lines.length > 300) return;
+    void AgendaBridge.detect(note.lines.map((l) => l.text.slice(0, 600))).then((r) => {
+      if (left || !r.ok) return;
+      note.lines.forEach((line, i) => {
+        if (!r.value[i] || !slots[i]?.isConnected) return;
+        const slot = slots[i];
+        const open = button("Virar evento", async () => {
+          open.disabled = true;
+          const p = await AgendaBridge.proposeText(line.text);
+          open.disabled = false;
+          if (left) return;
+          if (!p.ok) {
+            slot.append(h("div", { class: "hub-warn", role: "alert", text: p.error }));
+            return;
+          }
+          clear(slot);
+          slot.append(proposalCard(p.value, () => clear(slot)));
+        }, "", true);
+        slot.append(open);
+      });
+    });
+  }
+
   function transcript(note: Note, empty: string): HTMLElement {
     const el = h("div", { class: "notes-transcript" });
     if (note.lines.length === 0 && empty) el.append(h("div", { class: "hub-note", text: empty }));
+    const eventSlots: HTMLElement[] = [];
     for (const line of note.lines) {
       const s = note.speakers.find((x) => x.id === line.speaker);
       const name = s?.name ?? (line.speaker === "me" ? t("Me") : t("Others"));
       const color = s ? speakerColor(s.color) : line.speaker === "me" ? speakerColor(0) : speakerColor(1);
+      const slot = h("div", { class: "notes-event-slot" });
+      eventSlots.push(slot);
       el.append(
         h(
           "div",
@@ -1293,10 +1326,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             {},
             h("div", { class: "who", style: `color:${color}`, text: name }),
             h("div", { class: "said", text: line.text }),
+            slot,
           ),
         ),
       );
     }
+    markEventLines(note, eventSlots);
     return el;
   }
 

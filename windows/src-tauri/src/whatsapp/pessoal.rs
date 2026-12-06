@@ -161,6 +161,12 @@ impl Reason {
     }
 }
 
+/// O chat "Mensagem para você mesmo": o do número da própria conta vinculada (J7).
+pub fn is_own_chat(chat: &str, me: Option<&str>) -> bool {
+    let Some(me) = me else { return false };
+    !model::is_group(chat) && model::same_user(chat, me)
+}
+
 pub fn decide(jid: &str, prefs: &PessoalPrefs) -> Reason {
     let jid = model::normalized(jid);
     let server = jid.split_once('@').map_or("", |(_, s)| s);
@@ -267,7 +273,8 @@ pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<
     let mut calls = 0;
     for (jid, name, last_ms) in chats {
         let id = model::normalized(&jid);
-        let reason = decide(&id, prefs);
+        // J7: o chat consigo mesmo é do painel do ajudante: fora da cópia cifrada, do quadro e dos avisos.
+        let reason = if is_own_chat(&id, me) { Reason::NotAChat } else { decide(&id, prefs) };
         out.rows.push(ChatRow { id: id.clone(), name: name.clone(), group: model::is_group(&id), reason, copied: copied.get(&id).copied().unwrap_or(0), more: More::default() });
         if !reason.reads() || calls >= CHATS_PER_CYCLE {
             continue;
@@ -318,7 +325,7 @@ pub fn bridge_dir() -> PathBuf {
 
 /// O ambiente com que a 2ª instância sobe (J1.1). Tudo explícito e vazio onde a ponte leria o
 /// `.env` da outra instância (o processo vence o arquivo, mesmo com valor vazio).
-pub fn bridge_env(dir: &Path, port: u16, approval_port: u16) -> Vec<(String, String)> {
+pub fn bridge_env(dir: &Path, port: u16, approval_port: u16, self_send: bool) -> Vec<(String, String)> {
     let p = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
     let v = |k: &str, val: String| (k.to_string(), val);
     vec![
@@ -350,6 +357,9 @@ pub fn bridge_env(dir: &Path, port: u16, approval_port: u16) -> Vec<(String, Str
         v("WHATSAPP_APPROVAL_PARENT_ORIGINS", String::new()),
         v("WHATSAPP_APPROVAL_REMOTE_HOST", String::new()),
         v("WHATSAPP_SUGGEST_COMMAND", "off".into()),
+        // J7.1: a rota de envio **só para o próprio número** (`POST /api/self-send`) existe apenas
+        // nesta instância e só quando o dono ligou o chat próprio. A do Orbit nunca a recebe.
+        v("WHATSAPP_SELF_SEND", if self_send { "1" } else { "0" }.into()),
     ]
 }
 
@@ -389,7 +399,8 @@ fn sync_bridge(prefs: &PessoalPrefs) {
         stop_bridge_locked(&mut s);
         return;
     }
-    let signature = format!("{}|{}|{}", path.to_string_lossy(), prefs.port, prefs.approval_port);
+    let self_send = crate::chat_proprio::enabled();
+    let signature = format!("{}|{}|{}|{}", path.to_string_lossy(), prefs.port, prefs.approval_port, self_send);
     if bridge_alive(&mut s) {
         if s.launched_with.as_deref() == Some(&signature) {
             return;
@@ -411,7 +422,7 @@ fn sync_bridge(prefs: &PessoalPrefs) {
             cmd.env_remove(&key);
         }
     }
-    for (key, value) in bridge_env(&dir, prefs.port, prefs.approval_port) {
+    for (key, value) in bridge_env(&dir, prefs.port, prefs.approval_port, self_send) {
         cmd.env(key, value);
     }
     crate::platform::no_console(&mut cmd);
@@ -611,7 +622,7 @@ fn save_store(s: &State) {
 
 /// A cópia cifrada para a J2 (resumos, rascunhos, kanban): `None` enquanto ela não está aberta
 /// (WhatsApp pessoal desligado, ou o cofre do Windows sem chave).
-pub(super) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     let mut s = st();
     s.store.as_mut().map(f)
 }
@@ -624,6 +635,22 @@ pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> 
         save_store(&s);
     }
     out
+}
+
+/// J7: a ponte pessoal ligada e conectada, com o número da conta vinculada: por onde o Lumen fala
+/// com o dono no chat próprio. `None` com a ponte fora do ar ou sem aparelho.
+pub(crate) fn own_channel() -> Option<(Arc<Provider>, String)> {
+    let s = st();
+    if s.link != PessoalLink::Connected {
+        return None;
+    }
+    Some((s.provider.clone()?, s.me.clone().filter(|m| !m.trim().is_empty())?))
+}
+
+/// J7: a escolha do chat próprio mudou o ambiente da ponte (`WHATSAPP_SELF_SEND`): reinicia a que
+/// o Lumen iniciou, na hora certa.
+pub(crate) fn bridge_settings_changed() {
+    settings_changed();
 }
 
 /// A ponte pessoal ligada, se há uma (J2.4: a criação do rascunho de envio vai por ela).
@@ -827,10 +854,18 @@ async fn cycle(gen: u64) {
     }
     kick_worker(gen);
     changed();
+    // J7: o chat consigo mesmo (pedidos, aprovação por número, respostas).
+    if ready {
+        if let Some((provider, me)) = own_channel() {
+            crate::chat_proprio::after_cycle(provider, me).await;
+        }
+    }
     // J2: resumo e rascunho das conversas que esperam o dono (sem nada novo, nenhuma chamada).
     if ready {
         if let Some(app) = APP.get() {
             super::resposta::spawn_after_cycle(app.clone());
+            // J6: avisos, promessas e sugestões, no mesmo ciclo (sem timer novo).
+            crate::proativo::after_cycle(app);
         }
     }
 }
@@ -943,6 +978,27 @@ async fn test_connection() -> PessoalLink {
     }
 }
 
+/// O QR de pareamento já desenhado: só o SVG e quando expira (epoch ms), nunca o texto do código.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PessoalQr {
+    pub svg: String,
+    pub expires_at: Option<i64>,
+}
+
+/// O QR da ponte pessoal, se ela está no ar e ainda sem aparelho. Confere o estado na própria
+/// ponte antes (um aparelho já vinculado, ou nada respondendo, não mostra QR). O texto do código
+/// só passa por aqui para virar SVG: não vai para log, arquivo, auditoria nem para a janela.
+async fn read_qr(provider: &Provider) -> Option<PessoalQr> {
+    let status = provider.status().await.ok()?;
+    if status.link != Link::NeedsQr {
+        return None;
+    }
+    let (code, expires_at) = provider.bridge_qr().await.ok()??;
+    let svg = crate::phone_link::pairing::qr_svg(&code)?;
+    Some(PessoalQr { svg, expires_at })
+}
+
 // ── Mudanças que o dono faz ───────────────────────────────────────────────────
 
 /// Liga ou desliga a leitura de um grupo. Desligado, a cópia dele é apagada.
@@ -1008,8 +1064,12 @@ fn erase_all() {
 
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
+fn hub_label(label: &str) -> Result<(), String> {
+    if label == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+}
+
 pub(super) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    hub_label(window.label())
 }
 
 #[tauri::command]
@@ -1074,6 +1134,27 @@ pub fn pessoal_erase_all(window: WebviewWindow) -> Result<(), String> {
 pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> {
     only_hub(&window)?;
     Ok(test_connection().await)
+}
+
+/// O QR para vincular o número pessoal: só com a ponte que o Lumen subiu no ar e sem aparelho
+/// vinculado, e só pela ponte pessoal (nunca a do Orbit). `None` em qualquer outro caso.
+#[tauri::command]
+pub async fn pessoal_qr(window: WebviewWindow) -> Result<Option<PessoalQr>, String> {
+    only_hub(&window)?;
+    if !bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return Ok(None);
+    }
+    let provider = {
+        let s = st();
+        if s.link != PessoalLink::NoDevice {
+            return Ok(None);
+        }
+        s.provider.clone()
+    };
+    Ok(match provider {
+        Some(p) => read_qr(&p).await,
+        None => None,
+    })
 }
 
 // ── Testes ────────────────────────────────────────────────────────────────────
@@ -1195,7 +1276,7 @@ mod tests {
     #[test]
     fn the_second_instance_gets_its_own_everything() {
         let dir = Path::new("C:/dados/Ponte");
-        let env: HashMap<String, String> = bridge_env(dir, 8092, 8093).into_iter().collect();
+        let env: HashMap<String, String> = bridge_env(dir, 8092, 8093, false).into_iter().collect();
         assert_eq!(env["WHATSAPP_BRIDGE_PORT"], "8092");
         assert_eq!(env["WHATSAPP_APPROVAL_PORT"], "8093");
         assert_eq!(env["WHATSAPP_BRIDGE_HOST"], "127.0.0.1");
@@ -1212,6 +1293,22 @@ mod tests {
         assert_eq!(env["WHATSAPP_WHISPER_BACKEND"], "off");
         // A cópia em claro da mídia que a ponte entrega dura no máximo um dia (J1.6, D24).
         assert_eq!(env["WHATSAPP_MEDIA_RETENTION_DAYS"], "1");
+        // J7.1: a rota de envio para si fica desligada até o dono ligar o chat próprio.
+        assert_eq!(env["WHATSAPP_SELF_SEND"], "0");
+        let on: HashMap<String, String> = bridge_env(dir, 8092, 8093, true).into_iter().collect();
+        assert_eq!(on["WHATSAPP_SELF_SEND"], "1");
+    }
+
+    #[test]
+    fn the_own_chat_is_not_a_conversation_for_the_copy_the_board_or_the_notices() {
+        let me = "5500000000099@s.whatsapp.net";
+        let p = prefs();
+        assert!(is_own_chat(me, Some("5500000000099:12@s.whatsapp.net")));
+        assert!(!is_own_chat("5500000000001@s.whatsapp.net", Some(me)));
+        assert!(!is_own_chat(me, None));
+        assert!(!is_own_chat("120363000000000001@g.us", Some("120363000000000001@g.us")), "grupo nunca é o chat próprio");
+        // A regra comum continuaria a ler; o chat próprio é separado dela em `fetch`.
+        assert!(decide(me, &p).reads());
     }
 
     #[test]
@@ -1287,6 +1384,63 @@ mod tests {
         // Nenhuma chamada de envio: tudo o que a ponte viu foi GET, nas três rotas de leitura.
         for request in seen.lock().unwrap().iter() {
             assert!(request.starts_with("GET /api/status") || request.starts_with("GET /api/chats") || request.starts_with("GET /api/messages"), "{request}");
+        }
+    }
+
+    /// Uma ponte falsa em loopback que só fala `/api/status` e `/api/auth/qr`, com as respostas dadas.
+    fn qr_bridge(status: &'static str, qr: &'static str) -> Provider {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let target = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (code, body) = match target.as_str() {
+                    "/api/status" => ("200 OK", status),
+                    "/api/auth/qr" => ("200 OK", qr),
+                    _ => ("404 Not Found", r#"{"error":"not found"}"#),
+                };
+                let head = format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(body.as_bytes());
+            }
+        });
+        Provider::new(Kind::Pessoal, base, None).unwrap()
+    }
+
+    const NO_DEVICE: &str = r#"{"connected":false,"authenticated":false}"#;
+    const QR: &str = r#"{"state":"waiting_for_scan","qr_code":"2@SINTETICO,codigo,de,teste","expires_at":1700000060}"#;
+
+    #[test]
+    fn the_pairing_qr_is_an_svg_only_with_a_bridge_waiting_for_a_phone() {
+        // Sem aparelho: o texto do código vira SVG, e só o SVG e a hora de expirar saem daqui.
+        let qr = block_on(read_qr(&qr_bridge(NO_DEVICE, QR))).expect("um QR");
+        assert!(qr.svg.starts_with("<svg") || qr.svg.starts_with("<?xml"), "{}", &qr.svg[..40.min(qr.svg.len())]);
+        assert!(!qr.svg.contains("SINTETICO"), "o texto do código não pode ir junto");
+        assert_eq!(qr.expires_at, Some(1_700_000_060_000));
+        // Já vinculado: nada, mesmo que a ponte ainda devolva um código.
+        assert!(block_on(read_qr(&qr_bridge(r#"{"connected":true,"authenticated":true}"#, QR))).is_none());
+        // Sem código a mostrar, ou com a ponte dizendo que já vinculou: nada.
+        assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"waiting"}"#))).is_none());
+        assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"authenticated","qr_code":"x"}"#))).is_none());
+        // Sem ponte (porta fechada): nada.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
+        assert!(block_on(read_qr(&down)).is_none());
+    }
+
+    #[test]
+    fn the_qr_expiry_reads_seconds_or_a_timestamp_and_the_command_is_for_the_hub_only() {
+        let q = |s: &str| super::super::gateway::orbit::qr(s.as_bytes());
+        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T17:22:10Z"}"#), Some(("a".into(), Some(1_796_491_330_000))));
+        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T14:22:10-03:00"}"#), Some(("a".into(), Some(1_796_491_330_000))));
+        assert_eq!(q(r#"{"qr_code":"a"}"#), Some(("a".into(), None)));
+        assert_eq!(q(r#"{"qr_code":""}"#), None);
+        assert_eq!(hub_label(crate::HUB_LABEL), Ok(()));
+        for other in ["island", "main", "chat", ""] {
+            assert!(hub_label(other).is_err(), "{other}");
         }
     }
 
