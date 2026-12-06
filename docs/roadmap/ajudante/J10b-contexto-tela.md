@@ -1,6 +1,6 @@
 # J10b — Contexto da tela no chat
 
-**Estado:** código pronto na branch, sem release; CP10b aguarda o teste real; começou antes do CP8 por decisão do dono em 2026-12-06. Condicional a CP8. **Checkpoint:** CP10b. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** código publicado na 0.7.49; CP10b aguarda o teste real; começou antes do CP8 por decisão do dono em 2026-12-06. Condicional a CP8. **Checkpoint:** CP10b. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o dono manda para o chat a janela que está na frente (Ctrl+Alt+F) ou um recorte da tela (Ctrl+Alt+P) e pergunta sobre eles. Junta as Fases [1.5 e 1.6](../fase-1-recursos-mac.md), que estavam paradas com código pronto e sem prova real (D35).
 
@@ -10,7 +10,7 @@
 
 Regras desta fase:
 - A imagem só sai da máquina quando o dono pergunta no chat; cancelar não deixa arquivo para trás.
-- Os dois atalhos continuam nascendo desligados, como hoje.
+- O Ctrl+Alt+F nasce ligado desde a Fase 1.5 (conferido na 0.7.49); o recorte continua como estava.
 - O card e o chip seguem o estilo que já existe; nada das telas atuais muda. Frases novas só em pt-BR.
 
 ## Subfases

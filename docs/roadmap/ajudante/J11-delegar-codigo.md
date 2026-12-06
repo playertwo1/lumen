@@ -1,6 +1,6 @@
 # J11 — Delegar código
 
-**Estado:** código pronto na branch `feat/j11-delegar-codigo`, sem release; J11.1, J11.2, J11.3, J11.5 e J11.6 feitas com testes sintéticos e J11.4 (kanban) pendente. O CP11 aguarda o teste real. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP11. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** feita na `main` (PR #56), sem release; risco médio com "sempre permitir" mantido pelo dono em 2026-12-06; J11.1, J11.2, J11.3, J11.5 e J11.6 feitas com testes sintéticos e J11.4 (kanban) pendente. O CP11 aguarda o teste real. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP11. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** um pedido pelo chat, pela voz ou pelo chat próprio ("corrige o bug X no lumen") abre uma sessão do Claude Code ou do Codex na pasta certa com o pedido, e esses CLIs podem usar as ferramentas do Lumen pelo servidor MCP local, com as mesmas regras de risco. Ideia do Dots e do OpenMausBot.
 

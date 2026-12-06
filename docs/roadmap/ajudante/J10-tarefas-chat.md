@@ -1,6 +1,6 @@
 # J10 — Tarefas pelo chat
 
-**Estado:** J10.1 a J10.8 feitas (código e testes sintéticos, 2026-12-06); o CP10 aguarda o teste real do dono. **Checkpoint:** CP10. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** J10.1 a J10.8 feitas (código e testes sintéticos, 2026-12-06) e publicadas na 0.7.49; o CP10 aguarda o teste real do dono. **Checkpoint:** CP10. **Índice:** [Lumen ajudante](../ajudante.md).
 
 > **Decisão do dono (2026-12-06):** a J10 começa antes do registro do CP8, como a J9. A J8 continua aberta e o relato dela ainda vale.
 >
