@@ -25,8 +25,8 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | J10 | Assistente busca, propõe e conclui tarefas pelo chat | CP10 | Condicional a CP8 | [J10 — Tarefas pelo chat](ajudante/J10-tarefas-chat.md) |
 | J10b | Janela da frente e recorte da tela mandados ao chat | CP10b | Condicional a CP8 | [J10b — Contexto da tela no chat](ajudante/J10b-contexto-tela.md) |
 | J11 | Pedido vira sessão do Claude Code/Codex com as ferramentas do Lumen | CP11 | Condicional a CP8 | [J11 — Delegar código](ajudante/J11-delegar-codigo.md) |
-| J12 | Revisor de PR, triagem de issue e conserta CI, com Autônomo por repositório | CP12 | Condicional a CP8 | [J12 — Ajudantes de repositório](ajudante/J12-ajudantes-repositorio.md) |
-| J13 | Memória por significado avaliada e, se valer, integrada | CP13 | Condicional a CP8 | [J13 — Memória](ajudante/J13-memoria.md) |
+| J12 | Revisor de PR, triagem de issue e conserta CI, com Autônomo por repositório | CP12 | Condicional a CP8; abre com a J12.0 (PR em rascunho pela pílula GitHub, retomando o PR #26) e guarda os PRs #21 e #23 como referência | [J12 — Ajudantes de repositório](ajudante/J12-ajudantes-repositorio.md) |
+| J13 | Memória por significado avaliada e, se valer, integrada | CP13 | Condicional a CP8; guarda o PR #22 (aprendizado local) como referência | [J13 — Memória](ajudante/J13-memoria.md) |
 | J14 | Pedido falado chega às ferramentas | CP14 | Condicional a CP8 | [J14 — Voz nas ferramentas](ajudante/J14-voz.md) |
 | J15 | Operar apps pela acessibilidade, sem tomar o mouse | CP15 | Condicional a CP8 | [J15 — Computer use](ajudante/J15-computer-use.md) |
 | J16 | Navegar e ler páginas em perfil isolado | CP16 | Condicional a CP8 | [J16 — Automação web](ajudante/J16-web.md) |

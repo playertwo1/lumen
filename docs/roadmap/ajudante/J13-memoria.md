@@ -14,6 +14,7 @@ Regras desta fase:
 ## Subfases
 - [ ] **J13.1** Juntar 10 perguntas reais em que a busca atual falhou ("o que eu combinei com X sobre Y?"); sem 10 falhas reais, registrar e marcar N/A.
 - [ ] **J13.2** Avaliar Mem0, Graphiti e a consolidação sem dependência nova (criar, corroborar, refinar, corrigir): licença, o que fica rodando, RAM/CPU em repouso, onde ficam os dados, funciona sem serviço externo. Na mesma tabela, a memória do Leon como "modelo sem serviço novo": camadas, um `OWNER.md` legível e editável pelo dono, correção que rejeita substituição velha e busca pelo QMD; medir o custo da extração depois de cada conversa e considerar extrair só quando o dono pedir ("lembra disso") (L-LE5 do [parqueado](../parqueado.md), D35). Usar o `brain` do upstream só como referência de desenho.
+- [ ] **J13.2b** Referência (decisão do dono de 2026-12-06): [PR #22](https://github.com/playertwo1/lumen/pull/22) "Aprendizado automático local" (branch `dot/openbot-02-aprendizado-local`), com sugestões de habilidade por projeto, opt-in e ativação só pelo dono. Ler junto do estudo [docs/superpowers/specs/2026-12-05-estudo-secondbrain-memoria.md](../../superpowers/specs/2026-12-05-estudo-secondbrain-memoria.md) e entrar na tabela da J13.2 como mais uma opção. O PR será fechado e o texto fica no branch.
 - [ ] **J13.3** Escolher um, ou nenhum, com o dono.
 - [ ] **J13.4** Integrar o escolhido como opcional, com "apagar a memória" em Ajustes. (condicional à J13.3)
 - [ ] **J13.5** Medir as 10 perguntas antes e depois.

@@ -31,6 +31,13 @@ O usuário faz a tarefa uma vez, o app grava e o modelo extrai uma rotina com pa
 - Motivo do parqueamento: no Understudy isso depende de vídeo da tela, monitor global de teclado e mouse e envio de quadros ao provedor do modelo. Isso captura senhas e conteúdo privado e contraria as regras de registro e de conteúdo de tela das fases M. O código é Swift, só macOS.
 - Checkpoint: sem spec aprovada com esse limite de captura, não gravar nenhum evento global.
 
+### Ponte AG-UI opcional (OpenBot)
+
+Decisão do dono de 2026-12-06: o [PR #24](https://github.com/playertwo1/lumen/pull/24) "Ponte AG-UI opcional" (branch `dot/openbot-04-ponte-ag-ui`) fica parqueado e o PR será fechado; o texto fica no branch.
+
+- [ ] Gatilho de retomada: se um agente externo precisar mostrar estado no Hub.
+- Checkpoint: sem esse caso de uso real, não criar a ponte.
+
 ### Ideias do Understudy rejeitadas (2026-11-11)
 
 Fonte: `understudy-ai/understudy` (MIT). Só reabrir com decisão explícita do proprietário.
