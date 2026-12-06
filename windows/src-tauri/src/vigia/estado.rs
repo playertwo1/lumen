@@ -1,0 +1,349 @@
+// O que o resumo e os vigias guardam (J9.1 a J9.4). **Só a escolha do dono, ids em hash, datas e
+// números**: nenhum texto de conversa, de e-mail ou de tarefa. O alvo de um vigia (o id do cartão de
+// uma conversa, um trecho de endereço, `dono/repositório`) é escolha do dono. O arquivo é
+// `vigia/vigia.json` na pasta de configuração.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+pub const MIN_INTERVAL_MIN: i64 = 1;
+pub const MAX_INTERVAL_MIN: i64 = 1440;
+pub const MAX_VIGIAS: usize = 12;
+/// Falhas seguidas que desligam um vigia (D10).
+pub const MAX_FAILURES: u32 = 10;
+const MAX_SEEN: usize = 60;
+const HISTORY_PER_ID: usize = 30;
+const HISTORY_TOTAL: usize = 300;
+const MAX_BEFORE_TOLD: usize = 100;
+const MAX_PENDING: usize = 60;
+pub const DEFAULT_SUMMARY_HOUR: i64 = 8;
+pub const DEFAULT_SUMMARY_MIN: i64 = 0;
+/// Cota abaixo disto (saldo em %) acorda o vigia de cota.
+pub const QUOTA_LOW_PCT: f64 = 20.0;
+
+pub const MIN_MS: i64 = 60_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// Mensagem nova de uma pessoa (uma conversa da cópia cifrada).
+    Message,
+    /// E-mail novo de um remetente (leitura do MailCraft).
+    Mail,
+    /// CI falhou num repositório (pelo `gh` do dono).
+    Ci,
+    /// Tarefa que vence hoje.
+    TaskToday,
+    /// Cota abaixo de 20 %.
+    Quota,
+}
+
+impl Kind {
+    pub fn default_interval_min(self) -> i64 {
+        match self {
+            Kind::Message | Kind::Mail => 5,
+            Kind::Ci => 10,
+            Kind::TaskToday => 30,
+            Kind::Quota => 15,
+        }
+    }
+
+    pub fn needs_target(self) -> bool {
+        matches!(self, Kind::Message | Kind::Mail | Kind::Ci)
+    }
+
+    /// Mensagem e e-mail só marcam o que já existe na primeira leitura.
+    pub fn seeds_first(self) -> bool {
+        matches!(self, Kind::Message | Kind::Mail)
+    }
+}
+
+/// Confere e normaliza o alvo de um vigia. O alvo vai a argumento de processo (`gh`) e a comparação
+/// de texto, então só entra o que cabe no formato de cada tipo.
+pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
+    let raw = raw.trim();
+    match kind {
+        Kind::TaskToday | Kind::Quota => Ok(String::new()),
+        Kind::Message => {
+            if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                Ok(raw.to_string())
+            } else {
+                Err("conversa inválida")
+            }
+        }
+        Kind::Mail => {
+            let lower = raw.to_lowercase();
+            let ok = (3..=80).contains(&lower.chars().count()) && lower.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c));
+            if ok { Ok(lower) } else { Err("remetente inválido") }
+        }
+        Kind::Ci => {
+            let mut parts = raw.split('/');
+            let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else { return Err("repositório inválido") };
+            let part_ok = |p: &str| {
+                (1..=100).contains(&p.len()) && !p.starts_with('-') && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            };
+            if part_ok(owner) && part_ok(repo) { Ok(raw.to_string()) } else { Err("repositório inválido") }
+        }
+    }
+}
+
+pub fn clamp_interval(min: i64) -> i64 {
+    min.clamp(MIN_INTERVAL_MIN, MAX_INTERVAL_MIN)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Vigia {
+    pub id: String,
+    pub kind: Kind,
+    pub target: String,
+    pub interval_min: i64,
+    pub enabled: bool,
+    /// Falhas de leitura seguidas.
+    pub failures: u32,
+    /// Foi desligado pelas falhas (e não pelo dono).
+    pub off_by_failures: bool,
+    /// A próxima execução (ms); 0 quando ainda não rodou.
+    pub next_ms: i64,
+    /// A primeira leitura já marcou o que existia.
+    pub seeded: bool,
+    /// Chaves (hash) do que já avisou.
+    pub seen: Vec<String>,
+}
+
+impl Default for Vigia {
+    fn default() -> Self {
+        Vigia { id: String::new(), kind: Kind::Quota, target: String::new(), interval_min: 15, enabled: false, failures: 0, off_by_failures: false, next_ms: 0, seeded: false, seen: Vec::new() }
+    }
+}
+
+impl Vigia {
+    pub fn interval_ms(&self) -> i64 {
+        clamp_interval(self.interval_min) * MIN_MS
+    }
+
+    pub fn remember(&mut self, key: String) {
+        if !self.seen.contains(&key) {
+            self.seen.push(key);
+        }
+        if self.seen.len() > MAX_SEEN {
+            let drop = self.seen.len() - MAX_SEEN;
+            self.seen.drain(..drop);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Res {
+    Ok,
+    Alert,
+    Failed,
+    Skipped,
+    Unknown,
+    /// O resumo ou o aviso antes do compromisso saiu.
+    Sent,
+    /// O vigia foi desligado pelas falhas.
+    Disabled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hist {
+    /// O id do vigia, ou "resumo" / "antes".
+    pub id: String,
+    pub at_ms: i64,
+    pub result: Res,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum What {
+    Alert,
+    Disabled,
+    Summary,
+    Before,
+}
+
+/// Algo que já é devido e espera a dose. Sem texto: só o que é e a quem se refere.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pend {
+    pub key: String,
+    pub what: What,
+    /// O vigia (alertas e desligados), ou a chave do evento (antes do compromisso).
+    pub who: String,
+    pub at_ms: i64,
+    /// O começo do compromisso (só "antes").
+    pub start_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct State {
+    pub summary_on: bool,
+    pub summary_hour: i64,
+    pub summary_min: i64,
+    /// O último dia (`aaaa-mm-dd`) cujo resumo já foi para a fila.
+    pub summary_day: String,
+    pub before_on: bool,
+    pub before_told: Vec<String>,
+    pub vigias: Vec<Vigia>,
+    pub history: Vec<Hist>,
+    pub pending: Vec<Pend>,
+    pub counter: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            summary_on: false,
+            summary_hour: DEFAULT_SUMMARY_HOUR,
+            summary_min: DEFAULT_SUMMARY_MIN,
+            summary_day: String::new(),
+            before_on: false,
+            before_told: Vec::new(),
+            vigias: Vec::new(),
+            history: Vec::new(),
+            pending: Vec::new(),
+            counter: 0,
+        }
+    }
+}
+
+impl State {
+    /// Há algo ligado? Sem isto não existe agendador (D10).
+    pub fn active(&self) -> bool {
+        self.summary_on || self.before_on || self.vigias.iter().any(|v| v.enabled)
+    }
+
+    pub fn vigia_mut(&mut self, id: &str) -> Option<&mut Vigia> {
+        self.vigias.iter_mut().find(|v| v.id == id)
+    }
+
+    pub fn next_key(&mut self, prefix: &str) -> String {
+        self.counter += 1;
+        format!("{prefix}-{}", self.counter)
+    }
+
+    pub fn note(&mut self, id: &str, at_ms: i64, result: Res) {
+        self.history.push(Hist { id: id.to_string(), at_ms, result });
+        let own = self.history.iter().filter(|h| h.id == id).count();
+        if own > HISTORY_PER_ID {
+            if let Some(pos) = self.history.iter().position(|h| h.id == id) {
+                self.history.remove(pos);
+            }
+        }
+        if self.history.len() > HISTORY_TOTAL {
+            let drop = self.history.len() - HISTORY_TOTAL;
+            self.history.drain(..drop);
+        }
+    }
+
+    pub fn push_pending(&mut self, what: What, who: &str, at_ms: i64, start_ms: i64) {
+        let key = self.next_key(match what {
+            What::Alert => "a",
+            What::Disabled => "d",
+            What::Summary => "s",
+            What::Before => "b",
+        });
+        self.pending.push(Pend { key, what, who: who.to_string(), at_ms, start_ms });
+        if self.pending.len() > MAX_PENDING {
+            let drop = self.pending.len() - MAX_PENDING;
+            self.pending.drain(..drop);
+        }
+    }
+
+    pub fn told_before(&mut self, key: &str) {
+        if !self.before_told.iter().any(|k| k == key) {
+            self.before_told.push(key.to_string());
+        }
+        if self.before_told.len() > MAX_BEFORE_TOLD {
+            let drop = self.before_told.len() - MAX_BEFORE_TOLD;
+            self.before_told.drain(..drop);
+        }
+    }
+}
+
+pub fn dir() -> PathBuf {
+    crate::platform::config_dir().join("vigia")
+}
+
+pub fn load_from(dir: &std::path::Path) -> State {
+    std::fs::read(dir.join("vigia.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Grava por um temporário e uma troca.
+pub fn save_to(dir: &std::path::Path, state: &State) -> bool {
+    std::fs::create_dir_all(dir)
+        .and_then(|_| serde_json::to_vec(state).map_err(std::io::Error::other))
+        .and_then(|bytes| {
+            let tmp = dir.join("vigia.json.tmp");
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, dir.join("vigia.json"))
+        })
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_are_checked_by_kind() {
+        assert_eq!(clean_target(Kind::Ci, " dono/repo.x "), Ok("dono/repo.x".to_string()));
+        assert!(clean_target(Kind::Ci, "dono/repo/x").is_err());
+        assert!(clean_target(Kind::Ci, "--version/x").is_err());
+        assert!(clean_target(Kind::Ci, "dono/..").is_err());
+        assert!(clean_target(Kind::Ci, "dono/re po").is_err());
+        assert_eq!(clean_target(Kind::Mail, "Ana@Exemplo.com"), Ok("ana@exemplo.com".to_string()));
+        assert!(clean_target(Kind::Mail, "a b").is_err());
+        assert!(clean_target(Kind::Mail, "ab").is_err());
+        assert!(clean_target(Kind::Message, "0123456789abcdef").is_ok());
+        assert!(clean_target(Kind::Message, "5500000000001@s.whatsapp.net").is_err());
+        assert_eq!(clean_target(Kind::Quota, "qualquer"), Ok(String::new()));
+    }
+
+    #[test]
+    fn the_interval_is_at_least_one_minute() {
+        assert_eq!(clamp_interval(0), 1);
+        assert_eq!(clamp_interval(-5), 1);
+        assert_eq!(clamp_interval(99_999), 1440);
+        assert_eq!(Vigia { interval_min: 0, ..Vigia::default() }.interval_ms(), 60_000);
+    }
+
+    #[test]
+    fn the_history_keeps_only_ids_hours_and_results_and_is_capped() {
+        let mut s = State::default();
+        for i in 0..50 {
+            s.note("vg-1", i, Res::Ok);
+        }
+        assert_eq!(s.history.iter().filter(|h| h.id == "vg-1").count(), HISTORY_PER_ID);
+        assert_eq!(s.history.first().unwrap().at_ms, 20);
+        let json = serde_json::to_string(&s.history).unwrap();
+        assert!(json.contains("\"id\"") && json.contains("\"atMs\"") && json.contains("\"result\""));
+    }
+
+    #[test]
+    fn nothing_on_means_not_active() {
+        let mut s = State::default();
+        assert!(!s.active());
+        s.vigias.push(Vigia { id: "vg-1".into(), enabled: false, ..Vigia::default() });
+        assert!(!s.active());
+        s.vigias[0].enabled = true;
+        assert!(s.active());
+    }
+
+    #[test]
+    fn the_file_round_trips_without_any_text() {
+        let dir = std::env::temp_dir().join(format!("lumen-vigia-estado-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State { summary_on: true, ..State::default() };
+        s.vigias.push(Vigia { id: "vg-1".into(), kind: Kind::Ci, target: "dono/repo".into(), enabled: true, next_ms: 5, ..Vigia::default() });
+        s.note("vg-1", 9, Res::Alert);
+        assert!(save_to(&dir, &s));
+        assert_eq!(load_from(&dir), s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

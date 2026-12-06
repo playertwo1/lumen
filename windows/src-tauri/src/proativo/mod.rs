@@ -51,6 +51,17 @@ fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// J9: o silêncio do dono (o mesmo dos avisos da J6), para o resumo e os vigias.
+pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
+    let rt = runtime();
+    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+}
+
+/// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
+pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
+    runtime().state.promises.iter().filter(|p| matches!(p.state, PState::Open | PState::Reminded) && chat_ids.contains(&p.chat_id)).count()
+}
+
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
 }

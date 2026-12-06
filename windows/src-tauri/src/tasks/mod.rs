@@ -295,6 +295,13 @@ pub fn folder() -> PathBuf {
     crate::settings::local_dir().join("Todo")
 }
 
+impl TaskManager {
+    /// J9: as tarefas vivas (sem as apagadas), para o vigia "vence hoje" e o resumo. Só leitura.
+    pub fn open_items(&self) -> Vec<TodoItem> {
+        self.local.lock().unwrap().store.active_items()
+    }
+}
+
 pub fn get(app: &AppHandle) -> Option<Arc<TaskManager>> {
     app.try_state::<Arc<TaskManager>>()
         .map(|s| s.inner().clone())
