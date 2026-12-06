@@ -110,6 +110,8 @@ export class Launcher {
   projects: string[];
   folder: string | null;
   agent: LaunchAgent;
+  /** Called with the new list each time it changes: Rust keeps a copy for the delegation tool (J11). */
+  onProjects: ((list: string[]) => void) | null = null;
   private readonly windows: boolean;
 
   constructor(windows: boolean) {
@@ -126,6 +128,7 @@ export class Launcher {
     if (list.join("\n") !== this.projects.join("\n")) {
       this.projects = list;
       write(PROJECTS_KEY, JSON.stringify(list));
+      this.onProjects?.(list);
     }
     if (this.folder == null) this.folder = list[0] ?? null;
   }

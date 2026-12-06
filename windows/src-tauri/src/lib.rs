@@ -29,6 +29,7 @@ mod cli_relay;
 mod agy_plan;
 mod codex_plan;
 mod config_file;
+mod delegar;
 mod desktop;
 mod esp32_bridge;
 mod files;
@@ -1282,6 +1283,7 @@ pub fn run() {
             open_session,
             launch::launch_agents,
             launch::launch_session,
+            delegar::delegar_projetos_sincronizar,
             launch::open_codex_session,
             launch::pick_folder,
             launch::drop_into_session,
@@ -1620,6 +1622,7 @@ pub fn run() {
             google::setup(&handle);
             mochi::setup(&handle);
             rotinas::start(&handle);
+            delegar::setup(&handle);
             esp32_bridge::setup(&handle);
 
             if let Some(win) = island::window(&handle) {

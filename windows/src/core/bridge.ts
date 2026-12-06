@@ -356,6 +356,12 @@ export const Bridge = {
     return (await call<LaunchResult>("launch_session", { folder, prompt, agent })) ?? { ok: false, error: "terminalStartFailed" };
   },
 
+  /** A copy of the session folders for the code-delegation tool: only these are projects it may open (J11). */
+  delegateProjects: async (projects: string[]): Promise<void> => {
+    if (IS_SYNTHETIC) return;
+    await call<void>("delegar_projetos_sincronizar", { projetos: projects });
+  },
+
   /** The system's folder picker, `start` open in it; null when cancelled. */
   pickFolder: (start: string | null) => call<string | null>("pick_folder", { start }),
 

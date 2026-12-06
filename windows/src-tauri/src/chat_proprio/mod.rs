@@ -194,13 +194,20 @@ fn one_line(text: &str, max: usize) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
+/// Quantos caracteres do resumo do pedido vão ao chat. O `delegar_codigo` (J11.5) mostra o projeto e o
+/// texto inteiro do pedido antes do "1": o dono não pode aprovar um texto cortado.
+fn summary_cap(tool: &str) -> usize {
+    if tool == crate::delegar::ID { 700 } else { 160 }
+}
+
 /// Um pedido de ferramenta do Mochi abriu na ilha: abre o ticket e manda o cartão ao chat.
 pub fn on_request(request_id: &str, payload: &Value) {
     if !enabled() {
         return;
     }
     let risk = Risk::of(payload.get("mochi_risk").and_then(Value::as_str).unwrap_or(""));
-    let summary = one_line(payload.get("mochi_summary").and_then(Value::as_str).unwrap_or(""), 160);
+    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("");
+    let summary = one_line(payload.get("mochi_summary").and_then(Value::as_str).unwrap_or(""), summary_cap(tool));
     let (code, alone) = {
         let mut s = rt();
         let Some(code) = s.core.tickets.open(request_id, risk, now_ms()) else { return };
@@ -571,6 +578,16 @@ mod tests {
         assert!(!out.contains("secreto"));
         let empty = fresh_store();
         assert_eq!(waiting_text(&empty, 0), "Nada esperando resposta sua agora.");
+    }
+
+    #[test]
+    fn the_delegation_card_carries_project_and_whole_request_before_the_one() {
+        // J11.5: um pedido de 500 caracteres cabe inteiro no cartão; as outras ferramentas seguem em 160.
+        assert_eq!(summary_cap("tarefas_concluir"), 160);
+        let pedido = "x".repeat(crate::delegar::MAX_PEDIDO);
+        let resumo = format!("Abrir Claude Code no projeto \"api\" com o pedido: \"{pedido}\"");
+        assert!(one_line(&resumo, summary_cap(crate::delegar::ID)).ends_with(&format!("{pedido}\"")));
+        assert!(!one_line(&resumo, summary_cap("tarefas_concluir")).ends_with(&format!("{pedido}\"")));
     }
 
     #[test]
