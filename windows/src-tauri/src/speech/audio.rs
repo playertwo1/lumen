@@ -9,7 +9,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -254,8 +254,19 @@ fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
 /// An open input. Dropping it (or `stop`) closes the device.
 pub struct Capture {
     stop: Option<mpsc::Sender<()>>,
+    /// Disconnected once the stream's thread has ended.
+    done: Option<mpsc::Receiver<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Emptied by `stop`: past it, nothing more reaches the sink.
+    sink: Arc<Mutex<Option<Sink>>>,
 }
+
+type Sink = Box<dyn FnMut(&[f32]) + Send>;
+
+/// How long `stop` waits for the device to close. A driver in trouble (a
+/// storm of underruns) can hold it for a minute or more; the caller (the
+/// dictation key, the pill) must not hang with it.
+const STOP_WAIT: Duration = Duration::from_secs(1);
 
 impl Capture {
     /// Opens `source` and calls `sink` with 16 kHz mono samples from the audio
@@ -263,10 +274,21 @@ impl Capture {
     pub fn start(source: Source, sink: impl FnMut(&[f32]) + Send + 'static) -> Result<Capture, String> {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let sink: Arc<Mutex<Option<Sink>>> = Arc::new(Mutex::new(Some(Box::new(sink))));
+        let gate = sink.clone();
         let thread = std::thread::Builder::new()
             .name("coucou-audio".into())
             .spawn(move || {
-                let stream = match build_stream(&source, sink) {
+                let _done = done_tx;
+                let gated = move |samples: &[f32]| {
+                    if let Ok(mut sink) = gate.lock() {
+                        if let Some(sink) = sink.as_mut() {
+                            sink(samples);
+                        }
+                    }
+                };
+                let stream = match build_stream(&source, gated) {
                     Ok(s) => s,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
@@ -283,18 +305,37 @@ impl Capture {
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Capture { stop: Some(stop_tx), thread: Some(thread) }),
+            Ok(Ok(())) => Ok(Capture { stop: Some(stop_tx), done: Some(done_rx), thread: Some(thread), sink }),
             Ok(Err(err)) => Err(err),
             Err(_) => Err("the audio device did not answer".into()),
         }
     }
 
+    /// Stops the sink at once, then gives the device `STOP_WAIT` to close; a
+    /// device that hangs is left to close on its own thread.
     pub fn stop(&mut self) {
+        if let Ok(mut sink) = self.sink.lock() {
+            *sink = None;
+        }
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
         }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+        if let (Some(done), Some(thread)) = (self.done.take(), self.thread.take()) {
+            if !wait_or_leave(&done, thread, STOP_WAIT) {
+                crate::log::line("audio: the device did not close within 1 s; left to close on its own");
+            }
+        }
+    }
+}
+
+/// Joins `thread` once `done` disconnects (the thread ended), or leaves it
+/// running after `wait`. True when it ended in time.
+fn wait_or_leave(done: &mpsc::Receiver<()>, thread: std::thread::JoinHandle<()>, wait: Duration) -> bool {
+    match done.recv_timeout(wait) {
+        Err(mpsc::RecvTimeoutError::Timeout) => false,
+        _ => {
+            let _ = thread.join();
+            true
         }
     }
 }
@@ -484,6 +525,22 @@ pub fn read_wav(path: &Path) -> std::io::Result<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_hangs_on_close_does_not_hold_the_caller() {
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let hung = std::thread::spawn(move || {
+            let _done = done_tx;
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        let started = std::time::Instant::now();
+        assert!(!wait_or_leave(&done_rx, hung, Duration::from_millis(100)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let quick = std::thread::spawn(move || drop(done_tx));
+        assert!(wait_or_leave(&done_rx, quick, Duration::from_secs(1)));
+    }
 
     /// A temporary file, removed when dropped.
     struct TempFile(std::path::PathBuf);
