@@ -861,6 +861,16 @@ pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<
     mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None).await
 }
 
+/// J14.1: um pedido falado é um turno do chat do Lumen, igual ao digitado: o mesmo `chat_send_with_mochi`,
+/// com as mesmas ferramentas, permissões e cartões. Não há caminho próprio para a voz.
+pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<ChatReply, String> {
+    let shared = app.state::<Shared>();
+    let chat = app.state::<Chat>();
+    let runtime = app.state::<mochi::MochiRuntime>();
+    let settings = shared.settings.lock().unwrap().clone();
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None, None).await
+}
+
 /// The models a provider offers, for the picker in the chat view. Only asked
 /// once the user picked that provider, and only with its key or address.
 #[tauri::command]
@@ -1579,6 +1589,7 @@ pub fn run() {
             tasks::tasks_resolve_conflict,
             voice::voice_done,
             voice::command::voice_command,
+            voice::voice_stop,
             voice::voice_say_native,
             update::update_status,
             update::update_set_consent,

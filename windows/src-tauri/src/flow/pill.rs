@@ -56,6 +56,8 @@ pub struct PillState {
     pub hide_idle: bool,
     /// « OK Coucou » is talking with you.
     pub voice: Option<crate::voice::VoiceView>,
+    /// J14.3: o microfone da voz está aberto (a pílula mostra um ponto vermelho enquanto isso).
+    pub mic_open: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -308,7 +310,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
     };
     let _ = app.emit_to(LABEL, "pill-state", &state);
     let visible = state.edge != "hidden"
-        && ((state.enabled && !state.hide_idle) || state.note_started_at.is_some() || state.announcement.is_some() || state.voice.is_some() || state.phase != "idle");
+        && ((state.enabled && !state.hide_idle) || state.note_started_at.is_some() || state.announcement.is_some() || state.voice.is_some() || state.mic_open || state.phase != "idle");
     let was = pill.shown.swap(visible, Ordering::Relaxed);
     if visible && (!was || edge_changed) {
         place(app, &pill, &state.edge, state.offset, state.phase == "listening");

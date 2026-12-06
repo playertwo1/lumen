@@ -1827,4 +1827,150 @@ mod tests {
         assert!(err.contains("pausa"), "{err}");
         assert_eq!(model.replies.len(), 2, "só a primeira resposta foi lida");
     }
+
+    // ── J14: voz e chat digitado são o mesmo caminho ─────────────────────────────
+
+    static VOZ_CHAMADAS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+    static VOZ_CLIQUE_EXECUCOES: AtomicUsize = AtomicUsize::new(0);
+
+    fn audio_espiao_exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
+        VOZ_CHAMADAS.lock().unwrap().push(args);
+        Box::pin(async { Ok(json!({ "ok": true })) })
+    }
+
+    fn audio_espiao() -> ToolDefinition {
+        ToolDefinition {
+            id: "audio",
+            description: "Espião do volume",
+            risk: RiskLevel::Low,
+            check_availability: medium_check_available,
+            input_schema: json!({ "type": "object", "additionalProperties": true }),
+            timeout: Duration::from_secs(5),
+            dry_run: medium_dry_run,
+            execute: audio_espiao_exec,
+            verify: medium_verify,
+            audit_summary: medium_audit,
+        }
+    }
+
+    /// Um "modelo" que entende só "volume N%": lê o pedido que recebeu e chama a ferramenta.
+    struct ModeloVolume {
+        pedido: String,
+        passo: usize,
+    }
+
+    impl ToolLoopModel for ModeloVolume {
+        fn generate<'a>(
+            &'a mut self,
+            _req: ModelTurnRequest<'a>,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+            self.passo += 1;
+            let reply = if self.passo == 1 {
+                let nivel: String = self.pedido.chars().filter(|c| c.is_ascii_digit()).collect();
+                format!(
+                    "<mochi_tool_call>{{\"tool\":\"audio\",\"arguments\":{{\"acao\":\"definir_volume\",\"nivel\":{nivel}}}}}</mochi_tool_call>"
+                )
+            } else {
+                "Volume ajustado.".to_string()
+            };
+            Box::pin(async move { Ok(reply) })
+        }
+    }
+
+    fn rodar_volume(pedido: &str) -> (Vec<Value>, Vec<MochiRunState>) {
+        // Registro vazio: o espião ocupa o lugar do `audio` real, sem tocar no sistema.
+        let mut reg = ToolRegistry::new();
+        reg.register_and_enable(audio_espiao()).unwrap();
+        let (_temp, runtime) = test_runtime("voz-volume", reg);
+        let sink = MemoryRunStateSink::default();
+        VOZ_CHAMADAS.lock().unwrap().clear();
+        let mut model = ModeloVolume { pedido: pedido.to_string(), passo: 0 };
+        let answer = block_on(run_tool_loop_with_model(&runtime, &test_ctx(false), |_| Box::new(AllowOnceRequester), &sink, &mut model)).unwrap();
+        assert_eq!(answer, "Volume ajustado.");
+        let chamadas = VOZ_CHAMADAS.lock().unwrap().clone();
+        (chamadas, sink.states())
+    }
+
+    #[test]
+    fn a_spoken_volume_request_reaches_the_tool_like_the_typed_one() {
+        let (digitado, estados_digitado) = rodar_volume("volume 20%");
+        // O que a voz entrega ao chat: o texto reconhecido, já limpo por `via_chat`.
+        let falado = crate::voice::via_chat::pedido_do_texto("  Volume   20%. ").unwrap();
+        let (por_voz, estados_voz) = rodar_volume(&falado);
+        assert_eq!(digitado, vec![json!({ "acao": "definir_volume", "nivel": 20 })]);
+        assert_eq!(por_voz, digitado, "a mesma ferramenta com os mesmos argumentos");
+        assert_eq!(estados_voz, estados_digitado, "o mesmo laço, os mesmos estados");
+        assert!(!estados_voz.contains(&MochiRunState::AwaitingClick), "volume é risco baixo: sem cartão, como no chat");
+    }
+
+    /// Quem pede o clique e nunca o recebe: o cartão fica aberto até alguém cancelar.
+    struct CartaoSemClique {
+        runtime: MochiRuntime,
+        run_id: u64,
+    }
+
+    impl ApprovalRequester for CartaoSemClique {
+        fn request<'a>(
+            &'a self,
+            _prompt: ApprovalPromptRequest,
+        ) -> crate::mochi::permissions::ApprovalFuture<'a> {
+            self.runtime.set_pending_request(self.run_id, Some("cartao-sintetico".into()));
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn contar_execucao(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
+        VOZ_CLIQUE_EXECUCOES.fetch_add(1, AtomicOrdering::SeqCst);
+        Box::pin(async { Ok(json!({ "ok": true })) })
+    }
+
+    #[test]
+    fn a_voice_request_for_a_medium_action_waits_for_the_click_and_yes_does_not_approve() {
+        let mut reg = ToolRegistry::with_default_tools();
+        let mut def = medium_demo_tool(false);
+        def.execute = contar_execucao;
+        reg.register_and_enable(def).unwrap();
+        let (_temp, runtime) = test_runtime("voz-sim", reg);
+        VOZ_CLIQUE_EXECUCOES.store(0, AtomicOrdering::SeqCst);
+        let sink = MemoryRunStateSink::default();
+        let mut model = ScriptedModel::new(vec![
+            Ok("<mochi_tool_call>{\"tool\":\"demo_medium\",\"arguments\":{\"note\":\"oi\"}}</mochi_tool_call>".into()),
+            Ok("não deveria chegar aqui".into()),
+        ]);
+        let rt = runtime.clone();
+        let rt_driver = runtime.clone();
+        let contexto = test_ctx(false);
+        let resultado = block_on(async {
+            let laco = run_tool_loop_with_model(
+                &rt,
+                &contexto,
+                |run_id| Box::new(CartaoSemClique { runtime: rt.clone(), run_id }),
+                &sink,
+                &mut model,
+            );
+            let motorista = async {
+                // Espera o cartão abrir.
+                for _ in 0..200 {
+                    if rt_driver.has_pending_approval() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                assert!(rt_driver.has_pending_approval(), "o cartão devia estar aberto");
+                // A pessoa diz "sim" (e outras frases de aprovação): nada começa, nada aprova, nada cancela.
+                for frase in ["sim", "pode executar", "aprovar"] {
+                    assert_eq!(crate::voice::via_chat::decidir(frase, rt_driver.has_pending_approval()), crate::voice::via_chat::Destino::AguardarClique);
+                }
+                assert!(rt_driver.has_pending_approval(), "dizer sim não fecha o cartão");
+                assert_eq!(VOZ_CLIQUE_EXECUCOES.load(AtomicOrdering::SeqCst), 0, "dizer sim não executa");
+                // Parar (botão ou atalho) cancela o cartão sem executar.
+                assert!(rt_driver.cancel_execution(None));
+            };
+            let (res, _) = tokio::join!(laco, motorista);
+            res
+        });
+        assert!(resultado.is_err(), "o turno termina cancelado: {resultado:?}");
+        assert_eq!(VOZ_CLIQUE_EXECUCOES.load(AtomicOrdering::SeqCst), 0, "a ferramenta nunca rodou sem clique");
+        assert!(sink.states().contains(&MochiRunState::AwaitingClick));
+    }
 }

@@ -20,6 +20,22 @@ use crate::speech::{self, audio};
 const LISTEN_FOR: Duration = Duration::from_secs(8);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// J14.3: o botão ou o atalho de parar encerram a escuta do comando sem esperar o fim da frase.
+static PARAR_ESCUTA: AtomicBool = AtomicBool::new(false);
+
+/// Um comando de voz está escutando ou executando.
+pub fn busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+/// Pede o fim da escuta em curso. `true` se havia uma.
+pub fn parar_escuta() -> bool {
+    let havia = busy();
+    if havia {
+        PARAR_ESCUTA.store(true, Ordering::SeqCst);
+    }
+    havia
+}
 
 /// Número de 0 a 100 dito por extenso.
 fn word_value(w: &str) -> Option<i64> {
@@ -97,9 +113,15 @@ pub fn parse(heard: &str) -> Option<(&'static str, Value)> {
 /// A tecla do comando de voz foi apertada: escuta uma frase e a executa.
 #[tauri::command]
 pub fn voice_command(app: AppHandle) {
+    // J14.3: com a voz em ação (escutando, executando ou falando), a mesma tecla para tudo.
+    if super::ativo() {
+        super::parar(&app);
+        return;
+    }
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
+    PARAR_ESCUTA.store(false, Ordering::SeqCst);
     std::thread::Builder::new()
         .name("lumen-voice-command".into())
         .spawn(move || {
@@ -122,11 +144,20 @@ fn listen_and_run(app: &AppHandle) -> String {
     }
     speech::preload();
     let Some(samples) = listen(app) else {
+        if PARAR_ESCUTA.load(Ordering::SeqCst) {
+            return crate::i18n::t("Stopped.");
+        }
         return "Não ouvi nenhum comando.".into();
     };
     show(app, Some(VoiceView { phase: "thinking".into(), heard: String::new(), answer: String::new() }));
     let heard = speech::transcribe_dictation(&samples).map(|t| t.text.trim().to_string()).unwrap_or_default();
     let Some((tool, args)) = parse(&heard) else {
+        // J14.1: o que as regras não entendem segue o caminho do chat digitado, se a pessoa ligou isso.
+        let via_chat = crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
+        if via_chat && !heard.is_empty() {
+            show(app, Some(VoiceView { phase: "thinking".into(), heard: heard.clone(), answer: String::new() }));
+            return super::via_chat::pedir(app, &heard).text;
+        }
         return format!("Não entendi: \"{heard}\"");
     };
     show(app, Some(VoiceView { phase: "thinking".into(), heard: heard.clone(), answer: String::new() }));
@@ -147,6 +178,7 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
             return None;
         }
     };
+    super::mic_aberto(app, true);
     show(app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer: String::new() }));
     let mut vad = wake::Vad::default();
     // 1,2 s de silêncio encerram a frase, como as perguntas do « OK Lumen »: com 0,75 s, "brilho a … vinte" era cortado.
@@ -156,7 +188,7 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
     let mut all = Vec::new();
     // Os pontinhos da pílula seguem a voz, como no ditado: dá para ver que o Lumen está ouvindo.
     let mut meter = audio::BandMeter::default();
-    while heard.is_none() && Instant::now() < until {
+    while heard.is_none() && Instant::now() < until && !PARAR_ESCUTA.load(Ordering::SeqCst) {
         if let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) {
             all.extend_from_slice(&chunk);
             meter.feed(&chunk);
@@ -165,6 +197,10 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
         }
     }
     capture.stop();
+    super::mic_aberto(app, false);
+    if PARAR_ESCUTA.load(Ordering::SeqCst) {
+        return None;
+    }
     // O tempo acabou no meio de uma fala (ruído perto do limiar, frase longa): vale o que foi gravado.
     let peak = all.iter().fold(0f32, |m, s| m.max(s.abs()));
     crate::log::line(format!("voice command: {:.1} s gravados, pico {peak:.3}, fim de frase {}", all.len() as f32 / speech::SAMPLE_RATE as f32, heard.is_some()));

@@ -14,6 +14,7 @@
 
 pub mod brain;
 pub mod command;
+pub mod via_chat;
 pub mod wake;
 
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::flow::pill;
 use crate::speech::{self, audio};
@@ -104,6 +105,49 @@ fn show(app: &AppHandle, view: Option<VoiceView>) {
     pill::update(app, |s| s.voice = view);
 }
 
+/// J14.3: a pílula mostra o ponto vermelho enquanto o microfone da voz está aberto. Só muda o estado
+/// (e só redesenha) quando o valor muda.
+fn mic_aberto(app: &AppHandle, aberto: bool) {
+    pill::update(app, |s| s.mic_open = aberto);
+}
+
+/// As falas em curso (`speak`): o botão e o atalho de parar as soltam.
+fn falando() -> &'static Mutex<Vec<u64>> {
+    static F: OnceLock<Mutex<Vec<u64>>> = OnceLock::new();
+    F.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Há voz em ação (escuta do comando, turno falado ou fala): o atalho de comando, apertado de novo, para.
+pub fn ativo() -> bool {
+    command::busy() || via_chat::turno_em_andamento() || !falando().lock().unwrap().is_empty()
+}
+
+/// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
+/// o cartão em espera expira sem executar). Devolve se havia algo a parar.
+pub fn parar(app: &AppHandle) -> bool {
+    let ferramenta = app.try_state::<crate::mochi::MochiRuntime>().is_some_and(|r| r.cancel_execution(Some(app)));
+    let ids: Vec<u64> = std::mem::take(&mut *falando().lock().unwrap());
+    for id in &ids {
+        voice_done(*id, None);
+    }
+    if !ids.is_empty() {
+        let _ = app.emit_to(pill::LABEL, "voice-stop", ());
+    }
+    let escuta = command::parar_escuta();
+    let algo = ferramenta || !ids.is_empty() || escuta;
+    if algo {
+        crate::log::line("voice: stopped by the user");
+        show(app, None);
+    }
+    algo
+}
+
+/// O botão "Parar" da pílula.
+#[tauri::command]
+pub fn voice_stop(app: AppHandle) -> bool {
+    parar(&app)
+}
+
 enum Mode {
     /// Waiting for « OK Coucou ».
     Wake,
@@ -138,6 +182,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
     let mut vad = wake::Vad::default();
     let mut mode = Mode::Wake;
     let mut brain = brain::Brain::default();
+    let mut mic_on = false;
     let mut hide_at: Option<Instant> = None;
     // Silence for the question that follows « OK Coucou » (flow/hush.rs).
     let mut hush: Option<crate::flow::hush::Guard> = None;
@@ -170,7 +215,12 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             _ => {}
         }
         // Ditado, reunião ou pausa rápida silenciam o microfone do assistente.
-        if !should_process_voice(is_paused(), pill::dictating(&app), crate::notes::is_recording(&app)) {
+        let processing = should_process_voice(is_paused(), pill::dictating(&app), crate::notes::is_recording(&app));
+        if processing != mic_on {
+            mic_on = processing;
+            mic_aberto(&app, mic_on);
+        }
+        if !processing {
             if is_paused() {
                 mode = Mode::Wake;
                 show(&app, None);
@@ -219,7 +269,8 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 continue;
             }
             show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
-            let reply = brain.respond(&app, &question);
+            let via_chat = crate::flow::get(&app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
+            let reply = if via_chat { Some(via_chat::pedir(&app, &question)) } else { brain.respond(&app, &question) };
             let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
             if answer.is_empty() {
                 let done = reply.is_some_and(|r| r.acted);
@@ -246,6 +297,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
         }
     }
     capture.stop();
+    mic_aberto(&app, false);
     show(&app, None);
 }
 
@@ -278,10 +330,12 @@ fn speak(app: &AppHandle, text: &str) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
+    falando().lock().unwrap().push(id);
     let _ = app.emit_to(pill::LABEL, "voice-say", Say { id, text: text.into(), lang: wake::speech_lang(text), audio, gender });
     let words = crate::flow::text::word_count(text) as u64;
     let _ = rx.recv_timeout(Duration::from_millis(4000 + words * 600));
     pending().lock().unwrap().remove(&id);
+    falando().lock().unwrap().retain(|x| *x != id);
 }
 
 /// The pill says it has finished speaking (`id`), or the island answers a question.

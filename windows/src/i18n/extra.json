@@ -10053,6 +10053,24 @@
     },
     "Link: {link}": {
       "pt-BR": "Link: {link}"
+    },
+    "Waiting for your click on the card.": {
+      "pt-BR": "Aguardando o seu clique no cartão."
+    },
+    "The chat could not answer.": {
+      "pt-BR": "O chat não conseguiu responder."
+    },
+    "Stopped.": {
+      "pt-BR": "Parado."
+    },
+    "Spoken requests use the chat": {
+      "pt-BR": "Pedidos falados usam o chat"
+    },
+    "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.": {
+      "pt-BR": "O que vem depois de « OK Coucou » passa pelo mesmo chat dos pedidos digitados, com as mesmas ferramentas e permissões. Nada é aprovado por voz: toda aprovação continua sendo um clique no cartão."
+    },
+    "Microphone on": {
+      "pt-BR": "Microfone ligado"
     }
   }
 }

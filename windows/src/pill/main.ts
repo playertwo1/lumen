@@ -289,6 +289,10 @@ function bubble(): HTMLElement | null {
     if (v.heard) b.append(el("span", "heard", v.heard));
     if (v.answer) b.append(el("span", "answer", v.answer));
     else if (!v.heard) b.append(el("span", "heard", t("Listening…")));
+    // J14.3: parar a fala e a ferramenta em execução, sem esperar.
+    const stop = el("button", "act", t("Stop"));
+    stop.addEventListener("click", () => void FlowBridge.voiceStop());
+    b.append(stop);
     return b;
   }
   const text = tooltip ?? (vertical() ? messageText() : null);
@@ -313,7 +317,7 @@ function render() {
   const length = open ? openLength(l) : RESTING_LENGTH;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
   root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   if (!capsule || key !== lastKey) {
     lastKey = key;
     const next = el("div", "capsule");
@@ -328,6 +332,9 @@ function render() {
   }
   capsule.classList.toggle("open", open);
   capsule.classList.toggle("handsfree", l === "handsFree");
+  // J14.3: um ponto vermelho enquanto o microfone da voz está aberto.
+  capsule.classList.toggle("mic-open", !!state.micOpen);
+  capsule.title = state.micOpen ? t("Microphone on") : "";
   requestAnimationFrame(() => {
     if (!capsule) return;
     capsule.style.width = `${vertical() ? thickness : length}px`;
@@ -608,9 +615,19 @@ async function sayWithSystem(text: string, lang: string | null, gender: string):
   await FlowBridge.sayNative(text, lang);
 }
 
+let currentAudio: HTMLAudioElement | null = null;
+
+/** J14.3: corta a fala em curso (a do sistema e a da ElevenLabs). */
+function stopSpeaking() {
+  window.speechSynthesis?.cancel();
+  currentAudio?.pause();
+  currentAudio = null;
+}
+
 async function sayMp3(base64: string): Promise<boolean> {
   try {
     const audio = new Audio(`data:audio/mpeg;base64,${base64}`);
+    currentAudio = audio;
     await audio.play();
     await new Promise<void>((resolve) => {
       audio.onended = () => resolve();
@@ -643,7 +660,7 @@ async function main() {
   state = (await FlowBridge.pillState()) ?? state;
   // Escondida: dictation still works, the pill never shows (Rust keeps the window hidden too).
   const shows = (s: PillState) =>
-    s.edge !== "hidden" && (s.enabled || s.noteStartedAt !== null || s.announcement !== null || s.voice !== null || s.phase !== "idle");
+    s.edge !== "hidden" && (s.enabled || s.noteStartedAt !== null || s.announcement !== null || s.voice !== null || !!s.micOpen || s.phase !== "idle");
   visible = shows(state);
   render();
   void onEvent<PillState>("pill-state", (s) => {
@@ -671,6 +688,7 @@ async function main() {
     if (!inside) setHovered(false);
   });
   void onEvent<Say>("voice-say", (s) => void say(s));
+  void onEvent<null>("voice-stop", () => stopSpeaking());
   void onEvent<Settings>("settings-changed", (s) => {
     setLanguage(resolveLanguage(s.language, systemLanguages()));
     render();
