@@ -62,6 +62,8 @@ pub enum Action {
     Waiting,
     /// "resume a conversa com X"
     Summarize(String),
+    /// "rodar NOME" (J9.6)
+    RunRoutine(String),
     /// Retomar a tarefa suspensa com esta resposta (J7.7).
     Resume(String),
     /// Descartar a pergunta pendente.
@@ -90,7 +92,7 @@ fn say(s: &str) -> Vec<Action> {
     vec![Action::Say(s.to_string())]
 }
 
-pub const HELP: &str = "Posso responder: \"o que espera por mim?\" e \"resume a conversa com NOME\". Para um pedido de permissão: 1 permite, 2 nega (1a, 2a quando há mais de um). Risco alto: 1 e depois o PIN de 4 dígitos.";
+pub const HELP: &str = "Posso responder: \"o que espera por mim?\", \"resume a conversa com NOME\" e \"rodar NOME\" (uma rotina aprovada). Para um pedido de permissão: 1 permite, 2 nega (1a, 2a quando há mais de um). Risco alto: 1 e depois o PIN de 4 dígitos.";
 
 impl Core {
     /// A pergunta ainda vale? Vencida, é descartada e o dono é avisado.
@@ -125,6 +127,7 @@ impl Core {
             },
             Input::Waiting => vec![Action::Waiting],
             Input::Summarize(name) => vec![Action::Summarize(name)],
+            Input::Run(name) => vec![Action::RunRoutine(name)],
             Input::Help => say(HELP),
             Input::Free(text) => match self.live_question(now) {
                 Ok(Some(_)) => {

@@ -321,6 +321,18 @@ async fn run_actions(actions: Vec<Action>) {
                 let text = pessoal::with_store(|store| summary_text(store, &name)).unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
+            // Uma rotina pode esperar cliques por minutos: roda à parte, sem parar a leitura do chat.
+            Action::RunRoutine(name) => match APP.get().cloned() {
+                Some(app) => {
+                    tauri::async_runtime::spawn(async move {
+                        let text = crate::rotinas::pedido_no_chat_proprio(&app, &name).await;
+                        send(&text).await;
+                    });
+                }
+                None => {
+                    send("Não consegui rodar agora. Abra o Lumen no computador.").await;
+                }
+            },
             Action::Resume(answer) => resume(answer).await,
             Action::DropQuestion => crate::mochi::chat_bridge::drop_suspended(),
         }

@@ -1,0 +1,148 @@
+// Avisos do Lumen pró-ativo (J6): a projeção pura e a página do Hub, com dados sintéticos. Quem decide
+// o que avisar, quando e com que dose é o Rust (proativo/, com relógio falso); aqui se confere só o
+// que a tela mostra e o que ela manda de volta, e que não há timer.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
+
+const { root } = installFakeDom();
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
+    return {
+      ...loaded,
+      format: "module",
+      source: ts.transpileModule(String(loaded.source), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText,
+    };
+  },
+});
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const rotinas = await import("../src/core/rotinas.ts");
+const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const originalInvoke = internals.invoke;
+const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+setLanguage("pt-BR");
+
+const passo = (ferramenta, risco, argumentos = {}) => ({ ferramenta, descricao: `Descricao de ${ferramenta}`, risco, argumentos });
+const rotina = (extra = {}) => ({
+  id: "r1",
+  nome: "modo-teste",
+  passos: [passo("brilho", "medium", { nivel: 30 }), passo("desligar", "high")],
+  horario: { hora: 7, minuto: 30, ate: "2026-12-11" },
+  vigia: null,
+  aprovada: false,
+  impressao: "abc123",
+  erro: null,
+  ultima: null,
+  ...extra,
+});
+const view = (extra = {}) => ({
+  rotinas: [rotina()],
+  propostas: [{ id: "pr-1", nome: "proposta-sintetica", passos: [passo("ping", "low")], horario: null, erro: null }],
+  ferramentas: [{ id: "ping", descricao: "d", risco: "low", esquema: {} }],
+  maxPassos: 20,
+  maxNome: 40,
+  ...extra,
+});
+
+test("os rótulos dizem horário, risco e estado", () => {
+  assert.equal(rotinas.horarioLabel({ hora: 7, minuto: 5 }), "Todo dia às 07:05");
+  assert.equal(rotinas.horarioLabel({ hora: 18, minuto: 0, ate: "2026-12-11" }), "18:00 até 2026-12-11");
+  assert.equal(rotinas.horarioLabel(null), "");
+  assert.equal(rotinas.riscoLabel("high"), "Risco alto: pede um clique toda vez");
+  assert.equal(rotinas.estadoLabel(rotina()), "Esperando sua aprovação");
+  assert.equal(rotinas.estadoLabel(rotina({ aprovada: true })), "Aprovado");
+  assert.equal(rotinas.estadoLabel(rotina({ erro: "x" })), "Rotina inválida: ela não vai rodar");
+});
+
+test("os passos do formulário viram ferramenta e argumentos; JSON ruim é recusado", () => {
+  const ok = rotinas.lerPassos('brilho {"nivel": 30}\n\nping\n  audio {"volume":"20%"}');
+  assert.deepEqual(ok, { ok: true, passos: [
+    { ferramenta: "brilho", argumentos: { nivel: 30 } },
+    { ferramenta: "ping", argumentos: {} },
+    { ferramenta: "audio", argumentos: { volume: "20%" } },
+  ] });
+  assert.equal(rotinas.lerPassos("brilho {nivel: 30}").ok, false);
+  assert.equal(rotinas.lerPassos("brilho [1]").ok, false);
+});
+
+test("a página mostra todos os passos; aprovar manda a impressão que o dono viu", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    return view();
+  };
+  const page = root();
+  await rotinasPage(page, makeCtx());
+  await flush();
+  const text = page.textContent;
+  assert.match(text, /modo-teste/);
+  assert.match(text, /brilho/);
+  assert.match(text, /desligar/);
+  assert.match(text, /Risco alto: pede um clique toda vez/);
+  assert.match(text, /07:30 até 2026-12-11/);
+  assert.match(text, /proposta-sintetica/);
+  assert.deepEqual(calls.map((c) => c[0]), ["rotinas_view"], "abrir a página só lê");
+  const botoes = page.find("button");
+  assert.ok(!botoes.some((b) => b.textContent === "Rodar"), "rotina sem aprovação não tem botão Rodar");
+  botoes.filter((b) => b.textContent === "Aprovar")[0].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["rotinas_aprovar", { id: "r1", impressao: "abc123" }]);
+  page.find("button").find((b) => b.textContent === "Aprovar e salvar").fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["rotinas_proposta_aprovar", { id: "pr-1" }]);
+  internals.invoke = originalInvoke;
+});
+
+test("vazio por padrão: sem rotinas só há o aviso e o botão de criar", async () => {
+  internals.invoke = async (cmd) => (cmd.startsWith("plugin:") ? undefined : view({ rotinas: [], propostas: [] }));
+  const page = root();
+  await rotinasPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Nenhuma rotina ainda\. Nada roda sozinho\./);
+  assert.ok(page.find("button").some((b) => b.textContent === "Nova rotina"));
+  internals.invoke = originalInvoke;
+});
+
+test("só a rotina aprovada pode rodar, e rodar mostra o relato", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_rodar") return 'Rotina "modo-teste" concluída: 2 passo(s) feitos.';
+    return view({ rotinas: [rotina({ aprovada: true })], propostas: [] });
+  };
+  const page = root();
+  await rotinasPage(page, makeCtx());
+  await flush();
+  page.find("button").find((b) => b.textContent === "Rodar").fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["rotinas_rodar", { id: "r1" }]);
+  assert.match(page.textContent, /concluída: 2 passo/);
+  internals.invoke = originalInvoke;
+});
+
+test("não há timer na página nem no módulo puro (D10: 0 % de CPU)", () => {
+  for (const file of ["../src/hub/pages/rotinas.ts", "../src/core/rotinas.ts"]) {
+    const src = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/, file);
+  }
+});

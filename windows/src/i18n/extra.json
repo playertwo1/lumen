@@ -9429,6 +9429,96 @@
     },
     "Attachments": {
       "pt-BR": "Anexos"
+    },
+    "Approve and save": {
+      "pt-BR": "Aprovar e salvar"
+    },
+    "Available tools: {list}": {
+      "pt-BR": "Ferramentas disponíveis: {list}"
+    },
+    "Discard": {
+      "pt-BR": "Descartar"
+    },
+    "Edit the routine": {
+      "pt-BR": "Editar a rotina"
+    },
+    "Every day at {time}": {
+      "pt-BR": "Todo dia às {time}"
+    },
+    "High risk: asks for a click every time": {
+      "pt-BR": "Risco alto: pede um clique toda vez"
+    },
+    "Invalid routine: it will not run": {
+      "pt-BR": "Rotina inválida: ela não vai rodar"
+    },
+    "Last run: finished": {
+      "pt-BR": "Última execução: concluída"
+    },
+    "Last run: stopped at step {n}": {
+      "pt-BR": "Última execução: parou no passo {n}"
+    },
+    "Last run: stopped early": {
+      "pt-BR": "Última execução: parou antes do fim"
+    },
+    "Low risk": {
+      "pt-BR": "Risco baixo"
+    },
+    "Lumen proposes the routine {name}": {
+      "pt-BR": "O Lumen propõe a rotina {name}"
+    },
+    "Medium risk": {
+      "pt-BR": "Risco médio"
+    },
+    "New routine": {
+      "pt-BR": "Nova rotina"
+    },
+    "No routines yet. Nothing runs by itself.": {
+      "pt-BR": "Nenhuma rotina ainda. Nada roda sozinho."
+    },
+    "Nothing was saved or run. Check every step before approving.": {
+      "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
+    },
+    "One step per line: the tool id, then its arguments as JSON. Saving never runs it, and a change asks for your approval again.": {
+      "pt-BR": "Um passo por linha: o id da ferramenta e depois os argumentos em JSON. Salvar nunca executa, e uma mudança pede a sua aprovação de novo."
+    },
+    "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
+      "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
+    },
+    "Routine name": {
+      "pt-BR": "Nome da rotina"
+    },
+    "Routines": {
+      "pt-BR": "Rotinas"
+    },
+    "Run": {
+      "pt-BR": "Rodar"
+    },
+    "Running the routine…": {
+      "pt-BR": "Rodando a rotina…"
+    },
+    "Runs when a watcher fires": {
+      "pt-BR": "Roda quando um vigia dispara"
+    },
+    "Step {n}: the arguments are not valid JSON": {
+      "pt-BR": "Passo {n}: os argumentos não são um JSON válido"
+    },
+    "Steps": {
+      "pt-BR": "Passos"
+    },
+    "Unknown tool": {
+      "pt-BR": "Ferramenta desconhecida"
+    },
+    "Until": {
+      "pt-BR": "Até"
+    },
+    "Watcher id": {
+      "pt-BR": "Id do vigia"
+    },
+    "Your routines": {
+      "pt-BR": "Suas rotinas"
+    },
+    "{time} until {date}": {
+      "pt-BR": "{time} até {date}"
     }
   }
 }

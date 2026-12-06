@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,6 +19,7 @@ use crate::settings::Settings;
 use crate::{claude, cli_relay, local_chat, mail, openai_compat};
 
 use super::approval_bridge::TauriApprovalRequester;
+use super::guardas::{self, chave_chamada, relato_parada, reparar_argumentos, resumo_resultado, Feito, Guardas, Parada, Prazo, PrazoObserver};
 use super::permissions::ApprovalRequester;
 use super::registry::{ToolContext, ToolDescriptor, ToolError};
 use super::{
@@ -204,8 +206,14 @@ impl RunStateSink for MemoryRunStateSink {
     }
 }
 
-struct SinkProgressObserver<'a> {
+pub(crate) struct SinkProgressObserver<'a> {
     sink: &'a dyn RunStateSink,
+}
+
+impl<'a> SinkProgressObserver<'a> {
+    pub(crate) fn new(sink: &'a dyn RunStateSink) -> Self {
+        Self { sink }
+    }
 }
 
 impl RunProgressObserver for SinkProgressObserver<'_> {
@@ -392,13 +400,53 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
     model: &mut M,
     resume: Option<(Suspended, String)>,
 ) -> Result<LoopEnd, String> {
+    run_tool_loop_configured(runtime, tool_ctx, requester_builder, sink, model, resume, LoopConfig::default()).await
+}
+
+/// Os valores das guardas do laço (J9.7, J9.8). Só os testes trocam o prazo.
+#[derive(Debug, Clone, Copy)]
+pub struct LoopConfig {
+    pub prazo: Duration,
+}
+
+impl Default for LoopConfig {
+    fn default() -> Self {
+        Self { prazo: guardas::PRAZO_TURNO }
+    }
+}
+
+/// O fim de um turno que parou sozinho (prazo, resultados iguais): a resposta é o relato, sem modelo.
+fn parar(sink: &dyn RunStateSink, tool: Option<String>, parada: Parada, feitos: &[Feito]) -> Result<LoopEnd, String> {
+    sink.emit(MochiRunStatePayload { state: MochiRunState::Done, tool, detail: None });
+    Ok(LoopEnd::Done(relato_parada(parada, feitos)))
+}
+
+/// A observação de uma chamada que não executou porque já executou neste turno.
+fn format_repeat_xml(tool_id: &str, anterior: &str) -> String {
+    let clean_id = if is_valid_tool_id(tool_id) { tool_id } else { "unknown" };
+    format!("<mochi_tool_result tool=\"{clean_id}\" ok=\"false\">Já executada neste turno com os mesmos argumentos; não executei de novo. Resultado anterior: {anterior}</mochi_tool_result>")
+}
+
+/// O laço com as guardas: reparo trivial dos argumentos, chamada repetida, resultados iguais,
+/// prazo do turno e a pausa conferida a cada passo.
+pub async fn run_tool_loop_configured<M: ToolLoopModel>(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    requester_builder: impl FnOnce(u64) -> Box<dyn ApprovalRequester>,
+    sink: &dyn RunStateSink,
+    model: &mut M,
+    resume: Option<(Suspended, String)>,
+    config: LoopConfig,
+) -> Result<LoopEnd, String> {
     let (run_id, cancel_rx) = runtime.begin_run();
     let _guard = ActiveRunGuard { runtime, run_id };
     let requester = requester_builder(run_id);
 
     let descriptors = runtime.list_available(tool_ctx);
     let system_appendix = build_tools_system_appendix(&descriptors);
-    let observer = SinkProgressObserver { sink };
+    let prazo = Prazo::novo(config.prazo);
+    let sink_observer = SinkProgressObserver { sink };
+    let observer = PrazoObserver { inner: &sink_observer, prazo: &prazo };
 
     sink.emit(MochiRunStatePayload {
         state: MochiRunState::Thinking,
@@ -416,6 +464,22 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
     };
     let first_step = tool_exchange.len();
     let mut last_tool: Option<String> = None;
+    let mut guardas = Guardas::novo();
+    let mut feitos: Vec<Feito> = Vec::new();
+    // Numa retomada, o que o turno já fez antes da pergunta também conta como já executado.
+    for (raw, result) in &tool_exchange {
+        if let Some(previous) = extract_tool_call(raw) {
+            if previous.tool == ASK_TOOL_ID {
+                continue;
+            }
+            let args = match descriptors.iter().find(|d| d.id == previous.tool) {
+                Some(d) => reparar_argumentos(&d.input_schema, &previous.arguments),
+                None => previous.arguments.clone(),
+            };
+            guardas.lembrar(chave_chamada(&previous.tool, &args), resumo_resultado(result));
+            feitos.push(Feito { ferramenta: previous.tool, ok: result.contains("ok=\"true\"") });
+        }
+    }
 
     for step in first_step..=MAX_TOOL_STEPS {
         if *cancel_rx.borrow() {
@@ -426,6 +490,20 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
                 detail: Some(msg.clone()),
             });
             return Err(msg);
+        }
+
+        // No primeiro passo é a própria ferramenta que bloqueia pela pausa (e deixa a auditoria).
+        if step > first_step && runtime.is_paused(tool_ctx) {
+            let msg = ToolError::Paused.to_string();
+            sink.emit(MochiRunStatePayload {
+                state: MochiRunState::Failed,
+                tool: last_tool,
+                detail: Some(msg.clone()),
+            });
+            return Err(msg);
+        }
+        if prazo.estourou() {
+            return parar(sink, last_tool, Parada::Prazo, &feitos);
         }
 
         if step > 0 {
@@ -454,9 +532,10 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
                 });
                 return Err(msg);
             }
-            res = model.generate(req) => match res {
-                Ok(text) => text,
-                Err(err) => {
+            res = tokio::time::timeout(prazo.restante(), model.generate(req)) => match res {
+                Err(_) => return parar(sink, last_tool, Parada::Prazo, &feitos),
+                Ok(Ok(text)) => text,
+                Ok(Err(err)) => {
                     sink.emit(MochiRunStatePayload {
                         state: MochiRunState::Failed,
                         tool: last_tool,
@@ -506,22 +585,46 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
             return Err(msg);
         }
 
+        // J9.8: só o trivial é consertado (20% vira 20); o que falta continua faltando.
+        let arguments = match descriptors.iter().find(|d| d.id == call.tool) {
+            Some(d) => reparar_argumentos(&d.input_schema, &call.arguments),
+            None => call.arguments.clone(),
+        };
+        // J9.7: a mesma ferramenta com os mesmos argumentos não executa duas vezes no turno.
+        let chave = chave_chamada(&call.tool, &arguments);
+        if let Some(anterior) = guardas.resultado_anterior(&chave) {
+            let result_xml = format_repeat_xml(&call.tool, anterior);
+            last_tool = Some(call.tool.clone());
+            tool_exchange.push((raw_reply, result_xml.clone()));
+            if let Some(parada) = guardas.observar(&result_xml) {
+                return parar(sink, last_tool, parada, &feitos);
+            }
+            continue;
+        }
+
         let outcome = runtime
             .invoke_tool_observed(
                 &call.tool,
-                call.arguments.clone(),
+                arguments,
                 tool_ctx,
                 requester.as_ref(),
                 cancel_rx.clone(),
                 Some(&observer),
             )
             .await;
+        prazo.retomar();
 
         match outcome {
             Ok(ok_outcome) => {
                 last_tool = Some(call.tool.clone());
                 let result_xml = format_tool_result_xml(&call.tool, &Ok(ok_outcome));
+                guardas.lembrar(chave, resumo_resultado(&result_xml));
+                feitos.push(Feito { ferramenta: call.tool.clone(), ok: true });
+                let parada = guardas.observar(&result_xml);
                 tool_exchange.push((raw_reply, result_xml));
+                if let Some(parada) = parada {
+                    return parar(sink, last_tool, parada, &feitos);
+                }
             }
             Err(err @ ToolError::Cancelled) | Err(err @ ToolError::Paused) => {
                 let msg = err.to_string();
@@ -535,7 +638,13 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
             Err(err) => {
                 last_tool = Some(call.tool.clone());
                 let result_xml = format_tool_result_xml(&call.tool, &Err(err));
+                guardas.lembrar(chave, resumo_resultado(&result_xml));
+                feitos.push(Feito { ferramenta: call.tool.clone(), ok: false });
+                let parada = guardas.observar(&result_xml);
                 tool_exchange.push((raw_reply, result_xml));
+                if let Some(parada) = parada {
+                    return parar(sink, last_tool, parada, &feitos);
+                }
             }
         }
     }
@@ -903,6 +1012,14 @@ pub async fn chat_send_with_mochi(
 ) -> Result<ChatReply, String> {
     if mail_on == Some(true) {
         return run_mail_turn(app, chat, settings, runtime, query, context).await;
+    }
+
+    // J9.6: "rodar NOME" é a frase fechada que roda uma rotina aprovada, sem passar pelo modelo.
+    // Só vale quando existe uma rotina com esse nome; do contrário o texto segue como conversa.
+    if !has_suspended(crate::whatsapp::gateway::now_ms()) {
+        if let Some(reply) = crate::rotinas::pedido_no_chat(app, runtime, &query).await {
+            return Ok(ChatReply { text: reply });
+        }
     }
 
     // J7.7: com uma tarefa parada numa pergunta ao dono, esta mensagem é a resposta dela. O turno
@@ -1560,5 +1677,115 @@ mod tests {
         assert_eq!(snapshot[0].state, MochiRunState::Thinking);
         assert_eq!(snapshot[1].state, MochiRunState::Failed);
         assert_eq!(snapshot[1].detail.as_deref(), Some("Chave da API ausente."));
+    }
+
+    // ── J9.7 e J9.8: as guardas do laço, com modelo falso ─────────────────────
+
+    static CONTAR_EXECUCOES: AtomicUsize = AtomicUsize::new(0);
+
+    fn contar_exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
+        CONTAR_EXECUCOES.fetch_add(1, AtomicOrdering::SeqCst);
+        Box::pin(async move { Ok(json!({ "ok": true, "n": args["n"] })) })
+    }
+
+    fn contar_tool() -> ToolDefinition {
+        ToolDefinition {
+            id: "contar",
+            description: "Ferramenta de teste com argumento inteiro",
+            risk: RiskLevel::Low,
+            check_availability: medium_check_available,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "n": { "type": "integer", "minimum": 0, "maximum": 100 } },
+                "required": ["n"],
+                "additionalProperties": false
+            }),
+            timeout: Duration::from_secs(5),
+            dry_run: medium_dry_run,
+            execute: contar_exec,
+            verify: medium_verify,
+            audit_summary: |_, _| "contar".into(),
+        }
+    }
+
+    fn chamada(n: &str) -> Result<String, String> {
+        Ok(format!("<mochi_tool_call>{{\"tool\":\"contar\",\"arguments\":{n}}}</mochi_tool_call>"))
+    }
+
+    fn laco_com_contar(tag: &str, model: &mut impl ToolLoopModel, prazo: Duration, paused: bool) -> Result<LoopEnd, String> {
+        let mut reg = ToolRegistry::with_default_tools();
+        reg.register_and_enable(contar_tool()).unwrap();
+        let (_temp, runtime) = test_runtime(tag, reg);
+        let sink = MemoryRunStateSink::default();
+        block_on(run_tool_loop_configured(&runtime, &test_ctx(paused), |_| Box::new(AllowOnceRequester), &sink, model, None, LoopConfig { prazo }))
+    }
+
+    #[test]
+    fn twenty_percent_becomes_twenty_in_the_loop() {
+        let mut model = ScriptedModel::new(vec![chamada("{\"n\":\" 20% \"}"), Ok("pronto".into())]);
+        let fim = laco_com_contar("reparo", &mut model, Duration::from_secs(30), false).unwrap();
+        assert!(matches!(fim, LoopEnd::Done(ref t) if t == "pronto"));
+        let (_, _, troca) = &model.seen_requests[1];
+        assert!(troca[0].1.contains("ok=\"true\""), "{}", troca[0].1);
+        assert!(troca[0].1.contains("\"n\":20"), "{}", troca[0].1);
+    }
+
+    #[test]
+    fn a_missing_argument_is_still_an_error_in_the_loop() {
+        let mut model = ScriptedModel::new(vec![chamada("{}"), Ok("pronto".into())]);
+        laco_com_contar("ausente", &mut model, Duration::from_secs(30), false).unwrap();
+        let (_, _, troca) = &model.seen_requests[1];
+        assert!(troca[0].1.contains("ok=\"false\""), "{}", troca[0].1);
+    }
+
+    #[test]
+    fn the_same_call_does_not_run_twice_in_a_turn() {
+        let antes = CONTAR_EXECUCOES.load(AtomicOrdering::SeqCst);
+        let mut model = ScriptedModel::new(vec![chamada("{\"n\":7}"), chamada("{\"n\":\"7\"}"), Ok("pronto".into())]);
+        laco_com_contar("repete", &mut model, Duration::from_secs(30), false).unwrap();
+        assert_eq!(CONTAR_EXECUCOES.load(AtomicOrdering::SeqCst) - antes, 1);
+        let (_, _, troca) = &model.seen_requests[2];
+        assert!(troca[1].1.contains("Já executada neste turno"), "{}", troca[1].1);
+    }
+
+    #[test]
+    fn five_equal_results_in_a_row_stop_the_loop_with_a_report() {
+        let replies = (0..9).map(|_| chamada("{\"n\":3}")).collect();
+        let mut model = ScriptedModel::new(replies);
+        let fim = laco_com_contar("iguais", &mut model, Duration::from_secs(30), false).unwrap();
+        let LoopEnd::Done(texto) = fim else { panic!("esperava Done") };
+        assert!(texto.contains("Parei: a mesma resposta voltou 5 vezes seguidas"), "{texto}");
+        assert!(texto.contains("Feito: contar"), "{texto}");
+        assert!(texto.contains("Faltou"), "{texto}");
+        assert!(model.replies.len() >= 2, "o laço deveria ter parado antes de gastar todas as respostas");
+    }
+
+    #[test]
+    fn a_model_that_never_stops_hits_the_deadline_and_the_report_says_what_is_missing() {
+        struct Lento(u32);
+        impl ToolLoopModel for Lento {
+            fn generate<'a>(&'a mut self, _req: ModelTurnRequest<'a>) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+                self.0 += 1;
+                let n = self.0;
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    chamada(&format!("{{\"n\":{n}}}"))
+                })
+            }
+        }
+        let mut model = Lento(0);
+        let fim = laco_com_contar("prazo", &mut model, Duration::from_millis(200), false).unwrap();
+        let LoopEnd::Done(texto) = fim else { panic!("esperava Done") };
+        assert!(texto.starts_with("Não deu tempo"), "{texto}");
+        assert!(texto.contains("Feito: contar"), "{texto}");
+        assert!(texto.contains("Faltou: o restante do pedido"), "{texto}");
+    }
+
+    #[test]
+    fn the_quick_pause_stops_the_loop_in_the_middle() {
+        let mut model = ScriptedModel::new(vec![chamada("{\"n\":1}"), chamada("{\"n\":2}"), Ok("pronto".into())]);
+        let err = laco_com_contar("pausa", &mut model, Duration::from_secs(30), true).unwrap_err();
+        assert!(err.contains("pausa"), "{err}");
+        assert_eq!(model.replies.len(), 2, "só a primeira resposta foi lida");
     }
 }
