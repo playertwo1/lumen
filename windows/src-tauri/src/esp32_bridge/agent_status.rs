@@ -597,11 +597,18 @@ impl AgentStatusMonitor {
 
 /// Diretório padrão de projetos do Claude Code (`~/.claude/projects`).
 pub fn default_claude_projects_dir() -> PathBuf {
+    // Em teste, nunca varre os agentes reais do PC (lento sob carga e não determinístico).
+    #[cfg(test)]
+    return std::env::temp_dir().join("lumen-teste-sem-claude-projects");
+    #[cfg(not(test))]
     crate::platform::home_dir().join(".claude").join("projects")
 }
 
 /// Diretório padrão de sessões do Codex (`~/.codex/sessions`).
 pub fn default_codex_sessions_dir() -> PathBuf {
+    #[cfg(test)]
+    return std::env::temp_dir().join("lumen-teste-sem-codex-sessions");
+    #[cfg(not(test))]
     crate::platform::home_dir().join(".codex").join("sessions")
 }
 

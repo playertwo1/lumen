@@ -1241,7 +1241,7 @@ pub(crate) fn build_live_tokens_snapshot(rt: &Esp32Runtime) -> tokens_agents::To
     let now_sec = Esp32Runtime::now_secs();
     let (c5, c5r, c7, c7r, c_stale) = rt.claude_quota.lock().unwrap().to_fields(now_sec);
     let (a5, a5r, a7, a7r, a_stale) = rt.agy_quota.lock().unwrap().to_fields(now_sec);
-    let codex_dir = crate::platform::home_dir().join(".codex").join("sessions");
+    let codex_dir = agent_status::default_codex_sessions_dir();
     let codex = tokens_agents::read_codex_rollout_quota(&codex_dir, now_sec);
     tokens_agents::TokensSnapshot {
         claude_session_pct: c5,
