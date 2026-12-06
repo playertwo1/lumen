@@ -51,6 +51,9 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     row(t("Listen for « OK Coucou »"), t("The microphone stays open; only what follows « OK Coucou » goes further."),
       toggle(prefs.voice, (on) => void ctx.setPrefs((p) => (p.voice = on)).then(() => ctx.navigate("voice")))),
     divider(),
+    row(t("Spoken requests use the chat"), t("What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card."),
+      toggle(prefs.voiceViaChat, (on) => void ctx.setPrefs((p) => (p.voiceViaChat = on)))),
+    divider(),
     row(t("Parakeet, on your computer"), t("Hears « OK Coucou » here, without the internet."), modelsControl(ctx, () => ctx.navigate("voice"))),
   );
   if (prefs.voice && !status.hasClaudeKey) {

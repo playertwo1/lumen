@@ -241,6 +241,15 @@ impl MochiRuntime {
         self.active_run.lock().unwrap_or_else(PoisonError::into_inner).is_some()
     }
 
+    /// J14.2: há um cartão esperando o clique do dono. Quem fala não aprova: a voz só consulta isto.
+    pub fn has_pending_approval(&self) -> bool {
+        self.active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|active| active.pending_request_id.is_some())
+    }
+
     /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
     pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
         let mut guard = self.active_run.lock().unwrap_or_else(PoisonError::into_inner);

@@ -142,6 +142,9 @@ pub struct Prefs {
     pub voice_output: String,
     /// The ElevenLabs voice: "female" or "male".
     pub voice_gender: String,
+    /// J14: o que se diz depois de « OK Coucou » segue o mesmo caminho do chat digitado (mesmas
+    /// ferramentas e permissões). Desligado por padrão: o cérebro de voz antigo segue valendo.
+    pub voice_via_chat: bool,
     /// One short press of the key starts hands-free dictation, instead of two.
     pub one_tap_hands_free: bool,
     /// Desktop dictation: "parakeet", "whisper" or "arara_pt_br" (local PT-BR profile).
@@ -172,6 +175,7 @@ impl Default for Prefs {
             mute_others: true,
             voice_output: "system".into(),
             voice_gender: "female".into(),
+            voice_via_chat: false,
             one_tap_hands_free: false,
             speech_model: "parakeet".into(),
             live_preview: false,

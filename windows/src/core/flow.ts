@@ -66,6 +66,8 @@ export interface FlowPrefs {
   voice: boolean;
   voiceOutput: VoiceOutput;
   voiceGender: "female" | "male";
+  /** J14: o pedido falado segue o mesmo caminho do chat digitado. */
+  voiceViaChat: boolean;
   /** The other apps go quiet while Coucou listens to you (Windows). */
   muteOthers: boolean;
   /** One short press of the key starts hands-free dictation, instead of two. */
@@ -307,6 +309,8 @@ export interface PillState {
   enabled: boolean;
   /** « OK Coucou » is talking with you. */
   voice: VoiceView | null;
+  /** J14.3: o microfone da voz está aberto. */
+  micOpen?: boolean;
 }
 
 export interface VoiceView {
@@ -396,6 +400,8 @@ export const FlowBridge = {
   pillDragEnd: () => call<void>("pill_drag_end"),
   pillAction: (action: string, id?: number) => call<void>("pill_action", { action, id: id ?? null }),
   /** The pill has said what « OK Coucou » answered. */
+  /** J14.3: para a fala e cancela a ferramenta em execução. */
+  voiceStop: () => call<boolean>("voice_stop"),
   voiceDone: (id: number) => call<void>("voice_done", { id, text: null }),
   /** speech-dispatcher or espeak-ng, where the webview has no voice. */
   sayNative: (text: string, lang: string | null) => call<boolean>("voice_say_native", { text, lang }),

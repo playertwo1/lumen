@@ -105,6 +105,25 @@ body {
     0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
+/* J14.3: o microfone da voz está aberto. Um ponto estático, sem animação. */
+.capsule.mic-open::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff453a;
+  box-shadow: 0 0 3px rgba(255, 69, 58, 0.6);
+  pointer-events: none;
+}
+
+.bubble.voice .act {
+  align-self: flex-end;
+  margin-top: 4px;
+}
+
 .capsule.handsfree {
   box-shadow:
     inset 0 0 0 1.5px rgba(249, 115, 22, 0.85),
