@@ -452,7 +452,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const { batch, count } = cleanup.undo;
       mailBox.append(
         h("div", { class: "kb-undo", role: "status" },
-          button(`${t("Undo")} (${count})`, () => void undo(batch), "", true),
+          h("span", { text: t("{count} messages archived", { count: String(count) }) }),
+          button(t("Undo"), () => void undo(batch), "", true),
         ),
       );
     }
