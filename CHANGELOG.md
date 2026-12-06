@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.7.49 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP10, CP10b e Alt esquerdo no Bloco de Notas)*
+
+Reúne as mudanças já na main (PRs #35, #51, #52 e #54 e a correção da pílula do ditado).
+
+- **Tarefas pelo chat (J10, PR #52):** o chat do Lumen ganha ferramentas para buscar tarefas, propor várias de uma vez (cartão com até 10 itens; data ambígua marca só aquele item) e concluir tarefa pelo mesmo caminho do botão da lista. O resultado mostrado vem da leitura da tarefa depois da ação. Na página Avisos, uma promessa vira tarefa com o botão Virar tarefa (a frase da conversa não vai para o título). Lápides de tarefas com 90 dias ou mais são limpas sozinhas. O botão de clipe do chat anexa uma tarefa, nota ou outro item como dado, cortado em 4.000 caracteres. Essas ferramentas só existem no chat do Lumen, não nos agentes externos nem nas rotinas.
+- **Contexto da tela no chat (J10b, PR #54):** no recorte da tela (Ctrl+Alt+P, desligado por padrão), a captura espera até 2 s pela imagem depois que o recorte fecha, e a imagem segue com a pergunta, uma vez só. Claude, ChatGPT e serviços compatíveis com OpenAI recebem a imagem; o Claude Code lê da pasta de capturas, sem web no turno. Gemini, Codex, Antigravity, Cursor, Copilot e servidor local não recebem imagem: o chip fica só com o nome e o modelo é avisado de que a imagem não pôde ser lida.
+- **Ditado com Alt esquerdo (PR #51):** com o Alt esquerdo como tecla de ditado, o Windows não abre mais o menu do aplicativo (as dicas de tecla do Bloco de Notas) e o Ctrl+V que vem logo depois não é mais engolido. O Alt direito e as outras teclas ficam como estavam.
+- **Pílula do ditado não trava (a6152c7e):** ao soltar a tecla, se o microfone demorar a fechar (driver com falhas seguidas de áudio), o ditado espera no máximo 1 s e segue; o dispositivo termina de fechar sozinho. Antes a pílula podia ficar presa por mais de um minuto e as teclas seguintes iam para a fila.
+- **Limpeza do e-mail com Desfazer (PR #35):** a limpeza em lote grava cada movimento no diário local antes de movê-lo, sem guardar assunto nem remetente. Se a gravação falhar, ela para antes do próximo e-mail; se a resposta do MailCraft se perder ou o app fechar no meio, o Desfazer continua disponível ao reabrir. Arquivar continua exigindo o seu clique, não há nova tentativa automática, e o Desfazer só usa a Entrada da mesma conta. Não recupera lotes que a versão anterior não chegou a gravar.
+
 ## Windows 0.7.48 — 5 de dezembro de 2026 *(Lumen; validação real pendente; J9 iniciada antes do CP8 por decisão do dono, o CP9 aguarda o teste real)*
 
 Reúne as mudanças já na main (PRs #42, #33, #43, #44, #45 e #46).
