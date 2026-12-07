@@ -232,6 +232,34 @@ fn load<T: DeserializeOwned>(folder: &std::path::Path, name: &str) -> Option<T> 
     serde_json::from_str(&text).ok()
 }
 
+/// What starts a sealed history file: the dictated text is work and client talk, so on Windows it
+/// is kept sealed with the user's DPAPI key, never as plain text.
+const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
+
+/// The history, plain (older versions) or sealed. True when it was read as plain and can be sealed now.
+fn load_history(folder: &std::path::Path) -> (Vec<Entry>, bool) {
+    let Ok(bytes) = std::fs::read(folder.join("history.json")) else { return (Vec::new(), false) };
+    match bytes.strip_prefix(SEALED) {
+        Some(sealed) => {
+            let list = crate::platform::unprotect_for_user(sealed).and_then(|plain| serde_json::from_slice(&plain).ok());
+            (list.unwrap_or_default(), false)
+        }
+        None => match serde_json::from_slice::<Vec<Entry>>(&bytes) {
+            Ok(list) => (list, true),
+            Err(_) => (Vec::new(), false),
+        },
+    }
+}
+
+/// The bytes of `history.json`: sealed when the system can, plain JSON otherwise.
+fn history_bytes(history: &[Entry]) -> std::io::Result<Vec<u8>> {
+    let json = serde_json::to_vec(history).map_err(std::io::Error::other)?;
+    Ok(match crate::platform::protect_for_user(&json) {
+        Some(sealed) => [SEALED, &sealed].concat(),
+        None => json,
+    })
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -254,8 +282,9 @@ impl Store {
     }
 
     pub fn load_from(folder: PathBuf) -> Store {
+        let (history, migrate) = load_history(&folder);
         let mut store = Store {
-            history: load(&folder, "history.json").unwrap_or_default(),
+            history,
             stats: load(&folder, "stats.json").unwrap_or_default(),
             words: load(&folder, "words.json").unwrap_or_default(),
             snippets: load(&folder, "snippets.json").unwrap_or_default(),
@@ -264,16 +293,28 @@ impl Store {
             last_unkept: None,
             folder,
         };
-        store.prune(now_ms());
+        let pruned = store.prune_quiet(now_ms());
+        // An older plain history is sealed on the first read (when sealing works here).
+        if pruned || (migrate && crate::platform::protect_for_user(b"[]").is_some()) {
+            store.save_history();
+        }
         store
     }
 
     fn write<T: Serialize>(&self, value: &T, name: &str) -> std::io::Result<()> {
-        crate::platform::ensure_private_dir(&self.folder)?;
         let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+        self.write_bytes(text.as_bytes(), name)
+    }
+
+    fn write_bytes(&self, bytes: &[u8], name: &str) -> std::io::Result<()> {
+        crate::platform::ensure_private_dir(&self.folder)?;
         let tmp = self.folder.join(format!("{name}.tmp"));
-        std::fs::write(&tmp, text)?;
+        std::fs::write(&tmp, bytes)?;
         std::fs::rename(&tmp, self.folder.join(name))
+    }
+
+    fn write_history(&self, history: &[Entry]) -> std::io::Result<()> {
+        self.write_bytes(&history_bytes(history)?, "history.json")
     }
 
     fn save<T: Serialize>(&self, value: &T, name: &str) {
@@ -301,7 +342,9 @@ impl Store {
         Ok(())
     }
     fn save_history(&self) {
-        self.save(&self.history, "history.json");
+        if let Err(err) = self.write_history(&self.history) {
+            crate::log::line(format!("flow: could not save history.json: {err}"));
+        }
     }
     fn save_stats(&self) {
         self.save(&self.stats, "stats.json");
@@ -342,13 +385,14 @@ impl Store {
         }
         let entry = Entry { id: new_id(), date: now, text: text.to_string(), app: app.map(String::from), words: count, seconds };
         self.history.insert(0, entry.clone());
-        self.prune(now);
+        // One write for the history, whatever the prune did.
+        self.prune_quiet(now);
         self.save_history();
         Some(entry)
     }
 
     fn set_history(&mut self, history: Vec<Entry>) -> Result<(), String> {
-        self.write(&history, "history.json").map_err(|e| format!("Could not update dictation history: {e}"))?;
+        self.write_history(&history).map_err(|e| format!("Could not update dictation history: {e}"))?;
         self.history = history;
         Ok(())
     }
@@ -374,6 +418,13 @@ impl Store {
     }
 
     pub fn prune(&mut self, now: u64) {
+        if self.prune_quiet(now) {
+            self.save_history();
+        }
+    }
+
+    /// Drops what is past `keep_days`; true when something went (nothing is written).
+    fn prune_quiet(&mut self, now: u64) -> bool {
         let before = self.history.len();
         if self.prefs.keep_days == 0 {
             self.history.clear();
@@ -381,9 +432,7 @@ impl Store {
             let limit = now.saturating_sub(self.prefs.keep_days as u64 * 86_400_000);
             self.history.retain(|e| e.date >= limit);
         }
-        if self.history.len() != before {
-            self.save_history();
-        }
+        self.history.len() != before
     }
 
     pub fn streak(&self, today: Day) -> u32 {
@@ -425,6 +474,49 @@ mod tests {
     fn temp_store() -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
         (Store::load_from(dir.clone()), dir)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_history_is_sealed_on_disk_and_read_back() {
+        let (mut store, path) = temp_store();
+        store.record("segredo do cliente zeta", Some("app.exe"), 1.0, today(), now_ms()).unwrap();
+        let bytes = std::fs::read(path.join("history.json")).unwrap();
+        assert!(bytes.starts_with(SEALED));
+        assert!(!String::from_utf8_lossy(&bytes).contains("zeta"), "no plain text on disk");
+        let again = Store::load_from(path.clone());
+        assert_eq!(again.history.len(), 1);
+        assert_eq!(again.history[0].text, "segredo do cliente zeta");
+        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_older_plain_history_is_read_and_sealed_on_first_load() {
+        let (mut store, path) = temp_store();
+        let entry = store.record("texto antigo", None, 1.0, today(), now_ms()).unwrap();
+        // The file as older versions wrote it: plain JSON.
+        std::fs::write(path.join("history.json"), serde_json::to_vec(&vec![entry]).unwrap()).unwrap();
+        let again = Store::load_from(path.clone());
+        assert_eq!(again.history.len(), 1);
+        assert_eq!(again.history[0].text, "texto antigo");
+        assert!(std::fs::read(path.join("history.json")).unwrap().starts_with(SEALED), "migrated");
+        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn a_dictation_writes_the_history_once_and_the_prune_does_not_add_a_second() {
+        let (mut store, path) = temp_store();
+        store.prefs.keep_days = 1;
+        let now = now_ms();
+        store.history.push(Entry { id: "old".into(), date: now - 5 * 86_400_000, text: "velho".into(), app: None, words: 1, seconds: 1.0 });
+        store.record("novo ditado", None, 1.0, today(), now).unwrap();
+        assert_eq!(store.history.len(), 1, "the old one went");
+        assert_eq!(Store::load_from(path.clone()).history.len(), 1);
+        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]

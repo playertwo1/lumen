@@ -30,6 +30,17 @@ pub struct LocalTime {
     pub second: u32,
 }
 
+/// No per-user sealing off Windows: the private folder (mode 0700) is what protects the file.
+#[cfg(not(windows))]
+pub fn protect_for_user(_data: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn unprotect_for_user(_data: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
 /// The user's home directory, where `.claude/settings.json` lives.
 pub fn home_dir() -> PathBuf {
     std::env::var_os(HOME_VAR)

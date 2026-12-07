@@ -94,6 +94,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Variant",
   "Win32_Security",
   "Win32_Security_Authorization",
+  # The dictation history is sealed with the user's DPAPI key (platform/windows.rs).
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
   # "Open terminal": the relay's process tree leads to the session's window.
   "Win32_System_Diagnostics_ToolHelp",
