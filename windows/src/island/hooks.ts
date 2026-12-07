@@ -115,6 +115,7 @@ function cancelStopTimer(id: string): boolean {
  * idle a character the others are still working. Keyed by the task, so a pill
  * that goes takes its sessions with it.
  */
+const BUSY_STATES = new Set(["working", "thinking", "searching", "approval", "question"]);
 const busySessions = new WeakMap<object, Map<string, number>>();
 const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending"]);
 // shortcut: a session killed without Stop or SessionEnd counts as busy for 10 min; upgrade to a liveness check if that shows.
@@ -587,6 +588,22 @@ function handleHook(island: Island, payload: HookPayload) {
   };
 
   /**
+   * The start of a turn (SessionStart, UserPromptSubmit) brings the island to the
+   * agent. Tool events do not: the user may be looking at another pill while the
+   * agent works. It never moves the front while the island is open, while a card
+   * (or the focus a card borrowed) is on screen, nor from another busy pill
+   * (working, thinking, searching, approval, question) that is not n8n.
+   */
+  const takeFront = () => {
+    if (State.mode === "expanded") return;
+    if (State.pendingApproval || State.focusBeforeApproval != null) return;
+    if (State.focusId === agentId) return;
+    const current = State.tasks.find((x) => x.id === State.focusId);
+    if (current && current.source !== "n8n" && BUSY_STATES.has(current.state)) return;
+    State.setFocus(agentId);
+  };
+
+  /**
    * Called where a handler is about to replace `finished` with a newer state:
    * the timer Stop armed would otherwise put the pill back to idle over it. The
    * badge that timer was going to clear goes now.
@@ -621,6 +638,7 @@ function handleHook(island: Island, payload: HookPayload) {
   switch (name) {
     case "SessionStart":
       ensurePill();
+      takeFront();
       clearFinalLine(agentId);
       // Hermes through its gateway says where the session comes from.
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
@@ -635,6 +653,7 @@ function handleHook(island: Island, payload: HookPayload) {
       supersedeStop();
       clearFinalLine(agentId);
       State.updateTask(agentId, "thinking");
+      takeFront();
       // The field is `prompt`; reading `message` meant this step was always blank.
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
