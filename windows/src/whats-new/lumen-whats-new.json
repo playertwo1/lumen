@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.7.56",
+      "items": [
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Conversas no painel" },
+          "detail": { "pt-BR": "O painel grande lista as conversas do WhatsApp e responde pelo botão Enviar, só no clique." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Excluir e-mails" },
+          "detail": { "pt-BR": "Os e-mails não lidos ganham Excluir em dois cliques, com Desfazer." }
+        }
+      ]
+    },
+    {
       "version": "0.7.55",
       "items": [
         {

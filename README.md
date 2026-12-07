@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.56`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.56) | 7 dez. 2026 | O painel grande lista as mesmas conversas do cartão do WhatsApp, responde pelo botão Enviar (só no clique) e mostra as mensagens novas; e-mails não lidos ganham Excluir em dois cliques com Desfazer |
 | [`windows-v0.7.55`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.55) | 7 dez. 2026 | A ilha passa o foco para o agente de código que começou um pedido ou abriu uma sessão; não troca com a ilha aberta, com cartão de permissão na tela nem tirando de outro agente ocupado |
 | [`windows-v0.7.54`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.54) | 7 dez. 2026 | A sessão delegada pelo chat aparece no quadro e vai para Feito pelo hook (J11.4); o painel grande lista as conversas e e-mails da pílula "N novas" / "N não lidos", mesmo com o quadro vazio |
 | [`windows-v0.7.53`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.53) | 7 dez. 2026 | Navegação web (J16): o chat do Lumen lê páginas e age em sites autorizados, em navegador próprio, com clique para enviar formulário e baixar; chave desligada e lista vazia por padrão. Placa ESP32 removida |
