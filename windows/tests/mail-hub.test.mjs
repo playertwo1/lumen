@@ -2,25 +2,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import ts from "typescript";
+import { flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -30,7 +16,6 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { mailOverviewPage, mailRulesPage, mailBannedPage, mailVIPPage, renderSummaryBody } = await import("../src/hub/pages/mail.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 
 function makeCtx(navigated = []) {
@@ -118,7 +103,7 @@ test("mailOverviewPage preserva âncora mail.autosort, testa conexão, resume ca
   const toInput = inputs.find((i) => i.getAttribute("aria-label") === "Destinatário do rascunho");
   const subjInput = inputs.find((i) => i.getAttribute("aria-label") === "Assunto do rascunho");
   const bodyInput = page.find("textarea")[0];
-  toInput.value = "contato@exemplo.com";
+  toInput.value = "contato@exemplo.test";
   subjInput.value = "Alinhamento";
   bodyInput.value = "Texto sintético.";
 
@@ -183,7 +168,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   });
   const called = [];
   const msg = (id, sender, subject) => ({
-    entryId: id, storeId: "mailcraft", account: "", senderName: sender, address: `${id}@exemplo.com`,
+    entryId: id, storeId: "mailcraft", account: "", senderName: sender, address: `${id}@exemplo.test`,
     subject, date: 0, unread: true, flagged: false, local: "",
   });
   internals.invoke = async (cmd, args) => {
@@ -324,9 +309,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   assert.equal(deleteCalls().length, deletesBefore);
   assert.match(bulk().textContent, /Clique de novo/);
   bulk().fire("click");
-  await flush();
-  await new Promise((r) => setTimeout(r, 400));
-  await flush();
+  await waitFor(() => /1 mensagem movida para Excluídos/.test(page.textContent));
   assert.equal(deleteCalls().length, deletesBefore + 1);
   assert.equal(deleteCalls().at(-1).args.message.entryId, "3");
   assert.match(page.textContent, /1 mensagem movida para Excluídos/);
@@ -344,8 +327,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   groupClear().fire("click");
   assert.match(groupClear().textContent, /Apagar 1\? Clique de novo/);
   groupClear().fire("click");
-  await flush();
-  await new Promise((r) => setTimeout(r, 400));
+  await waitFor(() => deleteCalls().length > deletesBeforeGroup);
   await flush();
   assert.equal(deleteCalls().length, deletesBeforeGroup + 1);
 });
@@ -406,7 +388,7 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
       autoSort: false,
       autoSortSince: null,
       banned: ["spam"],
-      vip: ["ana@exemplo.com"],
+      vip: ["ana@exemplo.test"],
       rules: [{ id: "r1", name: "Regra inicial", enabled: true, conditions: [{ field: "sender", value: "news" }], action: { kind: "junk" } }],
     },
     journal: [],
@@ -451,5 +433,5 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   const vipInput = vipPage.find("input")[0];
   vipInput.value = "@cliente.exemplo";
   vipPage.find("button").find((b) => b.textContent === "Add" || b.textContent === "Adicionar").fire("click");
-  assert.deepEqual(savedSettings.vip, ["ana@exemplo.com", "@cliente.exemplo"]);
+  assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
 });

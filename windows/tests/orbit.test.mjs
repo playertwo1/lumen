@@ -5,25 +5,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import ts from "typescript";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -35,7 +21,6 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const orbit = await import("../src/core/orbit.ts");
 const { kanbanPage } = await import("../src/hub/pages/kanban.ts");
 const { setLanguage, lookup } = await import("../src/i18n/i18n.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 
 const oc = (over = {}) => ({
@@ -58,7 +43,7 @@ const oc = (over = {}) => ({
 
 const obd = (over = {}) => ({ state: "ok", cards: [oc()], createToken: "form-1", root: "C:\\orbit-falso", ...over });
 const kb = (cards = []) => ({ available: true, brain: "ok", mailPersonal: false, cards });
-const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+const makeCtx = makeCtxFor(root);
 
 test("a projeção: estados, prazo, atraso, conflito e quem pode concluir", () => {
   setLanguage("pt-BR");

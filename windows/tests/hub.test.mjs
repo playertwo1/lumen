@@ -1,10 +1,8 @@
 // Language changes must update the existing sidebar as well as its page.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { settle } from "./helpers.mjs";
 import { registerHooks } from "node:module";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 
@@ -18,13 +16,6 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
-    // The canvas helper has a parameter property beyond Node's type stripping.
-    if (url.endsWith("/hub/hero.ts")) {
-      const { outputText } = ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      });
-      return { format: "module", source: outputText, shortCircuit: true };
-    }
     return nextLoad(url, context);
   },
 });
@@ -40,7 +31,6 @@ const { h } = await import("../src/views/dom.ts");
 const { onLanguageChange, setLanguage, t } = await import("../src/i18n/i18n.ts");
 const { FLOW_PAGES, NOTCH_PAGES, startHub } = await import("../src/hub/shell.ts");
 const pages = [...FLOW_PAGES, ...NOTCH_PAGES];
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 beforeEach(() => {
   setLanguage("en");

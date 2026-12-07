@@ -3,32 +3,13 @@
 
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { installFakeDom } from "./fakedom.mjs";
+import { setupDom } from "./helpers.mjs";
 import { internals } from "./tauri.mjs";
 import { compactCenter, effectiveMailUnread, focusTargetLabel } from "../src/core/compact.ts";
 import { COMPACT_W, NOTCH_H, botPosition, compactWidth } from "../src/core/layout.ts";
 
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
-
-function setupDom() {
-  const dom = installFakeDom();
-  const baseCreate = document.createElement;
-  document.createElement = (tag) => {
-    const el = baseCreate(tag);
-    if (tag === "canvas") el.getContext = () => null;
-    return el;
-  };
-  globalThis.window ??= globalThis;
-  globalThis.window.addEventListener ??= () => {};
-  globalThis.window.removeEventListener ??= () => {};
-  globalThis.window.dispatchEvent ??= () => true;
-  globalThis.window.innerWidth ??= 720;
-  globalThis.window.devicePixelRatio ??= 1;
-  globalThis.document.addEventListener ??= () => {};
-  globalThis.document.removeEventListener ??= () => {};
-  return dom;
-}
 
 const initialDom = setupDom();
 const { State } = await import("../src/core/state.ts");

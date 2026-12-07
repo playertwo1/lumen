@@ -2,28 +2,16 @@
 // grava é o Rust (ajudantes/config.rs); aqui se confere o que a tela mostra, o que ela manda de volta,
 // que tudo vem desligado e que não há timer.
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -35,9 +23,8 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const aj = await import("../src/core/ajudantes.ts");
 const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
-const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+const makeCtx = makeCtxFor(root);
 setLanguage("pt-BR");
 
 const cfg = (extra = {}) => ({ repo: "dono/repo", revisor: false, triagem: false, consertaCi: false, autonomo: false, ...extra });
@@ -203,6 +190,6 @@ test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado"
 test("não há timer na página nem no módulo puro (0 % de CPU sem ajudante ligado)", () => {
   for (const file of ["../src/hub/pages/ajudantes.ts", "../src/core/ajudantes.ts"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /(?<![.\w])setInterval\(|setTimeout\(|requestAnimationFrame\(/, file);
+    assert.doesNotMatch(src, /set(?:Interval|Timeout)\(|requestAnimationFrame\(/, file);
   }
 });

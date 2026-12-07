@@ -75,9 +75,9 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
         {
           entryId: "42",
           storeId: "mailcraft",
-          account: "eu@exemplo.com",
+          account: "eu@exemplo.test",
           senderName: "Ana",
-          address: "ana@exemplo.com",
+          address: "ana@exemplo.test",
           subject: "Alinhamento do projeto",
           date: Date.now() - 60_000,
           unread: true,
@@ -132,7 +132,7 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
   assert.equal(keyboardOn, true);
 
   const [toInput, subjInput, bodyInput] = collectInputs(card.el);
-  toInput.value = "ana@exemplo.com";
+  toInput.value = "ana@exemplo.test";
   subjInput.value = "Re: Alinhamento do projeto";
   bodyInput.value = "Combinado para segunda às 10h.";
 
@@ -143,7 +143,7 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
 
   const draftCall = calls.find((c) => c.cmd === "mail_prepare_draft");
   assert.ok(draftCall);
-  assert.equal(draftCall.args.to, "ana@exemplo.com");
+  assert.equal(draftCall.args.to, "ana@exemplo.test");
   assert.equal(draftCall.args.subject, "Re: Alinhamento do projeto");
   assert.ok(!calls.some((c) => c.cmd.includes("send") || c.cmd === "mail_plan_start"));
 });

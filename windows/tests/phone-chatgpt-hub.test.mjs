@@ -4,6 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
@@ -42,7 +43,6 @@ internals.invoke = async (cmd, args) => {
   return result;
 };
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function makeToggle(on, onChange) {
   let state = on;

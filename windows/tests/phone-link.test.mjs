@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { settle } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import { bareCommand, folderName, linkSnapshot, registerPhoneLink } from "../src/island/phone-link.ts";
 import { makeDiffStep } from "../src/core/diff.ts";
@@ -34,7 +35,6 @@ const island = {
 };
 
 /** Lets the async status call settle (setImmediate is not mocked). */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 const tick = (ms) => mock.timers.tick(ms);
 
 beforeEach(() => {

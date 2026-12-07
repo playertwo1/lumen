@@ -4,9 +4,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 
 registerHooks({
@@ -16,12 +13,6 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
-    if (url.endsWith("/hub/hero.ts")) {
-      const { outputText } = ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      });
-      return { format: "module", source: outputText, shortCircuit: true };
-    }
     return nextLoad(url, context);
   },
 });

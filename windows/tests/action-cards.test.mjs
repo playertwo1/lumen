@@ -4,6 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { settle } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
@@ -153,7 +154,6 @@ test("passou do prazo ou sem token: nada para clicar", () => {
 // ── A página, com o Rust trocado por respostas fixas ──
 
 const dom = installFakeDom();
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 const { actionCardsPage } = await import("../src/hub/pages/actioncards.ts");
 
 async function openPage(handlers) {

@@ -4,7 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { emit, internals, sent } from "./tauri.mjs";
+import { emit, internals, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
   DEFAULT_URLS, IDLE_WHATSAPP, WHATSAPP_ID, WhatsApp, canSend, duration, initials, installError, installFailure, installStepLabel,
@@ -17,17 +17,19 @@ import { pillDefinition } from "../src/core/pills.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
 
+beforeEach(resetCalls);
+
 installFakeDom();
 
 const NOW = 1_800_000_000_000;
 
 const msg = (over = {}) => ({
-  id: "m1", chat: "33612345678@s.whatsapp.net", sender: "33612345678@s.whatsapp.net", senderName: "",
+  id: "m1", chat: "15555550123@s.whatsapp.net", sender: "15555550123@s.whatsapp.net", senderName: "",
   text: "Hello", media: { kind: "none" }, date: NOW - 30_000, fromMe: false, mentionsMe: false, ...over,
 });
 
 const conversation = (over = {}) => ({
-  id: "33612345678@s.whatsapp.net", name: "Marie", isGroup: false, messages: [msg()], unread: 1,
+  id: "15555550123@s.whatsapp.net", name: "Marie", isGroup: false, messages: [msg()], unread: 1,
   lastActivity: NOW - 30_000, ...over,
 });
 
@@ -39,7 +41,7 @@ test("initials: the first letters of two words, # when there are none", () => {
   assert.equal(initials("Marie Curie"), "MC");
   assert.equal(initials("jean-luc picard"), "JL");
   assert.equal(initials("Élodie"), "É");
-  assert.equal(initials("+33612345678"), "#");
+  assert.equal(initials("+15555550123"), "#");
   assert.equal(initials(""), "#");
   assert.equal(duration(12), "0:12");
   assert.equal(duration(75), "1:15");
@@ -79,7 +81,7 @@ test("Rust's codes become words, a gateway's own message is shown as it is", () 
   assert.equal(webhookLine({ state: "portBusy", port: 47823 }),
     "Port 47823 is taken: pick another one. Checking every 20 s meanwhile.");
   assert.equal(webhookLine({ state: "listening" }), "Checking for new messages every 20 s.");
-  assert.equal(testResultLabel({ result: "connected", who: "+33612345678" }), "Connected as +33612345678.");
+  assert.equal(testResultLabel({ result: "connected", who: "+15555550123" }), "Connected as +15555550123.");
   assert.equal(testResultLabel({ result: "unreachable" }), "The gateway doesn’t answer: is it running?");
   assert.equal(installStepLabel({ step: "downloading", megabytes: 15 }), "Downloading (15 MB)…");
   assert.equal(installStepLabel({ step: "idle" }), "");
@@ -238,7 +240,7 @@ test("linked: one row per conversation, the unread count, or nothing new", () =>
     conversations: [
       conversation({ unread: 2 }),
       conversation({ id: "1203@g.us", name: "Famille", isGroup: true, unread: 1,
-        messages: [msg({ chat: "1203@g.us", senderName: "Paul", text: "<b>@33612345678</b> tu viens ?" })] }),
+        messages: [msg({ chat: "1203@g.us", senderName: "Paul", text: "<b>@15555550123</b> tu viens ?" })] }),
     ],
   });
   c.sync();
@@ -247,7 +249,7 @@ test("linked: one row per conversation, the unread count, or nothing new", () =>
   assert.match(c.el.textContent, /3 unread/);
   assert.match(rows[0].textContent, /Marie.*Hello.*2/);
   // Text is text, never markup (the fake DOM throws on innerHTML).
-  assert.match(rows[1].textContent, /Paul: <b>@33612345678<\/b> tu viens \?/);
+  assert.match(rows[1].textContent, /Paul: <b>@15555550123<\/b> tu viens \?/);
 });
 
 test("limpa os não lidos por clique mesmo com o link desconectado", async () => {
@@ -276,7 +278,7 @@ test("a right-click offers to ignore the chat, and only a click does it", () => 
   c.el.find(".wa-row")[0].fire("contextmenu");
   assert.equal(sent("whatsapp_ignore").length, 0);
   c.el.find(".wa-ignore")[0].fire("click");
-  assert.deepEqual(sent("whatsapp_ignore").at(-1), { chat: "33612345678@s.whatsapp.net" });
+  assert.deepEqual(sent("whatsapp_ignore").at(-1), { chat: "15555550123@s.whatsapp.net" });
 });
 
 test("permite tentar de novo quando a limpeza dos não lidos falha", async ({ mock }) => {
@@ -307,7 +309,7 @@ test("a conversation: its messages, a reply sent on Enter only, Escape back to t
   c.sync();
   const before = sent("whatsapp_open").length;
   c.el.find(".wa-row")[0].fire("click");
-  assert.deepEqual(sent("whatsapp_open").slice(before), [{ chat: "33612345678@s.whatsapp.net" }]);
+  assert.deepEqual(sent("whatsapp_open").slice(before), [{ chat: "15555550123@s.whatsapp.net" }]);
   assert.deepEqual(c.calls.keyboard, [true], "the island takes the keyboard for the field");
   const bubbles = c.el.find(".wa-bubble");
   assert.equal(bubbles.length, 2);
@@ -338,7 +340,7 @@ test("a conversation: its messages, a reply sent on Enter only, Escape back to t
   const enter = key(field, "Enter");
   assert.equal(enter.defaultPrevented, true);
   await Promise.resolve();
-  assert.deepEqual(sent("whatsapp_send").slice(start), [{ chat: "33612345678@s.whatsapp.net", text: "On arrive" }]);
+  assert.deepEqual(sent("whatsapp_send").slice(start), [{ chat: "15555550123@s.whatsapp.net", text: "On arrive" }]);
 
   // A send refused: the reason shows under the field, the draft stays.
   WhatsApp.view = { ...WhatsApp.view, sendError: { code: "tooLong" } };
@@ -348,7 +350,7 @@ test("a conversation: its messages, a reply sent on Enter only, Escape back to t
   // Escape: back to the list, not the island folding away.
   const esc = key(field, "Escape");
   assert.equal(esc.propagationStopped, true);
-  assert.deepEqual(sent("whatsapp_close").at(-1), { chat: "33612345678@s.whatsapp.net" });
+  assert.deepEqual(sent("whatsapp_close").at(-1), { chat: "15555550123@s.whatsapp.net" });
   assert.deepEqual(c.calls.keyboard, [true, false]);
   assert.equal(c.calls.hold.at(-1), false);
   assert.equal(c.el.find(".wa-row").length, 1);

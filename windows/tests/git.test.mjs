@@ -1,9 +1,11 @@
-import { afterEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { internals } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { State, DEFAULT_SETTINGS } from "../src/core/state.ts";
 import { renderIntegrationCard } from "../src/views/integrations.ts";
+
+beforeEach(resetCalls);
 
 installFakeDom();
 

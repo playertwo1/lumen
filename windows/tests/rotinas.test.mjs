@@ -2,28 +2,16 @@
 // o que avisar, quando e com que dose é o Rust (proativo/, com relógio falso); aqui se confere só o
 // que a tela mostra e o que ela manda de volta, e que não há timer.
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -35,9 +23,8 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const rotinas = await import("../src/core/rotinas.ts");
 const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
-const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+const makeCtx = makeCtxFor(root);
 setLanguage("pt-BR");
 
 const passo = (ferramenta, risco, argumentos = {}) => ({ ferramenta, descricao: `Descricao de ${ferramenta}`, risco, argumentos });

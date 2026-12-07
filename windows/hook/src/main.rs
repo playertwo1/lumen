@@ -32,15 +32,23 @@ use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 mod normalize;
 mod reply;
+mod run_status;
 
 /// Budget for getting a pipe connection. Beyond this the agent wins, always.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
-/// Whole-run budget for an event nobody waits on: connect and write, no more.
-const FIRE_AND_FORGET_BUDGET: Duration = Duration::from_secs(2);
+/// Whole-run budget for an event nobody waits on, once connected: write, no more.
+/// A live app takes the line in well under this; one with a stuck UI must not
+/// slow every tool call of every agent down.
+const FIRE_AND_FORGET_BUDGET: Duration = Duration::from_millis(500);
+/// How long the agent may take to hand over its JSON and close stdin. It writes
+/// it at once; a stdin that stays open (a wrapper that never sends EOF, a
+/// terminal) must not hold the agent.
+const STDIN_BUDGET: Duration = Duration::from_secs(2);
 /// How long a permission prompt may stay on screen before the terminal takes over.
 const DECISION_BUDGET: Duration = Duration::from_secs(110);
 /// Antigravity's PreToolUse: how long Coucou has to say `ask` or `pending`, and how
@@ -70,9 +78,12 @@ const DIFF_TOOLS: &[&str] = &["Edit", "MultiEdit", "Write"];
 const DIFF_FIELDS: &[&str] = &["old_string", "new_string", "content"];
 /// Per edit string. The island stops diffing at 200 KB anyway (DiffEngine).
 const MAX_DIFF_FIELD_LEN: usize = 256 * 1024;
-/// For all edit strings of one event together, so the line stays well under the
-/// 1 MiB the app reads from the pipe even once JSON-escaped.
+/// For all edit strings of one event together. JSON escaping can multiply it, so
+/// the serialized line is measured too (MAX_LINE_LEN).
 const MAX_DIFF_TOTAL: usize = 512 * 1024;
+/// The app drops a pipe line over 1 MiB (src-tauri pipe.rs, MAX_PAYLOAD): the
+/// serialized line is kept under this, shrinking the diff text until it fits.
+const MAX_LINE_LEN: usize = 900 * 1024;
 
 #[cfg(windows)]
 mod win;
@@ -91,12 +102,17 @@ struct Args {
 }
 
 fn args() -> Args {
+    parse_args(std::env::args().skip(1))
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Args {
     let mut agent = String::new();
     let mut event = String::new();
-    let mut it = std::env::args().skip(1);
+    let mut it = args;
     while let Some(arg) = it.next() {
         if arg == "--agent" {
-            agent = it.next().unwrap_or_default();
+            // One spelling for every comparison downstream (reply.rs, run_status.rs).
+            agent = it.next().unwrap_or_default().to_ascii_lowercase();
         } else if event.is_empty() {
             event = arg;
         }
@@ -122,17 +138,23 @@ fn main() {
         statusline::run();
     }
     let args = args();
-    let mut raw = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut raw);
+    let Some(raw) = read_stdin(STDIN_BUDGET) else {
+        // stdin never closed: nothing to forward, and the agent must not wait.
+        no_opinion(&args, &args.event);
+    };
+
+    // Coucou closed is the common case and must cost next to nothing: connect
+    // first, and only build the payload for an app that is there to read it.
+    let Some(mut pipe) = connect() else {
+        no_opinion(&args, &event_name_of(&raw, &args));
+    };
     let env = |key: &str| std::env::var(key).ok();
     let cwd = std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
 
     let Some(event) = prepare(&raw, &args, &env, &cwd) else {
         // Nothing we could forward. An agent that needs JSON still gets its
         // "no opinion" — Copilot is fail-closed and would deny without it.
-        let name = normalize::event(&args.event);
-        print(reply::stdout(&args.agent, name, None, None));
-        std::process::exit(0);
+        no_opinion(&args, &args.event);
     };
 
     // Only an agent whose decisions the island can give waits for one; any other
@@ -156,7 +178,7 @@ fn main() {
     std::thread::spawn(move || {
         // Only Antigravity's card is ever `pending`; a permission request keeps its budget.
         let pending = tx.clone();
-        let answer = talk(&line, waits_for_answer, &|| {
+        let answer = talk_on(&mut pipe, &line, waits_for_answer, &|| {
             if agy {
                 let _ = pending.send(Msg::Pending);
             }
@@ -171,6 +193,40 @@ fn main() {
     let decision = wait(&rx, budget, extended, || parent.as_ref().is_some_and(|p| p.gone()));
     print(reply::stdout(&args.agent, &event.name, decision.as_deref(), event.question.as_ref()));
     std::process::exit(0);
+}
+
+/// Prints the "no opinion" reply the agent expects for `event` and exits 0.
+fn no_opinion(args: &Args, event: &str) -> ! {
+    print(reply::stdout(&args.agent, normalize::event(event), None, None));
+    std::process::exit(0);
+}
+
+/// Everything stdin holds, or None if it is not closed within `budget`. The read
+/// runs on a thread that is simply abandoned when the budget runs out: exiting
+/// ends it.
+pub(crate) fn read_stdin(budget: Duration) -> Option<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut raw = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut raw);
+        let _ = tx.send(raw);
+    });
+    rx.recv_timeout(budget).ok()
+}
+
+/// The event's name as `prepare` would find it, without parsing the payload
+/// into a tree: the payload's own `hook_event_name`, else the command line's.
+fn event_name_of(raw: &[u8], args: &Args) -> String {
+    #[derive(Deserialize)]
+    struct Named {
+        hook_event_name: Option<String>,
+    }
+    let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    serde_json::from_slice::<Named>(raw)
+        .ok()
+        .and_then(|n| n.hook_event_name)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| args.event.clone())
 }
 
 /// What the worker tells the main thread.
@@ -241,7 +297,7 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     let name = normalize::refine(normalize::event(&raw_event), map);
     map.insert("hook_event_name".into(), Value::String(name.clone()));
 
-    if let Some(status) = local_run_status(&name, map) {
+    if let Some(status) = run_status::local_run_status(&name, map) {
         map.insert("coucou_run_status".into(), Value::Number(status.into()));
     }
 
@@ -255,19 +311,8 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
 
     add_terminal_context(map, env);
 
-    // Antigravity's PreToolUse waits for Coucou (reply.rs): tagged so the app knows
-    // this relay reads its answer. A command too long to forward whole is flagged,
-    // so the island never asks about one nobody could read in full.
     if reply::waits_on_pre_tool(&args.agent, &name) {
-        map.insert("coucou_kind".into(), Value::String("agy_pre_tool".into()));
-        let long = map
-            .get("tool_input")
-            .and_then(|i| i.get("command"))
-            .and_then(Value::as_str)
-            .is_some_and(|c| c.len() > MAX_FIELD_LEN);
-        if long {
-            map.insert("coucou_command_cut".into(), Value::Bool(true));
-        }
+        tag_antigravity_pre_tool(map);
     }
 
     // Kept whole: what goes back to Claude Code must be its own input, not the
@@ -280,75 +325,33 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     // MultiEdit / Write, which the live diff needs whole (within its own limits).
     truncate_payload(&mut payload, &name);
 
+    // JSON escaping can grow the edit text past what the app reads from the pipe:
+    // measure the real line, and shrink the diff text until it fits.
     let mut line = payload.to_string();
+    let mut budget = MAX_DIFF_TOTAL;
+    while line.len() >= MAX_LINE_LEN && budget > 1024 {
+        budget /= 4;
+        if !shrink_diff(&mut payload, &name, budget) {
+            break;
+        }
+        line = payload.to_string();
+    }
     line.push('\n');
     Some(Event { line, name, question })
 }
 
-fn structured_exit_code(value: &Value) -> Option<i64> {
-    let object = value.as_object()?;
-    object
-        .get("exit_code")
-        .or_else(|| object.get("exitCode"))
-        .and_then(Value::as_i64)
-        .or_else(|| object.get("outcome").and_then(structured_exit_code))
-        .or_else(|| {
-            object.get("output")?.as_array()?.iter().find_map(structured_exit_code)
-        })
-}
-
-/// Forward only a tiny outcome marker; never retain or parse text command output.
-fn local_run_status(event: &str, map: &Map<String, Value>) -> Option<u8> {
-    let tool = map.get("tool_name").and_then(Value::as_str)?;
-    if !["Bash", "PowerShell", "shell", "run_command"].contains(&tool) {
-        return None;
-    }
-    let command = map.get("tool_input")?.get("command")?.as_str()?.trim();
-    if command.contains('\n') || command.contains('\r') {
-        return None;
-    }
-    let command = command.split_whitespace().collect::<Vec<_>>().join(" ");
-    if command != "npm test" && command != "cargo build" {
-        return None;
-    }
-
-    if event == "PostToolUseFailure" {
-        return Some(if map.get("is_interrupt").and_then(Value::as_bool) == Some(true) {
-            2
-        } else {
-            1
-        });
-    }
-    if event != "PostToolUse" {
-        return None;
-    }
-
-    let response = map.get("tool_response");
-    let code = map
-        .get("exit_code")
-        .or_else(|| map.get("exitCode"))
-        .and_then(Value::as_i64)
-        .or_else(|| response.and_then(structured_exit_code));
-    if let Some(code) = code {
-        return Some(if code == 0 { 0 } else { 1 });
-    }
-
-    if map.get("error").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
-        || response
-            .and_then(|v| v.get("error"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-    {
-        return Some(1);
-    }
-
-    match map.get("coucou_agent").and_then(Value::as_str) {
-        // Claude's PostToolUse is emitted only after successful tool execution;
-        // Antigravity reports a non-empty `error` for failed calls.
-        None | Some("claude-desktop") | Some("antigravity") => Some(0),
-        // Codex can emit PostToolUse after nonzero exits; an undocumented shape
-        // or provider without an explicit outcome must not appear green.
-        _ => Some(3),
+/// Antigravity's PreToolUse waits for Coucou (reply.rs): tagged so the app knows
+/// this relay reads its answer. A command too long to forward whole is flagged,
+/// so the island never asks about one nobody could read in full.
+fn tag_antigravity_pre_tool(map: &mut Map<String, Value>) {
+    map.insert("coucou_kind".into(), Value::String("agy_pre_tool".into()));
+    let long = map
+        .get("tool_input")
+        .and_then(|i| i.get("command"))
+        .and_then(Value::as_str)
+        .is_some_and(|c| c.len() > MAX_FIELD_LEN);
+    if long {
+        map.insert("coucou_command_cut".into(), Value::Bool(true));
     }
 }
 
@@ -360,14 +363,15 @@ fn add_terminal_context(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Opti
         ("wt_session", "WT_SESSION"),
         ("term_session_id", "TERM_SESSION_ID"),
         ("vscode_pid", "VSCODE_PID"),
-        ("session_pid", "CLAUDE_CODE_SSE_PORT"),
         // In WSL these reach the relay only when WSLENV names them.
         ("herdr_pane", "HERDR_PANE_ID"),
         ("herdr_bin", "HERDR_BIN_PATH"),
         ("wsl_distro", "WSL_DISTRO_NAME"),
     ] {
         if !map.contains_key(key) {
-            map.insert(key.into(), Value::String(env(var).unwrap_or_default()));
+            if let Some(value) = env(var).filter(|v| !v.is_empty()) {
+                map.insert(key.into(), Value::String(value));
+            }
         }
     }
 }
@@ -405,12 +409,7 @@ fn term_editor(env: &dyn Fn(&str) -> Option<String>) -> Option<&'static str> {
 /// whole. If even those had to be cut, `coucou_diff_truncated` tells the island
 /// not to show counts it cannot trust.
 fn truncate_payload(payload: &mut serde_json::Value, event: &str) {
-    let keeps_diff = event == "PostToolUse"
-        && payload
-            .get("tool_name")
-            .and_then(|v| v.as_str())
-            .is_some_and(|tool| DIFF_TOOLS.contains(&tool));
-    let input = if keeps_diff {
+    let input = if keeps_diff(payload, event) {
         payload.as_object_mut().and_then(|map| map.remove("tool_input"))
     } else {
         None
@@ -429,6 +428,29 @@ fn truncate_payload(payload: &mut serde_json::Value, event: &str) {
             }
         }
     }
+}
+
+/// True for the PostToolUse of an Edit / MultiEdit / Write.
+fn keeps_diff(payload: &Value, event: &str) -> bool {
+    event == "PostToolUse"
+        && payload.get("tool_name").and_then(Value::as_str).is_some_and(|tool| DIFF_TOOLS.contains(&tool))
+}
+
+/// Cuts the edit strings of a finished diff tool again, to `total` bytes together.
+/// False when there is nothing to cut.
+fn shrink_diff(payload: &mut Value, event: &str, total: usize) -> bool {
+    if !keeps_diff(payload, event) {
+        return false;
+    }
+    let Some(map) = payload.as_object_mut() else { return false };
+    let Some(input) = map.get_mut("tool_input") else { return false };
+    let mut budget = total;
+    let mut cut_any = false;
+    cap_diff_strings(input, &mut budget, &mut cut_any);
+    if cut_any {
+        map.insert("coucou_diff_truncated".into(), Value::Bool(true));
+    }
+    cut_any
 }
 
 /// `tool_input` of a diff tool: edit strings share MAX_DIFF_TOTAL, each capped at
@@ -493,7 +515,11 @@ fn cut(s: &mut String, max: usize) -> bool {
 /// (Antigravity's card is up), which is never the answer itself.
 fn talk(payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<String> {
     let mut pipe = connect()?;
+    talk_on(&mut pipe, payload, waits_for_answer, pending)
+}
 
+/// `talk` on a connection already made.
+fn talk_on(pipe: &mut (impl Read + Write), payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<String> {
     if pipe.write_all(payload.as_bytes()).is_err() {
         return None;
     }
@@ -502,7 +528,7 @@ fn talk(payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<Str
     if !waits_for_answer {
         return None;
     }
-    read_answer(&mut pipe, pending)
+    read_answer(pipe, pending)
 }
 
 /// The first line from Coucou that is not `pending`, trimmed; None when the
@@ -554,6 +580,39 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_name_is_read_in_lower_case() {
+        let args = parse_args(["--agent", "Antigravity", "PreToolUse"].map(String::from).into_iter());
+        assert_eq!(args.agent, "antigravity");
+        assert_eq!(args.event, "PreToolUse");
+        assert_eq!(reply::stdout(&args.agent, "Stop", None, None).as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn the_event_name_is_found_without_building_the_payload() {
+        let args = Args { agent: String::new(), event: "stop".into() };
+        assert_eq!(event_name_of(br#"{"hook_event_name":"PermissionRequest","x":[1,2]}"#, &args), "PermissionRequest");
+        assert_eq!(event_name_of(b"\xEF\xBB\xBF{\"hook_event_name\":\"Stop\"}", &args), "Stop");
+        assert_eq!(event_name_of(br#"{"hook_event_name":""}"#, &args), "stop");
+        assert_eq!(event_name_of(b"not json", &args), "stop");
+    }
+
+    #[test]
+    fn an_edit_full_of_escapes_still_fits_the_apps_line_limit() {
+        // Control characters grow six-fold once JSON-escaped.
+        let text = "\u{1}".repeat(MAX_DIFF_FIELD_LEN);
+        let raw = serde_json::json!({
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Write",
+            "tool_input": { "file_path": "/p/a", "content": text },
+        })
+        .to_string();
+        let (v, ev) = run(&raw, "", "");
+        assert!(ev.line.len() < 1 << 20, "line is {} bytes", ev.line.len());
+        assert_eq!(v["coucou_diff_truncated"], true);
+        assert!(v["tool_input"]["content"].as_str().unwrap().len() > 1024);
+    }
+
+    #[test]
     fn cursor_is_told_apart_from_vs_code() {
         assert_eq!(term_editor(&env_of(&[("CURSOR_TRACE_ID", "abc")])), Some("cursor"));
         assert_eq!(
@@ -595,7 +654,9 @@ mod tests {
         assert_eq!(v["herdr_bin"], "/usr/bin/herdr");
         assert_eq!(v["wsl_distro"], "Ubuntu");
         let (plain, _) = run(raw, "", "");
-        assert_eq!(plain["herdr_pane"], "");
+        // No value, no field: nothing empty is forwarded.
+        assert!(plain.get("herdr_pane").is_none());
+        assert!(plain.get("session_pid").is_none());
     }
 
     #[test]

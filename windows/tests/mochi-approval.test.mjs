@@ -3,7 +3,7 @@
 
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { installFakeDom } from "./fakedom.mjs";
+import { setupDom } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 
 Object.defineProperty(globalThis, "navigator", {
@@ -11,25 +11,6 @@ Object.defineProperty(globalThis, "navigator", {
   value: { userAgent: "Windows NT" },
 });
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
-
-function setupDom() {
-  const dom = installFakeDom();
-  const baseCreate = document.createElement;
-  document.createElement = (tag) => {
-    const el = baseCreate(tag);
-    if (tag === "canvas") el.getContext = () => null;
-    return el;
-  };
-  globalThis.window ??= globalThis;
-  globalThis.window.addEventListener ??= () => {};
-  globalThis.window.removeEventListener ??= () => {};
-  globalThis.window.dispatchEvent ??= () => true;
-  globalThis.window.innerWidth ??= 720;
-  globalThis.window.devicePixelRatio ??= 1;
-  globalThis.document.addEventListener ??= () => {};
-  globalThis.document.removeEventListener ??= () => {};
-  return dom;
-}
 
 setupDom();
 

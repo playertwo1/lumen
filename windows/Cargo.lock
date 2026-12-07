@@ -854,6 +854,7 @@ name = "coucou-hook"
 version = "0.7.56"
 dependencies = [
  "libc",
+ "serde",
  "serde_json",
  "windows 0.61.3",
 ]

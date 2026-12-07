@@ -38,8 +38,10 @@ const DRAIN_GRACE: Duration = Duration::from_millis(200);
 const PREVIOUS_FILE: &str = "statusline-previous.json";
 
 pub fn run() -> ! {
-    let mut raw = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut raw);
+    // A stdin that never closes must not hold Claude Code's status line.
+    let Some(mut raw) = crate::read_stdin(crate::STDIN_BUDGET) else {
+        std::process::exit(0);
+    };
     if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
         raw.drain(..3);
     }

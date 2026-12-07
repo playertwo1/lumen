@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { settle } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
@@ -19,7 +20,6 @@ const { mcpSection } = await import("../src/settings/mcp.ts");
 const { statusDot } = await import("../src/settings/parts.ts");
 
 const originalInvoke = internals.invoke;
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 let mcpList = [];
 let previewError = null;
