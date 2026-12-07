@@ -169,14 +169,22 @@ impl PollGate {
         }
     }
 
-    /// Waits until the gate opens or `timeout` passes; true when it is open.
-    pub(crate) fn wait_active_for(&self, timeout: Duration) -> bool {
+    /// Parked wait of the cursor poll. While folded (the closed island has to
+    /// notice a hover) it wakes every `glance`; otherwise nothing needs the
+    /// thread until someone changes the gate, so it sleeps with no timeout at
+    /// all. `collapsed` is read under the same lock `set_active` notifies
+    /// through, so a fold that follows is never missed. True when active.
+    pub(crate) fn wait_parked(&self, glance: Duration) -> bool {
         let guard = self.active.lock().unwrap();
         if *guard {
             return true;
         }
-        let (guard, _) = self.cv.wait_timeout(guard, timeout).unwrap();
-        *guard
+        if self.collapsed.load(Ordering::Relaxed) {
+            let (guard, _) = self.cv.wait_timeout(guard, glance).unwrap();
+            *guard
+        } else {
+            *self.cv.wait(guard).unwrap()
+        }
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -376,6 +384,38 @@ pub fn calculate_zoom_correction(current_zoom: f64, scale: f64, dpr: f64) -> Opt
     }
     let new_zoom = (current_zoom * (scale / dpr)).clamp(0.25, 4.0);
     Some(new_zoom)
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_folded_island_glances_on_the_period() {
+        let gate = PollGate::new(); // folded by default
+        let start = Instant::now();
+        assert!(!gate.wait_parked(Duration::from_millis(40)));
+        assert!(start.elapsed() >= Duration::from_millis(30));
+    }
+
+    #[test]
+    fn an_unfolded_parked_island_sleeps_until_the_gate_changes() {
+        let gate = Arc::new(PollGate::new());
+        gate.collapsed.store(false, Ordering::Relaxed);
+        let waiter = {
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+                let start = Instant::now();
+                (gate.wait_parked(Duration::from_millis(20)), start.elapsed())
+            })
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        gate.set_active(true);
+        let (active, waited) = waiter.join().unwrap();
+        assert!(active, "woken by the gate");
+        assert!(waited >= Duration::from_millis(100), "no timeout wake-ups while unfolded");
+    }
 }
 
 #[cfg(test)]
@@ -740,7 +780,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             // second: on the closed island, it is told to wake up, whether or
             // not the webview delivers the pointer to such a small window.
             loop {
-                if gate.wait_active_for(Duration::from_millis(250)) {
+                if gate.wait_parked(Duration::from_millis(250)) {
                     break;
                 }
                 if platform::CURSOR_POLL && gate.collapsed.load(Ordering::Relaxed) {
