@@ -80,6 +80,8 @@ impl Chat {
         let mut c = self.inner.lock().unwrap();
         let epoch = c.epoch + 1;
         *c = Conversation { epoch, ..Default::default() };
+        // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
+        crate::mochi::previa::ao_recomecar_a_conversa();
     }
 
     /// Starts a turn with `provider`, converting the history if another

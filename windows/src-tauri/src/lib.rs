@@ -27,6 +27,7 @@ mod chat_proprio;
 mod claude;
 mod claude_code;
 mod computer_use;
+mod web;
 mod cli_relay;
 mod agy_plan;
 mod codex_plan;
@@ -1301,6 +1302,10 @@ pub fn run() {
             computer_use::computador_ligar,
             computer_use::computador_apps,
             computer_use::computador_diagnostico,
+            web::web_config,
+            web::web_ligar,
+            web::web_dominios,
+            web::web_diagnostico,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,

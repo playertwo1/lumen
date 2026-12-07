@@ -1,0 +1,108 @@
+// J16 (M6.2): a chave geral "Pode navegar na web" e a lista de domínios permitidos, mais o diagnóstico do
+// Agent Browser (M6.1). A parte pura (validação) e a ponte com os comandos do Rust (src-tauri/src/web/).
+// Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
+
+import { invoke } from "@tauri-apps/api/core";
+import { IS_TAURI } from "./bridge";
+import { N_, t } from "../i18n/i18n";
+
+export interface WebConfig {
+  ligado: boolean;
+  dominios: string[];
+}
+
+export interface NavegadorView {
+  estado: "pronto" | "ausente" | "incompativel" | "falhou";
+  versao: string | null;
+}
+
+export type WebResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export const MAX_DOMINIOS = 50;
+export const MAX_DOMINIO = 253;
+
+/**
+ * O domínio como a lista guarda (o mesmo que o Rust faz em `normalizar_dominio`): servidor em minúsculas,
+ * sem esquema, porta nem caminho. `null` para outro esquema, usuário e senha, nome sem ponto (uma sigla
+ * como `com` liberaria tudo) e caracteres que um servidor não tem. `localhost` e IP só se o dono digitar.
+ */
+export function dominioDe(raw: string): string | null {
+  let v = raw.trim();
+  if (!v || v.length > MAX_DOMINIO + 60 || /[\u0000-\u0020\u007f\\]/.test(v)) return null;
+  if (v.startsWith("*.")) v = v.slice(2);
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/.exec(v);
+  if (m && !/^https?$/i.test(m[1])) return null;
+  const resto = m ? m[2] : v;
+  const autoridade = resto.split(/[/?#]/)[0];
+  if (!autoridade || autoridade.includes("@")) return null;
+  let host: string;
+  if (autoridade.startsWith("[")) {
+    const fim = autoridade.indexOf("]");
+    if (fim < 0) return null;
+    host = autoridade.slice(1, fim);
+    if (!/^[0-9a-fA-F:.]+$/.test(host) || !host.includes(":")) return null;
+    const depois = autoridade.slice(fim + 1);
+    if (depois && !/^:\d{1,5}$/.test(depois)) return null;
+    return host.toLowerCase();
+  }
+  const i = autoridade.lastIndexOf(":");
+  if (i >= 0) {
+    if (!/^\d{1,5}$/.test(autoridade.slice(i + 1)) || Number(autoridade.slice(i + 1)) > 65535) return null;
+    host = autoridade.slice(0, i);
+  } else {
+    host = autoridade;
+  }
+  host = host.toLowerCase().replace(/\.$/, "");
+  if (!host || host.length > MAX_DOMINIO) return null;
+  const rotulos = host.split(".");
+  if (!rotulos.every((l) => l.length > 0 && l.length <= 63 && /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-"))) return null;
+  const ultimo = rotulos[rotulos.length - 1];
+  const ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  // Número disfarçado (2130706433, 0x7f.1, 127.1) nunca vale.
+  if ((/^\d+$/.test(ultimo) || /^0x[0-9a-f]+$/.test(ultimo)) && !ipv4) return null;
+  if (ipv4 && !rotulos.every((l) => Number(l) <= 255 && String(Number(l)) === l)) return null;
+  return host === "localhost" || ipv4 || rotulos.length >= 2 ? host : null;
+}
+
+/** Acrescenta sem repetir. Devolve a lista nova ou o motivo da recusa. */
+export function comDominio(dominios: string[], raw: string): { dominios: string[] } | { error: string } {
+  const d = dominioDe(raw);
+  if (!d) return { error: t("Invalid domain.") };
+  if (dominios.includes(d)) return { dominios };
+  if (dominios.length >= MAX_DOMINIOS) return { error: t("The domain limit was reached.") };
+  return { dominios: [...dominios, d] };
+}
+
+export function semDominio(dominios: string[], d: string): string[] {
+  return dominios.filter((x) => x !== d);
+}
+
+/** A linha de situação do Agent Browser em Ajustes. */
+export function textoDoNavegador(a: NavegadorView): string {
+  switch (a.estado) {
+    case "pronto":
+      return t("Agent Browser installed (version {version}).", { version: a.versao ?? "?" });
+    case "ausente":
+      return t("Agent Browser is not installed. Nothing is tried while it is missing.");
+    case "incompativel":
+      return t("Agent Browser version {version} is not supported. Nothing is tried.", { version: a.versao ?? "?" });
+    default:
+      return t("Agent Browser did not answer. Nothing is tried.");
+  }
+}
+
+async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<WebResult<T>> {
+  if (!IS_TAURI) return { ok: false, error: t("Available only in the app.") };
+  try {
+    return { ok: true, value: await invoke<T>(cmd, args) };
+  } catch (err) {
+    return { ok: false, error: t(typeof err === "string" ? err : N_("Could not reach the app.")) };
+  }
+}
+
+export const WebBridge = {
+  config: () => ask<WebConfig>("web_config"),
+  ligar: (ligado: boolean) => ask<WebConfig>("web_ligar", { ligado }),
+  dominios: (dominios: string[]) => ask<WebConfig>("web_dominios", { dominios }),
+  diagnostico: () => ask<NavegadorView>("web_diagnostico"),
+};
