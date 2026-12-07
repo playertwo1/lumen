@@ -91,6 +91,9 @@ pub enum CardKind {
     Promise,
     #[serde(rename = "email")]
     Email,
+    /// Uma sessão aberta pelo `delegar_codigo` (J11.4).
+    #[serde(rename = "sessao")]
+    Session,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -296,7 +299,7 @@ pub fn build(store: &Store, brain: Status, tokens: &mut HashMap<String, String>,
     });
     let alive: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
     // Os tokens dos cartões de e-mail são do módulo `mail` (J3), que os esquece quando o cartão sai.
-    tokens.retain(|id, _| crate::mail::cartoes::is_mail_id(id) || alive.contains(id));
+    tokens.retain(|id, _| crate::mail::cartoes::is_mail_id(id) || crate::delegar_quadro::is_sessao_id(id) || alive.contains(id));
     cards
 }
 
@@ -362,6 +365,8 @@ pub(crate) fn board() -> Board {
     let available = cards.is_some();
     let mut cards = cards.unwrap_or_default();
     cards.extend(mail_cards);
+    // As sessões delegadas (J11.4) também entram no quadro, sem depender do WhatsApp.
+    cards.extend(crate::delegar_quadro::cartoes(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner)));
     cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
     Board {
         available,
@@ -378,7 +383,8 @@ pub(crate) fn board() -> Board {
 /// Os cartões da coluna "A fazer", do que espera há mais tempo para o mais novo, como (id, rótulo):
 /// o insumo do plano do dia (J4.4). O rótulo é o assunto, no e-mail, ou o nome da conversa. Só leitura.
 pub(crate) fn todo_cards() -> Vec<(String, String)> {
-    let mut cards: Vec<Card> = board().cards.into_iter().filter(|c| c.column == Column::ToDo).collect();
+    // Sessão em andamento não é tarefa do dia (J11.4).
+    let mut cards: Vec<Card> = board().cards.into_iter().filter(|c| c.column == Column::ToDo && c.kind != CardKind::Session).collect();
     cards.sort_by_key(|c| c.last_ts);
     cards
         .into_iter()
@@ -401,6 +407,10 @@ pub fn kanban_move(window: WebviewWindow, id: String, token: String, to: Column)
     pessoal::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
+    }
+    if crate::delegar_quadro::is_sessao_id(&id) {
+        let moved = crate::delegar_quadro::mover(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to);
+        return moved.map(|()| board()).map_err(|e| e.to_string());
     }
     if crate::mail::cartoes::is_mail_id(&id) {
         let moved = crate::mail::quadro::kanban_move(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to);

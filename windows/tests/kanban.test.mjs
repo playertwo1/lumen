@@ -569,3 +569,45 @@ test("a página e a ponte novas não têm comando de envio nem de apagar", async
   assert.ok(invoked.includes("kanban_mail_archive") && invoked.includes("kanban_mail_undo"));
   for (const cmd of invoked) assert.ok(!/send|delete|discard|junk/.test(cmd), cmd);
 });
+
+// ── J11.4: sessão delegada no quadro (dados sintéticos) ──
+
+const sessionCard = (over = {}) =>
+  card({
+    id: "sessao-0123456789abcdef",
+    kind: "sessao",
+    column: "afazer",
+    title: "Claude Code · site",
+    summary: null,
+    summaryParts: [],
+    draft: null,
+    draftExpiresAt: null,
+    moveToken: "tok-sessao",
+    mail: null,
+    ...over,
+  });
+
+test("o cartão de sessão delegada mostra agente, projeto e o estado, e só se move entre A fazer, Feito e Não vou fazer", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  assert.deepEqual(kanban.moveTargets(sessionCard()), ["feito", "nao"]);
+  assert.deepEqual(kanban.moveTargets(sessionCard({ column: "feito" })), ["afazer", "nao"]);
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") return { available: false, brain: "ok", mailPersonal: false, cards: [sessionCard(), sessionCard({ id: "sessao-b", column: "feito", title: "Codex · api" })] };
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") return { state: "ok", groups: [], undo: null };
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const text = page.textContent;
+  assert.match(text, /Claude Code · site/);
+  assert.match(text, /Codex · api/);
+  assert.match(text, /Sessão delegada/);
+  assert.match(text, /Em andamento/);
+  assert.match(text, /Sessão concluída/);
+  assert.equal(page.find("textarea").length, 0, "sessão não tem rascunho nem Aprovar");
+});

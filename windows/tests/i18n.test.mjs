@@ -30,6 +30,7 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  */
 const LUMEN_PT_BR_ONLY = new Set([
   "Session in progress",
+  "Delegated session",
   "Session completed",
   "Ended with an error",
   "Interrupted",
