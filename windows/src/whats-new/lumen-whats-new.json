@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "0.7.57",
+      "items": [
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Resposta sem envio duplo" },
+          "detail": { "pt-BR": "No painel, a resposta do WhatsApp não envia duas vezes com clique duplo e o campo não perde o foco." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado mais seguro" },
+          "detail": { "pt-BR": "O histórico do ditado fica cifrado, e o app avisa quando a gravação chega a 10 minutos." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Mais leve" },
+          "detail": { "pt-BR": "Com a ilha escondida, o relógio para e o Outlook deixa de ser lido a cada minuto." }
+        }
+      ]
+    },
+    {
       "version": "0.7.56",
       "items": [
         {
