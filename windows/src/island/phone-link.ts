@@ -153,23 +153,23 @@ export function registerPhoneLink(island: Island): () => void {
 
   const publish = () => {
     timer = null;
-    publishQuestion();
+    const snapshot = linkSnapshot();
+    publishQuestion(snapshot.question);
     publishOutfit();
     publishUsage();
     publishRecap();
     publishServices();
-    const snapshot = linkSnapshot();
     const key = JSON.stringify(snapshot);
     if (key === last) return;
     last = key;
     void Bridge.phoneLinkPublish(snapshot.sessions, snapshot.approval);
   };
 
-  const publishQuestion = () => {
-    const key = JSON.stringify(linkSnapshot().question);
+  const publishQuestion = (question: ReturnType<typeof linkSnapshot>["question"]) => {
+    const key = JSON.stringify(question);
     if (key === lastQuestion) return;
     lastQuestion = key;
-    void Bridge.phoneLinkPublishQuestion(JSON.parse(key));
+    void Bridge.phoneLinkPublishQuestion(question);
   };
 
   const publishOutfit = () => {
