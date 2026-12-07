@@ -50,6 +50,8 @@ const MAX_SHOWN: usize = 60;
 pub static MAIL_TURN: AtomicBool = AtomicBool::new(false);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// A cycle was skipped because the island was hidden: it is read as soon as the island is back.
+static SKIPPED: AtomicBool = AtomicBool::new(false);
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct BusyGuard<'a>(&'a AtomicBool);
@@ -184,6 +186,21 @@ pub fn start(app: AppHandle) {
     });
 }
 
+/// With the island hidden and no automatic sorting, nobody sees the Outlook count: the cycle
+/// (a PowerShell per minute) is not worth it.
+fn skip_while_hidden(auto_sort: bool, island_hidden: bool) -> bool {
+    island_hidden && !auto_sort
+}
+
+/// The island came back from hidden: a cycle skipped meanwhile is read now, so the e-mail pill
+/// never shows an old number.
+pub fn island_shown(app: &AppHandle) {
+    if SKIPPED.swap(false, Ordering::AcqRel) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { poll(&app).await });
+    }
+}
+
 /// Lê as caixas de entrada pelo provedor ativo (MailCraft principal ou Outlook clássico secundário).
 pub async fn poll(app: &AppHandle) {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
@@ -233,6 +250,11 @@ pub async fn poll(app: &AppHandle) {
 
     let auto = rt().store.settings.auto_sort;
     if !pill && !auto {
+        return;
+    }
+    let hidden = app.try_state::<crate::Shared>().is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
+    if skip_while_hidden(auto, hidden) {
+        SKIPPED.store(true, Ordering::Release);
         return;
     }
     if !outlook_open() {
@@ -1536,6 +1558,14 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_island_without_auto_sort_skips_the_outlook_cycle() {
+        assert!(skip_while_hidden(false, true));
+        assert!(!skip_while_hidden(true, true), "auto sort keeps reading");
+        assert!(!skip_while_hidden(false, false), "visible island keeps reading");
+        assert!(!skip_while_hidden(true, false));
+    }
 
     #[test]
     fn summary_prompt_frames_untrusted_content_and_forbids_sending() {
