@@ -42,7 +42,7 @@ const localRuns = createLocalRunWatcher();
 function recordLocalRun(payload: HookPayload, agentId: string) {
   const run = localRuns.observe(payload);
   if (!run) return null;
-  const projectName = aliasProjectName(lastPathComponent(run.cwd) || "Session");
+  const projectName = aliasProjectName(fileName(run.cwd) || "Session");
   const mark = run.status === 0 ? "✓"
     : run.status === 1 ? t("Failed")
       : run.status === 2 ? t("Cancelled") : t("Unknown");
@@ -264,12 +264,6 @@ function aliasProjectName(name: string): string {
   return PROJECT_ALIASES[name.toLowerCase()] ?? name;
 }
 
-function lastPathComponent(p: string): string {
-  const cleaned = p.replace(/[\\/]+$/, "");
-  const idx = Math.max(cleaned.lastIndexOf("\\"), cleaned.lastIndexOf("/"));
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
-}
-
 /**
  * localizedStep() — same labels as the macOS app, in English and shown in the
  * interface language (src/i18n) when the step is recorded.
@@ -306,9 +300,9 @@ function stepLabel(tool: string, input: Record<string, unknown>): string {
   const cmd = str("command");
   if (cmd) return `${label} · ${cmd.slice(0, 40)}`;
   const path = str("path");
-  if (path) return `${label} · ${lastPathComponent(path)}`;
+  if (path) return `${label} · ${fileName(path)}`;
   const file = str("file_path");
-  if (file) return `${label} · ${lastPathComponent(file)}`;
+  if (file) return `${label} · ${fileName(file)}`;
   const query = str("query");
   if (query) return `${label} · ${query.slice(0, 40)}`;
   if (
@@ -552,7 +546,7 @@ function handleHook(island: Island, payload: HookPayload) {
 
   const name = payload.hook_event_name ?? "";
   const cwd = payload.cwd ?? "";
-  const raw = lastPathComponent(cwd);
+  const raw = fileName(cwd);
   const projectName = aliasProjectName(raw || "Session");
 
   // Route to the right pill. Valid coucou_agent → dynamic "agent_<name>" pill.
