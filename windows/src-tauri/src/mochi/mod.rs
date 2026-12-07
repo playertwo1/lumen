@@ -16,6 +16,7 @@ pub mod host;
 pub mod mcp_config;
 pub mod mcp_server;
 pub mod permissions;
+pub mod previa;
 pub mod registry;
 pub mod sanitize;
 pub mod tools;

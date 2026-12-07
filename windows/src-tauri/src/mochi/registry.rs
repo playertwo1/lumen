@@ -251,6 +251,10 @@ impl ToolRegistry {
         crate::computer_use::leitura::register(&mut registry);
         // J15 (M5.4 a M5.7): `agir_na_tela`. Risco médio fixo, cartão e clique do dono; só no chat do Lumen.
         crate::computer_use::acao::register(&mut registry);
+        // J16 (M6.3): `ler_pagina`, risco baixo, só em site da lista; só no chat do Lumen (capacidade própria).
+        crate::web::leitura::register(&mut registry);
+        // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
+        super::previa::register(&mut registry);
         registry
     }
 

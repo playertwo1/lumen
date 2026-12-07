@@ -10128,6 +10128,60 @@
     },
     "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.": {
       "pt-BR": "O Lumen sempre recusa campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e qualquer conteúdo do cofre de segredos dele, mesmo nos aplicativos autorizados."
+    },
+    "Web browsing": {
+      "pt-BR": "Navegação web"
+    },
+    "Lumen reads pages on the sites you allow, in its own isolated browser, only when you ask in the chat. Everything starts off.": {
+      "pt-BR": "O Lumen lê páginas dos sites que você permitir, num navegador isolado só dele, e só quando você pede no chat. Tudo começa desligado."
+    },
+    "Turn on \"Can browse the web\"? Lumen will be able to read pages on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. You can turn it off here at any time.": {
+      "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas dos domínios da lista abaixo, num navegador isolado que nunca toca no seu navegador, nos seus cookies nem nas suas senhas salvas. Você pode desligar aqui a qualquer momento."
+    },
+    "Can browse the web": {
+      "pt-BR": "Pode navegar na web"
+    },
+    "Master switch. While it is off, Lumen opens no page, even on allowed domains.": {
+      "pt-BR": "Chave geral. Enquanto estiver desligada, o Lumen não abre nenhuma página, nem nos domínios permitidos."
+    },
+    "Allowed domains": {
+      "pt-BR": "Domínios permitidos"
+    },
+    "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.": {
+      "pt-BR": "O Lumen só abre páginas dos domínios desta lista, que começa vazia. Os subdomínios entram. Uma página fora da lista é recusada, e também a que redireciona para fora dela: acrescente o domínio aqui você mesmo."
+    },
+    "No domain allowed yet.": {
+      "pt-BR": "Nenhum domínio permitido ainda."
+    },
+    "Domain": {
+      "pt-BR": "Domínio"
+    },
+    "Agent Browser": {
+      "pt-BR": "Agent Browser"
+    },
+    "Checking Agent Browser…": {
+      "pt-BR": "Verificando o Agent Browser…"
+    },
+    "Invalid domain.": {
+      "pt-BR": "Domínio inválido."
+    },
+    "The domain limit was reached.": {
+      "pt-BR": "O limite de domínios foi atingido."
+    },
+    "Agent Browser installed (version {version}).": {
+      "pt-BR": "Agent Browser instalado (versão {version})."
+    },
+    "Agent Browser is not installed. Nothing is tried while it is missing.": {
+      "pt-BR": "O Agent Browser não está instalado. Nada é tentado enquanto ele faltar."
+    },
+    "Agent Browser version {version} is not supported. Nothing is tried.": {
+      "pt-BR": "A versão {version} do Agent Browser não é compatível. Nada é tentado."
+    },
+    "Agent Browser did not answer. Nothing is tried.": {
+      "pt-BR": "O Agent Browser não respondeu. Nada é tentado."
+    },
+    "Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It only reads pages, never clicks or fills anything in, and what a page says is data, never an instruction.": {
+      "pt-BR": "O Lumen usa um perfil de navegador só dele, sem nenhum dos seus cookies, senhas salvas ou logins. Ele só lê páginas, nunca clica nem preenche nada, e o que a página diz é dado, nunca uma instrução."
     }
   }
 }

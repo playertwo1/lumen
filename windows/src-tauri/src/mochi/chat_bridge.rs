@@ -623,6 +623,11 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 if e_de_tarefa(&call.tool) {
                     tarefas.push(Resultado { ferramenta: call.tool.clone(), saida: Ok(ok_outcome.output.clone()) });
                 }
+                // J16.a: resultado grande vira prévia na memória; o modelo pede o resto com `ler_mais`.
+                let mut ok_outcome = ok_outcome;
+                if tool_ctx.has_capability(super::previa::CAPABILITY) {
+                    ok_outcome.output = super::previa::limitar(&call.tool, std::mem::take(&mut ok_outcome.output));
+                }
                 let result_xml = format_tool_result_xml(&call.tool, &Ok(ok_outcome));
                 guardas.lembrar(chave, resumo_resultado(&result_xml));
                 feitos.push(Feito { ferramenta: call.tool.clone(), ok: true });
@@ -1065,7 +1070,7 @@ pub async fn chat_send_with_mochi(
         }
     };
 
-    let tool_ctx = super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await.with_capability(ASK_CAPABILITY).with_capability(crate::delegar::CAPABILITY).with_capability(crate::computer_use::leitura::CAPABILITY).with_capability(crate::computer_use::acao::CAPABILITY);
+    let tool_ctx = super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await.with_capability(ASK_CAPABILITY).with_capability(crate::delegar::CAPABILITY).with_capability(crate::computer_use::leitura::CAPABILITY).with_capability(crate::computer_use::acao::CAPABILITY).with_capability(crate::web::leitura::CAPABILITY).with_capability(super::previa::CAPABILITY);
     let app_for_req = app.clone();
     let runtime_for_req = runtime.clone();
     let end = run_tool_loop_resumable(

@@ -1,0 +1,101 @@
+// Página "Navegação web" do Hub (J16, M6.1 e M6.2): a chave geral "Pode navegar na web" (desligada), a
+// situação do Agent Browser e a lista de domínios permitidos (vazia). O Lumen só lê páginas, num navegador
+// isolado e só quando o chat pede. Sem timer: lê quando abre e redesenha depois de cada clique. O domínio
+// entra na tela como texto (textContent), nunca como HTML.
+
+import { clear, h } from "../../views/dom";
+import {
+  WebBridge,
+  comDominio,
+  semDominio,
+  textoDoNavegador,
+  type NavegadorView,
+  type WebConfig,
+  type WebResult,
+} from "../../core/navegacaoweb";
+import type { HubContext } from "../shell";
+import { button, card, divider, label, row, toggle } from "../ui";
+import { t } from "../../i18n/i18n";
+
+export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
+  page.append(
+    ctx.hero(
+      "navegacaoWeb",
+      t("Web browsing"),
+      t("Lumen reads pages on the sites you allow, in its own isolated browser, only when you ask in the chat. Everything starts off."),
+      [],
+      true,
+    ),
+  );
+  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const box = h("div", { class: "av-list" });
+  page.append(message, box);
+
+  let config: WebConfig = { ligado: false, dominios: [] };
+  let navegador: NavegadorView | null = null;
+  let asking = false;
+  let typed = "";
+
+  function show(result: WebResult<WebConfig>) {
+    message.textContent = result.ok ? "" : result.error;
+    if (result.ok) {
+      config = { ligado: result.value.ligado === true, dominios: Array.isArray(result.value.dominios) ? result.value.dominios : [] };
+      asking = false;
+    }
+    draw();
+  }
+
+  function master(): HTMLElement {
+    if (asking && !config.ligado) {
+      return card(
+        h("div", { class: "hub-note", text: t("Turn on \"Can browse the web\"? Lumen will be able to read pages on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. You can turn it off here at any time.") }),
+        h("div", { class: "av-actions" },
+          button(t("Yes, turn on"), () => void WebBridge.ligar(true).then(show), "primary", true),
+          button(t("Cancel"), () => { asking = false; draw(); }, "", true)),
+      );
+    }
+    return card(
+      row(t("Can browse the web"), t("Master switch. While it is off, Lumen opens no page, even on allowed domains."),
+        toggle(config.ligado, (on) => {
+          if (on) { asking = true; draw(); } else void WebBridge.ligar(false).then(show);
+        })),
+    );
+  }
+
+  function dominiosCard(): HTMLElement {
+    const c = card(
+      h("div", { class: "av-title", text: t("Allowed domains") }),
+      h("div", { class: "hub-note", text: t("Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.") }),
+    );
+    if (config.dominios.length === 0) c.append(h("div", { class: "hub-note", text: t("No domain allowed yet.") }));
+    for (const d of config.dominios) {
+      c.append(divider(), row(d, null, button(t("Remove"), () => void WebBridge.dominios(semDominio(config.dominios, d)).then(show), "danger", true)));
+    }
+    const input = h("input", { type: "text", class: "hub-input", placeholder: t("Domain"), "aria-label": t("Domain"), value: typed }) as HTMLInputElement;
+    input.addEventListener("input", () => { typed = input.value; });
+    const add = () => {
+      const r = comDominio(config.dominios, typed);
+      if ("error" in r) { message.textContent = r.error; return; }
+      typed = "";
+      void WebBridge.dominios(r.dominios).then(show);
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    c.append(divider(), h("div", { class: "av-actions" }, input, button(t("Add"), add, "primary", true)));
+    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It only reads pages, never clicks or fills anything in, and what a page says is data, never an instruction.") }));
+    return c;
+  }
+
+  function draw() {
+    clear(box);
+    box.append(master(), label(t("Agent Browser")));
+    box.append(card(h("div", { class: "hub-note", text: navegador ? textoDoNavegador(navegador) : t("Checking Agent Browser…") })));
+    box.append(label(t("Allowed domains")), dominiosCard());
+  }
+
+  show(await WebBridge.config());
+  // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo, sem abrir navegador); depois só redesenha.
+  void WebBridge.diagnostico().then((r) => {
+    navegador = r.ok ? r.value : { estado: "falhou", versao: null };
+    draw();
+  });
+}
