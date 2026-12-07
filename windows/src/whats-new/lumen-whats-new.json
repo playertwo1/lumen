@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "0.7.53",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Navegação web" },
+          "detail": { "pt-BR": "O chat do Lumen lê e age em sites autorizados, num navegador próprio. Desligado por padrão." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Formulário e download com clique" },
+          "detail": { "pt-BR": "Enviar formulário e baixar arquivo pedem o seu clique toda vez. Senha e cartão são recusados." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Placa ESP32 removida" },
+          "detail": { "pt-BR": "As senhas e opções da placa são apagadas sozinhas. Nada muda para quem não usava." }
+        }
+      ]
+    },
+    {
       "version": "0.7.52",
       "items": [
         {

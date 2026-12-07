@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 0.7.53 — 7 de dezembro de 2026 *(Lumen; validação real pendente: CP16 e CP17)*
+
+Reúne a J16, navegação web (PRs #75 e #76), a J17, conferência (PR #78), e a remoção da placa ESP32 (PR #79). A #77 só atualiza documentação.
+
+- **Página "Navegação web" (J16):** nova página em Ajustes. A chave começa desligada e a lista de sites começa vazia. O Lumen usa um perfil próprio do navegador, separado do seu, e o Agent Browser precisa estar instalado. Site fora da lista é recusado.
+- **Ler páginas (`ler_pagina`):** o chat do Lumen lê páginas de sites autorizados. Páginas grandes viram uma prévia, e `ler_mais` traz o resto.
+- **Agir na página (`agir_na_pagina`):** risco médio. Clica e digita só com o seu clique no cartão. Recusa campo de senha e de cartão.
+- **Formulário e download (`enviar_formulario`, `baixar_arquivo`):** risco alto, com clique toda vez. O download vai para Downloads\Lumen, nunca é aberto, e executáveis são recusados.
+- **J17, conferência:** só testes e documentação. O README ganhou seções de permissões, pausa rápida, problemas comuns e desinstalar.
+- **Placa ESP32 (Bento) removida:** a página da placa saiu dos Ajustes. Na primeira abertura, o app apaga sozinho as senhas da placa no Credential Manager e as opções esp32 do settings.json. Nada muda para quem não usava a placa.
+
 ## Windows 0.7.52 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP15)*
 
 Reúne a J15, controle do PC (PRs #72 e #73; a #71 só atualiza documentação).

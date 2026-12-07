@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.53`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.53) | 7 dez. 2026 | Navegação web (J16): o chat do Lumen lê páginas e age em sites autorizados, em navegador próprio, com clique para enviar formulário e baixar; chave desligada e lista vazia por padrão. Placa ESP32 removida |
 | [`windows-v0.7.52`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.52) | 6 dez. 2026 | Controle do PC (J15): o chat do Lumen lê a tela e clica e digita em apps autorizados, com cartão e só com o seu clique; chave desligada e lista vazia por padrão |
 | [`windows-v0.7.51`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.51) | 6 dez. 2026 | Voz nas ferramentas: pedidos falados usam o chat (desligado por padrão), sem aprovar por voz, com botão Parar e ponto vermelho do microfone |
 | [`windows-v0.7.50`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.50) | 6 dez. 2026 | Delegar código pelo chat; ajudantes de repositório (revisor de PR, triagem de issue, conserta CI) com comentários e PR em rascunho só com o seu clique, desligados por padrão |
