@@ -270,6 +270,7 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
 
     note_session_window(&pipe, &payload, &event);
     crate::herdr::observe(&payload, &event);
+    crate::delegar_quadro::observe(&payload, &event);
     let hook_decision = crate::uso_agentes::note_agent_hook(&app, &payload, &event);
     if !hook_decision.duplicate_or_stale {
         // Counts for the weekly recap — never the command, path or prompt itself.

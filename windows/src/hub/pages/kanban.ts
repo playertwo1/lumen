@@ -31,6 +31,7 @@ import {
   groupByColumn,
   groupTitle,
   isMailCard,
+  isSessionCard,
   lastLabel,
   mailNote,
   moveTargets,
@@ -154,8 +155,19 @@ function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
   return box;
 }
 
+/** O cartão de uma sessão delegada (J11.4): agente e projeto, o estado e a hora. Sem o pedido. */
+function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
+  const box = h("div", { class: "kb-card", "data-status": card.status, "data-kind": card.kind },
+    h("div", { class: "kb-head" }, h("b", { class: "kb-title", text: card.title }), h("span", { class: "hub-tag", text: t("Delegated session") })),
+  );
+  const state = card.column === "feito" ? t("Session completed") : card.column === "afazer" ? t("Session in progress") : "";
+  box.append(h("div", { class: "kb-foot" }, h("span", { class: "hub-note", text: state }), moveMenu(card, actions.onMove)));
+  return box;
+}
+
 function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
   if (isMailCard(card)) return mailCardView(card, actions);
+  if (isSessionCard(card)) return sessionCardView(card, actions);
   const head = h("div", { class: "kb-head" }, h("b", { class: "kb-title", text: card.title }));
   if (card.group) head.append(h("span", { class: "hub-tag", text: t("Group chat") }));
   const box = h("div", { class: "kb-card", "data-status": card.status, "data-kind": card.kind }, head);

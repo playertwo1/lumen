@@ -15,7 +15,7 @@ export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
 export const COLUMN_ORDER: KanbanColumn[] = ["precisa", "afazer", "esperando", "feito", "nao"];
 
 /** Conversa (J2) e e-mail (J3); tarefa e promessa chegam depois e já têm o seu tipo. */
-export type KanbanKind = "conversa" | "tarefa" | "promessa" | "email";
+export type KanbanKind = "conversa" | "tarefa" | "promessa" | "email" | "sessao";
 
 export type KanbanStatus = "ready" | "stale" | "expired" | "pending" | "noQuota" | "noBrain";
 
@@ -122,6 +122,11 @@ export interface UndoResult {
   error: string | null;
 }
 
+/** Uma sessão aberta pelo `delegar_codigo` (J11.4): título é agente e projeto, nunca o pedido. */
+export function isSessionCard(card: KanbanCard): boolean {
+  return card.kind === "sessao";
+}
+
 export function isMailCard(card: KanbanCard): boolean {
   return card.kind === "email" && card.mail !== null && card.mail !== undefined;
 }
@@ -181,7 +186,9 @@ export function groupByColumn(cards: KanbanCard[]): Record<KanbanColumn, KanbanC
 
 /** Para onde o cartão pode ir: toda coluna, menos a que ele já está. */
 export function moveTargets(card: KanbanCard): KanbanColumn[] {
-  return COLUMN_ORDER.filter((c) => c !== card.column);
+  // Sessão delegada (J11.4): só em andamento (A fazer), Feito ou Não vou fazer.
+  const allowed = isSessionCard(card) ? COLUMN_ORDER.filter((c) => c === "afazer" || c === "feito" || c === "nao") : COLUMN_ORDER;
+  return allowed.filter((c) => c !== card.column);
 }
 
 /** O rascunho só aparece quando é da última mensagem (o Rust já o esconde quando não é). */

@@ -1,0 +1,436 @@
+// J11.4: a sessão aberta pelo `delegar_codigo` vira um cartão `sessao` no kanban do Hub e o fim dela
+// (o `SessionEnd` do hook que já existe) leva o cartão para "Feito".
+//
+// O cartão guarda só o agente, o nome do projeto e a pasta (para o vínculo). O texto do pedido nunca
+// chega aqui nem ao disco. Nada é enviado a ninguém e o log não recebe nada.
+//
+// O vínculo entre a sessão aberta e o `session_id` do hook é conservador, porque o `launch_session`
+// não conhece o id (o terminal abre sozinho). Um cartão ainda sem sessão só é ligado ao `SessionStart`
+// (começo de sessão nova, nunca a continuação de uma sessão que já corria) do mesmo agente, na mesma
+// pasta, dentro de 10 minutos da abertura, e só quando for o único candidato. Com dois candidatos, ou
+// nenhum, não liga: o cartão fica em "Em andamento" até o dono movê-lo. Um fim só move o cartão
+// ligado àquele `session_id`; sem vínculo, nunca move outro cartão. `/clear` e retomada (`reason`
+// "clear" e "resume") não encerram: a sessão do dono continua. O que falta ao teste real: uma sessão
+// aberta à mão na mesma pasta e no mesmo agente dentro da janela ainda pode ser confundida com a
+// delegada.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::Emitter;
+
+use crate::delegar::{mesma_pasta, sem_barra_final};
+use crate::whatsapp::kanban::{Card, CardKind, CardStatus, Column, MoveError};
+
+/// A janela entre abrir o terminal e o `SessionStart` chegar ao app.
+const JANELA_MS: i64 = 10 * 60 * 1000;
+/// Cartões guardados (os mais novos); o resto sai.
+const MAX_CARTOES: usize = 20;
+/// Um cartão com mais de 7 dias sai do quadro.
+const VALIDADE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sessao {
+    /// `sessao-` + hash curto; estável para o cartão.
+    pub id: String,
+    /// "claude" ou "codex".
+    pub agente: String,
+    pub projeto: String,
+    pub pasta: String,
+    pub aberta_em: i64,
+    /// O `session_id` do hook, depois do vínculo.
+    pub sessao: Option<String>,
+    /// "afazer" (em andamento), "feito" ou "nao" (o dono dispensou).
+    pub coluna: String,
+    pub fim: Option<i64>,
+}
+
+pub const PREFIXO: &str = "sessao-";
+
+pub fn is_sessao_id(id: &str) -> bool {
+    id.starts_with(PREFIXO)
+}
+
+fn id_de(agente: &str, pasta: &str, aberta_em: i64) -> String {
+    let texto = format!("{agente}|{pasta}|{aberta_em}");
+    let digest = ring::digest::digest(&ring::digest::SHA256, texto.as_bytes());
+    let hex: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{PREFIXO}{hex}")
+}
+
+#[derive(Default)]
+pub struct Quadro {
+    pub itens: Vec<Sessao>,
+}
+
+impl Quadro {
+    /// Um cartão novo em "Em andamento". Devolve o id.
+    pub fn abrir(&mut self, agente: &str, projeto: &str, pasta: &str, agora: i64) -> String {
+        let pasta = sem_barra_final(pasta);
+        let id = id_de(agente, &pasta, agora);
+        self.itens.retain(|s| s.id != id);
+        self.itens.push(Sessao { id: id.clone(), agente: agente.into(), projeto: projeto.into(), pasta, aberta_em: agora, sessao: None, coluna: "afazer".into(), fim: None });
+        self.podar(agora);
+        id
+    }
+
+    fn podar(&mut self, agora: i64) {
+        self.itens.retain(|s| agora.saturating_sub(s.aberta_em) <= VALIDADE_MS);
+        let excesso = self.itens.len().saturating_sub(MAX_CARTOES);
+        self.itens.drain(..excesso);
+    }
+
+    /// Lê um evento do hook. Devolve `true` quando algum cartão mudou.
+    pub fn observar(&mut self, evento: &str, sessao: &str, agente: &str, cwd: &str, motivo: &str, agora: i64) -> bool {
+        if sessao.is_empty() || sessao.len() > 128 {
+            return false;
+        }
+        match evento {
+            "SessionStart" => self.ligar(sessao, agente, cwd, agora),
+            "SessionEnd" => {
+                if matches!(motivo, "clear" | "resume") {
+                    return false;
+                }
+                let Some(item) = self.itens.iter_mut().find(|s| s.sessao.as_deref() == Some(sessao)) else { return false };
+                if item.coluna != "afazer" {
+                    return false;
+                }
+                item.coluna = "feito".into();
+                item.fim = Some(agora);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn ligar(&mut self, sessao: &str, agente: &str, cwd: &str, agora: i64) -> bool {
+        if cwd.is_empty() || self.itens.iter().any(|s| s.sessao.as_deref() == Some(sessao)) {
+            return false;
+        }
+        let cwd = sem_barra_final(cwd);
+        let candidatos: Vec<usize> = self
+            .itens
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.sessao.is_none()
+                    && s.coluna == "afazer"
+                    && s.agente == agente
+                    && mesma_pasta(&s.pasta, &cwd)
+                    && agora >= s.aberta_em
+                    && agora - s.aberta_em <= JANELA_MS
+            })
+            .map(|(i, _)| i)
+            .collect();
+        match candidatos.as_slice() {
+            [i] => {
+                self.itens[*i].sessao = Some(sessao.into());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Os cartões do quadro. O token de uso único de cada um é mantido até ser usado.
+    pub fn cartoes(&self, tokens: &mut HashMap<String, String>) -> Vec<Card> {
+        self.itens
+            .iter()
+            .map(|s| {
+                let token = tokens.entry(s.id.clone()).or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default()).clone();
+                let agente = if s.agente == "codex" { "Codex" } else { "Claude Code" };
+                Card {
+                    id: s.id.clone(),
+                    kind: CardKind::Session,
+                    column: Column::from_slug(&s.coluna).unwrap_or(Column::ToDo),
+                    title: format!("{agente} · {}", s.projeto),
+                    group: false,
+                    summary: None,
+                    summary_parts: Vec::new(),
+                    sources: Vec::new(),
+                    draft: None,
+                    draft_expires_at: None,
+                    receipt: None,
+                    last_ts: s.fim.unwrap_or(s.aberta_em),
+                    status: CardStatus::Ready,
+                    move_token: token,
+                    mail: None,
+                }
+            })
+            .collect()
+    }
+
+    /// O dono move o cartão (ex.: dispensa uma sessão sem fim detectado).
+    pub fn mover(&mut self, tokens: &mut HashMap<String, String>, id: &str, token: &str, para: Column, agora: i64) -> Result<(), MoveError> {
+        let i = self.itens.iter().position(|s| s.id == id).ok_or(MoveError::NotFound)?;
+        crate::whatsapp::kanban::take_token(tokens, id, token)?;
+        let item = &mut self.itens[i];
+        if Column::from_slug(&item.coluna) == Some(para) {
+            return Err(MoveError::SameColumn);
+        }
+        item.coluna = para.slug().into();
+        item.fim = (para == Column::Done).then_some(agora);
+        Ok(())
+    }
+}
+
+// ── Estado do app ─────────────────────────────────────────────────────────────
+
+static ESTADO: Mutex<Option<Quadro>> = Mutex::new(None);
+
+fn arquivo() -> PathBuf {
+    crate::settings::local_dir().join("delegar-sessoes.json")
+}
+
+fn carregar(path: &Path) -> Quadro {
+    let itens: Vec<Sessao> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Quadro { itens }
+}
+
+fn salvar(path: &Path, q: &Quadro) {
+    if let Some(dir) = path.parent() {
+        if crate::platform::ensure_private_dir(dir).is_err() {
+            return;
+        }
+    }
+    if let Ok(bytes) = serde_json::to_vec(&q.itens) {
+        let _ = crate::tasks::store::write_atomic(path, &bytes);
+    }
+}
+
+fn com_estado<T>(f: impl FnOnce(&mut Quadro) -> T) -> T {
+    let mut guard = ESTADO.lock().unwrap_or_else(PoisonError::into_inner);
+    f(guard.get_or_insert_with(|| carregar(&arquivo())))
+}
+
+fn agora() -> i64 {
+    crate::whatsapp::gateway::now_ms()
+}
+
+/// Avisa o Hub para refazer o quadro (o mesmo evento que o quadro já escuta).
+fn avisar_hub() {
+    if let Some(app) = crate::delegar::app() {
+        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    }
+}
+
+/// A ferramenta abriu a sessão: nasce o cartão em "Em andamento".
+pub fn abrir(agente: &str, projeto: &str, pasta: &str) {
+    com_estado(|q| {
+        q.abrir(agente, projeto, pasta, agora());
+        salvar(&arquivo(), q);
+    });
+    avisar_hub();
+}
+
+/// O agente que o hook diz ser: sem `coucou_agent` (ou o do app Claude) é o Claude Code.
+fn agente_do_hook(payload: &Value) -> &str {
+    match payload.get("coucou_agent").and_then(Value::as_str) {
+        None | Some("") | Some("claude") | Some("claude-desktop") => "claude",
+        Some(outro) => outro,
+    }
+}
+
+/// Chamada pelo relay do hook a cada evento. Barata: sai logo quando não há cartão.
+pub fn observe(payload: &Value, evento: &str) {
+    if !matches!(evento, "SessionStart" | "SessionEnd") {
+        return;
+    }
+    let texto = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
+    let mudou = com_estado(|q| {
+        if q.itens.is_empty() {
+            return false;
+        }
+        let mudou = q.observar(evento, texto("session_id"), agente_do_hook(payload), texto("cwd"), texto("reason"), agora());
+        if mudou {
+            salvar(&arquivo(), q);
+        }
+        mudou
+    });
+    if mudou {
+        avisar_hub();
+    }
+}
+
+/// Os cartões de sessão para o quadro do Hub.
+pub fn cartoes(tokens: &mut HashMap<String, String>) -> Vec<Card> {
+    com_estado(|q| {
+        let antes = q.itens.len();
+        q.podar(agora());
+        if q.itens.len() != antes {
+            salvar(&arquivo(), q);
+        }
+        let cartoes = q.cartoes(tokens);
+        let vivos: Vec<&str> = q.itens.iter().map(|s| s.id.as_str()).collect();
+        tokens.retain(|id, _| !is_sessao_id(id) || vivos.contains(&id.as_str()));
+        cartoes
+    })
+}
+
+pub fn mover(tokens: &mut HashMap<String, String>, id: &str, token: &str, para: Column) -> Result<(), MoveError> {
+    com_estado(|q| {
+        let r = q.mover(tokens, id, token, para, agora());
+        if r.is_ok() {
+            salvar(&arquivo(), q);
+        }
+        r
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const T0: i64 = 1_000_000;
+    const PASTA: &str = "C:\\sint\\site";
+
+    fn com_cartao(agente: &str) -> (Quadro, String) {
+        let mut q = Quadro::default();
+        let id = q.abrir(agente, "site", PASTA, T0);
+        (q, id)
+    }
+
+    fn coluna(q: &Quadro, id: &str) -> String {
+        q.itens.iter().find(|s| s.id == id).unwrap().coluna.clone()
+    }
+
+    #[test]
+    fn a_abertura_cria_o_cartao_em_andamento_com_agente_e_projeto_sem_o_pedido() {
+        let (q, id) = com_cartao("codex");
+        let cartoes = q.cartoes(&mut HashMap::new());
+        assert_eq!(cartoes.len(), 1);
+        assert_eq!(cartoes[0].id, id);
+        assert_eq!(cartoes[0].kind, CardKind::Session);
+        assert_eq!(cartoes[0].column, Column::ToDo);
+        assert_eq!(cartoes[0].title, "Codex · site");
+        assert!(cartoes[0].summary.is_none() && cartoes[0].draft.is_none());
+        let json = serde_json::to_string(&cartoes[0]).unwrap();
+        assert!(json.contains("\"kind\":\"sessao\""));
+        assert!(!json.contains("sint"), "a pasta não vai para a página");
+    }
+
+    #[test]
+    fn o_inicio_da_sessao_liga_o_cartao_e_o_fim_leva_para_feito() {
+        let (mut q, id) = com_cartao("claude");
+        assert!(q.observar("SessionStart", "s1", "claude", "C:\\sint\\site\\", "", T0 + 5_000));
+        assert_eq!(q.itens[0].sessao.as_deref(), Some("s1"));
+        assert_eq!(coluna(&q, &id), "afazer");
+        assert!(q.observar("SessionEnd", "s1", "claude", "", "other", T0 + 60_000));
+        assert_eq!(coluna(&q, &id), "feito");
+        assert_eq!(q.itens[0].fim, Some(T0 + 60_000));
+        // um segundo fim não muda mais nada
+        assert!(!q.observar("SessionEnd", "s1", "claude", "", "other", T0 + 70_000));
+    }
+
+    #[test]
+    fn o_fim_de_outra_sessao_nunca_move_o_cartao() {
+        let (mut q, id) = com_cartao("claude");
+        q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1);
+        assert!(!q.observar("SessionEnd", "outra", "claude", PASTA, "", T0 + 2));
+        assert_eq!(coluna(&q, &id), "afazer");
+    }
+
+    #[test]
+    fn sessao_que_nunca_foi_ligada_nao_e_movida_por_um_fim_qualquer() {
+        let (mut q, id) = com_cartao("claude");
+        assert!(!q.observar("SessionEnd", "s9", "claude", PASTA, "", T0 + 1));
+        assert_eq!(coluna(&q, &id), "afazer");
+    }
+
+    #[test]
+    fn so_liga_com_o_mesmo_agente_a_mesma_pasta_e_dentro_da_janela() {
+        let (mut q, _) = com_cartao("claude");
+        assert!(!q.observar("SessionStart", "a", "codex", PASTA, "", T0 + 1), "outro agente");
+        assert!(!q.observar("SessionStart", "b", "claude", "C:\\sint\\outra", "", T0 + 1), "outra pasta");
+        assert!(!q.observar("SessionStart", "c", "claude", PASTA, "", T0 + JANELA_MS + 1), "fora da janela");
+        assert!(!q.observar("SessionStart", "d", "claude", PASTA, "", T0 - 1), "antes da abertura");
+        assert!(q.itens[0].sessao.is_none());
+        if cfg!(windows) {
+            assert!(q.observar("SessionStart", "e", "claude", "c:\\SINT\\site", "", T0 + JANELA_MS), "sem diferença de caixa no Windows");
+        }
+    }
+
+    #[test]
+    fn evento_que_nao_e_inicio_de_sessao_nao_liga() {
+        let (mut q, _) = com_cartao("claude");
+        // uma sessão que já corria na mesma pasta emite outros eventos, nunca SessionStart
+        for ev in ["UserPromptSubmit", "PreToolUse", "Stop"] {
+            assert!(!q.observar(ev, "antiga", "claude", PASTA, "", T0 + 1));
+        }
+        assert!(q.itens[0].sessao.is_none());
+    }
+
+    #[test]
+    fn dois_candidatos_na_mesma_pasta_nao_ligam_nenhum() {
+        let mut q = Quadro::default();
+        q.abrir("claude", "site", PASTA, T0);
+        q.abrir("claude", "site", PASTA, T0 + 1_000);
+        assert!(!q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 2_000));
+        assert!(q.itens.iter().all(|s| s.sessao.is_none()));
+    }
+
+    #[test]
+    fn uma_sessao_ja_ligada_nao_liga_a_outro_cartao() {
+        let mut q = Quadro::default();
+        q.abrir("claude", "site", PASTA, T0);
+        assert!(q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1));
+        q.abrir("claude", "site", PASTA, T0 + 2_000);
+        assert!(!q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 3_000), "mesmo id de novo");
+        assert_eq!(q.itens.iter().filter(|s| s.sessao.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn clear_e_retomada_nao_encerram_o_cartao() {
+        let (mut q, id) = com_cartao("claude");
+        q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1);
+        assert!(!q.observar("SessionEnd", "s1", "claude", "", "clear", T0 + 2));
+        assert!(!q.observar("SessionEnd", "s1", "claude", "", "resume", T0 + 3));
+        assert_eq!(coluna(&q, &id), "afazer");
+    }
+
+    #[test]
+    fn o_dono_move_com_token_de_uso_unico_e_token_alheio_nao_move() {
+        let (mut q, id) = com_cartao("claude");
+        let mut tokens = HashMap::new();
+        let token = q.cartoes(&mut tokens)[0].move_token.clone();
+        assert!(!token.is_empty());
+        assert_eq!(q.mover(&mut tokens, &id, "errado", Column::WontDo, T0), Err(MoveError::TokenMismatch));
+        assert_eq!(coluna(&q, &id), "afazer");
+        assert_eq!(q.mover(&mut tokens, &id, &token, Column::WontDo, T0), Ok(()));
+        assert_eq!(coluna(&q, &id), "nao");
+        assert_eq!(q.mover(&mut tokens, &id, &token, Column::Done, T0), Err(MoveError::TokenMismatch), "token já usado");
+        // um cartão dispensado não é mais encerrado pelo hook
+        q.observar("SessionStart", "x", "claude", PASTA, "", T0 + 1);
+        assert!(!q.observar("SessionEnd", "x", "claude", "", "", T0 + 2));
+    }
+
+    #[test]
+    fn o_agente_do_hook_sem_etiqueta_e_o_claude() {
+        assert_eq!(agente_do_hook(&json!({})), "claude");
+        assert_eq!(agente_do_hook(&json!({"coucou_agent": "claude-desktop"})), "claude");
+        assert_eq!(agente_do_hook(&json!({"coucou_agent": "codex"})), "codex");
+    }
+
+    #[test]
+    fn a_poda_limita_a_quantidade_e_a_idade_e_o_arquivo_volta_igual() {
+        let mut q = Quadro::default();
+        for i in 0..(MAX_CARTOES as i64 + 5) {
+            q.abrir("claude", "site", &format!("C:\\sint\\p{i}"), T0 + i);
+        }
+        assert_eq!(q.itens.len(), MAX_CARTOES);
+        q.podar(T0 + VALIDADE_MS + 1_000_000);
+        assert!(q.itens.is_empty());
+
+        let dir = std::env::temp_dir().join(format!("lumen-sessoes-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("sessoes.json");
+        let (q, _) = com_cartao("codex");
+        salvar(&path, &q);
+        assert_eq!(carregar(&path).itens, q.itens);
+        assert!(carregar(&dir.join("sumiu.json")).itens.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

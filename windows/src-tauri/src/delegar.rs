@@ -42,7 +42,7 @@ fn pasta_valida(p: &str) -> bool {
     launch::valid_folder(p) && Path::new(p).parent().is_some()
 }
 
-fn sem_barra_final(p: &str) -> String {
+pub(crate) fn sem_barra_final(p: &str) -> String {
     let t = p.trim();
     if t.len() > 3 {
         t.trim_end_matches(['/', '\\']).to_string()
@@ -51,7 +51,7 @@ fn sem_barra_final(p: &str) -> String {
     }
 }
 
-fn mesma_pasta(a: &str, b: &str) -> bool {
+pub(crate) fn mesma_pasta(a: &str, b: &str) -> bool {
     if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
 
@@ -360,6 +360,11 @@ pub fn setup(app: &AppHandle) {
     let _ = APP.set(app.clone());
 }
 
+/// O app, para avisar o Hub (J11.4).
+pub(crate) fn app() -> Option<&'static AppHandle> {
+    APP.get()
+}
+
 /// As cotas já lidas pelo app (a do Claude vem da linha de status do Claude Code, a do Codex dos
 /// arquivos locais dele). Nenhuma leitura nova, nenhum processo: sem leitura, o padrão.
 fn cotas() -> (Cota, Cota) {
@@ -427,7 +432,10 @@ fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
                 let m = MOSTRADA.lock().unwrap_or_else(PoisonError::into_inner);
                 aplicar_mostrada(plano, m.as_ref(), Instant::now())
             };
-            executar(&plano, &|pasta, pedido, agente| launch::launch_session(pasta.to_string(), pedido.to_string(), agente))
+            let saida = executar(&plano, &|pasta, pedido, agente| launch::launch_session(pasta.to_string(), pedido.to_string(), agente))?;
+            // J11.4: a sessão aberta vira um cartão "Em andamento" no kanban (agente e projeto, nunca o pedido).
+            crate::delegar_quadro::abrir(nome(plano.escolha.agente), &plano.projeto, &plano.pasta);
+            Ok(saida)
         })
         .await
         .map_err(|_| ToolError::ExecutionFailed("a abertura da sessão foi interrompida".into()))?

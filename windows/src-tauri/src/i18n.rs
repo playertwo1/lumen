@@ -330,6 +330,7 @@ mod tests {
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
             "Session in progress",
+            "Delegated session",
             "Session completed",
             "Ended with an error",
             "Interrupted",
