@@ -8,7 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
-import type { ClassifiedMail } from "./mail";
+import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
+import type { WaConversation, WaIslandView } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
 import { t } from "../i18n/i18n";
 
@@ -69,6 +70,32 @@ export function whatsappCards(board: KanbanBoard | null): KanbanCard[] {
 export function mailCards(board: KanbanBoard | null): KanbanCard[] {
   return (board?.cards ?? []).filter((c) => c.kind === "email" && c.mail && OPEN_COLUMNS.includes(c.column));
 }
+
+/**
+ * As conversas com mensagens não lidas da ligação do WhatsApp (o que a pílula "WhatsApp · N novas"
+ * conta) que ainda não têm cartão no quadro. Sem elas o painel ficava vazio com a pílula contando.
+ */
+export function liveChats(view: WaIslandView | null | undefined, cards: readonly KanbanCard[]): WaConversation[] {
+  if (!view?.on || view.link.state !== "connected") return [];
+  const known = new Set(cards.map((c) => c.title.trim().toLocaleLowerCase("pt-BR")));
+  return view.conversations.filter((c) => c.unread > 0 && !known.has(c.name.trim().toLocaleLowerCase("pt-BR")));
+}
+
+/**
+ * Os e-mails não lidos da caixa (o que a pílula "E-mail · N não lidos" conta) que ainda não têm
+ * cartão no quadro, do mais novo ao mais antigo.
+ */
+export function unreadMails(data: Partial<MailCardData> | null | undefined, cards: readonly KanbanCard[]): MailMessage[] {
+  const messages = Array.isArray(data?.messages) ? data.messages : [];
+  const key = (sender: string, subject: string) => `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
+  const known = new Set(cards.filter((c) => c.mail).map((c) => key(c.mail!.sender, c.mail!.subject)));
+  return messages
+    .filter((m) => m.unread && !known.has(key(m.senderName, m.subject)) && !known.has(key(m.address, m.subject)))
+    .sort((a, b) => b.date - a.date);
+}
+
+/** O id de lista de uma conversa ou e-mail que vem da ligação ao vivo, e não do quadro. */
+export const LIVE_PREFIX = "live:";
 
 /** A frase de "desligado" da área de WhatsApp, ou `null` quando há conversas ou a cópia está aberta. */
 export function whatsappNote(board: KanbanBoard | null): string | null {

@@ -21,8 +21,8 @@ import { renderMarkdown } from "../views/markdown";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
-import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult } from "../core/mail";
-import { WHATSAPP_ID } from "../core/whatsapp";
+import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
+import { WHATSAPP_ID, WhatsApp, lastMessages, preview, previewParts, type WaConversation } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -40,6 +40,8 @@ import {
   agentRows,
   agentsNote,
   initials,
+  liveChats,
+  LIVE_PREFIX,
   mailAreaNote,
   mailCards,
   mailDate,
@@ -52,6 +54,7 @@ import {
   summarySections,
   triageRows,
   triageTag,
+  unreadMails,
   whatsappCards,
   whatsappNote,
   TRIAGE_FILTERS,
@@ -184,15 +187,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** O que estava escolhido continua escolhido se ainda existe; senão vai para o primeiro. */
   function keepSelection() {
-    const wa = whatsappCards(board);
-    if (!wa.some((c) => c.id === waSelected)) {
-      waSelected = wa[0]?.id ?? null;
+    const wa = [...whatsappCards(board).map((c) => c.id), ...liveWa().map(waLiveId)];
+    if (!wa.some((id) => id === waSelected)) {
+      waSelected = wa[0] ?? null;
       waMessages = null;
       waDraft = "";
     }
-    const mail = mailCards(board);
-    if (!mail.some((c) => c.id === mailSelected)) {
-      mailSelected = mail[0]?.id ?? null;
+    const mail = [...mailCards(board).map((c) => c.id), ...liveMail().map(mailLiveId)];
+    if (!mail.some((id) => id === mailSelected)) {
+      mailSelected = mail[0] ?? null;
       mailBody = null;
       mailError = null;
     }
@@ -216,8 +219,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadMailBody() {
+    if (mailBody) return;
     const card = mailCards(board).find((c) => c.id === mailSelected);
-    if (!card || mailBody) return;
+    if (!card) return loadLiveMailBody();
     const r = await PainelBridge.mailDetail(card);
     if (!shown || mailSelected !== card.id) return;
     if (r.ok) {
@@ -228,6 +232,35 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       mailError = r.error;
     }
     draw();
+  }
+
+  /** O corpo de um e-mail não lido que ainda não está no quadro (vem direto da caixa). */
+  async function loadLiveMailBody() {
+    const m = liveMail().find((x) => mailLiveId(x) === mailSelected);
+    if (!m) return;
+    const r = await MailBridge.detail(m);
+    if (!shown || mailSelected !== mailLiveId(m)) return;
+    mailBody = r;
+    mailError = r ? null : "Não foi possível ler este e-mail.";
+    draw();
+  }
+
+  // ── O que a pílula conta e o quadro ainda não tem ──
+
+  function liveWa(): WaConversation[] {
+    return liveChats(WhatsApp.view, whatsappCards(board));
+  }
+
+  function liveMail(): MailMessage[] {
+    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(board));
+  }
+
+  function waLiveId(c: WaConversation): string {
+    return LIVE_PREFIX + c.id;
+  }
+
+  function mailLiveId(m: MailMessage): string {
+    return LIVE_PREFIX + messageId(m);
   }
 
   function startTimer() {
@@ -407,6 +440,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return list;
   }
 
+  /** As mensagens que a ligação do WhatsApp já trouxe (as mais recentes), sempre como texto. */
+  function liveMessagesView(conv: WaConversation): HTMLElement {
+    const list = h("div", { class: "pn-messages", "aria-live": "polite" });
+    for (const m of lastMessages(conv, 50)) {
+      const who = m.fromMe ? t("You") : m.senderName || conv.name;
+      const { label, value } = previewParts(m);
+      const text = label === null ? value : value ? `${t(label)} · ${value}` : t(label);
+      list.append(h("div", { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
+        h("div", { class: "pn-bubble", text }),
+        h("div", { class: "pn-time", text: messageTime(m.date) }),
+      ));
+    }
+    return list;
+  }
+
   function draftView(card: KanbanCard): HTMLElement | null {
     const draft = shownDraft(card);
     if (draft === null) {
@@ -438,9 +486,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function drawWhatsapp(): HTMLElement {
     const cards = whatsappCards(board);
+    const live = liveWa();
     const why = whatsappNote(board);
     if (!loadedOnce) return empty(t("Loading…"));
-    if (!board?.available || cards.length === 0) return empty(why ?? "");
+    if ((!board?.available || cards.length === 0) && live.length === 0) return empty(why ?? "");
     const rows = cards.map((c) =>
       listRow(c.id === waSelected, () => {
         waSelected = c.id;
@@ -452,7 +501,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-title", text: c.title }),
       h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
       ));
+    for (const c of live) {
+      const last = c.messages[c.messages.length - 1];
+      const news = `${c.unread} ${c.unread === 1 ? "nova" : "novas"}`;
+      rows.push(listRow(waLiveId(c) === waSelected, () => {
+        waSelected = waLiveId(c);
+        waMessages = null;
+        waDraft = "";
+        draw();
+      },
+      h("div", { class: "pn-row-title", text: c.name }),
+      h("div", { class: "pn-row-sub", text: last ? `${news} · ${preview(last, c.isGroup)}` : news }),
+      ));
+    }
     const card = cards.find((c) => c.id === waSelected) ?? null;
+    const conv = card ? null : live.find((c) => waLiveId(c) === waSelected) ?? null;
     const list = pane("WhatsApp", ICONS.bubbleRound, h("div", { class: "pn-rows" }, ...rows));
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
@@ -460,6 +523,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (card.receipt) detail.append(h("div", { class: "pn-small", text: receiptLine(card.receipt) }));
       const draft = draftView(card);
       if (draft) detail.append(draft);
+    } else if (conv) {
+      detail.append(
+        h("div", { class: "pn-title", text: conv.name }),
+        liveMessagesView(conv),
+        h("div", { class: "pn-small", text: "Esta conversa ainda não está no quadro: responda pelo cartão do WhatsApp na ilha." }),
+      );
     } else {
       detail.append(empty(t("Choose a conversation.")));
     }
@@ -470,9 +539,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function drawMail(): HTMLElement {
     const cards = mailCards(board);
+    const live = liveMail();
     if (!loadedOnce) return empty(t("Loading…"));
     const why = mailAreaNote(mailState, board);
-    if (why !== null || cards.length === 0) return empty(why ?? t("No e-mail is waiting for you."));
+    if ((why !== null || cards.length === 0) && live.length === 0) return empty(why ?? t("No e-mail is waiting for you."));
     const rows = cards.map((c) =>
       listRow(c.id === mailSelected && mailMode === "message", () => {
         mailSelected = c.id;
@@ -485,6 +555,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-title", text: c.mail?.sender ?? c.title }),
       h("div", { class: "pn-row-sub", text: c.mail?.subject || c.title }),
       ));
+    for (const m of live) {
+      rows.push(listRow(mailLiveId(m) === mailSelected && mailMode === "message", () => {
+        mailSelected = mailLiveId(m);
+        mailBody = null;
+        mailError = null;
+        mailMode = "message";
+        draw();
+        void loadMailBody();
+      },
+      h("div", { class: "pn-row-title", text: senderName(m) }),
+      h("div", { class: "pn-row-sub", text: m.subject }),
+      ));
+    }
     const summaryBtn = actionButton(t("Summarize inbox"), () => void summarizeInbox(), "plain", PATHS.list, mailBusy !== null);
     const triageBtn = actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, mailBusy !== null);
     summaryBtn.classList.toggle("on", mailMode === "summary");
@@ -496,7 +579,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     else if (mailMode === "triage") detail.append(...triageView());
     else {
       const card = cards.find((c) => c.id === mailSelected) ?? null;
+      const message = card ? null : live.find((m) => mailLiveId(m) === mailSelected) ?? null;
       if (card) detail.append(...messageView(card));
+      else if (message) detail.append(...liveMailView(message));
       else detail.append(empty(t("Choose an e-mail.")));
     }
     return split(list, detail);
@@ -525,6 +610,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       deleteButton(() => void deleteMail(card)),
       actionButton(t("Open"), () => void mailAction(card, "open")),
       actionButton(t("Reply as draft"), () => void mailAction(card, "reply"), "primary"),
+    ));
+    return out;
+  }
+
+  /** Um e-mail não lido que ainda não está no quadro: lido direto da caixa, com Abrir e Responder. */
+  function liveMailView(m: MailMessage): HTMLElement[] {
+    const sender = senderName(m);
+    const out: HTMLElement[] = [
+      h("div", { class: "pn-title", text: m.subject || sender }),
+      h("div", { class: "pn-from" },
+        h("span", { class: "pn-avatar", text: initials(sender) }),
+        h("div", {},
+          h("div", { class: "pn-from-name", text: sender }),
+          h("div", { class: "pn-small", text: mailDate(m.date) }),
+        ),
+      ),
+    ];
+    if (mailError) out.push(h("div", { class: "pn-error", role: "alert", text: mailError }));
+    else if (mailBody) out.push(h("div", { class: "pn-mail-body", text: mailBody.text }));
+    else out.push(empty(t("Loading…")));
+    if (mailBody && mailBody.attachments.length > 0) {
+      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${mailBody.attachments.join(", ")}` }));
+    }
+    out.push(h("div", { class: "pn-actions" },
+      actionButton(t("Open"), () => void openLiveMail(m)),
+      actionButton(t("Reply as draft"), () => void replyLiveMail(m), "primary"),
     ));
     return out;
   }
@@ -787,6 +898,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function mailAction(card: KanbanCard, what: "reply" | "open") {
     const r = what === "reply" ? await PainelBridge.mailReply(card) : await PainelBridge.mailOpen(card);
     setFlash(r.ok ? (what === "reply" ? t("Reply draft opened. Nothing was sent.") : "") : r.error);
+  }
+
+  async function openLiveMail(m: MailMessage) {
+    try {
+      await MailBridge.openChecked(m);
+      setFlash("");
+    } catch (err) {
+      setFlash(String(err instanceof Error ? err.message : err));
+    }
+  }
+
+  async function replyLiveMail(m: MailMessage) {
+    await MailBridge.open(m, true);
+    if (shown) setFlash(t("Reply draft opened. Nothing was sent."));
   }
 
   async function deleteMail(card: KanbanCard) {
