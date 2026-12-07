@@ -4,7 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { emit, internals, sent } from "./tauri.mjs";
+import { emit, internals, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
   DEFAULT_URLS, IDLE_WHATSAPP, WHATSAPP_ID, WhatsApp, canSend, duration, initials, installError, installFailure, installStepLabel,
@@ -16,6 +16,8 @@ import { buildWhatsAppCard } from "../src/views/whatsapp.ts";
 import { pillDefinition } from "../src/core/pills.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
+
+beforeEach(resetCalls);
 
 installFakeDom();
 

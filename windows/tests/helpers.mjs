@@ -12,6 +12,18 @@ export const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** After the current I/O phase (setImmediate). */
 export const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+/**
+ * Waits until `condition()` is true, polling every 5 ms, and fails with the
+ * condition's text after `timeout` ms. Use it instead of sleeping a guessed time.
+ */
+export async function waitFor(condition, timeout = 3000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeout) throw new Error(`waitFor timed out: ${condition}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 /** The context a hub page gets, over the fake DOM's `root`. */
 export const makeCtxFor = (root) => () => ({ hero: () => root(), status: {}, navigate() {} });
 

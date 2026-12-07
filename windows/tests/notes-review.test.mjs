@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { tick as flush } from "./helpers.mjs";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, internals, sent } from "./tauri.mjs";
+import { calls, emit, internals, sent, resetCalls } from "./tauri.mjs";
 import { FlowBridge, notesForView, reviewCount } from "../src/core/flow.ts";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
 document.addEventListener = () => {};

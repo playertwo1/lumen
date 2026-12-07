@@ -3,12 +3,13 @@
 // no Rust (src-tauri/src/whatsapp/resposta.rs e kanban.rs); aqui se confere só o que a tela mostra
 // e o que ela manda de volta.
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
 

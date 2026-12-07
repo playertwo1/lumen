@@ -6,7 +6,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 

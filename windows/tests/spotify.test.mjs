@@ -5,7 +5,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { emit, sent } from "./tauri.mjs";
+import { emit, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
   IDLE_SPOTIFY, SPOTIFY_ID, Spotify, currentArtwork, desktopDances, formatTime, isAd, islandDances,
@@ -16,6 +16,8 @@ import { registerSpotifyHandlers } from "../src/island/spotify.ts";
 import { buildSpotifyCard, buildSpotifyPill } from "../src/views/spotify.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
+
+beforeEach(resetCalls);
 
 installFakeDom();
 
@@ -241,8 +243,9 @@ test("the idle card: not playing, or not installed with a way to get it", () => 
   Spotify.state = { ...IDLE_SPOTIFY };
   card.sync();
   assert.match(card.el.textContent, /Spotify not installed.*Get Spotify/);
+  const openedBefore = sent("spotify_open").length;
   card.el.find("BUTTON")[0].fire("click");
-  assert.ok(sent("spotify_open").length > 0);
+  assert.equal(sent("spotify_open").length, openedBefore + 1);
 
   setLanguage("fr");
   card.sync();

@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flush } from "./helpers.mjs";
-import ts from "typescript";
+import { flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
@@ -310,9 +309,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   assert.equal(deleteCalls().length, deletesBefore);
   assert.match(bulk().textContent, /Clique de novo/);
   bulk().fire("click");
-  await flush();
-  await new Promise((r) => setTimeout(r, 400));
-  await flush();
+  await waitFor(() => /1 mensagem movida para Excluídos/.test(page.textContent));
   assert.equal(deleteCalls().length, deletesBefore + 1);
   assert.equal(deleteCalls().at(-1).args.message.entryId, "3");
   assert.match(page.textContent, /1 mensagem movida para Excluídos/);
@@ -330,8 +327,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   groupClear().fire("click");
   assert.match(groupClear().textContent, /Apagar 1\? Clique de novo/);
   groupClear().fire("click");
-  await flush();
-  await new Promise((r) => setTimeout(r, 400));
+  await waitFor(() => deleteCalls().length > deletesBeforeGroup);
   await flush();
   assert.equal(deleteCalls().length, deletesBeforeGroup + 1);
 });

@@ -5,6 +5,16 @@
 /** Every command the island invoked, oldest first: [name, args]. */
 export const calls = [];
 
+/** Empties `calls`; the array stays the same object, so imports keep seeing it. */
+export function resetCalls() {
+  calls.length = 0;
+}
+
+/**
+ * Event name -> its latest handler. A second `listen` of the same event replaces
+ * the first on purpose: tests that mount a view again (phone-link, update) rely
+ * on the new view hearing the event alone, not on the old one as well.
+ */
 const listeners = new Map();
 
 export const internals = {

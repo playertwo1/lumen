@@ -2,6 +2,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
+import { waitFor } from "./helpers.mjs";
 
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
@@ -213,7 +214,7 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   const host = initialDom.root();
   pageCtx = {};
   await tasksPage(host, pageCtx);
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => host.textContent.includes("Alinhamento semanal"));
 
   assert.ok(host.textContent.includes("Google Calendar e Backup"));
   assert.ok(host.textContent.includes("Alinhamento semanal"));
@@ -228,14 +229,14 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   const confirmRestoreBtn = host.find("BUTTON").find((b) => b.textContent === "Confirmar restauração");
   assert.ok(confirmRestoreBtn);
   confirmRestoreBtn.fire("click");
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => sent("google_restore_backup").length === 1);
   assert.equal(sent("google_restore_backup").length, 1);
 
   // Abrir inspetor da tarefa e agendar no Calendar exige preview + confirmação
   const editBtn = host.querySelector(".tasks-edit-btn");
   assert.ok(editBtn);
   editBtn.fire("click");
-  await new Promise((r) => setTimeout(r, 10));
+  await waitFor(() => host.find("BUTTON").some((b) => b.textContent === "Agendar no Google Calendar"));
 
   const scheduleCalBtn = host.find("BUTTON").find((b) => b.textContent === "Agendar no Google Calendar");
   assert.ok(scheduleCalBtn);
@@ -246,7 +247,7 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   const confirmCalBtn = host.find("BUTTON").find((b) => b.textContent === "Confirmar evento no Calendar");
   assert.ok(confirmCalBtn);
   confirmCalBtn.fire("click");
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => sent("google_calendar_create_from_task").length === 1);
 
   const createdCalls = sent("google_calendar_create_from_task");
   assert.equal(createdCalls.length, 1);

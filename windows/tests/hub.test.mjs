@@ -3,7 +3,6 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { settle } from "./helpers.mjs";
 import { registerHooks } from "node:module";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 

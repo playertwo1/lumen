@@ -2,13 +2,14 @@
 // grava é o Rust (ajudantes/config.rs); aqui se confere o que a tela mostra, o que ela manda de volta,
 // que tudo vem desligado e que não há timer.
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
 

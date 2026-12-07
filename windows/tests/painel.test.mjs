@@ -2,11 +2,13 @@
 // abas com dados sintéticos. O que o Rust faz (o tamanho da janela, os comandos, a recusa de outra
 // janela) está testado em src-tauri/src/island.rs, painel/mod.rs e mail/painel.rs.
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { emit, internals } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
 
 const { root } = installFakeDom();
 document.addEventListener = () => {};
