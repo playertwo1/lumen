@@ -7,6 +7,7 @@
 
 import type { PhoneLinkService } from "../core/bridge";
 import { State } from "../core/state";
+import { timeAgo } from "../core/time-ago";
 import { t } from "../i18n/i18n";
 
 const obj = (id: string): Record<string, unknown> => (State.integrations[id]?.data ?? {}) as Record<string, unknown>;
@@ -17,13 +18,7 @@ const list = (id: string, key: string): Record<string, unknown>[] => {
 
 /** "just now", "5m", "2h", "3d": the shorthand the pills use. */
 export function ago(value: unknown, now = Date.now()): string {
-  const date = typeof value === "number" ? new Date(value) : new Date(String(value));
-  const secs = (now - date.getTime()) / 1000;
-  if (!Number.isFinite(secs)) return "";
-  if (secs < 60) return t("just now");
-  if (secs < 3600) return t("{n}m", { n: Math.floor(secs / 60) });
-  if (secs < 86400) return t("{n}h", { n: Math.floor(secs / 3600) });
-  return t("{n}d", { n: Math.floor(secs / 86400) });
+  return timeAgo(value, { now });
 }
 
 const money = (cents: unknown) => (Number(cents ?? 0) / 100).toFixed(2);

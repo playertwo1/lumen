@@ -4,6 +4,7 @@
 // chosen here, in the user's language. Nothing of a message is stored by the page either.
 
 import { N_, t } from "../i18n/i18n";
+import { timeAgo as sharedTimeAgo } from "./time-ago";
 
 export const WHATSAPP_ID = "integration_whatsapp";
 /** WhatsApp's own green: the pill keeps it whatever, like the brand. */
@@ -173,11 +174,7 @@ export function preview(m: WaMessage, isGroup: boolean): string {
 
 /** waTimeAgo: now, 5m, 3h, 2d. */
 export function timeAgo(ms: number, now = Date.now()): string {
-  const diff = (now - ms) / 1000;
-  if (diff < 60) return t("now");
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  return `${Math.floor(diff / 86400)}d`;
+  return sharedTimeAgo(ms, { now, justNow: t("now"), plainUnits: true });
 }
 
 /** WhatsAppStatus.label. */
