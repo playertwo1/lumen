@@ -349,6 +349,28 @@ test("a work event does not move the focus while a card is on screen", () => {
   assert.equal(State.focusId, "integration_n8n");
 });
 
+test("a tool event does not bring the island to the agent", () => {
+  State.setFocus("integration_n8n");
+  hook({ hook_event_name: "PreToolUse", session_id: "s1", coucou_agent: "antigravity", tool_name: "Bash", tool_input: { command: "ls" } });
+  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(task("agent_antigravity").state, "working");
+});
+
+test("a turn start does not move the focus while the island is open", () => {
+  State.setFocus("integration_n8n");
+  State.mode = "expanded";
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "s1", coucou_agent: "antigravity", prompt: "hi" });
+  assert.equal(State.focusId, "integration_n8n");
+});
+
+test("an agent in error does not hold the front", () => {
+  hook({ hook_event_name: "PreToolUse", session_id: "s1", coucou_agent: "codex", tool_name: "Bash", tool_input: { command: "ls" } });
+  State.updateTask("agent_codex", "error");
+  State.setFocus("agent_codex");
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "s2", coucou_agent: "antigravity", prompt: "hi" });
+  assert.equal(State.focusId, "agent_antigravity");
+});
+
 test("a tagged agent gets its own pill next to Claude Code's", () => {
   hook({ hook_event_name: "PreToolUse", cwd: "/p/proj", coucou_agent: "gemini", tool_name: "Bash", tool_input: { command: "ls" } });
   assert.equal(State.tasks[0].id, "agent_claude-desktop");

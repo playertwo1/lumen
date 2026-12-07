@@ -6,13 +6,16 @@ Quando um agente de código (Antigravity, Claude Code, Codex e outros) começa a
 
 ## Comportamento
 
-Quando chega `SessionStart`, `UserPromptSubmit` ou `PreToolUse` (perguntas incluídas) para a pílula de um agente, a ilha passa o foco para ela (`State.setFocus`). Não muda a view, não abre a ilha e não muda nada visual: revelar a ilha compacta continua como antes.
+Quando chega `SessionStart` ou `UserPromptSubmit` (início do turno) para a pílula de um agente, a ilha passa o foco para ela (`State.setFocus`). Não muda a view, não abre a ilha e não muda nada visual: revelar a ilha compacta continua como antes.
 
 O foco não muda quando:
 
-- a pílula em foco é outro agente trabalhando (estado diferente de `idle` e `finished`, fonte diferente de `n8n`): não se rouba de um agente ativo;
+- a ilha está aberta (`State.mode === "expanded"`);
+- a pílula em foco está ocupada (`working`, `thinking`, `searching`, `approval` ou `question`) e a fonte não é `n8n`: não se rouba de um agente ativo. Um agente em `error`, `ratelimit`, `idle` ou `finished` não bloqueia;
 - há cartão de permissão ou pergunta na tela (`pendingApproval`), ou um foco emprestado por um cartão (`focusBeforeApproval`): o cartão continua devolvendo o foco como hoje;
 - a ilha está pausada (o início do tratador já ignora o evento).
+
+`PreToolUse` não puxa o foco: o usuário pode olhar outra pílula enquanto o agente trabalha.
 
 Ao terminar (`Stop`, `SessionEnd`) o foco não volta sozinho.
 

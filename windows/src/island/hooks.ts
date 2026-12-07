@@ -115,6 +115,7 @@ function cancelStopTimer(id: string): boolean {
  * idle a character the others are still working. Keyed by the task, so a pill
  * that goes takes its sessions with it.
  */
+const BUSY_STATES = new Set(["working", "thinking", "searching", "approval", "question"]);
 const busySessions = new WeakMap<object, Map<string, number>>();
 const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending"]);
 // shortcut: a session killed without Stop or SessionEnd counts as busy for 10 min; upgrade to a liveness check if that shows.
@@ -587,15 +588,18 @@ function handleHook(island: Island, payload: HookPayload) {
   };
 
   /**
-   * A work event brings the island to the agent that is working. It never takes
-   * the front from another agent that is busy, nor while a card (or the focus a
-   * card borrowed) is on screen.
+   * The start of a turn (SessionStart, UserPromptSubmit) brings the island to the
+   * agent. Tool events do not: the user may be looking at another pill while the
+   * agent works. It never moves the front while the island is open, while a card
+   * (or the focus a card borrowed) is on screen, nor from another busy pill
+   * (working, thinking, searching, approval, question) that is not n8n.
    */
   const takeFront = () => {
+    if (State.mode === "expanded") return;
     if (State.pendingApproval || State.focusBeforeApproval != null) return;
     if (State.focusId === agentId) return;
     const current = State.tasks.find((x) => x.id === State.focusId);
-    if (current && current.source !== "n8n" && current.state !== "idle" && current.state !== "finished") return;
+    if (current && current.source !== "n8n" && BUSY_STATES.has(current.state)) return;
     State.setFocus(agentId);
   };
 
@@ -673,7 +677,6 @@ function handleHook(island: Island, payload: HookPayload) {
         surface("overview", true);
       } else {
         State.updateTask(agentId, "working");
-        takeFront();
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
         surface("overview", false);
       }
