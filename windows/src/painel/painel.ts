@@ -137,6 +137,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let mailSelected: string | null = null;
   let mailBody: MailBody | null = null;
   let mailError: string | null = null;
+  /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
+  let mailFailed: string | null = null;
   /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
   const deletedLive = new Set<string>();
   /** O que o painel de e-mail mostra à direita: a mensagem, o resumo da caixa ou a triagem. */
@@ -161,6 +163,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** O que a aba Conversas mostra da ligação do WhatsApp, e se há uma mudança esperando o campo de resposta largar o foco. */
   let waKey = "";
   let waDirty = false;
+  /** O envio de uma resposta da ligação em andamento (o segundo clique rápido não envia de novo). */
+  let sendingLive = false;
+  let liveSendBtn: HTMLButtonElement | null = null;
+  /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
+  let refreshSeq = 0;
+  let refreshKey = "";
+  /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
+  let messagesKey = "";
+  /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
+  let scrollEnd = true;
+  /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
+  let roundRows: AgentRow[] | null = null;
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
@@ -183,23 +197,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function refresh() {
     if (!shown) return;
+    const seq = ++refreshSeq;
     const [b, ms, pr] = await Promise.all([PainelBridge.board(), PainelBridge.mailState(), AjudantesBridge.propostas()]);
-    if (!shown) return;
+    if (!shown || seq !== refreshSeq) return;
     if (b.ok) board = b.value;
     proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     mailState = ms.ok ? ms.value : null;
+    const first = !loadedOnce;
     loadedOnce = true;
-    keepSelection();
-    // Quem está digitando a resposta não perde o cursor com a leitura de fundo.
-    if (!typing()) draw();
+    withRows(keepSelection);
+    // Só redesenha se os dados mudaram; quem está digitando a resposta não perde o cursor com a leitura de fundo.
+    const key = JSON.stringify([board, mailState, proposals]);
+    const changed = first || key !== refreshKey;
+    refreshKey = key;
+    if (changed && !typing()) draw();
     await Promise.all([loadMessages(), loadMailBody()]);
   }
 
   /** O que estava escolhido continua escolhido se ainda existe; senão vai para o primeiro. */
+  function withRows(fn: () => void) {
+    roundRows = currentRows();
+    try {
+      fn();
+    } finally {
+      roundRows = null;
+    }
+  }
+
   function keepSelection() {
     const wa = [...whatsappCards(board).map((c) => c.id), ...liveWa().map(waLiveId)];
     if (!wa.some((id) => id === waSelected)) {
       waSelected = wa[0] ?? null;
+      scrollEnd = true;
+      messagesKey = "";
       waMessages = null;
       waDraft = "";
       waReply = "";
@@ -211,8 +241,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       mailBody = null;
       mailError = null;
     }
-    const rows = currentRows();
+    const rows = roundRows ?? currentRows();
     if (!rows.some((r) => r.id === agentSelected) && !proposals.some((p) => p.id === agentSelected)) agentSelected = rows[0]?.id ?? proposals[0]?.id ?? null;
+  }
+
+  /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
+  function rowsKey(rows: AgentRow[]): string {
+    return rows
+      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.activity.join("\u0001")].join("\u0002"))
+      .join("\u0004");
   }
 
   function typing(): boolean {
@@ -225,8 +262,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!card) return;
     const r = await PainelBridge.messages(card);
     if (!shown || waSelected !== card.id) return;
+    const key = r.ok ? JSON.stringify(r.value) : "";
+    const same = waMessages !== null && r.ok && key === messagesKey;
     waMessages = r.ok ? r.value : null;
+    messagesKey = key;
     if (!r.ok) setFlash(r.error);
+    if (same) return;
+    // A conversa só rola para o fim quando chega mensagem nova.
+    scrollEnd = true;
     if (!typing()) draw();
   }
 
@@ -234,27 +277,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (mailBody) return;
     const card = mailCards(board).find((c) => c.id === mailSelected);
     if (!card) return loadLiveMailBody();
+    if (mailFailed === card.id) return;
     const r = await PainelBridge.mailDetail(card);
     if (!shown || mailSelected !== card.id) return;
     if (r.ok) {
       mailBody = r.value;
       mailError = null;
+      mailFailed = null;
     } else {
       mailBody = null;
       mailError = r.error;
+      mailFailed = card.id;
     }
-    draw();
+    if (area === "email" && !typing()) draw();
   }
 
   /** O corpo de um e-mail não lido que ainda não está no quadro (vem direto da caixa). */
   async function loadLiveMailBody() {
     const m = liveMail().find((x) => mailLiveId(x) === mailSelected);
     if (!m) return;
+    if (mailFailed === mailLiveId(m)) return;
     const r = await MailBridge.detail(m);
     if (!shown || mailSelected !== mailLiveId(m)) return;
     mailBody = r;
     mailError = r ? null : "Não foi possível ler este e-mail.";
-    draw();
+    mailFailed = r ? null : mailLiveId(m);
+    if (area === "email" && !typing()) draw();
   }
 
   // ── O que a pílula conta e o quadro ainda não tem ──
@@ -508,8 +556,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
   async function sendLive(conv: WaConversation) {
     const text = waReply;
-    if (WhatsApp.view.link.state !== "connected" || !canSend(text, WhatsApp.view.sending)) return;
-    const sent = await Bridge.whatsappSend(conv.id, text);
+    if (sendingLive || WhatsApp.view.link.state !== "connected" || !canSend(text, WhatsApp.view.sending)) return;
+    sendingLive = true;
+    if (liveSendBtn) liveSendBtn.disabled = true;
+    let sent: boolean | null;
+    try {
+      sent = await Bridge.whatsappSend(conv.id, text);
+    } finally {
+      sendingLive = false;
+    }
     if (!shown) return;
     if (sent) {
       if (waReply === text) waReply = "";
@@ -525,9 +580,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": "Responder no WhatsApp", spellcheck: true }) as HTMLTextAreaElement;
     field.value = waReply;
     const send = actionButton("Enviar", () => void sendLive(conv), "primary", undefined, true);
+    liveSendBtn = send;
     const sync = () => {
       waReply = field.value;
-      send.disabled = !connected || !canSend(waReply, WhatsApp.view.sending);
+      send.disabled = sendingLive || !connected || !canSend(waReply, WhatsApp.view.sending);
     };
     field.addEventListener("input", sync);
     // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
@@ -771,7 +827,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // ── Agentes ──
 
   function drawAgents(): HTMLElement {
-    const rows = currentRows();
+    const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
     if (why && proposals.length === 0) return empty(why);
     const list = rows.map((r) => {
@@ -922,14 +978,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function draw() {
     waDirty = false;
+    const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
     drawTabs();
     drawPills();
     drawFlash();
     clear(body);
     body.append(area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : drawAgents());
-    // A conversa abre na mensagem mais recente.
+    // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
-    if (thread) thread.scrollTop = thread.scrollHeight;
+    if (thread) {
+      thread.scrollTop = scrollEnd ? thread.scrollHeight : before;
+      scrollEnd = false;
+    }
   }
 
   // ── Ações ──
@@ -938,6 +998,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     area = next;
     if (next !== "whatsapp") markOpen(null);
     setFlash("");
+    mailFailed = null;
+    scrollEnd = true;
     draw();
     if (next === "email") void loadMailBody();
     if (next === "whatsapp") void loadMessages();
@@ -1037,14 +1099,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     mailBusy = "summary";
     setFlash("");
     draw();
+    let result: InboxSummaryResult | null = null;
+    let failure = "";
     try {
-      summary = await MailBridge.summarizeInbox(INBOX_LIMIT);
+      result = await MailBridge.summarizeInbox(INBOX_LIMIT);
     } catch (err) {
-      summary = null;
-      setFlash(String(err instanceof Error ? err.message : err));
+      failure = String(err instanceof Error ? err.message : err);
     }
     mailBusy = null;
-    if (shown) draw();
+    // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
+    if (!shown) return;
+    summary = result;
+    if (failure) setFlash(failure);
+    draw();
   }
 
   async function runTriage() {
@@ -1053,14 +1120,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     mailBusy = "triage";
     setFlash("");
     draw();
+    let result: ClassifyResult | null = null;
+    let failure = "";
     try {
-      triage = await MailBridge.classify(INBOX_LIMIT);
+      result = await MailBridge.classify(INBOX_LIMIT);
     } catch (err) {
-      triage = null;
-      setFlash(String(err instanceof Error ? err.message : err));
+      failure = String(err instanceof Error ? err.message : err);
     }
     mailBusy = null;
-    if (shown) draw();
+    if (!shown) return;
+    triage = result;
+    if (failure) setFlash(failure);
+    draw();
   }
 
   async function openTriage(item: ClassifiedMail) {
@@ -1136,8 +1207,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     shown = next;
     isolate(next);
     if (next) {
-      area = area === "agentes" && currentRows().length === 0 ? "whatsapp" : area;
-      draw();
+      withRows(() => {
+        area = area === "agentes" && (roundRows ?? []).length === 0 ? "whatsapp" : area;
+        scrollEnd = true;
+        draw();
+      });
       startTimer();
       void refresh();
       return;
@@ -1156,6 +1230,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     mailSelected = null;
     mailBody = null;
     mailError = null;
+    mailFailed = null;
+    messagesKey = "";
+    refreshKey = "";
+    scrollEnd = true;
+    sendingLive = false;
+    liveSendBtn = null;
     mailMode = "message";
     summary = null;
     triage = null;
@@ -1197,12 +1277,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
       const rows = currentRows();
-      const key = JSON.stringify([rows, State.pendingApproval?.requestId ?? null, agentSelected]);
+      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (agentSelected ?? "");
       if (key !== agentsKey) {
         agentsKey = key;
-        keepSelection();
-        if (area === "agentes") draw();
-        else drawTabs();
+        roundRows = rows;
+        try {
+          keepSelection();
+          if (area === "agentes") draw();
+          else drawTabs();
+        } finally {
+          roundRows = null;
+        }
       }
       // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
       const wa = WhatsApp.view;

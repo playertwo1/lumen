@@ -179,9 +179,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const reload = () => {
     if (!left) void AvisosBridge.view().then(show);
   };
-  await onEvent("proativo-changed", reload);
+  const unlisten = await onEvent("proativo-changed", reload);
   reload();
   ctx.onLeave = () => {
     left = true;
+    unlisten();
   };
 }

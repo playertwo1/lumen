@@ -118,6 +118,9 @@ export class Island {
   private miniGrid!: HTMLElement;
   private clockEl!: HTMLElement;
   private clockTimer?: number;
+  /** The timer that closes the note on screen, and which note it belongs to. */
+  private noteTimer?: number;
+  private noteSeq = 0;
   /** The closed island's one line (core/closed.ts), and what it last showed. */
   private closedEl!: HTMLElement;
   private closedDot!: HTMLElement;
@@ -621,6 +624,7 @@ export class Island {
     if (mode === "hidden") this.updateClosed();
     else this.closedEl.classList.remove("on");
     if (mode === "compact") this.lastCompactW = this.targetSize().w;
+    this.syncClockTimer();
     this.scheduleClosedLife();
     this.updateWindowCollapsed();
     this.animateGeometry(modeOrder(mode) < modeOrder(prev));
@@ -1101,11 +1105,7 @@ export class Island {
       }
       Sound.play("error");
       if (outcome !== "copied") return;
-      State.noteMessage = t("Copied: paste it into the session's terminal.");
-      this.alert("note");
-      window.setTimeout(() => {
-        if (State.mode === "expanded" && State.view === "note") this.collapse();
-      }, 4000);
+      this.showNote(t("Copied: paste it into the session's terminal."), 4000, "alert", () => this.collapse());
     });
   }
 
@@ -1148,15 +1148,9 @@ export class Island {
         if (State.droppedFile?.path !== path) return;
         State.droppedFileReady = false;
         UploadSeq.deactivate();
-        State.noteMessage = String(err).replace(/^Error:\s*/, "");
         this.engine.animateMorph(0);
-        this.setView("note");
+        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () => this.setView(State.defaultView()));
         Sound.play("error");
-        window.setTimeout(() => {
-          // Only the note still on screen: setView would reopen a folded island
-          // and replace a view the user opened since.
-          if (State.mode === "expanded" && State.view === "note") this.setView(State.defaultView());
-        }, 2400);
       });
   }
 
@@ -1183,10 +1177,24 @@ export class Island {
       State.noteMessage = String(err).replace(/^Error:\s*/, "");
       Sound.play("error");
     }
-    this.setView("note");
-    window.setTimeout(() => {
-      if (State.mode === "expanded" && State.view === "note") this.setView(State.defaultView());
-    }, 2400);
+    this.showNote(State.noteMessage, 2400, "view", () => this.setView(State.defaultView()));
+  }
+
+  /**
+   * Shows a note and closes it after `ms`. The timer is remembered: a newer note
+   * cancels the older one, and a note replaced by another view is left alone
+   * (closing it would reopen a folded island or replace a view opened since).
+   */
+  private showNote(message: string, ms: number, how: "alert" | "view", close: () => void) {
+    State.noteMessage = message;
+    if (how === "alert") this.alert("note");
+    else this.setView("note");
+    window.clearTimeout(this.noteTimer);
+    const seq = ++this.noteSeq;
+    this.noteTimer = window.setTimeout(() => {
+      if (seq !== this.noteSeq) return;
+      if (State.mode === "expanded" && State.view === "note") close();
+    }, ms);
   }
 
   /**
@@ -2351,6 +2359,7 @@ export class Island {
 
   /** The clock sits in the middle of the compact island, where the notch is on a Mac. */
   private updateClock(hasContextualCenter?: boolean) {
+    this.syncClockTimer();
     this.updateClosed();
     const resolvedCenter = hasContextualCenter ?? (this.syncCompactCenter() != null);
     const on = State.mode === "compact" && State.settings.showClock && !resolvedCenter;
@@ -2378,8 +2387,21 @@ export class Island {
     this.fsm.homeToPetitDelay = State.settings.autoCloseInterval;
     this.fsm.openOnHover = State.settings.openOnHover;
     State.notify();
-    // ponytail: one timer for the life of the window; a minute is the clock's finest tick.
-    this.clockTimer ??= window.setInterval(() => this.updateClock(), 10_000);
+    this.syncClockTimer();
+  }
+
+  /**
+   * The clock ticks only while the compact island shows it (0 % CPU when hidden):
+   * the interval exists in that mode alone and is cleared everywhere else.
+   */
+  private syncClockTimer() {
+    const need = State.mode === "compact" && State.settings.showClock;
+    if (need && this.clockTimer === undefined) {
+      this.clockTimer = window.setInterval(() => this.updateClock(), 10_000);
+    } else if (!need && this.clockTimer !== undefined) {
+      window.clearInterval(this.clockTimer);
+      this.clockTimer = undefined;
+    }
   }
 
   get panelSize() {
