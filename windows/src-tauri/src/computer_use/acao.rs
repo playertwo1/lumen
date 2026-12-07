@@ -26,7 +26,6 @@ use super::adaptador::{self, AgentDesktop, ErroAdaptador, Gesto, Janela, Localiz
 use super::autorizacao::{self, Config};
 use super::bloqueio::{self, Bloqueio, Cofre};
 use super::resultado::{Desfecho, ResultadoAcao, Via};
-use crate::mochi::permissions::PermissionDecision;
 use crate::mochi::registry::{
     Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
@@ -260,16 +259,6 @@ fn texto_dos_passos(p: &Pedido) -> bool {
 }
 
 const MSG_OCUPADO: &str = "já há uma sequência de controle do PC em andamento; só uma por vez controla o mouse e o teclado. Espere ela terminar ou peça ao dono para cancelar";
-
-/// Cada pedido de controle do PC pede o clique do dono: "sempre permitir" não vale para esta ferramenta.
-pub fn decisao_vale(d: PermissionDecision) -> Result<(), ToolError> {
-    if d == PermissionDecision::AlreadyAlwaysAllowed {
-        return Err(ToolError::PermissionDenied(
-            "controlar o PC pede o clique do dono a cada pedido; \"sempre permitir\" não vale para esta ferramenta".into(),
-        ));
-    }
-    Ok(())
-}
 
 // ── Uma sequência por vez ─────────────────────────────────────────────────────
 
@@ -960,7 +949,6 @@ fn dry_run(args: &Value) -> Result<String, ToolError> {
 fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
     Box::pin(async move {
         tokio::task::spawn_blocking(move || {
-            decisao_vale(ctx.permit_decision())?;
             let pedido = planejar(&args)?;
             // Lida do disco de novo a cada passo: desligar a chave vale na hora.
             rodar(&pedido, &|| autorizacao::carregar_de(&autorizacao::arquivo()), &adaptador::LocalizadorReal, &adaptador::ProcessoReal, &bloqueio::CofreReal, &TRAVA, &FALHAS, &|| ctx.is_cancelled())
@@ -1675,13 +1663,6 @@ mod tests {
         assert!(crate::mochi::registry::validate_schema(&def.input_schema, &extra).is_err());
         let sem_passos = json!({"app": "Notepad", "passos": []});
         assert!(crate::mochi::registry::validate_schema(&def.input_schema, &sem_passos).is_err());
-    }
-
-    #[test]
-    fn sempre_permitir_nao_vale_para_controlar_o_pc() {
-        assert!(decisao_vale(PermissionDecision::AllowedOnce).is_ok());
-        assert!(decisao_vale(PermissionDecision::AllowedAlways).is_ok());
-        assert!(matches!(decisao_vale(PermissionDecision::AlreadyAlwaysAllowed), Err(ToolError::PermissionDenied(m)) if m.contains("a cada pedido")));
     }
 
     // ── M5.7: um teste por caso ──
