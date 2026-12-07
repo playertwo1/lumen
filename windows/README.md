@@ -391,6 +391,25 @@ API key), and change the port of Coucou's webhook (47823).
   opens WhatsApp Web in the browser, at the same chat.
 - You type the path to your own GOWA binary instead of picking it.
 
+## Comandos do PC (Lumen, Windows)
+
+O assistente do Lumen controla o Windows por APIs nativas, sem montar PowerShell por texto. Cada ferramenta confere o estado depois de agir e devolve o valor final; o que não dá para fazer vira erro com o motivo, nunca um valor inventado. A pausa rápida corta também os pedidos pelo MCP.
+
+- **Volume e mudo** (`audio`): volume de 0 a 100 e mudo; valor fora da faixa é recusado.
+- **Brilho** (`brilho`): tela interna do notebook; monitor externo só se responder por DDC/CI, senão "indisponível neste monitor".
+- **Apps** (`apps`): lista os aplicativos instalados e abre só um escolhido dessa lista, nunca um caminho ou comando vindo do pedido. Nome ambíguo pede escolha; apps da Store também abrem.
+- **Janelas** (`janelas`): lista, move, redimensiona, minimiza e põe 2 ou 3 janelas lado a lado, com "desfazer" da última organização. Janela de administrador vira erro claro.
+- **Mídia** (`midia`): tocar, pausar, próxima e anterior, só na sessão de mídia ativa do Windows; sem player, responde isso e não abre nada.
+- **Energia**: bloquear a tela pede confirmação; suspender, reiniciar e desligar pedem clique toda vez, com aviso de trabalho não salvo. Negar ou deixar expirar não faz nada. A suspensão só aparece em PC com S3.
+
+### Botões de comando na pílula
+
+Ao passar o mouse na pílula, o botão de raio da barra do ditado troca para a barra de comandos (e "voltar" retorna ao ditado). São 12 botões: mídia (anterior, tocar, pausar, próxima), volume (−10, +10, mudo), brilho (30% e 100%), janelas (lado a lado de Codex, Claude Code e Antigravity já abertos; desfazer) e bloquear tela. Cada um chama a mesma ferramenta que o chat chamaria, pelas mesmas permissões, e o clique entra no registro local. Ação de risco continua pedindo o cartão de confirmação. Em **Ditado → Ajustes → Botões de comando** você liga, desliga e reordena os botões.
+
+### Comando de voz
+
+**Ctrl+Alt+V** (trocável em **Notch → Atalhos**) escuta uma frase, transcreve com o modelo de ditado local e a interpreta sem IA, por exemplo "brilho a 20%", "tirar som" e "volta o som".
+
 ## Controle do PC (Lumen, Windows)
 
 O Lumen pode ler, clicar e digitar em aplicativos que você autorizar, pela acessibilidade do Windows, usando o [Agent Desktop](https://github.com/lahfir/agent-desktop) (instalado à parte; sem ele nada é tentado). Tudo vem **desligado**:
