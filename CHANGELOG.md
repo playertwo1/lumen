@@ -1,5 +1,12 @@
 # Changelog
 
+## Windows 0.7.54 — 7 de dezembro de 2026 *(Lumen)*
+
+Reúne a J11.4 (PR #82) e o painel das não lidas (PR #83). A #84 e a reestruturação do roadmap só mudam documentação.
+
+- **J11.4, sessão delegada no quadro:** a sessão que o chat delega aparece no kanban e vai para Feito pelo hook, sem você mexer.
+- **Painel das não lidas:** quando a pílula mostra "WhatsApp · N novas" ou "E-mail · N não lidos", o painel grande lista as mesmas conversas e e-mails, mesmo com o quadro vazio.
+
 ## Windows 0.7.53 — 7 de dezembro de 2026 *(Lumen; validação real pendente: CP16 e CP17)*
 
 Reúne a J16, navegação web (PRs #75 e #76), a J17, conferência (PR #78), e a remoção da placa ESP32 (PR #79). A #77 só atualiza documentação.
