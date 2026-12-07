@@ -186,9 +186,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const reload = () => {
     if (!left) void RotinasBridge.view().then(show);
   };
-  await onEvent("rotinas-changed", reload);
+  const unlisten = await onEvent("rotinas-changed", reload);
   reload();
   ctx.onLeave = () => {
     left = true;
+    unlisten();
   };
 }

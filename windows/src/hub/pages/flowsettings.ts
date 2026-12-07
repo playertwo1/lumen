@@ -15,6 +15,51 @@ import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, numb
 const modelState = (models: ModelsStatus, which: SpeechModelWeights): ModelState =>
   (which === "whisper" ? models.whisper : models.parakeet) ?? { state: "missing" };
 
+/** Quem escuta "speech-models" nesta página: um só ouvinte do Tauri por página, removido ao sair. */
+interface ModelsListeners {
+  subs: Set<{ el: HTMLElement; seen: boolean; handle: (models: ModelsStatus) => void }>;
+  stop: () => void;
+}
+const modelsListeners = new WeakMap<HubContext, ModelsListeners>();
+
+function listenModels(ctx: HubContext, sub: { el: HTMLElement; seen: boolean; handle: (models: ModelsStatus) => void }) {
+  let shared = modelsListeners.get(ctx);
+  if (!shared) {
+    const subs: ModelsListeners["subs"] = new Set();
+    let off: (() => void) | null = null;
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      subs.clear();
+      off?.();
+      off = null;
+      if (modelsListeners.get(ctx) === shared) modelsListeners.delete(ctx);
+    };
+    shared = { subs, stop };
+    modelsListeners.set(ctx, shared);
+    void onEvent<ModelsStatus>("speech-models", (models) => {
+      for (const s of [...subs]) {
+        if (s.el.isConnected) s.seen = true;
+        else if (s.seen) {
+          subs.delete(s);
+          continue;
+        } else continue;
+        s.handle(models);
+      }
+      if (subs.size === 0) stop();
+    }).then((unlisten) => {
+      if (stopped) unlisten();
+      else off = unlisten;
+    });
+    const prev = ctx.onLeave;
+    ctx.onLeave = () => {
+      prev?.();
+      stop();
+    };
+  }
+  shared.subs.add(sub);
+}
+
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(ctx: HubContext, onReady?: () => void, which: SpeechModelWeights = "parakeet"): HTMLElement {
   const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
@@ -51,12 +96,15 @@ export function modelsControl(ctx: HubContext, onReady?: () => void, which: Spee
     }
   };
   draw(ctx.status.models);
-  void onEvent<ModelsStatus>("speech-models", (models) => {
-    if (!el.isConnected) return;
-    const wasReady = modelState(ctx.status.models, which).state === "ready";
-    ctx.status.models = models;
-    draw(models);
-    if (!wasReady && modelState(models, which).state === "ready") onReady?.();
+  listenModels(ctx, {
+    el,
+    seen: false,
+    handle: (models) => {
+      const wasReady = modelState(ctx.status.models, which).state === "ready";
+      ctx.status.models = models;
+      draw(models);
+      if (!wasReady && modelState(models, which).state === "ready") onReady?.();
+    },
   });
   return el;
 }

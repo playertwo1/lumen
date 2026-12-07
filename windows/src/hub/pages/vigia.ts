@@ -216,9 +216,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       show(r);
     });
   };
-  await onEvent("vigia-changed", reload);
+  const unlisten = await onEvent("vigia-changed", reload);
   reload();
   ctx.onLeave = () => {
     left = true;
+    unlisten();
   };
 }
