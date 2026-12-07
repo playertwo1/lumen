@@ -59,9 +59,7 @@ where
         return raw.to_string();
     }
     let system = system(style, app, words);
-    let user = format!("<dictation>
-{raw}
-</dictation>");
+    let user = format!("<dictation>\n{raw}\n</dictation>");
     finish(complete(system, user).await, raw)
 }
 
@@ -182,9 +180,7 @@ mod tests {
             assert_eq!(out, "On se voit à 4 h.", "{engine:?}");
             assert_eq!(calls.len(), 1, "{engine:?}");
             assert!(calls[0].0.contains("pasted in Outlook"));
-            assert_eq!(calls[0].1, format!("<dictation>
-{RAW}
-</dictation>"));
+            assert_eq!(calls[0].1, format!("<dictation>\n{RAW}\n</dictation>"));
         }
     }
 
