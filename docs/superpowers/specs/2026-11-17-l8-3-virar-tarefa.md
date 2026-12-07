@@ -1,7 +1,7 @@
 # Spec — L8.3: Anotador, botão "Virar tarefa" nas ações
 
 **Data:** 2026-11-17  
-**Fase:** [L8 — Ajustes do uso real](../../roadmap/l8-ajustes-uso-real.md) (`L8.3`)  
+**Fase:** [L8 — Ajustes do uso real](../../arquivadas/etapas/l8-ajustes-uso-real.md) (`L8.3`)  
 **Branch/Worktree:** `feat/l8-notes` (`coucou-l8-notes`)
 
 ## 1. Problema

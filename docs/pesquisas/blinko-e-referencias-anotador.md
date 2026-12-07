@@ -1,6 +1,6 @@
 # Pesquisa de referência — Blinko e outros projetos para o Lúmen
 
-Escopo: produto e padrões técnicos do Anotador; não instruções para instalar ou copiar dependências. Baseline do Lúmen: [`c7e8185a`](https://github.com/playertwo1/lumen/commit/c7e8185a237f9e821ca4a818a9b5564a3449bd8a). [Spec](../superpowers/specs/2026-12-03-anotador-inbox-busca.md) · [Roadmap](../roadmap/anotador-inbox-busca.md).
+Escopo: produto e padrões técnicos do Anotador; não instruções para instalar ou copiar dependências. Baseline do Lúmen: [`c7e8185a`](https://github.com/playertwo1/lumen/commit/c7e8185a237f9e821ca4a818a9b5564a3449bd8a). [Spec](../superpowers/specs/2026-12-03-anotador-inbox-busca.md) · [Roadmap](../arquivadas/etapas/anotador-inbox-busca.md).
 
 ## Blinko — fonte principal
 

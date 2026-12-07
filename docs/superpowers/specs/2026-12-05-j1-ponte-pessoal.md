@@ -1,6 +1,6 @@
 # J1 — Ponte pessoal e leitura do WhatsApp (spec e plano curtos)
 
-Etapa J, fase J1. Índice: [J1](../../roadmap/ajudante/J1-ponte-pessoal-leitura.md). Decisões: D1, D2, D12, D23, D24 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J1.1, J1.2, J1.3, J1.4, J1.7) e, na seção "Parte B" no fim, a **parte B** (J1.5, J1.6, J1.8).
+Etapa J, fase J1. Índice: [J1](../../arquivadas/etapas/ajudante/J1-ponte-pessoal-leitura.md). Decisões: D1, D2, D12, D23, D24 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J1.1, J1.2, J1.3, J1.4, J1.7) e, na seção "Parte B" no fim, a **parte B** (J1.5, J1.6, J1.8).
 
 ## J1.1 — Como rodar a 2ª instância da ponte (decisão)
 

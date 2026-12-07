@@ -1,6 +1,6 @@
 # OpenBot no Lúmen 01: Cartões de ação com prévia e recibo
 
-**Status:** primeira rodada implementada (2026-12-04): leitura de CI e ação simulada, só com fixtures e atrás de flag; consulta real ao GitHub fica para outra rodada. Ver [roadmap](../../roadmap/openbot-01-cartoes-de-acao.md). **Plataforma:** Windows. **Dependência:** Nenhuma etapa deste recorte. Verifique os checkpoints atuais do fork antes de iniciar.
+**Status:** primeira rodada implementada (2026-12-04): leitura de CI e ação simulada, só com fixtures e atrás de flag; consulta real ao GitHub fica para outra rodada. Ver [roadmap](../../arquivadas/etapas/openbot-01-cartoes-de-acao.md). **Plataforma:** Windows. **Dependência:** Nenhuma etapa deste recorte. Verifique os checkpoints atuais do fork antes de iniciar.
 
 ## Objetivo
 

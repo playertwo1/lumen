@@ -1,6 +1,6 @@
 # J9a — Resumo do dia, vigias, antes do compromisso e CI (J9.1 a J9.4 e J9.9)
 
-> Fase: [J9](../../roadmap/ajudante/J9-resumo-vigias.md). Decisões: D10, D19, D22, D23, D25, D35 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Rotinas e guardas do laço (J9.5 a J9.8) são a parte B, em outro PR.
+> Fase: [J9](../../arquivadas/etapas/ajudante/J9-resumo-vigias.md). Decisões: D10, D19, D22, D23, D25, D35 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Rotinas e guardas do laço (J9.5 a J9.8) são a parte B, em outro PR.
 
 ## O que entra
 Um módulo novo `windows/src-tauri/src/vigia/` e a página "Resumo e vigias" no Hub. Tudo vem **desligado**; o dono liga no Hub.

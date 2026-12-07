@@ -11,7 +11,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 ## Antes de agir, leia nesta ordem
 
 1. [docs/STATE-FORK.md](docs/STATE-FORK.md): estado atual, pendências e próxima ação.
-2. [docs/ROADMAP-FORK.md](docs/ROADMAP-FORK.md): índice das etapas, com onde cada uma está e um resumo. Depois abra **só** o arquivo da etapa em que vai trabalhar.
+2. [docs/ROADMAP-FORK.md](docs/ROADMAP-FORK.md): o roadmap, **o único lugar com o que falta fazer**, em ordem (release, validação real, J8, decisões do dono, pendências técnicas, trabalho novo, pausadas e ideias). O detalhe de cada etapa (roteiros e evidências) está no arquivo dela em `docs/arquivadas/`; abra só o que o item do roadmap aponta.
 3. [CLAUDE.md](CLAUDE.md): mapa do código e regras herdadas do original.
 4. Antes de código com UX ou comportamento novo: uma spec curta em `docs/superpowers/specs/` e um plano em `docs/superpowers/plans/`.
 
@@ -24,8 +24,8 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | `windows/tests/`, `windows/synthetic/` | Testes e app sintético de validação |
 | `relay/`, `android/relay/` | Workers do Cloudflare (relay sem estado e a caixa de correio do sync) |
 | `docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md` | Protocolo de ligação com o celular, base do sync com a Segunda Mente |
-| `docs/roadmap/` | Um arquivo por etapa **aberta, pausada ou a fazer**; a etapa J (Lumen ajudante) tem índice em `ajudante.md` e um arquivo por fase em `ajudante/`; `validacao-real.md` é a lista única, em ordem, do que ainda espera teste real do dono |
-| `docs/arquivadas/` | O que já passou: etapas concluídas (`etapas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas concluídas (`superpowers/`) |
+| `docs/arquivadas/` | O registro do que já foi feito: etapas implementadas (`etapas/`, a etapa J em `etapas/ajudante.md` e `etapas/ajudante/`), fases pausadas guardadas como referência (`pausadas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas e ideias parqueadas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas antigas (`superpowers/`). Nada pendente mora aqui: o que falta está no ROADMAP-FORK |
+| `docs/release-checklist.md` | Os passos para publicar uma versão Windows |
 | `docs/questionario/` | Decisões tomadas por questionário com o dono que ainda guiam etapas abertas |
 | `docs/superpowers/` | Specs e planos das etapas abertas ou pausadas |
 | `NotchBuddy/`, `android/`, `linux/` e os demais `docs/*.md` em inglês | Código e documentação do original (Mac, Android do Coucou, Linux); o fork não mexe sem pedido |
@@ -54,7 +54,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 3. Spec e plano em `docs/superpowers/` antes de UX ou comportamento novo, com arquivos, interfaces, testes, aceite e rollback de migração quando houver.
 4. A menor mudança que cumpre o aceite, com testes proporcionais à lógica alterada (TDD na Fase 2B).
 5. Ao concluir: testes sintéticos, nova versão publicada no GitHub para o dono testar no uso real (autorização recorrente de 2026-11-12) e um commit por subetapa. Registrar versão, ambiente e resultados sem segredos, prompts ou caminhos pessoais. Checkpoints reais ficam abertos até o relato do dono.
-6. Ao fechar uma etapa: mover o arquivo de `docs/roadmap/` para `docs/arquivadas/etapas/` (e as specs/planos dela para `docs/arquivadas/superpowers/`), atualizar a linha no ROADMAP-FORK e o STATE.
+6. O roadmap é um arquivo só. Uma etapa nova entra no [ROADMAP-FORK](docs/ROADMAP-FORK.md) como itens com caixa; o detalhe dela (subfases, roteiros, evidências) vai num arquivo em `docs/arquivadas/etapas/` quando a implementação sai, e o que sobrar (teste real, decisão, pendência técnica) continua como linha no ROADMAP-FORK, com link para esse arquivo. Atualizar também o STATE.
 7. Legenda das caixas: `[ ]` pendente; `[x]` feito com a evidência exigida. Implementado sem validação manual: marcar o código como feito e deixar a caixa de runtime vazia. Etapa condicional só vira N/A com a evidência registrada. Esforço: P pequeno, M médio, G grande; M e G se dividem antes de implementar.
 
 ## Regras das fases M e da etapa J (Lumen assistente)
@@ -86,4 +86,4 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 
 - `origin` = `playertwo1/lumen`, o repositório próprio do Lumen desde a 0.6.18, é o único destino de push. `fork` = `playertwo1/coucou`, o fork antigo: os apps até a 0.6.17 procuram atualização lá, então ele só recebe a release ponte 0.6.18. `upstream` = `Louis-CFM/coucou` serve só para `fetch`/`merge`; nunca enviar para ele.
 - Trabalhe numa branch (`codex/…`, `feat/…`, `docs/…`) ou numa worktree, e integre na `main` com merge depois dos testes. Apague a branch e a worktree depois do merge.
-- Releases `windows-vX.Y.Z` seguem o [checklist de release](docs/roadmap/release-checklist.md) e entram no [registro de releases](docs/arquivadas/releases/releases-windows.md). Nenhuma release usa o nome ou os assets do Coucou depois da L1.
+- Releases `windows-vX.Y.Z` seguem o [checklist de release](docs/release-checklist.md) e entram no [registro de releases](docs/arquivadas/releases/releases-windows.md). Nenhuma release usa o nome ou os assets do Coucou depois da L1.

@@ -81,7 +81,7 @@
 - [ ] Celular desligado durante 3 alterações; ao religar, ele recebe tudo sem duplicar.
 - [ ] "Próxima faixa" falada na placa troca a música no PC, com o PC fora da rede da placa (hotspot).
 - [ ] Conferência de logs e do broker (MQTTX): nenhum texto claro de tarefa e nenhum segredo.
-- [ ] Release seguindo o [checklist](../../roadmap/release-checklist.md), com o pedido do dono.
+- [ ] Release seguindo o [checklist](../../release-checklist.md), com o pedido do dono.
 
 ## L10.7 — Uso e agentes por MQTT
 

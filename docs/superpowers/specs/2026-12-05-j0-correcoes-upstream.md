@@ -1,6 +1,6 @@
 # J0 — Correções do upstream (spec curta)
 
-Etapa J, fase J0. Três commits do `upstream` (Louis-CFM/coucou) entram um a um por cherry-pick, sem merge (D15). Índice: [J0](../../roadmap/ajudante/J0-correcoes-upstream.md).
+Etapa J, fase J0. Três commits do `upstream` (Louis-CFM/coucou) entram um a um por cherry-pick, sem merge (D15). Índice: [J0](../../arquivadas/etapas/ajudante/J0-correcoes-upstream.md).
 
 ## O que entra
 

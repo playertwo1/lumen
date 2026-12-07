@@ -1,6 +1,6 @@
 # J7 — Chat "Mensagem para você mesmo" (spec e plano curtos)
 
-**Fase:** J7 da etapa J ([índice](../../roadmap/ajudante.md), [fase](../../roadmap/ajudante/J7-chat-proprio.md)). **Decisões:** D3, D4, D23, D25, D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md). **Par na ponte:** PR `playertwo1/whatsapp-pj-mcp#11`.
+**Fase:** J7 da etapa J ([índice](../../arquivadas/etapas/ajudante.md), [fase](../../arquivadas/etapas/ajudante/J7-chat-proprio.md)). **Decisões:** D3, D4, D23, D25, D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md). **Par na ponte:** PR `playertwo1/whatsapp-pj-mcp#11`.
 
 ## Objetivo
 O chat do dono consigo mesmo no WhatsApp pessoal vira o painel do ajudante: recebe os avisos da J6, responde pedidos curtos e aprova ações respondendo com números (PIN no risco alto). **É a única exceção em que o Lumen envia sozinho, e só para o número do próprio dono.** Para qualquer outra pessoa nada muda: rascunho com clique no Approval Gate.

@@ -2,12 +2,12 @@
 
 Estudo de 2026-12-06. Somente documentação e pesquisa: nada foi instalado, nenhum serviço rodou e nenhum código mudou. A decisão é do dono (J13.3).
 
-Contexto: [J13 — Memória](../../roadmap/ajudante/J13-memoria.md), condicional ao CP8. Regras da fase: tudo local, opcional e desligado por padrão; memória é contexto, não permissão; sem chave de API paga obrigatória e sem modelo local ([AGENTS.md](../../../AGENTS.md)).
+Contexto: [J13 — Memória](../../arquivadas/etapas/ajudante/J13-memoria.md), condicional ao CP8. Regras da fase: tudo local, opcional e desligado por padrão; memória é contexto, não permissão; sem chave de API paga obrigatória e sem modelo local ([AGENTS.md](../../../AGENTS.md)).
 
 ## Como a busca funciona hoje (o que a memória precisaria superar)
 
 - **Tarefas:** `tarefas_buscar` (`windows/src-tauri/src/tasks/ferramentas.rs`) faz filtro por substring sobre o texto, normalizado por `fold_pt` (sem caixa e sem acento), mais o filtro `quando` (hoje, semana, atrasadas...). Limite de 20 resultados. Não casa por significado ("reunião" não acha "encontro").
-- **Notas:** não há busca pronta. A varredura textual ingênua só existe como baseline de medição; a busca real é a A2 do [Anotador](../../roadmap/anotador-inbox-busca.md), ainda em proposta. A A6 investiga busca semântica.
+- **Notas:** não há busca pronta. A varredura textual ingênua só existe como baseline de medição; a busca real é a A2 do [Anotador](../../arquivadas/etapas/anotador-inbox-busca.md), ainda em proposta. A A6 investiga busca semântica.
 - **Conversas da J1 (WhatsApp pessoal):** o armazenamento cifrado (`whatsapp/store.rs`, AES-256-GCM, chave no Credential Manager) expõe leitura por conversa e contagens. Não há busca de texto sobre ele.
 
 Consequência: antes de qualquer memória por significado, uma busca textual simples sobre o que já existe pode resolver parte das perguntas. A J13.1 mede isso.
@@ -51,7 +51,7 @@ O [PR #22](https://github.com/playertwo1/lumen/pull/22) (branch `dot/openbot-02-
 - RAM/CPU em repouso de Mem0, Graphiti e Leon (nada foi instalado ou medido).
 - Quantas chamadas de LLM por conversa em Mem0 e Graphiti.
 - Telemetria do Mem0; telemetria do Leon (o README não cita).
-- `OWNER.md`, QMD e a extração em segundo plano do Leon: não aparecem no README; vêm do estudo L-LE5 do [parqueado](../../roadmap/parqueado.md).
+- `OWNER.md`, QMD e a extração em segundo plano do Leon: não aparecem no README; vêm do estudo L-LE5 do [parqueado](../../arquivadas/decisoes/parqueado.md).
 - Quais serviços o servidor Docker do Mem0 sobe; se o Mem0 roda totalmente offline com modelo local (a doc de OSS consultada não cita Ollama).
 - Se o Leon exige um modelo para rodar.
 - O texto dos arquivos `LICENSE` em si: a licença foi lida no README de cada repositório.

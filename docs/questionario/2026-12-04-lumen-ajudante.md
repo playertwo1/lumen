@@ -292,7 +292,7 @@ Combinado: umas 20 a 25 perguntas, talvez em duas sessões · ritmo normal · o 
 - Registrar os estudos (OpenBot atualizado, Grok Bot, Dots, Duet, Muse, Rakazo, OpenMausBot, Comma, upstream) em `docs/arquivadas/pesquisas/` para auditoria · bloqueia: não · decidir quando: junto com o roadmap · depende de: Claude
 
 ## Próximos passos
-- [x] Roadmap em fases montado: [etapa J — Lumen ajudante](../roadmap/ajudante.md), J0–J17 (2026-12-05, branch `docs/fase-ajudante`).
+- [x] Roadmap em fases montado: [etapa J — Lumen ajudante](../arquivadas/etapas/ajudante.md), J0–J17 (2026-12-05, branch `docs/fase-ajudante`).
 - [x] `AGENTS.md` revisto (D2, D3, D4, D7, D10, D20, D22, D24) e o que saiu movido para o parqueado e para `docs/arquivadas/etapas/` (D6, D8, D18).
 - [x] Estudos registrados em [arquivadas/pesquisas/2026-12-05-ajudantes-pessoais.md](../arquivadas/pesquisas/2026-12-05-ajudantes-pessoais.md).
 - [ ] Começar a J0.

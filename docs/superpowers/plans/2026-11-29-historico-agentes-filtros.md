@@ -8,7 +8,7 @@ Spec: [2026-11-29-historico-agentes-filtros-design.md](../specs/2026-11-29-histo
 2. **Lógica pura, `windows/src/core/agent-usage.ts`:** tipos `HistoryState`, `HistoryFilter`; `filterAgentHistory(sessions, filter, now)` (agente, estado, janela de 24 h, busca) devolvendo as sessões e quantas ficaram ocultas; `groupAgentHistoryByProject(sessions)` (recente primeiro, sem projeto agrupado como "Projeto não identificado"); `searchAgentHistory` continua exportada.
 3. **UI, `windows/src/hub/pages/insights.ts`:** `sessionHistoryCard` mostra busca, seletores de agente e estado, janela "Últimas 24 h"/"Tudo" e "Limpar filtros", grupos por projeto e a nota de ocultas. Mantém o botão de abrir, o estado vazio e a falha de abertura.
 4. **Sintético e textos:** `syntheticAgentUsage` com os campos novos e horários relativos a agora; frases pt-BR em `extra.json`; teste de i18n com a exceção explícita das frases só em português.
-5. **Versão 0.7.39:** CHANGELOG, tabela do README, What's new, versão em package.json, package-lock.json, Cargo.toml, Cargo.lock (`coucou` e `coucou-hook`) e tauri.conf.json, conforme o [checklist](../../roadmap/release-checklist.md). Não publicar, não fazer tag nem registrar em `releases-windows.md` (isso é depois da release).
+5. **Versão 0.7.39:** CHANGELOG, tabela do README, What's new, versão em package.json, package-lock.json, Cargo.toml, Cargo.lock (`coucou` e `coucou-hook`) e tauri.conf.json, conforme o [checklist](../../release-checklist.md). Não publicar, não fazer tag nem registrar em `releases-windows.md` (isso é depois da release).
 
 ## Arquivos e testes
 

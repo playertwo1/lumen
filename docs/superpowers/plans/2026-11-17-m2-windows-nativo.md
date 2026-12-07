@@ -1,7 +1,7 @@
 # Plano de Execução — Fase M2: Controle nativo do Windows
 
 **Spec de referência:** [2026-11-17-m2-windows-nativo.md](../specs/2026-11-17-m2-windows-nativo.md)  
-**Roadmap:** [m2-windows-nativo.md](../../roadmap/m2-windows-nativo.md)  
+**Roadmap:** [m2-windows-nativo.md](../../arquivadas/etapas/m2-windows-nativo.md)  
 **Regras:** [AGENTS.md](../../../AGENTS.md) (seções "Regras das fases M" e "Como executar uma etapa")  
 **Branch:** `feat/m2-windows-nativo`
 
@@ -268,6 +268,6 @@ Em `cfg(test)`, o backend real não é alcançável (spec 5.6). Antes de cada co
 
 ## Após o fechamento
 
-- **Push e release.** Push só para `origin` (`playertwo1/lumen`), e só com pedido do dono. Release segue [release-checklist.md](../../roadmap/release-checklist.md), que diz que release só sai com pedido explícito do dono. Se houver release, conferir o What's new com `python3 scripts/test-whats-new.py`.
+- **Push e release.** Push só para `origin` (`playertwo1/lumen`), e só com pedido do dono. Release segue [release-checklist.md](../../release-checklist.md), que diz que release só sai com pedido explícito do dono. Se houver release, conferir o What's new com `python3 scripts/test-whats-new.py`.
 - **Registro de evidência.** Cada subetapa registra versão, ambiente e resultados sem segredos, prompts ou caminhos pessoais.
 - **Dúvida que muda o plano.** Parar e perguntar ao dono antes de seguir. Não decidir sozinho o que está na seção 9 da spec.

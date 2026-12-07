@@ -22,7 +22,7 @@ O melhor candidato a reaproveitamento é **AG-UI como opção de integração de
 
 - [`HookServer.swift`](../../../NotchBuddy/Sources/App/HookServer.swift#L541) recebe eventos locais num socket Unix. Um pedido `PermissionRequest` mantém a conexão do hook aberta até a decisão, e a fila coordena vários pedidos. Isso é diferente do fluxo AG-UI usado pelo backend do OpenBot.
 - [`AndroidLinkService.swift`](../../../NotchBuddy/Sources/App/AndroidLink/AndroidLinkService.swift#L221) já publica sessões e pedidos pendentes do host para Android; o caminho de aprovação regressa ao hook no computador.
-- [`normalize.rs`](../../../windows/hook/src/normalize.rs) normaliza eventos de hooks no Windows. O trabalho de paridade em [`fase-2b-paridade-agentes.md`](../../roadmap/fase-2b-paridade-agentes.md) está a validar adaptadores e capacidades por agente. AG-UI seria uma via adicional para agentes remotos e não substitui essas integrações locais.
+- [`normalize.rs`](../../../windows/hook/src/normalize.rs) normaliza eventos de hooks no Windows. O trabalho de paridade em [`fase-2b-paridade-agentes.md`](../pausadas/fase-2b-paridade-agentes.md) está a validar adaptadores e capacidades por agente. AG-UI seria uma via adicional para agentes remotos e não substitui essas integrações locais.
 
 ## Recomendação
 

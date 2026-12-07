@@ -8,7 +8,7 @@ Spec: [2026-11-29-windows-pacote-i18n-ptbr-design.md](../specs/2026-11-29-window
 2. **Função pura** `windows/scripts/i18n-projection.mjs` com `projectCatalog(json, keep = ["pt-BR", "en"])`: clona, filtra as línguas de cada entrada de `strings` e devolve o objeto novo. `vite.config.ts` passa a chamá-la no hook `load` (mesma condição `win32` e mesma regex de hoje).
 3. **Teste** `windows/tests/i18n-projection.test.mjs` (arquivos reais, sem rede).
 4. **Medição** (mesmo commit, mesma configuração, só o filtro alterna): build normal em win32 e build com o hook `load` neutralizado por um config temporário fora do repositório. Registrar raw/gzip de todos os chunks.
-5. **Versão 0.7.40 preparada, sem publicar:** CHANGELOG, tabela do README, What's new, `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` (`coucou` e `coucou-hook`) e `tauri.conf.json`, conforme o [checklist](../../roadmap/release-checklist.md). Sem commit, tag, push, merge nem registro em `releases-windows.md`.
+5. **Versão 0.7.40 preparada, sem publicar:** CHANGELOG, tabela do README, What's new, `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` (`coucou` e `coucou-hook`) e `tauri.conf.json`, conforme o [checklist](../../release-checklist.md). Sem commit, tag, push, merge nem registro em `releases-windows.md`.
 
 ## Validação
 
@@ -20,7 +20,7 @@ Reverter `i18n-projection.mjs`, o teste e a chamada no `vite.config.ts`; o compo
 
 ## Notas e checklist da 0.7.40 (preparada, não publicada)
 
-Versão sem mudança visível; só o pacote de textos do build Windows ganha teste. Estado em relação ao [checklist de release](../../roadmap/release-checklist.md):
+Versão sem mudança visível; só o pacote de textos do build Windows ganha teste. Estado em relação ao [checklist de release](../../release-checklist.md):
 
 1. [ ] Pedido do proprietário para publicar (não há; este PR não publica).
 2. [x] Validações locais (resultados no relatório do PR): `python scripts/test-whats-new.py windows`, `npx tsc --noEmit`, `npm test`, build Vite, `cargo test --lib`.

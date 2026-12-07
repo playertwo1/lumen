@@ -2366,7 +2366,7 @@ mod review_tests {
     }
 }
 
-/// Baseline sintético da A0 (docs/roadmap/anotador-inbox-busca.md). Não roda no
+/// Baseline sintético da A0 (docs/arquivadas/etapas/anotador-inbox-busca.md). Não roda no
 /// `cargo test` normal: `cargo test --lib --release notes::baseline_tests -- --ignored --nocapture`.
 /// Usa só notas fictícias numa pasta temporária.
 #[cfg(test)]

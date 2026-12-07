@@ -1,6 +1,6 @@
 # J3 — E-mail no kanban e limpeza em lote (spec e plano curtos)
 
-Etapa J, fase J3. Índice: [J3](../../roadmap/ajudante/J3-email-limpeza.md). Decisões: D2, D24, D28, D29 e D30 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Depende da [J2](2026-12-05-j2-resposta-kanban.md) (o quadro, o token de uso único) e do módulo `mail/` (MailCraft, triagem, diário com Desfazer).
+Etapa J, fase J3. Índice: [J3](../../arquivadas/etapas/ajudante/J3-email-limpeza.md). Decisões: D2, D24, D28, D29 e D30 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Depende da [J2](2026-12-05-j2-resposta-kanban.md) (o quadro, o token de uso único) e do módulo `mail/` (MailCraft, triagem, diário com Desfazer).
 
 Branch: `feat/j3-email-limpeza`. **Nenhuma chamada de envio de e-mail** no código novo; um teste varre os arquivos novos.
 

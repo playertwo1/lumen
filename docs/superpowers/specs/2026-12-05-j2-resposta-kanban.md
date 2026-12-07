@@ -1,6 +1,6 @@
 # J2 — Quem precisa de resposta e kanban (spec e plano curtos)
 
-Etapa J, fase J2. Índice: [J2](../../roadmap/ajudante/J2-resposta-kanban.md). Decisões: D9, D11, D13, D23, D24, D30 e D33 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J2.1, J2.2, J2.3, J2.6) e a **parte B** (J2.4, J2.5, J2.7), a última na seção "Parte B". Depende da [J1](2026-12-05-j1-ponte-pessoal.md): a cópia cifrada, o `pessoal::audit` e o `Http` somente leitura.
+Etapa J, fase J2. Índice: [J2](../../arquivadas/etapas/ajudante/J2-resposta-kanban.md). Decisões: D9, D11, D13, D23, D24, D30 e D33 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Esta spec cobre a **parte A** (J2.1, J2.2, J2.3, J2.6) e a **parte B** (J2.4, J2.5, J2.7), a última na seção "Parte B". Depende da [J1](2026-12-05-j1-ponte-pessoal.md): a cópia cifrada, o `pessoal::audit` e o `Http` somente leitura.
 
 Branch da parte A: `feat/j2a-kanban-resposta`. Nenhum envio nesta parte: nenhuma rota de escrita da ponte é chamada e o `Http` somente leitura da J1 continua como está. (A parte B muda isto: ver a seção "Parte B"; o botão "Aprovar" desabilitado descrito abaixo era só da parte A.)
 

@@ -1,6 +1,6 @@
 # J9 parte B — Rotinas, gatilhos e guardas do laço (spec curta)
 
-**Fase:** J9.5 a J9.8 da etapa J ([fase](../../roadmap/ajudante/J9-resumo-vigias.md)). **Decisões:** D10, D23 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); L-LE1 do [parqueado](../../roadmap/parqueado.md). A parte A (resumo do dia, vigias, antes do compromisso, vigia de CI) é de outro PR; aqui só existe o ponto de ligação do gatilho "um vigia".
+**Fase:** J9.5 a J9.8 da etapa J ([fase](../../arquivadas/etapas/ajudante/J9-resumo-vigias.md)). **Decisões:** D10, D23 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); L-LE1 do [parqueado](../../arquivadas/decisoes/parqueado.md). A parte A (resumo do dia, vigias, antes do compromisso, vigia de CI) é de outro PR; aqui só existe o ponto de ligação do gatilho "um vigia".
 
 ## Rotina (J9.5)
 - **Formato:** `{ id, nome, passos[], horario?, vigia?, aprovacao? }`. Cada passo é `{ ferramenta, argumentos }`: uma ferramenta **do registro** (nunca texto livre, nunca shell). No máximo 20 passos, 20 rotinas, nome de 1 a 40 caracteres e único (sem acento nem caixa). `perguntar_ao_dono` e `propor_rotina` não podem ser passos. Dois passos idênticos (mesma ferramenta, mesmos argumentos) são recusados: a guarda da J9.7 não os deixaria rodar.

@@ -1,7 +1,7 @@
 # Spec — Fase M2: Mochi, controle nativo do Windows
 
 **Data:** 2026-11-17  
-**Fase:** [M2 — Controle nativo do Windows](../../roadmap/m2-windows-nativo.md) (`M2.1` a `M2.7`)  
+**Fase:** [M2 — Controle nativo do Windows](../../arquivadas/etapas/m2-windows-nativo.md) (`M2.1` a `M2.7`)  
 **Depende de:** [M1 — Fundação](../../arquivadas/superpowers/specs/2026-11-16-m1-fundacao.md), fechada em 2026-11-17 ([estado](../../STATE-FORK.md))  
 **Regras gerais e das fases M:** [AGENTS.md](../../../AGENTS.md)  
 **Plano:** [2026-11-17-m2-windows-nativo.md](../plans/2026-11-17-m2-windows-nativo.md)  
@@ -347,7 +347,7 @@ Validação automatizada, por subetapa (ver o plano): `cargo test --lib` em `win
 
 ## 11. Critérios de aceite
 
-Os checkpoints de [m2-windows-nativo.md](../../roadmap/m2-windows-nativo.md) são o critério. Resumo:
+Os checkpoints de [m2-windows-nativo.md](../../arquivadas/etapas/m2-windows-nativo.md) são o critério. Resumo:
 
 - **M2.1:** "volume 20%" e "tira o som" funcionam e relatam o valor final; valor fora da faixa é recusado; sem dispositivo, erro claro.
 - **M2.2:** brilho muda onde é suportado; o hardware testado fica anotado; sem tela controlável, nenhum valor é inventado.

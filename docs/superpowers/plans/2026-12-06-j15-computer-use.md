@@ -1,6 +1,6 @@
 # J15 — plano (primeira metade: M5.1 a M5.3 · segunda metade: M5.4 a M5.8)
 
-Spec: [J15 — Computer use](../../roadmap/ajudante/J15-computer-use.md). Branch `feat/j15-computer-use`, um PR. Começou antes do CP8 por decisão do dono em 2026-12-06 ("Yes, start J15"). Sem dependência nova de crate ou npm.
+Spec: [J15 — Computer use](../../arquivadas/etapas/ajudante/J15-computer-use.md). Branch `feat/j15-computer-use`, um PR. Começou antes do CP8 por decisão do dono em 2026-12-06 ("Yes, start J15"). Sem dependência nova de crate ou npm.
 
 ## Divisão
 

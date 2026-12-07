@@ -1,6 +1,6 @@
 # Ajudantes pessoais: o que aproveitar no Lumen
 
-**Leitura feita em:** 2026-12-04. **Aproveitada em:** [etapa J — Lumen ajudante](../../roadmap/ajudante.md), decidida no [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md).
+**Leitura feita em:** 2026-12-04. **Aproveitada em:** [etapa J — Lumen ajudante](../etapas/ajudante.md), decidida no [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md).
 
 Esta pesquisa junta os estudos que deram origem à etapa J: quatro assistentes pessoais fechados, quatro projetos abertos e o que o Coucou original (`upstream`) recebeu desde a última sincronização da fork (2026-11-13). Leitura de README e documentação; nenhum código de terceiros foi copiado.
 

@@ -1,4 +1,4 @@
-> Registro das releases Windows do fork, da mais nova para a mais antiga. O procedimento está em [release-checklist.md](../../roadmap/release-checklist.md). Cada release nova entra no topo.
+> Registro das releases Windows do fork, da mais nova para a mais antiga. O procedimento está em [release-checklist.md](../../release-checklist.md). Cada release nova entra no topo.
 
 # Releases Windows do fork
 
@@ -13,7 +13,7 @@
 - [x] Limpeza local da placa no PC do dono, feita à mão em 2026-12-07: 6 senhas `esp32-*` apagadas do Credential Manager; hook `--esp32-codex-permission` e servidor MCP `lumen_placa` removidos de `~/.codex` (backups `*.antes-remover-placa-20261207014829.bak`). `~/.claude` e `~/.gemini` não tinham nada da placa.
 - [ ] **NOT_RUN:** o teste real do dono:
   - CP16: os 5 fluxos e a página maliciosa local do [plano da J16](../../superpowers/plans/2026-12-06-j16-web.md), com o Agent Browser 0.42 instalado;
-  - CP17: o roteiro no fim de [J17-release.md](../../roadmap/ajudante/J17-release.md) (CPU e RAM com a ilha escondida, queda forçada, instalação limpa, atualização e desinstalação, revisão de licenças);
+  - CP17: o roteiro no fim de [J17-release.md](../etapas/ajudante/J17-release.md) (CPU e RAM com a ilha escondida, queda forçada, instalação limpa, atualização e desinstalação, revisão de licenças);
   - conferir, depois de atualizar, que a página da placa sumiu e que as opções `esp32*` saíram do `settings.json`.
 
   O formato das respostas do Agent Browser veio só da documentação dele.
@@ -71,7 +71,7 @@
   - MSI `Lumen-Windows-0.7.49.msi` (25292800 bytes): `ad3c4eed0c5e098b23c99fc96f01d9a3cd76aecb4794b4d01c67ee86eb2049bf`
 - [x] Observação: o Ctrl+Alt+F nasce ligado desde a Fase 1.5; o doc da J10b dizia o contrário.
 - [x] A J11 está em PR próprio (#56), sem merge e fora desta release.
-- [ ] **NOT_RUN:** CP10 (roteiro em [J10](../../roadmap/ajudante/J10-tarefas-chat.md)); CP10b (Ctrl+Alt+F num navegador, em outro app e na área de trabalho; recorte real perguntado a cada cérebro, inclusive se o Claude Code lê o PNG); Alt esquerdo no Bloco de Notas; Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar.
+- [ ] **NOT_RUN:** CP10 (roteiro em [J10](../etapas/ajudante/J10-tarefas-chat.md)); CP10b (Ctrl+Alt+F num navegador, em outro app e na área de trabalho; recorte real perguntado a cada cérebro, inclusive se o Claude Code lê o PNG); Alt esquerdo no Bloco de Notas; Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar.
 
 ### Windows 0.7.48 — ilha grande, personagens novos e J9 (resumo, vigias, rotinas e guardas)
 
@@ -94,7 +94,7 @@
   - EXE `Lumen-Windows-0.7.47-setup.exe`: `111c4734599b84a9c27118209ee8a112a16feb789d0ffc1330ee53402a24ec55`
   - MSI `Lumen-Windows-0.7.47.msi`: `1887adcb94ce2bd49df335e02bf20dba0d0da1397ed8685ad374de8c46368032`
 - [x] Ponte: [`whatsapp-pj-mcp#11`](https://github.com/playertwo1/whatsapp-pj-mcp/pull/11) (`POST /api/self-send`) mergeado como `89dfb9f8`. O dono precisa atualizar e recompilar a cópia da ponte usada pelo WhatsApp pessoal para o chat próprio da J7 funcionar.
-- [ ] **NOT_RUN:** instalar a 0.7.47; teste real de J0–J7 (cada fase está "código pronto; aguarda teste real"); semana de uso da J8 (J8.1–J8.4, [J8-conferencia.md](../../roadmap/ajudante/J8-conferencia.md)); nenhuma fase J9+ antes do registro da J8.
+- [ ] **NOT_RUN:** instalar a 0.7.47; teste real de J0–J7 (cada fase está "código pronto; aguarda teste real"); semana de uso da J8 (J8.1–J8.4, [J8-conferencia.md](../etapas/ajudante/J8-conferencia.md)); nenhuma fase J9+ antes do registro da J8.
 
 ### Windows 0.7.46 — placa vê os agentes trabalhando e status dos agentes mais rápido
 

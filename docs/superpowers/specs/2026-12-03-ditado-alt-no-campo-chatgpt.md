@@ -1,6 +1,6 @@
 # Lúmen Windows — ditado no campo ativo ao soltar Alt
 
-**Estado:** diagnóstico inicial e especificação, sem correção aplicada. **Base:** [`c7e8185a`](https://github.com/playertwo1/lumen/commit/c7e8185a237f9e821ca4a818a9b5564a3449bd8a). Retoma o aceite real da [L8.1](../../roadmap/l8-ajustes-uso-real.md), sem reabrir os PRs #11 e #12 do Anotador.
+**Estado:** diagnóstico inicial e especificação, sem correção aplicada. **Base:** [`c7e8185a`](https://github.com/playertwo1/lumen/commit/c7e8185a237f9e821ca4a818a9b5564a3449bd8a). Retoma o aceite real da [L8.1](../../arquivadas/etapas/l8-ajustes-uso-real.md), sem reabrir os PRs #11 e #12 do Anotador.
 
 ## Relato e comportamento esperado
 

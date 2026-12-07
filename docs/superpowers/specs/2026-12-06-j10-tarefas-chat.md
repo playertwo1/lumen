@@ -1,6 +1,6 @@
 # J10 — Tarefas pelo chat (spec curta)
 
-**Fase:** J10.1 a J10.8 da etapa J ([fase](../../roadmap/ajudante/J10-tarefas-chat.md)). **Decisões:** D15, D27 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); L-MB1 e L-MB5 do [parqueado](../../roadmap/parqueado.md). Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9.
+**Fase:** J10.1 a J10.8 da etapa J ([fase](../../arquivadas/etapas/ajudante/J10-tarefas-chat.md)). **Decisões:** D15, D27 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); L-MB1 e L-MB5 do [parqueado](../../arquivadas/decisoes/parqueado.md). Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9.
 
 ## Onde vale
 As três ferramentas entram no registro da M1, mas só aparecem no **chat do Lumen** (a capacidade `perguntar`, a mesma do `propor_rotina`). Elas não vão ao MCP que os agentes externos usam nem às rotinas. O chat próprio do WhatsApp (J7) hoje só entende frases fechadas e não manda texto livre ao modelo; ele ganha as ferramentas quando passar a aceitar pedido livre. Hoje o clique do `tarefas_concluir` também pode ser dado por ele, com "1" no médio, como em qualquer pedido de permissão.

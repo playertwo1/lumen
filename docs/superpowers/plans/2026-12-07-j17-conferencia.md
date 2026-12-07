@@ -1,6 +1,6 @@
 # J17 — plano da conferência (parte automatizável)
 
-Spec: [J17 — Release do ajudante](../../roadmap/ajudante/J17-release.md). Branch `feat/j17-conferencia`, um PR. Começou antes do CP8 por decisão do dono em 2026-12-07. A J17 é conferência: o foco é **provar** com testes e varreduras o que já existe. Nenhum recurso novo, nenhuma tela alterada, nenhuma frase nova visível ao usuário. **Sem release.**
+Spec: [J17 — Release do ajudante](../../arquivadas/etapas/ajudante/J17-release.md). Branch `feat/j17-conferencia`, um PR. Começou antes do CP8 por decisão do dono em 2026-12-07. A J17 é conferência: o foco é **provar** com testes e varreduras o que já existe. Nenhum recurso novo, nenhuma tela alterada, nenhuma frase nova visível ao usuário. **Sem release.**
 
 ## O que é automatizado (esta PR)
 
@@ -13,7 +13,7 @@ Spec: [J17 — Release do ajudante](../../roadmap/ajudante/J17-release.md). Bran
 | M10.1 (extensão) | Novo teste: uma ferramenta de teste entra no laço, no motor de permissões e no registro de auditoria só com a definição dela e uma linha `register_and_enable`. |
 | M10.2 (segredos no registro) | Teste existente do runtime e novo teste no laço com segredo falso nos argumentos. |
 | M10.3 (programas ausentes) | Testes existentes de `ausente` do adaptador e da leitura; novo teste: erro claro em `ler_tela` e `ler_pagina`, e o laço segue com o `ping`. Reabrir depois de uma queda: leitura do código (relato na PR e em J17-release.md). |
-| M10.4 | Seção nova no `windows/README.md` (permissões, pausa rápida, problemas comuns, desinstalar) e [J17-licencas.md](../../roadmap/ajudante/J17-licencas.md). |
+| M10.4 | Seção nova no `windows/README.md` (permissões, pausa rápida, problemas comuns, desinstalar) e [J17-licencas.md](../../arquivadas/etapas/ajudante/J17-licencas.md). |
 
 ## O que é do dono (CP17, `NOT_RUN`)
 

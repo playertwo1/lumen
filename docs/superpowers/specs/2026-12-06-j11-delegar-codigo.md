@@ -1,6 +1,6 @@
 # J11 — Delegar código (spec curta)
 
-**Fase:** J11.1 a J11.6 da etapa J ([fase](../../roadmap/ajudante/J11-delegar-codigo.md)). **Decisões:** D9, D15 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); Fase 2B.6. Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9, a J10 e a J10b.
+**Fase:** J11.1 a J11.6 da etapa J ([fase](../../arquivadas/etapas/ajudante/J11-delegar-codigo.md)). **Decisões:** D9, D15 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md); Fase 2B.6. Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9, a J10 e a J10b.
 
 ## Onde vale
 A ferramenta `delegar_codigo` entra no registro da M1 (`ToolRegistry::with_default_tools`), habilitada, mas só **disponível** no chat do Lumen, por uma capacidade própria (`delegar_codigo`) que só o laço do chat dá. Ela não vai ao MCP dos agentes externos nem às rotinas (as rotinas têm a capacidade `perguntar`, mas não esta): um CLI aberto pelo Lumen não abre outro sozinho, e nada abre uma sessão sem o dono estar olhando o cartão. Fora do chat, a lista de ferramentas não a mostra e a chamada falha como "ferramenta indisponível".

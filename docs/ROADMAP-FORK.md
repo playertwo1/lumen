@@ -1,84 +1,191 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-07. Este arquivo é só o índice, na ordem de execução: diz onde cada etapa está, o estado real e o que falta. O detalhe (caixas, checkpoints e evidências) fica no arquivo de cada etapa. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação: [STATE-FORK.md](STATE-FORK.md). Última release: `windows-v0.7.53`; na `main`, sem release: J11.4 (kanban, PR #82) e o painel com as conversas e e-mails não lidos (PR #83).
+Atualizado em 2026-12-07. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-## 1. Agora — validação real do que já saiu
+**Última release:** `windows-v0.7.53`. **Na `main`, sem release:** J11.4 (a sessão delegada no kanban, PR #82) e o painel grande com as conversas e os e-mails não lidos (PR #83).
 
-Tudo da etapa J (J0 a J17) foi construído e publicado, e falta o uso real do dono. Uma lista só, em ordem: [validação real](roadmap/validacao-real.md). Os arquivos de cada fase guardam o checkpoint e o roteiro.
+**Como marcar:** `[x]` só com a evidência pedida. Teste real só fecha com o relato do dono e a versão testada; o sintético não substitui. O resultado vai, em uma linha, para o [STATE](STATE-FORK.md).
 
-| Item | Estado real | O que falta |
+**A ordem:** 1 e 2 são agora; 3 vem no fim da semana de teste; 4 e 5 andam junto, quando o dono puder; 6 só depois de 1 a 4, na ordem que o dono escolher; 7 e 8 só voltam com decisão do dono.
+
+| # | Bloco | O que é |
 |---|---|---|
-| (a) Base já em uso: [L8](roadmap/l8-ajustes-uso-real.md), ditado e Anotador (0.7.42–0.7.44), [M2](roadmap/m2-windows-nativo.md), [M2b](roadmap/m2b-botoes-de-comando.md), MailCraft e WhatsApp na ilha, cotas e avisos, Google Agenda | Implementadas e publicadas (0.7.12 a 0.7.44) | Teste real do dono, incluindo os 3 casos de borda da M2 |
-| (b) [J0–J7](roadmap/ajudante.md) | Publicadas na 0.7.47 | Teste real; é a semana de uso da J8 |
-| (c) [J9](roadmap/ajudante/J9-resumo-vigias.md), [J10](roadmap/ajudante/J10-tarefas-chat.md), [J10b](roadmap/ajudante/J10b-contexto-tela.md), [J11](roadmap/ajudante/J11-delegar-codigo.md), [J12](roadmap/ajudante/J12-ajudantes-repositorio.md), [J14](roadmap/ajudante/J14-voz.md), [J15](roadmap/ajudante/J15-computer-use.md), [J16](roadmap/ajudante/J16-web.md) | Publicadas da 0.7.48 à 0.7.53 (J11.4 na `main`, sem release) | Teste real de cada CP |
-| (d) [OpenBot 01 — piloto](roadmap/openbot-01-cartoes-de-acao.md) | Publicado na 0.7.45, atrás de flag desligada | Teste real do piloto |
-| (e) [J17 — Release do ajudante](roadmap/ajudante/J17-release.md); anexo: [licenças](roadmap/ajudante/J17-licencas.md) | Parte automatizável na 0.7.53 | CP17 por último: instalação limpa, CPU e RAM, licenças |
+| 1 | [Próxima release](#1-próxima-release) | Levar ao app instalado o que está na `main` |
+| 2 | [Validação real](#2-validação-real) | O dono usa o que já saiu e relata, em 5 grupos |
+| 3 | [J8, conferência de utilidade](#3-j8-conferência-de-utilidade) | A revisão de toda a etapa J, no fim da semana de teste |
+| 4 | [Decisões do dono](#4-decisões-do-dono) | O que espera uma escolha para seguir |
+| 5 | [Pendências técnicas](#5-pendências-técnicas) | Código que ficou devendo, sem decisão pendente |
+| 6 | [Trabalho novo](#6-trabalho-novo) | Integração Google, fotos nas tarefas, busca do Anotador |
+| 7 | [Pausadas](#7-pausadas-d-053) | Fases 0, 1, 2, 2B e 2C (D-053) |
+| 8 | [Ideias parqueadas](#8-ideias-parqueadas) | Só voltam com caso de uso e escopo |
+| — | [Feito e arquivado](#feito-e-arquivado) | O índice do que já passou |
 
-## 2. Depois — J8, conferência de utilidade
+## 1. Próxima release
 
-| Item | Estado real | O que falta |
+- [ ] Publicar a próxima `windows-vX.Y.Z` com a J11.4 e o painel das não lidas, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas duas mudanças, e os itens J11.4 e "Painel das não lidas" do grupo (c) não podem ser testados.
+
+## 2. Validação real
+
+Tudo daqui já foi publicado (ou está na `main`), com testes sintéticos; falta o uso real do dono. Siga os grupos na ordem: (a) é a base do dia a dia; (b) é a semana de uso que alimenta a J8; (c) confere o que foi construído antes da J8, por decisão do dono; (d) é o piloto atrás de flag; (e) fica por último porque confere tudo. Instaladores sem assinatura Authenticode.
+
+### (a) Base já em uso
+
+- [ ] **L8.1–L8.6 e Apagar/Spam da triagem (0.7.12):** ditado "segure uma tecla" e mãos livres (se falhar, o `coucou.log` mostra cada tecla e decisão, sem texto), Anotador → Tarefa, motor da limpeza, Orca em Agentes e Abas ativas, WhatsApp pela ponte do Orbit. [Roteiro](arquivadas/etapas/l8-ajustes-uso-real.md).
+- [ ] **Cristal na abertura (0.7.10, 0.7.11 e 0.7.13):** ícone no Menu Iniciar, janela de abertura e saudação da ilha. [Roteiro](arquivadas/etapas/l8-ajustes-uso-real.md).
+- [ ] **`ping` pelo chat (0.7.15):** pedir o `ping` e ver a resposta (na 0.7.14 o ChatGPT recusava; a correção deu 3 de 3 no modo dev). [M1](arquivadas/etapas/m1-fundacao.md).
+- [ ] **M2 no notebook (0.7.14):** volume, brilho (e se o monitor externo responde por DDC/CI), apps, janelas, mídia e energia; ver se o notebook é "Modern Standby" e se `suspender` aparece. Com um monitor só, registrar HARDWARE INDISPONÍVEL para o teste de dois monitores. [Roteiro](arquivadas/etapas/m2-windows-nativo.md).
+- [ ] **M2.7, 3 casos de borda:** retomar da suspensão, app ausente e troca do dispositivo de áudio. [Roteiro](arquivadas/etapas/m2-windows-nativo.md).
+- [ ] **M2b, botões de comando (0.7.19):** passar o mouse na pílula, clicar o raio e testar os 12 botões (mídia, volume, brilho, janelas lado a lado, bloquear tela); a barra cabe na pílula, inclusive nas bordas; todo botão alcançável por Tab, com nome e dica; esconder e reordenar em Ditado → Ajustes e reiniciar para ver se a escolha fica. [Roteiro](arquivadas/etapas/m2b-botoes-de-comando.md).
+- [ ] **M2b.6, comando de voz (0.7.22):** Ctrl+Alt+V e **falar** "brilho a 20%" e depois "tirar som"; a pílula mostra o resultado; a tecla muda em Notch → Atalhos. [Roteiro](arquivadas/etapas/m2b-botoes-de-comando.md).
+- [ ] **WhatsApp e MailCraft na ilha (0.7.21):** faixa e mascote do WhatsApp, leitura e abertura da mensagem no MailCraft, foco pelo teclado e com NVDA.
+- [ ] **MailCraft e ditado com Whisper (0.7.23 e 0.7.24):** a triagem analisa todas as mensagens (ex.: ~54); **Excluir** ao lado de **Abrir** confirma em dois cliques e move para Excluídos com **Desfazer**; o resumo rápido cobre a caixa toda, com Markdown legível e hora; `⋯`, `Limpar grupo` e rascunho encadeado funcionam; o ditado com Whisper não pede o Parakeet.
+- [ ] **Avisos progressivos de cota (0.7.25):** avisos de 50, 40, 30, 20 e 10 % restantes (5h e semana) para Claude, Codex e Antigravity; o clique no Toast abre o card certo; o toggle em Configurações → Uso do plano.
+- [ ] **Personagens trabalhando (0.7.26):** com a principal em Claude Desktop, rodar o Claude Code no Orca e ver o personagem trabalhando; com várias sessões, uma terminar não para o personagem; com a pílula do Orca ativa, a sessão do Orca aparece nela.
+- [ ] **Cotas do Codex e do Antigravity (0.7.28):** as pílulas mostram 5h e semana preenchidos.
+- [ ] **Alertas de cota depois de um aviso comum (0.7.29):** com dois alertas na fila, salvar uma nota no meio do primeiro; o segundo aparece quando "Nota salva" some.
+- [ ] **Google Agenda (0.7.36):** conectar a conta e ver a agenda principal ao lado do Cal.com, com o fuso do evento; reconexão se o Google revogar o acesso; uma leitura real depois do oitavo dia. O cache some ao fechar o Lumen. A F13-05 continua aberta.
+- [ ] **Cotas do Antigravity por grupo (0.7.38):** percentuais e horários de renovação do cartão, com uma leitura recente de `agy /usage`.
+- [ ] **Histórico local de agentes (0.7.39):** agrupamento, filtros combinados e navegação por teclado.
+- [ ] **Traduções do Windows (0.7.40):** Configurações, Ilha, erros e plurais em português no app instalado.
+- [ ] **Ditado, Anotador e persistência (0.7.42):** ditado Arara PT-BR com prévia ao vivo na pílula; o Alt insere no campo ativo com o clipboard restaurado (imagem ou arquivo copiado não vira texto vazio); Revisar no Anotador (manter, arquivar, restaurar, virar tarefa só depois de confirmar); falha de escrita não descarta gravações nem tarefas; abertura a frio (depois de reiniciar o Windows) e o Hub com 1.000 notas no app instalado.
+- [ ] **Relato do dono sobre a 0.7.42, ainda aberto:** (1) a prévia ao vivo na pílula não apareceu; (2) o Alt insere de forma irregular (na 1ª vez não foi ao campo, na 2ª foi). O `coucou.log` mostra o tempo de cada trecho da prévia e o tempo até soltar o Alt. Falta também confirmar de onde vem o modelo do Arara PT-BR, que não pediu download (usa o Whisper, `requires_whisper`).
+- [ ] **Anotador com o modelo do ditado (0.7.43 e 0.7.44):** "Ditar ideia" com o Arara PT-BR sem o Parakeet baixado; o cartão "Modelo de voz opcional" sumiu; **Tentar novamente** nas gravações que falharam na 0.7.43.
+- [ ] **Limpeza da placa ESP32 (0.7.53):** a limpeza das chaves antigas roda uma vez na abertura; o dono limpa à parte os hooks que a placa instalou em `~/.claude`, `~/.codex` e `~/.gemini`.
+
+### (b) J0–J7 (0.7.47): a semana de uso da J8
+
+Instalar a `0.7.47` ou mais nova e usar por 7 dias. Para a J7, atualizar e recompilar a ponte do WhatsApp pessoal (`whatsapp-pj-mcp#11`, `POST /api/self-send`, já mergeado).
+
+- [ ] **J0, CP0:** recusa do pipe do hook a outra conta do Windows; canvases perto de 120 quadros por segundo em monitor de 120 Hz e CPU do Hub em segundo plano abaixo de 10 % de um núcleo; clique na pílula traz a janela certa. [Roteiro](arquivadas/etapas/ajudante/J0-correcoes-upstream.md).
+- [ ] **J1, CP1:** parear o número pessoal, ler conversas e áudios, rede desligada. [Roteiro](arquivadas/etapas/ajudante/J1-ponte-pessoal-leitura.md).
+- [ ] **J2, CP2:** aprovar rascunhos no Approval Gate de verdade, com 10 ou mais conversas. [Roteiro](arquivadas/etapas/ajudante/J2-resposta-kanban.md).
+- [ ] **J3, CP3:** limpar a caixa em lotes, com o MailCraft e a pasta Arquivo, e dizer se algum e-mail importante caiu num grupo errado. [Roteiro](arquivadas/etapas/ajudante/J3-email-limpeza.md).
+- [ ] **J4, CP4:** criar ao menos um evento a partir de uma conversa e um a partir de uma nota do Anotador, e usar o plano do dia uma vez. [Roteiro](arquivadas/etapas/ajudante/J4-agenda-plano.md).
+- [ ] **J5, CP5:** concluir uma pendência PJ pelo Lumen e conferir no Orbit. [Roteiro](arquivadas/etapas/ajudante/J5-orbit.md).
+- [ ] **J6, CP6:** numa semana, contar quantos avisos foram úteis e quantos foram ruído; e o toast nativo (antiga 2.1): visível, Permitir abre o cartão certo, Negar nega só o pedido certo, fechar ou expirar não decide, dois pedidos não se misturam, e continua funcionando depois de atualizar pelo instalador. [Roteiro](arquivadas/etapas/ajudante/J6-proativo.md).
+- [ ] **J7, CP7:** subir a ponte pessoal nova, pedir um resumo e aprovar uma ação pelo chat "Mensagem para você mesmo", com número e PIN no risco alto. [Roteiro](arquivadas/etapas/ajudante/J7-chat-proprio.md).
+
+### (c) J9 a J16 (0.7.48 a 0.7.53) e o que está na `main`
+
+- [ ] **J9, CP9 (0.7.48):** resumo do dia por 3 dias; vigia de CI com o `gh` logado; CPU com 3 vigias ligados; uma rotina real com horário; cliques de risco alto toda vez; prazo de 120 s com o modelo real. [Roteiro](arquivadas/etapas/ajudante/J9-resumo-vigias.md), "Falta testar".
+- [ ] **Ilha grande (0.7.48):** a própria ilha cresce; reabrir em menos de 600 ms não a deixa pequena; abas Conversas, E-mails e Agentes; personagens novos e ações ociosas; limite do GitHub no atualizador e QR no Hub. [Roteiro](arquivadas/etapas/ajudante/J9-resumo-vigias.md).
+- [ ] **Painel das não lidas (PR #83, na `main`):** com a pílula mostrando "WhatsApp · N novas" ou "E-mail · N não lidos", o painel grande lista as mesmas conversas e e-mails, mesmo com o quadro vazio. [Spec](superpowers/specs/2026-12-07-painel-nao-lidas.md).
+- [ ] **J10, CP10 (0.7.49):** "o que tenho amanhã?"; "me lembra de pagar a conta sexta e de comprar pão" (cartão com 2 itens, nada gravado sem clique); "marca X como feita"; Virar tarefa numa promessa da página Avisos; anexo de uma nota longa. [Roteiro](arquivadas/etapas/ajudante/J10-tarefas-chat.md), "Falta testar".
+- [ ] **J10b, CP10b (0.7.49):** Ctrl+Alt+F num navegador, em outro app e na área de trabalho (cobre o que faltava da antiga 1.5); o card da captura (colar, copiar, perguntar, cancelar) com um recorte real perguntado a cada cérebro usado, inclusive se o Claude Code lê o PNG. [Roteiro](arquivadas/etapas/ajudante/J10b-contexto-tela.md).
+- [ ] **Correções da 0.7.49:** Alt esquerdo no Bloco de Notas (PR #51); Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar (commit `a6152c7e`).
+- [ ] **J11, CP11 (0.7.50) e J11.4 (na `main`):** pelo chat próprio, "corrige o bug X no projeto Y" (cartão com projeto e texto, clique, sessão aberta na pasta certa com o pedido idêntico), com Claude Code e com Codex; a escolha do `auto` bate com as cotas da ilha; pedir pelo celular ("1") sem texto cortado; a sessão delegada aparece no kanban e vai para Feito pelo hook; e a antiga 2B.6: cada CLI disponível (Claude Code, Codex, Antigravity, Hermes) abre na pasta certa com o prompt idêntico, com agente, versão e resultado registrados. [Roteiro](arquivadas/etapas/ajudante/J11-delegar-codigo.md).
+- [ ] **J12, CP12 (0.7.50):** revisor de PR, triagem de issue e conserta CI; publicar um comentário de verdade (clique ou Autônomo num repositório ligado), lido de volta, com aviso no chat próprio; o PR em rascunho a partir do cartão (risco alto, clique toda vez). O POST real depende da [decisão da J12.0](#4-decisões-do-dono). [Roteiro](arquivadas/etapas/ajudante/J12-ajudantes-repositorio.md).
+- [ ] **J14, CP14 (0.7.51):** ligar "Pedidos falados usam o chat" na aba Voz; "OK Coucou, volume vinte por cento" muda o volume como o chat digitado; um pedido de risco médio mostra o cartão, o Lumen avisa "Aguardando o seu clique no cartão." e dizer "sim" não aprova; "Parar" na pílula e `Ctrl+Alt+V` cortam a fala e cancelam a ferramenta; o ponto vermelho aparece com o microfone aberto. [Roteiro](arquivadas/etapas/ajudante/J14-voz.md).
+- [ ] **J14.4, teste falado:** as 20 frases, 2 vezes cada, contando quantas foram entendidas e executadas; repetir com ruído de fundo e com o microfone desconectado. O resultado decide a [J14.5](#4-decisões-do-dono). [Roteiro](arquivadas/etapas/ajudante/J14-voz.md).
+- [ ] **J15, CP15 (0.7.52):** em Controle do PC ligar a chave (pede confirmação), autorizar o Bloco de Notas e a Calculadora e seguir os 5 cenários do [plano](superpowers/plans/2026-12-06-j15-computer-use.md), com registro, interrupção e autorização; fora da lista ou com a chave desligada o Lumen recusa explicando. [Roteiro](arquivadas/etapas/ajudante/J15-computer-use.md).
+- [ ] **J16, CP16 (0.7.53):** com o Agent Browser 0.42, os 5 fluxos em sites públicos não sensíveis e a página maliciosa local do [plano](superpowers/plans/2026-12-06-j16-web.md#roteiros-do-teste-real-not_run); um formulário de teste preenchido que só é enviado depois do clique; o download de um arquivo público pequeno (risco alto); `ler_pagina`, `agir_na_pagina`, `enviar_formulario` e `baixar_arquivo` com cartão e só efeito confirmado. [Roteiro](arquivadas/etapas/ajudante/J16-web.md).
+
+### (d) OpenBot 01, piloto (0.7.45)
+
+- [ ] Com o Lumen fechado, pôr `"actionCardsPilot": true` no `settings.json`, abrir e conferir no Hub a página **Cartões de ação** (três cartões de CI fictícios, link só para o GitHub, os três cenários simulados com Permitir uma vez/Negar e recibo), com redução de movimento, teclado e zoom; com a opção em `false` o Hub fica igual. [Roteiro](arquivadas/etapas/openbot-01-cartoes-de-acao.md).
+
+### (e) CP17, por último
+
+Confere tudo o que veio acima. [Roteiro do dono](arquivadas/etapas/ajudante/J17-release.md) e [licenças](arquivadas/etapas/ajudante/J17-licencas.md).
+
+- [ ] CPU e RAM em repouso, durante a voz e durante uma tarefa (Gerenciador de Tarefas); 0 % de CPU com a ilha escondida.
+- [ ] Encerrar o app à força no meio de uma tarefa; ao reabrir, nada é retomado sozinho.
+- [ ] Revisar os trechos de código de terceiros (os ativos já foram conferidos: nenhum novo desde a `0.7.46`).
+- [ ] Instalar numa segunda máquina ou conta limpa do Windows e repetir os 10 comandos da M2.7.
+- [ ] Atualizar a partir da versão anterior: settings, hooks e permissões preservados.
+- [ ] Desinstalar: os registros do servidor MCP nas CLIs saem e os arquivos voltam como estavam.
+
+## 3. J8, conferência de utilidade
+
+A revisão de toda a etapa J, no fim da semana do grupo (b). Já não bloqueia nada. [Detalhe](arquivadas/etapas/ajudante/J8-conferencia.md).
+
+- [ ] **J8.1** Usar J1–J7 por 7 dias seguidos.
+- [ ] **J8.2** Conversa de conferência: quase todo dia o dono aprovou rascunhos e agiu em avisos? O que foi ruído? O que faltou? (D26)
+- [ ] **J8.3** Registrar o resultado no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md) como decisão nova, revisando as que mudarem.
+- [ ] **J8.4** Se não está ajudando: ajustar J1–J7 (spec curta por ajuste) e, se for o caso, as fases J9 a J17.
+
+## 4. Decisões do dono
+
+| Decisão | O que falta | Depois dela |
 |---|---|---|
-| [J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md) | Não iniciada; já não bloqueia nada | No fim da semana de teste da J0–J7, a conversa de conferência; o resultado pode ajustar qualquer fase depois |
+| **J12.0, POST real de PR em rascunho** | Um token fine-grained com Pull requests e Contents: escrita | O teste real do PR em rascunho no CP12. [J12](arquivadas/etapas/ajudante/J12-ajudantes-repositorio.md) |
+| **J13.1, memória** | Juntar 10 perguntas reais em que a busca atual falhou ("o que eu combinei com X sobre Y?"); sem 10 falhas reais, registrar e marcar N/A | Se houver: **J13.4** integrar como opcional, com "apagar a memória" em Ajustes (busca textual melhor primeiro, a consolidação só se ainda faltar, o aprendizado do PR #22 por último) e **J13.5** medir as 10 perguntas antes e depois. [J13](arquivadas/etapas/ajudante/J13-memoria.md) |
+| **J14.5, trocar o motor de voz** | Só se a J14.4 ficar abaixo da taxa mínima ou o dono rejeitar a voz de resposta | Rever as licenças (Piper é GPL) antes de testar; repetir as 20 frases com o whisper.cpp/Piper e trocar só se o ganho for claro. [J14](arquivadas/etapas/ajudante/J14-voz.md) |
+| **J16, visita a domínio fora da lista** | Hoje a visita e o redirecionamento para fora da lista são recusados com explicação; decidir se vira um cartão de visita única | Se sim: spec curta e o cartão. [J16](arquivadas/etapas/ajudante/J16-web.md) |
+| **Anotador, o que seguir** | Escolher entre A2, A3 e A6 ([seção 6](#6-trabalho-novo)); A4 e A5 já saíram do plano | A etapa escolhida |
 
-## 3. Decisões pendentes do dono
+## 5. Pendências técnicas
 
-| Decisão | Onde | O que falta |
+Código que ficou devendo, sem decisão pendente.
+
+- [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
+- [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
+- [ ] **M2.7:** atualizar o `windows/README.md` com o que a M2 trouxe. [M2](arquivadas/etapas/m2-windows-nativo.md).
+- [ ] **Anotador A0:** a mesma medição do baseline em build `release` (`cargo test --lib --release`); não terminou de compilar em tempo útil por causa de LTO e `codegen-units = 1`. [Anotador](arquivadas/etapas/anotador-inbox-busca.md).
+- [ ] **Upgrade sintético:** `scripts/test-lumen-upgrade.ps1` não rodou para a `0.7.25` (os binários dela foram compilados e publicados localmente via CLI); desde a `0.7.42` o upgrade MSI/NSIS passa no workflow da tag. Conferir se ainda falta algo e fechar.
+
+## 6. Trabalho novo
+
+Só depois de 1 a 4; o dono escolhe a ordem.
+
+- [ ] **Integração Google e revisão de conflitos**, validadas com a Segunda Mente. Definição fechada em 2026-11-29; a parte do Bento foi descartada em 2026-12-07. [Spec](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md).
+- [ ] **L6.5, fotos nas tarefas** (pedido de 2026-11-16). Na Segunda Mente as tarefas têm fotos (`attachments`, refs `fs://`) que ficam só no celular e não entram no envelope `task` v1. Depende do contrato v1.1 da Segunda Mente; o checkpoint é definido na spec, junto com o contrato.
+  - [ ] Definir no contrato v1.1 (`segundamente/docs/lumen/CONTRATO-SYNC.md` §9) como a foto viaja: mensagem própria em pedaços, por causa do teto de 64 KiB por mensagem e dos 16 MiB por sala.
+  - [ ] Mostrar as fotos no inspetor de Tarefas do Lumen.
+  - [ ] Preservar anexos que o outro lado ainda não conhece.
+- [ ] **Anotador** (A0 e A1 feitas na 0.7.42; [spec](superpowers/specs/2026-12-03-anotador-inbox-busca.md), [plano](superpowers/plans/2026-12-03-anotador-inbox-busca.md), [histórico](arquivadas/etapas/anotador-inbox-busca.md)). Cada uma num PR, com revisão independente, medição e o que ficou `NOT_RUN`.
+  - [ ] **A2, busca local:** filtros, trechos e resultado que abre a origem; offline e com histórico, sem travar; validar no Windows. Encerra o MVP.
+  - [ ] **A3, vínculos:** vínculos manuais e links de volta, com IDs estáveis, sem duplicar; renomear ou arquivar não quebra.
+  - [ ] **A6, busca semântica:** investigar notas relacionadas e só propor se mostrar ganho sobre a busca textual, com custo aceitável e fontes confiáveis.
+
+## 7. Pausadas (D-053)
+
+Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.
+
+- **[Fase 0, validar o que já existe](arquivadas/pausadas/fase-0-validacao.md):** registros de validação real dos recursos do upstream 0.6 no Windows: Spotify (0.5a), uso do plano (0.5b), resumo semanal (0.5c), inicialização com o Windows (0.6), Coucoudoro (timer, linha ditada e playlist do YouTube Music, 0.7 a 0.9), posição nos cantos e monitor (0.11), Ctrl+Alt+L (0.12), busca nas notas (0.15) e o fechamento (0.16).
+- **[Fase 1, recursos do Mac](arquivadas/pausadas/fase-1-recursos-mac.md):** 1.1 arrastar o personagem sobre uma janela para anexar contexto (teste manual); 1.7 "sente o PC" (1.7c, a linha sob a ilha, opção, traduções e busca; teste com carga real, bateria e zona térmica). A 1.5 e a 1.6 seguem pela J10b, no grupo (c).
+- **[Fase 2, melhorias do Windows](arquivadas/pausadas/fase-2-melhorias-windows.md):** 2.2 modo jogo (teste com jogo ou vídeo real, Alt+Tab, troca de monitor); 2.4 pílula do Git (validação real); 2.8b CI remoto (decidir provedor e autorização, mini-spec de polling); 2.9 sugestões de regras de permissão (depois de 12 aprovações do mesmo comando, propor a regra com diff e backup, gravar só com clique); 2.10 vários monitores (teste com hardware de dois monitores). A validação real da 2.1 segue pelo CP6, no grupo (b).
+- **[Fase 2B, paridade entre agentes](arquivadas/pausadas/fase-2b-paridade-agentes.md):** 2B.0 descoberta e fixtures (Codex, Antigravity, Hermes, CLI local, herdr, Orca e a matriz de capacidades); 2B.1 soltar arquivo e abrir terminal (só se a 2B.0 reproduzir falha); 2B.2 diff ao vivo; 2B.3 perguntas com opções; 2B.4 Permitir/Negar no Hermes; 2B.5 uso do plano Antigravity; 2B.7A herdr e 2B.7B Orca como ambientes; 2B.8 documentação, suíte e release. A validação real da 2B.6 segue pela J11, no grupo (c).
+- **[Fase 2C, pílulas e posição livre](arquivadas/pausadas/fase-2c-pilulas-posicao.md):** 2C.0 confirmar o hook do Grok Bot; 2C.1 escolher as pílulas visíveis e os padrões; 2C.2 arrastar a ilha na horizontal no topo; 2C.3 verificação e documentação.
+
+## 8. Ideias parqueadas
+
+Só voltam com um caso de uso real e o escopo escolhido pelo dono. O registro completo, com o que foi rejeitado e por quê, está em [parqueado](arquivadas/decisoes/parqueado.md).
+
+- **Segunda Mente no Windows:** escolher o escopo (captura e relatório, somente leitura ou paridade total), ler a D-042 e listar os plugins Flutter sem suporte no Windows.
+- **Ponte Notetaker → Segunda Mente pelo Google Drive**, com a gravação de reunião (microfone e som do computador, L-SP3): decidir salvar ao parar ou perguntar a cada chamada; aviso visível, opt-in e nada enviado sem ele.
+- **Conectores externos** (n8n, PowerToys, LocalSend, KDE Connect): só com um caso de uso descrito pelo dono, depois de rever licença e custo de manter.
+- **Ensinar rotina por demonstração:** só se "salvar como rotina" não bastar num caso real; gravar só eventos de acessibilidade, sem vídeo, tela nem texto digitado.
+- **Ponte AG-UI (OpenBot, PR #24 fechado):** só se um agente externo precisar mostrar estado no Hub.
+- **Carregar as ferramentas aos poucos (L-LE2):** só se a medição mostrar ganho com a lista de ferramentas atual.
+- **OpenBot 01, consulta real** a um repositório público pelo cliente GitHub existente, sem chamadas em segundo plano.
+
+## Feito e arquivado
+
+Tudo em [`arquivadas/`](arquivadas/): etapas em `etapas/`, fases pausadas em `pausadas/`, decisões e ideias em `decisoes/`, o [STATE antigo](arquivadas/state/state-ate-2026-11-17.md), o [registro de releases](arquivadas/releases/releases-windows.md), as [pesquisas](arquivadas/pesquisas/) já aproveitadas e as [specs e planos](arquivadas/superpowers/) de etapas antigas. As etapas abaixo com "validação no grupo …" estão implementadas e publicadas; o teste real delas é a [seção 2](#2-validação-real).
+
+| Etapa | Fechada em | O que fez |
 |---|---|---|
-| J12.0, POST real de PR em rascunho | [J12](roadmap/ajudante/J12-ajudantes-repositorio.md) | Token com Pull requests e Contents: escrita |
-| J13.1 (10 perguntas reais) e J13.3 | [J13](roadmap/ajudante/J13-memoria.md) | Dono anota as falhas; a J13.3 foi decidida em 2026-12-06 |
-| J16, visita a domínio fora da lista | [J16](roadmap/ajudante/J16-web.md) | Hoje é recusada; decidir se vira cartão de visita única |
-| J14.4 (teste falado) e J14.5 (condicional) | [J14](roadmap/ajudante/J14-voz.md) | 20 frases, 2 vezes cada; a J14.5 só se a taxa ficar abaixo do mínimo |
-| Anotador A2 a A6 (A4 e A5 fora do plano) | [Anotador](roadmap/anotador-inbox-busca.md) | Re-escopo e escolha do que seguir |
-
-## 4. Próximo trabalho novo
-
-Só depois de 1 a 3, e o dono escolhe.
-
-| Etapa | Estado | Resumo |
-|---|---|---|
-| [Integração Google](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | Definição fechada em 2026-11-29; implementação pendente | Integração Google e revisão de conflitos, validadas com a Segunda Mente. A parte do Bento foi descartada em 2026-12-07. |
-| [L6.5 — Fotos nas tarefas](roadmap/l6-5-fotos-tarefas.md) | A fazer; depende do contrato v1.1 da Segunda Mente | Levar ao Lumen as fotos que as tarefas ganharam no celular, sem perder anexos desconhecidos. |
-| [Anotador A2 — busca local](roadmap/anotador-inbox-busca.md) | Não iniciada | Busca com filtros e trechos, offline, que abre a origem. |
-
-## 5. Pausadas (D-053)
-
-Só voltam com decisão do dono.
-
-| Etapa | Resumo |
-|---|---|
-| [Fase 0 — Validar o que já existe](roadmap/fase-0-validacao.md) | Validação real dos recursos do upstream 0.6 no Windows; faltam os registros por cenário. |
-| [Fase 1 — Recursos do Mac](roadmap/fase-1-recursos-mac.md) | Arrastar sobre janela, anexar janela da frente, captura de tela, "sente o PC". |
-| [Fase 2 — Melhorias do Windows](roadmap/fase-2-melhorias-windows.md) | Notificações nativas, modo jogo, custo por sessão, pílula do Git, aba do terminal, histórico, lançador, vigia de builds e outras. |
-| [Fase 2B — Paridade entre agentes](roadmap/fase-2b-paridade-agentes.md) | Claude, Codex, Antigravity e Hermes com as mesmas funções; herdr e Orca como ambientes. |
-| [Fase 2C — Pílulas e posição livre](roadmap/fase-2c-pilulas-posicao.md) | Escolher pílulas visíveis, Grok Bot como agente e arrastar a ilha no topo. |
-
-## 6. Parqueado e release
-
-- [Parqueado](roadmap/parqueado.md): ideias que só voltam com escopo e decisão do dono, e o que foi rejeitado.
-- [Checklist de release](roadmap/release-checklist.md): passos para publicar uma versão Windows, só com pedido explícito.
-
-A etapa J ([índice](roadmap/ajudante.md)) vem do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md) (D5 e D33) e substitui as antigas M3 a M10: M4, M5, M6, M9 (só memória) e M10 viraram J14, J15, J16, J13 e J17; a M8 foi absorvida pela J9; M3 e M7 saíram dos planos. Origem das fases M: [questionário de 2026-11-09](questionario/2026-11-09-mochi-assistant-roadmap.md).
-
-## 7. Concluídas e arquivadas — `docs/arquivadas/etapas/`
-
-| Etapa | Fechada em | Resumo do que fez |
-|---|---|---|
-| [L0 — Fechar o que estava quase pronto](arquivadas/etapas/l0-fechar-quase-pronto.md) | 2026-11-13 | Inventário das fases 0, 1 e 2: fechou o que tinha evidência e pausou o resto (D-053). |
-| [L1 — Renomear para Lumen](arquivadas/etapas/l1-renomear-lumen.md) | 2026-11-15 | Nome, identifier e migração do Coucou para o Lumen; personagens originais por agente em Canvas; ícone cristal (até a `0.7.13`). |
-| [L2 — Login do ChatGPT](arquivadas/etapas/l2-login-chatgpt.md) | 2026-11-14 | Sign in with ChatGPT (PKCE) e chat pelo plano ChatGPT, sem chave paga. |
-| [L3 — Anotador](arquivadas/etapas/l3-anotador.md) | 2026-11-15 | Notas por voz ou texto, resumo e comentários das personas sem duplicar. |
-| [L4 — Tarefas](arquivadas/etapas/l4-tarefas.md) | 2026-11-15 | Lista de tarefas no Hub, captura por voz e atalho com confirmação, avisos Toast com Adiar/Concluir. |
-| [L5 — E-mail pessoal](arquivadas/etapas/l5-email-pessoal.md) | 2026-11-15 | MailCraft resume a caixa e prepara rascunho, nunca envia; Outlook clássico como opção. |
-| [L6 — Sync com a Segunda Mente](arquivadas/etapas/l6-sync-segunda-mente.md) | 2026-11-15 | Caixa de correio no Worker, pareamento QR, cifra ponta a ponta e sync de tarefas com o celular. |
-| [L7 — Google](arquivadas/etapas/l7-google.md) | 2026-11-15 | Login Google, backup semanal no Drive com restauração verificada e eventos no Calendar com confirmação. |
-| [L9](arquivadas/etapas/l9-placa-esp32.md), [L10](arquivadas/etapas/l10-placa-mqtt.md) e [L11](arquivadas/etapas/l11-agentes-vibepulse.md) — Placa ESP32 | 2026-12-05 | Dispensadas pelo dono, sem prova real (D18 do questionário de 2026-12-04). Em 2026-12-07 o dono decidiu não usar a placa e o código dela (ponte, MQTT, relay, hooks da placa e configurações) foi removido do app Windows; specs e planos foram para `arquivadas/superpowers/`. O Google Agenda e a leitura de cota dos agentes ficaram. |
-| [M3 — Obsidian](arquivadas/etapas/m3-obsidian.md) e [M7 — Android](arquivadas/etapas/m7-android.md) | 2026-12-05 | Retiradas dos planos (D6); ver o parqueado. |
-| [M8 — Rotinas](arquivadas/etapas/m8-rotinas.md) | 2026-12-05 | Absorvida pela J9. |
-| [M1 — Fundação do assistente](arquivadas/etapas/m1-fundacao.md) | 2026-11-17 | Pedido → cérebro → ferramenta → resultado com o `ping`: registro de ferramentas, permissões por risco, cartão de confirmação, registro local, servidor MCP local e pausa rápida. Parte do teste real dispensada pelo dono. |
-| [M0 — Descoberta e licenças](arquivadas/etapas/m0-descoberta.md) | 2026-11-15 | Licenças, cérebro por provedor e provas de conceito do assistente, sem código de produto. |
-| [Fase 3 — Identidade própria](arquivadas/etapas/fase-3-identidade.md) | 2026-11-13 | Decidida e absorvida pela L1. |
-| [0.4 — Hook do Claude Code e Terminal](arquivadas/etapas/fase-0-4-hook-claude-terminal.md) | 2026-11-09 | Permitir, Negar e sem clique validados na ilha, com o foco da aba certa. |
-| [1.2 — Arquivo → rascunho no Outlook](arquivadas/etapas/fase-1-2-rascunho-outlook.md) | 2026-11-11 | Soltar arquivo abre rascunho no Outlook clássico com anexo, sem enviar. |
-| [1.3 e 1.4 — Cripto e Cal.com](arquivadas/etapas/fase-1-3-e-1-4-descartadas.md) | 2026-11-11 | Descartadas pelo dono. |
-
-Também em `docs/arquivadas/`: o [STATE antigo](arquivadas/state/state-ate-2026-11-17.md), o [registro de releases](arquivadas/releases/releases-windows.md), a [decisão do ícone cristal](arquivadas/decisoes/2026-11-16-icone-cristal-lumen.md), as [pesquisas](arquivadas/pesquisas/) já aproveitadas e as [specs e planos](arquivadas/superpowers/) das etapas concluídas.
+| [Etapa J, Lumen ajudante (J0–J17)](arquivadas/etapas/ajudante.md) | Publicada da 0.7.47 à 0.7.53; validação nos grupos (b), (c) e (e) | Mensagens (WhatsApp pessoal e e-mail num kanban com agenda e Orbit), resumo e vigias, tarefas e tela no chat, delegar código, ajudantes de repositório, voz, controle do PC e web. Vem do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md) e substitui as antigas M3 a M10. |
+| [OpenBot 01, cartões de ação](arquivadas/etapas/openbot-01-cartoes-de-acao.md) | Publicado na 0.7.45; validação no grupo (d) | Piloto dos cartões de ação, atrás de flag desligada. |
+| [Anotador A0 e A1](arquivadas/etapas/anotador-inbox-busca.md) | Publicadas na 0.7.42; validação no grupo (a) | Baseline sintético e o painel Revisar no Hub. A2, A3 e A6 estão na [seção 6](#6-trabalho-novo). |
+| [M2b, botões de comando](arquivadas/etapas/m2b-botoes-de-comando.md) | Publicada na 0.7.19 e 0.7.22; validação no grupo (a) | Os 12 botões na pílula e o comando de voz por atalho. |
+| [M2, Windows nativo](arquivadas/etapas/m2-windows-nativo.md) | Publicada na 0.7.14; validação no grupo (a) | Volume, brilho, apps, janelas, mídia e energia pelo assistente. |
+| [L8, ajustes do uso real](arquivadas/etapas/l8-ajustes-uso-real.md) | Publicada na 0.7.12; validação no grupo (a) | Ditado, mãos livres, Anotador → Tarefa, motor da limpeza, Orca e WhatsApp pela ponte do Orbit. |
+| [L9](arquivadas/etapas/l9-placa-esp32.md), [L10](arquivadas/etapas/l10-placa-mqtt.md) e [L11](arquivadas/etapas/l11-agentes-vibepulse.md), placa ESP32 | 2026-12-05 | Dispensadas pelo dono (D18). Em 2026-12-07 o código da placa saiu do app Windows; o Google Agenda e a leitura de cota dos agentes ficaram. |
+| [M3, Obsidian](arquivadas/etapas/m3-obsidian.md) e [M7, Android](arquivadas/etapas/m7-android.md) | 2026-12-05 | Retiradas dos planos (D6). |
+| [M8, rotinas](arquivadas/etapas/m8-rotinas.md) | 2026-12-05 | Absorvida pela J9. |
+| [M1, fundação do assistente](arquivadas/etapas/m1-fundacao.md) | 2026-11-17 | Registro de ferramentas, permissões por risco, cartão de confirmação, registro local, servidor MCP local e pausa rápida. |
+| [M0, descoberta e licenças](arquivadas/etapas/m0-descoberta.md) | 2026-11-15 | Licenças, cérebro por provedor e provas de conceito, sem código de produto. Origem das fases M: [questionário de 2026-11-09](questionario/2026-11-09-mochi-assistant-roadmap.md). |
+| [L7, Google](arquivadas/etapas/l7-google.md) | 2026-11-15 | Login Google, backup semanal no Drive e eventos no Calendar com confirmação. |
+| [L6, sync com a Segunda Mente](arquivadas/etapas/l6-sync-segunda-mente.md) | 2026-11-15 | Caixa de correio no Worker, pareamento QR, cifra ponta a ponta e sync de tarefas. |
+| [L5, e-mail pessoal](arquivadas/etapas/l5-email-pessoal.md) | 2026-11-15 | MailCraft resume a caixa e prepara rascunho, nunca envia; Outlook clássico como opção. |
+| [L4, tarefas](arquivadas/etapas/l4-tarefas.md) | 2026-11-15 | Tarefas no Hub, captura por voz e avisos com Adiar/Concluir. |
+| [L3, Anotador](arquivadas/etapas/l3-anotador.md) | 2026-11-15 | Notas por voz ou texto, resumo e comentários das personas. |
+| [L2, login do ChatGPT](arquivadas/etapas/l2-login-chatgpt.md) | 2026-11-14 | Sign in with ChatGPT e chat pelo plano, sem chave paga. |
+| [L1, renomear para Lumen](arquivadas/etapas/l1-renomear-lumen.md) | 2026-11-15 | Nome, identifier, migração, personagens próprios e ícone cristal. |
+| [L0, fechar o que estava quase pronto](arquivadas/etapas/l0-fechar-quase-pronto.md) | 2026-11-13 | Fechou o que tinha evidência nas fases 0, 1 e 2 e pausou o resto (D-053). |
+| [Fase 3, identidade própria](arquivadas/etapas/fase-3-identidade.md) | 2026-11-13 | Absorvida pela L1. |
+| [0.4, hook do Claude Code e Terminal](arquivadas/etapas/fase-0-4-hook-claude-terminal.md) | 2026-11-09 | Permitir, Negar e sem clique validados na ilha. |
+| [1.2, arquivo → rascunho no Outlook](arquivadas/etapas/fase-1-2-rascunho-outlook.md) | 2026-11-11 | Soltar arquivo abre rascunho no Outlook clássico com anexo, sem enviar. |
+| [1.3 e 1.4, cripto e Cal.com](arquivadas/etapas/fase-1-3-e-1-4-descartadas.md) | 2026-11-11 | Descartadas pelo dono. |

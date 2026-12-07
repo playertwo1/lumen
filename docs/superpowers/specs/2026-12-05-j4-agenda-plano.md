@@ -1,6 +1,6 @@
 # J4 — Agenda unificada e plano do dia (spec e plano curtos)
 
-Etapa J, fase J4. Índice: [J4](../../roadmap/ajudante/J4-agenda-plano.md). Decisões: D25, D32 e D35 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Depende da [J2](2026-12-05-j2-resposta-kanban.md) (quadro, token de uso único) e da [J3](2026-12-05-j3-email-limpeza.md) (e-mails da conta pessoal).
+Etapa J, fase J4. Índice: [J4](../../arquivadas/etapas/ajudante/J4-agenda-plano.md). Decisões: D25, D32 e D35 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md). Depende da [J2](2026-12-05-j2-resposta-kanban.md) (quadro, token de uso único) e da [J3](2026-12-05-j3-email-limpeza.md) (e-mails da conta pessoal).
 
 Branch: `feat/j4-agenda-plano`. Nada é criado sem clique, e **o único arquivo que chama o criador de evento é `agenda/criar.rs`**; um teste varre os demais.
 

@@ -1,6 +1,6 @@
 # J10b — Contexto da tela no chat (spec curta)
 
-**Fase:** J10b.1 a J10b.5 da etapa J ([fase](../../roadmap/ajudante/J10b-contexto-tela.md)). **Decisões:** D9, D13 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md). Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9 e a J10.
+**Fase:** J10b.1 a J10b.5 da etapa J ([fase](../../arquivadas/etapas/ajudante/J10b-contexto-tela.md)). **Decisões:** D9, D13 e D35 do [questionário](../../questionario/2026-12-04-lumen-ajudante.md). Começa antes do registro do CP8 por decisão do dono em 2026-12-06, como a J9 e a J10.
 
 ## O que já existe
 - Ctrl+Alt+F: `shortcuts::dispatch` lê a janela da frente (`window_context::front`) numa thread e manda `window-context` para a ilha; sem janela vai `null` (Mochi faz cara feia e toca o som de erro, nada muda).
