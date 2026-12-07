@@ -356,6 +356,7 @@
   - `lumen-hook.exe`: `1a039c54c848d716289617b41d4e8a0cd379e2fe7ec8dc0d0334d9e2164d5f4f`
 - [ ] **NOT_RUN:** script sintético de upgrade MSI/NSIS (`scripts/test-lumen-upgrade.ps1` de `0.7.10` para `0.7.25`).
 - [ ] **NOT_RUN:** validação real pelo dono no app instalado (disparo real na ilha, Windows Toast WinRT e atualização ao vivo de Claude/Codex/Antigravity).
+- [x] **Fechado em 2026-12-07:** o upgrade sintético não rodou para a `0.7.25` (release 100% local), mas hoje está coberto. O workflow `.github/workflows/windows.yml` tem o passo "Test MSI and NSIS upgrades with synthetic user data", sem condição `if`, que chama `windows/scripts/test-lumen-upgrade.ps1` sobre o MSI e o setup recém-empacotados (instala os da `0.7.10`, atualiza e confere a versão e os dados sintéticos). Como o passo não tem condição, roda em todo disparo do workflow: no push de tag `windows-v*` e no `workflow_dispatch` do preflight. Os registros mostram o passo verde desde a `0.7.42` (workflow da tag `47394926013`) e, nas últimas, no preflight e na tag: `0.7.52` (preflight `47729161617`, tag `47732310587`) e `0.7.53` (preflight `47761467326`, tag `47765168931`). Nada falta; o item da `0.7.25` fica como NOT_RUN histórico, sem pendência.
 
 ### Windows 0.7.24 — botão Excluir ao lado de Abrir nos prioritários do MailCraft
 
