@@ -38,6 +38,10 @@ struct Session {
     disabled: bool,
     /// The first inference also loads the model: it is exempt from the time limit.
     warmed: bool,
+    /// Slow slices in a row (a fast one resets it).
+    slow_streak: u8,
+    /// The preview was shown at least once (logged once per recording).
+    shown: bool,
     cursor: usize,
     requested: usize,
     probe: Option<Instant>,
@@ -62,6 +66,29 @@ impl Drop for Preview {
         session.closed = true;
         session.stable.clear();
     }
+}
+
+/// A slice slower than this counts as slow.
+const SLOW: Duration = Duration::from_millis(4000);
+/// Slow slices in a row that turn the preview off.
+const SLOW_LIMIT: u8 = 2;
+
+/// Whether the preview turns off after a slice. A failed slice turns it off at
+/// once; the first slice (it loads the model) is exempt from the time limit;
+/// otherwise only `SLOW_LIMIT` slow slices in a row do (a fast one resets).
+fn should_disable(first: bool, elapsed: Duration, ok: bool, slow_streak: &mut u8) -> bool {
+    if !ok {
+        return true;
+    }
+    if first {
+        return false;
+    }
+    if elapsed > SLOW {
+        *slow_streak = slow_streak.saturating_add(1);
+    } else {
+        *slow_streak = 0;
+    }
+    *slow_streak >= SLOW_LIMIT
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -139,13 +166,13 @@ impl Preview {
                 return;
             }
             let elapsed = start.elapsed();
-            let limited = std::mem::replace(&mut session.warmed, true);
+            let first = !std::mem::replace(&mut session.warmed, true);
             // Numbers only, never the words.
             crate::log::line(format!(
                 "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary})",
-                pcm.len() * 1000 / SAMPLE_RATE as usize, elapsed.as_millis(), !limited, result.is_some()
+                pcm.len() * 1000 / SAMPLE_RATE as usize, elapsed.as_millis(), first, result.is_some()
             ));
-            if (limited && elapsed > Duration::from_millis(1800)) || result.is_none() {
+            if should_disable(first, elapsed, result.is_some(), &mut session.slow_streak) {
                 crate::log::line("flow: preview turned off for this recording");
                 session.disabled = true;
                 pill::update(&app, |s| s.live_preview = None);
@@ -166,6 +193,10 @@ impl Preview {
             }
             let confirmed = session.stable.clone();
             let show = !confirmed.is_empty() || !provisional.is_empty();
+            if show && !std::mem::replace(&mut session.shown, true) {
+                // Numbers only, never the words.
+                crate::log::line(format!("flow: preview shown ({} chars)", confirmed.chars().count() + provisional.chars().count()));
+            }
             pill::update(&app, |s| {
                 if matches!(s.phase.as_str(), "listening" | "locked") && s.edge != "hidden" {
                     s.live_preview = show.then_some(LivePreview { confirmed, provisional });
@@ -189,6 +220,46 @@ mod tests {
         audio.extend(vec![0.0; TAIL]);
         assert_eq!(select(&audio, 0, SECOND * 3 / 2), Slice::Text { end: audio.len(), boundary: true });
         assert_eq!(select(&audio, audio.len(), audio.len()), Slice::Wait);
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_slow_first_slice_never_turns_the_preview_off() {
+        let mut streak = 0;
+        assert!(!should_disable(true, ms(9000), true, &mut streak));
+        assert_eq!(streak, 0);
+    }
+
+    #[test]
+    fn an_isolated_slow_slice_is_tolerated() {
+        let mut streak = 0;
+        assert!(!should_disable(false, ms(1980), true, &mut streak));
+        assert!(!should_disable(false, ms(4500), true, &mut streak));
+    }
+
+    #[test]
+    fn two_slow_slices_in_a_row_turn_it_off() {
+        let mut streak = 0;
+        assert!(!should_disable(false, ms(4500), true, &mut streak));
+        assert!(should_disable(false, ms(4100), true, &mut streak));
+    }
+
+    #[test]
+    fn slow_fast_slow_does_not_turn_it_off() {
+        let mut streak = 0;
+        assert!(!should_disable(false, ms(4500), true, &mut streak));
+        assert!(!should_disable(false, ms(1500), true, &mut streak));
+        assert!(!should_disable(false, ms(4500), true, &mut streak));
+    }
+
+    #[test]
+    fn a_failed_slice_turns_it_off_at_once() {
+        let mut streak = 0;
+        assert!(should_disable(false, ms(100), false, &mut streak));
+        assert!(should_disable(true, ms(100), false, &mut streak));
     }
 
     #[test]
