@@ -419,6 +419,41 @@ O Lumen pode ler páginas, clicar, preencher campos e baixar arquivos em sites q
 
 Os roteiros do teste real (cinco fluxos em sites públicos e a página maliciosa local) estão no [plano da J16](../docs/superpowers/plans/2026-12-06-j16-web.md).
 
+## Permissões, pausa rápida, problemas comuns e desinstalar (Lumen, Windows)
+
+### Configurar permissões
+
+O Lumen só usa ferramentas declaradas, e cada uma tem um risco fixo, que o modelo não decide:
+
+| Risco | O que é | O que o Lumen faz |
+|---|---|---|
+| Baixo | Reversível e local (ler, listar, abrir) | Executa direto. |
+| Médio | Muda algo de forma persistente | Pede o seu clique na primeira vez; "Sempre permitir esta ferramenta" lembra a escolha. |
+| Alto | Apagar, enviar dados, baixar arquivo, credenciais, energia | Pede o clique **toda vez** e nunca lembra. |
+
+Sem clique, ou se o tempo acabar, nada acontece. Ferramenta fora da lista habilitada não executa. As chaves de [Controle do PC](#controle-do-pc-lumen-windows) e de [Navegação web](#navegação-web-lumen-windows) vêm desligadas, com listas vazias de aplicativos e de domínios. Mensagem ou e-mail para outra pessoa é sempre rascunho: só sai com o seu clique. No chat "Mensagem para você mesmo", responder `1` vale como clique no risco baixo e no médio; no alto, o Lumen pede `1` e o PIN de 4 dígitos que você criou. Três PINs errados bloqueiam o risco alto até o PC ser desbloqueado.
+
+### Pausa rápida
+
+O botão **Pausar**, no chat do Lumen, e o item **Pausa** da bandeja cortam de uma vez as ferramentas, a voz, os pedidos do celular e as consultas das integrações, sem fechar o aplicativo. Uma ferramenta em execução é cancelada e os avisos de permissão abertos somem. Clique de novo para retomar. Ao retomar, nada do que foi cancelado recomeça sozinho: é preciso pedir outra vez.
+
+### Problemas comuns
+
+- **"O Agent Desktop (ou o Agent Browser) não está instalado".** Eles são instalados à parte e o Lumen só os localiza (no `PATH` e na pasta global do npm). Sem eles, a leitura e a ação na tela ou na web respondem com esse aviso e o resto do chat continua funcionando.
+- **"A versão ... não é compatível".** O Lumen conhece o Agent Desktop 1.3 em diante (série 1) e o Agent Browser 0.42 em diante (série 0). Atualize o programa.
+- **"O Agent Browser está instalado, mas falta o navegador dele".** Rode `agent-browser install` uma vez.
+- **Site ou aplicativo recusado "fora da lista".** É o esperado: só você acrescenta nomes em **Ajustes → Navegação web** e **Ajustes → Controle do PC**.
+- **Depois de uma queda ou de fechar o app à força.** Nada é retomado sozinho: pedidos de aprovação pendentes somem, e tarefas e cartões de ação que estavam no meio ficam como "indeterminado" ou "expirado". Você decide se pede de novo.
+- **O SmartScreen avisa que o editor é desconhecido.** Veja [Instalar](#instalar).
+- **Registro de auditoria.** Fica só no seu computador, redigido (ferramenta, hora, risco e resultado), e pode ser apagado em **Ajustes → Geral**.
+
+### Desinstalar
+
+1. Feche o Lumen (bandeja → Sair).
+2. Instalação por usuário (`.exe`): rode `%LOCALAPPDATA%\Lumen\uninstall.exe`. Instalação `.msi`: **Configurações do Windows → Aplicativos → Aplicativos instalados → Lumen → Desinstalar**.
+3. O Lumen só escreve nas configurações dos seus agentes com backup datado e a sua confirmação, e desinstalar remove só as entradas dele. Para tirar os hooks e o relay antes, use **Desinstalar hooks…** e **Desinstalar relay…** nos ajustes.
+4. Os dados do Lumen (configurações, registro e a pasta do navegador do Lumen) ficam em `%APPDATA%\Coucou` e `%LOCALAPPDATA%\Coucou`. Apague essas pastas se quiser remover tudo. Os segredos ficam no Gerenciador de Credenciais do Windows; remova ali as entradas do Lumen.
+
 ## Novas versões
 
 O Lumen avisa quando uma nova versão está disponível e, no Windows, pode instalar a atualização em um clique. Nenhuma consulta é feita ao GitHub antes da sua autorização. Cerca de 30 segundos após a abertura, o app pergunta se pode avisar sobre novas versões; se você não responder, pergunta novamente no máximo uma vez por dia, sem cobrir uma permissão ou pergunta pendente. O mesmo controle e a opção **Verificar agora** ficam em **Ajustes → Geral → Atualizações**.
