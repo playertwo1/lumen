@@ -1,17 +1,12 @@
 //! Gerenciamento de Tarefas do Lumen (L4): loja local, captura por voz/texto com proposta
 //! editável, scheduler de lembretes e integração com notificações nativas do Windows.
 
-pub mod esp32_sync;
 pub mod ferramentas;
 pub mod model;
 pub mod proposal;
 pub mod store;
 pub mod sync;
 
-pub use self::esp32_sync::{
-    apply_mqtt_task, delete_mqtt_task, export_esp32_envelopes, export_mqtt_tasks,
-    reconcile_mqtt_retained, sync_esp32_envelopes,
-};
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
 #[allow(unused_imports)]
@@ -29,11 +24,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use self::model::{
-    alarm_timestamp_ms_for, format_date, is_valid_date, is_valid_time, known_time_zone,
-    local_parts_at, now_utc_ms, parse_date, utc_ms_from_local, TodoItem, TodoPriority,
+    alarm_timestamp_ms_for, now_utc_ms, parse_date, utc_ms_from_local, TodoItem, TodoPriority,
     TodoProposal, TodoRecurrence, TodoShortcutSettings, TodoSource, TODO_ALARM_SNOOZE_MINUTES,
-    TODO_DEFAULT_ALERT_MINUTES,
 };
+#[cfg(test)]
+use self::model::TODO_DEFAULT_ALERT_MINUTES;
 use self::store::{CreateTaskInput, TaskStore, ToggleDoneOutcome, UpdateTaskInput};
 use self::sync::{RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore};
 use crate::speech::{self, audio};
@@ -750,7 +745,6 @@ pub fn handle_toast_action(
 
 fn emit_tasks_changed(app: &AppHandle) {
     let _ = app.emit("tasks-changed", ());
-    crate::esp32_bridge::notify_tasks_changed(app);
 }
 
 fn emit_task_sync_state(app: &AppHandle, mgr: &TaskManager) {
@@ -1257,17 +1251,6 @@ pub fn tasks_resolve_conflict(
     emit_tasks_changed(&app);
     emit_task_sync_state(&app, &mgr);
     Ok(build_snapshot(&app, &mgr))
-}
-
-/// Helper puro para checar data/hora válidas em comandos rápidos da UI/testes.
-#[cfg(test)]
-pub fn local_today_parts(now_ms: i64, zone: Option<&str>) -> (String, String) {
-    let tz = known_time_zone(zone);
-    let (y, m, d, hh, mm) = local_parts_at(now_ms, &tz);
-    let date = format_date(y, m, d);
-    let time = format!("{hh:02}:{mm:02}");
-    debug_assert!(is_valid_date(&date) && is_valid_time(&time));
-    (date, time)
 }
 
 #[cfg(test)]

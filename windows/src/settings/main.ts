@@ -41,7 +41,6 @@ import { chatGptAccountSection } from "./chatgpt";
 import { phoneSection } from "./phone";
 import { whatsappSection } from "./whatsapp";
 import { whatsappPessoalSection } from "./whatsapp-pessoal";
-import { esp32Section } from "./esp32";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updateRows, updatesListener } from "./updates";
 import { colorDot } from "./colors";
@@ -2196,7 +2195,7 @@ async function render() {
       localSection(customKey),
     ],
     integrations: () => [
-      ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError), esp32Section(toggle)] : []),
+      ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError)] : []),
       integrationsSection(present),
       ...whatsappSections(),
     ],

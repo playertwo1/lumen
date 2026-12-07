@@ -1,3 +1,5 @@
+> Descartada em 2026-12-07: placa removida do Lumen.
+
 # Plano de integração do histórico do Bento
 
 1. Extrair metadados terminais de Claude e Codex no bridge e testar deduplicação, privacidade e corte de 24 h.

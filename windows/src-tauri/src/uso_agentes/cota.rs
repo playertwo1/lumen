@@ -1,27 +1,8 @@
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::path::{Path, PathBuf};
+//! As cotas dos agentes (Claude e Codex) que o app já lê sem chamar ninguém: a do Claude vem da
+//! linha de status do Claude Code e do plano lido pelo link do celular; a do Codex, dos rollouts
+//! locais dele. Usada pela delegação, pelos vigias e pelo resumo do WhatsApp.
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TokensSnapshot {
-    pub claude_session_pct: Option<f64>,
-    pub claude_session_reset_min: Option<i64>,
-    pub claude_week_pct: Option<f64>,
-    pub claude_week_reset_min: Option<i64>,
-    pub codex_session_pct: Option<f64>,
-    pub codex_session_reset_min: Option<i64>,
-    pub codex_week_pct: Option<f64>,
-    pub codex_week_reset_min: Option<i64>,
-    pub antigravity_session_pct: Option<f64>,
-    pub antigravity_session_reset_min: Option<i64>,
-    pub antigravity_week_pct: Option<f64>,
-    pub antigravity_week_reset_min: Option<i64>,
-    pub claude_stale: bool,
-    pub codex_stale: bool,
-    pub antigravity_stale: bool,
-    pub updated_at: u64,
-}
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct ClaudeQuotaCache {
@@ -57,84 +38,31 @@ impl ClaudeQuotaCache {
         self.updated_at = now_sec;
     }
 
-    pub fn update_from_oauth(&mut self, payload: &serde_json::Value, now_sec: u64) {
-        if let Some(five) = payload.get("five_hour") {
-            if let Some(u) = five.get("utilization").and_then(|v| v.as_f64()) {
-                self.session_pct = Some(u.clamp(0.0, 100.0).round());
+    /// O plano lido pelo link do celular: percentual usado e reset (segundos ou milissegundos).
+    pub fn update_from_plan(
+        &mut self,
+        five_hour: Option<(f64, u64)>,
+        seven_day: Option<(f64, u64)>,
+        now_sec: u64,
+    ) {
+        let to_sec = |r: u64| if r > 10_000_000_000 { r / 1000 } else { r };
+        if let Some((used_pct, resets_at)) = five_hour {
+            if used_pct.is_finite() {
+                self.session_pct = Some(used_pct.clamp(0.0, 100.0));
             }
-            if let Some(sec) = five.get("resets_at").and_then(parse_resets_at) {
-                self.session_resets_at = Some(sec);
-            }
-        }
-        if let Some(seven) = payload.get("seven_day") {
-            if let Some(u) = seven.get("utilization").and_then(|v| v.as_f64()) {
-                self.week_pct = Some(u.clamp(0.0, 100.0).round());
-            }
-            if let Some(sec) = seven.get("resets_at").and_then(parse_resets_at) {
-                self.week_resets_at = Some(sec);
-            }
-        }
-        if self.session_pct.is_some() || self.week_pct.is_some() {
-            self.updated_at = now_sec;
-        }
-    }
-
-    pub fn update_from_agy_limits(&mut self, limits: &serde_json::Value, now_sec: u64) {
-        let Some(groups) = limits.get("groups").and_then(|v| v.as_array()) else {
-            return;
-        };
-        let mut best_5h: Option<(f64, Option<u64>)> = None;
-        let mut best_wk: Option<(f64, Option<u64>)> = None;
-        for g in groups {
-            let Some(buckets) = g.get("buckets").and_then(|v| v.as_array()) else {
-                continue;
-            };
-            for b in buckets {
-                if b.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
-                    continue;
-                }
-                let win = b.get("window").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
-                let Some(pct) = b
-                    .get("remaining_fraction")
-                    .and_then(|v| v.as_f64())
-                    .map(|rem| ((1.0 - rem.clamp(0.0, 1.0)) * 100.0).round())
-                else {
-                    continue;
-                };
-                let reset = b
-                    .get("reset_time")
-                    .and_then(parse_resets_at)
-                    .filter(|&s| s > 1_000_000_000);
-                if win.contains("5h") || win.contains("session") {
-                    let take = match best_5h {
-                        None => true,
-                        Some((p, r)) => pct > p || (pct == p && r.is_none() && reset.is_some()),
-                    };
-                    if take {
-                        best_5h = Some((pct, reset));
-                    }
-                } else if win.contains("week") {
-                    let take = match best_wk {
-                        None => true,
-                        Some((p, r)) => pct > p || (pct == p && r.is_none() && reset.is_some()),
-                    };
-                    if take {
-                        best_wk = Some((pct, reset));
-                    }
-                }
+            if resets_at > 0 {
+                self.session_resets_at = Some(to_sec(resets_at));
             }
         }
-        if let Some((pct, reset)) = best_5h {
-            self.session_pct = Some(pct);
-            self.session_resets_at = reset;
+        if let Some((used_pct, resets_at)) = seven_day {
+            if used_pct.is_finite() {
+                self.week_pct = Some(used_pct.clamp(0.0, 100.0));
+            }
+            if resets_at > 0 {
+                self.week_resets_at = Some(to_sec(resets_at));
+            }
         }
-        if let Some((pct, reset)) = best_wk {
-            self.week_pct = Some(pct);
-            self.week_resets_at = reset;
-        }
-        if best_5h.is_some() || best_wk.is_some() {
-            self.updated_at = now_sec;
-        }
+        self.updated_at = now_sec;
     }
 
     pub fn to_fields(&self, now_sec: u64) -> (Option<f64>, Option<i64>, Option<f64>, Option<i64>, bool) {
@@ -217,7 +145,7 @@ fn collect_jsonl_files(dir: &Path, files: &mut Vec<(std::time::SystemTime, PathB
 
 /// Uma janela de cota do Codex (`primary` = 5 h, `secondary` = semana) do último registro.
 /// Se o `resets_at` já passou, a janela zerou depois desse registro: o uso real é 0% e o próximo
-/// reset só existe quando o Codex for usado de novo (por isso `None`, a placa mostra "—").
+/// reset só existe quando o Codex for usado de novo (por isso `None`).
 fn codex_window(w: &serde_json::Value, now_sec: u64) -> Option<(Option<f64>, Option<i64>)> {
     let pct = w.get("used_percent").and_then(|x| x.as_f64());
     let reset = w.get("resets_at").and_then(parse_resets_at);
@@ -304,52 +232,16 @@ pub fn read_codex_rollout_quota(sessions_dir: &Path, now_sec: u64) -> CodexQuota
     }
 }
 
-pub fn read_claude_access_token(cred_path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(cred_path).ok()?;
-    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    val.pointer("/claudeAiOauth/accessToken")
-        .or_else(|| val.get("accessToken"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-}
-
-pub fn build_clean_usage_payload(snapshot: &TokensSnapshot) -> serde_json::Value {
-    json!({
-        "claudeSessionPct": snapshot.claude_session_pct,
-        "claudeSessionResetMin": snapshot.claude_session_reset_min,
-        "claudeWeekPct": snapshot.claude_week_pct,
-        "claudeWeekResetMin": snapshot.claude_week_reset_min,
-        "codexSessionPct": snapshot.codex_session_pct,
-        "codexSessionResetMin": snapshot.codex_session_reset_min,
-        "codexWeekPct": snapshot.codex_week_pct,
-        "codexWeekResetMin": snapshot.codex_week_reset_min,
-        "antigravitySessionPct": snapshot.antigravity_session_pct,
-        "antigravitySessionResetMin": snapshot.antigravity_session_reset_min,
-        "antigravityWeekPct": snapshot.antigravity_week_pct,
-        "antigravityWeekResetMin": snapshot.antigravity_week_reset_min,
-        "claudeStale": snapshot.claude_stale,
-        "codexStale": snapshot.codex_stale,
-        "antigravityStale": snapshot.antigravity_stale,
-        "updatedAt": snapshot.updated_at
-    })
-}
-
-pub fn sanitize_project(raw: &str) -> String {
-    let normalized = raw.replace('\\', "/");
-    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").collect();
-    parts.last().map(|s| s.to_string()).unwrap_or_else(|| "unknown".to_string())
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     struct ScratchDir(PathBuf);
     impl ScratchDir {
         fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("lumen-esp32-{name}-{}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("lumen-uso-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             Self(p)
@@ -362,68 +254,36 @@ mod tests {
     }
 
     #[test]
-    fn test_sanitize_project() {
-        assert_eq!(sanitize_project("C:\\Users\\foo\\project"), "project");
-        assert_eq!(sanitize_project("/home/user/my-app/"), "my-app");
-        assert_eq!(sanitize_project("foo/bar/./../baz"), "baz");
-        assert_eq!(sanitize_project(""), "unknown");
-    }
-
-    #[test]
-    fn test_build_clean_usage_payload() {
-        let snapshot = TokensSnapshot {
-            claude_session_pct: Some(15.5),
-            claude_session_reset_min: Some(120),
-            claude_week_pct: Some(50.0),
-            claude_week_reset_min: Some(1500),
-            codex_session_pct: Some(10.0),
-            codex_session_reset_min: Some(60),
-            codex_week_pct: Some(25.0),
-            codex_week_reset_min: Some(800),
-            antigravity_session_pct: Some(18.0),
-            antigravity_session_reset_min: Some(280),
-            antigravity_week_pct: Some(32.0),
-            antigravity_week_reset_min: Some(8760),
-            claude_stale: false,
-            codex_stale: false,
-            antigravity_stale: false,
-            updated_at: 1000,
-        };
-        let payload = build_clean_usage_payload(&snapshot);
-        let s = payload.to_string();
-        assert!(s.len() <= 512);
-        assert!(payload.get("claudeSessionPct").is_some());
-        assert!(payload.get("antigravitySessionPct").is_some());
-        assert!(payload.get("updatedAt").is_some());
-    }
-
-    #[test]
-    fn test_claude_oauth_and_agy_limits() {
+    fn a_linha_de_status_do_claude_preenche_o_cache() {
         let mut c = ClaudeQuotaCache::default();
-        c.update_from_oauth(
+        c.update_from_statusline(
             &json!({
-                "five_hour": { "utilization": 12.4, "resets_at": "2026-11-27T16:00:00Z" },
-                "seven_day": { "utilization": 81.2, "resets_at": "2026-11-29T16:00:00Z" }
+                "five_hour": { "used_percentage": 12.5, "resets_at": 1_795_790_000_u64 },
+                "seven_day": { "used_percentage": 40.0, "resets_at": 1_796_000_000_u64 }
             }),
-            1795788000,
+            1_795_788_000,
         );
-        assert_eq!(c.session_pct, Some(12.0));
-        assert_eq!(c.week_pct, Some(81.0));
+        let (s, s_min, w, w_min, stale) = c.to_fields(1_795_788_000);
+        assert_eq!(s, Some(12.5));
+        assert_eq!(s_min, Some((1_795_790_000 - 1_795_788_000 + 59) / 60));
+        assert_eq!(w, Some(40.0));
+        assert_eq!(w_min, Some((1_796_000_000 - 1_795_788_000 + 59) / 60));
+        assert!(!stale);
+        // Sem leitura nenhuma, ou com leitura de mais de 1 h, a cota é velha.
+        assert!(ClaudeQuotaCache::default().to_fields(1_795_788_000).4);
+        assert!(c.to_fields(1_795_788_000 + 3601).4);
+    }
 
-        let mut a = ClaudeQuotaCache::default();
-        a.update_from_agy_limits(
-            &json!({
-                "groups": [{
-                    "buckets": [
-                        { "window": "5h", "remaining_fraction": 0.82, "reset_time": "2026-11-27T16:00:00Z" },
-                        { "window": "weekly", "remaining_fraction": 0.68, "reset_time": "2026-12-03T16:00:00Z" }
-                    ]
-                }]
-            }),
-            1795788000,
+    #[test]
+    fn janela_que_ja_zerou_vira_zero_e_sem_proximo_reset() {
+        let mut c = ClaudeQuotaCache::default();
+        c.update_from_statusline(
+            &json!({ "five_hour": { "used_percentage": 90.0, "resets_at": 1_000_u64 } }),
+            2_000,
         );
-        assert_eq!(a.session_pct, Some(18.0));
-        assert_eq!(a.week_pct, Some(32.0));
+        let (s, s_min, _, _, _) = c.to_fields(5_000);
+        assert_eq!(s, Some(0.0));
+        assert_eq!(s_min, None);
     }
 
     #[test]

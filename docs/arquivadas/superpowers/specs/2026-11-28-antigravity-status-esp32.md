@@ -1,3 +1,5 @@
+> Descartada em 2026-12-07: placa removida do Lumen.
+
 # Status do Antigravity na placa ESP32
 
 ## Problema e evidência
@@ -17,7 +19,7 @@ Instalar OpenTelemetry, adicionar um serviço ou broker, mudar firmware, redesen
 
 ## Referências
 
-- [L11 do Lumen](../../arquivadas/etapas/l11-agentes-vibepulse.md)
+- [L11 do Lumen](../../etapas/l11-agentes-vibepulse.md)
 - [Hooks oficiais do Antigravity](https://antigravity.google/docs/hooks)
 - [Lumen Windows 0.7.34](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.34)
 

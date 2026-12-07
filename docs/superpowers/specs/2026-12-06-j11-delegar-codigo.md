@@ -16,7 +16,7 @@ A ferramenta `delegar_codigo` entra no registro da M1 (`ToolRegistry::with_defau
 - **Registro:** o `audit_summary` leva só "sessão aberta com claude|codex" ou "falhou", mais a hora e o risco que o registro já guarda. Nunca o pedido, nunca a pasta.
 
 ## Agente pela cota (J11.2)
-- **Leitura que já existe.** Não há leitura nova nem processo novo. O Rust já guarda a cota do Claude (a linha de status do Claude Code, entregue pelo relay: janelas de 5 h e da semana) e a do Codex (lida dos arquivos locais dele), no estado do `Esp32Runtime` (`build_live_tokens_snapshot`), com a marca de "velha". O `delegar_codigo` lê essa foto; se o estado não existe, é como não ter leitura.
+- **Leitura que já existe.** Não há leitura nova nem processo novo. O Rust já guarda a cota do Claude (módulo `uso_agentes`, antes `esp32_bridge`, removido em 2026-12-07) (a linha de status do Claude Code, entregue pelo relay: janelas de 5 h e da semana) e a do Codex (lida dos arquivos locais dele), no estado do `Esp32Runtime` (`build_live_tokens_snapshot`), com a marca de "velha". O `delegar_codigo` lê essa foto; se o estado não existe, é como não ter leitura.
 - **Regra do `auto`** (`delegar::escolher`, função pura):
   1. só um dos dois CLIs instalado: esse;
   2. as duas cotas lidas e atuais: o de **mais folga**, onde folga = 100 − o maior uso entre 5 h e semana; diferença menor que 5 pontos é empate e vale o padrão;

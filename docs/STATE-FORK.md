@@ -24,7 +24,7 @@ Este arquivo guarda só o estado atual, o que espera o dono e a próxima ação.
 
 ## Pendências do dono (validação real)
 
-As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18).
+As pendências da placa ESP32 (0.7.30–0.7.37) foram arquivadas em 2026-12-05 com a L9–L11 (D18). Em 2026-12-07 o dono decidiu não usar a placa e o código dela foi removido do app Windows (a limpeza das chaves antigas roda uma vez na abertura; o dono limpa à parte os hooks que a placa instalou em `~/.claude`, `~/.codex` e `~/.gemini`).
 
 - **J10, J10b e correções (0.7.49, 2026-12-06)**: instalar a `0.7.49` (instaladores sem assinatura Authenticode) e conferir: (1) CP10, roteiro na [J10](roadmap/ajudante/J10-tarefas-chat.md): "o que tenho amanhã?", "me lembra de pagar a conta sexta e de comprar pão" (cartão com 2 itens, nada gravado sem clique), "marca X como feita", o Virar tarefa numa promessa da página Avisos e o anexo de uma nota longa. (2) CP10b, roteiro na [J10b](roadmap/ajudante/J10b-contexto-tela.md): Ctrl+Alt+F num navegador, em outro app e na área de trabalho; um recorte real perguntado a cada cérebro usado, inclusive se o Claude Code lê o PNG. O Ctrl+Alt+F nasce ligado desde a Fase 1.5 (o doc da J10b dizia o contrário). (3) Alt esquerdo no Bloco de Notas (PR #51). (4) Desfazer da limpeza do e-mail depois de uma interrupção (PR #35). (5) Pílula do ditado com o microfone demorando a fechar (correção `a6152c7e`, entrou na `main` sem PR).
 

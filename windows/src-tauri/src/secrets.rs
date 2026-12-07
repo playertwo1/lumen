@@ -155,40 +155,76 @@ fn is_google_internal_key(key: &str) -> bool {
     GOOGLE_INTERNAL_KEYS.contains(&key)
 }
 
-/// Segredos da ponte ESP32-S3 AMOLED (Q2 MQTT + relay usage), mantidos fora de `INTERNAL_KEYS` para
-/// preservar a invariante dos testes do `phone_link` e inacessíveis à webview.
-pub const ESP32_INTERNAL_KEYS: &[&str] = &[
+/// Chaves que a placa ESP32 (removida em 2026-12-07) deixou no Credential Manager. Nada mais lê
+/// nem grava nelas: só a limpeza única (`clear_esp32_leftovers_once`) as apaga.
+const ESP32_LEFTOVER_KEYS: &[&str] = &[
     "esp32-relay-key",
     "esp32-mqtt-uri",
     "esp32-mqtt-user",
     "esp32-mqtt-pass",
     "esp32-mqtt-room",
     "esp32-mqtt-key",
+    // Chaves de uma versão ainda mais antiga da ponte.
+    "esp32-bridge-keys",
+    "esp32-relay-room",
 ];
 
-/// Leitura somente para migração de chaves legadas da ponte ESP32 (Q2.6).
-pub fn read_legacy_esp32_secret(key: &str) -> Option<String> {
-    if !matches!(key, "esp32-bridge-keys" | "esp32-relay-room") {
-        return None;
-    }
-    Entry::new(SERVICE, key)
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|v| !v.is_empty())
-}
+/// O nome do arquivo que marca a limpeza como feita, ao lado do settings.json.
+const ESP32_CLEANUP_MARK: &str = "limpeza-placa-esp32.feito";
 
-/// Remove secrets legados da ponte ESP32 do cofre do sistema (Q2.6).
-pub fn clear_legacy_esp32_secrets() {
-    for key in ["esp32-bridge-keys", "esp32-relay-room"] {
-        if let Ok(entry) = Entry::new(SERVICE, key) {
-            let _ = entry.delete_credential();
+/// Apaga as chaves da placa. `read_head` lê o valor de uma chave (para saber se foi dividido em
+/// partes) e `delete` apaga uma entrada; ausência não é erro, e a primeira falha real é devolvida
+/// depois de tentar todas as outras.
+fn clear_esp32_leftovers_with(
+    read_head: impl Fn(&str) -> Option<String>,
+    mut delete: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut first_error = None;
+    for key in ESP32_LEFTOVER_KEYS {
+        let parts = read_head(key).and_then(|head| chunk_count(&head)).unwrap_or(1);
+        let names = (1..parts).map(|i| format!("{key}#{i}")).chain(std::iter::once((*key).to_string()));
+        for name in names {
+            if let Err(e) = delete(&name) {
+                first_error.get_or_insert(e);
+            }
         }
     }
+    first_error.map_or(Ok(()), Err)
 }
 
-fn is_esp32_internal_key(key: &str) -> bool {
-    ESP32_INTERNAL_KEYS.contains(&key)
+/// A limpeza única: apaga as chaves da placa uma vez e deixa uma marca em `dir`. Se algo falhar
+/// (cofre bloqueado), não marca e tenta de novo na próxima vez que o app abrir.
+fn clear_esp32_leftovers_once_in(
+    dir: &std::path::Path,
+    read_head: impl Fn(&str) -> Option<String>,
+    delete: impl FnMut(&str) -> Result<(), String>,
+) -> Result<bool, String> {
+    let mark = dir.join(ESP32_CLEANUP_MARK);
+    if mark.exists() {
+        return Ok(false);
+    }
+    clear_esp32_leftovers_with(read_head, delete)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(&mark, "placa ESP32 removida em 2026-12-07
+").map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Chamada na abertura do app: tira do Credential Manager o que a placa ESP32 deixou. Roda uma vez.
+pub fn clear_esp32_leftovers_once() {
+    let result = clear_esp32_leftovers_once_in(
+        &crate::platform::config_dir(),
+        |key| Entry::new(SERVICE, key).ok()?.get_password().ok(),
+        |name| match Entry::new(SERVICE, name).map_err(|e| e.to_string())?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        },
+    );
+    match result {
+        Ok(true) => crate::log::line("limpeza da placa ESP32: chaves antigas apagadas do cofre"),
+        Ok(false) => {}
+        Err(e) => crate::log::line(format!("limpeza da placa ESP32 adiada: {e}")),
+    }
 }
 
 /// Whether the keystore would accept this key through `get_internal` / `set_internal`.
@@ -196,7 +232,6 @@ pub fn is_internal(key: &str) -> bool {
     INTERNAL_KEYS.contains(&key)
         || is_siwc_profile_key(key)
         || is_google_internal_key(key)
-        || is_esp32_internal_key(key)
         || is_pessoal_internal_key(key)
 }
 
@@ -396,15 +431,64 @@ mod tests {
     }
 
     #[test]
-    fn esp32_internal_keys_are_accepted_by_internal_store_and_hidden_from_webview() {
-        for key in ESP32_INTERNAL_KEYS {
-            assert!(is_internal(key), "{key}");
+    fn the_esp32_keys_are_no_longer_known_to_the_keystore() {
+        for key in ESP32_LEFTOVER_KEYS {
+            assert!(!is_internal(key), "{key}");
             assert!(!KNOWN_KEYS.contains(key), "{key}");
-            assert!(entry(key).is_none(), "{key}");
-            assert!(set(key, "x").is_err(), "{key}");
-            assert!(clear(key).is_err(), "{key}");
-            assert!(!present(key), "{key}");
+            assert!(internal_entry(key).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn the_esp32_cleanup_deletes_every_key_and_chunk_and_ignores_absent_ones() {
+        let mut seen: Vec<String> = Vec::new();
+        // A uri dividida em 3 partes; o resto não existe no cofre.
+        let head = |key: &str| (key == "esp32-mqtt-uri").then(|| format!("{CHUNK_MARK}3~
+abc"));
+        clear_esp32_leftovers_with(head, |name| {
+            seen.push(name.to_string());
+            Ok(())
+        })
+        .unwrap();
+        for key in ["esp32-relay-key", "esp32-mqtt-user", "esp32-mqtt-pass", "esp32-mqtt-key"] {
+            assert!(seen.contains(&key.to_string()), "{key}");
+        }
+        for name in ["esp32-mqtt-uri", "esp32-mqtt-uri#1", "esp32-mqtt-uri#2"] {
+            assert!(seen.contains(&name.to_string()), "{name}");
+        }
+        assert!(!seen.iter().any(|n| n == "esp32-mqtt-uri#3"));
+        assert_eq!(seen.len(), ESP32_LEFTOVER_KEYS.len() + 2);
+    }
+
+    #[test]
+    fn the_esp32_cleanup_runs_once_and_retries_when_the_keystore_fails() {
+        let dir = std::env::temp_dir().join(format!("lumen-limpeza-esp32-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Cofre com falha: tenta todas, não marca.
+        let mut calls = 0;
+        let err = clear_esp32_leftovers_once_in(&dir, |_| None, |_| {
+            calls += 1;
+            Err("cofre bloqueado".into())
+        });
+        assert_eq!(err, Err("cofre bloqueado".into()));
+        assert_eq!(calls, ESP32_LEFTOVER_KEYS.len());
+        assert!(!dir.join(ESP32_CLEANUP_MARK).exists());
+        // Cofre normal: apaga e marca.
+        let mut calls = 0;
+        assert_eq!(
+            clear_esp32_leftovers_once_in(&dir, |_| None, |_| {
+                calls += 1;
+                Ok(())
+            }),
+            Ok(true)
+        );
+        assert_eq!(calls, ESP32_LEFTOVER_KEYS.len());
+        // Depois da marca, nada mais é tocado.
+        assert_eq!(
+            clear_esp32_leftovers_once_in(&dir, |_| None, |_| panic!("não devia apagar de novo")),
+            Ok(false)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Windows Credential Manager caps a secret's size. The phone link stores its certificate (about

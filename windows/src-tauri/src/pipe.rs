@@ -238,38 +238,6 @@ impl Relay for tokio::net::UnixStream {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct HookDispatch {
-    emit_to_island: bool,
-    notify_turn: bool,
-    clear_turn: bool,
-}
-
-fn decide_hook_dispatch(
-    event: &str,
-    decision: crate::esp32_bridge::AgentHookOutcome,
-) -> HookDispatch {
-    if decision.duplicate_or_stale {
-        return HookDispatch {
-            emit_to_island: false,
-            notify_turn: false,
-            clear_turn: false,
-        };
-    }
-    if event == "StatusLine" {
-        return HookDispatch {
-            emit_to_island: true,
-            notify_turn: false,
-            clear_turn: false,
-        };
-    }
-    HookDispatch {
-        emit_to_island: true,
-        notify_turn: (event == "Stop" && decision.notify_turn) || event == "Notification",
-        clear_turn: matches!(event, "UserPromptSubmit" | "SessionEnd"),
-    }
-}
-
 async fn handle(app: AppHandle, mut pipe: impl Relay) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -302,7 +270,7 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
 
     note_session_window(&pipe, &payload, &event);
     crate::herdr::observe(&payload, &event);
-    let hook_decision = crate::esp32_bridge::note_agent_hook(&app, &payload, &event);
+    let hook_decision = crate::uso_agentes::note_agent_hook(&app, &payload, &event);
     if !hook_decision.duplicate_or_stale {
         // Counts for the weekly recap — never the command, path or prompt itself.
         crate::recap::observe(&app, &payload);
@@ -315,29 +283,18 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     }
 
     if event != "PermissionRequest" {
-        let dispatch = decide_hook_dispatch(&event, hook_decision);
-        if !dispatch.emit_to_island {
+        // Reentrega ou atraso de uma rodada já encerrada (Antigravity): a ilha não repete.
+        if hook_decision.duplicate_or_stale {
             pipe.finish();
             return;
         }
         // The status line relay calls in with every Claude Code update: not log-worthy.
         if event == "StatusLine" {
             if let Some(rl) = payload.get("rate_limits") {
-                crate::esp32_bridge::note_claude_statusline(&app, rl);
+                crate::uso_agentes::note_claude_statusline(&app, rl);
             }
         } else {
             log::line(format!("hook {event}"));
-            let agent = payload
-                .get("agent")
-                .or_else(|| payload.get("coucou_agent"))
-                .and_then(Value::as_str)
-                .unwrap_or("Claude");
-            let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
-            if dispatch.notify_turn {
-                crate::esp32_bridge::note_agent_turn(&app, agent, cwd);
-            } else if dispatch.clear_turn {
-                crate::esp32_bridge::note_agent_clear(&app);
-            }
         }
         let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
         pipe.finish();
@@ -355,27 +312,6 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         });
     }
     crate::recap::note_request(&app, &id, &payload);
-    {
-        let agent = payload
-            .get("agent")
-            .or_else(|| payload.get("coucou_agent"))
-            .and_then(Value::as_str)
-            .unwrap_or("Claude");
-        let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
-        let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("Tool");
-        let cmd: String = payload
-            .get("tool_input")
-            .and_then(|ti| {
-                ti.get("command")
-                    .or_else(|| ti.get("file_path"))
-                    .and_then(Value::as_str)
-            })
-            .unwrap_or("")
-            .chars()
-            .take(100)
-            .collect();
-        crate::esp32_bridge::note_permission_request(&app, &id, agent, cwd, tool, &cmd);
-    }
     payload["request_id"] = json!(id);
     log::line(format!("hook PermissionRequest id={id}"));
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
@@ -392,7 +328,6 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         }
     };
     app.state::<Pending>().0.lock().unwrap().remove(&id);
-    crate::esp32_bridge::clear_permission_request(&app, &id);
     #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear(&toasts, &id);
@@ -440,12 +375,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
         kind: PendingKind::ExternalHook,
     });
     crate::recap::note_request(&app, &id, &payload);
-    {
-        let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
-        let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("Bash");
-        let cmd: String = gate.command.chars().take(100).collect();
-        crate::esp32_bridge::note_permission_request(&app, &id, "Antigravity", cwd, tool, &cmd);
-    }
     let mut card = payload;
     card["hook_event_name"] = json!("PermissionRequest");
     card["request_id"] = json!(id);
@@ -485,7 +414,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
         Some(Reply::Decline) | None => None,
     };
     app.state::<Pending>().0.lock().unwrap().remove(&id);
-    crate::esp32_bridge::clear_permission_request(&app, &id);
     #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear(&toasts, &id);
@@ -510,7 +438,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
 fn agy_settled(app: &AppHandle, id: &str, why: &str) {
     log::line(format!("hook id={id} {why}"));
     app.state::<Pending>().0.lock().unwrap().remove(id);
-    crate::esp32_bridge::clear_permission_request(app, id);
     #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear(&toasts, id);
@@ -914,180 +841,55 @@ mod tests {
 
     #[test]
     fn antigravity_duplicate_or_stale_hooks_are_not_emitted_to_island() {
-        let rt = crate::esp32_bridge::Esp32Runtime::new(None);
+        let uso = crate::uso_agentes::UsoAgentes::default();
         let now = 1_800_000_000_000;
+        let hook = |payload: &Value, event: &str, at: i64| {
+            crate::uso_agentes::note_agent_hook_with(Some(&uso), payload, event, at).duplicate_or_stale
+        };
 
-        // 1. Stop de sucesso legítimo emite para a ilha e notifica turno uma única vez
+        // 1. Stop de sucesso legítimo emite para a ilha; a reentrega não.
         let stop_ok = json!({
-            "coucou_agent": "antigravity",
-            "session_id": "pipe-conv-ok",
-            "executionNum": 1,
-            "terminationReason": "NO_TOOL_CALL",
-            "fullyIdle": true
+            "coucou_agent": "antigravity", "session_id": "pipe-conv-ok", "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
         });
-        let first_ok = decide_hook_dispatch(
-            "Stop",
-            crate::esp32_bridge::note_agent_hook_with_runtime(Some(&rt), &stop_ok, "Stop", now),
-        );
-        assert_eq!(
-            first_ok,
-            HookDispatch {
-                emit_to_island: true,
-                notify_turn: true,
-                clear_turn: false,
-            }
-        );
+        assert!(!hook(&stop_ok, "Stop", now));
+        assert!(hook(&stop_ok, "Stop", now + 500));
 
-        let dup_ok = decide_hook_dispatch(
-            "Stop",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &stop_ok,
-                "Stop",
-                now + 500,
-            ),
-        );
-        assert_eq!(
-            dup_ok,
-            HookDispatch {
-                emit_to_island: false,
-                notify_turn: false,
-                clear_turn: false,
-            }
-        );
-
-        // 2. StopFailure legítimo tem notify_turn=false, mas DEVE emitir para a ilha;
-        //    só a reentrega/atraso deixa de emitir.
+        // 2. StopFailure legítimo emite; só a reentrega ou o atraso deixa de emitir.
         let stop_fail = json!({
-            "coucou_agent": "antigravity",
-            "session_id": "pipe-conv-fail",
-            "executionNum": 1,
-            "terminationReason": "error",
-            "fullyIdle": true
+            "coucou_agent": "antigravity", "session_id": "pipe-conv-fail", "executionNum": 1,
+            "terminationReason": "error", "fullyIdle": true
         });
-        let first_fail = decide_hook_dispatch(
-            "StopFailure",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &stop_fail,
-                "StopFailure",
-                now,
-            ),
-        );
-        assert_eq!(
-            first_fail,
-            HookDispatch {
-                emit_to_island: true,
-                notify_turn: false,
-                clear_turn: false,
-            }
-        );
+        assert!(!hook(&stop_fail, "StopFailure", now));
+        assert!(hook(&stop_fail, "StopFailure", now + 500));
 
-        let dup_fail = decide_hook_dispatch(
-            "StopFailure",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &stop_fail,
-                "StopFailure",
-                now + 500,
-            ),
-        );
-        assert_eq!(
-            dup_fail,
-            HookDispatch {
-                emit_to_island: false,
-                notify_turn: false,
-                clear_turn: false,
-            }
-        );
-
-        // 3. Interrupt legítimo emite para a ilha uma vez; reentrega e rodada antiga não emitem.
+        // 3. Interrupt legítimo emite uma vez; reentrega e rodada antiga não emitem.
         let intr_r2 = json!({
-            "coucou_agent": "antigravity",
-            "session_id": "pipe-conv-intr",
-            "executionNum": 2,
-            "terminationReason": "USER_CANCELED",
-            "fullyIdle": true
+            "coucou_agent": "antigravity", "session_id": "pipe-conv-intr", "executionNum": 2,
+            "terminationReason": "USER_CANCELED", "fullyIdle": true
         });
-        let first_intr = decide_hook_dispatch(
-            "Interrupt",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &intr_r2,
-                "Interrupt",
-                now,
-            ),
-        );
-        assert_eq!(
-            first_intr,
-            HookDispatch {
-                emit_to_island: true,
-                notify_turn: false,
-                clear_turn: false,
-            }
-        );
-
-        let dup_intr = decide_hook_dispatch(
-            "Interrupt",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &intr_r2,
-                "Interrupt",
-                now + 200,
-            ),
-        );
-        assert!(!dup_intr.emit_to_island);
-
+        assert!(!hook(&intr_r2, "Interrupt", now));
+        assert!(hook(&intr_r2, "Interrupt", now + 200));
         let stale_r1_stop = json!({
-            "coucou_agent": "antigravity",
-            "session_id": "pipe-conv-intr",
-            "executionNum": 1,
-            "terminationReason": "NO_TOOL_CALL",
-            "fullyIdle": true
+            "coucou_agent": "antigravity", "session_id": "pipe-conv-intr", "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
         });
-        let stale_dispatch = decide_hook_dispatch(
-            "Stop",
-            crate::esp32_bridge::note_agent_hook_with_runtime(
-                Some(&rt),
-                &stale_r1_stop,
-                "Stop",
-                now + 300,
-            ),
-        );
-        assert!(!stale_dispatch.emit_to_island);
-        assert!(!stale_dispatch.notify_turn);
+        assert!(hook(&stale_r1_stop, "Stop", now + 300));
     }
 
     #[test]
     fn claude_codex_and_cursor_dispatch_remain_unchanged() {
-        let rt = crate::esp32_bridge::Esp32Runtime::new(None);
+        let uso = crate::uso_agentes::UsoAgentes::default();
         let now = 1_800_000_000_000;
-
-        for (agent, session) in [
-            (None, "claude-sess"),
-            (Some("codex"), "codex-sess"),
-            (Some("cursor"), "cursor-sess"),
-        ] {
-            let mut payload = json!({
-                "session_id": session,
-                "executionNum": 1
-            });
+        for (agent, session) in [(None, "claude-sess"), (Some("codex"), "codex-sess"), (Some("cursor"), "cursor-sess")] {
+            let mut payload = json!({"session_id": session, "executionNum": 1});
             if let Some(tag) = agent {
                 payload["coucou_agent"] = json!(tag);
             }
             // Mesmo repetindo Stop/StopFailure/Interrupt, Claude/Codex/Cursor continuam emitindo sempre.
             for event in ["Stop", "Stop", "StopFailure", "Interrupt"] {
-                let d = decide_hook_dispatch(
-                    event,
-                    crate::esp32_bridge::note_agent_hook_with_runtime(
-                        Some(&rt),
-                        &payload,
-                        event,
-                        now,
-                    ),
-                );
-                assert!(d.emit_to_island, "{agent:?} {event}");
-                assert_eq!(d.notify_turn, event == "Stop", "{agent:?} {event}");
+                let d = crate::uso_agentes::note_agent_hook_with(Some(&uso), &payload, event, now);
+                assert!(!d.duplicate_or_stale, "{agent:?} {event}");
             }
         }
     }

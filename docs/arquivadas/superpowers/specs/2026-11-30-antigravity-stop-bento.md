@@ -1,3 +1,5 @@
+> Descartada em 2026-12-07: placa removida do Lumen.
+
 # Antigravity no Bento: confirmar o fim do turno antes de sinalizar sucesso
 
 **Escopo:** Lumen Windows. Entregar primeiro a correção em **Agora**; habilitar o **Histórico de 24 h** do Antigravity somente após validar o evento no produto e versão usados. Este plano não altera o PR [#8](https://github.com/playertwo1/lumen/pull/8), dedicado a Claude Code e Codex.

@@ -1,3 +1,5 @@
+> Nota de 2026-12-07: o Bento (placa) foi descartado e o código dele saiu do Lumen. Vale só a parte do Google Agenda e do Google Tasks; o histórico de sessões do Bento não será feito.
+
 # Google Agenda e Google Tasks com o Bento
 
 Definição de integração e histórico de sessões encerrada em 29/11/2026. Implementação e aceite entre os três produtos pendentes. Extensão futura à [integração Google Agenda](2026-11-28-google-agenda-oauth.md).
