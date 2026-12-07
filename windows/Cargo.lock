@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "coucou"
-version = "0.7.54"
+version = "0.7.55"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "coucou-hook"
-version = "0.7.54"
+version = "0.7.55"
 dependencies = [
  "libc",
  "serde_json",

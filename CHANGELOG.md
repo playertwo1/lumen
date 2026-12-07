@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows 0.7.55 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne a PR #89.
+
+- **A ilha mostra o agente que começou a trabalhar:** quando um agente de código (Antigravity, Claude Code, Codex…) começa um pedido ou abre uma sessão, a ilha passa o foco para ele. Não troca com a ilha aberta, com um cartão de permissão na tela, nem tirando o foco de outro agente ocupado.
+
 ## Windows 0.7.54 — 7 de dezembro de 2026 *(Lumen)*
 
 Reúne a J11.4 (PR #82) e o painel das não lidas (PR #83). A #84 e a reestruturação do roadmap só mudam documentação.
