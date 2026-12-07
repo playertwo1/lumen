@@ -22,7 +22,7 @@ import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { WHATSAPP_ID, WhatsApp, canSend, lastMessages, preview, previewParts, sendErrorLabel, type WaConversation } from "../core/whatsapp";
+import { WHATSAPP_ID, WhatsApp, canSend, canSendNow, lastMessages, preview, previewParts, sendErrorLabel, sendReply, type WaConversation } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -556,18 +556,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
   async function sendLive(conv: WaConversation) {
     const text = waReply;
-    if (sendingLive || WhatsApp.view.link.state !== "connected" || !canSend(text, WhatsApp.view.sending)) return;
+    if (sendingLive || !canSendNow(text)) return;
     sendingLive = true;
     if (liveSendBtn) liveSendBtn.disabled = true;
     let sent: boolean | null;
     try {
-      sent = await Bridge.whatsappSend(conv.id, text);
+      sent = (await sendReply(conv.id, text, () => shown && waReply === text, () => { waReply = ""; })) ?? null;
     } finally {
       sendingLive = false;
     }
     if (!shown) return;
     if (sent) {
-      if (waReply === text) waReply = "";
       setFlash("");
     } else if (!WhatsApp.view.sendError) {
       setFlash("Não foi possível enviar a mensagem.");
