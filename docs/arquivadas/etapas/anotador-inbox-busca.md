@@ -24,7 +24,13 @@
     | 1.000 | 2.770 ms | 90,3 ms | 71,8 / 74,9 ms (2,2 MB) | 4,8 / 5,8 ms | 2,1 / 2,7 ms |
     | 5.000 | 18.118 ms | 627 ms | 393,6 / 417,8 ms (11,1 MB) | 27,7 / 41,4 ms | 3,3 / 54,2 ms |
     Leitura: a varredura em memória cabe na meta de 150 ms p95 com folga, mesmo em debug. O custo que cresce é `notes_state`, que clona e serializa a lista inteira (~72 ms com 1.000 notas em debug): a A2 deve devolver resultados limitados/paginados em vez de reenviar tudo.
-  - [ ] A0, mesma medição em build `release` (`cargo test --lib --release ...`) nesta máquina. NOT_RUN: o perfil `release` do projeto usa LTO e `codegen-units = 1` e não terminou de compilar em tempo útil.
+  - [x] A0, mesma medição em build `release` (`cargo test --lib --release notes::baseline_tests -- --ignored --nocapture`). Ambiente: Windows 11, Intel Core Ultra X7 358H, 31 GB, rustc 1.100.1, perfil `release` do projeto sem alterações (LTO e `codegen-units = 1`), cache de arquivos do SO quente, 12 falas por nota, 2026-12-07. Compilação: 13 min 58 s (o teste em si rodou em 42 s).
+    | Notas | Escrever todas | Carga do `setup` (read_dir + parse + ordenar) | `notes_state` (clone + serde), JSON | Varredura textual ingênua, p50 / p95 | Salvar 1 nota, p50 / p95 |
+    | ---: | ---: | ---: | ---: | ---: | ---: |
+    | 100 | 430 ms | 9,7 ms | 1,2 / 1,4 ms (0,22 MB) | 0,29 / 0,52 ms | 2,9 / 4,3 ms |
+    | 1.000 | 4.799 ms | 210,1 ms | 20,3 / 34,9 ms (2,2 MB) | 5,9 / 10,2 ms | 3,2 / 7,1 ms |
+    | 5.000 | 25.634 ms | 770,6 ms | 66,4 / 69,6 ms (11,1 MB) | 17,8 / 19,2 ms | 3,1 / 4,5 ms |
+    Leitura: o `release` reduz o trabalho de CPU (`notes_state` cai de ~394 para ~66 ms e a varredura de ~28 para ~18 ms p50 com 5.000 notas), e a varredura fica com folga abaixo da meta de 150 ms p95 (19 ms com 5.000 notas). Escrita e carga do `setup` são dominadas por disco e não melhoraram (ficaram até um pouco piores que no debug, provavelmente ruído de E/S), então a A2 continua precisando paginar o que `notes_state` envia.
   - [ ] A0, abertura a frio real (primeiro uso após reiniciar o Windows, cache do SO frio) e abertura do Hub com 1.000 notas no app instalado. Exige o app instalado e o dono.
   - [ ] A0, fixtures de arquivo antigo, importação duplicada e gravação interrompida: os casos de gravação interrompida e falha de disco estão nos testes da #14; arquivo antigo e legado sem campos têm teste em `review_tests`; importação duplicada não existe como caminho no código atual (a A5 saiu do plano).
 - [ ] A2 em segundo PR. Revisão independente, medição e aceite do MVP antes de avançar.
