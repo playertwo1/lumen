@@ -2,6 +2,21 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.52 — J15 (controle do PC)
+
+- [x] Pedido do dono em 2026-12-06: "Faça a release depois avance o j16". Conteúdo: PRs #72 e #73 (J15); a #71 só tem documentação. Release pelo PR #74 (merge `72a43415`); tag `windows-v0.7.52`. A J16 (PRs #75 e #76) entrou na `main` depois da tag e não está nesta versão.
+- [x] Preflight: [workflow `47729161617`](https://github.com/playertwo1/lumen/actions/runs/47729161617) verde, com testes, build e upgrade sintético MSI/NSIS; Defender sem ameaças nos instaladores do preflight.
+- [x] Validações locais na branch da release: `test-whats-new` ok (3 itens pt-BR), `tsc` limpo, `npm test` 962 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok, `cargo test --lib` 1759 passaram/0 falharam/15 ignorados.
+- [x] [Workflow da tag `47732310587`](https://github.com/playertwo1/lumen/actions/runs/47732310587) verde. Release publicada em 2026-12-07T02:22:55Z; `windows-latest` atualizado com os mesmos digests. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.52-setup.exe` (21211483 bytes): `f2ee7bf8c8aea98c8d4b52cb7d4dc255c361fcbaee268909f81fef190d16ce7b`
+  - MSI `Lumen-Windows-0.7.52.msi` (25481216 bytes): `ae2c403e6cc0bc09cc97eeb5d91b0d5fff39c9d89344a416483b5af243707f4c`
+- [ ] **NOT_RUN:** CP15, o teste real do dono:
+  - ligar "Pode controlar este PC" e autorizar o Bloco de Notas e a Calculadora;
+  - rodar os 5 cenários do [plano da J15](../../superpowers/plans/2026-12-06-j15-computer-use.md);
+  - conferir as recusas de senha, UAC e janela de administrador.
+
+  O formato das respostas do Agent Desktop veio só da documentação dele.
+
 ### Windows 0.7.51 — J14 (voz nas ferramentas)
 
 - [x] Pedido do dono em 2026-12-06: "Release 0.7.51". Conteúdo: PR #66 (J14). A #68 só mexe em testes, e a #67 e a #69 são só documentação. Release pelo PR #70 (merge `109e55fe`); tag `windows-v0.7.51`.
