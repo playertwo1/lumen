@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { Bridge } from "../src/core/bridge.ts";
 import { claudeModelControl } from "../src/settings/claude-models.ts";
 
 installFakeDom();
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const select = control => control.element.find("select")[0];
 const ids = control => control.element.find("option").map(option => option.getAttribute("value"));
 

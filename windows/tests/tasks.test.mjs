@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { installFakeDom } from "./fakedom.mjs";
+import { setupDom } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import {
   bucketFor,
@@ -28,18 +28,7 @@ import { PANEL_H, VIEW_LAYOUTS } from "../src/core/layout.ts";
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 
-function setupDom() {
-  const dom = installFakeDom();
-  const baseCreate = document.createElement;
-  document.createElement = (tag) => {
-    const el = baseCreate(tag);
-    if (tag === "canvas") el.getContext = () => null;
-    return el;
-  };
-  return dom;
-}
-
-const initialDom = setupDom();
+const initialDom = setupDom(false);
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { State } = await import("../src/core/state.ts");
 const { Island } = await import("../src/island/island.ts");
@@ -123,7 +112,7 @@ function fakeTodo(overrides = {}) {
 }
 
 beforeEach(() => {
-  setupDom();
+  setupDom(false);
   calls.length = 0;
   customInvoke = null;
   pageCtx = null;

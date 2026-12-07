@@ -5,25 +5,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -35,9 +22,8 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const agenda = await import("../src/core/agenda.ts");
 const { agendaPage, proposalCard } = await import("../src/hub/pages/agenda.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
-const makeCtx = () => ({ hero: () => root(), status: {}, navigate() {} });
+const makeCtx = makeCtxFor(root);
 
 const proposal = (over = {}) => ({
   id: "ev-1",

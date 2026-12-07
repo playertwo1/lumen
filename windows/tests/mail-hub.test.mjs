@@ -2,25 +2,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { flush } from "./helpers.mjs";
 import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
 const { root } = installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
@@ -30,7 +17,6 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { mailOverviewPage, mailRulesPage, mailBannedPage, mailVIPPage, renderSummaryBody } = await import("../src/hub/pages/mail.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 
 function makeCtx(navigated = []) {

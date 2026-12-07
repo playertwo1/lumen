@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals } from "./tauri.mjs";
 
@@ -23,7 +24,6 @@ const { buildPainel, REFRESH_MS, CLICK_GUARD_MS } = await import("../src/painel/
 const { State } = await import("../src/core/state.ts");
 const { makeDiffStep } = await import("../src/core/diff.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 
 const task = (over = {}) => ({

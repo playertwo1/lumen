@@ -1,21 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { tick as flush } from "./helpers.mjs";
 import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import { FlowBridge, notesForView, reviewCount } from "../src/core/flow.ts";
 
 const { root } = installFakeDom();
-// The page imports the real animated hero, whose parameter property needs a
-// TypeScript transform rather than Node's built-in type stripping.
-registerHooks({ load(url, context, nextLoad) {
-  const loaded = nextLoad(url, context);
-  if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-  return { ...loaded, format: "module", source: ts.transpileModule(String(loaded.source), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText };
-} });
 document.addEventListener = () => {};
 window.addEventListener ??= () => {};
 document.documentElement = { lang: "en" };
@@ -26,7 +17,6 @@ Object.getPrototypeOf(root()).prepend = function (...nodes) {
   this.childNodes.unshift(...nodes);
 };
 const { notesPage } = await import("../src/hub/pages/notes.ts");
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const originalInvoke = internals.invoke;
 
 // Notas fictícias: nenhuma vem do AppData nem do Lúmen em execução.

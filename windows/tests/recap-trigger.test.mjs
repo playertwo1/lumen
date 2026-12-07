@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { settle } from "./helpers.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 import { Recap } from "../src/recap/recap.ts";
 import { sampleHistory, previousWeekStart } from "../src/recap/summary.ts";
@@ -39,7 +40,6 @@ afterEach(() => {
   mock.timers.reset();
 });
 
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("on Monday morning the recap opens once, after a short delay", async () => {
   await Recap.check(host, MONDAY_9AM);

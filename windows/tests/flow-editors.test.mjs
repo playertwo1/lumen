@@ -1,18 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { tick as flush } from "./helpers.mjs";
 import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
 const { root } = installFakeDom();
-registerHooks({ load(url, context, nextLoad) {
-  const loaded = nextLoad(url, context);
-  if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-  return { ...loaded, format: "module", source: ts.transpileModule(String(loaded.source), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText };
-} });
 document.addEventListener = () => {};
 window.addEventListener = () => {};
 document.documentElement = { lang: "en" };
@@ -24,7 +17,6 @@ Object.getPrototypeOf(root()).querySelectorAll = function (selector) {
 };
 const { dictionaryPage, snippetsPage } = await import("../src/hub/pages/words.ts");
 const { stylesPage } = await import("../src/hub/pages/styles.ts");
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const originalInvoke = internals.invoke;
 const button = (page, name) => page.find("button").find(b => b.textContent === name || b.getAttribute("aria-label") === name);
 const error = page => page.querySelector(".hub-warn");
