@@ -5,8 +5,7 @@
 // nunca como HTML. O e-mail (J3) entra no mesmo quadro: os cartões, a conta pessoal e a limpeza em
 // grupos vêm dos comandos `kanban_mail_*` (src-tauri/src/mail/quadro.rs).
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
 export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
@@ -271,16 +270,7 @@ export function brainNote(board: KanbanBoard): string | null {
 
 // ── Ponte com o Rust ──
 
-export type KanbanResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<KanbanResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type KanbanResult<T> = AskResult<T>;
 
 export const KanbanBridge = {
   board: () => ask<KanbanBoard>("kanban_board"),

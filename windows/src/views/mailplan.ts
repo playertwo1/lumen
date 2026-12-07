@@ -8,6 +8,7 @@
 
 import { h, clear } from "./dom";
 import { onEvent } from "../core/bridge";
+import { fileName } from "../core/diff";
 import { MAIL_BLUE, MailBridge, nameOf, ruleLine, senderName, type PlanRun } from "../core/mail";
 import { t } from "../i18n/i18n";
 
@@ -18,10 +19,6 @@ void onEvent<{ id: string; run: PlanRun }>("mail-plan", ({ id, run }) => {
   runs.set(id, run);
   cards.get(id)?.forEach((redraw) => redraw());
 });
-
-function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
-}
 
 function noteText(n: PlanRun["notes"][number]): string {
   switch (n.kind) {

@@ -2,8 +2,7 @@
 // (src-tauri/src/rotinas/); aqui só se rotula e se chama o comando, sem timer. O modelo propõe, o
 // clique do dono salva e aprova. Texto de ferramenta e argumento entra na tela como texto.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import type { VigiaKind } from "./vigia";
 
@@ -78,16 +77,7 @@ export interface Entrada {
   vigia?: string | null;
 }
 
-export type RotinasResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<RotinasResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type RotinasResult<T> = AskResult<T>;
 
 export const RotinasBridge = {
   view: () => ask<RotinasView>("rotinas_view"),

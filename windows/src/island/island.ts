@@ -299,7 +299,15 @@ export class Island {
   // ── DOM ─────────────────────────────────────────────────────────────────────
 
   private build() {
-    const actions: ViewActions = {
+    const actions = this.viewActions();
+    this.buildCompactParts();
+    this.buildContent(actions);
+    this.assembleIsland();
+  }
+
+  /** O que as views e o cabeçalho pedem à ilha. */
+  private viewActions(): ViewActions {
+    return {
       setView: (v) => this.setView(v),
       cancelDrop: () => this.discardDrop(),
       draftDroppedFile: () => this.draftDroppedFile(),
@@ -440,7 +448,10 @@ export class Island {
         }
       },
     };
+  }
 
+  /** As peças do modo compacto, fechado e escondido (faixa, ponto, relógio, plano, centro). */
+  private buildCompactParts() {
     this.wakeStrip = h("div", { id: "wake-strip" });
     this.closedDot = h("span", { class: "dot" });
     this.closedText = h("span", { class: "text" });
@@ -497,7 +508,10 @@ export class Island {
       this.compactCenterText,
       this.compactCenterChevron,
     );
+  }
 
+  /** O cabeçalho, as views e a área do arrastar-e-soltar. */
+  private buildContent(actions: ViewActions) {
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry(false));
     this.viewsEl = h("div", { id: "views" });
@@ -519,7 +533,10 @@ export class Island {
     });
     this.sessionDrop = buildSessionDropList();
     this.uploadCanvas.el.append(this.sessionDrop.el);
+  }
 
+  /** Monta a ilha com as peças prontas e põe na raiz. */
+  private assembleIsland() {
     this.clipEl = h(
       "div",
       { id: "island-clip" },
@@ -1645,6 +1662,13 @@ export class Island {
   // ── Input ───────────────────────────────────────────────────────────────────
 
   private wireInput() {
+    this.wireMouse();
+    this.wireKeyboard();
+    this.wireCursor();
+  }
+
+  /** O ponteiro sobre a ilha: acordar, clicar, arrastar a ilha e o Mochi. */
+  private wireMouse() {
     // Folded, the window is only the closed island (or the wake strip): the
     // pointer coming onto it is all there is to hear, and it wakes the island.
     const wake = () => {
@@ -1741,7 +1765,9 @@ export class Island {
       }
       if (this.desktop.carrying) this.desktop.carryEnd(e.clientX, e.clientY);
     });
+  }
 
+  private wireKeyboard() {
     // Only keys typed into the island itself land here, never Escape typed in
     // a terminal — so it may fold a waiting card away, as Escape in the notch
     // does on macOS.
@@ -1752,7 +1778,10 @@ export class Island {
       }
       State.lastActivity = performance.now();
     });
+  }
 
+  /** Arquivos soltos e, fora do Tauri, o cursor vindo dos eventos da página. */
+  private wireCursor() {
     void onDragDrop((e) => this.onDragDrop(e));
 
     // Outside Tauri (plain browser) drive the cursor from DOM events so the

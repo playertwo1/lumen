@@ -12,16 +12,11 @@ import { readActivity, readPulse, readStats } from "../core/github";
 import { githubDetail, githubPulseCard, type ForgeCardOptions } from "./github";
 import { githubDraftButton } from "./github-draft";
 import { N_, language, t } from "../i18n/i18n";
+import { timeAgo as sharedTimeAgo } from "../core/time-ago";
 
 /** Same shape as the Swift `timeAgo` computed properties. */
 export function timeAgo(value: unknown): string {
-  const date = typeof value === "number" ? new Date(value) : new Date(String(value));
-  const diff = (Date.now() - date.getTime()) / 1000;
-  if (!Number.isFinite(diff)) return "";
-  if (diff < 60) return t("just now");
-  if (diff < 3600) return t("{n}m", { n: Math.floor(diff / 60) });
-  if (diff < 86400) return t("{n}h", { n: Math.floor(diff / 3600) });
-  return t("{n}d", { n: Math.floor(diff / 86400) });
+  return sharedTimeAgo(value);
 }
 
 function header(color: string, name: string, kind: string, extra?: Node): HTMLElement {

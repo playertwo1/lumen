@@ -3,8 +3,7 @@
 // transforma o que o Rust manda em linhas e rótulos, sem DOM e sem rede, para testar no Node.
 // Frases só em pt-BR (Fase L do fork).
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 
 // ── Leitura de CI ──
 
@@ -213,16 +212,7 @@ export function projectActionCard(card: ActionCard, nowMs: number): ActionCardVi
 
 // ── Ponte com o Rust ──
 
-export type BridgeResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type BridgeResult<T> = AskResult<T>;
 
 export type DemoScenario = "success" | "failure" | "indeterminate";
 

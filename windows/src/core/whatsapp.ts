@@ -4,6 +4,8 @@
 // chosen here, in the user's language. Nothing of a message is stored by the page either.
 
 import { N_, t } from "../i18n/i18n";
+import { timeAgo as sharedTimeAgo } from "./time-ago";
+import { Bridge } from "./bridge";
 
 export const WHATSAPP_ID = "integration_whatsapp";
 /** WhatsApp's own green: the pill keeps it whatever, like the brand. */
@@ -173,11 +175,7 @@ export function preview(m: WaMessage, isGroup: boolean): string {
 
 /** waTimeAgo: now, 5m, 3h, 2d. */
 export function timeAgo(ms: number, now = Date.now()): string {
-  const diff = (now - ms) / 1000;
-  if (diff < 60) return t("now");
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  return `${Math.floor(diff / 86400)}d`;
+  return sharedTimeAgo(ms, { now, justNow: t("now"), plainUnits: true });
 }
 
 /** WhatsAppStatus.label. */
@@ -231,6 +229,28 @@ export function keyAction(e: { key: string; shiftKey: boolean; isComposing?: boo
 /** Something worth sending: not only spaces and new lines. */
 export function canSend(draft: string, sending: boolean): boolean {
   return !sending && draft.trim().length > 0;
+}
+
+/** A ligação está conectada e há algo para enviar: a condição de todo envio por clique ou Enter. */
+export function canSendNow(draft: string): boolean {
+  return WhatsApp.view.link.state === "connected" && canSend(draft, WhatsApp.view.sending);
+}
+
+/**
+ * Envia `text` para `chat` se der (conectado e com texto). Se o envio deu certo e o texto não mudou
+ * desde o clique (`unchanged`), chama `clear`. Devolve o resultado do envio, ou `undefined` quando
+ * nada foi tentado. Só se chama por clique ou Enter.
+ */
+export async function sendReply(
+  chat: string,
+  text: string,
+  unchanged: () => boolean,
+  clear: () => void,
+): Promise<boolean | null | undefined> {
+  if (!canSendNow(text)) return undefined;
+  const sent = await Bridge.whatsappSend(chat, text);
+  if (sent && unchanged()) clear();
+  return sent;
 }
 
 // ── Settings' words ───────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import {
   WHATSAPP_GREEN, WHATSAPP_ID, WhatsApp, canSend, initials, keyAction, lastMessages, linkColor, linkLabel,
-  preview, previewParts, sendErrorLabel, timeAgo, type WaConversation, type WaMessage,
+  preview, previewParts, sendErrorLabel, sendReply, timeAgo, type WaConversation, type WaMessage,
 } from "../core/whatsapp";
 import { language, t, tl } from "../i18n/i18n";
 
@@ -113,13 +113,12 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   async function send() {
     const chat = openChat;
     const text = field.value;
-    if (!chat || WhatsApp.view.link.state !== "connected" || !canSend(text, WhatsApp.view.sending)) return;
-    const sent = await Bridge.whatsappSend(chat, text);
-    if (sent && openChat === chat && field.value === text) {
+    if (!chat) return;
+    await sendReply(chat, text, () => openChat === chat && field.value === text, () => {
       field.value = "";
       host.holdOpen(false);
       syncSendButton();
-    }
+    });
     if (openChat === chat) field.focus();
   }
 

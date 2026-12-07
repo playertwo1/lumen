@@ -3,6 +3,7 @@
 // - Relógio analógico interativo 24h (horas -> minutos) + criação de predefinidos
 
 import { clear, h } from "../views/dom";
+import { pad2 } from "../core/format";
 import {
   buildMonthGrid,
   formatLocalDate,
@@ -18,10 +19,6 @@ const WEEKDAYS_PT = ["D", "S", "T", "Q", "Q", "S", "S"] as const;
 const DIAL_SIZE = 212;
 const DIAL_CENTER = DIAL_SIZE / 2;
 const DIAL_RADIUS = 80;
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
 
 function parseIsoParts(iso: string | null): { year: number; month: number } {
   if (isValidIsoDate(iso)) {

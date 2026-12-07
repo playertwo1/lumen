@@ -2,9 +2,8 @@
 // Agent Browser (M6.1). A parte pura (validação) e a ponte com os comandos do Rust (src-tauri/src/web/).
 // Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
-import { N_, t } from "../i18n/i18n";
+import { askT as ask, type AskResult } from "./ask";
+import { t } from "../i18n/i18n";
 
 export interface WebConfig {
   ligado: boolean;
@@ -16,7 +15,7 @@ export interface NavegadorView {
   versao: string | null;
 }
 
-export type WebResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export type WebResult<T> = AskResult<T>;
 
 export const MAX_DOMINIOS = 50;
 export const MAX_DOMINIO = 253;
@@ -88,15 +87,6 @@ export function textoDoNavegador(a: NavegadorView): string {
       return t("Agent Browser version {version} is not supported. Nothing is tried.", { version: a.versao ?? "?" });
     default:
       return t("Agent Browser did not answer. Nothing is tried.");
-  }
-}
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<WebResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: t("Available only in the app.") };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: t(typeof err === "string" ? err : N_("Could not reach the app.")) };
   }
 }
 

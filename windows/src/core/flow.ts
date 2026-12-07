@@ -1,24 +1,7 @@
 // Flow dictation, the voice models and the Notetaker, as the Coucou window and
 // the pill see them (src-tauri/src/flow, speech, notes).
 
-import { invoke } from "@tauri-apps/api/core";
-
-const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
-  if (!IS_TAURI) return null;
-  try {
-    return await invoke<T>(cmd, args);
-  } catch (err) {
-    console.error(`[coucou] ${cmd} failed`, err);
-    return null;
-  }
-}
-
-async function callOrThrow<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (!IS_TAURI) throw new Error("not running inside Coucou");
-  return invoke<T>(cmd, args);
-}
+import { call, callOrThrow } from "./bridge";
 
 export type FlowKey =
   | "right_ctrl" | "right_alt" | "right_shift" | "left_ctrl_super" | "left_ctrl" | "left_alt" | "left_shift"
