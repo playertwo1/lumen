@@ -24,7 +24,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | `windows/tests/`, `windows/synthetic/` | Testes e app sintético de validação |
 | `relay/`, `android/relay/` | Workers do Cloudflare (relay sem estado e a caixa de correio do sync) |
 | `docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md` | Protocolo de ligação com o celular, base do sync com a Segunda Mente |
-| `docs/roadmap/` | Um arquivo por etapa **aberta, pausada ou a fazer**; a etapa J (Lumen ajudante) tem índice em `ajudante.md` e um arquivo por fase em `ajudante/` |
+| `docs/roadmap/` | Um arquivo por etapa **aberta, pausada ou a fazer**; a etapa J (Lumen ajudante) tem índice em `ajudante.md` e um arquivo por fase em `ajudante/`; `validacao-real.md` é a lista única, em ordem, do que ainda espera teste real do dono |
 | `docs/arquivadas/` | O que já passou: etapas concluídas (`etapas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas concluídas (`superpowers/`) |
 | `docs/questionario/` | Decisões tomadas por questionário com o dono que ainda guiam etapas abertas |
 | `docs/superpowers/` | Specs e planos das etapas abertas ou pausadas |
@@ -49,7 +49,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 
 ## Como executar uma etapa
 
-1. Uma subetapa por vez. Não começar a etapa dependente enquanto o checkpoint anterior não estiver fechado. Na etapa J vale o ritmo da D20: cada fase sai em release e a próxima começa sem esperar o teste real, com a única pausa na J8.
+1. Uma subetapa por vez. Não começar a etapa dependente enquanto o checkpoint anterior não estiver fechado. Na etapa J vale o ritmo da D20: cada fase sai em release e a próxima começa sem esperar o teste real. Todas as fases J0 a J17 já foram construídas assim; a J8 é agora a revisão final de utilidade, e o que falta é a validação real em ordem.
 2. Antes de código: árvore limpa e `git fetch upstream`. Desde 2026-12-05 o upstream entra por cherry-pick seletivo do que serve ao Windows, num commit próprio, sem misturar com a feature; o merge inteiro foi abandonado (o Lumen divergiu demais: nome, i18n pt-BR, sync).
 3. Spec e plano em `docs/superpowers/` antes de UX ou comportamento novo, com arquivos, interfaces, testes, aceite e rollback de migração quando houver.
 4. A menor mudança que cumpre o aceite, com testes proporcionais à lógica alterada (TDD na Fase 2B).

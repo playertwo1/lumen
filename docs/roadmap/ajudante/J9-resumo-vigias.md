@@ -1,6 +1,6 @@
 # J9 — Resumo do dia, vigias e rotinas
 
-**Estado:** J9.1 a J9.9 feitas (código e testes sintéticos, PRs #44 e #45); o CP9 aguarda o teste real do dono. **Checkpoint:** CP9.
+**Estado:** Publicada na 0.7.48 (J9.1 a J9.9, PRs #44 e #45); CP9 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-05. **Checkpoint:** CP9.
 
 > **Decisão do dono (2026-12-05):** a J9 começa antes do registro do CP8 (a J8 ainda não teve a semana de uso), furando a D20 por escolha dele. A J8 continua aberta e o relato dela ainda vale.
 >
@@ -10,7 +10,7 @@
 
 **Resultado:** uma vez por dia o Lumen manda um resumo do que precisa do dono; vigias sem modelo acordam o assistente só quando algo muda; 30 min antes de um compromisso chega o contexto; e rotinas salvas (sequências de ferramentas, antiga M8) rodam com gatilho.
 
-**Pré-requisito:** CP8 com decisão "seguir" (dispensado para a J9 pelo dono em 2026-12-05, ver o Estado).
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-05).
 
 ## Subfases
 - [x] **J9.1** Resumo do dia no horário escolhido: kanban, agenda, WhatsApp, e-mail, Orbit, cotas e CI; vai para a ilha e o chat próprio. Se o PC estava desligado, sai na primeira abertura do dia. (D10, D19) *Feito (código e testes sintéticos, 2026-12-05; teste real pendente): módulo `vigia/` (resumo.rs, motor.rs), contagens sem texto; testes de resumo no horário, na primeira abertura depois do PC desligado e uma vez por dia.*

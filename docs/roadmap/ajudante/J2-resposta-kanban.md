@@ -1,6 +1,6 @@
 # J2 — Quem precisa de resposta e kanban
 
-**Estado:** código pronto; aguarda teste real (partes A e B). O real do CP2 (aprovar no Approval Gate de verdade, 10+ conversas) fica aguardando o teste do dono. Spec: [J2](../../superpowers/specs/2026-12-05-j2-resposta-kanban.md). **Checkpoint:** CP2. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP2 aguarda o teste real do dono (aprovar no Approval Gate de verdade, 10+ conversas). Spec: [J2](../../superpowers/specs/2026-12-05-j2-resposta-kanban.md). **Checkpoint:** CP2. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** um kanban único mostra as conversas que esperam o dono, cada uma com resumo de uma linha e rascunho de resposta; o dono aprova, edita ou descarta, e só a aprovação manda a mensagem.
 

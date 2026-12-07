@@ -1,6 +1,6 @@
 # J10 — Tarefas pelo chat
 
-**Estado:** J10.1 a J10.8 feitas (código e testes sintéticos, 2026-12-06) e publicadas na 0.7.49; o CP10 aguarda o teste real do dono. **Checkpoint:** CP10. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.49 (J10.1 a J10.8); CP10 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP10. **Índice:** [Lumen ajudante](../ajudante.md).
 
 > **Decisão do dono (2026-12-06):** a J10 começa antes do registro do CP8, como a J9. A J8 continua aberta e o relato dela ainda vale.
 >
@@ -8,7 +8,7 @@
 
 **Resultado:** pelo chat do Lumen, o assistente busca, propõe (várias de uma vez) e conclui tarefas, e promessas das conversas podem virar tarefa; tudo sempre com cartão. Ideias L-MB1 a L-MB5 do [parqueado](../parqueado.md).
 
-**Pré-requisito:** CP8 com decisão "seguir" (dispensado para a J10 pelo dono em 2026-12-06, ver o Estado).
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06).
 
 ## Subfases
 - [x] **J10.1** Ferramenta `tarefas_buscar` (risco baixo, só leitura) no registro da M1 (`mochi/registry.rs`). (D15) *Feito (código e testes sintéticos, 2026-12-06; teste real pendente): `tasks/ferramentas.rs`, com filtro por hoje, amanhã, semana, atrasadas, sem data ou todas, texto no título sem acento e limite de 20.*

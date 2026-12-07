@@ -1,10 +1,10 @@
 # J12 — Ajudantes de repositório e nível Autônomo
 
-**Estado:** J12.0 a J12.7 feitas (código e testes, sem release); a J12.5 inclui o PR em rascunho a partir do cartão (branch nova pela API do GitHub, clique de risco alto toda vez). O resto é condicional a CP8, mas a fase começou antes por decisão do dono em 2026-12-06. Falta o teste real do dono (CP12). **Checkpoint:** CP12. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.50 (J12.0 a J12.7, incluindo o PR em rascunho a partir do cartão do conserta CI). Pendentes do dono: o POST real da J12.0 (token com Pull requests e Contents: escrita) e o teste real (CP12). Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP12. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** três ajudantes (revisor de PR, triagem de issue, conserta CI) trabalham numa worktree sem rede além do provedor do modelo; o que fazem vira rascunho com clique, ou é publicado sozinho e avisado depois nos repositórios em que o dono ligou o Autônomo. Ideia dos Mochis de repositório do upstream.
 
-**Pré-requisito:** CP8 com decisão "seguir".
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06).
 
 ## Subfases
 - [x] **J12.0 (só código e testes; o POST real fica pendente do dono, sem release)** Equipe GitHub do Lúmen, primeira subfase (decisão do dono de 2026-12-06; [spec](../../superpowers/specs/2026-12-06-j12-0-equipe-github.md) e [plano](../../superpowers/plans/2026-12-06-j12-0-equipe-github.md)): retomar o branch `dot/equipe-github-coucou-openbot-v1` do [PR #26](https://github.com/playertwo1/lumen/pull/26) "Equipe GitHub do Lúmen: abrir PR em rascunho com aprovação". O código já está feito: pílula GitHub → Nova PR em rascunho, token fine-grained dedicado no Credential Manager, prévia e aprovação de risco alto na ilha sem "Sempre permitir", sem push nem merge, recibo com link verificado. Feito em `feat/j12-0-equipe-github`: branch em dia com a main, chamada HTTP atrás de um trait com fake nos testes, recibo que lê a PR de volta, registro redigido e `cargo test --lib` passando. Falta só o POST real de PR em rascunho, do dono. O PR #26 será fechado e o branch fica guardado; a entrega sai por um PR novo. (D7, D23)

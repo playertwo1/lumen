@@ -1,6 +1,6 @@
 # J1 — Ponte pessoal e leitura do WhatsApp
 
-**Estado:** código pronto; aguarda teste real. Partes A (PR #29, na `main`) e B (branch `feat/j1b-audio-janela`, em PR) feitas; o real (pareamento do número pessoal, áudio de verdade, rede desligada) aguarda o teste do dono. **Checkpoint:** CP1. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47 (partes A e B, mergeadas); CP1 aguarda o teste real do dono (pareamento do número pessoal, áudio de verdade, rede desligada). **Checkpoint:** CP1. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen lê o WhatsApp pessoal por uma segunda instância da ponte `whatsapp-pj-mcp`, transcreve os áudios no PC e guarda as conversas lidas num armazenamento local cifrado.
 

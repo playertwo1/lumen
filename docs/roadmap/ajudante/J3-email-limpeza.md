@@ -1,6 +1,6 @@
 # J3 — E-mail no kanban e limpeza em lote
 
-**Estado:** código pronto; aguarda teste real. O real do CP3 (limpar a caixa de verdade em lotes, com o MailCraft e a pasta Arquivo) fica aguardando o teste do dono. Spec: [J3](../../superpowers/specs/2026-12-05-j3-email-limpeza.md). **Checkpoint:** CP3. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP3 aguarda o teste real do dono (limpar a caixa de verdade em lotes, com o MailCraft e a pasta Arquivo). Spec: [J3](../../superpowers/specs/2026-12-05-j3-email-limpeza.md). **Checkpoint:** CP3. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** os e-mails da conta pessoal que pedem ação entram no mesmo kanban, e o Lumen propõe limpezas em lote que o dono aprova com um clique, com Desfazer.
 

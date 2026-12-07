@@ -1,10 +1,10 @@
 # J15 — Computer use
 
-**Estado:** começou antes do CP8 por decisão do dono em 2026-12-06. J15.0 e M5.1 a M5.3 (só leitura) estão na `main` (PR #72); M5.4 a M5.7 e o roteiro da M5.8 estão na branch `feat/j15-acoes` (PR aberto): código e testes sintéticos com adaptador falso, sem release. Nada foi rodado numa tela real. CP15 aguarda o teste real do dono. [Plano](../../superpowers/plans/2026-12-06-j15-computer-use.md). **Checkpoint:** CP15. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.52 (J15.0 e M5.1 a M5.8, PRs #72 e #73). Código e testes sintéticos com adaptador falso; nada foi rodado numa tela real. CP15 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. [Plano](../../superpowers/plans/2026-12-06-j15-computer-use.md). **Checkpoint:** CP15. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen opera a interface de aplicativos pela acessibilidade (Agent Desktop) quando não houver API nativa, só em apps autorizados. Era a fase M5 (D23).
 
-**Pré-requisito:** CP8 com decisão "seguir". As subfases abaixo vêm da M5 (onde dizem "Mochi", leia "Lumen"). Acréscimos do estudo do OpenMausBot (2026-12-04):
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06). As subfases abaixo vêm da M5 (onde dizem "Mochi", leia "Lumen"). Acréscimos do estudo do OpenMausBot (2026-12-04):
 - [x] **J15.0a** (contrato em `resultado.rs`; a ação em `acao.rs`, M5.4) Agir sem tomar o mouse: tentar primeiro a ação pela acessibilidade (Invoke/Value do UI Automation); só usar mouse e teclado reais se não der, e dizer isso no resultado.
 - [x] **J15.0b** Chave geral "pode controlar este PC", desligada por padrão e pedida uma vez, acima da lista de apps autorizados da M5.3.
 - [x] **J15.0c** Registrar o `cua-driver` (trycua) como candidato reserva ao lado do `agent-desktop` e do helper do QwenPaw, conferindo a licença antes de qualquer teste. Feito no plano: MIT na página oficial (Bench é FSL-1.1-MIT e `cua-perception` não é MIT); nada testado.

@@ -1,6 +1,6 @@
 # J11 — Delegar código
 
-**Estado:** feita na `main` (PR #56), sem release; risco médio com "sempre permitir" mantido pelo dono em 2026-12-06; J11.1 a J11.6 feitas com testes sintéticos (a J11.4, kanban, em 2026-12-07, com o vínculo ao hook a validar no teste real). O CP11 aguarda o teste real. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP11. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.50 (J11.1 a J11.6; risco médio com "sempre permitir" mantido pelo dono em 2026-12-06). A J11.4 (kanban, PR #82) está na `main` sem release, com o vínculo ao hook a validar no teste real. CP11 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP11. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** um pedido pelo chat, pela voz ou pelo chat próprio ("corrige o bug X no lumen") abre uma sessão do Claude Code ou do Codex na pasta certa com o pedido, e esses CLIs podem usar as ferramentas do Lumen pelo servidor MCP local, com as mesmas regras de risco. Ideia do Dots e do OpenMausBot.
 
@@ -8,7 +8,7 @@
 >
 > Spec em [2026-12-06-j11-delegar-codigo.md](../../superpowers/specs/2026-12-06-j11-delegar-codigo.md) e plano em [2026-12-06-j11-delegar-codigo.md](../../superpowers/plans/2026-12-06-j11-delegar-codigo.md). A ferramenta só aparece no chat do Lumen (capacidade própria), nunca no MCP dos agentes nem nas rotinas.
 
-**Pré-requisito:** CP8 com decisão "seguir" (dispensado para a J11 pelo dono em 2026-12-06, ver o Estado).
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06).
 
 ## Subfases
 - [x] **J11.1** Ferramenta `delegar_codigo` (risco médio) que reaproveita o início de sessão pela ilha que já existe (`launch.rs`, `claude_code.rs`): projeto da lista de pastas das sessões, texto do pedido como argumento, nunca montado em shell. (D15) *Feito (código e testes sintéticos, 2026-12-06; teste real pendente): `delegar.rs`, risco médio fixo no registro. A ilha manda a lista de projetos ao Rust, que a revalida; projeto fora dela, com nome repetido ou por caminho que sobe é recusado. Pedido que começa com `-`, `/`, `!` ou `#` é recusado (viraria opção, comando, shell ou memória no CLI).*

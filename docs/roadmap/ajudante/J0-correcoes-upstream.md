@@ -1,6 +1,6 @@
 # J0 — Correções do upstream
 
-**Estado:** Código pronto no PR `feat/j0-correcoes-upstream`; aguarda teste real do dono. Spec: [2026-12-05-j0-correcoes-upstream](../../superpowers/specs/2026-12-05-j0-correcoes-upstream.md). **Checkpoint:** CP0. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47 (PR `feat/j0-correcoes-upstream` mergeado); CP0 aguarda o teste real do dono. Spec: [2026-12-05-j0-correcoes-upstream](../../superpowers/specs/2026-12-05-j0-correcoes-upstream.md). **Checkpoint:** CP0. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** três correções do Coucou original (`upstream` = `Louis-CFM/coucou`) estão no Lumen, trazidas commit por commit, sem merge do upstream inteiro (D15).
 

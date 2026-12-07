@@ -1,36 +1,65 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-05. Este arquivo é só o índice: diz onde cada etapa está e o que ela faz ou fez. O detalhe (caixas, checkpoints e evidências) fica no arquivo de cada etapa. Regras: [AGENTS.md](../AGENTS.md). Estado e pendências: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-07. Este arquivo é só o índice, na ordem de execução: diz onde cada etapa está, o estado real e o que falta. O detalhe (caixas, checkpoints e evidências) fica no arquivo de cada etapa. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação: [STATE-FORK.md](STATE-FORK.md). Última release: `windows-v0.7.53`; na `main`, sem release: J11.4 (kanban, PR #82) e o painel com as conversas e e-mails não lidos (PR #83).
 
-## Abertas e a fazer — `docs/roadmap/`
+## 1. Agora — validação real do que já saiu
 
-Em ordem de execução. Uma etapa por vez; etapas pausadas só voltam com decisão do dono.
+Tudo da etapa J (J0 a J17) foi construído e publicado, e falta o uso real do dono. Uma lista só, em ordem: [validação real](roadmap/validacao-real.md). Os arquivos de cada fase guardam o checkpoint e o roteiro.
 
-| Ordem | Etapa | Estado | Resumo |
-|---:|---|---|---|
-| 1 | [J — Lumen ajudante](roadmap/ajudante.md) | **Da vez** (J0). Decidida no [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md) | Assistente das mensagens (WhatsApp pessoal e e-mail num kanban com agenda e Orbit, pró-ativo), chat "Mensagem para você mesmo", conferência de utilidade, resumo do dia e vigias, tarefas pelo chat, delegar código, ajudantes de repositório com Autônomo, memória, voz, computer use, web e release. Substitui as antigas M3–M10. |
-| — | [L8 — Ajustes do uso real](roadmap/l8-ajustes-uso-real.md) | Implementada na `0.7.12`; só falta o teste real do dono (D18) | Corrige o que incomodou no uso das 0.7.8–0.7.10: ditado "segure uma tecla", mãos livres, Anotador → Tarefa, escolha do motor da limpeza, Orca em Agentes e Abas ativas, WhatsApp pela ponte do Orbit (só leitura). |
-| — | [M2 — Controle nativo do Windows](roadmap/m2-windows-nativo.md) | Implementada (`0.7.14`–`0.7.17`); faltam 3 casos de borda no teste real (D18) | Volume, brilho, apps, janelas, mídia e energia por APIs nativas, sem PowerShell montado por texto. |
-| — | [M2b — Botões de comando](roadmap/m2b-botoes-de-comando.md) | Implementada (`0.7.19`, `0.7.22`); só falta o teste real do dono (D18) | Barra de botões próprios, no estilo do ditado mas com outra escolha, que dispara comandos do assistente com um clique, sem abrir o chat. |
-| — | [L6.5 — Fotos nas tarefas](roadmap/l6-5-fotos-tarefas.md) | A fazer depois; depende do contrato v1.1 da Segunda Mente | Levar ao Lumen as fotos que as tarefas ganharam no celular, sem perder anexos desconhecidos. |
-| — | [OpenBot 01 — Cartões de ação com prévia e recibo](roadmap/openbot-01-cartoes-de-acao.md) | Primeira rodada implementada em PR (2026-12-04), atrás de flag desligada; validação real pendente | Cartão de CI em leitura (fixture sintética) e ação simulada com selo Simulação, Permitir uma vez/Negar e recibo; Rust dono do cartão. Sem rede, sem execução real. |
-| — | [Fase 0 — Validar o que já existe](roadmap/fase-0-validacao.md) | Pausada (D-053) | Validação real dos recursos do upstream 0.6 no Windows; faltam os registros por cenário. |
-| — | [Fase 1 — Recursos do Mac](roadmap/fase-1-recursos-mac.md) | Pausada (D-053) | Trazer recursos do Mac: arrastar sobre janela, anexar janela da frente, captura de tela, "sente o PC". |
-| — | [Fase 2 — Melhorias do Windows](roadmap/fase-2-melhorias-windows.md) | Pausada (D-053) | Notificações nativas, modo jogo, custo por sessão, pílula do Git, aba do terminal, histórico, lançador, vigia de builds e outras. |
-| — | [Fase 2B — Paridade entre agentes](roadmap/fase-2b-paridade-agentes.md) | Pausada (D-053) | Claude, Codex, Antigravity e Hermes com as mesmas funções; herdr e Orca como ambientes. |
-| — | [Fase 2C — Pílulas e posição livre](roadmap/fase-2c-pilulas-posicao.md) | Pausada (D-053) | Escolher pílulas visíveis, Grok Bot como agente e arrastar a ilha no topo. |
-| — | [Parqueado](roadmap/parqueado.md) | Sem escopo | Ideias que só voltam com escopo e decisão do dono (Segunda Mente no Windows, ponte Notetaker → Drive, conectores, rotina por demonstração, ideias do MyBrain, do Speakr e do Leon) e o que foi rejeitado. |
-| — | [Checklist de release](roadmap/release-checklist.md) | Procedimento | Passos para publicar uma versão Windows, só com pedido explícito. |
-
-Desde 2026-12-05 a sequência do assistente é a etapa J (D5 e D33 do [questionário](questionario/2026-12-04-lumen-ajudante.md)): as antigas M4, M5, M6, M9 (só memória) e M10 viraram J14, J15, J16, J13 e J17; a M8 foi absorvida pela J9; M3 e M7 saíram dos planos. L8, M2, M2b e OpenBot 01 seguem abertas só para o teste real do dono (D18). Origem das fases M: [questionário de 2026-11-09](questionario/2026-11-09-mochi-assistant-roadmap.md).
-
-## Definições concluídas com implementação pendente
-
-| Definição | Fechada em | Próxima etapa |
+| Item | Estado real | O que falta |
 |---|---|---|
-| [Integração Google e histórico de sessões do Bento](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | 2026-11-29 | Implementar a integração Google e a revisão de conflitos. Validar com a Segunda Mente. A parte do Bento (histórico por sessão) foi descartada em 2026-12-07, quando a placa saiu do Lumen. |
+| (a) Base já em uso: [L8](roadmap/l8-ajustes-uso-real.md), ditado e Anotador (0.7.42–0.7.44), [M2](roadmap/m2-windows-nativo.md), [M2b](roadmap/m2b-botoes-de-comando.md), MailCraft e WhatsApp na ilha, cotas e avisos, Google Agenda | Implementadas e publicadas (0.7.12 a 0.7.44) | Teste real do dono, incluindo os 3 casos de borda da M2 |
+| (b) [J0–J7](roadmap/ajudante.md) | Publicadas na 0.7.47 | Teste real; é a semana de uso da J8 |
+| (c) [J9](roadmap/ajudante/J9-resumo-vigias.md), [J10](roadmap/ajudante/J10-tarefas-chat.md), [J10b](roadmap/ajudante/J10b-contexto-tela.md), [J11](roadmap/ajudante/J11-delegar-codigo.md), [J12](roadmap/ajudante/J12-ajudantes-repositorio.md), [J14](roadmap/ajudante/J14-voz.md), [J15](roadmap/ajudante/J15-computer-use.md), [J16](roadmap/ajudante/J16-web.md) | Publicadas da 0.7.48 à 0.7.53 (J11.4 na `main`, sem release) | Teste real de cada CP |
+| (d) [OpenBot 01 — piloto](roadmap/openbot-01-cartoes-de-acao.md) | Publicado na 0.7.45, atrás de flag desligada | Teste real do piloto |
+| (e) [J17 — Release do ajudante](roadmap/ajudante/J17-release.md); anexo: [licenças](roadmap/ajudante/J17-licencas.md) | Parte automatizável na 0.7.53 | CP17 por último: instalação limpa, CPU e RAM, licenças |
 
-## Concluídas e arquivadas — `docs/arquivadas/etapas/`
+## 2. Depois — J8, conferência de utilidade
+
+| Item | Estado real | O que falta |
+|---|---|---|
+| [J8 — Conferência de utilidade](roadmap/ajudante/J8-conferencia.md) | Não iniciada; já não bloqueia nada | No fim da semana de teste da J0–J7, a conversa de conferência; o resultado pode ajustar qualquer fase depois |
+
+## 3. Decisões pendentes do dono
+
+| Decisão | Onde | O que falta |
+|---|---|---|
+| J12.0, POST real de PR em rascunho | [J12](roadmap/ajudante/J12-ajudantes-repositorio.md) | Token com Pull requests e Contents: escrita |
+| J13.1 (10 perguntas reais) e J13.3 | [J13](roadmap/ajudante/J13-memoria.md) | Dono anota as falhas; a J13.3 foi decidida em 2026-12-06 |
+| J16, visita a domínio fora da lista | [J16](roadmap/ajudante/J16-web.md) | Hoje é recusada; decidir se vira cartão de visita única |
+| J14.4 (teste falado) e J14.5 (condicional) | [J14](roadmap/ajudante/J14-voz.md) | 20 frases, 2 vezes cada; a J14.5 só se a taxa ficar abaixo do mínimo |
+| Anotador A2 a A6 (A4 e A5 fora do plano) | [Anotador](roadmap/anotador-inbox-busca.md) | Re-escopo e escolha do que seguir |
+
+## 4. Próximo trabalho novo
+
+Só depois de 1 a 3, e o dono escolhe.
+
+| Etapa | Estado | Resumo |
+|---|---|---|
+| [Integração Google](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | Definição fechada em 2026-11-29; implementação pendente | Integração Google e revisão de conflitos, validadas com a Segunda Mente. A parte do Bento foi descartada em 2026-12-07. |
+| [L6.5 — Fotos nas tarefas](roadmap/l6-5-fotos-tarefas.md) | A fazer; depende do contrato v1.1 da Segunda Mente | Levar ao Lumen as fotos que as tarefas ganharam no celular, sem perder anexos desconhecidos. |
+| [Anotador A2 — busca local](roadmap/anotador-inbox-busca.md) | Não iniciada | Busca com filtros e trechos, offline, que abre a origem. |
+
+## 5. Pausadas (D-053)
+
+Só voltam com decisão do dono.
+
+| Etapa | Resumo |
+|---|---|
+| [Fase 0 — Validar o que já existe](roadmap/fase-0-validacao.md) | Validação real dos recursos do upstream 0.6 no Windows; faltam os registros por cenário. |
+| [Fase 1 — Recursos do Mac](roadmap/fase-1-recursos-mac.md) | Arrastar sobre janela, anexar janela da frente, captura de tela, "sente o PC". |
+| [Fase 2 — Melhorias do Windows](roadmap/fase-2-melhorias-windows.md) | Notificações nativas, modo jogo, custo por sessão, pílula do Git, aba do terminal, histórico, lançador, vigia de builds e outras. |
+| [Fase 2B — Paridade entre agentes](roadmap/fase-2b-paridade-agentes.md) | Claude, Codex, Antigravity e Hermes com as mesmas funções; herdr e Orca como ambientes. |
+| [Fase 2C — Pílulas e posição livre](roadmap/fase-2c-pilulas-posicao.md) | Escolher pílulas visíveis, Grok Bot como agente e arrastar a ilha no topo. |
+
+## 6. Parqueado e release
+
+- [Parqueado](roadmap/parqueado.md): ideias que só voltam com escopo e decisão do dono, e o que foi rejeitado.
+- [Checklist de release](roadmap/release-checklist.md): passos para publicar uma versão Windows, só com pedido explícito.
+
+A etapa J ([índice](roadmap/ajudante.md)) vem do [questionário de 2026-12-04](questionario/2026-12-04-lumen-ajudante.md) (D5 e D33) e substitui as antigas M3 a M10: M4, M5, M6, M9 (só memória) e M10 viraram J14, J15, J16, J13 e J17; a M8 foi absorvida pela J9; M3 e M7 saíram dos planos. Origem das fases M: [questionário de 2026-11-09](questionario/2026-11-09-mochi-assistant-roadmap.md).
+
+## 7. Concluídas e arquivadas — `docs/arquivadas/etapas/`
 
 | Etapa | Fechada em | Resumo do que fez |
 |---|---|---|

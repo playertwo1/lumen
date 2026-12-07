@@ -1,12 +1,10 @@
 # J14 — Voz nas ferramentas
 
-**Estado:** J14.1, J14.2 e J14.3 feitas com testes sintéticos (PR `feat/j14-voz`), sem release; J14.4 só tem a spec escrita (o teste falado é do dono, `NOT_RUN`); J14.5 condicional, não feita. O CP14 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP14. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.51 (J14.1 a J14.3, PR #66; [plano](../../superpowers/plans/2026-12-06-j14-voz.md)). J14.4 só tem a spec (o teste falado é do dono, `NOT_RUN`); J14.5 condicional, não feita. CP14 aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP14. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** falar com o Lumen e ele usar as mesmas ferramentas do chat (Windows, tarefas, kanban, delegar código), reaproveitando a voz que já existe (`windows/src-tauri/src/voice/`, ditado e palavra de ativação). Nenhum motor de voz novo. Era a fase M4 (D23).
 
-> **Decisão do dono (2026-12-06):** a J14 começa antes do registro do CP8, como a J9 a J12. Plano em [2026-12-06-j14-voz.md](../../superpowers/plans/2026-12-06-j14-voz.md).
-
-**Pré-requisito:** CP8 com decisão "seguir" (dispensado para a J14 pelo dono em 2026-12-06). As subfases abaixo vêm da M4; onde citam "Mochi" e M2/M3, leia "Lumen" e as ferramentas que existirem quando a fase começar (a M3 saiu dos planos, D6).
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06). As subfases abaixo vêm da M4; onde citam "Mochi" e M2/M3, leia "Lumen" e as ferramentas que existirem quando a fase começar (a M3 saiu dos planos, D6).
 
 ### M4.1 — Pedido falado chega às ferramentas
 

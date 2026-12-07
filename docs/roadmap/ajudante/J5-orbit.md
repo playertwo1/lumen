@@ -1,6 +1,6 @@
 # J5 — Orbit em mão dupla
 
-**Estado:** Código pronto; aguarda teste real. Spec: [2026-12-05-j5-orbit.md](../../superpowers/specs/2026-12-05-j5-orbit.md). **Checkpoint:** CP5. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP5 aguarda o teste real do dono. Spec: [2026-12-05-j5-orbit.md](../../superpowers/specs/2026-12-05-j5-orbit.md). **Checkpoint:** CP5. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** pendências, prazos, agenda e conversas PJ do Orbit aparecem no kanban, no resumo e na agenda do Lumen, e o Lumen cria e conclui pendências no Orbit pelo MCP dele.
 

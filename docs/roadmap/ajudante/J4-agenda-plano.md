@@ -1,6 +1,6 @@
 # J4 — Agenda unificada e plano do dia
 
-**Estado:** Código pronto; aguarda teste real. Spec: [2026-12-05-j4-agenda-plano.md](../../superpowers/specs/2026-12-05-j4-agenda-plano.md). **Checkpoint:** CP4. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP4 aguarda o teste real do dono. Spec: [2026-12-05-j4-agenda-plano.md](../../superpowers/specs/2026-12-05-j4-agenda-plano.md). **Checkpoint:** CP4. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o dono vê o dia e a semana com Google Agenda, Cal.com e (a partir da J5) o Orbit juntos; compromissos combinados em conversas e e-mails viram propostas de evento; e o Lumen propõe um plano do dia com as tarefas do kanban.
 

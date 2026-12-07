@@ -1,10 +1,10 @@
 # J17 — Release do ajudante
 
-**Estado:** parte automatizável feita em 2026-12-07 (PR `feat/j17-conferencia`; vira "na `main`" ao mergear), sem release; CP17 aguarda o dono. Começou antes do CP8 por decisão do dono em 2026-12-07. **Checkpoint:** CP17. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Parte automatizável publicada na 0.7.53 (PR #78: varredura do repositório, testes de recusa e envio, extensão, segredos, programas ausentes, README e licenças). CP17 aguarda o dono (CPU e RAM, queda real, instalação limpa, licenças); é o último item da [validação real](../validacao-real.md). Começou antes do CP8 por decisão do dono em 2026-12-07. **Checkpoint:** CP17. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o conjunto da etapa J conferido em segurança, recursos, documentação e instalação limpa. A publicação usa o [checklist de release](../release-checklist.md). Era a fase M10 (D23).
 
-**Pré-requisito:** CP0 a CP12 registrados (a J13–J16 não bloqueiam). As subfases abaixo vêm da M10 (onde dizem "Mochi", leia "Lumen"; "0 % de CPU com a ilha escondida" vale com nenhum vigia ligado, D10). Plano: [2026-12-07-j17-conferencia](../../superpowers/plans/2026-12-07-j17-conferencia.md). Licenças: [J17-licencas](J17-licencas.md).
+**Pré-requisito:** nenhum bloqueio para o código (feito antes do CP8 por decisão do dono); o CP17 se registra por último, depois dos CP0 a CP12 (a J13–J16 não bloqueiam). As subfases abaixo vêm da M10 (onde dizem "Mochi", leia "Lumen"; "0 % de CPU com a ilha escondida" vale com nenhum vigia ligado, D10). Plano: [2026-12-07-j17-conferencia](../../superpowers/plans/2026-12-07-j17-conferencia.md). Anexo: [licenças da J17](J17-licencas.md).
 
 Convenção: `[x]` = automatizado, com o teste ou arquivo que prova (nomes de teste em Rust como `módulo::teste`; `cargo test --lib <nome>`). `NOT_RUN` = só o dono consegue (máquina limpa, uso real, medição real, queda real).
 
