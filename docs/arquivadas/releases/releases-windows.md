@@ -2,6 +2,28 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.55 — a ilha mostra quem trabalha
+
+- [x] Pedido do dono em 2026-12-07: "a ilha mostra quem trabalha". Conteúdo: PR #89 (a ilha passa o foco para o agente que começa um pedido ou abre uma sessão; não troca com a ilha aberta, com cartão na tela nem tirando o foco de outro agente ocupado). Release pelo PR #90 (merge `82400e5c`); tag `windows-v0.7.55`.
+- [x] Preflight: [workflow `47868239113`](https://github.com/playertwo1/lumen/actions/runs/47868239113) verde.
+- [x] Validações locais: `tsc` limpo e 971 testes JS passando.
+- [x] [Workflow da tag `47872575042`](https://github.com/playertwo1/lumen/actions/runs/47872575042) verde. Release publicada em 2026-12-07T17:16:49Z. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.55-setup.exe` (21020824 bytes): `87ab0d82b05268e0ca55f54916d28149dfc5cc9a8adf06b770500a40283f5ed6`
+  - MSI `Lumen-Windows-0.7.55.msi` (25214976 bytes): `ca97d3d705d912b8c3ce59e3dc721c063bc51dc86a4a86d017675400ad617c6e`
+- [x] Instalada no PC do dono pelo setup silencioso (0.7.54 → 0.7.55); app reaberto na 0.7.55.
+- [ ] **NOT_RUN:** ver no uso real a ilha trocar para o agente (Antigravity pelo terminal, pelo T3 e pelo app) e conferir que ela não rouba o foco de outro agente ocupado.
+
+### Windows 0.7.54 — J11.4 (sessão delegada no quadro) e painel com as não lidas
+
+- [x] Pedido do dono em 2026-12-07: o painel grande mostrar as mensagens do WhatsApp e os e-mails. Conteúdo: PRs #82 (J11.4, sessão delegada no quadro) e #83 (o painel lista as conversas e os e-mails não lidos que a pílula conta). Release pelo PR #85 (merge `7726de9a`); tag `windows-v0.7.54`.
+- [x] Preflight: [workflow `47862058573`](https://github.com/playertwo1/lumen/actions/runs/47862058573) verde.
+- [x] Validações conforme a PR #85: 965 testes JS e 1768 testes Rust.
+- [x] [Workflow da tag `47867679674`](https://github.com/playertwo1/lumen/actions/runs/47867679674) verde. Release publicada em 2026-12-07T16:52:47Z. SHA-256 conferidos; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.54-setup.exe` (21019259 bytes): `f641c7e1561e4207e7de89e9f44f9296fee0ae5a27f8fd47c4b08d2263f72628`
+  - MSI `Lumen-Windows-0.7.54.msi` (25214976 bytes): `10515f4d8d4984c440a815e3cd979226ca7b3e1a399fd785160e22dfda307318`
+- [x] Teste real do dono na 0.7.54: os e-mails apareceram, mas sem o botão Excluir; a aba Conversas ficou vazia (a ponte do WhatsApp estava parada e o painel só listava não lidas com a ligação conectada) e não dava para responder. Corrigido na PR #91 (já na `main`), que vai para a 0.7.56.
+- [ ] **NOT_RUN:** conferir na release que levar a #91 (0.7.56) que as conversas aparecem, que dá para responder pelo painel e que o Excluir aparece nos e-mails não lidos.
+
 ### Windows 0.7.53 — J16 (navegação web), J17 (conferência) e remoção da placa ESP32
 
 - [x] Pedido do dono em 2026-12-07: "Release 0.7.53: publica a J16 (navegação web) e os testes da J17", depois de pedir a remoção da placa ESP32 (Bento). Conteúdo: PRs #75 e #76 (J16), #78 (J17, só testes e documentação) e #79 (remoção da placa); a #77 só tem documentação. Release pelo PR #80 (merge `f33f75a3`); tag `windows-v0.7.53`.

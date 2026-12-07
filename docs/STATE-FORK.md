@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Atualizado:** 2026-12-07 · **Última release:** [`windows-v0.7.53`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.53) · **Etapa da vez:** a [validação real](ROADMAP-FORK.md#2-validação-real) do que já saiu. Na `main` sem release: J11.4 (kanban, PR #82) e o painel com as conversas e e-mails não lidos (PR #83).
+**Atualizado:** 2026-12-07 · **Última release:** [`windows-v0.7.55`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.55) · **Etapa da vez:** a [validação real](ROADMAP-FORK.md#2-validação-real) do que já saiu. Na `main` sem release: a correção do painel (PR #91: conversas do cartão do WhatsApp, resposta pelo painel e Excluir nos e-mails não lidos), prevista para a 0.7.56.
 
 Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta fazer está no [ROADMAP-FORK](ROADMAP-FORK.md)**, o único lugar com pendências; o registro do que já foi feito está em [`arquivadas/`](arquivadas/), e o histórico deste arquivo até a reorganização em [arquivadas/state/](arquivadas/state/state-ate-2026-11-17.md).
 
@@ -11,7 +11,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 | L0–L7, M0, M1, L9–L11 | Concluídas e arquivadas (L9–L11 dispensadas pelo dono, e a placa ESP32 saiu do app na `0.7.53`) |
 | L8, M2, M2b, ditado e Anotador, MailCraft, cotas, Google Agenda, OpenBot 01 | Publicadas; teste real pendente (grupos (a) e (d) da [validação real](ROADMAP-FORK.md#2-validação-real)) |
 | J0–J7 | Publicadas na `0.7.47`; teste real pendente, é a semana de uso da J8 (grupo (b)) |
-| J9, J10, J10b, J11, J12, J14, J15, J16 | Publicadas da `0.7.48` à `0.7.53`, por decisão do dono antes do CP8; teste real pendente (grupo (c)). J11.4 na `main` sem release |
+| J9, J10, J10b, J11, J12, J14, J15, J16 | Publicadas da `0.7.48` à `0.7.54` (J11.4 na `0.7.54`), por decisão do dono antes do CP8; teste real pendente (grupo (c)) |
 | J17 | Parte automatizável na `0.7.53`; CP17 é o último teste (grupo (e)) |
 | J8 | Não iniciada; é a conferência de toda a etapa J no fim da semana de teste da J0–J7. Não bloqueia nada |
 | J13 | Sem código; J13.1 aguarda as 10 perguntas do dono |
@@ -20,7 +20,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 
 ## Próxima ação
 
-1. **[Próxima release](ROADMAP-FORK.md#1-próxima-release)** com a J11.4 e o painel das não lidas, para o app instalado ter o que está na `main`.
+1. **[Próxima release](ROADMAP-FORK.md#1-próxima-release)** (0.7.56) com a correção do painel (PR #91). `NOT_RUN` no uso real: na 0.7.55, a ilha trocar para o agente que começa a trabalhar (Antigravity pelo terminal, pelo T3 e pelo app) sem roubar o foco de outro agente ocupado; na 0.7.56, as conversas, a resposta pelo painel e o Excluir nos e-mails não lidos.
 2. **[Validação real](ROADMAP-FORK.md#2-validação-real), em ordem:** base em uso, J0–J7, J9 a J16, OpenBot 01 e CP17 por último.
 3. **[J8](ROADMAP-FORK.md#3-j8-conferência-de-utilidade)** ao fim da semana de teste da J0–J7; o resultado pode ajustar qualquer fase.
 4. **[Decisões do dono](ROADMAP-FORK.md#4-decisões-do-dono):** POST real da J12.0, J13.1, J14.5, visita fora da lista na J16 e o que seguir no Anotador.
