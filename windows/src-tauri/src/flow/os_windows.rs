@@ -331,6 +331,12 @@ pub fn foreground_app() -> Option<(String, String)> {
     program_of(hwnd)
 }
 
+/// The window in front, as an opaque number (never logged or stored).
+pub fn foreground_window() -> Option<u64> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.0.is_null()).then(|| hwnd.0 as usize as u64)
+}
+
 /// Apps with a visible window, for "Add an app" in Styles.
 pub fn running_apps() -> Vec<(String, String)> {
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {

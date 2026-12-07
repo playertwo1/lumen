@@ -252,6 +252,11 @@ fn class_of(conn: &RustConnection, window: u32) -> Option<(String, String)> {
     Some((class.to_lowercase(), super::display_name(&class)))
 }
 
+/// Not tracked on Linux: the paste check stays on the program only.
+pub fn foreground_window() -> Option<u64> {
+    None
+}
+
 /// The app in front: (id, name). None on Wayland, where only the desktop knows.
 pub fn foreground_app() -> Option<(String, String)> {
     if is_wayland() {

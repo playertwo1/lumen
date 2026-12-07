@@ -208,6 +208,8 @@ struct Listening {
     take: Arc<Mutex<audio::Take>>,
     started: Instant,
     app: Option<(String, String)>,
+    /// The window in front when the key went down (an opaque number).
+    window: Option<u64>,
     /// The model was asked for during this listen.
     preloaded: bool,
     profile: DictationProfile,
@@ -389,6 +391,8 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
             let app_front = os::foreground_app().filter(|(id, _)| !is_shell(id));
+            // The window too, not only the program: a click elsewhere in the same app must not take the paste.
+            let window_front = app_front.as_ref().and_then(|_| os::foreground_window());
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -398,7 +402,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 (store.prefs.mute_others, cfg!(windows) && store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden)
             };
             Some(Listening {
-                capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front,
+                capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front, window: window_front,
                 preloaded: false, profile, preview: preview.then(|| live_preview::Preview::new(profile)),
             })
         }
@@ -449,10 +453,11 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let app = app.clone();
     let flow = flow.clone();
     let front = l.app.clone();
+    let window = l.window;
     let profile = l.profile;
     pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = process(&app, &flow, &samples, front.as_ref(), seconds, profile);
+        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile);
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
         }
@@ -472,7 +477,7 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
-fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, seconds: f64, profile: DictationProfile) -> Result<(), String> {
+fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile) -> Result<(), String> {
     let started = Instant::now();
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(app, "download", "#3B9EFF", "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento.".into(), None, 8);
@@ -502,7 +507,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
     let target = front.map(|(id, _)| id.as_str());
-    let delivery = paste::deliver(&mut paste::SystemEnv { keys: &key }, &final_text, terminal, target);
+    let delivery = paste::deliver(&mut paste::SystemEnv { keys: &key }, &final_text, terminal, target, window);
     let outcome = match delivery {
         paste::Delivery::Sent => paste::Outcome::Pasted,
         paste::Delivery::ClipboardFailed => paste::Outcome::Failed,
