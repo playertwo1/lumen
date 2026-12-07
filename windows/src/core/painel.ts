@@ -72,13 +72,20 @@ export function mailCards(board: KanbanBoard | null): KanbanCard[] {
 }
 
 /**
- * As conversas com mensagens não lidas da ligação do WhatsApp (o que a pílula "WhatsApp · N novas"
- * conta) que ainda não têm cartão no quadro. Sem elas o painel ficava vazio com a pílula contando.
+ * As conversas que o cartão pequeno do WhatsApp lista (`view.conversations`, na ordem dele, lidas ou
+ * não), menos as que já têm cartão no quadro (o cartão traz o rascunho e aparece uma vez só). Vale com
+ * ou sem ligação; só some com o WhatsApp desligado, quando o cartão pequeno também não aparece.
  */
 export function liveChats(view: WaIslandView | null | undefined, cards: readonly KanbanCard[]): WaConversation[] {
-  if (!view?.on || view.link.state !== "connected") return [];
+  if (!view?.on) return [];
   const known = new Set(cards.map((c) => c.title.trim().toLocaleLowerCase("pt-BR")));
-  return view.conversations.filter((c) => c.unread > 0 && !known.has(c.name.trim().toLocaleLowerCase("pt-BR")));
+  return view.conversations.filter((c) => !known.has(c.name.trim().toLocaleLowerCase("pt-BR")));
+}
+
+/** O aviso quando a ligação do WhatsApp não está conectada (as conversas e o Enviar ficam por conta dele). */
+export function whatsappLinkWarning(view: WaIslandView | null | undefined): string | null {
+  if (!view?.on || view.link.state === "connected") return null;
+  return "O WhatsApp está desconectado: estas mensagens podem estar desatualizadas.";
 }
 
 /**

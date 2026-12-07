@@ -154,10 +154,12 @@ const waView = (conversations, over = {}) => ({ on: true, link: { state: "connec
 const unreadMail = (over = {}) => ({ entryId: "e1", storeId: "mailcraft", account: "a", senderName: "Davi Sintetico", address: "davi@sintetico.test", subject: "Reunião sintética", date: 1_700_000_000_000, unread: true, flagged: false, local: "", ...over });
 
 test("o que a pílula conta e o quadro ainda não tem também entra no painel", () => {
-  // WhatsApp: só conversas com não lidas, só com a ligação conectada, e sem repetir quem já tem cartão.
+  // WhatsApp: as mesmas conversas do cartão pequeno (lidas ou não, na ordem dele), com ou sem ligação, sem repetir quem já tem cartão.
   const view = waView([waConv(), waConv({ id: "lida", name: "Lida", unread: 0 }), waConv({ id: "ana", name: "Ana Sintetica" })]);
-  assert.deepEqual(core.liveChats(view, [card()]).map((c) => c.name), ["Carla Sintetica"]);
-  assert.deepEqual(core.liveChats(waView([waConv()], { link: { state: "unreachable" } }), []), []);
+  assert.deepEqual(core.liveChats(view, [card()]).map((c) => c.name), ["Carla Sintetica", "Lida"]);
+  assert.deepEqual(core.liveChats(waView([waConv()], { link: { state: "unreachable" } }), []).map((c) => c.name), ["Carla Sintetica"]);
+  assert.equal(core.whatsappLinkWarning(waView([], { link: { state: "needsQr" } })), "O WhatsApp está desconectado: estas mensagens podem estar desatualizadas.");
+  assert.equal(core.whatsappLinkWarning(waView([])), null);
   assert.deepEqual(core.liveChats(waView([waConv()], { on: false }), []), []);
   assert.deepEqual(core.liveChats(null, []), []);
   // E-mail: só os não lidos, o mais novo primeiro, sem repetir o que já tem cartão.
@@ -362,7 +364,7 @@ test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula con
   assert.match(text, /Carla Sintetica/);
   assert.match(text, /5 novas/);
   assert.match(text, /Chego às 18h\?/);
-  assert.match(text, /responda pelo cartão do WhatsApp na ilha/);
+  assert.ok(!text.includes("responda pelo cartão do WhatsApp na ilha"), "agora responde pelo painel");
   painel.select("email");
   await flush();
   text = page.textContent;
@@ -684,5 +686,111 @@ test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o con
   assert.match(page.textContent, /Link: https:\/\/github\.com\/dono\/repo\/pull\/9/);
   assert.ok(!button(page, "Abrir PR em rascunho"), "aberto não abre de novo");
   assert.ok(!sent.some(([c]) => c === "ajudantes_descartar"));
+  painel.setShown(false);
+});
+
+// ── Conversas da ligação: lista igual à do cartão pequeno, resposta pelo painel, Excluir no e-mail da caixa ──
+
+test("com tudo lido, o painel lista as conversas do cartão pequeno; um cartão do quadro aparece uma vez só", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { WhatsApp } = await import("../src/core/whatsapp.ts");
+  const before = WhatsApp.view;
+  t.after(() => { WhatsApp.view = before; });
+  WhatsApp.view = waView([waConv({ unread: 0 }), waConv({ id: "b@s.whatsapp.net", name: "Bruno Sintetico", unread: 0 }), waConv({ id: "a@s.whatsapp.net", name: "Ana Sintetica", unread: 0 })], { unread: 0 });
+  fakeRust({ board: { available: true, brain: "ok", cards: [card()] }, messages: { messages: [], more: "" } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const titles = page.find(".pn-row-title").map((n) => n.textContent);
+  assert.equal(titles.filter((n) => n === "Ana Sintetica").length, 1, "a conversa com cartão aparece uma vez");
+  assert.ok(titles.includes("Carla Sintetica") && titles.includes("Bruno Sintetico"));
+  assert.ok(!page.textContent.includes("Nenhuma conversa está esperando"));
+  assert.ok(!page.textContent.includes("desconectado"));
+  painel.setShown(false);
+});
+
+test("sem ligação e com o quadro vazio a lista aparece com o aviso, e o Enviar fica desabilitado", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { WhatsApp } = await import("../src/core/whatsapp.ts");
+  const before = WhatsApp.view;
+  t.after(() => { WhatsApp.view = before; });
+  for (const state of ["needsQr", "unreachable"]) {
+    WhatsApp.view = waView([waConv({ unread: 0 })], { link: { state } });
+    const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+    const { painel, page } = mount();
+    painel.setShown(true);
+    await flush();
+    assert.match(page.textContent, /Carla Sintetica/);
+    assert.match(page.textContent, /O WhatsApp está desconectado: estas mensagens podem estar desatualizadas\./);
+    page.find("textarea")[0].value = "Oi";
+    page.find("textarea")[0].fire("input");
+    assert.equal(button(page, "Enviar").disabled, true);
+    button(page, "Enviar").fire("click");
+    await flush();
+    assert.ok(!sent.some(([cmd]) => cmd === "whatsapp_send"));
+    painel.setShown(false);
+  }
+});
+
+test("o detalhe de uma conversa da ligação tem campo e Enviar; Enter não envia, o clique chama whatsapp_send e abrir marca como lida", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { WhatsApp } = await import("../src/core/whatsapp.ts");
+  const before = WhatsApp.view;
+  t.after(() => { WhatsApp.view = before; });
+  WhatsApp.view = waView([waConv()]);
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const field = page.find("textarea")[0];
+  assert.ok(field, "campo de resposta");
+  assert.equal(button(page, "Enviar").disabled, true, "sem texto não envia");
+  field.value = "Chego às 18h, combinado.";
+  field.fire("input");
+  field.fire("keydown", { key: "Enter", shiftKey: false });
+  await flush();
+  assert.ok(!sent.some(([cmd]) => cmd === "whatsapp_send"), "Enter sozinho não envia");
+  assert.equal(button(page, "Enviar").disabled, false);
+  button(page, "Enviar").fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "whatsapp_send").map(([, a]) => a), [{ chat: "5500000000009@s.whatsapp.net", text: "Chego às 18h, combinado." }]);
+  // Abrir a conversa marca como lida (o mesmo comando do cartão pequeno), só pelo clique na linha.
+  assert.equal(sent.filter(([cmd]) => cmd === "whatsapp_open").length, 0);
+  page.find(".pn-row")[0].fire("click");
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "whatsapp_open").map(([, a]) => a), [{ chat: "5500000000009@s.whatsapp.net" }]);
+  painel.setShown(false);
+  assert.equal(sent.filter(([cmd]) => cmd === "whatsapp_close").length, 1);
+});
+
+test("um e-mail não lido da caixa tem Excluir em dois cliques com Desfazer e sai da lista", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = beforeMail; });
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail()] } };
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] }, mail: "semTriagem", body: { text: "Corpo.", attachments: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  assert.match(page.textContent, /Davi Sintetico/);
+  const del = button(page, "Excluir");
+  assert.ok(del, "o e-mail da caixa tem Excluir");
+  del.fire("click");
+  await flush();
+  assert.ok(!sent.some(([cmd]) => cmd === "mail_act"), "um clique só arma");
+  assert.equal(del.textContent, "Excluir?");
+  del.fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "mail_act").map(([, a]) => [a.kind, a.message.entryId]), [["delete", "e1"]]);
+  assert.ok(!page.textContent.includes("Reunião sintética"), "saiu da lista");
+  assert.match(page.textContent, /Movido para Excluídos\./);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(sent.some(([cmd, a]) => cmd === "mail_act" && a.kind === "undelete"));
+  assert.match(page.textContent, /Reunião sintética/);
   painel.setShown(false);
 });
