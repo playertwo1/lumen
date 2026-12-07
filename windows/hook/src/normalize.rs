@@ -8,9 +8,10 @@ use serde_json::{Map, Value};
 /// The canonical name of an agent's event. Unknown names pass through.
 pub fn event(name: &str) -> &str {
     match name {
-        // Gemini CLI
-        "BeforeTool" | "BeforeToolSelection" => "PreToolUse",
-        "AfterTool" | "AfterModel" => "PostToolUse",
+        // Gemini CLI. BeforeToolSelection and AfterModel carry no tool: they pass
+        // through under their own names, which the app ignores.
+        "BeforeTool" => "PreToolUse",
+        "AfterTool" => "PostToolUse",
         "BeforeAgent" => "UserPromptSubmit",
         "AfterAgent" => "Stop",
         "startup" => "SessionStart",
@@ -102,7 +103,14 @@ pub fn fields(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Option<String>
             .iter()
             .find_map(|k| non_empty_str(map, k))
             .map(str::to_string)
-            .or_else(|| env("GEMINI_SESSION_ID").filter(|s| !s.is_empty()));
+            // Only Gemini's own shell sets it; another agent started inside that
+            // shell inherits it and must not be filed under Gemini's session.
+            .or_else(|| {
+                let agent = non_empty_str(map, "coucou_agent");
+                (agent.is_none() || agent == Some("gemini"))
+                    .then(|| env("GEMINI_SESSION_ID").filter(|s| !s.is_empty()))
+                    .flatten()
+            });
         if let Some(sid) = sid {
             map.insert("session_id".into(), Value::String(sid));
         }
@@ -208,12 +216,25 @@ mod tests {
     }
 
     #[test]
+    fn gemini_session_variable_only_files_gemini_and_untagged_sessions() {
+        let env = |k: &str| (k == "GEMINI_SESSION_ID").then(|| "g-1".to_string());
+        for (agent, expected) in [(None, Some("g-1")), (Some("gemini"), Some("g-1")), (Some("codex"), None)] {
+            let mut m = obj(json!({}));
+            if let Some(a) = agent {
+                m.insert("coucou_agent".into(), json!(a));
+            }
+            fields(&mut m, &env);
+            assert_eq!(m.get("session_id").and_then(Value::as_str), expected, "{agent:?}");
+        }
+    }
+
+    #[test]
     fn every_agents_event_names_map_onto_claude_codes() {
         for (raw, canonical) in [
             ("BeforeTool", "PreToolUse"),
-            ("BeforeToolSelection", "PreToolUse"),
+            ("BeforeToolSelection", "BeforeToolSelection"),
             ("AfterTool", "PostToolUse"),
-            ("AfterModel", "PostToolUse"),
+            ("AfterModel", "AfterModel"),
             ("BeforeAgent", "UserPromptSubmit"),
             ("AfterAgent", "Stop"),
             ("startup", "SessionStart"),

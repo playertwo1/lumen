@@ -26,8 +26,9 @@ const ERROR_PIPE_BUSY: i32 = 231;
 /// `\\.\pipe\coucou-<sid>`. The SID keeps two accounts on the same machine from
 /// ever meeting on the same pipe; the name falls back to the user name only if
 /// the SID cannot be read at all, which should not happen.
-fn pipe_path() -> String {
-    let key = current_user_sid()
+fn pipe_path(sid: Option<&str>) -> String {
+    let key = sid
+        .map(str::to_string)
         .unwrap_or_else(|| std::env::var("USERNAME").unwrap_or_else(|_| "user".into()));
     format!(r"\\.\pipe\coucou-{key}")
 }
@@ -36,14 +37,16 @@ fn pipe_path() -> String {
 /// there is nothing to talk to, and waiting would only delay Claude Code.
 pub fn connect() -> Option<std::fs::File> {
     use std::os::windows::io::AsRawHandle;
-    let path = pipe_path();
+    // Read once: the name and the server check both need it.
+    let sid = current_user_sid();
+    let path = pipe_path(sid.as_deref());
     let deadline = Instant::now() + CONNECT_TIMEOUT;
     loop {
         match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => {
                 let handle = HANDLE(file.as_raw_handle());
                 // Somebody else's server on our pipe name gets nothing from us.
-                return pipe_server_is_same_user(handle).then_some(file);
+                return sid.as_deref().is_some_and(|mine| pipe_server_is_same_user(handle, mine)).then_some(file);
             }
             Err(err) => {
                 if err.raw_os_error() != Some(ERROR_PIPE_BUSY) || Instant::now() >= deadline {
@@ -65,8 +68,7 @@ pub fn current_user_sid() -> Option<String> {
 /// A failure to answer is treated as "not ours": refusing to talk to a pipe we
 /// cannot vouch for costs one hook event, while trusting it could hand another
 /// account on this machine the contents of every tool call.
-pub fn pipe_server_is_same_user(handle: HANDLE) -> bool {
-    let Some(mine) = current_user_sid() else { return false };
+pub fn pipe_server_is_same_user(handle: HANDLE, mine: &str) -> bool {
     unsafe {
         let mut pid = 0u32;
         if GetNamedPipeServerProcessId(handle, &mut pid).is_err() || pid == 0 {
@@ -77,7 +79,7 @@ pub fn pipe_server_is_same_user(handle: HANDLE) -> bool {
         };
         let theirs = token_sid(process);
         let _ = CloseHandle(process);
-        theirs.as_deref() == Some(mine.as_str())
+        theirs.as_deref() == Some(mine)
     }
 }
 
