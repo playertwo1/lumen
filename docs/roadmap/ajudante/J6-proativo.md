@@ -1,6 +1,6 @@
 # J6 — Pró-ativo: conversa esperando, promessas e sugestões
 
-**Estado:** Código pronto; aguarda teste real. Spec: [2026-12-05-j6-proativo.md](../../superpowers/specs/2026-12-05-j6-proativo.md). **Checkpoint:** CP6. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP6 aguarda o teste real do dono. Spec: [2026-12-05-j6-proativo.md](../../superpowers/specs/2026-12-05-j6-proativo.md). **Checkpoint:** CP6. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen procura o dono sem ser chamado: avisa conversa esperando, cobra promessas tiradas das conversas e sugere o que o dono nem pensaria, na ilha e no Windows Toast, na dose combinada.
 

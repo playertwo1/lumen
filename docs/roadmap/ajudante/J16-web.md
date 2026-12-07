@@ -1,10 +1,10 @@
 # J16 — Automação web
 
-**Estado:** código das subfases M6.1 a M6.7 e J16.a na `main`, sem release (PRs `feat/j16-web` e `feat/j16-acoes`; começou antes do CP8 por decisão do dono em 2026-12-06; [plano](../../superpowers/plans/2026-12-06-j16-web.md)). As caixas de runtime e os 5 fluxos reais seguem abertos. **Checkpoint:** CP16 aguarda o teste real do dono. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.53 (M6.1 a M6.7 e J16.a, PRs #75 e #76; [plano](../../superpowers/plans/2026-12-06-j16-web.md)). As caixas de runtime e os 5 fluxos reais seguem abertos; CP16 aguarda o teste real do dono. Decisão pendente do dono: visita a domínio fora da lista segue recusada (cartão de visita única?). Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP16. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen navega e lê páginas pelo Agent Browser, em perfil isolado e só em sites permitidos. Era a fase M6 (D23).
 
-**Pré-requisito:** CP8 com decisão "seguir"; recomendado depois da J15. As subfases abaixo vêm da M6 (onde dizem "Mochi", leia "Lumen").
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06); foi feita depois da J15. As subfases abaixo vêm da M6 (onde dizem "Mochi", leia "Lumen").
 
 Regras desta fase:
 - Perfil de navegador próprio do Lumen. Nunca o perfil principal do usuário, seus cookies ou senhas salvas.

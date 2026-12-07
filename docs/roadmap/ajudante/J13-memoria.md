@@ -1,10 +1,10 @@
 # J13 — Memória
 
-**Estado:** Condicional a CP8. **Checkpoint:** CP13. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Sem código de produto e sem release. J13.2 (avaliação) feita e J13.3 decidida em 2026-12-06; a J13.1 aguarda as 10 perguntas do dono. **Checkpoint:** CP13. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** a necessidade de memória por significado foi medida nas perguntas reais do dono sobre conversas, e-mails e tarefas; uma memória local foi integrada se melhorou de forma medida, ou a fase termina em N/A com a evidência. Era a parte de memória da M9; LiteLLM e Langfuse saíram dos planos (D6).
 
-**Pré-requisito:** CP8 com decisão "seguir".
+**Pré-requisito:** nenhum bloqueio; a J13.4 só começa depois das 10 perguntas da J13.1 (decisão J13.3).
 
 Regras desta fase:
 - Tudo local e opcional, desligado por padrão; o Lumen funciona igual sem ela. Sem telemetria.

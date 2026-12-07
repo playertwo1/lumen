@@ -1,6 +1,6 @@
 # J7 — Chat "Mensagem para você mesmo"
 
-**Estado:** código pronto; aguarda teste real (depende do PR da ponte `playertwo1/whatsapp-pj-mcp#11`). Spec: [2026-12-05-j7-chat-proprio](../../superpowers/specs/2026-12-05-j7-chat-proprio.md). **Checkpoint:** CP7. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.47; CP7 aguarda o teste real do dono (usa a ponte `playertwo1/whatsapp-pj-mcp#11`, já mergeada; é preciso recompilar a cópia da ponte). Spec: [2026-12-05-j7-chat-proprio](../../superpowers/specs/2026-12-05-j7-chat-proprio.md). **Checkpoint:** CP7. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o chat do dono com ele mesmo no WhatsApp pessoal vira o painel do ajudante: recebe avisos sozinho, aceita pedidos e aprova ações respondendo com números, com PIN no risco alto.
 

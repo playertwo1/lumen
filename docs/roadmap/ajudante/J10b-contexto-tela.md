@@ -1,12 +1,12 @@
 # J10b — Contexto da tela no chat
 
-**Estado:** código publicado na 0.7.49; CP10b aguarda o teste real; começou antes do CP8 por decisão do dono em 2026-12-06. Condicional a CP8. **Checkpoint:** CP10b. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Publicada na 0.7.49; CP10b aguarda o teste real do dono. Começou antes do CP8 por decisão do dono em 2026-12-06. **Checkpoint:** CP10b. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o dono manda para o chat a janela que está na frente (Ctrl+Alt+F) ou um recorte da tela (Ctrl+Alt+P) e pergunta sobre eles. Junta as Fases [1.5 e 1.6](../fase-1-recursos-mac.md), que estavam paradas com código pronto e sem prova real (D35).
 
 **Spec e plano:** [spec](../../superpowers/specs/2026-12-06-j10b-contexto-tela.md) e [plano](../../superpowers/plans/2026-12-06-j10b-contexto-tela.md).
 
-**Pré-requisito:** CP8 com decisão "seguir". Não depende da J10; pode vir antes dela.
+**Pré-requisito:** nenhum bloqueio; começou antes do CP8 por decisão do dono (2026-12-06). Não depende da J10.
 
 Regras desta fase:
 - A imagem só sai da máquina quando o dono pergunta no chat; cancelar não deixa arquivo para trás.
