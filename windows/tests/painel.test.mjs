@@ -141,6 +141,31 @@ test("só conversas e e-mails das colunas abertas aparecem; as frases de desliga
   }
 });
 
+const waConv = (over = {}) => ({
+  id: "5500000000009@s.whatsapp.net",
+  name: "Carla Sintetica",
+  isGroup: false,
+  messages: [{ id: "w1", chat: "c", sender: "s", senderName: "Carla Sintetica", text: "Chego às 18h?", media: { kind: "none" }, date: 1_700_000_000_000, fromMe: false, mentionsMe: false }],
+  unread: 5,
+  lastActivity: 1_700_000_000_000,
+  ...over,
+});
+const waView = (conversations, over = {}) => ({ on: true, link: { state: "connected" }, conversations, unread: 5, sending: false, sendError: null, down: false, ...over });
+const unreadMail = (over = {}) => ({ entryId: "e1", storeId: "mailcraft", account: "a", senderName: "Davi Sintetico", address: "davi@sintetico.test", subject: "Reunião sintética", date: 1_700_000_000_000, unread: true, flagged: false, local: "", ...over });
+
+test("o que a pílula conta e o quadro ainda não tem também entra no painel", () => {
+  // WhatsApp: só conversas com não lidas, só com a ligação conectada, e sem repetir quem já tem cartão.
+  const view = waView([waConv(), waConv({ id: "lida", name: "Lida", unread: 0 }), waConv({ id: "ana", name: "Ana Sintetica" })]);
+  assert.deepEqual(core.liveChats(view, [card()]).map((c) => c.name), ["Carla Sintetica"]);
+  assert.deepEqual(core.liveChats(waView([waConv()], { link: { state: "unreachable" } }), []), []);
+  assert.deepEqual(core.liveChats(waView([waConv()], { on: false }), []), []);
+  assert.deepEqual(core.liveChats(null, []), []);
+  // E-mail: só os não lidos, o mais novo primeiro, sem repetir o que já tem cartão.
+  const data = { unread: 3, messages: [unreadMail(), unreadMail({ entryId: "e2", unread: false }), unreadMail({ entryId: "e3", senderName: "Bruno Sintetico", subject: "Orçamento sintético" }), unreadMail({ entryId: "e4", date: 1_700_000_500_000 })] };
+  assert.deepEqual(core.unreadMails(data, [mailCard()]).map((m) => m.entryId), ["e4", "e1"]);
+  assert.deepEqual(core.unreadMails(undefined, []), []);
+});
+
 test("o resumo da caixa vira seções, a triagem vira rótulos e as iniciais saem do nome", () => {
   const sections = core.summarySections("## Prioridades\nA\n\n## Pendências\nB\n\n## Avisos\nC");
   assert.deepEqual(sections.map((s) => [s.title, s.body]), [["Prioridades", "A"], ["Pendências", "B"], ["Avisos", "C"]]);
@@ -313,6 +338,39 @@ test("WhatsApp desligado e e-mail sem triagem dizem o que falta", async (t) => {
   painel.select("agentes");
   assert.match(page.textContent, /Nenhum agente está trabalhando agora/);
   assert.equal(painel.area(), "agentes");
+  painel.setShown(false);
+});
+
+test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula conta aparecem no painel", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { WhatsApp } = await import("../src/core/whatsapp.ts");
+  const before = WhatsApp.view;
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => {
+    WhatsApp.view = before;
+    State.integrations["integration_mail"] = beforeMail;
+  });
+  WhatsApp.view = waView([waConv()]);
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail()] } };
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] }, mail: "semTriagem" });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  let text = page.textContent;
+  assert.ok(!text.includes("Nenhuma conversa está esperando"), text);
+  assert.match(text, /Carla Sintetica/);
+  assert.match(text, /5 novas/);
+  assert.match(text, /Chego às 18h\?/);
+  assert.match(text, /responda pelo cartão do WhatsApp na ilha/);
+  painel.select("email");
+  await flush();
+  text = page.textContent;
+  assert.ok(!text.includes("Faça a triagem na página E-mail"), text);
+  assert.match(text, /Davi Sintetico/);
+  assert.match(text, /Reunião sintética/);
+  assert.ok(sent.some(([cmd]) => cmd === "mail_detail"), "o corpo vem direto da caixa");
+  assert.ok(!sent.some(([cmd]) => /send|kanban_/.test(cmd)), "nada é enviado");
   painel.setShown(false);
 });
 
