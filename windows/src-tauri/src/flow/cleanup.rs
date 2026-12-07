@@ -31,25 +31,36 @@ pub fn ready(engine: SummaryEngine, settings: &Settings) -> bool {
 }
 
 pub async fn clean(raw: &str, style: Style, app: Option<&str>, words: &[String], engine: SummaryEngine, settings: &Settings) -> String {
+    clean_with(raw, style, app, words, engine, ready(engine, settings), |system, user| async move {
+        if engine == SummaryEngine::Claude {
+            let timeout = if crate::claude::uses_relay() { RELAY_TIMEOUT } else { TIMEOUT };
+            crate::claude::complete(MODEL, &system, &user, 2048, timeout).await
+        } else {
+            match tokio::time::timeout(RELAY_TIMEOUT, chat::complete_summary(settings, engine, &system, &user, 2048, RELAY_TIMEOUT)).await {
+                Ok(reply) => reply,
+                Err(_) => Err(format!("no answer within {} s", RELAY_TIMEOUT.as_secs())),
+            }
+        }
+    })
+    .await
+}
+
+/// The clean-up with the engine call injected (`complete(system, user)`), so tests need no network.
+async fn clean_with<F, Fut>(raw: &str, style: Style, app: Option<&str>, words: &[String], engine: SummaryEngine, connected: bool, complete: F) -> String
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
     if !wants_engine(raw, style, engine) {
         return raw.to_string();
     }
-    if !ready(engine, settings) {
+    if !connected {
         crate::log::line(format!("flow: clean-up skipped: {engine:?} is not connected"));
         return raw.to_string();
     }
     let system = system(style, app, words);
     let user = format!("<dictation>\n{raw}\n</dictation>");
-    let reply = if engine == SummaryEngine::Claude {
-        let timeout = if crate::claude::uses_relay() { RELAY_TIMEOUT } else { TIMEOUT };
-        crate::claude::complete(MODEL, &system, &user, 2048, timeout).await
-    } else {
-        match tokio::time::timeout(RELAY_TIMEOUT, chat::complete_summary(settings, engine, &system, &user, 2048, RELAY_TIMEOUT)).await {
-            Ok(reply) => reply,
-            Err(_) => Err(format!("no answer within {} s", RELAY_TIMEOUT.as_secs())),
-        }
-    };
-    finish(reply, raw)
+    finish(complete(system, user).await, raw)
 }
 
 /// "As said" and the "off" engine never reach an engine, nor a dictation too short to clean.
@@ -148,5 +159,59 @@ mod tests {
         assert!(s.contains("pasted in Outlook"));
         assert!(s.contains("Supabase"));
         assert!(s.contains("⟦1⟧"));
+    }
+
+    const RAW: &str = "euh on se voit à 3 h non à 4 h";
+    const ALL: [SummaryEngine; 4] = [SummaryEngine::Claude, SummaryEngine::ChatGpt, SummaryEngine::Gemini, SummaryEngine::Chat];
+
+    fn run(style: Style, engine: SummaryEngine, connected: bool, reply: Result<String, String>) -> (String, Vec<(String, String)>) {
+        let calls = std::sync::Mutex::new(Vec::new());
+        let out = tauri::async_runtime::block_on(clean_with(RAW, style, Some("Outlook"), &[], engine, connected, |system, user| {
+            calls.lock().unwrap().push((system, user));
+            async move { reply }
+        }));
+        (out, calls.into_inner().unwrap())
+    }
+
+    #[test]
+    fn each_engine_returns_the_cleaned_text() {
+        for engine in ALL {
+            let (out, calls) = run(Style::Natural, engine, true, Ok("On se voit à 4 h.".into()));
+            assert_eq!(out, "On se voit à 4 h.", "{engine:?}");
+            assert_eq!(calls.len(), 1, "{engine:?}");
+            assert!(calls[0].0.contains("pasted in Outlook"));
+            assert_eq!(calls[0].1, format!("<dictation>\n{RAW}\n</dictation>"));
+        }
+    }
+
+    #[test]
+    fn a_disconnected_engine_pastes_the_words_without_calling_it() {
+        for engine in ALL {
+            let (out, calls) = run(Style::Natural, engine, false, Ok("On se voit à 4 h.".into()));
+            assert_eq!(out, RAW, "{engine:?}");
+            assert!(calls.is_empty(), "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn a_failing_engine_pastes_the_words_as_heard() {
+        for engine in ALL {
+            for err in ["Configure uma chave da Anthropic.", "no answer within 10 s"] {
+                let (out, calls) = run(Style::Polished, engine, true, Err(err.into()));
+                assert_eq!(out, RAW, "{engine:?}");
+                assert_eq!(calls.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn as_said_never_calls_an_engine() {
+        for engine in ALL {
+            let (out, calls) = run(Style::Verbatim, engine, true, Ok("On se voit à 4 h.".into()));
+            assert_eq!(out, RAW, "{engine:?}");
+            assert!(calls.is_empty(), "{engine:?}");
+        }
+        let (out, calls) = run(Style::Natural, SummaryEngine::Off, true, Ok("On se voit à 4 h.".into()));
+        assert_eq!((out.as_str(), calls.len()), (RAW, 0));
     }
 }
