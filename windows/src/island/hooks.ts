@@ -587,6 +587,19 @@ function handleHook(island: Island, payload: HookPayload) {
   };
 
   /**
+   * A work event brings the island to the agent that is working. It never takes
+   * the front from another agent that is busy, nor while a card (or the focus a
+   * card borrowed) is on screen.
+   */
+  const takeFront = () => {
+    if (State.pendingApproval || State.focusBeforeApproval != null) return;
+    if (State.focusId === agentId) return;
+    const current = State.tasks.find((x) => x.id === State.focusId);
+    if (current && current.source !== "n8n" && current.state !== "idle" && current.state !== "finished") return;
+    State.setFocus(agentId);
+  };
+
+  /**
    * Called where a handler is about to replace `finished` with a newer state:
    * the timer Stop armed would otherwise put the pill back to idle over it. The
    * badge that timer was going to clear goes now.
@@ -621,6 +634,7 @@ function handleHook(island: Island, payload: HookPayload) {
   switch (name) {
     case "SessionStart":
       ensurePill();
+      takeFront();
       clearFinalLine(agentId);
       // Hermes through its gateway says where the session comes from.
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
@@ -635,6 +649,7 @@ function handleHook(island: Island, payload: HookPayload) {
       supersedeStop();
       clearFinalLine(agentId);
       State.updateTask(agentId, "thinking");
+      takeFront();
       // The field is `prompt`; reading `message` meant this step was always blank.
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
@@ -658,6 +673,7 @@ function handleHook(island: Island, payload: HookPayload) {
         surface("overview", true);
       } else {
         State.updateTask(agentId, "working");
+        takeFront();
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
         surface("overview", false);
       }
