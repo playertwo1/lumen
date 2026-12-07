@@ -11,11 +11,11 @@
 //! testes não abrirem terminal nem CLI.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mochi::registry::{
@@ -364,10 +364,9 @@ pub fn setup(app: &AppHandle) {
 /// arquivos locais dele). Nenhuma leitura nova, nenhum processo: sem leitura, o padrão.
 fn cotas() -> (Cota, Cota) {
     let Some(app) = APP.get() else { return (Cota::default(), Cota::default()) };
-    let Some(rt) = app.try_state::<Arc<crate::esp32_bridge::Esp32Runtime>>() else {
+    let Some(s) = crate::uso_agentes::live_tokens(app) else {
         return (Cota::default(), Cota::default());
     };
-    let s = crate::esp32_bridge::build_live_tokens_snapshot(&rt);
     (
         Cota { sessao: s.claude_session_pct, semana: s.claude_week_pct, velha: s.claude_stale },
         Cota { sessao: s.codex_session_pct, semana: s.codex_week_pct, velha: s.codex_stale },

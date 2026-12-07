@@ -34,7 +34,6 @@ mod codex_plan;
 mod config_file;
 mod delegar;
 mod desktop;
-mod esp32_bridge;
 mod files;
 #[cfg(windows)]
 mod fullscreen;
@@ -84,6 +83,7 @@ mod permission_notifications;
 mod webview_memory;
 mod capture;
 mod vitals;
+mod uso_agentes;
 mod whatsapp;
 mod window_context;
 
@@ -162,14 +162,6 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         settings.phone_chat_models = current.phone_chat_models.clone();
         // Antigravity approvals: only their own switch changes them (agy_approvals.rs).
         settings.agy_approvals_enabled = current.agy_approvals_enabled;
-        // ESP32 bridge: gerenciada apenas pelos comandos esp32_* (esp32_bridge/mod.rs).
-        settings.esp32_bridge_enabled = current.esp32_bridge_enabled;
-        settings.esp32_bridge_port = current.esp32_bridge_port;
-        settings.esp32_relay_enabled = current.esp32_relay_enabled;
-        settings.esp32_relay_url = current.esp32_relay_url.clone();
-        settings.esp32_agent_panel_enabled = current.esp32_agent_panel_enabled;
-        settings.esp32_usage_port = current.esp32_usage_port;
-        settings.esp32_respond_agents_enabled = current.esp32_respond_agents_enabled;
         // Piloto dos cartões de ação (OpenBot 01): só o settings.json liga; o webview não muda.
         settings.action_cards_pilot = current.action_cards_pilot;
         *current = settings;
@@ -737,7 +729,6 @@ pub(crate) fn resolve_approval(app: &AppHandle, request_id: &str, decision: &str
     let Some(outcome) = pipe::answer_with_outcome(app, request_id, decision) else {
         return false;
     };
-    esp32_bridge::clear_permission_request(app, request_id);
     if !outcome.is_mochi {
         recap::record_decision(app, request_id, decision);
     }
@@ -1629,14 +1620,6 @@ pub fn run() {
             mochi_mcp_status,
             mochi_mcp_preview,
             mochi_mcp_apply,
-            esp32_bridge::esp32_status,
-            esp32_bridge::esp32_set_enabled,
-            esp32_bridge::esp32_save_mqtt_code,
-            esp32_bridge::esp32_clear_mqtt,
-            esp32_bridge::esp32_save_relay,
-            esp32_bridge::esp32_set_agent_panel,
-            esp32_bridge::esp32_hooks_preview,
-            esp32_bridge::esp32_hooks_apply,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1645,6 +1628,8 @@ pub fn run() {
             #[cfg(windows)]
             app.manage(fullscreen::FullscreenControl::default());
             secrets::warm_up();
+            // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
+            std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
@@ -1659,7 +1644,7 @@ pub fn run() {
             rotinas::start(&handle);
             delegar::setup(&handle);
             computer_use::acao::setup(&handle);
-            esp32_bridge::setup(&handle);
+            uso_agentes::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -1722,7 +1707,6 @@ pub fn run() {
                 }
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
-                esp32_bridge::shutdown(app);
                 google::shutdown(app);
                 notes::shutdown(app);
                 tasks::shutdown(app);

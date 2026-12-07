@@ -249,5 +249,5 @@ Fonte: [questionário de 2026-12-04](../questionario/2026-12-04-lumen-ajudante.m
 - **LiteLLM e Langfuse** (D6, antigas M9.4–M9.6): sem caso de uso com o cérebro por assinatura. A memória da M9 virou a [J13](ajudante/J13-memoria.md).
 - **Turno da noite** (D8): ajudante que pega uma issue marcada à noite e abre PR rascunho; gasta cota de madrugada.
 - **Bloqueios de agenda criados sozinho** (D32): para depois da J4.
-- **Placa ESP32 — L9, L10, L11** (D18): dispensadas pelo dono, sem prova real; arquivadas em `arquivadas/etapas/`. O código continua no app.
+- **Placa ESP32 — L9, L10, L11** (D18): dispensadas pelo dono, sem prova real; arquivadas em `arquivadas/etapas/`. **Código removido em 2026-12-07** por decisão do dono (não vai usar a placa); a cota dos agentes que a delegação, os vigias e o WhatsApp liam passou para o módulo `uso_agentes`.
 - **Computador na nuvem ou servidor 24 h** (D19): o Lumen só trabalha com o PC ligado.

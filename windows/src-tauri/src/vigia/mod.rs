@@ -133,7 +133,7 @@ fn read_tasks(app: &AppHandle, now: i64) -> Reading {
 /// O saldo (%) das assinaturas do Claude e do ChatGPT; `None` onde o dado não está atual.
 async fn quota_pcts(app: &AppHandle) -> Option<(Option<f64>, Option<f64>)> {
     let app = app.clone();
-    let snap = tauri::async_runtime::spawn_blocking(move || app.try_state::<std::sync::Arc<crate::esp32_bridge::Esp32Runtime>>().map(|rt| crate::esp32_bridge::build_live_tokens_snapshot(&rt))).await.ok().flatten()?;
+    let snap = tauri::async_runtime::spawn_blocking(move || crate::uso_agentes::live_tokens(&app)).await.ok().flatten()?;
     Some((
         resposta::remaining_pct(snap.claude_session_pct, snap.claude_week_pct, snap.claude_stale),
         resposta::remaining_pct(snap.codex_session_pct, snap.codex_week_pct, snap.codex_stale),

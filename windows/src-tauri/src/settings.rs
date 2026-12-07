@@ -136,14 +136,6 @@ pub struct Settings {
     /// (agy_approvals.rs). Off by default; owned by the Rust side like `phone_link`, so
     /// what a webview sends back is ignored. The Mac's key is the same.
     pub agy_approvals_enabled: bool,
-    /// Ponte nativa com a placa ESP32-S3 AMOLED (L9). Gerenciada pelo Rust.
-    pub esp32_bridge_enabled: bool,
-    pub esp32_bridge_port: u16,
-    pub esp32_relay_enabled: bool,
-    pub esp32_relay_url: String,
-    pub esp32_agent_panel_enabled: bool,
-    pub esp32_usage_port: u16,
-    pub esp32_respond_agents_enabled: bool,
     /// Piloto dos cartões de ação (OpenBot no Lúmen 01): leitura de CI por fixture e ação simulada no Hub.
     /// Desligado por padrão, sem disparo ao iniciar; só se liga editando o settings.json (o webview não muda).
     pub action_cards_pilot: bool,
@@ -225,13 +217,6 @@ impl Default for Settings {
             closed_island: "mochi".into(),
             island_corner: "top".into(),
             agy_approvals_enabled: false,
-            esp32_bridge_enabled: false,
-            esp32_bridge_port: 8787,
-            esp32_relay_enabled: false,
-            esp32_relay_url: String::new(),
-            esp32_agent_panel_enabled: false,
-            esp32_usage_port: 8737,
-            esp32_respond_agents_enabled: false,
             action_cards_pilot: false,
         }
     }
@@ -542,13 +527,6 @@ mod tests {
   "closedIsland": "music",
   "islandCorner": "bottomRight",
   "agyApprovalsEnabled": true,
-  "esp32BridgeEnabled": true,
-  "esp32BridgePort": 8788,
-  "esp32RelayEnabled": true,
-  "esp32RelayUrl": "https://esp32-relay.example.workers.dev",
-  "esp32AgentPanelEnabled": true,
-  "esp32UsagePort": 8738,
-  "esp32RespondAgentsEnabled": false,
   "actionCardsPilot": true
 }"##;
 
@@ -1092,16 +1070,36 @@ mod tests {
                 "closedIsland",
                 "islandCorner",
                 "agyApprovalsEnabled",
-                "esp32BridgeEnabled",
-                "esp32BridgePort",
-                "esp32RelayEnabled",
-                "esp32RelayUrl",
-                "esp32AgentPanelEnabled",
-                "esp32UsagePort",
-                "esp32RespondAgentsEnabled",
                 "actionCardsPilot",
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_keys_of_the_removed_esp32_board_are_dropped_on_the_next_save() {
+        // Um settings.json de quem usou a placa: as chaves esp32* não existem mais, o resto continua.
+        let (dir, file) = scratch("esp32-keys");
+        let mut old = custom();
+        let fields = old.as_object_mut().unwrap();
+        for (key, value) in [
+            ("esp32BridgeEnabled", json!(true)),
+            ("esp32BridgePort", json!(8788)),
+            ("esp32RelayEnabled", json!(true)),
+            ("esp32RelayUrl", json!("https://esp32-relay.example.workers.dev")),
+            ("esp32AgentPanelEnabled", json!(true)),
+            ("esp32UsagePort", json!(8738)),
+            ("esp32RespondAgentsEnabled", json!(true)),
+        ] {
+            fields.insert(key.into(), value);
+        }
+        std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = load_from(&file);
+        assert!(!loaded.sound_enabled);
+        save_to(&file, &loaded).unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(after.as_object().unwrap().keys().all(|k| !k.to_lowercase().contains("esp32")));
+        assert_eq!(after["soundEnabled"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

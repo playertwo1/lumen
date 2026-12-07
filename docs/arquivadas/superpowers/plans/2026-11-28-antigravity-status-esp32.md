@@ -1,3 +1,5 @@
+> Descartada em 2026-12-07: placa removida do Lumen.
+
 # Plano para publicar status do Antigravity na ESP32
 
 Rascunho para implementação. Ver [especificação](../specs/2026-11-28-antigravity-status-esp32.md). Não há código nem validação física neste PR.

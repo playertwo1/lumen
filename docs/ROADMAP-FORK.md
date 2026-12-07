@@ -28,7 +28,7 @@ Desde 2026-12-05 a sequência do assistente é a etapa J (D5 e D33 do [question�
 
 | Definição | Fechada em | Próxima etapa |
 |---|---|---|
-| [Integração Google e histórico de sessões do Bento](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | 2026-11-29 | Implementar a integração Google, a revisão de conflitos e o histórico por sessão. Validar com o Segunda Mente e o Bento. |
+| [Integração Google e histórico de sessões do Bento](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md) | 2026-11-29 | Implementar a integração Google e a revisão de conflitos. Validar com a Segunda Mente. A parte do Bento (histórico por sessão) foi descartada em 2026-12-07, quando a placa saiu do Lumen. |
 
 ## Concluídas e arquivadas — `docs/arquivadas/etapas/`
 
@@ -42,7 +42,7 @@ Desde 2026-12-05 a sequência do assistente é a etapa J (D5 e D33 do [question�
 | [L5 — E-mail pessoal](arquivadas/etapas/l5-email-pessoal.md) | 2026-11-15 | MailCraft resume a caixa e prepara rascunho, nunca envia; Outlook clássico como opção. |
 | [L6 — Sync com a Segunda Mente](arquivadas/etapas/l6-sync-segunda-mente.md) | 2026-11-15 | Caixa de correio no Worker, pareamento QR, cifra ponta a ponta e sync de tarefas com o celular. |
 | [L7 — Google](arquivadas/etapas/l7-google.md) | 2026-11-15 | Login Google, backup semanal no Drive com restauração verificada e eventos no Calendar com confirmação. |
-| [L9](arquivadas/etapas/l9-placa-esp32.md), [L10](arquivadas/etapas/l10-placa-mqtt.md) e [L11](arquivadas/etapas/l11-agentes-vibepulse.md) — Placa ESP32 | 2026-12-05 | Dispensadas pelo dono, sem prova real (D18 do questionário de 2026-12-04); o código continua no app. |
+| [L9](arquivadas/etapas/l9-placa-esp32.md), [L10](arquivadas/etapas/l10-placa-mqtt.md) e [L11](arquivadas/etapas/l11-agentes-vibepulse.md) — Placa ESP32 | 2026-12-05 | Dispensadas pelo dono, sem prova real (D18 do questionário de 2026-12-04). Em 2026-12-07 o dono decidiu não usar a placa e o código dela (ponte, MQTT, relay, hooks da placa e configurações) foi removido do app Windows; specs e planos foram para `arquivadas/superpowers/`. O Google Agenda e a leitura de cota dos agentes ficaram. |
 | [M3 — Obsidian](arquivadas/etapas/m3-obsidian.md) e [M7 — Android](arquivadas/etapas/m7-android.md) | 2026-12-05 | Retiradas dos planos (D6); ver o parqueado. |
 | [M8 — Rotinas](arquivadas/etapas/m8-rotinas.md) | 2026-12-05 | Absorvida pela J9. |
 | [M1 — Fundação do assistente](arquivadas/etapas/m1-fundacao.md) | 2026-11-17 | Pedido → cérebro → ferramenta → resultado com o `ping`: registro de ferramentas, permissões por risco, cartão de confirmação, registro local, servidor MCP local e pausa rápida. Parte do teste real dispensada pelo dono. |

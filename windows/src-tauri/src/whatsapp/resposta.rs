@@ -630,20 +630,16 @@ pub fn status() -> Status {
 }
 
 /// O que o Lumen já usa para o Anotador: `chat::complete_summary`, sem cliente novo. O saldo vem do
-/// que o app já lê (o `esp32_bridge` guarda o do Claude; o do Codex vem dos rollouts locais dele).
+/// que o app já lê (o `uso_agentes` guarda o do Claude; o do Codex vem dos rollouts locais dele).
 pub struct SystemBrain {
     pub app: tauri::AppHandle,
 }
 
 impl Brain for SystemBrain {
     async fn engines(&self) -> Engines {
-        use tauri::Manager;
         let app = self.app.clone();
         let settings = crate::settings::load();
-        let quota = tauri::async_runtime::spawn_blocking(move || {
-            app.try_state::<std::sync::Arc<crate::esp32_bridge::Esp32Runtime>>()
-                .map(|rt| crate::esp32_bridge::build_live_tokens_snapshot(&rt))
-        })
+        let quota = tauri::async_runtime::spawn_blocking(move || crate::uso_agentes::live_tokens(&app))
         .await
         .ok()
         .flatten();

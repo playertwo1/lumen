@@ -85,7 +85,7 @@ fn group_name(group: &Value) -> Option<String> {
 /// The windows of `agy /usage`'s answer, or `None` when it is not a successful
 /// `usage` command answer. Only what the pill shows goes on to the webview: each
 /// group's name (sanitized) and its buckets' window, remaining fraction, reset and
-/// disabled flag. The ESP32 bridge reads the same shape (`groups[].buckets[]`).
+/// disabled flag.
 pub fn limits_only(stdout: &str) -> Option<Value> {
     let answer = stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).find(|v| {
         v.get("status").and_then(Value::as_str) == Some("SUCCESS")
@@ -193,21 +193,6 @@ mod tests {
         let numeric = json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":7,"buckets":[]},{"buckets":[]}]}}});
         let v = limits_only(&numeric.to_string()).unwrap();
         assert!(v["groups"][0].get("name").is_none() && v["groups"][1].get("name").is_none());
-    }
-
-    #[test]
-    fn the_esp32_bridge_still_reads_the_answer() {
-        // The bridge's own reducer, untouched, on the sanitized shape with names.
-        // `agy` answers with one JSON document per line.
-        let doc = json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
-            {"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.1,"reset_time":"2026-11-29T00:01:00Z"}]},
-            {"name":"Claude","buckets":[{"window":"5h","remaining_fraction":0.4,"reset_time":"2026-11-29T00:30:00Z"},
-                                         {"window":"weekly","remaining_fraction":0.25,"reset_time":"2026-12-02T00:00:00Z"}]}]}}});
-        let limits = limits_only(&doc.to_string()).unwrap();
-        let mut cache = crate::esp32_bridge::tokens_agents::ClaudeQuotaCache::default();
-        cache.update_from_agy_limits(&limits, 1_795_000_000);
-        assert_eq!(cache.session_pct, Some(90.0));
-        assert_eq!(cache.week_pct, Some(75.0));
     }
 
     #[test]
