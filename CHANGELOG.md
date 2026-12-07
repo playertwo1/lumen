@@ -1,5 +1,19 @@
 # Changelog
 
+## Windows 0.7.52 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP15)*
+
+Reúne a J15, controle do PC (PRs #72 e #73; a #71 só atualiza documentação).
+
+- **Página "Controle do PC" (J15):** nova página em Ajustes. A chave "Pode controlar este PC" começa desligada e pede uma confirmação ao ligar. A lista de aplicativos autorizados começa vazia. Fora da lista, o Lumen recusa e explica.
+- **Agent Desktop:** o controle usa o Agent Desktop, que precisa estar instalado. A página mostra se ele está instalado ou ausente, e nada é tentado quando ausente.
+- **Ler a tela (`ler_tela`):** o chat do Lumen lê janelas e controles de aplicativos autorizados. Campo de senha nunca é lido. O registro guarda só a contagem, não o texto lido.
+- **Clicar e digitar (`agir_na_tela`):** risco médio. O cartão mostra todos os passos e o texto inteiro, e só age com o seu clique. "Sempre permitir" vale, como nas outras ferramentas de risco médio.
+- **Acessibilidade primeiro:** o Lumen tenta a acessibilidade do Windows antes de usar o mouse e o teclado reais, e diz qual via usou.
+- **Só o efeito confirmado conta:** depois de agir, o Lumen lê a tela de novo. Só "efeito confirmado" vale como sucesso. "Ação enviada", "elemento não encontrado" e "timeout" não valem.
+- **Bloqueios de segurança:** recusa campo de senha, diálogo de credenciais, UAC e janela de administrador. Também recusa digitar os segredos do próprio Lumen em qualquer campo.
+- **Uma sequência por vez:** até 8 passos, com parada entre passos. Um segundo pedido enquanto a primeira roda é recusado. Um passo que falha encerra a sequência.
+- **Só no chat do Lumen:** nada disso existe para agentes externos nem para rotinas.
+
 ## Windows 0.7.51 — 6 de dezembro de 2026 *(Lumen; validação real pendente: CP14)*
 
 Reúne a mudança já na main (PR #66; a #68 só ajusta testes e a #67 e a #69 são só documentação).

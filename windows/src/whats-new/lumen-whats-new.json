@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "0.7.52",
+      "items": [
+        {
+          "icon": "eye",
+          "title": { "pt-BR": "Controle do PC" },
+          "detail": { "pt-BR": "O chat do Lumen lê a tela e clica e digita só em apps autorizados. Desligado por padrão." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Só com o seu clique" },
+          "detail": { "pt-BR": "O cartão mostra todos os passos. Recusa senha, UAC e janela de administrador." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Só conta o que deu certo" },
+          "detail": { "pt-BR": "O Lumen confere a tela depois de agir. Uma sequência por vez, até 8 passos." }
+        }
+      ]
+    },
+    {
       "version": "0.7.51",
       "items": [
         {
