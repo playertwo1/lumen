@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.7.57 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne as PRs #96, #97, #98 e #99.
+
+- **Painel:** a resposta do WhatsApp não envia duas vezes com clique duplo; o campo de resposta não perde o foco; a conversa não pula para o fim sozinha; o texto de e-mail não fica guardado com o painel fechado.
+- **Ilha:** o relógio para com a ilha escondida; as notas não fecham antes da hora; o Hub não acumula escutas.
+- **Rust:** o e-mail do Outlook não trava com caixa cheia; o WhatsApp não congela quando o cofre de senhas demora; o Outlook não é lido a cada minuto com a ilha recolhida; o histórico do ditado é guardado cifrado (DPAPI); o ditado avisa ao chegar a 10 minutos; menos trabalho em segundo plano (modelos de voz, pastas privadas, downloads).
+- **Hook:** nunca espera um stdin aberto, ganhou um teste que prova isso, e os eventos são mais leves.
+- **Limpeza interna:** código duplicado unificado, sem mudança visível.
+
 ## Windows 0.7.56 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne a PR #91.
