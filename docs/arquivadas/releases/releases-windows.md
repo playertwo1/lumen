@@ -2,6 +2,22 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.53 — J16 (navegação web), J17 (conferência) e remoção da placa ESP32
+
+- [x] Pedido do dono em 2026-12-07: "Release 0.7.53: publica a J16 (navegação web) e os testes da J17", depois de pedir a remoção da placa ESP32 (Bento). Conteúdo: PRs #75 e #76 (J16), #78 (J17, só testes e documentação) e #79 (remoção da placa); a #77 só tem documentação. Release pelo PR #80 (merge `f33f75a3`); tag `windows-v0.7.53`.
+- [x] Preflight: [workflow `47761467326`](https://github.com/playertwo1/lumen/actions/runs/47761467326) verde, com testes, build e upgrade sintético MSI/NSIS; Defender sem ameaças nos instaladores do preflight.
+- [x] Validações locais na branch da release: `test-whats-new` ok (3 itens pt-BR), `tsc` limpo, `npm test` 962 passaram/0 falharam, `gen-strings` em dia, `npm run build` ok, `cargo test --lib` 1756 passaram/0 falharam/15 ignorados (menos testes que na 0.7.52 porque os da placa saíram com o código dela).
+- [x] [Workflow da tag `47765168931`](https://github.com/playertwo1/lumen/actions/runs/47765168931) verde. Release publicada em 2026-12-07T06:57:02Z; `windows-latest` atualizado com os mesmos digests. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.53-setup.exe` (21016221 bytes): `4cd7fc430130587473888fadc33875bdeb4e2b3fbf0c04648c57b03ff5b86a52`
+  - MSI `Lumen-Windows-0.7.53.msi` (25206784 bytes): `41a2819a657062eba20048b4ac2b9ca115edf43ea62f6d42cdc1ea346e221582`
+- [x] Limpeza local da placa no PC do dono, feita à mão em 2026-12-07: 6 senhas `esp32-*` apagadas do Credential Manager; hook `--esp32-codex-permission` e servidor MCP `lumen_placa` removidos de `~/.codex` (backups `*.antes-remover-placa-20261207014829.bak`). `~/.claude` e `~/.gemini` não tinham nada da placa.
+- [ ] **NOT_RUN:** o teste real do dono:
+  - CP16: os 5 fluxos e a página maliciosa local do [plano da J16](../../superpowers/plans/2026-12-06-j16-web.md), com o Agent Browser 0.42 instalado;
+  - CP17: o roteiro no fim de [J17-release.md](../../roadmap/ajudante/J17-release.md) (CPU e RAM com a ilha escondida, queda forçada, instalação limpa, atualização e desinstalação, revisão de licenças);
+  - conferir, depois de atualizar, que a página da placa sumiu e que as opções `esp32*` saíram do `settings.json`.
+
+  O formato das respostas do Agent Browser veio só da documentação dele.
+
 ### Windows 0.7.52 — J15 (controle do PC)
 
 - [x] Pedido do dono em 2026-12-06: "Faça a release depois avance o j16". Conteúdo: PRs #72 e #73 (J15); a #71 só tem documentação. Release pelo PR #74 (merge `72a43415`); tag `windows-v0.7.52`. A J16 (PRs #75 e #76) entrou na `main` depois da tag e não está nesta versão.
