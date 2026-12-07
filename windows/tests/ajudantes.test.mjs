@@ -203,6 +203,6 @@ test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado"
 test("não há timer na página nem no módulo puro (0 % de CPU sem ajudante ligado)", () => {
   for (const file of ["../src/hub/pages/ajudantes.ts", "../src/core/ajudantes.ts"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /(?<![.\w])setInterval\(|setTimeout\(|requestAnimationFrame\(/, file);
+    assert.doesNotMatch(src, /set(?:Interval|Timeout)\(|requestAnimationFrame\(/, file);
   }
 });

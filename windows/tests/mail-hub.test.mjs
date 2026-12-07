@@ -118,7 +118,7 @@ test("mailOverviewPage preserva âncora mail.autosort, testa conexão, resume ca
   const toInput = inputs.find((i) => i.getAttribute("aria-label") === "Destinatário do rascunho");
   const subjInput = inputs.find((i) => i.getAttribute("aria-label") === "Assunto do rascunho");
   const bodyInput = page.find("textarea")[0];
-  toInput.value = "contato@exemplo.com";
+  toInput.value = "contato@exemplo.test";
   subjInput.value = "Alinhamento";
   bodyInput.value = "Texto sintético.";
 
@@ -183,7 +183,7 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   });
   const called = [];
   const msg = (id, sender, subject) => ({
-    entryId: id, storeId: "mailcraft", account: "", senderName: sender, address: `${id}@exemplo.com`,
+    entryId: id, storeId: "mailcraft", account: "", senderName: sender, address: `${id}@exemplo.test`,
     subject, date: 0, unread: true, flagged: false, local: "",
   });
   internals.invoke = async (cmd, args) => {
@@ -406,7 +406,7 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
       autoSort: false,
       autoSortSince: null,
       banned: ["spam"],
-      vip: ["ana@exemplo.com"],
+      vip: ["ana@exemplo.test"],
       rules: [{ id: "r1", name: "Regra inicial", enabled: true, conditions: [{ field: "sender", value: "news" }], action: { kind: "junk" } }],
     },
     journal: [],
@@ -451,5 +451,5 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   const vipInput = vipPage.find("input")[0];
   vipInput.value = "@cliente.exemplo";
   vipPage.find("button").find((b) => b.textContent === "Add" || b.textContent === "Adicionar").fire("click");
-  assert.deepEqual(savedSettings.vip, ["ana@exemplo.com", "@cliente.exemplo"]);
+  assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
 });

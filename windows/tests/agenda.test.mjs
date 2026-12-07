@@ -169,7 +169,7 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
 
   // Com convidados: o botão muda e só liga depois da confirmação dos convidados.
   const guests = card.find("input").find((i) => i.getAttribute("aria-label") === "Convidados (e-mails, opcional)");
-  guests.value = "ana@exemplo.com";
+  guests.value = "ana@exemplo.test";
   guests.fire("input");
   const invite = card.find("button").find((b) => b.textContent === "Criar e convidar 1");
   assert.equal(invite.disabled, true, "convidados pedem a confirmação");
@@ -185,6 +185,6 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
   assert.equal(created.length, 1);
   assert.deepEqual(
     { id: created[0].id, token: created[0].token, confirmed: created[0].confirmed, guestsConfirmed: created[0].guestsConfirmed, guests: created[0].guests },
-    { id: "ev-1", token: "tok-1", confirmed: true, guestsConfirmed: true, guests: ["ana@exemplo.com"] },
+    { id: "ev-1", token: "tok-1", confirmed: true, guestsConfirmed: true, guests: ["ana@exemplo.test"] },
   );
 });

@@ -52,7 +52,7 @@ function connectedGoogleStatus(overrides = {}) {
       "https://www.googleapis.com/auth/drive.file",
       "https://www.googleapis.com/auth/calendar.events",
     ],
-    driveFolder: "Segunda Mente/Lumen-PC",
+    driveFolder: "Pasta Exemplo/Lumen-PC",
     weeklyBackupEnabled: true,
     lastBackupAt: "2026-11-15T10:00:00Z",
     lastBackupAtMs: 1763200800000,
@@ -217,7 +217,7 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
 
   assert.ok(host.textContent.includes("Google Calendar e Backup"));
   assert.ok(host.textContent.includes("Alinhamento semanal"));
-  assert.ok(host.textContent.includes("Segunda Mente/Lumen-PC"));
+  assert.ok(host.textContent.includes("Pasta Exemplo/Lumen-PC"));
 
   // Restauração exige dois cliques (Restaurar backup -> Confirmar restauração)
   const restoreBtn = host.find("BUTTON").find((b) => b.textContent === "Restaurar backup");
