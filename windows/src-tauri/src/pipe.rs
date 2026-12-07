@@ -238,20 +238,30 @@ impl Relay for tokio::net::UnixStream {
     }
 }
 
+/// How long a client has to send its first line.
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn handle(app: AppHandle, mut pipe: impl Relay) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
-    loop {
-        match pipe.read(&mut chunk).await {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.contains(&b'\n') || buf.len() > MAX_PAYLOAD {
-                    break;
+    // A client that connects and says nothing must not hold the task and the pipe instance forever.
+    let read_line = async {
+        loop {
+            match pipe.read(&mut chunk).await {
+                Ok(0) => return true,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.contains(&b'\n') || buf.len() > MAX_PAYLOAD {
+                        return true;
+                    }
                 }
+                Err(_) => return false,
             }
-            Err(_) => return,
         }
+    };
+    match tokio::time::timeout(READ_TIMEOUT, read_line).await {
+        Ok(true) => {}
+        _ => return,
     }
     let line = match buf.iter().position(|b| *b == b'\n') {
         Some(i) => &buf[..i],

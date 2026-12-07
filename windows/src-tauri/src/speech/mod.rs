@@ -234,6 +234,7 @@ fn sets_of(which: &str) -> &'static [&'static ModelSet] {
     }
 }
 
+#[derive(Clone)]
 struct Downloads {
     /// The download under way, if any.
     running: Option<&'static str>,
@@ -261,7 +262,8 @@ fn state_of(d: &Downloads, which: &'static str) -> ModelState {
 
 /// Parakeet and the diarizer count as one download: dictation and the Notetaker are ready together.
 pub fn status() -> ModelsStatus {
-    let d = downloads().lock().unwrap();
+    // A copy, so the disk checks of `state_of` run without the lock held.
+    let d = downloads().lock().unwrap().clone();
     let mb = |which| sets_of(which).iter().map(|s| s.total_size()).sum::<u64>() / 1_000_000;
     ModelsStatus {
         parakeet: state_of(&d, "parakeet"),
@@ -346,8 +348,12 @@ async fn download_all(app: &AppHandle, sets: &[&ModelSet]) -> Result<(), String>
             let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
             let mut got: u64 = 0;
             while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-                out.write_all(&chunk).map_err(|e| e.to_string())?;
-                hash.update(&chunk);
+                // Disk and hash off the async worker: other tasks keep running meanwhile.
+                tokio::task::block_in_place(|| {
+                    hash.update(&chunk);
+                    out.write_all(&chunk)
+                })
+                .map_err(|e| e.to_string())?;
                 got += chunk.len() as u64;
                 if got > file.size {
                     break;
@@ -429,6 +435,7 @@ pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
         None => crate::log::line("Parakeet could not be loaded"),
     }
     *recognizer_slot().lock().unwrap() = r.clone();
+    ensure_reaper();
     r
 }
 
@@ -483,6 +490,7 @@ fn whisper_recognizer(language: String) -> Option<Arc<OfflineRecognizer>> {
         None => crate::log::line("Whisper could not be loaded"),
     }
     *whisper_slot().lock().unwrap() = r.as_ref().map(|r| (language, Arc::clone(r)));
+    ensure_reaper();
     r
 }
 
@@ -536,29 +544,48 @@ fn last_use() -> &'static Mutex<Instant> {
     T.get_or_init(|| Mutex::new(Instant::now()))
 }
 
-/// Marks the models as in use, and starts (once) the thread that frees them when idle.
+/// Marks the models as in use, and makes sure the thread that frees them when idle is running.
 fn touch() {
     *last_use().lock().unwrap() = Instant::now();
-    static REAPER: OnceLock<()> = OnceLock::new();
-    REAPER.get_or_init(|| {
-        std::thread::Builder::new()
-            .name("coucou-speech-idle".into())
-            .spawn(|| loop {
-                std::thread::sleep(Duration::from_secs(20));
-                let loaded = recognizer_slot().lock().unwrap().is_some() || whisper_slot().lock().unwrap().is_some();
-                // strong_count 1: only the slot holds it, so no transcription is running.
-                let parakeet_busy = recognizer_slot().lock().unwrap().as_ref()
-                    .is_some_and(|r| Arc::strong_count(r) > 1);
-                let whisper_busy = whisper_slot().lock().unwrap().as_ref()
-                    .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
-                let busy = parakeet_busy || whisper_busy;
-                if loaded && !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
-                    unload();
-                    crate::log::line("speech models freed (idle)");
-                }
-            })
-            .ok();
+    ensure_reaper();
+}
+
+static REAPER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn models_loaded() -> bool {
+    recognizer_slot().lock().unwrap().is_some() || whisper_slot().lock().unwrap().is_some()
+}
+
+/// Starts the idle reaper when it is not running. It only lives while a model is loaded: with
+/// nothing loaded it ends, so a quiet app has no thread waking up every 20 s.
+fn ensure_reaper() {
+    if REAPER_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("coucou-speech-idle".into()).spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(20));
+        if !models_loaded() {
+            REAPER_RUNNING.store(false, Ordering::SeqCst);
+            // A model loaded while the flag was being cleared: this thread stays on.
+            if models_loaded() && !REAPER_RUNNING.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            break;
+        }
+        // strong_count 1: only the slot holds it, so no transcription is running.
+        let parakeet_busy = recognizer_slot().lock().unwrap().as_ref()
+            .is_some_and(|r| Arc::strong_count(r) > 1);
+        let whisper_busy = whisper_slot().lock().unwrap().as_ref()
+            .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
+        let busy = parakeet_busy || whisper_busy;
+        if !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
+            unload();
+            crate::log::line("speech models freed (idle)");
+        }
     });
+    if spawned.is_err() {
+        REAPER_RUNNING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Frees the models' memory (dictation turned off, models removed).

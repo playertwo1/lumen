@@ -412,10 +412,24 @@ pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_j
 
 #[cfg(windows)]
 fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<std::process::Output, RunError> {
+    use std::io::Read;
+    // Both pipes are drained on their own threads: a long listing would
+    // otherwise fill the pipe and stall PowerShell until the time limit.
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let start = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().map_err(|e| RunError::Failed(e.to_string())),
+            Ok(Some(status)) => break status,
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(50)),
             Ok(None) => {
                 let _ = child.kill();
@@ -424,7 +438,12 @@ fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<
             }
             Err(e) => return Err(RunError::Failed(e.to_string())),
         }
-    }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 #[cfg(not(windows))]

@@ -108,6 +108,26 @@ pub fn picture_dirs() -> Vec<PathBuf> {
 /// Administrators, and the current user SID so shared directories cannot be swapped.
 pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    // Applied once per folder: the DACL conversion and the security call are not free, and the
+    // callers write often. A folder deleted and made again has a new creation time, so it is
+    // locked down again.
+    let created = std::fs::metadata(dir).and_then(|m| m.created()).ok();
+    static DONE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, std::time::SystemTime>>> =
+        std::sync::OnceLock::new();
+    let done = DONE.get_or_init(Default::default);
+    if let Some(created) = created {
+        if done.lock().unwrap_or_else(|e| e.into_inner()).get(dir) == Some(&created) {
+            return Ok(());
+        }
+    }
+    apply_private_dacl(dir)?;
+    if let Some(created) = created {
+        done.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), created);
+    }
+    Ok(())
+}
+
+fn apply_private_dacl(dir: &std::path::Path) -> std::io::Result<()> {
     let Some(sid) = current_user_sid() else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -153,6 +173,32 @@ pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Seals `data` with the current user's DPAPI key: only this Windows user on this machine opens it.
+pub fn protect_for_user(data: &[u8]) -> Option<Vec<u8>> {
+    use ::windows::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(&input, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output).ok()?;
+        let sealed = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
+        Some(sealed)
+    }
+}
+
+/// The reverse of `protect_for_user`; None when it is not ours (another user, another machine, damaged).
+pub fn unprotect_for_user(data: &[u8]) -> Option<Vec<u8>> {
+    use ::windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output).ok()?;
+        let plain = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
+        Some(plain)
+    }
 }
 
 /// Nothing to set up before the webview starts.

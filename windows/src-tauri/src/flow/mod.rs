@@ -324,6 +324,15 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 }
             }
         }
+        // Ten minutes heard: the dictation ends there and is written out, with a notice,
+        // instead of listening on while nothing more is kept.
+        if listening.as_ref().is_some_and(|l| take_is_full(l.take.lock().unwrap().samples.len())) {
+            logic.reset();
+            if let Some(l) = listening.take() {
+                finish(&app, &flow, l, pending.clone());
+            }
+            pill::announce(&app, "mic", "#F7B32B", "O ditado chegou ao limite de 10 minutos e foi encerrado.".into(), None, 8);
+        }
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &mut listening {
             // Held past a tap, it is a dictation and not Alt+Tab: load the model (freed when idle) while the user speaks.
@@ -380,8 +389,9 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
     let capture = audio::Capture::start(source, move |samples| {
         let mut t = sink_take.lock().unwrap();
-        // Ten minutes at most: a dictation left open by mistake stops growing.
-        if t.samples.len() < 16_000 * 600 {
+        // Ten minutes at most: a dictation left open by mistake stops growing
+        // (and the loop in `run` ends it).
+        if !take_is_full(t.samples.len()) {
             t.samples.extend_from_slice(samples);
         }
         t.peak = samples.iter().fold(t.peak, |m, &s| m.max(s.abs()));
@@ -421,6 +431,13 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             None
         }
     }
+}
+
+/// Ten minutes of 16 kHz audio: what one dictation keeps.
+const MAX_TAKE_SAMPLES: usize = 16_000 * 600;
+
+fn take_is_full(samples: usize) -> bool {
+    samples >= MAX_TAKE_SAMPLES
 }
 
 /// Stops listening and turns what was said into pasted text, on a worker
@@ -849,5 +866,16 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod take_tests {
+    use super::*;
+
+    #[test]
+    fn a_take_ends_at_ten_minutes() {
+        assert!(!take_is_full(16_000 * 600 - 1));
+        assert!(take_is_full(16_000 * 600));
     }
 }

@@ -263,6 +263,9 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: 
     island::refresh_click_through(&app, &shared.gate);
     shared.gate.set_active(!collapsed);
     platform::set_pointer_watch(!collapsed);
+    if !collapsed {
+        mail::island_shown(&app);
+    }
 }
 
 #[cfg(windows)]

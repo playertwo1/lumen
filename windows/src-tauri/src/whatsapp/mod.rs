@@ -328,8 +328,9 @@ fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(f: F) {
 fn sync_gowa(c: &Ctl) {
     let wanted = c.prefs.auto_start && c.kind() == Kind::Gowa;
     let (binary, url) = (c.prefs.gowa_path.clone(), c.effective_url());
-    let credential = if wanted { crate::secrets::get_internal(CREDENTIAL_KEY).unwrap_or_default() } else { String::new() };
+    // The vault is read off the controller lock and off the async threads: a slow vault must not freeze the UI.
     tauri::async_runtime::spawn_blocking(move || {
+        let credential = if wanted { crate::secrets::get_internal(CREDENTIAL_KEY).unwrap_or_default() } else { String::new() };
         process::sync(wanted, &binary, &url, &credential);
     });
 }
@@ -420,6 +421,8 @@ fn settings_changed() {
 
 fn begin() {
     let secret = webhook_secret();
+    // Read before taking the controller lock: a slow credential vault must not freeze the WhatsApp UI.
+    let credential = crate::secrets::get_internal(CREDENTIAL_KEY);
     let (gen, port, kind) = {
         let mut c = ctl();
         let kind = c.kind();
@@ -429,7 +432,6 @@ fn begin() {
             changed();
             return;
         };
-        let credential = crate::secrets::get_internal(CREDENTIAL_KEY);
         let Ok(provider) = Provider::new(kind, base, credential) else {
             c.link = LinkState::Unreachable;
             drop(c);
@@ -674,13 +676,14 @@ fn apply(c: &mut Ctl, error: WaError) {
 /// One check from Settings' "Test connection": what the gateway says.
 async fn test_connection() -> TestResult {
     // The running connection when there is one (a second one could race it for OpenWA's session).
+    let credential = crate::secrets::get_internal(CREDENTIAL_KEY);
     let provider = {
         let c = ctl();
         match c.provider.clone() {
             Some(p) => p,
             None => {
                 let Some(base) = provider::parse_base(&c.effective_url()) else { return TestResult::BadUrl };
-                match Provider::new(c.kind(), base, crate::secrets::get_internal(CREDENTIAL_KEY)) {
+                match Provider::new(c.kind(), base, credential) {
                     Ok(p) => Arc::new(p),
                     Err(_) => return TestResult::Unreachable,
                 }
