@@ -1065,7 +1065,7 @@ pub async fn chat_send_with_mochi(
         }
     };
 
-    let tool_ctx = super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await.with_capability(ASK_CAPABILITY).with_capability(crate::delegar::CAPABILITY).with_capability(crate::computer_use::leitura::CAPABILITY);
+    let tool_ctx = super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await.with_capability(ASK_CAPABILITY).with_capability(crate::delegar::CAPABILITY).with_capability(crate::computer_use::leitura::CAPABILITY).with_capability(crate::computer_use::acao::CAPABILITY);
     let app_for_req = app.clone();
     let runtime_for_req = runtime.clone();
     let end = run_tool_loop_resumable(

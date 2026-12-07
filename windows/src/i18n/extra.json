@@ -10075,11 +10075,11 @@
     "PC control": {
       "pt-BR": "Controle do PC"
     },
-    "Lumen reads the windows of the apps you authorize, through accessibility. This version only reads: it does not click or type. Everything starts off.": {
-      "pt-BR": "O Lumen lê as janelas dos aplicativos que você autorizar, pela acessibilidade. Esta versão só lê: não clica nem digita. Tudo começa desligado."
+    "Lumen reads, clicks and types in the apps you authorize, through accessibility, and only after you approve each request on the card. Everything starts off.": {
+      "pt-BR": "O Lumen lê, clica e digita nos aplicativos que você autorizar, pela acessibilidade, e só depois que você aprovar cada pedido no cartão. Tudo começa desligado."
     },
-    "Turn on \"Can control this PC\"? Lumen will be able to read the windows of the apps on the list below. You can turn it off here at any time.": {
-      "pt-BR": "Ligar \"Pode controlar este PC\"? O Lumen poderá ler as janelas dos aplicativos da lista abaixo. Você pode desligar aqui a qualquer momento."
+    "Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.": {
+      "pt-BR": "Ligar \"Pode controlar este PC\"? O Lumen poderá ler, clicar e digitar nos aplicativos da lista abaixo, sempre depois do seu clique no cartão. Você pode desligar aqui a qualquer momento."
     },
     "Yes, turn on": {
       "pt-BR": "Sim, ligar"
@@ -10087,8 +10087,8 @@
     "Can control this PC": {
       "pt-BR": "Pode controlar este PC"
     },
-    "Master switch. While it is off, Lumen reads nothing from the screen, even in authorized apps.": {
-      "pt-BR": "Chave geral. Enquanto estiver desligada, o Lumen não lê nada da tela, nem nos aplicativos autorizados."
+    "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.": {
+      "pt-BR": "Chave geral. Enquanto estiver desligada, o Lumen não lê, não clica nem digita, nem nos aplicativos autorizados."
     },
     "Authorized apps": {
       "pt-BR": "Aplicativos autorizados"
@@ -10125,6 +10125,9 @@
     },
     "Agent Desktop did not answer. Nothing is tried.": {
       "pt-BR": "O Agent Desktop não respondeu. Nada é tentado."
+    },
+    "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.": {
+      "pt-BR": "O Lumen sempre recusa campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e qualquer conteúdo do cofre de segredos dele, mesmo nos aplicativos autorizados."
     }
   }
 }

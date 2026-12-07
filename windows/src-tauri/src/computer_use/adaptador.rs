@@ -4,8 +4,10 @@
 //! tela só segue para quem pediu a leitura.
 //!
 //! Interface usada (agent-desktop 1.3.x): `version`, `list-windows [--app N] [--timeout-ms MS]` e
-//! `snapshot --app N [--window-id ID] -i --compact [--timeout-ms MS]`. Cada resposta é um envelope JSON
-//! `{"ok":bool,"data":...|"error":{"code":...}}`. Nenhum comando de ação (click, type...) é usado.
+//! `snapshot --app N [--window-id ID] [-i] --compact [--timeout-ms MS]`. Cada resposta é um envelope JSON
+//! `{"ok":bool,"data":...|"error":{"code":...}}`. Os comandos de ação (M5.4) são só `click REF`,
+//! `set-value REF --stdin` e, quando a acessibilidade não oferece o gesto, `--headed type REF --stdin` e
+//! `--headed click REF`; só `agir` os monta, e só `acao.rs` chama `agir`.
 //!
 //! Os testes usam um `Processo` e um `Localizador` falsos: nada toca a tela de verdade.
 
@@ -16,6 +18,9 @@ use serde_json::Value;
 
 pub const PRAZO_VERSAO: Duration = Duration::from_secs(5);
 pub const PRAZO_LEITURA: Duration = Duration::from_secs(10);
+/// O prazo de uma ação: o programa espera até `PRAZO_ACAO_MS` pelo controle e o processo tem folga.
+pub const PRAZO_ACAO_MS: u32 = 8000;
+pub const PRAZO_ACAO: Duration = Duration::from_secs(15);
 /// Teto do que se lê da saída do processo.
 pub const MAX_SAIDA: usize = 2 * 1024 * 1024;
 
@@ -28,6 +33,9 @@ pub struct Saida {
 pub trait Processo {
     /// Roda o executável com os argumentos e o prazo. `Err` quando não abriu ou o prazo acabou.
     fn rodar(&self, exe: &Path, args: &[String], prazo: Duration) -> Result<Saida, String>;
+    /// Como `rodar`, mas o texto vai pela entrada padrão do processo (M5.4): nunca em argumento, que
+    /// qualquer outro programa do computador consegue ler.
+    fn rodar_com_entrada(&self, exe: &Path, args: &[String], entrada: &str, prazo: Duration) -> Result<Saida, String>;
 }
 
 pub trait Localizador {
@@ -97,6 +105,32 @@ pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroAdaptador> {
     }
 }
 
+/// O gesto de uma ação (M5.4). O texto fica aqui só em memória: nunca em argumento nem em registro.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Gesto {
+    Clicar,
+    /// Escrever o valor direto pela acessibilidade (padrão Value do UI Automation).
+    DefinirValor(String),
+    /// Teclas reais (`--headed`): só quando o controle não aceita o valor.
+    Digitar(String),
+}
+
+// Nunca imprime o texto: nem por engano em `{:?}`.
+impl std::fmt::Debug for Gesto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Gesto::Clicar => f.write_str("Clicar"),
+            Gesto::DefinirValor(_) => f.write_str("DefinirValor(..)"),
+            Gesto::Digitar(_) => f.write_str("Digitar(..)"),
+        }
+    }
+}
+
+/// Referência como o programa a entrega (`@s8f3k2p9:e5`): só letras, números, `@`, `:` e `_`/`-`.
+pub fn ref_valida(r: &str) -> bool {
+    r.starts_with('@') && r.len() <= 64 && r.chars().skip(1).all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))
+}
+
 pub struct AgentDesktop<'a> {
     exe: PathBuf,
     processo: &'a dyn Processo,
@@ -129,10 +163,20 @@ pub struct Janela {
     pub id: String,
     pub app: String,
     pub titulo: String,
+    /// M5.5: o que o programa informar sobre a janela; o que ele não disser fica no valor neutro.
+    pub minimizada: bool,
+    /// `None` quando o programa não diz se a janela tem o foco.
+    pub em_foco: Option<bool>,
+    /// Processo elevado (administrador), quando o programa informa.
+    pub elevada: bool,
 }
 
 fn texto_de(v: &Value, chaves: &[&str]) -> String {
     chaves.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("").to_string()
+}
+
+fn booleano_de(v: &Value, chaves: &[&str]) -> Option<bool> {
+    chaves.iter().find_map(|k| v.get(*k).and_then(Value::as_bool))
 }
 
 /// Identificador de janela como o programa o entrega (`w-4521`): só letras, números, `-` e `_`.
@@ -156,12 +200,26 @@ impl AgentDesktop<'_> {
         Ok(lista
             .iter()
             .filter(|j| j.is_object())
-            .map(|j| Janela { id: texto_de(j, &["id", "window_id"]), app: texto_de(j, &["app", "app_name", "application"]), titulo: texto_de(j, &["title", "name"]) })
+            .map(|j| Janela {
+                id: texto_de(j, &["id", "window_id"]),
+                app: texto_de(j, &["app", "app_name", "application"]),
+                titulo: texto_de(j, &["title", "name"]),
+                minimizada: booleano_de(j, &["minimized", "is_minimized"]) == Some(true) || texto_de(j, &["state"]).eq_ignore_ascii_case("minimized"),
+                em_foco: booleano_de(j, &["focused", "is_focused", "foreground"]),
+                elevada: booleano_de(j, &["elevated", "is_elevated", "admin"]) == Some(true)
+                    || matches!(texto_de(j, &["integrity", "integrity_level"]).to_ascii_lowercase().as_str(), "high" | "system"),
+            })
             .collect())
     }
 
     /// A árvore de acessibilidade só dos elementos interativos, compacta (`data` do envelope).
     pub fn snapshot(&self, app: &str, janela: Option<&str>) -> Result<Value, ErroAdaptador> {
+        self.snapshot_com(app, janela, 3000, true)
+    }
+
+    /// Como `snapshot`, com o prazo de observação e a opção de ler também o texto que não é controle
+    /// (`interativo = false`), que a M5.4 usa para conferir o efeito de uma ação.
+    pub fn snapshot_com(&self, app: &str, janela: Option<&str>, prazo_ms: u32, interativo: bool) -> Result<Value, ErroAdaptador> {
         let mut args = vec!["snapshot".to_string(), "--app".into(), app.to_string()];
         if let Some(id) = janela {
             if !id_valido(id) {
@@ -169,8 +227,45 @@ impl AgentDesktop<'_> {
             }
             args.extend(["--window-id".to_string(), id.to_string()]);
         }
-        args.extend(["-i", "--compact", "--timeout-ms", "3000"].map(String::from));
+        if interativo {
+            args.push("-i".into());
+        }
+        args.extend(["--compact".to_string(), "--timeout-ms".into(), prazo_ms.to_string()]);
         self.rodar(args)
+    }
+
+    /// M5.4: uma ação sobre um controle já identificado numa leitura recente. Sempre `Command` com
+    /// argumentos; o texto vai pela entrada padrão, nunca em argumento. `fisico` liga o `--headed`
+    /// (mouse e teclado reais): só quando a acessibilidade não oferece o gesto.
+    pub fn agir(&self, ref_id: &str, gesto: &Gesto, fisico: bool) -> Result<Value, ErroAdaptador> {
+        if !ref_valida(ref_id) {
+            return Err(ErroAdaptador::Falha("referência de controle inválida".into()));
+        }
+        let mut args: Vec<String> = Vec::new();
+        if fisico {
+            args.push("--headed".into());
+        }
+        let entrada = match gesto {
+            Gesto::Clicar => {
+                args.extend(["click".to_string(), ref_id.to_string()]);
+                None
+            }
+            Gesto::DefinirValor(t) => {
+                args.extend(["set-value".to_string(), ref_id.to_string(), "--stdin".into()]);
+                Some(t.as_str())
+            }
+            Gesto::Digitar(t) => {
+                args.extend(["type".to_string(), ref_id.to_string(), "--stdin".into()]);
+                Some(t.as_str())
+            }
+        };
+        args.extend(["--timeout-ms".to_string(), PRAZO_ACAO_MS.to_string()]);
+        let saida = match entrada {
+            Some(t) => self.processo.rodar_com_entrada(&self.exe, &args, t, PRAZO_ACAO),
+            None => self.processo.rodar(&self.exe, &args, PRAZO_ACAO),
+        }
+        .map_err(ErroAdaptador::Falha)?;
+        ler_envelope(&saida)
     }
 }
 
@@ -207,41 +302,59 @@ pub struct ProcessoReal;
 
 impl Processo for ProcessoReal {
     fn rodar(&self, exe: &Path, args: &[String], prazo: Duration) -> Result<Saida, String> {
-        use std::io::Read;
-        use std::process::{Command, Stdio};
-        use std::time::Instant;
-
-        let mut cmd = Command::new(exe);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        crate::platform::no_console(&mut cmd);
-        let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
-        let mut saida = filho.stdout.take();
-        let leitor = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(s) = saida.as_mut() {
-                let _ = s.take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
-            }
-            buf
-        });
-        let inicio = Instant::now();
-        let codigo = loop {
-            match filho.try_wait() {
-                Ok(Some(st)) => break st.code(),
-                Ok(None) if inicio.elapsed() >= prazo => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err("o prazo acabou".into());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-                Err(e) => return Err(e.to_string()),
-            }
-        };
-        let bytes = leitor.join().unwrap_or_default();
-        if bytes.len() > MAX_SAIDA {
-            return Err("a resposta é grande demais".into());
-        }
-        Ok(Saida { codigo, texto: String::from_utf8_lossy(&bytes).into_owned() })
+        executar(exe, args, None, prazo)
     }
+
+    fn rodar_com_entrada(&self, exe: &Path, args: &[String], entrada: &str, prazo: Duration) -> Result<Saida, String> {
+        executar(exe, args, Some(entrada.as_bytes().to_vec()), prazo)
+    }
+}
+
+fn executar(exe: &Path, args: &[String], entrada: Option<Vec<u8>>, prazo: Duration) -> Result<Saida, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::platform::no_console(&mut cmd);
+    let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
+    // O texto entra por uma linha própria e a entrada fecha ao terminar, para o programa ver o fim.
+    let escritor = entrada.and_then(|bytes| {
+        let mut pipe = filho.stdin.take()?;
+        Some(std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        }))
+    });
+    let mut saida = filho.stdout.take();
+    let leitor = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(s) = saida.as_mut() {
+            let _ = s.take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
+        }
+        buf
+    });
+    let inicio = Instant::now();
+    let codigo = loop {
+        match filho.try_wait() {
+            Ok(Some(st)) => break st.code(),
+            Ok(None) if inicio.elapsed() >= prazo => {
+                let _ = filho.kill();
+                let _ = filho.wait();
+                return Err("o prazo acabou".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    if let Some(e) = escritor {
+        let _ = e.join();
+    }
+    let bytes = leitor.join().unwrap_or_default();
+    if bytes.len() > MAX_SAIDA {
+        return Err("a resposta é grande demais".into());
+    }
+    Ok(Saida { codigo, texto: String::from_utf8_lossy(&bytes).into_owned() })
 }
 
 #[cfg(test)]
@@ -260,10 +373,12 @@ pub mod falsos {
     pub struct Fake {
         pub respostas: RefCell<Vec<Result<Saida, String>>>,
         pub chamadas: RefCell<Vec<Vec<String>>>,
+        /// O texto recebido pela entrada padrão de cada chamada que teve um.
+        pub entradas: RefCell<Vec<String>>,
     }
     impl Fake {
         pub fn novo(r: Vec<Result<Saida, String>>) -> Self {
-            Fake { respostas: RefCell::new(r), chamadas: RefCell::new(vec![]) }
+            Fake { respostas: RefCell::new(r), chamadas: RefCell::new(vec![]), entradas: RefCell::new(vec![]) }
         }
     }
     impl Processo for Fake {
@@ -271,6 +386,10 @@ pub mod falsos {
             self.chamadas.borrow_mut().push(args.to_vec());
             let mut r = self.respostas.borrow_mut();
             if r.is_empty() { Err("sem resposta".into()) } else { r.remove(0) }
+        }
+        fn rodar_com_entrada(&self, exe: &Path, args: &[String], entrada: &str, p: Duration) -> Result<Saida, String> {
+            self.entradas.borrow_mut().push(entrada.to_string());
+            self.rodar(exe, args, p)
         }
     }
 
@@ -333,7 +452,10 @@ mod tests {
         let p = Fake::novo(vec![versao("1.3.1"), ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Notepad","title":"Sem título"}]}}"#)]);
         let a = conectar(&exe(), &p).unwrap();
         let j = a.listar_janelas(Some("Meu App; calc & dir")).unwrap();
-        assert_eq!(j, vec![Janela { id: "w-1".into(), app: "Notepad".into(), titulo: "Sem título".into() }]);
+        assert_eq!(
+            j,
+            vec![Janela { id: "w-1".into(), app: "Notepad".into(), titulo: "Sem título".into(), minimizada: false, em_foco: None, elevada: false }]
+        );
         let chamadas = p.chamadas.borrow();
         assert_eq!(chamadas[0], vec!["version"]);
         // O nome do app é um único argumento, inteiro, sem interpretação.
@@ -349,6 +471,50 @@ mod tests {
         let c = p.chamadas.borrow();
         assert_eq!(c[1], vec!["snapshot", "--app", "Notepad", "--window-id", "w-1", "-i", "--compact", "--timeout-ms", "3000"]);
         assert!(!c[1].iter().any(|x| ["click", "type", "set-value", "press"].contains(&x.as_str())));
+    }
+
+    #[test]
+    fn agir_manda_o_texto_pela_entrada_e_nunca_em_argumento() {
+        let ok_acao = || ok(r#"{"ok":true,"command":"set-value","data":{}}"#);
+        let p = Fake::novo(vec![versao("1.3.1"), ok_acao(), ok_acao(), ok_acao(), ok_acao()]);
+        let a = conectar(&exe(), &p).unwrap();
+        a.agir("@s1:e2", &Gesto::DefinirValor("TEXTO-SINTETICO; calc & dir".into()), false).unwrap();
+        a.agir("@s1:e2", &Gesto::Digitar("TEXTO-SINTETICO".into()), true).unwrap();
+        a.agir("@s1:e3", &Gesto::Clicar, false).unwrap();
+        a.agir("@s1:e3", &Gesto::Clicar, true).unwrap();
+        let c = p.chamadas.borrow();
+        assert_eq!(c[1], vec!["set-value", "@s1:e2", "--stdin", "--timeout-ms", "8000"]);
+        assert_eq!(c[2], vec!["--headed", "type", "@s1:e2", "--stdin", "--timeout-ms", "8000"]);
+        assert_eq!(c[3], vec!["click", "@s1:e3", "--timeout-ms", "8000"]);
+        assert_eq!(c[4], vec!["--headed", "click", "@s1:e3", "--timeout-ms", "8000"]);
+        assert!(c.iter().flatten().all(|x| !x.contains("TEXTO-SINTETICO")));
+        assert_eq!(*p.entradas.borrow(), vec!["TEXTO-SINTETICO; calc & dir", "TEXTO-SINTETICO"]);
+    }
+
+    #[test]
+    fn agir_recusa_referencia_estranha_e_o_gesto_nao_imprime_o_texto() {
+        let p = Fake::novo(vec![versao("1.3.1")]);
+        let a = conectar(&exe(), &p).unwrap();
+        for ruim in ["", "e5", "@s1:e5; calc", "@s1:e5 --headed", "@s1:e5
+"] {
+            assert!(a.agir(ruim, &Gesto::Clicar, false).is_err(), "{ruim}");
+        }
+        assert_eq!(p.chamadas.borrow().len(), 1, "só o version rodou");
+        assert!(!format!("{:?}", Gesto::DefinirValor("SEGREDO-SINTETICO".into())).contains("SEGREDO"));
+        assert!(ref_valida("@s8f3k2p9:e12") && !ref_valida("s8f3k2p9:e12"));
+    }
+
+    #[test]
+    fn a_janela_traz_minimizada_foco_e_elevacao_quando_o_programa_diz() {
+        let lista = r#"{"ok":true,"data":{"windows":[
+            {"id":"w-1","app":"Notepad","title":"a","minimized":true,"focused":false},
+            {"id":"w-2","app":"Notepad","title":"b","state":"minimized"},
+            {"id":"w-3","app":"Notepad","title":"c","focused":true,"integrity":"High"}]}}"#;
+        let p = Fake::novo(vec![versao("1.3.1"), ok(lista)]);
+        let j = conectar(&exe(), &p).unwrap().listar_janelas(None).unwrap();
+        assert!(j[0].minimizada && j[0].em_foco == Some(false) && !j[0].elevada);
+        assert!(j[1].minimizada && j[1].em_foco.is_none());
+        assert!(!j[2].minimizada && j[2].em_foco == Some(true) && j[2].elevada);
     }
 
     #[test]

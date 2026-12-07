@@ -36,3 +36,10 @@ test("a página não cria timer nem vigia e a chave geral pede confirmação ant
   assert.ok(/asking = true/.test(src) && /ComputadorBridge\.ligar\(true\)/.test(src));
   assert.ok(!/innerHTML/.test(src));
 });
+
+test("a página diz o que o Lumen sempre recusa e não promete mais só leitura", () => {
+  const src = readFileSync(new URL("../src/hub/pages/computador.ts", import.meta.url), "utf8");
+  assert.ok(/always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows/.test(src));
+  assert.ok(!/only reads/.test(src));
+  assert.ok(/clicks and types in the apps you authorize/.test(src));
+});
