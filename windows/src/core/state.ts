@@ -388,7 +388,14 @@ class AppState {
 
   /** Marks the UI dirty; the island re-renders on the next frame. */
   notify() {
-    for (const fn of this.listeners) fn();
+    for (const fn of this.listeners) {
+      // One listener that throws must not keep the next ones from running.
+      try {
+        fn();
+      } catch (err) {
+        console.error("State listener failed", err);
+      }
+    }
   }
 
   applyMochiRunState(payload: MochiRunStatePayload | null) {
