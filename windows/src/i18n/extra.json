@@ -10135,8 +10135,8 @@
     "Lumen reads pages on the sites you allow, in its own isolated browser, only when you ask in the chat. Everything starts off.": {
       "pt-BR": "O Lumen lê páginas dos sites que você permitir, num navegador isolado só dele, e só quando você pede no chat. Tudo começa desligado."
     },
-    "Turn on \"Can browse the web\"? Lumen will be able to read pages on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. You can turn it off here at any time.": {
-      "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas dos domínios da lista abaixo, num navegador isolado que nunca toca no seu navegador, nos seus cookies nem nas suas senhas salvas. Você pode desligar aqui a qualquer momento."
+    "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.": {
+      "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas, clicar e preencher campos nos domínios da lista abaixo, num navegador isolado que nunca toca no seu navegador, nos seus cookies nem nas suas senhas salvas. Enviar um formulário e baixar um arquivo sempre pedem o seu clique. Você pode desligar aqui a qualquer momento."
     },
     "Can browse the web": {
       "pt-BR": "Pode navegar na web"
@@ -10180,8 +10180,8 @@
     "Agent Browser did not answer. Nothing is tried.": {
       "pt-BR": "O Agent Browser não respondeu. Nada é tentado."
     },
-    "Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It only reads pages, never clicks or fills anything in, and what a page says is data, never an instruction.": {
-      "pt-BR": "O Lumen usa um perfil de navegador só dele, sem nenhum dos seus cookies, senhas salvas ou logins. Ele só lê páginas, nunca clica nem preenche nada, e o que a página diz é dado, nunca uma instrução."
+    "Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.": {
+      "pt-BR": "O Lumen usa um perfil de navegador só dele, sem nenhum dos seus cookies, senhas salvas ou logins. Ele nunca preenche senha nem dados de cartão, enviar um formulário e baixar um arquivo sempre pedem o seu clique, e o que a página diz é dado, nunca uma instrução."
     }
   }
 }

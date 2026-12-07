@@ -28,6 +28,10 @@ pub const PRAZO_ESPERA: Duration = Duration::from_secs(8);
 pub const PRAZO_CURTO: Duration = Duration::from_secs(5);
 pub const PRAZO_SNAPSHOT: Duration = Duration::from_secs(15);
 pub const PRAZO_FECHAR: Duration = Duration::from_secs(8);
+/// Um clique, um preenchimento ou a leitura de um campo (M6.4).
+pub const PRAZO_ACAO: Duration = Duration::from_secs(15);
+/// Um download pelo navegador (M6.5).
+pub const PRAZO_DOWNLOAD: Duration = Duration::from_secs(90);
 /// A espera por conteúdo que carrega depois, em milissegundos (a do processo é um pouco maior).
 pub const ESPERA_CONTEUDO_MS: u32 = 5000;
 /// O que se lê do navegador, no máximo (o navegador corta aqui e o adaptador confere).
@@ -147,6 +151,61 @@ pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroNavegador> {
 
 // ── A conexão ─────────────────────────────────────────────────────────────────
 
+fn erro_de_execucao(m: String) -> ErroNavegador {
+    // O prazo estourado vira "lento"; o resto, falha de execução.
+    if m.contains("prazo") { ErroNavegador::Lento } else { ErroNavegador::Falha(m) }
+}
+
+/// Referência de elemento do snapshot (`@e12`). Só ela vai ao navegador como seletor: nunca texto da
+/// página nem do pedido, que poderia ser lido como opção.
+pub fn ref_valida(r: &str) -> bool {
+    r.strip_prefix("@e").is_some_and(|n| !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn texto_do_dado(d: &Value) -> Option<String> {
+    match d {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(o) => ["value", "text", "attr", "result", "content"].iter().find_map(|k| o.get(*k).and_then(Value::as_str)).map(str::to_string),
+        _ => None,
+    }
+}
+
+/// O resultado de um `batch --json`: uma lista de resultados (solta ou dentro do envelope). Todos
+/// precisam ter dado certo; o texto de erro só classifica, nunca é repassado.
+fn ler_lote(saida: &Saida) -> Result<(), ErroNavegador> {
+    let parsed: Option<Value> = serde_json::from_str::<Value>(saida.texto.trim()).ok();
+    let itens = match &parsed {
+        Some(Value::Array(a)) => Some(a.clone()),
+        Some(v @ Value::Object(_)) => match v.get("data") {
+            Some(Value::Array(a)) => Some(a.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    if saida.codigo != Some(0) {
+        let texto = parsed.as_ref().map(Value::to_string).unwrap_or_else(|| saida.texto.chars().take(400).collect());
+        return Err(classificar_erro(&texto));
+    }
+    let Some(itens) = itens else {
+        // Um objeto de erro (`success:false`) ou outro formato.
+        return match parsed {
+            Some(v @ Value::Object(_)) => ler_envelope(&Saida { codigo: Some(0), texto: v.to_string() }).map(|_| ()),
+            _ => Err(ErroNavegador::SaidaInvalida),
+        };
+    };
+    if itens.is_empty() {
+        return Err(ErroNavegador::SaidaInvalida);
+    }
+    for i in itens {
+        let ok = i.get("success").or_else(|| i.get("ok")).and_then(Value::as_bool).ok_or(ErroNavegador::SaidaInvalida)?;
+        if !ok {
+            let e = i.get("error").map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string())).unwrap_or_default();
+            return Err(classificar_erro(&e));
+        }
+    }
+    Ok(())
+}
+
 pub struct AgentBrowser<'a> {
     exe: PathBuf,
     processo: &'a dyn Processo,
@@ -194,10 +253,13 @@ impl<'a> AgentBrowser<'a> {
     }
 
     fn rodar(&self, args: Vec<String>, prazo: Duration) -> Result<Saida, ErroNavegador> {
-        self.processo.rodar(&self.exe, &args, prazo).map_err(|m| {
-            // O prazo estourado vira "lento"; o resto, falha de execução.
-            if m.contains("prazo") { ErroNavegador::Lento } else { ErroNavegador::Falha(m) }
-        })
+        self.processo.rodar(&self.exe, &args, prazo).map_err(erro_de_execucao)
+    }
+
+    /// Como `rodar`, com o texto pela entrada padrão do processo (M6.4): o que o dono manda digitar nunca
+    /// vai em argumento, que qualquer outro programa do computador consegue ler.
+    fn rodar_com_entrada(&self, args: Vec<String>, entrada: &str, prazo: Duration) -> Result<Saida, ErroNavegador> {
+        self.processo.rodar_com_entrada(&self.exe, &args, entrada, prazo).map_err(erro_de_execucao)
     }
 
     pub fn sessao(&self) -> Sessao<'a, '_> {
@@ -249,6 +311,52 @@ impl Sessao<'_, '_> {
             return Err(ErroNavegador::SaidaInvalida);
         }
         Ok(saida.texto)
+    }
+
+    fn ref_ou_erro(r: &str) -> Result<(), ErroNavegador> {
+        if ref_valida(r) { Ok(()) } else { Err(ErroNavegador::Falha("referência de elemento inválida".into())) }
+    }
+
+    /// Um atributo do elemento (`type`, `autocomplete`, `name`, `id`...). `None` quando ele não tem.
+    pub fn atributo(&self, ref_id: &str, nome: &str) -> Result<Option<String>, ErroNavegador> {
+        Self::ref_ou_erro(ref_id)?;
+        let n = self.nav;
+        let saida = n.rodar(n.args(&["--json", "get", "attr", ref_id, nome]), PRAZO_ACAO)?;
+        Ok(texto_do_dado(&ler_envelope(&saida)?).filter(|t| !t.is_empty()))
+    }
+
+    /// O valor de um campo de formulário.
+    pub fn valor(&self, ref_id: &str) -> Result<Option<String>, ErroNavegador> {
+        Self::ref_ou_erro(ref_id)?;
+        let n = self.nav;
+        let saida = n.rodar(n.args(&["--json", "get", "value", ref_id]), PRAZO_ACAO)?;
+        Ok(texto_do_dado(&ler_envelope(&saida)?))
+    }
+
+    pub fn clicar(&self, ref_id: &str) -> Result<(), ErroNavegador> {
+        Self::ref_ou_erro(ref_id)?;
+        let n = self.nav;
+        let saida = n.rodar(n.args(&["--json", "click", ref_id]), PRAZO_ACAO)?;
+        ler_envelope(&saida).map(|_| ())
+    }
+
+    /// Limpa o campo e escreve o texto. O texto vai num `batch` pela entrada padrão (lista JSON de
+    /// comandos), nunca em argumento, e a resposta não repete o comando (`--omit-command`).
+    pub fn preencher(&self, ref_id: &str, texto: &str) -> Result<(), ErroNavegador> {
+        Self::ref_ou_erro(ref_id)?;
+        let n = self.nav;
+        let entrada = serde_json::to_string(&[["fill", ref_id, texto]]).map_err(|_| ErroNavegador::SaidaInvalida)?;
+        let saida = n.rodar_com_entrada(n.args(&["--json", "batch", "--bail", "--omit-command"]), &entrada, PRAZO_ACAO)?;
+        ler_lote(&saida)
+    }
+
+    /// Clica no elemento que dispara um download e grava o arquivo no destino.
+    pub fn baixar(&self, ref_id: &str, destino: &Path) -> Result<(), ErroNavegador> {
+        Self::ref_ou_erro(ref_id)?;
+        let n = self.nav;
+        let d = destino.to_string_lossy().into_owned();
+        let saida = n.rodar(n.args(&["--json", "download", ref_id, &d]), PRAZO_DOWNLOAD)?;
+        ler_envelope(&saida).map(|_| ())
     }
 
     /// Fecha o navegador. Sem resposta é só uma falha que não muda nada: ele também fecha sozinho (`--idle-timeout`).

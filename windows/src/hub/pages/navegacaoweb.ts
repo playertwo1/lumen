@@ -1,5 +1,5 @@
 // Página "Navegação web" do Hub (J16, M6.1 e M6.2): a chave geral "Pode navegar na web" (desligada), a
-// situação do Agent Browser e a lista de domínios permitidos (vazia). O Lumen só lê páginas, num navegador
+// situação do Agent Browser e a lista de domínios permitidos (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador
 // isolado e só quando o chat pede. Sem timer: lê quando abre e redesenha depois de cada clique. O domínio
 // entra na tela como texto (textContent), nunca como HTML.
 
@@ -48,7 +48,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function master(): HTMLElement {
     if (asking && !config.ligado) {
       return card(
-        h("div", { class: "hub-note", text: t("Turn on \"Can browse the web\"? Lumen will be able to read pages on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. You can turn it off here at any time.") }),
+        h("div", { class: "hub-note", text: t("Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.") }),
         h("div", { class: "av-actions" },
           button(t("Yes, turn on"), () => void WebBridge.ligar(true).then(show), "primary", true),
           button(t("Cancel"), () => { asking = false; draw(); }, "", true)),
@@ -81,7 +81,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     c.append(divider(), h("div", { class: "av-actions" }, input, button(t("Add"), add, "primary", true)));
-    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It only reads pages, never clicks or fills anything in, and what a page says is data, never an instruction.") }));
+    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.") }));
     return c;
   }
 

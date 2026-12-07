@@ -51,5 +51,5 @@ test("a página não cria timer nem vigia, pede confirmação antes de ligar e n
   assert.ok(/asking = true/.test(src) && /WebBridge\.ligar\(true\)/.test(src));
   assert.ok(!/innerHTML/.test(src));
   assert.ok(/never touches your own browser, cookies or saved passwords/.test(src));
-  assert.ok(/never clicks or fills anything in/.test(src));
+  assert.ok(/never fills in passwords or card details/.test(src));
 });
