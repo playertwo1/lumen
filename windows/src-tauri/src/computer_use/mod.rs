@@ -1,16 +1,20 @@
 //! J15: o Lumen opera aplicativos pela acessibilidade (Agent Desktop), só em apps autorizados.
 //!
-//! Esta metade (J15.0a a J15.0c, M5.1 a M5.3) só LÊ: não existe clique nem digitação ainda.
+//! J15.0a a J15.0c e M5.1 a M5.3 só leem (`leitura`); M5.4 a M5.7 agem (`acao`), sempre com o clique do dono.
 //! - `autorizacao`: a chave geral "Pode controlar este PC" (desligada) e a lista de apps (vazia).
 //! - `adaptador`: o Agent Desktop em processo separado, com argumentos, prazo e diagnóstico.
 //! - `leitura`: a ferramenta `ler_tela` do chat (risco baixo).
-//! - `resultado`: o contrato do resultado com a via usada, para a M5.4.
+//! - `resultado`: o contrato do resultado com a via usada.
+//! - `acao`: a ferramenta `agir_na_tela` (risco médio, cartão do chat): clicar e digitar, com robustez (M5.5),
+//!   sequência de passos (M5.6) e os bloqueios de segurança de `bloqueio` (M5.7).
 //!
 //! Sem vigia, sem laço, sem timer: o diagnóstico roda quando a página de Ajustes abre e a leitura
 //! quando o chat pede. Com tudo desligado nada roda.
 
 pub mod adaptador;
+pub mod acao;
 pub mod autorizacao;
+pub mod bloqueio;
 pub mod leitura;
 pub mod resultado;
 
@@ -93,12 +97,21 @@ mod tests {
     }
 
     #[test]
-    fn nenhuma_acao_de_clique_ou_digitacao_existe_nesta_metade() {
-        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs")] {
-            for cmd in ["\"click\"", "\"double-click\"", "\"set-value\"", "\"press\"", "\"mouse-click\"", "\"--headed\""] {
-                // Só os testes falam desses nomes, para provar que a leitura não os usa.
-                let fora_dos_testes = src.split("#[cfg(test)]").next().unwrap();
-                assert!(!fora_dos_testes.contains(cmd), "{cmd}");
+    fn a_leitura_nunca_tem_comando_de_acao_e_so_a_acao_chama_agir() {
+        let fora_dos_testes = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
+        // A ferramenta de leitura (M5.2) segue só lendo.
+        for cmd in ["\"click\"", "\"double-click\"", "\"set-value\"", "\"press\"", "\"mouse-click\"", "\"--headed\"", ".agir("] {
+            assert!(!fora_dos_testes(include_str!("leitura.rs")).contains(cmd), "{cmd}");
+        }
+        // Os comandos de ação só existem em `agir` (adaptador) e quem o chama é `acao.rs`.
+        for src in [include_str!("autorizacao.rs"), include_str!("bloqueio.rs"), include_str!("resultado.rs"), include_str!("mod.rs")] {
+            assert!(!fora_dos_testes(src).contains(".agir("));
+        }
+        // Nenhum caminho por coordenada: a ação só age em controle com referência.
+        for src in [include_str!("adaptador.rs"), include_str!("acao.rs")] {
+            let src = fora_dos_testes(src);
+            for cmd in ["mouse-click", "mouse-move", "--xy", "\"drag\"", "\"hover\""] {
+                assert!(!src.contains(cmd), "{cmd}");
             }
         }
     }

@@ -1,6 +1,6 @@
-// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3): a chave geral "Pode controlar este PC" (desligada),
-// a situação do Agent Desktop e a lista de aplicativos autorizados (vazia). Nesta versão o Lumen só LÊ
-// a tela; nada clica nem digita. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
+// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7): a chave geral "Pode controlar este PC" (desligada),
+// a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen sempre recusa.
+// Cada clique e digitação só acontece depois do clique do dono no cartão do chat. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
 import { clear, h } from "../../views/dom";
@@ -22,7 +22,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "computador",
       t("PC control"),
-      t("Lumen reads the windows of the apps you authorize, through accessibility. This version only reads: it does not click or type. Everything starts off."),
+      t("Lumen reads, clicks and types in the apps you authorize, through accessibility, and only after you approve each request on the card. Everything starts off."),
       [],
       true,
     ),
@@ -48,14 +48,14 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function master(): HTMLElement {
     if (asking && !config.ligado) {
       return card(
-        h("div", { class: "hub-note", text: t("Turn on \"Can control this PC\"? Lumen will be able to read the windows of the apps on the list below. You can turn it off here at any time.") }),
+        h("div", { class: "hub-note", text: t("Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.") }),
         h("div", { class: "av-actions" },
           button(t("Yes, turn on"), () => void ComputadorBridge.ligar(true).then(show), "primary", true),
           button(t("Cancel"), () => { asking = false; draw(); }, "", true)),
       );
     }
     return card(
-      row(t("Can control this PC"), t("Master switch. While it is off, Lumen reads nothing from the screen, even in authorized apps."),
+      row(t("Can control this PC"), t("Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps."),
         toggle(config.ligado, (on) => {
           if (on) { asking = true; draw(); } else void ComputadorBridge.ligar(false).then(show);
         })),
@@ -81,6 +81,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     c.append(divider(), h("div", { class: "av-actions" }, input, button(t("Add"), add, "primary", true)));
+    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.") }));
     return c;
   }
 

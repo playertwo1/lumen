@@ -57,7 +57,7 @@ fn erro(e: ErroAdaptador) -> ToolError {
 }
 
 /// Campo que guarda segredo: pelo papel, pelos estados ou por um marcador do próprio nó.
-fn protegido(no: &Value) -> bool {
+pub(super) fn protegido(no: &Value) -> bool {
     let tem = |s: &str| {
         let s = s.to_lowercase();
         s.contains("password") || s.contains("senha") || s.contains("secure") || s.contains("protected")

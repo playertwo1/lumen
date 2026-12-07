@@ -391,6 +391,20 @@ API key), and change the port of Coucou's webhook (47823).
   opens WhatsApp Web in the browser, at the same chat.
 - You type the path to your own GOWA binary instead of picking it.
 
+## Controle do PC (Lumen, Windows)
+
+O Lumen pode ler, clicar e digitar em aplicativos que você autorizar, pela acessibilidade do Windows, usando o [Agent Desktop](https://github.com/lahfir/agent-desktop) (instalado à parte; sem ele nada é tentado). Tudo vem **desligado**:
+
+- **Chave geral.** Em **Ajustes → Controle do PC**, "Pode controlar este PC" começa desligada e pede uma confirmação ao ligar. Desligar vale na hora, até no meio de uma sequência.
+- **Lista de aplicativos.** Começa vazia. Aplicativo fora da lista é recusado com explicação; só você acrescenta nomes.
+- **Só no chat do Lumen.** A ferramenta `agir_na_tela` (risco médio) mostra no cartão todos os passos, de 1 a 8, com o texto inteiro que será digitado, e só age depois do seu clique, a cada pedido ("sempre permitir" não vale para ela). Ela não existe para os agentes externos (MCP) nem para as rotinas.
+- **Sem tomar o mouse.** Tenta primeiro a acessibilidade; mouse e teclado reais só se o controle não aceitar, e o resultado diz a via usada. Nunca clica por coordenada: controle que ela não enxerga é "não consigo ver este controle".
+- **Confirma o efeito.** Depois de cada passo lê a tela de novo; só "efeito confirmado" conta como sucesso. Um passo que falha encerra a sequência; o botão de cancelar do chat interrompe entre os passos; só uma sequência roda por vez. A ilha mostra "passo N de M".
+- **O que recusa sempre**, mesmo em aplicativo autorizado: campo de senha, diálogo de credenciais, janela de elevação do Windows (UAC), janela de administrador e qualquer conteúdo do cofre de segredos do Lumen digitado em qualquer campo.
+- **Registro.** Só a ferramenta, a hora, o risco e o resultado; nunca o texto digitado nem o conteúdo da tela.
+
+Os cenários de teste real (Bloco de Notas e Calculadora) estão no [plano da J15](../docs/superpowers/plans/2026-12-06-j15-computer-use.md).
+
 ## Novas versões
 
 O Lumen avisa quando uma nova versão está disponível e, no Windows, pode instalar a atualização em um clique. Nenhuma consulta é feita ao GitHub antes da sua autorização. Cerca de 30 segundos após a abertura, o app pergunta se pode avisar sobre novas versões; se você não responder, pergunta novamente no máximo uma vez por dia, sem cobrir uma permissão ou pergunta pendente. O mesmo controle e a opção **Verificar agora** ficam em **Ajustes → Geral → Atualizações**.

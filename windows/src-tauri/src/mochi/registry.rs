@@ -249,6 +249,8 @@ impl ToolRegistry {
         crate::delegar::register(&mut registry);
         // J15 (M5.2): `ler_tela`. Risco baixo, só leitura; só no chat do Lumen (capacidade própria).
         crate::computer_use::leitura::register(&mut registry);
+        // J15 (M5.4 a M5.7): `agir_na_tela`. Risco médio fixo, cartão e clique do dono; só no chat do Lumen.
+        crate::computer_use::acao::register(&mut registry);
         registry
     }
 

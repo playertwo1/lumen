@@ -1653,6 +1653,7 @@ pub fn run() {
             mochi::setup(&handle);
             rotinas::start(&handle);
             delegar::setup(&handle);
+            computer_use::acao::setup(&handle);
             esp32_bridge::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
