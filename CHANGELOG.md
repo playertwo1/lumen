@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows 0.7.56 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne a PR #91.
+
+- **Conversas, resposta e Excluir no painel grande:** a aba Conversas lista as mesmas conversas do cartão pequeno do WhatsApp (lidas ou não), com aviso quando o WhatsApp está desconectado. Dá para responder pelo painel com o botão Enviar, que só envia no clique, e a conversa aberta mostra as mensagens novas e a resposta enviada. Os e-mails não lidos da caixa ganham Excluir em dois cliques, com Desfazer.
+
 ## Windows 0.7.55 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne a PR #89.
