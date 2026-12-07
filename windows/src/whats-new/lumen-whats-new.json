@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.7.54",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Sessão delegada no quadro" },
+          "detail": { "pt-BR": "A sessão que o chat delega aparece no quadro e vai para Feito sozinha." }
+        },
+        {
+          "icon": "update",
+          "title": { "pt-BR": "Painel das não lidas" },
+          "detail": { "pt-BR": "O painel grande lista as conversas e e-mails da pílula, mesmo com o quadro vazio." }
+        }
+      ]
+    },
+    {
       "version": "0.7.53",
       "items": [
         {
