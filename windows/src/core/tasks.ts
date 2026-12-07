@@ -113,10 +113,6 @@ export interface TasksSnapshot {
   sync?: TaskSyncStatus;
 }
 
-export function isTaskItemSynced(sync: TaskSyncStatus | undefined, itemId: string): boolean {
-  return Boolean(sync && sync.state === "synced" && !(sync.unsynced_item_ids ?? []).includes(itemId));
-}
-
 export interface TaskReminderPayload {
   id: string;
   text: string;
