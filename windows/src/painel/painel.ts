@@ -22,7 +22,7 @@ import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { WHATSAPP_ID, WhatsApp, lastMessages, preview, previewParts, type WaConversation } from "../core/whatsapp";
+import { WHATSAPP_ID, WhatsApp, canSend, lastMessages, preview, previewParts, sendErrorLabel, type WaConversation } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -56,6 +56,7 @@ import {
   triageTag,
   unreadMails,
   whatsappCards,
+  whatsappLinkWarning,
   whatsappNote,
   TRIAGE_FILTERS,
   type AgentRow,
@@ -129,9 +130,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let waSelected: string | null = null;
   let waMessages: PanelMessages | null = null;
   let waDraft = "";
+  /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
+  let waReply = "";
+  /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
+  let waOpened: string | null = null;
   let mailSelected: string | null = null;
   let mailBody: MailBody | null = null;
   let mailError: string | null = null;
+  /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
+  const deletedLive = new Set<string>();
   /** O que o painel de e-mail mostra à direita: a mensagem, o resumo da caixa ou a triagem. */
   let mailMode: "message" | "summary" | "triage" = "message";
   let summary: InboxSummaryResult | null = null;
@@ -151,6 +158,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let shownAt = 0;
   let agentsKey = "";
   let pillsKey = "";
+  /** O que a aba Conversas mostra da ligação do WhatsApp, e se há uma mudança esperando o campo de resposta largar o foco. */
+  let waKey = "";
+  let waDirty = false;
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
@@ -192,7 +202,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       waSelected = wa[0] ?? null;
       waMessages = null;
       waDraft = "";
+      waReply = "";
     }
+    if (waOpened && LIVE_PREFIX + waOpened !== waSelected) markOpen(null);
     const mail = [...mailCards(board).map((c) => c.id), ...liveMail().map(mailLiveId)];
     if (!mail.some((id) => id === mailSelected)) {
       mailSelected = mail[0] ?? null;
@@ -252,7 +264,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function liveMail(): MailMessage[] {
-    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(board));
+    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(board))
+      .filter((m) => !deletedLive.has(mailLiveId(m)));
   }
 
   function waLiveId(c: WaConversation): string {
@@ -484,17 +497,70 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  /** Abre (marca como lida) a conversa da ligação, ou fecha a que estava aberta. */
+  function markOpen(chat: string | null) {
+    if (waOpened === chat) return;
+    if (waOpened) void Bridge.whatsappClose(waOpened);
+    waOpened = chat;
+    if (chat) void Bridge.whatsappOpen(chat);
+  }
+
+  /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
+  async function sendLive(conv: WaConversation) {
+    const text = waReply;
+    if (WhatsApp.view.link.state !== "connected" || !canSend(text, WhatsApp.view.sending)) return;
+    const sent = await Bridge.whatsappSend(conv.id, text);
+    if (!shown) return;
+    if (sent) {
+      if (waReply === text) waReply = "";
+      setFlash("");
+    } else if (!WhatsApp.view.sendError) {
+      setFlash("Não foi possível enviar a mensagem.");
+    }
+    draw();
+  }
+
+  function liveReplyView(conv: WaConversation): HTMLElement {
+    const connected = WhatsApp.view.link.state === "connected";
+    const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": "Responder no WhatsApp", spellcheck: true }) as HTMLTextAreaElement;
+    field.value = waReply;
+    const send = actionButton("Enviar", () => void sendLive(conv), "primary", undefined, true);
+    const sync = () => {
+      waReply = field.value;
+      send.disabled = !connected || !canSend(waReply, WhatsApp.view.sending);
+    };
+    field.addEventListener("input", sync);
+    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
+    field.addEventListener("blur", (e) => {
+      const next = (e as FocusEvent).relatedTarget as Node | null;
+      if (waDirty && shown && !(next && body.contains(next))) {
+        keepSelection();
+        draw();
+      }
+    });
+    sync();
+    const box = h("div", { class: "pn-suggest" },
+      h("div", { class: "pn-suggest-main" }, field),
+      h("div", { class: "pn-suggest-side" }, send),
+    );
+    const err = WhatsApp.view.sendError;
+    const note = connected ? (err ? sendErrorLabel(err) : null) : whatsappLinkWarning(WhatsApp.view);
+    return h("div", {}, box, note ? h("div", { class: connected ? "pn-error" : "pn-small", role: connected ? "alert" : "status", text: note }) : null);
+  }
+
   function drawWhatsapp(): HTMLElement {
     const cards = whatsappCards(board);
     const live = liveWa();
     const why = whatsappNote(board);
     if (!loadedOnce) return empty(t("Loading…"));
-    if ((!board?.available || cards.length === 0) && live.length === 0) return empty(why ?? "");
+    if (cards.length === 0 && live.length === 0) return empty(why ?? t("No conversation is waiting for you."));
     const rows = cards.map((c) =>
       listRow(c.id === waSelected, () => {
         waSelected = c.id;
         waMessages = null;
         waDraft = "";
+        waReply = "";
+        markOpen(null);
         draw();
         void loadMessages();
       },
@@ -503,20 +569,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ));
     for (const c of live) {
       const last = c.messages[c.messages.length - 1];
-      const news = `${c.unread} ${c.unread === 1 ? "nova" : "novas"}`;
+      const news = c.unread > 0 ? `${c.unread} ${c.unread === 1 ? "nova" : "novas"}` : "";
+      const line = last ? (news ? `${news} · ${preview(last, c.isGroup)}` : preview(last, c.isGroup)) : news;
       rows.push(listRow(waLiveId(c) === waSelected, () => {
         waSelected = waLiveId(c);
         waMessages = null;
         waDraft = "";
+        waReply = "";
+        markOpen(c.id);
         draw();
       },
       h("div", { class: "pn-row-title", text: c.name }),
-      h("div", { class: "pn-row-sub", text: last ? `${news} · ${preview(last, c.isGroup)}` : news }),
+      h("div", { class: "pn-row-sub", text: line }),
       ));
     }
     const card = cards.find((c) => c.id === waSelected) ?? null;
     const conv = card ? null : live.find((c) => waLiveId(c) === waSelected) ?? null;
-    const list = pane("WhatsApp", ICONS.bubbleRound, h("div", { class: "pn-rows" }, ...rows));
+    const warning = whatsappLinkWarning(WhatsApp.view);
+    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, h("div", { class: "pn-rows" }, ...rows));
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
       detail.append(h("div", { class: "pn-title", text: card.title }), messagesView());
@@ -524,11 +594,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const draft = draftView(card);
       if (draft) detail.append(draft);
     } else if (conv) {
-      detail.append(
-        h("div", { class: "pn-title", text: conv.name }),
-        liveMessagesView(conv),
-        h("div", { class: "pn-small", text: "Esta conversa ainda não está no quadro: responda pelo cartão do WhatsApp na ilha." }),
-      );
+      detail.append(h("div", { class: "pn-title", text: conv.name }), liveMessagesView(conv), liveReplyView(conv));
     } else {
       detail.append(empty(t("Choose a conversation.")));
     }
@@ -634,6 +700,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${mailBody.attachments.join(", ")}` }));
     }
     out.push(h("div", { class: "pn-actions" },
+      deleteButton(() => void deleteLiveMail(m)),
       actionButton(t("Open"), () => void openLiveMail(m)),
       actionButton(t("Reply as draft"), () => void replyLiveMail(m), "primary"),
     ));
@@ -854,6 +921,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw() {
+    waDirty = false;
     drawTabs();
     drawPills();
     drawFlash();
@@ -868,6 +936,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function select(next: PainelArea) {
     area = next;
+    if (next !== "whatsapp") markOpen(null);
     setFlash("");
     draw();
     if (next === "email") void loadMailBody();
@@ -922,6 +991,37 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     mailBody = null;
     setFlash(t("Moved to Deleted items."), () => void undeleteMail());
     await refresh();
+  }
+
+  /** Excluir um e-mail não lido da caixa: vai para Excluídos (dá para desfazer) e sai da lista. */
+  async function deleteLiveMail(m: MailMessage) {
+    try {
+      await MailBridge.actChecked(m, "delete");
+    } catch (err) {
+      return setFlash(String(err instanceof Error ? err.message : err));
+    }
+    if (!shown) return;
+    const id = mailLiveId(m);
+    deletedLive.add(id);
+    mailSelected = null;
+    mailBody = null;
+    keepSelection();
+    setFlash(t("Moved to Deleted items."), () => void undeleteLiveMail(m));
+    draw();
+    void loadMailBody();
+  }
+
+  async function undeleteLiveMail(m: MailMessage) {
+    try {
+      await MailBridge.actChecked(m, "undelete");
+    } catch (err) {
+      return setFlash(String(err instanceof Error ? err.message : err));
+    }
+    if (!shown) return;
+    deletedLive.delete(mailLiveId(m));
+    setFlash(t("Back in the inbox."));
+    keepSelection();
+    draw();
   }
 
   async function undeleteMail() {
@@ -1050,6 +1150,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     waMessages = null;
     waSelected = null;
     waDraft = "";
+    waReply = "";
+    markOpen(null);
+    deletedLive.clear();
     mailSelected = null;
     mailBody = null;
     mailError = null;
@@ -1065,6 +1168,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     shownFor = null;
     agentsKey = "";
     pillsKey = "";
+    waKey = "";
+    waDirty = false;
     clear(body);
     clear(pills);
     clear(tabs);
@@ -1098,6 +1203,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         keepSelection();
         if (area === "agentes") draw();
         else drawTabs();
+      }
+      // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
+      const wa = WhatsApp.view;
+      const waNow = JSON.stringify([
+        wa.link.state, wa.sending, wa.sendError,
+        wa.conversations.map((c) => {
+          const last = c.messages[c.messages.length - 1];
+          return [c.id, c.unread, c.messages.length, last?.id ?? null, last?.date ?? null];
+        }),
+      ]);
+      if (waNow !== waKey) {
+        waKey = waNow;
+        if (area === "whatsapp") {
+          // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
+          if (typing()) waDirty = true;
+          else {
+            keepSelection();
+            draw();
+          }
+        }
       }
     },
     area: () => area,
