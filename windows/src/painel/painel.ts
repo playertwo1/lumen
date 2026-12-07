@@ -118,61 +118,102 @@ export interface PainelHandle {
   focus(): void;
 }
 
+/** O que o painel guarda enquanto está à mostra: escondê-lo recomeça de initialState(). */
+interface PainelState {
+  board: KanbanBoard | null;
+  mailState: MailState | null;
+  loadedOnce: boolean;
+  waSelected: string | null;
+  waMessages: PanelMessages | null;
+  waDraft: string;
+  /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
+  waReply: string;
+  mailSelected: string | null;
+  mailBody: MailBody | null;
+  mailError: string | null;
+  /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
+  mailFailed: string | null;
+  /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
+  deletedLive: Set<string>;
+  /** O que o painel de e-mail mostra à direita: a mensagem, o resumo da caixa ou a triagem. */
+  mailMode: "message" | "summary" | "triage";
+  summary: InboxSummaryResult | null;
+  triage: ClassifyResult | null;
+  triageFilter: TriageFilter;
+  mailBusy: "summary" | "triage" | null;
+  agentSelected: string | null;
+  /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
+  proposals: Proposta[];
+  flashText: string;
+  flashUndo: (() => void) | null;
+  /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
+  shownFor: string | null;
+  agentsKey: string;
+  pillsKey: string;
+  /** O que a aba Conversas mostra da ligação do WhatsApp, e se há uma mudança esperando o campo de resposta largar o foco. */
+  waKey: string;
+  waDirty: boolean;
+  /** O envio de uma resposta da ligação em andamento (o segundo clique rápido não envia de novo). */
+  sendingLive: boolean;
+  liveSendBtn: HTMLButtonElement | null;
+  refreshKey: string;
+  /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
+  messagesKey: string;
+  /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
+  scrollEnd: boolean;
+}
+
+function initialState(): PainelState {
+  return {
+    board: null,
+    mailState: null,
+    loadedOnce: false,
+    waSelected: null,
+    waMessages: null,
+    waDraft: "",
+    waReply: "",
+    mailSelected: null,
+    mailBody: null,
+    mailError: null,
+    mailFailed: null,
+    deletedLive: new Set<string>(),
+    mailMode: "message",
+    summary: null,
+    triage: null,
+    triageFilter: "todas",
+    mailBusy: null,
+    agentSelected: null,
+    proposals: [],
+    flashText: "",
+    flashUndo: null,
+    shownFor: null,
+    agentsKey: "",
+    pillsKey: "",
+    waKey: "",
+    waDirty: false,
+    sendingLive: false,
+    liveSendBtn: null,
+    refreshKey: "",
+    messagesKey: "",
+    scrollEnd: true,
+  };
+}
+
 export function buildPainel(actions: PainelActions): PainelHandle {
   let area: PainelArea = "whatsapp";
   let shown = false;
   let timer: number | null = null;
+  let st = initialState();
 
-  let board: KanbanBoard | null = null;
-  let mailState: MailState | null = null;
-  let loadedOnce = false;
 
-  let waSelected: string | null = null;
-  let waMessages: PanelMessages | null = null;
-  let waDraft = "";
-  /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
-  let waReply = "";
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
   let waOpened: string | null = null;
-  let mailSelected: string | null = null;
-  let mailBody: MailBody | null = null;
-  let mailError: string | null = null;
-  /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
-  let mailFailed: string | null = null;
-  /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
-  const deletedLive = new Set<string>();
-  /** O que o painel de e-mail mostra à direita: a mensagem, o resumo da caixa ou a triagem. */
-  let mailMode: "message" | "summary" | "triage" = "message";
-  let summary: InboxSummaryResult | null = null;
-  let triage: ClassifyResult | null = null;
-  let triageFilter: TriageFilter = "todas";
-  let mailBusy: "summary" | "triage" | null = null;
-  let agentSelected: string | null = null;
-  /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
-  let proposals: Proposta[] = [];
   /** O motivo de uma publicação que não saiu, no cartão em que o dono clicou. */
   let proposalError: { id: string; text: string } | null = null;
-  let flashText = "";
-  let flashUndo: (() => void) | null = null;
   let busy = false;
-  /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
-  let shownFor: string | null = null;
   let shownAt = 0;
-  let agentsKey = "";
-  let pillsKey = "";
-  /** O que a aba Conversas mostra da ligação do WhatsApp, e se há uma mudança esperando o campo de resposta largar o foco. */
-  let waKey = "";
-  let waDirty = false;
-  /** O envio de uma resposta da ligação em andamento (o segundo clique rápido não envia de novo). */
-  let sendingLive = false;
-  let liveSendBtn: HTMLButtonElement | null = null;
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
-  let refreshKey = "";
-  /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
-  let messagesKey = "";
-  /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
-  let scrollEnd = true;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
 
@@ -200,16 +241,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const seq = ++refreshSeq;
     const [b, ms, pr] = await Promise.all([PainelBridge.board(), PainelBridge.mailState(), AjudantesBridge.propostas()]);
     if (!shown || seq !== refreshSeq) return;
-    if (b.ok) board = b.value;
-    proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
-    mailState = ms.ok ? ms.value : null;
-    const first = !loadedOnce;
-    loadedOnce = true;
+    if (b.ok) st.board = b.value;
+    st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    st.mailState = ms.ok ? ms.value : null;
+    const first = !st.loadedOnce;
+    st.loadedOnce = true;
     withRows(keepSelection);
     // Só redesenha se os dados mudaram; quem está digitando a resposta não perde o cursor com a leitura de fundo.
-    const key = JSON.stringify([board, mailState, proposals]);
-    const changed = first || key !== refreshKey;
-    refreshKey = key;
+    const key = JSON.stringify([st.board, st.mailState, st.proposals]);
+    const changed = first || key !== st.refreshKey;
+    st.refreshKey = key;
     if (changed && !typing()) draw();
     await Promise.all([loadMessages(), loadMailBody()]);
   }
@@ -225,24 +266,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function keepSelection() {
-    const wa = [...whatsappCards(board).map((c) => c.id), ...liveWa().map(waLiveId)];
-    if (!wa.some((id) => id === waSelected)) {
-      waSelected = wa[0] ?? null;
-      scrollEnd = true;
-      messagesKey = "";
-      waMessages = null;
-      waDraft = "";
-      waReply = "";
+    const wa = [...whatsappCards(st.board).map((c) => c.id), ...liveWa().map(waLiveId)];
+    if (!wa.some((id) => id === st.waSelected)) {
+      st.waSelected = wa[0] ?? null;
+      st.scrollEnd = true;
+      st.messagesKey = "";
+      st.waMessages = null;
+      st.waDraft = "";
+      st.waReply = "";
     }
-    if (waOpened && LIVE_PREFIX + waOpened !== waSelected) markOpen(null);
-    const mail = [...mailCards(board).map((c) => c.id), ...liveMail().map(mailLiveId)];
-    if (!mail.some((id) => id === mailSelected)) {
-      mailSelected = mail[0] ?? null;
-      mailBody = null;
-      mailError = null;
+    if (waOpened && LIVE_PREFIX + waOpened !== st.waSelected) markOpen(null);
+    const mail = [...mailCards(st.board).map((c) => c.id), ...liveMail().map(mailLiveId)];
+    if (!mail.some((id) => id === st.mailSelected)) {
+      st.mailSelected = mail[0] ?? null;
+      st.mailBody = null;
+      st.mailError = null;
     }
     const rows = roundRows ?? currentRows();
-    if (!rows.some((r) => r.id === agentSelected) && !proposals.some((p) => p.id === agentSelected)) agentSelected = rows[0]?.id ?? proposals[0]?.id ?? null;
+    if (!rows.some((r) => r.id === st.agentSelected) && !st.proposals.some((p) => p.id === st.agentSelected)) st.agentSelected = rows[0]?.id ?? st.proposals[0]?.id ?? null;
   }
 
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
@@ -258,62 +299,62 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadMessages() {
-    const card = whatsappCards(board).find((c) => c.id === waSelected);
+    const card = whatsappCards(st.board).find((c) => c.id === st.waSelected);
     if (!card) return;
     const r = await PainelBridge.messages(card);
-    if (!shown || waSelected !== card.id) return;
+    if (!shown || st.waSelected !== card.id) return;
     const key = r.ok ? JSON.stringify(r.value) : "";
-    const same = waMessages !== null && r.ok && key === messagesKey;
-    waMessages = r.ok ? r.value : null;
-    messagesKey = key;
+    const same = st.waMessages !== null && r.ok && key === st.messagesKey;
+    st.waMessages = r.ok ? r.value : null;
+    st.messagesKey = key;
     if (!r.ok) setFlash(r.error);
     if (same) return;
     // A conversa só rola para o fim quando chega mensagem nova.
-    scrollEnd = true;
+    st.scrollEnd = true;
     if (!typing()) draw();
   }
 
   async function loadMailBody() {
-    if (mailBody) return;
-    const card = mailCards(board).find((c) => c.id === mailSelected);
+    if (st.mailBody) return;
+    const card = mailCards(st.board).find((c) => c.id === st.mailSelected);
     if (!card) return loadLiveMailBody();
-    if (mailFailed === card.id) return;
+    if (st.mailFailed === card.id) return;
     const r = await PainelBridge.mailDetail(card);
-    if (!shown || mailSelected !== card.id) return;
+    if (!shown || st.mailSelected !== card.id) return;
     if (r.ok) {
-      mailBody = r.value;
-      mailError = null;
-      mailFailed = null;
+      st.mailBody = r.value;
+      st.mailError = null;
+      st.mailFailed = null;
     } else {
-      mailBody = null;
-      mailError = r.error;
-      mailFailed = card.id;
+      st.mailBody = null;
+      st.mailError = r.error;
+      st.mailFailed = card.id;
     }
     if (area === "email" && !typing()) draw();
   }
 
   /** O corpo de um e-mail não lido que ainda não está no quadro (vem direto da caixa). */
   async function loadLiveMailBody() {
-    const m = liveMail().find((x) => mailLiveId(x) === mailSelected);
+    const m = liveMail().find((x) => mailLiveId(x) === st.mailSelected);
     if (!m) return;
-    if (mailFailed === mailLiveId(m)) return;
+    if (st.mailFailed === mailLiveId(m)) return;
     const r = await MailBridge.detail(m);
-    if (!shown || mailSelected !== mailLiveId(m)) return;
-    mailBody = r;
-    mailError = r ? null : "Não foi possível ler este e-mail.";
-    mailFailed = r ? null : mailLiveId(m);
+    if (!shown || st.mailSelected !== mailLiveId(m)) return;
+    st.mailBody = r;
+    st.mailError = r ? null : "Não foi possível ler este e-mail.";
+    st.mailFailed = r ? null : mailLiveId(m);
     if (area === "email" && !typing()) draw();
   }
 
   // ── O que a pílula conta e o quadro ainda não tem ──
 
   function liveWa(): WaConversation[] {
-    return liveChats(WhatsApp.view, whatsappCards(board));
+    return liveChats(WhatsApp.view, whatsappCards(st.board));
   }
 
   function liveMail(): MailMessage[] {
-    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(board))
-      .filter((m) => !deletedLive.has(mailLiveId(m)));
+    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(st.board))
+      .filter((m) => !st.deletedLive.has(mailLiveId(m)));
   }
 
   function waLiveId(c: WaConversation): string {
@@ -352,18 +393,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // ── Desenho ──
 
   function setFlash(text: string, undo: (() => void) | null = null) {
-    flashText = text;
-    flashUndo = undo;
+    st.flashText = text;
+    st.flashUndo = undo;
     drawFlash();
   }
 
   function drawFlash() {
     clear(flash);
-    flash.classList.toggle("on", flashText !== "");
-    if (!flashText) return;
-    flash.append(flashText);
-    if (flashUndo) {
-      const undo = flashUndo;
+    flash.classList.toggle("on", st.flashText !== "");
+    if (!st.flashText) return;
+    flash.append(st.flashText);
+    if (st.flashUndo) {
+      const undo = st.flashUndo;
       flash.append(h("button", { type: "button", class: "pn-link", text: t("Undo"), onclick: () => undo() }));
     }
   }
@@ -399,8 +440,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawPills() {
     const tasks = State.otherTasks.slice(0, 4);
     const key = tasks.map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`).join("|");
-    if (key === pillsKey) return;
-    pillsKey = key;
+    if (key === st.pillsKey) return;
+    st.pillsKey = key;
     clear(pills);
     for (const x of tasks) {
       const pill = buildPill(x, () => pickPill(x));
@@ -423,7 +464,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (x.id === WHATSAPP_ID) return select("whatsapp");
     const rows = currentRows();
     if (rows.some((r) => r.id === x.id)) {
-      agentSelected = x.id;
+      st.agentSelected = x.id;
       select("agentes");
     }
   }
@@ -486,12 +527,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function messagesView(): HTMLElement {
     const list = h("div", { class: "pn-messages", "aria-live": "polite" });
-    if (!waMessages) {
+    if (!st.waMessages) {
       list.append(empty(t("Loading…")));
       return list;
     }
-    if (waMessages.more) list.append(h("div", { class: "pn-more", text: waMessages.more }));
-    for (const m of waMessages.messages) {
+    if (st.waMessages.more) list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
+    for (const m of st.waMessages.messages) {
       const who = m.fromMe ? t("You") : m.from || "?";
       list.append(h("div", { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
         h("div", { class: "pn-bubble", text: m.text }),
@@ -522,16 +563,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const why = statusNote(card);
       return why ? h("div", { class: "pn-suggest note", text: why }) : null;
     }
-    if (!waDraft) waDraft = draft;
+    if (!st.waDraft) st.waDraft = draft;
     const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": t("Suggested reply"), spellcheck: false }) as HTMLTextAreaElement;
-    field.value = waDraft;
-    const approve = actionButton(t("Approve"), () => void approveCard(card, waDraft), "primary");
+    field.value = st.waDraft;
+    const approve = actionButton(t("Approve"), () => void approveCard(card, st.waDraft), "primary");
     const sync = () => {
-      waDraft = field.value;
-      approve.disabled = !canApprove(card, waDraft) || busy;
+      st.waDraft = field.value;
+      approve.disabled = !canApprove(card, st.waDraft) || busy;
     };
     field.addEventListener("input", sync);
-    approve.disabled = !canApprove(card, waDraft) || busy;
+    approve.disabled = !canApprove(card, st.waDraft) || busy;
     return h("div", { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" },
         h("div", { class: "pn-suggest-title" }, svg(PATHS.sparkle, 18, { fill: "currentColor" }), h("span", { text: t("Suggested reply") })),
@@ -555,15 +596,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
   async function sendLive(conv: WaConversation) {
-    const text = waReply;
-    if (sendingLive || !canSendNow(text)) return;
-    sendingLive = true;
-    if (liveSendBtn) liveSendBtn.disabled = true;
+    const text = st.waReply;
+    if (st.sendingLive || !canSendNow(text)) return;
+    st.sendingLive = true;
+    if (st.liveSendBtn) st.liveSendBtn.disabled = true;
     let sent: boolean | null;
     try {
-      sent = (await sendReply(conv.id, text, () => shown && waReply === text, () => { waReply = ""; })) ?? null;
+      sent = (await sendReply(conv.id, text, () => shown && st.waReply === text, () => { st.waReply = ""; })) ?? null;
     } finally {
-      sendingLive = false;
+      st.sendingLive = false;
     }
     if (!shown) return;
     if (sent) {
@@ -577,18 +618,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function liveReplyView(conv: WaConversation): HTMLElement {
     const connected = WhatsApp.view.link.state === "connected";
     const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": "Responder no WhatsApp", spellcheck: true }) as HTMLTextAreaElement;
-    field.value = waReply;
+    field.value = st.waReply;
     const send = actionButton("Enviar", () => void sendLive(conv), "primary", undefined, true);
-    liveSendBtn = send;
+    st.liveSendBtn = send;
     const sync = () => {
-      waReply = field.value;
-      send.disabled = sendingLive || !connected || !canSend(waReply, WhatsApp.view.sending);
+      st.waReply = field.value;
+      send.disabled = st.sendingLive || !connected || !canSend(st.waReply, WhatsApp.view.sending);
     };
     field.addEventListener("input", sync);
     // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
     field.addEventListener("blur", (e) => {
       const next = (e as FocusEvent).relatedTarget as Node | null;
-      if (waDirty && shown && !(next && body.contains(next))) {
+      if (st.waDirty && shown && !(next && body.contains(next))) {
         keepSelection();
         draw();
       }
@@ -604,17 +645,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function drawWhatsapp(): HTMLElement {
-    const cards = whatsappCards(board);
+    const cards = whatsappCards(st.board);
     const live = liveWa();
-    const why = whatsappNote(board);
-    if (!loadedOnce) return empty(t("Loading…"));
+    const why = whatsappNote(st.board);
+    if (!st.loadedOnce) return empty(t("Loading…"));
     if (cards.length === 0 && live.length === 0) return empty(why ?? t("No conversation is waiting for you."));
     const rows = cards.map((c) =>
-      listRow(c.id === waSelected, () => {
-        waSelected = c.id;
-        waMessages = null;
-        waDraft = "";
-        waReply = "";
+      listRow(c.id === st.waSelected, () => {
+        st.waSelected = c.id;
+        st.waMessages = null;
+        st.waDraft = "";
+        st.waReply = "";
         markOpen(null);
         draw();
         void loadMessages();
@@ -626,11 +667,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const last = c.messages[c.messages.length - 1];
       const news = c.unread > 0 ? `${c.unread} ${c.unread === 1 ? "nova" : "novas"}` : "";
       const line = last ? (news ? `${news} · ${preview(last, c.isGroup)}` : preview(last, c.isGroup)) : news;
-      rows.push(listRow(waLiveId(c) === waSelected, () => {
-        waSelected = waLiveId(c);
-        waMessages = null;
-        waDraft = "";
-        waReply = "";
+      rows.push(listRow(waLiveId(c) === st.waSelected, () => {
+        st.waSelected = waLiveId(c);
+        st.waMessages = null;
+        st.waDraft = "";
+        st.waReply = "";
         markOpen(c.id);
         draw();
       },
@@ -638,8 +679,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-sub", text: line }),
       ));
     }
-    const card = cards.find((c) => c.id === waSelected) ?? null;
-    const conv = card ? null : live.find((c) => waLiveId(c) === waSelected) ?? null;
+    const card = cards.find((c) => c.id === st.waSelected) ?? null;
+    const conv = card ? null : live.find((c) => waLiveId(c) === st.waSelected) ?? null;
     const warning = whatsappLinkWarning(WhatsApp.view);
     const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, h("div", { class: "pn-rows" }, ...rows));
     const detail = h("div", { class: "pn-pane pn-detail" });
@@ -659,17 +700,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // ── E-mails ──
 
   function drawMail(): HTMLElement {
-    const cards = mailCards(board);
+    const cards = mailCards(st.board);
     const live = liveMail();
-    if (!loadedOnce) return empty(t("Loading…"));
-    const why = mailAreaNote(mailState, board);
+    if (!st.loadedOnce) return empty(t("Loading…"));
+    const why = mailAreaNote(st.mailState, st.board);
     if ((why !== null || cards.length === 0) && live.length === 0) return empty(why ?? t("No e-mail is waiting for you."));
     const rows = cards.map((c) =>
-      listRow(c.id === mailSelected && mailMode === "message", () => {
-        mailSelected = c.id;
-        mailBody = null;
-        mailError = null;
-        mailMode = "message";
+      listRow(c.id === st.mailSelected && st.mailMode === "message", () => {
+        st.mailSelected = c.id;
+        st.mailBody = null;
+        st.mailError = null;
+        st.mailMode = "message";
         draw();
         void loadMailBody();
       },
@@ -677,11 +718,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-sub", text: c.mail?.subject || c.title }),
       ));
     for (const m of live) {
-      rows.push(listRow(mailLiveId(m) === mailSelected && mailMode === "message", () => {
-        mailSelected = mailLiveId(m);
-        mailBody = null;
-        mailError = null;
-        mailMode = "message";
+      rows.push(listRow(mailLiveId(m) === st.mailSelected && st.mailMode === "message", () => {
+        st.mailSelected = mailLiveId(m);
+        st.mailBody = null;
+        st.mailError = null;
+        st.mailMode = "message";
         draw();
         void loadMailBody();
       },
@@ -689,18 +730,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-sub", text: m.subject }),
       ));
     }
-    const summaryBtn = actionButton(t("Summarize inbox"), () => void summarizeInbox(), "plain", PATHS.list, mailBusy !== null);
-    const triageBtn = actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, mailBusy !== null);
-    summaryBtn.classList.toggle("on", mailMode === "summary");
-    triageBtn.classList.toggle("on", mailMode === "triage");
+    const summaryBtn = actionButton(t("Summarize inbox"), () => void summarizeInbox(), "plain", PATHS.list, st.mailBusy !== null);
+    const triageBtn = actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, st.mailBusy !== null);
+    summaryBtn.classList.toggle("on", st.mailMode === "summary");
+    triageBtn.classList.toggle("on", st.mailMode === "triage");
     const tools = h("div", { class: "pn-tools" }, summaryBtn, triageBtn);
     const list = pane(t("Inbox"), ICONS.envelope, tools, h("div", { class: "pn-rows" }, ...rows));
     const detail = h("div", { class: "pn-pane pn-detail" });
-    if (mailMode === "summary") detail.append(...summaryView());
-    else if (mailMode === "triage") detail.append(...triageView());
+    if (st.mailMode === "summary") detail.append(...summaryView());
+    else if (st.mailMode === "triage") detail.append(...triageView());
     else {
-      const card = cards.find((c) => c.id === mailSelected) ?? null;
-      const message = card ? null : live.find((m) => mailLiveId(m) === mailSelected) ?? null;
+      const card = cards.find((c) => c.id === st.mailSelected) ?? null;
+      const message = card ? null : live.find((m) => mailLiveId(m) === st.mailSelected) ?? null;
       if (card) detail.append(...messageView(card));
       else if (message) detail.append(...liveMailView(message));
       else detail.append(empty(t("Choose an e-mail.")));
@@ -721,11 +762,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ),
     ];
     if (card.summary) out.push(h("div", { class: "pn-summary", text: card.summary }));
-    if (mailError) out.push(h("div", { class: "pn-error", role: "alert", text: mailError }));
-    else if (mailBody) out.push(h("div", { class: "pn-mail-body", text: mailBody.text }));
+    if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
+    else if (st.mailBody) out.push(h("div", { class: "pn-mail-body", text: st.mailBody.text }));
     else out.push(empty(t("Loading…")));
-    if (mailBody && mailBody.attachments.length > 0) {
-      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${mailBody.attachments.join(", ")}` }));
+    if (st.mailBody && st.mailBody.attachments.length > 0) {
+      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
     }
     out.push(h("div", { class: "pn-actions" },
       deleteButton(() => void deleteMail(card)),
@@ -748,11 +789,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       ),
     ];
-    if (mailError) out.push(h("div", { class: "pn-error", role: "alert", text: mailError }));
-    else if (mailBody) out.push(h("div", { class: "pn-mail-body", text: mailBody.text }));
+    if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
+    else if (st.mailBody) out.push(h("div", { class: "pn-mail-body", text: st.mailBody.text }));
     else out.push(empty(t("Loading…")));
-    if (mailBody && mailBody.attachments.length > 0) {
-      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${mailBody.attachments.join(", ")}` }));
+    if (st.mailBody && st.mailBody.attachments.length > 0) {
+      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
     }
     out.push(h("div", { class: "pn-actions" },
       deleteButton(() => void deleteLiveMail(m)),
@@ -763,15 +804,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function summaryView(): HTMLElement[] {
-    if (mailBusy === "summary") return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarizing the inbox…"))];
-    if (!summary) return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarize inbox"))];
+    if (st.mailBusy === "summary") return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarizing the inbox…"))];
+    if (!st.summary) return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarize inbox"))];
     const icons = [PATHS.flag, ICONS.taskCheck, PATHS.bell];
     const out: HTMLElement[] = [
       h("div", { class: "pn-title", text: t("Inbox summary") }),
-      h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(summary.count) }) }),
+      h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.summary.count) }) }),
     ];
     const sections = h("div", { class: "pn-sections" });
-    summarySections(summary.summary).forEach((s, i) => {
+    summarySections(st.summary.summary).forEach((s, i) => {
       const card = h("div", { class: "pn-section" }, svg(icons[i % icons.length], 22, { stroke: 1.7 }));
       const text = h("div", { class: "pn-section-text md" });
       if (s.title) text.append(h("div", { class: "pn-section-title", text: s.title }));
@@ -782,7 +823,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       sections.append(card);
     });
     out.push(sections);
-    for (const w of summary.warnings) out.push(h("div", { class: "pn-small", text: w }));
+    for (const w of st.summary.warnings) out.push(h("div", { class: "pn-small", text: w }));
     return out;
   }
 
@@ -800,14 +841,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function triageView(): HTMLElement[] {
     const head = h("div", { class: "pn-title", text: t("MailCraft triage") });
-    if (mailBusy === "triage") return [head, empty(t("Running the triage…"))];
-    if (!triage) return [head, empty(t("Run triage"))];
-    const out: HTMLElement[] = [head, h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(triage.items.length) }) })];
-    if (triage.note) out.push(h("div", { class: "pn-small", text: triage.note }));
+    if (st.mailBusy === "triage") return [head, empty(t("Running the triage…"))];
+    if (!st.triage) return [head, empty(t("Run triage"))];
+    const out: HTMLElement[] = [head, h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.triage.items.length) }) })];
+    if (st.triage.note) out.push(h("div", { class: "pn-small", text: st.triage.note }));
     out.push(h("div", { class: "pn-chips" }, ...TRIAGE_FILTERS.map((f) =>
-      h("button", { type: "button", class: f === triageFilter ? "pn-chip on" : "pn-chip", text: FILTER_NAMES[f](), onclick: () => { triageFilter = f; draw(); } }))));
+      h("button", { type: "button", class: f === st.triageFilter ? "pn-chip on" : "pn-chip", text: FILTER_NAMES[f](), onclick: () => { st.triageFilter = f; draw(); } }))));
     const list = h("div", { class: "pn-triage" });
-    for (const item of triageRows(triage.items, triageFilter)) {
+    for (const item of triageRows(st.triage.items, st.triageFilter)) {
       const tag = triageTag(item);
       const m = item.message;
       list.append(h("div", { class: "pn-triage-row" },
@@ -828,11 +869,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
-    if (why && proposals.length === 0) return empty(why);
+    if (why && st.proposals.length === 0) return empty(why);
     const list = rows.map((r) => {
       const status = sessionStatus(r);
-      const li = listRow(r.id === agentSelected, () => {
-        agentSelected = r.id;
+      const li = listRow(r.id === st.agentSelected, () => {
+        st.agentSelected = r.id;
         draw();
       },
       h("div", { class: "pn-row-title", text: r.name }),
@@ -842,17 +883,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       li.append(h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }));
       return li;
     });
-    const row = rows.find((r) => r.id === agentSelected) ?? null;
-    const proposal = proposals.find((p) => p.id === agentSelected) ?? null;
+    const row = rows.find((r) => r.id === st.agentSelected) ?? null;
+    const proposal = st.proposals.find((p) => p.id === st.agentSelected) ?? null;
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (row) detail.append(...agentDetail(row));
     else if (proposal) detail.append(...proposalDetail(proposal));
     else detail.append(empty(t("Choose a session.")));
-    if (proposals.length > 0) {
+    if (st.proposals.length > 0) {
       list.push(h("div", { class: "pn-row-sub", text: t("Helper proposals") }));
-      for (const p of proposals) {
-        list.push(listRow(p.id === agentSelected, () => {
-          agentSelected = p.id;
+      for (const p of st.proposals) {
+        list.push(listRow(p.id === st.agentSelected, () => {
+          st.agentSelected = p.id;
           draw();
         },
         h("div", { class: "pn-row-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
@@ -881,7 +922,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (p.estado === "awaiting") {
       const refresh = (r: { ok: boolean; value?: unknown }) => {
-        if (r.ok && Array.isArray(r.value)) proposals = r.value as Proposta[];
+        if (r.ok && Array.isArray(r.value)) st.proposals = r.value as Proposta[];
         draw();
       };
       const buttons: HTMLElement[] = [];
@@ -922,8 +963,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
     const inline = req !== null && !askedQuestion && req.coucouKind !== "mochi_tool";
-    if (req && req.requestId !== shownFor) {
-      shownFor = req.requestId;
+    if (req && req.requestId !== st.shownFor) {
+      st.shownFor = req.requestId;
       shownAt = performance.now();
     }
     card.append(h("div", { class: "pn-perm-head" }, svg(PATHS.bolt, 20, { fill: "currentColor" }), h("span", { text: askedQuestion ? stateLabel("question") : t("Permission requested") })));
@@ -976,7 +1017,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw() {
-    waDirty = false;
+    st.waDirty = false;
     const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
     drawTabs();
     drawPills();
@@ -986,8 +1027,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
-      thread.scrollTop = scrollEnd ? thread.scrollHeight : before;
-      scrollEnd = false;
+      thread.scrollTop = st.scrollEnd ? thread.scrollHeight : before;
+      st.scrollEnd = false;
     }
   }
 
@@ -997,8 +1038,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     area = next;
     if (next !== "whatsapp") markOpen(null);
     setFlash("");
-    mailFailed = null;
-    scrollEnd = true;
+    st.mailFailed = null;
+    st.scrollEnd = true;
     draw();
     if (next === "email") void loadMailBody();
     if (next === "whatsapp") void loadMessages();
@@ -1013,9 +1054,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     busy = false;
     if (!shown) return;
     if (r.ok) {
-      board = r.value;
+      st.board = r.value;
       setFlash(t("Approval Gate opened. Approve the sending there."));
-      waDraft = "";
+      st.waDraft = "";
       keepSelection();
       draw();
     } else {
@@ -1048,8 +1089,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const r = await PainelBridge.mailDelete(card);
     if (!shown) return;
     if (!r.ok) return setFlash(r.error);
-    mailSelected = null;
-    mailBody = null;
+    st.mailSelected = null;
+    st.mailBody = null;
     setFlash(t("Moved to Deleted items."), () => void undeleteMail());
     await refresh();
   }
@@ -1063,9 +1104,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (!shown) return;
     const id = mailLiveId(m);
-    deletedLive.add(id);
-    mailSelected = null;
-    mailBody = null;
+    st.deletedLive.add(id);
+    st.mailSelected = null;
+    st.mailBody = null;
     keepSelection();
     setFlash(t("Moved to Deleted items."), () => void undeleteLiveMail(m));
     draw();
@@ -1079,7 +1120,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return setFlash(String(err instanceof Error ? err.message : err));
     }
     if (!shown) return;
-    deletedLive.delete(mailLiveId(m));
+    st.deletedLive.delete(mailLiveId(m));
     setFlash(t("Back in the inbox."));
     keepSelection();
     draw();
@@ -1093,9 +1134,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function summarizeInbox() {
-    if (mailBusy) return;
-    mailMode = "summary";
-    mailBusy = "summary";
+    if (st.mailBusy) return;
+    st.mailMode = "summary";
+    st.mailBusy = "summary";
     setFlash("");
     draw();
     let result: InboxSummaryResult | null = null;
@@ -1105,18 +1146,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch (err) {
       failure = String(err instanceof Error ? err.message : err);
     }
-    mailBusy = null;
+    st.mailBusy = null;
     // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
     if (!shown) return;
-    summary = result;
+    st.summary = result;
     if (failure) setFlash(failure);
     draw();
   }
 
   async function runTriage() {
-    if (mailBusy) return;
-    mailMode = "triage";
-    mailBusy = "triage";
+    if (st.mailBusy) return;
+    st.mailMode = "triage";
+    st.mailBusy = "triage";
     setFlash("");
     draw();
     let result: ClassifyResult | null = null;
@@ -1126,9 +1167,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch (err) {
       failure = String(err instanceof Error ? err.message : err);
     }
-    mailBusy = null;
+    st.mailBusy = null;
     if (!shown) return;
-    triage = result;
+    st.triage = result;
     if (failure) setFlash(failure);
     draw();
   }
@@ -1143,15 +1184,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function deleteTriage(item: ClassifiedMail) {
-    if (!triage) return;
+    if (!st.triage) return;
     try {
       await MailBridge.actChecked(item.message, "delete");
     } catch (err) {
       return setFlash(String(err instanceof Error ? err.message : err));
     }
-    if (!shown || !triage) return;
-    const at = triage.items.findIndex((x) => messageId(x.message) === messageId(item.message));
-    if (at >= 0) triage = { ...triage, items: triage.items.filter((_, i) => i !== at) };
+    if (!shown || !st.triage) return;
+    const at = st.triage.items.findIndex((x) => messageId(x.message) === messageId(item.message));
+    if (at >= 0) st.triage = { ...st.triage, items: st.triage.items.filter((_, i) => i !== at) };
     setFlash(t("Moved to Deleted items."), () => void undeleteTriage(item, at));
     draw();
   }
@@ -1162,10 +1203,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch (err) {
       return setFlash(String(err instanceof Error ? err.message : err));
     }
-    if (!shown || !triage) return;
-    const items = [...triage.items];
+    if (!shown || !st.triage) return;
+    const items = [...st.triage.items];
     items.splice(Math.max(0, at), 0, item);
-    triage = { ...triage, items };
+    st.triage = { ...st.triage, items };
     setFlash(t("Back in the inbox."));
     draw();
   }
@@ -1208,7 +1249,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next) {
       withRows(() => {
         area = area === "agentes" && (roundRows ?? []).length === 0 ? "whatsapp" : area;
-        scrollEnd = true;
+        st.scrollEnd = true;
         draw();
       });
       startTimer();
@@ -1217,38 +1258,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página.
     stopTimer();
-    board = null;
-    mailState = null;
-    loadedOnce = false;
-    waMessages = null;
-    waSelected = null;
-    waDraft = "";
-    waReply = "";
     markOpen(null);
-    deletedLive.clear();
-    mailSelected = null;
-    mailBody = null;
-    mailError = null;
-    mailFailed = null;
-    messagesKey = "";
-    refreshKey = "";
-    scrollEnd = true;
-    sendingLive = false;
-    liveSendBtn = null;
-    mailMode = "message";
-    summary = null;
-    triage = null;
-    triageFilter = "todas";
-    mailBusy = null;
-    agentSelected = null;
-    proposals = [];
-    flashText = "";
-    flashUndo = null;
-    shownFor = null;
-    agentsKey = "";
-    pillsKey = "";
-    waKey = "";
-    waDirty = false;
+    st = initialState();
     clear(body);
     clear(pills);
     clear(tabs);
@@ -1276,9 +1287,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
       const rows = currentRows();
-      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (agentSelected ?? "");
-      if (key !== agentsKey) {
-        agentsKey = key;
+      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (st.agentSelected ?? "");
+      if (key !== st.agentsKey) {
+        st.agentsKey = key;
         roundRows = rows;
         try {
           keepSelection();
@@ -1297,11 +1308,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           return [c.id, c.unread, c.messages.length, last?.id ?? null, last?.date ?? null];
         }),
       ]);
-      if (waNow !== waKey) {
-        waKey = waNow;
+      if (waNow !== st.waKey) {
+        st.waKey = waNow;
         if (area === "whatsapp") {
           // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
-          if (typing()) waDirty = true;
+          if (typing()) st.waDirty = true;
           else {
             keepSelection();
             draw();
