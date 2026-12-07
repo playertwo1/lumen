@@ -84,15 +84,11 @@ const EXCECOES = [
     motivo: "idem: URL com usuário@host nos testes de recusa" },
 ];
 
-// PENDENTE_DONO: achados reais que esta varredura encontrou em 2026-12-07 e que o
-// dono ainda decide como tratar (não foram alterados pela J17). Ficam registrados
-// por arquivo, sem o conteúdo, para o teste continuar valendo para todo o resto.
-// Quando o dono limpar esses arquivos, apague esta lista: o teste abaixo falha se
-// um destes arquivos já estiver limpo, para a lista não virar lixo.
-const PENDENTE_DONO = [
-  { arq: "docs/superpowers/plans/2026-11-23-mailcraft-triagem-resumo.md", cat: "caminho pessoal" },
-  { arq: "docs/superpowers/specs/2026-11-23-mailcraft-triagem-resumo-design.md", cat: "caminho pessoal" },
-];
+// PENDENTE_DONO: achados conhecidos que ainda não foram tratados, por arquivo e categoria,
+// sem o conteúdo. Está vazia: o caminho pessoal dos 2 docs do mailcraft foi trocado por
+// %USERPROFILE% na J17. Se um dia voltar a ter itens, o teste abaixo falha quando um
+// arquivo listado já estiver limpo, para a lista não virar lixo.
+const PENDENTE_DONO = [];
 
 function arquivos() {
   const saida = execFileSync("git", ["ls-files", "-z"], { cwd: raiz, encoding: "utf8", maxBuffer: 1 << 28 });

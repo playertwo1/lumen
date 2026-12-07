@@ -10,7 +10,7 @@ Convenção: `[x]` = automatizado, com o teste ou arquivo que prova (nomes de te
 
 Acréscimos da etapa J:
 - [x] **J17.0a** Procurar texto de conversa, e-mail ou cliente em logs, registro, fixtures e repositório (D2, D24); conferir que o armazenamento cifrado fica ilegível sem a chave.
-  - Repositório: `windows/tests/repo-scan.test.mjs` (tokens com cara real, telefones brasileiros completos, e-mails fora de domínios de exemplo, caminhos pessoais; só arquivo e linha). **Achou dado real em 2 arquivos (caminho pessoal), que ficam registrados em `PENDENTE_DONO` no próprio teste e aguardam a decisão do dono** (ver o roteiro, item 1). O resto do repositório está limpo.
+  - Repositório: `windows/tests/repo-scan.test.mjs` (tokens com cara real, telefones brasileiros completos, e-mails fora de domínios de exemplo, caminhos pessoais; só arquivo e linha). Achou um caminho pessoal em 2 docs, já trocado por `%USERPROFILE%` (ver o roteiro, item 1); `PENDENTE_DONO` ficou vazia e o repositório está limpo.
   - Logs reais do dono: `NOT_RUN`: teste do dono (a PR não lê `%LOCALAPPDATA%` nem `%APPDATA%`).
   - Cofre cifrado: `whatsapp::store::what_is_saved_comes_back_and_the_file_has_no_readable_text` (o arquivo em disco não tem texto legível) e `whatsapp::store::another_key_or_a_damaged_file_does_not_open` (outra chave, arquivo danificado ou texto solto não abrem).
 - [x] **J17.0b** Repetir os testes de envio: nenhuma mensagem a terceiros sem clique; Autônomo só nos repositórios ligados; PIN do risco alto pelo chat próprio.
@@ -64,7 +64,7 @@ Acréscimos da etapa J:
 
 ## Roteiro do dono (CP17)
 
-1. **Achados da varredura.** `windows/tests/repo-scan.test.mjs` achou um caminho pessoal do Windows (com o nome de usuário real) em `docs/superpowers/plans/2026-11-23-mailcraft-triagem-resumo.md` (linhas 4, 7, 15, 25) e em `docs/superpowers/specs/2026-11-23-mailcraft-triagem-resumo-design.md` (linhas 12, 18, 40, 51). Decida se troca por um caminho genérico (e se reescreve o histórico, já que o repositório é público). Depois apague os dois itens de `PENDENTE_DONO` no teste (ele avisa se o arquivo já estiver limpo).
+1. **Achados da varredura.** Feito: o caminho pessoal foi trocado por `%USERPROFILE%` nos 2 docs do mailcraft (`docs/superpowers/plans/2026-11-23-mailcraft-triagem-resumo.md` e `docs/superpowers/specs/2026-11-23-mailcraft-triagem-resumo-design.md`) e `PENDENTE_DONO` no teste ficou vazia. O texto antigo segue no histórico do git, que não é reescrito (force push é proibido).
 2. **Logs e registro reais.** Abra o registro do Lumen (Ajustes → Geral) e o log em `%LOCALAPPDATA%\Coucou` e confira, a olho, que não há texto de conversa, e-mail, token nem caminho pessoal. Não cole o conteúdo em lugar nenhum.
 3. **CPU e RAM.** No Gerenciador de Tarefas, anote CPU e memória do Lumen: em repouso com a ilha escondida (esperado 0 % de CPU com nenhum vigia ligado), durante voz e durante uma tarefa. Registre os números aqui.
 4. **Queda forçada e programas ausentes.** (a) Peça uma tarefa de várias etapas, encerre o Lumen pelo Gerenciador de Tarefas no meio e reabra: nada deve recomeçar sozinho. (b) Desinstale ou renomeie temporariamente `agent-desktop` e `agent-browser`: pedir "ler a tela" e "ler a página" deve dar um aviso claro, e o resto do chat deve funcionar.
