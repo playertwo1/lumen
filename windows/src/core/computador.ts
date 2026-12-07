@@ -3,9 +3,8 @@
 // (src-tauri/src/computer_use/). Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir
 // a página e depois de cada clique.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
-import { N_, t } from "../i18n/i18n";
+import { askT as ask, type AskResult } from "./ask";
+import { t } from "../i18n/i18n";
 
 export interface ComputadorConfig {
   ligado: boolean;
@@ -17,7 +16,7 @@ export interface AgenteView {
   versao: string | null;
 }
 
-export type ComputadorResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export type ComputadorResult<T> = AskResult<T>;
 
 export const MAX_APPS = 20;
 export const MAX_NOME = 64;
@@ -53,15 +52,6 @@ export function textoDoAgente(a: AgenteView): string {
       return t("Agent Desktop version {version} is not supported. Nothing is tried.", { version: a.versao ?? "?" });
     default:
       return t("Agent Desktop did not answer. Nothing is tried.");
-  }
-}
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<ComputadorResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: t("Available only in the app.") };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: t(typeof err === "string" ? err : N_("Could not reach the app.")) };
   }
 }
 

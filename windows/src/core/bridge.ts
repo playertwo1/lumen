@@ -23,7 +23,7 @@ export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const IS_SYNTHETIC = typeof window !== "undefined" && window.location?.protocol === "coucou-synthetic:";
 
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!IS_TAURI) return null;
   try {
     return await invoke<T>(cmd, args);
@@ -896,7 +896,7 @@ export interface HookPreview {
 }
 
 /** Same as `call`, but surfaces the error so the UI can show what went wrong. */
-async function callOrThrow<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function callOrThrow<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!IS_TAURI) throw new Error("not running inside Coucou");
   return invoke<T>(cmd, args);
 }

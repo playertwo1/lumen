@@ -4,8 +4,7 @@
 // (src-tauri/src/painel/mod.rs, mail/painel.rs). O texto de conversa e de e-mail só passa por aqui
 // para a tela mostrar, sempre como texto, nunca como HTML.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
@@ -349,16 +348,7 @@ export function agentsNote(rows: readonly AgentRow[]): string | null {
 
 // ── Ponte com o Rust ──
 
-export type PainelResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<PainelResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type PainelResult<T> = AskResult<T>;
 
 export const PainelBridge = {
   /** A janela da ilha vira a do painel, presa ao topo do monitor; devolve o tamanho da forma. */

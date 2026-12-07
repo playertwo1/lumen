@@ -3,8 +3,7 @@
 // (src-tauri/src/orbit/); a página nunca manda uma versão: só o id do cartão e o token.
 // Texto de pendência e nome de cliente só passam por aqui para a tela mostrar, sempre como texto.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import type { KanbanColumn } from "./kanban";
 
@@ -119,16 +118,7 @@ export function canCreate(form: { clientId: string; action: string; dueOn: strin
 
 // ── Ponte com o Rust ──
 
-export type OrbitResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<OrbitResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type OrbitResult<T> = AskResult<T>;
 
 export const OrbitBridge = {
   /** Só leitura. */

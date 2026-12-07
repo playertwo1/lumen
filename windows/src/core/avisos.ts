@@ -4,8 +4,7 @@
 // O pró-ativo propõe: nada daqui grava ou envia algo a alguém, e o texto de conversa só entra na tela
 // como texto (textContent).
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
 export type AvisoKind = "waiting" | "promise" | "suggestion" | "quota";
@@ -63,16 +62,7 @@ export interface IslandNotice {
   others: number;
 }
 
-export type AvisosResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<AvisosResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: "Disponível só no aplicativo." };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : "Falha ao falar com o aplicativo." };
-  }
-}
+export type AvisosResult<T> = AskResult<T>;
 
 export const AvisosBridge = {
   view: () => ask<AvisosView>("proativo_view"),

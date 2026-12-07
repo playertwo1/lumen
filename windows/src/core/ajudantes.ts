@@ -2,8 +2,7 @@
 // com os comandos do Rust (src-tauri/src/ajudantes/). Tudo vem desligado; só o dono liga, num clique.
 // Sem timer: a página lê quando abre e depois de cada clique.
 
-import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { askT as ask, type AskResult } from "./ask";
 import { N_, t } from "../i18n/i18n";
 
 export interface RepoConfig {
@@ -16,7 +15,7 @@ export interface RepoConfig {
 
 export type AjudanteId = "revisor" | "triagem" | "consertaCi";
 
-export type AjudantesResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export type AjudantesResult<T> = AskResult<T>;
 
 export const AJUDANTES: { id: AjudanteId; nome: string; nota: string }[] = [
   { id: "revisor", nome: N_("PR reviewer"), nota: N_("Reviews each new PR, in the PR's language.") },
@@ -54,15 +53,6 @@ export function comAutonomo(c: RepoConfig, on: boolean): RepoConfig {
 
 // A mensagem que o Rust devolve já é a chave em inglês; N_ a deixa à vista do teste de i18n.
 export const ERRO_DO_RUST = N_("Repository limit reached.");
-
-async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<AjudantesResult<T>> {
-  if (!IS_TAURI) return { ok: false, error: t("Available only in the app.") };
-  try {
-    return { ok: true, value: await invoke<T>(cmd, args) };
-  } catch (err) {
-    return { ok: false, error: t(typeof err === "string" ? err : N_("Could not reach the app.")) };
-  }
-}
 
 // ── A pasta de cada repositório (J12.3, J12.4) ──
 
