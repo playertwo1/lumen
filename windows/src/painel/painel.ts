@@ -158,6 +158,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let shownAt = 0;
   let agentsKey = "";
   let pillsKey = "";
+  /** O que a aba Conversas mostra da ligação do WhatsApp, e se há uma mudança esperando o campo de resposta largar o foco. */
+  let waKey = "";
+  let waDirty = false;
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
@@ -527,6 +530,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       send.disabled = !connected || !canSend(waReply, WhatsApp.view.sending);
     };
     field.addEventListener("input", sync);
+    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
+    field.addEventListener("blur", (e) => {
+      const next = (e as FocusEvent).relatedTarget as Node | null;
+      if (waDirty && shown && !(next && body.contains(next))) {
+        keepSelection();
+        draw();
+      }
+    });
     sync();
     const box = h("div", { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" }, field),
@@ -910,6 +921,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw() {
+    waDirty = false;
     drawTabs();
     drawPills();
     drawFlash();
@@ -1156,6 +1168,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     shownFor = null;
     agentsKey = "";
     pillsKey = "";
+    waKey = "";
+    waDirty = false;
     clear(body);
     clear(pills);
     clear(tabs);
@@ -1189,6 +1203,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         keepSelection();
         if (area === "agentes") draw();
         else drawTabs();
+      }
+      // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
+      const wa = WhatsApp.view;
+      const waNow = JSON.stringify([
+        wa.link.state, wa.sending, wa.sendError,
+        wa.conversations.map((c) => {
+          const last = c.messages[c.messages.length - 1];
+          return [c.id, c.unread, c.messages.length, last?.id ?? null, last?.date ?? null];
+        }),
+      ]);
+      if (waNow !== waKey) {
+        waKey = waNow;
+        if (area === "whatsapp") {
+          // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
+          if (typing()) waDirty = true;
+          else {
+            keepSelection();
+            draw();
+          }
+        }
       }
     },
     area: () => area,

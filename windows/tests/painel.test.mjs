@@ -765,6 +765,41 @@ test("o detalhe de uma conversa da ligação tem campo e Enviar; Enter não envi
   assert.equal(sent.filter(([cmd]) => cmd === "whatsapp_close").length, 1);
 });
 
+test("a conversa aberta mostra a mensagem nova que chegou e o painel não redesenha com o campo de resposta focado", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { WhatsApp } = await import("../src/core/whatsapp.ts");
+  const before = WhatsApp.view;
+  t.after(() => { WhatsApp.view = before; });
+  WhatsApp.view = waView([waConv()]);
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.sync();
+  assert.ok(!page.textContent.includes("Pode ser 19h?"));
+  const msg = (over) => ({ id: "w2", chat: "c", sender: "s", senderName: "Carla Sintetica", text: "Pode ser 19h?", media: { kind: "none" }, date: 1_700_000_100_000, fromMe: false, mentionsMe: false, ...over });
+  const withNew = (extra) => { const c = waConv(); return waView([{ ...c, messages: [...c.messages, ...extra], lastActivity: 1_700_000_100_000 }]); };
+  // Sem digitar: a mensagem nova aparece no sync.
+  WhatsApp.view = withNew([msg()]);
+  painel.sync();
+  assert.ok(page.textContent.includes("Pode ser 19h?"), "mensagem nova na conversa aberta");
+  // Digitando: o sync não troca o campo (texto e foco ficam) e o redesenho vem no blur.
+  const field = page.find("textarea")[0];
+  field.focus();
+  field.value = "Combinado";
+  field.fire("input");
+  WhatsApp.view = withNew([msg(), msg({ id: "w3", text: "Resposta enviada", fromMe: true, date: 1_700_000_200_000 })]);
+  painel.sync();
+  assert.equal(page.find("textarea")[0], field, "o campo é o mesmo");
+  assert.equal(field.value, "Combinado");
+  assert.equal(document.activeElement, field);
+  assert.ok(!page.textContent.includes("Resposta enviada"));
+  field.fire("blur");
+  assert.ok(page.textContent.includes("Resposta enviada"), "redesenha ao largar o campo");
+  assert.equal(page.find("textarea")[0].value, "Combinado", "o rascunho continua");
+});
+
 test("um e-mail não lido da caixa tem Excluir em dois cliques com Desfazer e sai da lista", async (t) => {
   finish(t);
   setLanguage("pt-BR");
