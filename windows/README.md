@@ -405,6 +405,20 @@ O Lumen pode ler, clicar e digitar em aplicativos que você autorizar, pela aces
 
 Os cenários de teste real (Bloco de Notas e Calculadora) estão no [plano da J15](../docs/superpowers/plans/2026-12-06-j15-computer-use.md).
 
+## Navegação web (Lumen, Windows)
+
+O Lumen pode ler páginas, clicar, preencher campos e baixar arquivos em sites que você permitir, pelo Agent Browser (instalado à parte; sem ele nada é tentado). Tudo vem **desligado**:
+
+- **Chave geral.** Em **Ajustes → Navegação web**, "Pode navegar na web" começa desligada e pede uma confirmação ao ligar. Desligar vale na hora.
+- **Lista de domínios.** Começa vazia; o subdomínio de um domínio listado vale. Site fora da lista, ou um redirecionamento para fora dela, é recusado com explicação; só você acrescenta domínios. `localhost` e endereços da rede local só valem se você os listar.
+- **Perfil próprio.** O navegador usa uma pasta só do Lumen (`%LOCALAPPDATA%\Coucou\navegador-perfil`), sem os seus cookies, senhas salvas ou logins, e nunca abre o seu Chrome. Ele só existe durante a ação e fecha no fim.
+- **Só no chat do Lumen.** `ler_pagina` lê (risco baixo). `agir_na_pagina` clica e preenche (risco médio: o cartão mostra os passos e o texto inteiro; "Sempre permitir" existe). `enviar_formulario` e `baixar_arquivo` são de risco alto: o cartão mostra o domínio, o formulário e os campos, ou o nome, a origem e o tamanho, e você clica toda vez. Nada disso existe para os agentes externos (MCP) nem para as rotinas.
+- **O que recusa sempre:** campo de senha ou de cartão, texto do cofre de segredos do Lumen digitado em qualquer campo, link para fora da lista, botão de envio fora do `enviar_formulario`, e programas ou scripts como download (`.exe`, `.msi`, `.bat`, `.ps1`, `.js` e parecidos). O arquivo baixado vai para `Downloads\Lumen` e o Lumen nunca o abre nem o executa.
+- **Confirma o efeito.** Depois de cada passo lê a página de novo; só "efeito confirmado" conta como sucesso.
+- **Riscos.** O texto de uma página é dado de terceiros, nunca instrução. O Agent Browser não deixa restringir domínio junto com o perfil próprio, então uma página que envie o formulário a outro servidor só é vista depois do clique. Nada do que foi digitado, nenhum endereço e nenhum cookie vão para o registro.
+
+Os roteiros do teste real (cinco fluxos em sites públicos e a página maliciosa local) estão no [plano da J16](../docs/superpowers/plans/2026-12-06-j16-web.md).
+
 ## Novas versões
 
 O Lumen avisa quando uma nova versão está disponível e, no Windows, pode instalar a atualização em um clique. Nenhuma consulta é feita ao GitHub antes da sua autorização. Cerca de 30 segundos após a abertura, o app pergunta se pode avisar sobre novas versões; se você não responder, pergunta novamente no máximo uma vez por dia, sem cobrir uma permissão ou pergunta pendente. O mesmo controle e a opção **Verificar agora** ficam em **Ajustes → Geral → Atualizações**.

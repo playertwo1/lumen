@@ -1,17 +1,23 @@
-//! J16: o Lumen lê páginas da web pelo Agent Browser, num navegador isolado e só em sites permitidos.
+//! J16: o Lumen lê páginas da web e age nelas pelo Agent Browser, num navegador isolado e só em sites permitidos.
 //!
-//! M6.1 a M6.3 só leem (`leitura`); clicar, preencher e baixar (M6.4 a M6.7) ainda não existem.
+//! M6.1 a M6.3 só leem (`leitura`). M6.4 clica e preenche (`acao`: `agir_na_pagina`, risco médio, e
+//! `enviar_formulario`, risco alto) e M6.5 baixa arquivos (`download`: `baixar_arquivo`, risco alto).
 //! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia) e a
 //!   normalização de endereços (só http e https; sem usuário e senha, sem rede local a não ser que o dono liste).
 //! - `adaptador`: o Agent Browser em processo separado, com perfil na pasta do app, prazo e diagnóstico.
 //! - `leitura`: a ferramenta `ler_pagina` do chat (risco baixo).
+//! - `pagina`: o snapshot em controles, e o que nunca se preenche (senha, cartão) nem se clica sem o clique do dono.
+//! - `acao` e `download`: as ferramentas de ação, só no chat do Lumen (capacidade `web_acao`).
 //!
 //! Sem vigia, sem laço, sem timer: o diagnóstico roda quando a página de Ajustes abre e o navegador só
 //! existe durante uma leitura pedida pelo chat, fechado no fim. Com tudo desligado nada roda.
 
+pub mod acao;
 pub mod adaptador;
 pub mod autorizacao;
+pub mod download;
 pub mod leitura;
+pub mod pagina;
 
 use serde::Serialize;
 use tauri::WebviewWindow;
@@ -93,22 +99,51 @@ mod tests {
         assert_eq!(navegador_view(adaptador::Estado::Falhou("x".into())).versao, None);
     }
 
-    /// A M6.1 a M6.3 só leem: nenhum comando que clique, preencha, baixe, execute script, mexa em cookie,
-    /// em login salvo ou em um navegador já aberto do dono.
+    /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
+    /// três da M6.4 e M6.5 (clicar, preencher e baixar), e nenhum arquivo mexe em cookie, login salvo, script
+    /// ou em um navegador já aberto do dono.
     #[test]
     fn a_leitura_nunca_tem_comando_de_acao_nem_de_perfil_do_dono() {
         let fora_dos_testes = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
-        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs")] {
+        let sempre = [
+            "\"eval\"", "\"cookies\"", "\"storage\"", "\"auth\"", "\"state\"", "\"clipboard\"", "\"upload\"", "\"keyboard\"",
+            "\"--headed\"", "\"--auto-connect\"", "\"--cdp\"", "\"--state\"", "\"--restore\"", "\"--session-name\"",
+            "\"--allow-file-access\"", "\"--extension\"", "\"--executable-path\"", "\"--args\"", "\"--ignore-https-errors\"",
+            "\"--headers\"", "\"--proxy\"",
+        ];
+        let acoes = ["\"click\"", "\"dblclick\"", "\"fill\"", "\"press\"", "\"download\"", "\"check\"", "\"select\"", "\"drag\"", "\"batch\""];
+        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
             let src = fora_dos_testes(src);
-            for cmd in [
-                "\"click\"", "\"dblclick\"", "\"fill\"", "\"press\"", "\"upload\"", "\"download\"", "\"eval\"", "\"check\"",
-                "\"select\"", "\"drag\"", "\"keyboard\"", "\"cookies\"", "\"storage\"", "\"auth\"", "\"state\"", "\"clipboard\"",
-                "\"--headed\"", "\"--auto-connect\"", "\"--cdp\"", "\"--state\"", "\"--restore\"", "\"--session-name\"",
-                "\"--allow-file-access\"", "\"--extension\"", "\"--executable-path\"", "\"--args\"", "\"--ignore-https-errors\"",
-                "\"--headers\"", "\"--proxy\"",
-            ] {
+            for cmd in sempre {
                 assert!(!src.contains(cmd), "{cmd}");
             }
+        }
+        for src in [include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
+            let src = fora_dos_testes(src);
+            for cmd in acoes {
+                assert!(!src.contains(cmd), "{cmd}");
+            }
+        }
+        // O adaptador só tem as ações da M6.4 e M6.5: clicar, preencher (em lote, pela entrada padrão) e baixar.
+        let adapt = fora_dos_testes(include_str!("adaptador.rs"));
+        for cmd in ["\"dblclick\"", "\"press\"", "\"check\"", "\"select\"", "\"drag\""] {
+            assert!(!adapt.contains(cmd), "{cmd}");
+        }
+        for cmd in ["\"click\"", "\"download\"", "\"batch\""] {
+            assert!(adapt.contains(cmd), "{cmd}");
+        }
+    }
+
+    /// Nenhum arquivo da J16 escreve no registro (`log`): o que a página mostra e o que o dono digita só
+    /// seguem para quem pediu.
+    #[test]
+    fn nenhum_arquivo_da_web_escreve_no_log_e_so_o_adaptador_tem_a_palavra_cookie() {
+        let log = ["log", "::", "line"].concat();
+        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
+            let fora = src.split("#[cfg(test)]").next().unwrap();
+            assert!(!fora.contains(&log));
+            assert!(!fora.contains("println!") && !fora.contains("eprintln!") && !fora.contains("dbg!") && !fora.contains("tracing::"));
+            assert!(!fora.contains("get_cookies") && !fora.contains("document.cookie") && !fora.contains("localStorage"));
         }
     }
 
@@ -117,7 +152,7 @@ mod tests {
         let adapt = include_str!("adaptador.rs").split("#[cfg(test)]").next().unwrap();
         // A espera por conteúdo é uma constante: nada do pedido nem da página entra na expressão.
         assert!(adapt.contains("const CONDICAO_CONTEUDO: &str"));
-        for src in [include_str!("leitura.rs"), include_str!("autorizacao.rs")] {
+        for src in [include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
             assert!(!src.split("#[cfg(test)]").next().unwrap().contains("Command::new"));
         }
     }

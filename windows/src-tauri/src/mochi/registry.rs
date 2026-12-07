@@ -253,6 +253,10 @@ impl ToolRegistry {
         crate::computer_use::acao::register(&mut registry);
         // J16 (M6.3): `ler_pagina`, risco baixo, só em site da lista; só no chat do Lumen (capacidade própria).
         crate::web::leitura::register(&mut registry);
+        // J16 (M6.4): `agir_na_pagina` (risco médio) e `enviar_formulario` (risco alto, clique toda vez); só no chat.
+        crate::web::acao::register(&mut registry);
+        // J16 (M6.5): `baixar_arquivo`, risco alto; só no chat do Lumen (mesma capacidade das ações na web).
+        crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
         registry

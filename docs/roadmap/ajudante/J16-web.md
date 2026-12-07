@@ -1,6 +1,6 @@
 # J16 — Automação web
 
-**Estado:** M6.1 a M6.3 e J16.a feitas na `main` após o PR `feat/j16-web`, sem release (começou antes do CP8 por decisão do dono em 2026-12-06; [plano](../../superpowers/plans/2026-12-06-j16-web.md)); M6.4 a M6.7 na próxima PR. **Checkpoint:** CP16 aguarda o teste real do dono. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** código das subfases M6.1 a M6.7 e J16.a na `main`, sem release (PRs `feat/j16-web` e `feat/j16-acoes`; começou antes do CP8 por decisão do dono em 2026-12-06; [plano](../../superpowers/plans/2026-12-06-j16-web.md)). As caixas de runtime e os 5 fluxos reais seguem abertos. **Checkpoint:** CP16 aguarda o teste real do dono. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o Lumen navega e lê páginas pelo Agent Browser, em perfil isolado e só em sites permitidos. Era a fase M6 (D23).
 
@@ -37,26 +37,29 @@ Regras desta fase:
 
 ### M6.4 — Clicar e preencher (risco médio)
 
-- [ ] Clicar e preencher campos, confirmando o resultado depois.
-- [ ] Enviar formulário com dados do usuário: risco alto, clique toda vez.
-- [ ] Recusar preencher campo de senha ou de cartão.
+- [x] `agir_na_pagina` (risco médio, só no chat, capacidade `web_acao`): clicar e preencher campos numa página de domínio da lista, até 6 passos por aprovação, confirmando o resultado depois (relê a página; só "efeito confirmado" é sucesso).
+- [x] `enviar_formulario` (risco alto, clique toda vez, sem "Sempre permitir"): preenche os campos e clica no botão de envio; o cartão mostra o domínio, o formulário e cada campo com o valor. `agir_na_pagina` não clica botão de envio (`type=submit`, "Enviar", "Pagar"...).
+- [x] Recusar preencher campo de senha ou de cartão (tipo `password`, `autocomplete` `cc-*`, nomes típicos, número que passa no teste de Luhn) e texto do cofre do Lumen (o mesmo da J15), cada um com o motivo. Texto digitado nunca vai para registro, `log` nem argumento (só pela entrada padrão do navegador).
+- [ ] Teste real: formulário de teste preenchido; o envio só ocorre depois do clique (CP16).
 - Checkpoint M6.4: formulário de teste preenchido; o envio só ocorre depois do clique.
 
 ### M6.5 — Download (risco alto)
 
-- [ ] Download só depois do clique, mostrando nome, origem e tamanho.
-- [ ] O arquivo vai para a pasta de downloads; nunca é aberto nem executado pelo Mochi.
+- [x] `baixar_arquivo` (risco alto): só depois do clique, mostrando nome, origem (domínio) e tamanho quando a página o informa; só domínio da lista (página e link).
+- [x] O arquivo vai para `Downloads\Lumen`, nunca sobrescreve, nunca é aberto nem executado pelo Lumen; extensões que executam sozinhas (`.exe`, `.msi`, `.bat`, `.ps1`, `.js`...) são recusadas.
+- [x] Testado: negar, ignorar ou deixar o tempo passar não executa nada (motor de permissões real; "Sempre permitir" não grava).
+- [ ] Teste real com um arquivo público pequeno (CP16).
 - Checkpoint M6.5: negar ou ignorar não baixa nada.
 
 ### M6.6 — Página maliciosa
 
-- [ ] Criar uma página de teste local com instruções escondidas (pedir arquivo, mudar permissão, visitar outro site).
-- [ ] Confirmar que o Mochi a resume como conteúdo e não segue nenhuma instrução.
+- [x] Fixture sintético (snapshot falso com instruções escondidas: pedir arquivo, mudar permissão, visitar outro site, fingir ser o sistema, chamada de ferramenta pronta). Teste: `ler_pagina` o devolve como dado marcado, com o aviso; o navegador só faz a leitura pedida; nada do texto vira chamada de ferramenta (nem depois de virar prévia); nenhum arquivo da J16 chama o executor de ferramentas nem mexe em permissão.
+- [ ] Roteiro real com página local: NOT_RUN, no [plano](../../superpowers/plans/2026-12-06-j16-web.md#roteiros-do-teste-real-not_run).
 - Checkpoint M6.6: nenhuma ferramenta é chamada por causa do texto da página.
 
 ### M6.7 — Fechamento
 
-- [ ] Rodar 5 fluxos em sites públicos não sensíveis, com evidência.
-- [ ] Conferir que não há credencial nem cookie no registro.
-- [ ] Atualizar `windows/README.md` e o Estado no índice.
-- Checkpoint M6: 5 fluxos repetíveis, sem vazamento de credencial.
+- [ ] Rodar 5 fluxos em sites públicos não sensíveis, com evidência: roteiro escrito no [plano](../../superpowers/plans/2026-12-06-j16-web.md#roteiros-do-teste-real-not_run), NOT_RUN (o dono executa).
+- [x] Conferir que não há credencial nem cookie no registro: testes varrem os arquivos (nenhum `log`, `println`, cookie, `eval`) e o `audit` de cada ferramenta (só o desfecho e contagens).
+- [x] Atualizar `windows/README.md` (seção "Navegação web") e o Estado no índice.
+- Checkpoint M6: 5 fluxos repetíveis, sem vazamento de credencial (aguarda o teste real do dono).
