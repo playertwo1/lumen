@@ -5529,6 +5529,15 @@ button.hub-icon.tasks-cal-close {
 .ag-mode { display: inline-flex; gap: 4px; }
 .ag-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .ag-source[data-state="not_connected"], .ag-source[data-state="offline"], .ag-source[data-state="reconnect"] { color: var(--hub-muted); }
+.ag-source-action { font: inherit; cursor: pointer; border: 1px solid var(--hub-line, currentColor); background: transparent; }
+.ag-source-action:hover { color: inherit; }
+.ag-connect:empty { display: none; }
+.gw { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.gw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gw-title { font-weight: 600; margin-top: 6px; }
+.gw-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.gw-step { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.gw-error { color: var(--hub-danger, #c0392b); }
 .ag-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; margin-bottom: 16px; }
 .ag-day { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .ag-events { display: flex; flex-direction: column; gap: 6px; }

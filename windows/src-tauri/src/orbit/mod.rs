@@ -16,6 +16,7 @@
 // códigos fixos e contagens.
 
 pub mod dados;
+pub mod detectar;
 pub mod estado;
 pub mod mcp;
 
@@ -121,6 +122,20 @@ pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Resu
     let what = if on { "orbit: pasta configurada" } else { "orbit: desligado" };
     crate::log::line(what);
     Ok(current_board().await)
+}
+
+/// Procura a pasta do Orbit sozinha (lugares prováveis e um Deno rodando). Só devolve o caminho
+/// de uma pasta que passa na mesma validação do "Conectar"; não grava nada.
+#[tauri::command]
+pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, String> {
+    only_hub(&window)?;
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = crate::platform::home_dir();
+        let lines = detectar::running_deno_cmdlines();
+        detectar::find(&home, &lines).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|_| "Não foi possível procurar o Orbit.".to_string())
 }
 
 /// Clientes do Orbit pelo nome, para o formulário de nova pendência. Só leitura.
