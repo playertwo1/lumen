@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.60`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.60) | 8 dez. 2026 | Sessões de agentes com estado em cores, título e aba exata do Windows Terminal; avisos de qualquer app com modo silêncio e "Copiar código"; área de transferência cifrada e OCR offline; ilha com agenda, clima e uso de IA; música de qualquer player com letra e perfis por app |
 | [`windows-v0.7.59`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.59) | 8 dez. 2026 | GitHub conectado pela conta do GitHub CLI num clique; Orbit detectado sozinho e assistente do Google Agenda; rotinas montadas por cliques; agente de PC em qualquer app, com opção sem aprovação e Shift direito para falar |
 | [`windows-v0.7.58`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.58) | 7 dez. 2026 | Excluir e-mail com um clique e Restaurar no painel; fotos e áudios do WhatsApp dentro da conversa; botão "Fazer por mim" no chat; contas do Antigravity do T3 em Ajustes → Agentes |
 | [`windows-v0.7.57`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.57) | 7 dez. 2026 | Correções no painel (resposta do WhatsApp sem envio duplo, foco e rolagem da conversa), na ilha (relógio parado com a ilha escondida), no Rust (Outlook, WhatsApp, histórico do ditado cifrado, aviso de 10 minutos) e no hook (nunca espera stdin) |

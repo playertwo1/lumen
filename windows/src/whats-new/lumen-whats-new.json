@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.60",
+      "items": [
+        {
+          "icon": "terminal",
+          "title": { "pt-BR": "Sessões mais claras" },
+          "detail": { "pt-BR": "Estado em cores, título da conversa e a aba exata do Windows Terminal." }
+        },
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Avisos do Windows" },
+          "detail": { "pt-BR": "Notificações de qualquer app, modo silêncio com resumo e \"Copiar código\"." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Copiar texto da tela" },
+          "detail": { "pt-BR": "OCR offline e histórico cifrado da área de transferência." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Ilha com agenda e clima" },
+          "detail": { "pt-BR": "Próximo compromisso, \"Entrar\" na reunião, clima e música de qualquer player." }
+        }
+      ]
+    },
+    {
       "version": "0.7.59",
       "items": [
         {
