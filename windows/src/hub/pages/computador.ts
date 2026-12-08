@@ -1,20 +1,27 @@
 // Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7): a chave geral "Pode controlar este PC" (desligada),
-// a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen sempre recusa.
-// Cada clique e digitação só acontece depois do clique do dono no cartão do chat. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
+// "Quais aplicativos" (só a lista, ou todos), "Aprovação" (cada passo, o plano uma vez ou nunca), o Shift direito
+// para pedir ao Lumen, a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen
+// sempre recusa. Por padrão cada clique e digitação só acontece depois do clique do dono no cartão do chat; as
+// escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
 import { clear, h } from "../../views/dom";
 import {
   ComputadorBridge,
   comApp,
+  configCompleta,
+  opcoesDeAprovacao,
+  riscoDaMudanca,
   semApp,
   textoDoAgente,
   type AgenteView,
+  type Aprovacao,
   type ComputadorConfig,
   type ComputadorResult,
+  type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, toggle } from "../ui";
+import { button, card, divider, label, row, select, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function computadorPage(page: HTMLElement, ctx: HubContext) {
@@ -22,7 +29,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "computador",
       t("PC control"),
-      t("Lumen reads, clicks and types in the apps you authorize, through accessibility, and only after you approve each request on the card. Everything starts off."),
+      t("Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off."),
       [],
       true,
     ),
@@ -31,7 +38,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   const box = h("div", { class: "av-list" });
   page.append(message, box);
 
-  let config: ComputadorConfig = { ligado: false, apps: [] };
+  let config: Required<ComputadorConfig> = configCompleta(null);
+  /** Uma escolha livre à espera da confirmação curta. */
+  let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
   let asking = false;
   let typed = "";
@@ -39,7 +48,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function show(result: ComputadorResult<ComputadorConfig>) {
     message.textContent = result.ok ? "" : result.error;
     if (result.ok) {
-      config = { ligado: result.value.ligado === true, apps: Array.isArray(result.value.apps) ? result.value.apps : [] };
+      config = configCompleta(result.value);
       asking = false;
     }
     draw();
@@ -62,10 +71,41 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function aplicar(m: Mudanca) {
+    confirmando = null;
+    void (m.tipo === "todos" ? ComputadorBridge.todosApps(m.valor) : ComputadorBridge.aprovacao(m.valor)).then(show);
+  }
+
+  /** Pede a mudança: as que afrouxam a segurança passam por uma confirmação de uma frase. */
+  function pedir(m: Mudanca) {
+    if (riscoDaMudanca(m)) { confirmando = m; draw(); } else aplicar(m);
+  }
+
+  function accessCard(): HTMLElement {
+    const risco = confirmando ? riscoDaMudanca(confirmando) : null;
+    const c = card(
+      row(t("Which apps"), t("Only the apps on the list below, or any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked either way."),
+        select<"lista" | "todos">([["lista", t("Only the ones on the list")], ["todos", t("All apps")]], config.todosApps ? "todos" : "lista", (v) => pedir({ tipo: "todos", valor: v === "todos" }))),
+      divider(),
+      row(t("Approval"), t("How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps."),
+        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) => pedir({ tipo: "aprovacao", valor: v }))),
+      divider(),
+      row(t("Hold right Shift to ask Lumen"), t("Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default."),
+        toggle(config.shiftDireito, (on) => void ComputadorBridge.shiftDireito(on).then(show))),
+    );
+    if (confirmando && risco) {
+      c.append(divider(), h("div", { class: "hub-note", role: "alert", text: risco }),
+        h("div", { class: "av-actions" },
+          button(t("Yes, allow"), () => { if (confirmando) aplicar(confirmando); }, "primary", true),
+          button(t("Cancel"), () => { confirmando = null; draw(); }, "", true)));
+    }
+    return c;
+  }
+
   function appsCard(): HTMLElement {
     const c = card(
       h("div", { class: "av-title", text: t("Authorized apps") }),
-      h("div", { class: "hub-note", text: t("Lumen only works in the apps on this list, which starts empty. Use the name the app has in Windows, for example Notepad.") }),
+      h("div", { class: "hub-note", text: t("Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.") }),
     );
     if (config.apps.length === 0) c.append(h("div", { class: "hub-note", text: t("No app authorized yet.") }));
     for (const nome of config.apps) {
@@ -87,7 +127,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
 
   function draw() {
     clear(box);
-    box.append(master(), label(t("Agent Desktop")));
+    box.append(master(), label(t("Access")), accessCard(), label(t("Agent Desktop")));
     box.append(card(h("div", { class: "hub-note", text: agente ? textoDoAgente(agente) : t("Checking Agent Desktop…") })));
     box.append(label(t("Authorized apps")), appsCard());
   }

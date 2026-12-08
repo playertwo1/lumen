@@ -6,9 +6,51 @@
 import { askT as ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
+/** Quanto o dono aprova antes de o Lumen agir: um cartão por sequência (padrão), o plano uma vez, ou nunca. */
+export type Aprovacao = "cadaPasso" | "umaVez" | "nunca";
+
 export interface ComputadorConfig {
   ligado: boolean;
   apps: string[];
+  /** Qualquer aplicativo vale, não só os da lista (os bloqueios de segurança continuam). */
+  todosApps?: boolean;
+  aprovacao?: Aprovacao;
+  /** "Segure Shift direito para pedir ao Lumen". */
+  shiftDireito?: boolean;
+}
+
+/** A configuração com os campos novos preenchidos (um Rust antigo ou um arquivo antigo não os manda). */
+export function configCompleta(v: Partial<ComputadorConfig> | null | undefined): Required<ComputadorConfig> {
+  const aprovacao = v?.aprovacao;
+  return {
+    ligado: v?.ligado === true,
+    apps: Array.isArray(v?.apps) ? v.apps : [],
+    todosApps: v?.todosApps === true,
+    aprovacao: aprovacao === "umaVez" || aprovacao === "nunca" ? aprovacao : "cadaPasso",
+    shiftDireito: v?.shiftDireito === true,
+  };
+}
+
+/** As escolhas de aprovação, na ordem da página: do mais seguro (padrão) ao mais livre. */
+export function opcoesDeAprovacao(): [Aprovacao, string][] {
+  return [
+    ["cadaPasso", t("Each step")],
+    ["umaVez", t("Approve the plan once")],
+    ["nunca", t("Never (runs directly; Esc stops)")],
+  ];
+}
+
+/** Ligar "Todos os aplicativos" ou escolher "Nunca" pede uma confirmação curta com o risco numa frase. */
+export type Mudanca = { tipo: "todos"; valor: boolean } | { tipo: "aprovacao"; valor: Aprovacao };
+
+export function riscoDaMudanca(m: Mudanca): string | null {
+  if (m.tipo === "todos" && m.valor) {
+    return t("With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.");
+  }
+  if (m.tipo === "aprovacao" && m.valor === "nunca") {
+    return t("With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.");
+  }
+  return null;
 }
 
 export interface AgenteView {
@@ -61,5 +103,8 @@ export const ComputadorBridge = {
   estado: () => ask<ComputadorConfig>("computador_estado"),
   ligar: (ligado: boolean) => ask<ComputadorConfig>("computador_ligar", { ligado }),
   apps: (apps: string[]) => ask<ComputadorConfig>("computador_apps", { apps }),
+  todosApps: (todos: boolean) => ask<ComputadorConfig>("computador_todos_apps", { todos }),
+  aprovacao: (aprovacao: Aprovacao) => ask<ComputadorConfig>("computador_aprovacao", { aprovacao }),
+  shiftDireito: (ligado: boolean) => ask<ComputadorConfig>("computador_shift_direito", { ligado }),
   diagnostico: () => ask<AgenteView>("computador_diagnostico"),
 };

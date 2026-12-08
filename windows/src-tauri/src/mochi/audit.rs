@@ -41,6 +41,7 @@ pub enum AuditDecision {
     AllowedOnce,
     AllowedAlways,
     AlreadyAlwaysAllowed,
+    SemAprovacao,
     Denied,
     TimedOut,
     BlockedPaused,
@@ -56,6 +57,7 @@ impl From<PermissionDecision> for AuditDecision {
             PermissionDecision::AllowedOnce => Self::AllowedOnce,
             PermissionDecision::AllowedAlways => Self::AllowedAlways,
             PermissionDecision::AlreadyAlwaysAllowed => Self::AlreadyAlwaysAllowed,
+            PermissionDecision::SemAprovacao => Self::SemAprovacao,
         }
     }
 }

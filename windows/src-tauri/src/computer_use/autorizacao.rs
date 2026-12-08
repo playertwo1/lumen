@@ -9,11 +9,29 @@ pub const MAX_APPS: usize = 20;
 pub const MAX_NOME: usize = 64;
 const ARQUIVO: &str = "computador.json";
 
+/// Quanto o dono quer aprovar antes de o Lumen agir na tela. O padrão de uma instalação nova é o mais seguro.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Aprovacao {
+    /// Um cartão a cada sequência de passos (o comportamento de sempre).
+    #[default]
+    CadaPasso,
+    /// O dono aprova o plano uma vez e as ações seguintes da mesma tarefa seguem sem novo cartão.
+    UmaVez,
+    /// Executa direto, sem cartão; Esc (ou "Parar") interrompe entre os passos.
+    Nunca,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub ligado: bool,
     pub apps: Vec<String>,
+    /// Qualquer aplicativo vale, não só os da lista. Os bloqueios de `bloqueio.rs` continuam valendo.
+    pub todos_apps: bool,
+    pub aprovacao: Aprovacao,
+    /// "Segure Shift direito para pedir ao Lumen": só liga o gancho de teclado com esta opção.
+    pub shift_direito: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,11 +82,19 @@ impl Config {
             return Err(Recusa::Desligado);
         }
         let alvo = app.trim();
+        if self.todos_apps && normalizar_app(alvo).is_some() {
+            return Ok(());
+        }
         if alvo.is_empty() || !self.apps.iter().any(|a| a.eq_ignore_ascii_case(alvo)) {
             return Err(Recusa::ForaDaLista(alvo.chars().take(MAX_NOME).filter(|c| !c.is_control()).collect()));
         }
         Ok(())
     }
+}
+
+/// Executa sem cartão? Só com "Nunca"; "Aprovar o plano uma vez" depende de uma aprovação recente (`acao.rs`).
+pub fn aprova_sempre(c: &Config) -> bool {
+    c.ligado && c.aprovacao == Aprovacao::Nunca
 }
 
 pub fn arquivo() -> PathBuf {
@@ -78,7 +104,7 @@ pub fn arquivo() -> PathBuf {
 /// Arquivo ausente ou ilegível é tudo desligado e lista vazia.
 pub fn carregar_de(path: &Path) -> Config {
     let c: Config = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Config { ligado: c.ligado, apps: filtrar_apps(&c.apps) }
+    Config { apps: filtrar_apps(&c.apps), ..c }
 }
 
 pub fn salvar_em(path: &Path, c: &Config) -> Result<(), String> {
@@ -103,7 +129,7 @@ mod tests {
 
     #[test]
     fn ligado_mas_fora_da_lista_recusa_com_explicacao() {
-        let c = Config { ligado: true, apps: vec![] };
+        let c = Config { ligado: true, apps: vec![], ..Default::default() };
         let r = c.autoriza("Notepad").unwrap_err();
         assert_eq!(r, Recusa::ForaDaLista("Notepad".into()));
         assert!(r.explicacao().contains("não está na lista"));
@@ -111,7 +137,7 @@ mod tests {
 
     #[test]
     fn app_da_lista_vale_sem_diferenciar_maiusculas() {
-        let c = Config { ligado: true, apps: vec!["Notepad".into()] };
+        let c = Config { ligado: true, apps: vec!["Notepad".into()], ..Default::default() };
         assert_eq!(c.autoriza("notepad"), Ok(()));
         assert!(c.autoriza("Notepad2").is_err());
         assert!(c.autoriza("  ").is_err());
@@ -128,11 +154,73 @@ mod tests {
     }
 
     #[test]
+    fn arquivo_antigo_continua_valido_e_os_campos_novos_vem_no_padrao_mais_seguro() {
+        let dir = std::env::temp_dir().join(format!("lumen-cu-antigo-{}", std::process::id()));
+        let p = dir.join("computador.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, br#"{"ligado":true,"apps":["Calc"]}"#).unwrap();
+        let c = carregar_de(&p);
+        assert!(c.ligado && c.apps == vec!["Calc".to_string()]);
+        assert!(!c.todos_apps && !c.shift_direito);
+        assert_eq!(c.aprovacao, Aprovacao::CadaPasso);
+        // Uma instalação nova (sem arquivo) é tudo desligado, lista e um cartão por passo.
+        let novo = carregar_de(&dir.join("nao-existe.json"));
+        assert_eq!(novo, Config::default());
+        assert!(!novo.todos_apps && !novo.shift_direito && novo.aprovacao == Aprovacao::CadaPasso);
+        // Um valor desconhecido não solta a aprovação: o arquivo inteiro é lido como padrão.
+        std::fs::write(&p, br#"{"ligado":true,"apps":["Calc"],"aprovacao":"talvez"}"#).unwrap();
+        assert_eq!(carregar_de(&p), Config::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn as_escolhas_novas_ficam_gravadas_no_arquivo() {
+        let dir = std::env::temp_dir().join(format!("lumen-cu-novo-{}", std::process::id()));
+        let p = dir.join("computador.json");
+        let c = Config { ligado: true, apps: vec![], todos_apps: true, aprovacao: Aprovacao::Nunca, shift_direito: true };
+        salvar_em(&p, &c).unwrap();
+        let texto = std::fs::read_to_string(&p).unwrap();
+        for campo in ["\"todosApps\":true", "\"aprovacao\":\"nunca\"", "\"shiftDireito\":true"] {
+            assert!(texto.contains(campo), "{campo} em {texto}");
+        }
+        assert_eq!(carregar_de(&p), c);
+        std::fs::write(&p, br#"{"ligado":true,"aprovacao":"umaVez"}"#).unwrap();
+        assert_eq!(carregar_de(&p).aprovacao, Aprovacao::UmaVez);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn todos_os_aplicativos_aceita_app_fora_da_lista_mas_nao_a_chave_desligada_nem_nome_ruim() {
+        let todos = Config { ligado: true, todos_apps: true, ..Default::default() };
+        assert_eq!(todos.autoriza("Firefox"), Ok(()));
+        assert_eq!(todos.autoriza("  qualquer app "), Ok(()));
+        assert!(todos.autoriza("   ").is_err());
+        assert!(todos.autoriza("-x").is_err(), "um nome que a lista recusaria também não vale");
+        assert!(todos.autoriza("a
+b").is_err());
+        let desligado = Config { ligado: false, todos_apps: true, ..Default::default() };
+        assert_eq!(desligado.autoriza("Firefox"), Err(Recusa::Desligado));
+        // Sem "Todos" a lista continua mandando.
+        let lista = Config { ligado: true, ..Default::default() };
+        assert!(lista.autoriza("Firefox").is_err());
+    }
+
+    #[test]
+    fn so_nunca_dispensa_o_cartao_e_so_com_a_chave_ligada() {
+        let nunca = Config { ligado: true, aprovacao: Aprovacao::Nunca, ..Default::default() };
+        assert!(aprova_sempre(&nunca));
+        assert!(!aprova_sempre(&Config { ligado: false, ..nunca.clone() }));
+        for a in [Aprovacao::CadaPasso, Aprovacao::UmaVez] {
+            assert!(!aprova_sempre(&Config { aprovacao: a, ..nunca.clone() }));
+        }
+    }
+
+    #[test]
     fn grava_e_le_de_volta_revalidando() {
         let dir = std::env::temp_dir().join(format!("lumen-cu-{}", std::process::id()));
         let p = dir.join("computador.json");
-        salvar_em(&p, &Config { ligado: true, apps: vec!["Notepad".into()] }).unwrap();
-        assert_eq!(carregar_de(&p), Config { ligado: true, apps: vec!["Notepad".into()] });
+        salvar_em(&p, &Config { ligado: true, apps: vec!["Notepad".into()], ..Default::default() }).unwrap();
+        assert_eq!(carregar_de(&p), Config { ligado: true, apps: vec!["Notepad".into()], ..Default::default() });
         std::fs::write(&p, br#"{"ligado":true,"apps":["-ruim","Calc"]}"#).unwrap();
         assert_eq!(carregar_de(&p).apps, vec!["Calc".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);

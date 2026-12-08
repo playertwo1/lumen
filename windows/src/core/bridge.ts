@@ -1116,6 +1116,7 @@ export type MochiAuditDecision =
   | "allowedOnce"
   | "allowedAlways"
   | "alreadyAlwaysAllowed"
+  | "semAprovacao"
   | "denied"
   | "timedOut"
   | "blockedPaused"

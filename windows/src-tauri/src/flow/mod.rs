@@ -8,6 +8,7 @@
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
+pub mod agente;
 pub mod cleanup;
 pub mod hush;
 pub mod logic;
@@ -136,6 +137,8 @@ pub fn setup(app: &AppHandle) {
         enable(app, &flow);
     }
     crate::voice::sync(app);
+    // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
+    agente::sincronizar(app);
 }
 
 /// The key as the pages write it ("right_ctrl"…, "custom:AltLeft+ShiftLeft+KeyF"
@@ -647,6 +650,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
             crate::voice::sync(&app);
         }
     }
+    // A tecla do ditado pode ter passado a ser o Shift direito (ou deixado de ser): o gancho do agente acompanha.
+    if restart || before.enabled != prefs.enabled {
+        agente::sincronizar(&app);
+    }
     let _ = app.emit("flow-prefs", &prefs);
 }
 
@@ -860,6 +867,8 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
                     match a.action_id.as_deref() {
                         Some("openSettings") => crate::show_hub(&app, Some("settings")),
                         Some("openNotes") => crate::show_hub(&app, Some("notes")),
+                        Some("openComputador") => crate::show_hub(&app, Some("computador")),
+                        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
                         _ => {}
                     }
                 }

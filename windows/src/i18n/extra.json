@@ -10075,8 +10075,8 @@
     "PC control": {
       "pt-BR": "Controle do PC"
     },
-    "Lumen reads, clicks and types in the apps you authorize, through accessibility, and only after you approve each request on the card. Everything starts off.": {
-      "pt-BR": "O Lumen lê, clica e digita nos aplicativos que você autorizar, pela acessibilidade, e só depois que você aprovar cada pedido no cartão. Tudo começa desligado."
+    "Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off.": {
+      "pt-BR": "O Lumen lê, clica e digita nos aplicativos que você autorizar, pela acessibilidade. Por padrão, só age depois que você aprova cada pedido no cartão. Tudo começa desligado."
     },
     "Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.": {
       "pt-BR": "Ligar \"Pode controlar este PC\"? O Lumen poderá ler, clicar e digitar nos aplicativos da lista abaixo, sempre depois do seu clique no cartão. Você pode desligar aqui a qualquer momento."
@@ -10093,8 +10093,53 @@
     "Authorized apps": {
       "pt-BR": "Aplicativos autorizados"
     },
-    "Lumen only works in the apps on this list, which starts empty. Use the name the app has in Windows, for example Notepad.": {
-      "pt-BR": "O Lumen só trabalha nos aplicativos desta lista, que começa vazia. Use o nome que o aplicativo tem no Windows, por exemplo Notepad."
+    "Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.": {
+      "pt-BR": "O Lumen só trabalha nos aplicativos desta lista, que começa vazia, a menos que você tenha escolhido \"Todos os aplicativos\" acima. Use o nome que o aplicativo tem no Windows, por exemplo Notepad."
+    },
+    "Access": {
+      "pt-BR": "Acesso"
+    },
+    "Which apps": {
+      "pt-BR": "Quais aplicativos"
+    },
+    "Only the apps on the list below, or any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked either way.": {
+      "pt-BR": "Só os aplicativos da lista abaixo, ou qualquer aplicativo deste PC. Senhas, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos continuam bloqueados nos dois casos."
+    },
+    "Only the ones on the list": {
+      "pt-BR": "Só os da lista"
+    },
+    "All apps": {
+      "pt-BR": "Todos os aplicativos"
+    },
+    "Approval": {
+      "pt-BR": "Aprovação"
+    },
+    "How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps.": {
+      "pt-BR": "Quanto você aprova antes de o Lumen agir. \"Nunca\" executa direto, e a tecla Esc interrompe entre os passos."
+    },
+    "Each step": {
+      "pt-BR": "Cada passo"
+    },
+    "Approve the plan once": {
+      "pt-BR": "Aprovar o plano uma vez"
+    },
+    "Never (runs directly; Esc stops)": {
+      "pt-BR": "Nunca (executa direto; Esc para)"
+    },
+    "Hold right Shift to ask Lumen": {
+      "pt-BR": "Segure Shift direito para pedir ao Lumen"
+    },
+    "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.": {
+      "pt-BR": "Segure a tecla Shift direita e fale; ao soltar, o pedido vai ao Lumen como tarefa. O Shift esquerdo continua só para ditado. Desligado por padrão."
+    },
+    "With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.": {
+      "pt-BR": "Com \"Todos os aplicativos\", o Lumen pode ler e agir em qualquer programa deste PC, não só nos da lista."
+    },
+    "With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.": {
+      "pt-BR": "Com \"Nunca\", o Lumen clica e digita sem perguntar antes; só o Esc (ou Parar) o interrompe entre os passos."
+    },
+    "Yes, allow": {
+      "pt-BR": "Sim, permitir"
     },
     "No app authorized yet.": {
       "pt-BR": "Nenhum aplicativo autorizado ainda."
