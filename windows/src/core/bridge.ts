@@ -264,6 +264,14 @@ export interface PhoneAnswersStatus {
   enabled: boolean;
 }
 
+/** "Copiar texto da tela": o que o Rust leu de um recorte (ocr.rs). */
+export interface OcrResult {
+  ok: boolean;
+  text: string;
+  /** O que dizer ao dono, em português, quando `ok` é falso. */
+  error: string;
+}
+
 export const Bridge = {
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
@@ -271,6 +279,9 @@ export const Bridge = {
   captureCancel: (path: string) => call<boolean>("capture_cancel", { path }),
   captureCopy: (path: string) => call<boolean>("capture_copy", { path }),
   capturePaste: (path: string) => call<boolean>("capture_paste", { path }),
+  /** "Copiar texto da tela": o recorte do Windows, lido offline; a ilha ouve `ocr-result`. */
+  ocrBegin: () => call<void>("ocr_begin"),
+  ocrCopy: (text: string) => call<boolean>("ocr_copy", { text }),
   /** The system's languages as the webview sees them, for Rust's own texts (i18n.rs). */
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 

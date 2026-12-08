@@ -85,6 +85,8 @@ mod webview_drop;
 mod permission_notifications;
 mod webview_memory;
 mod capture;
+mod clipboard;
+mod ocr;
 mod vitals;
 mod uso_agentes;
 mod whatsapp;
@@ -1271,6 +1273,14 @@ pub fn run() {
             capture_cancel,
             capture_copy,
             capture_paste,
+            clipboard::clipboard_list,
+            clipboard::clipboard_copy,
+            clipboard::clipboard_pin,
+            clipboard::clipboard_delete,
+            clipboard::clipboard_clear,
+            clipboard::clipboard_set_enabled,
+            ocr::ocr_begin,
+            ocr::ocr_copy,
             mail::mail_refresh,
             mail::mail_more,
             mail::mail_search,
@@ -1688,6 +1698,7 @@ pub fn run() {
             delegar::setup(&handle);
             computer_use::acao::setup(&handle);
             uso_agentes::setup(&handle);
+            clipboard::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the

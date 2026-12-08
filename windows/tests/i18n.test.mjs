@@ -29,6 +29,8 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Clipboard history",
+  "Copy text from the screen",
   "Session in progress",
   "Delegated session",
   "Session completed",

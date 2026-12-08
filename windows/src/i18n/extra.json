@@ -10203,6 +10203,12 @@
     },
     "Coucou could not find this T3 account.": {
       "pt-BR": "Não encontrei essa conta do T3."
+    },
+    "Clipboard history": {
+      "pt-BR": "Área de transferência"
+    },
+    "Copy text from the screen": {
+      "pt-BR": "Copiar texto da tela"
     }
   }
 }

@@ -28,6 +28,7 @@ import { buildWardrobe } from "./wardrobe";
 import { buildUpdate } from "./update";
 import { buildWhatsNew } from "./whatsnew";
 import { buildLaunch } from "./launch";
+import { buildClipboardView, buildOcrView } from "./area-transferencia";
 import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
@@ -154,6 +155,31 @@ export function buildHeader(actions: ViewActions): ViewHost {
     },
     svg(ICONS.taskCheck, 16, { stroke: 1.75 }),
   );
+  // Área de transferência (histórico) e "Copiar texto da tela" (recorte lido offline), direto no cabeçalho.
+  const tabClipboard = h(
+    "button",
+    {
+      class: "tab",
+      title: "Área de transferência",
+      "aria-label": "Área de transferência",
+      onclick: () => go("clipboard"),
+    },
+    svg(ICONS.clipboardList, 16, { stroke: 1.7 }),
+  );
+  const tabOcr = h(
+    "button",
+    {
+      class: "tab",
+      title: "Copiar texto da tela",
+      "aria-label": "Copiar texto da tela",
+      onclick: () => {
+        actions.blip();
+        actions.collapse();
+        void Bridge.ocrBegin();
+      },
+    },
+    svg(ICONS.textScan, 16, { stroke: 1.7 }),
+  );
   // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.
   const tabNotes = h(
     "button",
@@ -204,7 +230,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabNotes, tabMail),
+    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabNotes, tabMail, tabClipboard, tabOcr),
     headerActions,
   );
 
@@ -217,6 +243,8 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
       tabTasks.classList.toggle("on", v === "taskCapture" || v === "taskConfirm");
+      tabClipboard.classList.toggle("on", v === "clipboard");
+      tabOcr.classList.toggle("on", v === "ocr");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
@@ -1072,6 +1100,8 @@ export function buildViews(
   map.set("update", buildUpdate());
   map.set("whatsNew", buildWhatsNew());
   map.set("launch", buildLaunch(actions));
+  map.set("clipboard", buildClipboardView(actions));
+  map.set("ocr", buildOcrView(actions));
   map.set("taskCapture", buildTaskCaptureView(actions));
   map.set("taskConfirm", buildTaskConfirmView(actions));
   map.set("taskReminder", buildTaskReminderView(actions));

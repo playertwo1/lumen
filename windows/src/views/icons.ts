@@ -88,6 +88,11 @@ export const ICONS = {
   // checkmark.square (stroked): aba rápida de nova tarefa no header
   taskCheck: "M6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-11A2.5 2.5 0 0 1 6.5 4zM8.4 12.2l2.4 2.4 4.8-4.8",
   // note.text (stroked): atalho no header para abrir o Anotador
+  // Área de transferência (prancheta com clipe) e "Copiar texto da tela" (cantos de recorte com linhas de texto).
+  clipboardList: "M9 4.5h6a1 1 0 0 1 1 1V7H8V5.5a1 1 0 0 1 1-1zM8 5.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2H16M8.5 12h7M8.5 15.5h5",
+  textScan: "M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5M8 10h8M8 14h5.5",
+  pin: "M9 4h6l-1 5 3 3v1.5H13V20l-1 1-1-1v-6.5H7V12l3-3-1-5z",
+  trash: "M5 7h14M10 4h4M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7M10 11v6M14 11v6",
   notepad: "M6.5 3.5h11a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM8 8.5h8M8 12h8M8 15.5h5",
   // envelope (stroked): atalho no header para abrir E-mail (Visão geral)
   envelope: "M4.5 5.5h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM3.8 7l8.2 5.7L20.2 7",
