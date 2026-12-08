@@ -104,6 +104,8 @@ struct Slot {
 
 static DICTATION: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
 static AGENT: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
+/// "Segurar Ctrl+Alt para clicar através da ilha" (click_hold.rs): o terceiro gancho, só enquanto a opção está ligada.
+static CLICK_HOLD: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
 
 fn send(slot: &Slot, event: KeyEvent) {
     if let Some(tx) = slot.sink.lock().unwrap().as_ref() {
@@ -117,6 +119,10 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 
 unsafe extern "system" fn hook_agent(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     hook_in(&AGENT, code, wparam, lparam)
+}
+
+unsafe extern "system" fn hook_click_hold(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    hook_in(&CLICK_HOLD, code, wparam, lparam)
 }
 
 unsafe fn hook_in(slot: &Slot, code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -235,6 +241,11 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
 /// The same, for the agent's own key (right Shift to ask Lumen): a separate hook, only while the option is on.
 pub fn listen_agent(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
     listen_in(&AGENT, hook_agent, codes, tx)
+}
+
+/// O mesmo, para segurar teclas e deixar o clique atravessar a ilha: Down enquanto estão apertadas, Up ao soltar.
+pub fn listen_click_hold(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+    listen_in(&CLICK_HOLD, hook_click_hold, codes, tx)
 }
 
 type HookProc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;

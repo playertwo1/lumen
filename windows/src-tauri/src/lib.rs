@@ -38,7 +38,10 @@ mod delegar_quadro;
 mod desktop;
 mod files;
 #[cfg(windows)]
+mod app_profiles;
+mod click_hold;
 mod fullscreen;
+mod music;
 mod flow;
 mod github;
 mod github_conta;
@@ -188,6 +191,9 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     spotify::sync(&app, &settings.active_integrations);
+    music::sync(&app, &settings.active_integrations);
+    app_profiles::sync(&app, &settings.app_profiles);
+    click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
@@ -1486,6 +1492,10 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open,
             spotify::spotify_installed,
+            music::music_refresh,
+            music::music_control,
+            music::music_lyrics,
+            app_profiles::app_profiles_candidates,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
             whatsapp::whatsapp_mark_all_read,
@@ -1732,6 +1742,9 @@ pub fn run() {
             // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
             vigia::start(&handle);
             spotify::sync(&handle, &loaded.active_integrations);
+            music::sync(&handle, &loaded.active_integrations);
+            app_profiles::sync(&handle, &loaded.app_profiles);
+            click_hold::sync(&handle, loaded.click_through_hold);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
             shortcuts::apply(&handle, &loaded.shortcuts);

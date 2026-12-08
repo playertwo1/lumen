@@ -1058,6 +1058,8 @@ const INTEGRATIONS: IntegrationDef[] = [
   { id: "integration_spotify", name: "Spotify", color: "#1DB954", fields: [] },
   // Nothing to enter either: read from the web app's or the client's media session.
   { id: "integration_youtubemusic", name: "YouTube Music", color: "#FF0033", fields: [] },
+  // Qualquer player: segue a sessão de mídia atual do Windows (src-tauri/src/music.rs).
+  { id: "integration_player", name: "Player de música", color: "#8B5CF6", fields: [] },
 ];
 
 const MAX_ACTIVE = MAX_DECLARED;
@@ -1379,6 +1381,18 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
     }
 
     if (def.hint) rows.append(h("div", { class: "hint", text: t(def.hint) }));
+    if (def.id === "integration_player") {
+      rows.append(
+        h("div", { class: "hint", style: "padding-top:5px",
+          text: "Segue o que está tocando no Windows, em qualquer player: navegador, YouTube Music, Apple Music, VLC…" }),
+        h("div", { class: "row" },
+          h("label", { style: "min-width:104px", text: "Mostrar letra" }),
+          toggle(settings.showLyrics, (v) => { settings.showLyrics = v; void save(); }),
+        ),
+        h("div", { class: "hint",
+          text: "Letra sincronizada do LRCLIB (lrclib.net), sem conta. Só com isto ligado o Lumen consulta a internet: envia o artista, o título e a duração da faixa. As letras ficam guardadas neste computador." }),
+      );
+    }
     if (def.id === "integration_spotify") {
       // As on the Mac's row: said only when there is no Spotify to launch.
       const hint = h("div", { class: "hint", style: "padding-top:5px" });
@@ -1608,6 +1622,7 @@ export function generalSection(): HTMLElement {
       h("label", { text: t("Launch at startup") }),
       autostart,
     ),
+    ...(LUMEN_WINDOWS ? appProfilesRows() : []),
     ...recapRows(),
     ...mochiAuditRows(),
     ...mochiPermissionsRows(),
@@ -1850,6 +1865,89 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
 }
 
 /** Settings → General → Weekly recap. The prefs live with the history in Rust. */
+/** `jogo.exe` → "Jogo". */
+function appLabel(exe: string): string {
+  const stem = exe.replace(/\.exe$/i, "");
+  return stem ? stem.charAt(0).toUpperCase() + stem.slice(1) : exe;
+}
+
+/**
+ * Configurações → Geral → Perfis por app (src-tauri/src/app_profiles.rs): o que a ilha faz enquanto um programa
+ * está na frente. A pessoa escolhe o app numa lista de programas abertos e recentes, sem digitar nada.
+ */
+function appProfilesRows(): HTMLElement[] {
+  const MODES: [string, string][] = [["alerts", "Só avisos importantes"], ["hide", "Esconder a ilha"]];
+  const list = h("div", { style: "display:flex;flex-direction:column;gap:6px" });
+  const picker = h("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+  const feedback = h("span", { class: "hint" });
+
+  const draw = () => {
+    clear(list);
+    const entries = Object.entries(settings.appProfiles ?? {});
+    if (entries.length === 0) {
+      list.append(h("div", { class: "hint", text: "Nenhum app com perfil ainda." }));
+    }
+    for (const [exe, mode] of entries) {
+      const select = h("select", {}) as HTMLSelectElement;
+      for (const [value, label] of MODES) select.append(h("option", { value, text: label }));
+      select.value = mode === "hide" ? "hide" : "alerts";
+      select.addEventListener("change", () => {
+        settings.appProfiles = { ...settings.appProfiles, [exe]: select.value };
+        void save();
+      });
+      const remove = h("button", {
+        text: "Tirar",
+        onclick: () => {
+          const next = { ...settings.appProfiles };
+          delete next[exe];
+          settings.appProfiles = next;
+          void save();
+          draw();
+        },
+      });
+      list.append(h("div", { class: "row" }, h("label", { style: "min-width:150px", text: appLabel(exe) }), select, remove));
+    }
+  };
+
+  const add = h("button", {
+    text: "Escolher um app",
+    onclick: async () => {
+      clear(picker);
+      feedback.textContent = "";
+      const apps = ((await Bridge.appProfilesCandidates()) ?? []).filter((a) => !(a.exe in (settings.appProfiles ?? {})));
+      if (apps.length === 0) {
+        feedback.textContent = "Nenhum outro app aberto. Abra o programa e clique de novo.";
+        return;
+      }
+      for (const app of apps) {
+        picker.append(h("button", {
+          text: app.name,
+          title: app.exe,
+          onclick: () => {
+            settings.appProfiles = { ...settings.appProfiles, [app.exe]: "alerts" };
+            void save();
+            clear(picker);
+            draw();
+          },
+        }));
+      }
+    },
+  });
+
+  draw();
+  return [
+    h("div", { class: "row" }, h("label", { text: "Perfis por app" }), add, feedback),
+    picker,
+    list,
+    h("div", { class: "hint", text: "Para cada app, a ilha esconde ou só mostra avisos importantes (pedidos de permissão) enquanto ele está na frente. Um pedido de permissão sempre aparece." }),
+    h("div", { class: "row" },
+      h("label", { text: "Segurar Ctrl+Alt para clicar através da ilha" }),
+      toggle(settings.clickThroughHold ?? false, (v) => { settings.clickThroughHold = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal." }),
+  ];
+}
+
 function recapRows(): HTMLElement[] {
   const T = {
     label: t("Weekly recap"),

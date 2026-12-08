@@ -18,6 +18,8 @@ use crate::island;
 #[derive(Clone, Default)]
 pub struct FullscreenControl {
     pending: Arc<AtomicBool>,
+    /// O app da frente tem o perfil "Esconder a ilha" (app_profiles.rs): a mesma saída da tela cheia.
+    pub profile_hide: Arc<AtomicBool>,
 }
 
 impl FullscreenControl {
@@ -37,8 +39,10 @@ pub fn start(app: AppHandle, control: FullscreenControl) {
                     Some(is_fullscreen_on_monitor(foreground, HWND(island.0)))
                 })
                 .unwrap_or(false);
-            let should_hide =
-                should_hide_island(fullscreen, control.pending.load(Ordering::Relaxed));
+            let should_hide = should_hide_island(
+                hidden_by_context(fullscreen, control.profile_hide.load(Ordering::Relaxed)),
+                control.pending.load(Ordering::Relaxed),
+            );
             if should_hide != hidden {
                 if let Some(win) = island::window(&app) {
                     let result = if should_hide { win.hide() } else { win.show() };
@@ -110,6 +114,11 @@ fn covers(window: RECT, monitor: RECT) -> bool {
         && window.bottom >= monitor.bottom
 }
 
+/// A tela cheia e o perfil "Esconder a ilha" de um app pedem a mesma coisa: ilha escondida.
+fn hidden_by_context(fullscreen: bool, profile_hide: bool) -> bool {
+    fullscreen || profile_hide
+}
+
 fn should_hide_island(fullscreen: bool, has_pending_approval: bool) -> bool {
     fullscreen && !has_pending_approval
 }
@@ -143,6 +152,13 @@ mod tests {
         assert!(should_hide_island(true, false));
         assert!(!should_hide_island(true, true));
         assert!(!should_hide_island(false, true));
+    }
+
+    #[test]
+    fn an_app_profile_hides_the_island_like_fullscreen_and_still_yields_to_approvals() {
+        assert!(should_hide_island(hidden_by_context(false, true), false));
+        assert!(!should_hide_island(hidden_by_context(false, true), true));
+        assert!(!should_hide_island(hidden_by_context(false, false), false));
     }
 
     #[test]
