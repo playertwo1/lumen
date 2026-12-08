@@ -51,6 +51,13 @@ pub fn web_config(window: WebviewWindow) -> Result<Config, String> {
     Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
 }
 
+/// Só leitura, aceita da ilha e do Hub: devolve apenas a chave e a lista, para o painel "Fazer por mim".
+/// Quem grava (`web_ligar` e a lista) continua só do Hub.
+#[tauri::command]
+pub fn web_estado(_window: WebviewWindow) -> Result<Config, String> {
+    Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
+}
+
 fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     static GRAVANDO: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = GRAVANDO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -90,6 +97,22 @@ pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_estado_devolve_so_ligado_e_a_lista() {
+        let dir = std::env::temp_dir().join(format!("lumen-estado-{}-web", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("estado.json");
+        std::fs::write(&path, br#"{"ligado":true,"dominios":["a.test"],"segredo":"x"}"#).unwrap();
+        let v = serde_json::to_value(autorizacao::carregar_de(&path)).unwrap();
+        let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        chaves.sort();
+        assert_eq!(chaves, vec!["dominios".to_string(), "ligado".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        let corpo = src.split("pub fn web_estado").nth(1).unwrap().split("fn mudar(").next().unwrap();
+        assert!(!corpo.contains("so_hub") && !corpo.contains("mudar("));
+    }
 
     #[test]
     fn o_diagnostico_vira_a_vista_dos_ajustes() {

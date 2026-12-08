@@ -57,6 +57,8 @@ export function textoDoAgente(a: AgenteView): string {
 
 export const ComputadorBridge = {
   config: () => ask<ComputadorConfig>("computador_config"),
+  /** Só leitura, aceita também da ilha ("Fazer por mim"). */
+  estado: () => ask<ComputadorConfig>("computador_estado"),
   ligar: (ligado: boolean) => ask<ComputadorConfig>("computador_ligar", { ligado }),
   apps: (apps: string[]) => ask<ComputadorConfig>("computador_apps", { apps }),
   diagnostico: () => ask<AgenteView>("computador_diagnostico"),
