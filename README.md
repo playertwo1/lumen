@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.58`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.58) | 7 dez. 2026 | Excluir e-mail com um clique e Restaurar no painel; fotos e áudios do WhatsApp dentro da conversa; botão "Fazer por mim" no chat; contas do Antigravity do T3 em Ajustes → Agentes |
 | [`windows-v0.7.57`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.57) | 7 dez. 2026 | Correções no painel (resposta do WhatsApp sem envio duplo, foco e rolagem da conversa), na ilha (relógio parado com a ilha escondida), no Rust (Outlook, WhatsApp, histórico do ditado cifrado, aviso de 10 minutos) e no hook (nunca espera stdin) |
 | [`windows-v0.7.56`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.56) | 7 dez. 2026 | O painel grande lista as mesmas conversas do cartão do WhatsApp, responde pelo botão Enviar (só no clique) e mostra as mensagens novas; e-mails não lidos ganham Excluir em dois cliques com Desfazer |
 | [`windows-v0.7.55`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.55) | 7 dez. 2026 | A ilha passa o foco para o agente de código que começou um pedido ou abriu uma sessão; não troca com a ilha aberta, com cartão de permissão na tela nem tirando de outro agente ocupado |

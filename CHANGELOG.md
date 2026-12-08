@@ -1,5 +1,14 @@
 # Changelog
 
+## Windows 0.7.58 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne as PRs #101, #102, #103 e #104.
+
+- **Painel, e-mail:** Excluir apaga com um clique; o aviso "Movido para Excluídos." tem o botão Restaurar; quando o MailCraft está só em leitura, o aviso oferece "Reiniciar MailCraft com controle".
+- **Painel, WhatsApp:** fotos e áudios aparecem dentro da conversa (só pela ponte pessoal, só em memória, sem gravar em disco).
+- **Chat:** botão "Fazer por mim" (No PC / Na web): lê o estado na ilha e abre o Hub para ligar e autorizar o app ou o site, sempre com clique.
+- **Antigravity:** as contas do T3 Code aparecem em Ajustes → Agentes → Antigravity, com ganchos por conta e sessões "Antigravity · conta".
+
 ## Windows 0.7.57 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne as PRs #96, #97, #98 e #99.

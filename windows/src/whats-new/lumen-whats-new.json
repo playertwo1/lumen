@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.58",
+      "items": [
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Excluir e-mail num clique" },
+          "detail": { "pt-BR": "No painel, Excluir apaga na hora, e o aviso traz o botão Restaurar." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Fotos e áudios do WhatsApp" },
+          "detail": { "pt-BR": "As conversas do painel mostram a foto e tocam o áudio, sem gravar nada em disco." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Fazer por mim" },
+          "detail": { "pt-BR": "O chat ganhou o botão No PC / Na web, que abre o Hub para ligar e autorizar." }
+        },
+        {
+          "icon": "terminal",
+          "title": { "pt-BR": "Contas do Antigravity" },
+          "detail": { "pt-BR": "As contas do T3 aparecem em Ajustes → Agentes, com sessões \"Antigravity · conta\"." }
+        }
+      ]
+    },
+    {
       "version": "0.7.57",
       "items": [
         {
