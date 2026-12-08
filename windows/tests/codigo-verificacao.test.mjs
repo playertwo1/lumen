@@ -38,7 +38,7 @@ test("rejeita dinheiro", () => {
 });
 
 test("rejeita telefone", () => {
-  assert.equal(codigoDoTexto("", "Ligue para +55 11 98765 4321 para suporte"), null);
+  assert.equal(codigoDoTexto("", "Ligue para +1 202 555 0143 para suporte"), null);
   assert.equal(codigoDoTexto("", "Fale com a central: 0800 123 4567"), null);
   assert.equal(codigoDoTexto("", "Responda SAIR para 466453"), null);
 });

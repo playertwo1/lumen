@@ -147,6 +147,10 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
   // (installed from Chrome or Edge) or a desktop client. Shares Spotify's card.
   { id: "integration_youtubemusic", name: "YouTube Music", color: "#FF0033", category: "service",
     subtitle: N_("Integration"), source: "n8n", support: "windows", connect: none },
+  // Qualquer player de música: segue a sessão atual dos controles de mídia do Windows (navegador, Apple Music, VLC…),
+  // com letra sincronizada opcional (src-tauri/src/music.rs). A pílula do Spotify continua a de sempre.
+  { id: "integration_player", name: "Player de música", color: "#8B5CF6", category: "service",
+    subtitle: N_("Integration"), source: "n8n", support: "windows", connect: none },
   // Mail: MailCraft (principal via canal local/MCP) e Outlook clássico no Windows (secundário).
   { id: "integration_mail", name: "Mail", color: "#2F8CFF", category: "service",
     subtitle: N_("Integration"), source: "n8n", support: "windows", connect: none },

@@ -11,6 +11,8 @@ import { registerIntegrationHandlers, refreshConfigured } from "./island/integra
 import { registerShortcutHandlers } from "./island/shortcuts";
 import { registerVoiceHandlers } from "./island/voice";
 import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
+import { applyMusic, registerMusicHandlers } from "./island/music";
+import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers } from "./island/atencao";
@@ -106,7 +108,7 @@ async function main() {
       case "pause":
         setPaused(!State.paused);
         if (State.paused) island.fsm.forceHidden();
-        else island.reveal();
+        else island.reveal(true);
         break;
     }
   });
@@ -182,6 +184,7 @@ async function main() {
   registerShortcutHandlers(island, () => setPaused(false));
   registerVoiceHandlers();
   registerSpotifyHandlers(island);
+  registerMusicHandlers();
   registerCoucoudoro(island);
   void onEvent<boolean>("meeting", (on) => {
     State.meeting = on;
@@ -196,6 +199,10 @@ async function main() {
   // Rust may have read Spotify before this page listened: ask once.
   if (MUSIC_IDS.some((id) => State.settings.activeIntegrations.includes(id))) {
     void Bridge.spotifyRefresh().then((s) => s && applySpotify(island, s));
+  }
+
+  if (State.settings.activeIntegrations.includes(PLAYER_ID)) {
+    void Bridge.musicRefresh().then((s) => s && applyMusic(s));
   }
 
   // Monday recap: app start (greeting over), an agent starting work, waking up.

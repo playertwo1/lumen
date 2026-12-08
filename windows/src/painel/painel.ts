@@ -20,6 +20,7 @@ import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
+import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
 import { WHATSAPP_ID, WhatsApp, canSend, canSendNow, lastMessages, preview, previewParts, sendErrorLabel, sendReply, type WaConversation } from "../core/whatsapp";
@@ -306,7 +307,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
   function rowsKey(rows: AgentRow[]): string {
     return rows
-      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.activity.join("\u0001")].join("\u0002"))
+      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.title, r.mood, r.activity.join("\u0001")].join("\u0002"))
       .join("\u0004");
   }
 
@@ -979,7 +980,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
       },
       h("div", { class: "pn-row-title", text: r.name }),
-      h("div", { class: "pn-row-sub", text: r.folder ?? r.doing ?? stateLabel(r.state) }),
+      h("div", { class: "pn-row-sub", text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state) }),
+      moodTag(r),
       );
       li.classList.add(`st-${status}`);
       li.append(h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }));
@@ -1091,11 +1093,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return card;
   }
 
+  /** A bolinha colorida e o estado da sessão em palavras: precisa de você, perguntou algo, trabalhando, terminou. */
+  function moodTag(row: AgentRow): HTMLElement | null {
+    if (!row.mood) return null;
+    return h("div", { class: `pn-mood ${row.mood}` }, h("span", { class: "pn-mood-dot" }), h("span", { text: MOOD_LABEL[row.mood] }));
+  }
+
   function agentDetail(row: AgentRow): HTMLElement[] {
     const out: HTMLElement[] = [
       h("div", { class: "pn-title", text: row.name }),
-      h("div", { class: "pn-sub", text: row.folder || row.doing || stateLabel(row.state) }),
+      h("div", { class: "pn-sub", text: row.title || row.folder || row.doing || stateLabel(row.state) }),
     ];
+    const mood = moodTag(row);
+    if (mood) out.push(mood);
     if (row.waiting) out.push(permissionCard(row));
     if (!row.waiting && sessionStatus(row) === "ended") {
       out.push(h("div", { class: "pn-done" },

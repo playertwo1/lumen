@@ -10,6 +10,7 @@ import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
+import { sessionMood, type SessionMood } from "./session-mood";
 import { t } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas. */
@@ -261,6 +262,10 @@ export interface AgentRow {
   folder: string | null;
   /** Os últimos passos da sessão, do mais antigo ao mais novo. */
   activity: string[];
+  /** O título da conversa (do Claude Code ou do Codex); sem ele, a pasta. */
+  title: string | null;
+  /** Precisa de você, perguntou algo, trabalhando ou terminou (session-mood.ts). */
+  mood: SessionMood | null;
 }
 
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
@@ -312,6 +317,8 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
       canOpen: !!task.sessionId || task.id === CLAUDE_DESKTOP_ID,
       folder: folderName(task.sessionCwd),
       activity: task.steps.slice(-ACTIVITY_STEPS).map((s) => stepText(s, task.steps)).filter((s): s is string => !!s),
+      title: task.track?.title ?? null,
+      mood: sessionMood({ state: ask ? (ask.questions ? "question" : "approval") : task.state, waiting: !!ask, track: task.track }),
     });
   }
   return rows;

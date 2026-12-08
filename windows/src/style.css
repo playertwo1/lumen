@@ -3203,6 +3203,35 @@ input[type="range"]::-webkit-slider-thumb {
   width: 44px;
 }
 
+/* ── Player de música (views/music.ts): a linha da letra e o botão "Letra".
+   As demais classes np-* são as do cartão do Spotify, sem mudança. */
+
+.np-lyric {
+  padding: 6px 24px 0 0;
+  font: 500 11.5px var(--font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-lyric.muted {
+  color: var(--dim-3) !important;
+  font-weight: 400;
+}
+
+.np-letra {
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: transparent;
+  font: 500 9.5px var(--font);
+  cursor: default;
+}
+
+.np-letra.on {
+  border-color: currentColor;
+}
+
 /* ── WhatsApp (views/whatsapp.ts) — WhatsAppCardView on macOS ────────────────
    Nothing here applies to a view that already ships: every class is the card's own. */
 
