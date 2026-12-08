@@ -1,5 +1,14 @@
 # Changelog
 
+## Windows 0.7.59 — 8 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne as PRs #106, #107, #108 e #109.
+
+- **GitHub:** conecta com a conta do GitHub CLI num clique, sem colar token.
+- **Orbit e Google Agenda:** o Orbit é detectado sozinho e um assistente guia a conexão do Google Agenda.
+- **Rotinas:** montadas por cliques, com dias da semana e "uma vez", modelos prontos; o JSON fica só em "Avançado", somente leitura.
+- **Agente de PC:** funciona em qualquer app, com opção sem aprovação (bloqueios de senha, UAC e administrador continuam); segure Shift direito e fale para chamar o agente, Esc para parar.
+
 ## Windows 0.7.58 — 7 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne as PRs #101, #102, #103 e #104.

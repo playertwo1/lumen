@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.7.59",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "GitHub num clique" },
+          "detail": { "pt-BR": "Conecte com a conta do GitHub CLI, sem colar token." }
+        },
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Orbit e Google Agenda" },
+          "detail": { "pt-BR": "O Orbit é detectado sozinho e um assistente conecta o Google Agenda." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Rotinas por cliques" },
+          "detail": { "pt-BR": "Escolha dias da semana, \"uma vez\" e modelos prontos, sem mexer em JSON." }
+        },
+        {
+          "icon": "terminal",
+          "title": { "pt-BR": "Agente de PC em qualquer app" },
+          "detail": { "pt-BR": "Segure Shift direito e fale para chamar; Esc para parar." }
+        }
+      ]
+    },
+    {
       "version": "0.7.58",
       "items": [
         {
