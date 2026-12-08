@@ -9688,14 +9688,8 @@
     "Approve and save": {
       "pt-BR": "Aprovar e salvar"
     },
-    "Available tools: {list}": {
-      "pt-BR": "Ferramentas disponíveis: {list}"
-    },
     "Discard": {
       "pt-BR": "Descartar"
-    },
-    "Edit the routine": {
-      "pt-BR": "Editar a rotina"
     },
     "Every day at {time}": {
       "pt-BR": "Todo dia às {time}"
@@ -9733,14 +9727,8 @@
     "Nothing was saved or run. Check every step before approving.": {
       "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
     },
-    "One step per line: the tool id, then its arguments as JSON. Saving never runs it, and a change asks for your approval again.": {
-      "pt-BR": "Um passo por linha: o id da ferramenta e depois os argumentos em JSON. Salvar nunca executa, e uma mudança pede a sua aprovação de novo."
-    },
     "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
       "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
-    },
-    "Routine name": {
-      "pt-BR": "Nome da rotina"
     },
     "Routines": {
       "pt-BR": "Rotinas"
@@ -9751,29 +9739,11 @@
     "Running the routine…": {
       "pt-BR": "Rodando a rotina…"
     },
-    "Runs when a watcher fires": {
-      "pt-BR": "Roda quando um vigia dispara"
-    },
     "Step {n}: the arguments are not valid JSON": {
       "pt-BR": "Passo {n}: os argumentos não são um JSON válido"
     },
-    "Steps": {
-      "pt-BR": "Passos"
-    },
     "Unknown tool": {
       "pt-BR": "Ferramenta desconhecida"
-    },
-    "Until": {
-      "pt-BR": "Até"
-    },
-    "No watcher": {
-      "pt-BR": "Nenhum vigia"
-    },
-    "A watcher that no longer exists": {
-      "pt-BR": "Um vigia que não existe mais"
-    },
-    "Watcher id": {
-      "pt-BR": "Id do vigia"
     },
     "Your routines": {
       "pt-BR": "Suas rotinas"
