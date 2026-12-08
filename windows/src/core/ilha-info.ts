@@ -256,12 +256,12 @@ export const IlhaInfo = {
       const start = new Date(now);
       start.setHours(0, 0, 0, 0);
       const result = await IlhaBridge.agenda(start.getTime(), start.getTime() + LOOKAHEAD_DAYS * 24 * 3_600_000);
-      if (result.ok) {
+      if (result.ok && result.value && Array.isArray(result.value.events)) {
         this.events = dedupeEvents(result.value.events);
         this.sources = result.value.sources;
         this.error = null;
       } else {
-        this.error = result.error;
+        this.error = result.ok ? null : result.error;
       }
       this.loaded = true;
       this.loadedAt = Date.now();
@@ -270,6 +270,7 @@ export const IlhaInfo = {
     }
     void this.refreshWeather();
     this.schedule();
+    this.syncTick();
     this.emit();
   },
 
@@ -284,6 +285,7 @@ export const IlhaInfo = {
       // Sem cidade o Rust devolve `null`; um erro de rede mantém a última leitura.
       this.weatherOn = this.weatherOn || this.weather != null;
     }
+    this.syncTick();
     this.emit();
   },
 
@@ -295,7 +297,7 @@ export const IlhaInfo = {
     const from = new Date(first.getFullYear(), first.getMonth(), 1).getTime();
     const to = new Date(first.getFullYear(), first.getMonth() + 1, 1).getTime();
     const result = await IlhaBridge.agenda(from, to);
-    if (!result.ok) return null;
+    if (!result.ok || !result.value || !Array.isArray(result.value.events)) return null;
     const entry = { at: Date.now(), events: dedupeEvents(result.value.events), sources: result.value.sources };
     this.months.set(key, entry);
     return entry;
@@ -305,9 +307,21 @@ export const IlhaInfo = {
   setVisible(on: boolean): void {
     if (on === this.visible) return;
     this.visible = on;
-    if (this.tickTimer != null) { window.clearInterval(this.tickTimer); this.tickTimer = null; }
-    if (!on) return;
-    void this.refresh();
+    if (on) void this.refresh();
+    this.syncTick();
+  },
+
+  /**
+   * O relógio de 60 s só existe com a ilha à vista e algo que mude com o tempo (compromisso ou
+   * clima): sem agenda conectada nem clima, não há timer nenhum.
+   */
+  syncTick(): void {
+    const need = this.visible && (this.events.length > 0 || this.weatherOn);
+    if (!need) {
+      if (this.tickTimer != null) { window.clearInterval(this.tickTimer); this.tickTimer = null; }
+      return;
+    }
+    if (this.tickTimer != null) return;
     this.tickTimer = window.setInterval(() => {
       if (!this.visible) return;
       void this.refresh();
