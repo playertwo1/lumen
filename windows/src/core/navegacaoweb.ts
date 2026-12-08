@@ -92,6 +92,8 @@ export function textoDoNavegador(a: NavegadorView): string {
 
 export const WebBridge = {
   config: () => ask<WebConfig>("web_config"),
+  /** Só leitura, aceita também da ilha ("Fazer por mim"). */
+  estado: () => ask<WebConfig>("web_estado"),
   ligar: (ligado: boolean) => ask<WebConfig>("web_ligar", { ligado }),
   dominios: (dominios: string[]) => ask<WebConfig>("web_dominios", { dominios }),
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),

@@ -1,14 +1,13 @@
 // "Fazer por mim": o botão ao lado da caixa do chat que leva o dono ao agente de desktop ("No PC") ou ao
-// de navegador ("Na web") sem passar pelo Hub. Ele só junta o que já existe: liga a chave e autoriza o
-// app ou o site pelas mesmas pontes e validações das páginas do Hub (core/computador.ts e
-// core/navegacaoweb.ts), cada coisa só depois de um clique, e manda ao chat a tarefa com o destino
-// explícito. Quem executa continua sendo o cérebro, pelas ferramentas de sempre e pelo cartão de
-// aprovação. Sem timer: lê a configuração ao escolher "No PC" ou "Na web" e depois de cada clique.
+// de navegador ("Na web"). Ele só lê a configuração (comandos de estado, aceitos da ilha); ligar a chave e
+// autorizar app ou site continuam só no Hub (o painel apenas abre a página certa) e a tarefa vai ao chat
+// com o destino explícito. Quem executa continua sendo o cérebro, pelas ferramentas de sempre e pelo
+// cartão de aprovação. Sem timer: lê ao escolher "No PC" ou "Na web" e no botão "Atualizar".
 
 import { clear, h } from "./dom";
-import { ComputadorBridge, comApp, nomeDeApp, type ComputadorConfig } from "../core/computador";
-import { WebBridge, comDominio, dominioDe, type WebConfig } from "../core/navegacaoweb";
-import { t } from "../i18n/i18n";
+import { ComputadorBridge, nomeDeApp, type ComputadorConfig } from "../core/computador";
+import { WebBridge, dominioDe, type WebConfig } from "../core/navegacaoweb";
+import { Bridge } from "../core/bridge";
 
 export type Modo = "pc" | "web";
 
@@ -57,6 +56,7 @@ const TEXTOS = {
     campo: "App (da lista ou novo)",
     autorizar: "Autorizar este app",
     chave: "Pode controlar este PC",
+    pagina: "computador",
   },
   web: {
     titulo: "Na web",
@@ -65,15 +65,9 @@ const TEXTOS = {
     campo: "Site (da lista ou novo)",
     autorizar: "Autorizar este site",
     chave: "Pode navegar na web",
+    pagina: "navegacaoWeb",
   },
 } as const;
-
-/** A mesma confirmação que a página do Hub mostra antes de ligar a chave. */
-function confirmacao(modo: Modo): string {
-  return modo === "pc"
-    ? t("Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.")
-    : t("Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.");
-}
 
 type Resposta = { ok: true; value: ComputadorConfig | WebConfig } | { ok: false; error: string };
 
@@ -103,7 +97,6 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
   let modo: Modo | null = null;
   let destino: Destino = { ligado: false, lista: [] };
   let carregando = false;
-  let confirmando = false;
   let aviso = "";
   let alvoDigitado = "";
   let tarefaDigitada = "";
@@ -137,7 +130,6 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
       const lista = m === "pc" ? v.apps : v.dominios;
       destino = { ligado: v.ligado === true, lista: Array.isArray(lista) ? lista : [] };
       aviso = "";
-      confirmando = false;
     } else {
       aviso = r.error;
     }
@@ -148,21 +140,31 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     modo = m;
     destino = { ligado: false, lista: [] };
     carregando = true;
-    confirmando = false;
     aviso = "";
     alvoDigitado = "";
     alvoInput.value = "";
     alvoInput.placeholder = TEXTOS[m].campo;
     alvoInput.setAttribute("aria-label", TEXTOS[m].campo);
     drawDestino();
-    aplicar(m, await (m === "pc" ? ComputadorBridge.config() : WebBridge.config()));
+    await reler(m);
+  }
+
+  async function reler(m: Modo) {
+    aplicar(m, await (m === "pc" ? ComputadorBridge.estado() : WebBridge.estado()));
   }
 
   function drawDestino() {
     if (!modo) return;
-    const tx = TEXTOS[modo];
+    const m = modo;
+    const tx = TEXTOS[m];
     clear(panel);
-    panel.append(item("‹ Voltar", escolha), nota(tx.titulo));
+    const atualizar = item("Atualizar", () => {
+      carregando = true;
+      drawDestino();
+      void reler(m);
+    });
+    atualizar.classList.add("fazer-por-mim-atualizar");
+    panel.append(item("‹ Voltar", escolha), nota(tx.titulo), atualizar);
     if (carregando) {
       panel.append(nota("Carregando…"));
       opts.onChange();
@@ -189,30 +191,17 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     const tx = TEXTOS[m];
     clear(acaoBox);
     const sit = situacao(m, destino, alvoDigitado);
+    const abrirHub = () => void Bridge.openSettingsWindow(tx.pagina);
     if (sit.tipo === "ligar") {
-      if (confirmando) {
-        acaoBox.append(
-          nota(confirmacao(m)),
-          item(t("Yes, turn on"), () => void (m === "pc" ? ComputadorBridge.ligar(true) : WebBridge.ligar(true)).then((r) => aplicar(m, r))),
-          item(t("Cancel"), () => { confirmando = false; drawAcao(); }),
-        );
-      } else {
-        acaoBox.append(nota(`"${tx.chave}" está desligada. Nada é feito enquanto ela estiver assim.`), item("Ligar", () => { confirmando = true; drawAcao(); }));
-      }
+      acaoBox.append(nota(`"${tx.chave}" está desligada. Ligue no Hub e volte aqui.`), item("Ligar", abrirHub));
     } else if (sit.tipo === "invalido") {
-      acaoBox.append(nota(m === "pc" ? t("Invalid app name.") : t("Invalid domain.")));
+      acaoBox.append(nota(m === "pc" ? "Nome de app inválido." : "Domínio inválido."));
     } else if (sit.tipo === "autorizar") {
-      acaoBox.append(nota(`${sit.alvo} ainda não está na lista.`), item(tx.autorizar, () => {
-        if (m === "pc") {
-          const r = comApp(destino.lista, sit.alvo);
-          if ("error" in r) { aviso = r.error; drawDestino(); return; }
-          void ComputadorBridge.apps(r.apps).then((res) => aplicar(m, res));
-        } else {
-          const r = comDominio(destino.lista, sit.alvo);
-          if ("error" in r) { aviso = r.error; drawDestino(); return; }
-          void WebBridge.dominios(r.dominios).then((res) => aplicar(m, res));
-        }
-      }));
+      acaoBox.append(
+        nota(`${sit.alvo} ainda não está na lista.`),
+        item(tx.autorizar, abrirHub),
+        nota(`Adicione ${sit.alvo} na lista e volte aqui.`),
+      );
     }
     const msg = sit.tipo === "pronto" ? montarMensagem(m, sit.alvo, tarefaDigitada) : null;
     const fazer = h("button", { type: "button", class: "chat-attach-item fazer-por-mim-fazer", text: "Fazer" }) as HTMLButtonElement;

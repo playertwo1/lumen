@@ -78,41 +78,62 @@ test("o painel começa fechado e abre com as duas opções", () => {
   assert.deepEqual(textos(), ["No PC", "Na web"]);
 });
 
-test("chave desligada: Ligar pede a confirmação e só liga depois do clique em sim", async () => {
-  answers.computador_config = { ligado: false, apps: [] };
-  answers.computador_ligar = { ligado: true, apps: [] };
+test("a leitura vai pelo comando de estado, nunca pelo de configuração do Hub", async () => {
+  answers.computador_estado = { ligado: true, apps: ["Calculadora"] };
   fpm.button.fire("click");
   botao("No PC").fire("click");
   await flush();
-  assert.deepEqual(sent("computador_ligar"), []);
-  botao("Ligar").fire("click");
-  assert.match(fpm.panel.textContent, /Turn on|Ligar "Pode controlar este PC"|controlar este PC/);
-  assert.deepEqual(sent("computador_ligar"), [], "nada liga só com o primeiro clique");
-  botao("Yes, turn on")?.fire("click");
-  await flush();
-  assert.deepEqual(sent("computador_ligar"), [{ ligado: true }]);
+  assert.equal(sent("computador_estado").length, 1);
+  assert.deepEqual(sent("computador_config"), []);
+  assert.ok(botao("Calculadora"));
 });
 
-test("app fora da lista: Autorizar grava pela ponte do Hub e Fazer só vale depois", async () => {
-  answers.computador_config = { ligado: true, apps: ["Calculadora"] };
-  answers.computador_apps = (args) => ({ ligado: true, apps: args.apps });
+test("chave desligada: Ligar abre o Hub em Controle do PC e não grava", async () => {
+  answers.computador_estado = { ligado: false, apps: [] };
+  fpm.button.fire("click");
+  botao("No PC").fire("click");
+  await flush();
+  botao("Ligar").fire("click");
+  await flush();
+  assert.deepEqual(sent("open_settings_window"), [{ page: "computador" }]);
+  assert.deepEqual(sent("computador_ligar"), []);
+  assert.deepEqual(sent("computador_apps"), []);
+});
+
+test("site fora da lista: Autorizar abre o Hub em Navegação web, avisa e não grava", async () => {
+  answers.web_estado = { ligado: true, dominios: ["exemplo.test"] };
+  fpm.button.fire("click");
+  botao("Na web").fire("click");
+  await flush();
+  digitar(campo(0), "https://outro.test/x");
+  botao("Autorizar este site").fire("click");
+  await flush();
+  assert.deepEqual(sent("open_settings_window"), [{ page: "navegacaoWeb" }]);
+  assert.match(fpm.panel.textContent, /Adicione outro\.test na lista e volte aqui\./);
+  assert.deepEqual(sent("web_dominios"), []);
+  assert.deepEqual(sent("web_ligar"), []);
+});
+
+test("app fora da lista não deixa Fazer; Atualizar relê e libera depois de voltar do Hub", async () => {
+  answers.computador_estado = { ligado: true, apps: ["Calculadora"] };
   fpm.button.fire("click");
   botao("No PC").fire("click");
   await flush();
   digitar(campo(0), "Bloco de Notas");
   digitar(campo(1), "escreva olá");
   assert.ok(botao("Fazer").disabled, "fora da lista não faz");
-  assert.deepEqual(sent("computador_apps"), []);
-  botao("Autorizar este app").fire("click");
+  answers.computador_estado = { ligado: true, apps: ["Calculadora", "Bloco de Notas"] };
+  botao("Atualizar").fire("click");
   await flush();
-  assert.deepEqual(sent("computador_apps"), [{ apps: ["Calculadora", "Bloco de Notas"] }]);
+  assert.equal(sent("computador_estado").length, 2);
   digitar(campo(0), "Bloco de Notas");
   digitar(campo(1), "escreva olá");
   assert.ok(!botao("Fazer").disabled);
+  assert.deepEqual(sent("computador_apps"), []);
 });
 
 test("Fazer manda ao chat a mensagem do site e fecha o painel", async () => {
-  answers.web_config = { ligado: true, dominios: ["exemplo.test"] };
+  answers.web_estado = { ligado: true, dominios: ["exemplo.test"] };
   fpm.button.fire("click");
   botao("Na web").fire("click");
   await flush();
@@ -126,7 +147,7 @@ test("Fazer manda ao chat a mensagem do site e fecha o painel", async () => {
 });
 
 test("com o chat ocupado, Fazer não envia", async () => {
-  answers.web_config = { ligado: true, dominios: ["exemplo.test"] };
+  answers.web_estado = { ligado: true, dominios: ["exemplo.test"] };
   ocupado = true;
   fpm.button.fire("click");
   botao("Na web").fire("click");
