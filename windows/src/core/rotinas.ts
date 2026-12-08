@@ -19,6 +19,10 @@ export interface Horario {
   hora: number;
   minuto: number;
   ate?: string | null;
+  /** Dias da semana (0 = segunda … 6 = domingo); vazio ou ausente = todo dia. */
+  dias?: number[];
+  /** aaaa-mm-dd: roda uma vez só, neste dia. */
+  em?: string | null;
 }
 
 export interface UltimaExecucao {
@@ -108,6 +112,11 @@ const dois = (n: number) => String(n).padStart(2, "0");
 export function horarioLabel(h: Horario | null): string {
   if (!h) return "";
   const hora = `${dois(h.hora)}:${dois(h.minuto)}`;
+  if (h.em) return `Uma vez, em ${h.em.split("-").reverse().join("/")} às ${hora}`;
+  if (h.dias && h.dias.length > 0) {
+    const nomes = [...h.dias].sort((a, b) => a - b).map((i) => ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"][i] ?? "?");
+    return `${nomes.join(", ")} às ${hora}${h.ate ? ` até ${h.ate}` : ""}`;
+  }
   return h.ate ? t("{time} until {date}", { time: hora, date: h.ate }) : t("Every day at {time}", { time: hora });
 }
 

@@ -10,8 +10,6 @@ import {
   argumentosTexto,
   estadoLabel,
   horarioLabel,
-  lerPassos,
-  passosTexto,
   riscoLabel,
   type PassoView,
   type PropostaView,
@@ -20,9 +18,36 @@ import {
   type RotinasView,
 } from "../../core/rotinas";
 import { kindLabel } from "../../core/vigia";
+import {
+  DIAS_CURTOS,
+  alternarDia,
+  aplicarModelo,
+  argumentosIniciais,
+  camposVisiveis,
+  descricaoFerramenta,
+  escolherQuando,
+  ferramentasDisponiveis,
+  iconeFerramenta,
+  lerNumeros,
+  modelosDisponiveis,
+  montarEntrada,
+  moverPasso,
+  nomeFerramenta,
+  previa,
+  rascunhoDe,
+  rascunhoVazio,
+  removerPasso,
+  resumoPasso,
+  seloRisco,
+  valorInicial,
+  validarRascunho,
+  type Campo,
+  type Quando,
+  type Rascunho,
+} from "../../core/rotinas-construtor";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button } from "../ui";
+import { button, icon, segmented, select, toggle } from "../ui";
 
 export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -59,13 +84,32 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     for (const p of passos) {
       list.append(
         h("li", {},
-          h("div", { class: "av-title", text: p.ferramenta }),
+          h("div", { class: "av-title", text: `${nomeFerramenta(p.ferramenta)}: ${resumoPasso(p)}` }),
           h("div", { class: "hub-note", text: `${riscoLabel(p.risco)} · ${p.descricao}` }),
           h("div", { class: "av-quote", text: argumentosTexto(p.argumentos) }),
         ),
       );
     }
     return list;
+  }
+
+  /** O "Avançado": o JSON de todos os passos, só para ler. */
+  function avancado(passos: PassoView[]): HTMLElement {
+    return h("details", { class: "hub-note" },
+      h("summary", { text: "Avançado" }),
+      h("pre", { class: "av-quote", text: passos.map((p) => `${p.ferramenta} ${argumentosTexto(p.argumentos)}`).join("\n") }),
+    );
+  }
+
+  function quandoDe(r: RotinaView): string {
+    const vigiaNome = (id: string) => {
+      const v = view?.vigias.find((x) => x.id === id);
+      return v ? (v.target ? `${kindLabel(v.kind)}: ${v.target}` : kindLabel(v.kind)) : "que não existe mais";
+    };
+    const partes: string[] = [];
+    if (r.horario) partes.push(horarioLabel(r.horario));
+    if (r.vigia) partes.push(`Quando o vigia “${vigiaNome(r.vigia)}” avisar`);
+    return partes.length ? partes.join(" · ") : "Só quando você pedir";
   }
 
   function proposalCard(p: PropostaView): HTMLElement {
@@ -102,42 +146,250 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const card = h("div", { class: "av-card", "data-state": r.aprovada ? "approved" : "pending" },
       h("div", { class: "av-title", text: r.nome }),
       h("div", { class: "hub-note", text: estadoLabel(r) }),
+      h("div", { class: "hub-note", text: quandoDe(r) }),
     );
-    if (r.horario) card.append(h("div", { class: "hub-note", text: horarioLabel(r.horario) }));
-    if (r.vigia) card.append(h("div", { class: "hub-note", text: t("Runs when a watcher fires") }));
     if (r.erro) card.append(h("div", { class: "hub-note ac-error", text: r.erro }));
     if (r.ultima) card.append(h("div", { class: "hub-note", text: ultimaLabel(r.ultima.fim, r.ultima.passo) }));
-    card.append(stepsList(r.passos), actions);
+    if (r.aprovada) {
+      card.append(h("div", { class: "hub-note", text: r.passos.map(resumoPasso).join(", ") }));
+    } else {
+      // Antes de aprovar, o dono vê todos os passos, com o risco e os argumentos exatos.
+      card.append(stepsList(r.passos));
+    }
+    card.append(avancado(r.passos), actions);
     return card;
   }
 
   function drawForm(r: RotinaView | null) {
+    if (!view) return;
+    desenharConstrutor(r ? rascunhoDe(r) : rascunhoVazio());
+  }
+
+  /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
+  function desenharConstrutor(inicial: Rascunho) {
     clear(formBox);
     if (!view) return;
-    const name = h("input", { type: "text", class: "hub-input", maxlength: String(view.maxNome), value: r?.nome ?? "", "aria-label": t("Routine name") }) as HTMLInputElement;
-    const steps = h("textarea", { class: "hub-input", rows: "6", "aria-label": t("Steps") }) as HTMLTextAreaElement;
-    steps.value = r ? passosTexto(r.passos) : "";
-    const time = h("input", { type: "time", class: "hub-input", value: r?.horario ? `${String(r.horario.hora).padStart(2, "0")}:${String(r.horario.minuto).padStart(2, "0")}` : "", "aria-label": t("Time") }) as HTMLInputElement;
-    const until = h("input", { type: "date", class: "hub-input", value: r?.horario?.ate ?? "", "aria-label": t("Until") }) as HTMLInputElement;
-    // O vigia que dispara a rotina: um dos existentes, ou nenhum. Mudar isto muda a impressão e pede nova aprovação.
-    const vigia = h("select", { class: "hub-input", "aria-label": t("Watcher id") }) as HTMLSelectElement;
-    vigia.append(h("option", { value: "", text: t("No watcher") }));
-    for (const v of view.vigias) vigia.append(h("option", { value: v.id, text: v.target ? `${kindLabel(v.kind)}: ${v.target}` : kindLabel(v.kind) }));
-    if (r?.vigia && !view.vigias.some((v) => v.id === r.vigia)) vigia.append(h("option", { value: r.vigia, text: t("A watcher that no longer exists") }));
-    vigia.value = r?.vigia ?? "";
+    const v = view;
+    let draft = inicial;
+    let picking = false;
     const error = h("div", { class: "hub-note ac-error", role: "alert" });
+    const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
+    const body = h("div", { class: "av-settings" });
+    const vigiaNome = () => {
+      const o = v.vigias.find((x) => x.id === draft.vigia);
+      return o ? (o.target ? `${kindLabel(o.kind)}: ${o.target}` : kindLabel(o.kind)) : undefined;
+    };
+    const updatePreview = () => {
+      preview.textContent = previa(draft, vigiaNome());
+    };
+
+    function field(c: Campo, passo: Rascunho["passos"][number]): HTMLElement {
+      const wrap = h("label", { class: "hub-note" }, h("div", { text: c.rotulo }));
+      const set = (valor: unknown) => {
+        passo.argumentos[c.chave] = valor;
+        updatePreview();
+      };
+      const atual = passo.argumentos[c.chave];
+      switch (c.tipo) {
+        case "slider": {
+          const out = h("span", { text: `${Number(atual ?? c.min ?? 0)}%` });
+          const input = h("input", { type: "range", min: String(c.min ?? 0), max: String(c.max ?? 100), value: String(atual ?? c.min ?? 0), "aria-label": c.rotulo }) as HTMLInputElement;
+          input.addEventListener("input", () => {
+            out.textContent = `${input.value}%`;
+            set(Number(input.value));
+          });
+          wrap.append(h("div", { class: "av-actions" }, input, out));
+          break;
+        }
+        case "opcoes": {
+          const opcoes = [...(c.opcoes ?? [])];
+          if (typeof atual === "string" && !opcoes.some(([id]) => id === atual)) opcoes.push([atual, atual]);
+          wrap.append(select(opcoes, String(atual ?? opcoes[0]?.[0] ?? ""), (valor) => {
+            passo.argumentos = { ...passo.argumentos, [c.chave]: valor };
+            const esquema = v.ferramentas.find((x) => x.id === passo.ferramenta)?.esquema;
+            // Os campos que a nova ação usa e são obrigatórios entram com o valor de partida.
+            for (const extra of camposVisiveis(passo.ferramenta, esquema, passo.argumentos)) {
+              if (extra.obrigatorio && !(extra.chave in passo.argumentos)) passo.argumentos[extra.chave] = valorInicial(passo.ferramenta, extra);
+            }
+            desenharCorpo();
+          }));
+          break;
+        }
+        case "interruptor":
+          wrap.append(toggle(Boolean(atual), (valor) => set(valor)));
+          break;
+        case "numero": {
+          const input = h("input", { type: "number", class: "hub-input", value: atual === undefined ? "" : String(atual), "aria-label": c.rotulo }) as HTMLInputElement;
+          if (c.min !== undefined) input.setAttribute("min", String(c.min));
+          if (c.max !== undefined) input.setAttribute("max", String(c.max));
+          input.addEventListener("input", () => {
+            if (input.value === "") delete passo.argumentos[c.chave];
+            else passo.argumentos[c.chave] = Number(input.value);
+            updatePreview();
+          });
+          wrap.append(input);
+          break;
+        }
+        case "lista_numeros": {
+          const input = h("input", { type: "text", class: "hub-input", value: Array.isArray(atual) ? atual.join(", ") : "", "aria-label": c.rotulo }) as HTMLInputElement;
+          input.addEventListener("input", () => set(lerNumeros(input.value)));
+          wrap.append(input);
+          break;
+        }
+        default: {
+          const input = h("input", { type: "text", class: "hub-input", value: typeof atual === "string" ? atual : "", "aria-label": c.rotulo }) as HTMLInputElement;
+          if (c.maxLength) input.setAttribute("maxlength", String(c.maxLength));
+          input.addEventListener("input", () => set(input.value));
+          wrap.append(input);
+        }
+      }
+      return wrap;
+    }
+
+    function stepCard(i: number): HTMLElement {
+      const passo = draft.passos[i];
+      const f = v.ferramentas.find((x) => x.id === passo.ferramenta);
+      // O selo vem do risco do registro, nunca da tela.
+      const selo = seloRisco(f?.risco);
+      const head = h("div", { class: "av-actions" },
+        icon(iconeFerramenta(passo.ferramenta)),
+        h("div", { class: "av-title", text: `${i + 1}. ${nomeFerramenta(passo.ferramenta)}` }),
+      );
+      if (selo) head.append(h("span", { class: "hub-chip", text: selo }));
+      const card = h("div", { class: "av-card" }, head);
+      if (!f) {
+        card.append(h("div", { class: "hub-note ac-error", text: "Esta ferramenta não está disponível agora." }));
+      } else {
+        for (const c of camposVisiveis(passo.ferramenta, f.esquema, passo.argumentos)) {
+          // Um campo de uma opção só (a ação única de "Abrir aplicativo") não precisa aparecer.
+          if (c.tipo === "opcoes" && (c.opcoes?.length ?? 0) <= 1) continue;
+          card.append(field(c, passo));
+        }
+      }
+      card.append(h("div", { class: "av-actions" },
+        button("Subir", () => { draft.passos = moverPasso(draft.passos, i, -1); desenharCorpo(); }, "", true),
+        button("Descer", () => { draft.passos = moverPasso(draft.passos, i, 1); desenharCorpo(); }, "", true),
+        button("Remover", () => { draft.passos = removerPasso(draft.passos, i); desenharCorpo(); }, "danger", true),
+      ));
+      return card;
+    }
+
+    function picker(): HTMLElement {
+      const grid = h("div", { class: "av-list" });
+      for (const f of ferramentasDisponiveis(v.ferramentas)) {
+        const selo = seloRisco(f.risco);
+        const card = h("button", {
+          type: "button",
+          class: "av-card",
+          onclick: () => {
+            draft.passos = [...draft.passos, { ferramenta: f.id, argumentos: argumentosIniciais(f.id, f.esquema) }];
+            picking = false;
+            desenharCorpo();
+          },
+        },
+          h("div", { class: "av-actions" }, icon(iconeFerramenta(f.id)), h("div", { class: "av-title", text: nomeFerramenta(f.id) })),
+          h("div", { class: "hub-note", text: descricaoFerramenta(f) }),
+        );
+        if (selo) card.append(h("span", { class: "hub-chip", text: selo }));
+        grid.append(card);
+      }
+      return grid;
+    }
+
+    function whenSection(): HTMLElement {
+      const opcoes: [Quando, string][] = [
+        ["nenhum", "Só quando eu pedir"],
+        ["dia", "Todo dia"],
+        ["semana", "Dias da semana"],
+        ["uma_vez", "Uma vez"],
+        ["vigia", "Quando um vigia avisar"],
+      ];
+      const sec = h("div", { class: "av-settings" },
+        h("div", { class: "av-title", text: "Quando" }),
+        segmented(opcoes, draft.quando, (q) => {
+          draft = escolherQuando(draft, q);
+          desenharCorpo();
+        }),
+      );
+      const hora = h("input", { type: "time", class: "hub-input", value: draft.hora, "aria-label": "Horário" }) as HTMLInputElement;
+      hora.addEventListener("input", () => { draft.hora = hora.value; updatePreview(); });
+      const ate = h("input", { type: "date", class: "hub-input", value: draft.ate, "aria-label": "Até (opcional)" }) as HTMLInputElement;
+      ate.addEventListener("input", () => { draft.ate = ate.value; updatePreview(); });
+      if (draft.quando === "semana") {
+        const chips = h("div", { class: "hub-chips" });
+        DIAS_CURTOS.forEach((nome, i) => {
+          chips.append(h("button", {
+            type: "button",
+            class: draft.dias.includes(i) ? "hub-btn small primary" : "hub-btn small",
+            "aria-pressed": draft.dias.includes(i),
+            text: nome,
+            onclick: () => { draft = alternarDia(draft, i); desenharCorpo(); },
+          }));
+        });
+        sec.append(chips);
+      }
+      if (draft.quando === "dia" || draft.quando === "semana") {
+        sec.append(h("div", { class: "av-actions" }, h("span", { class: "hub-note", text: "às" }), hora, h("span", { class: "hub-note", text: "até (opcional)" }), ate));
+      }
+      if (draft.quando === "uma_vez") {
+        const data = h("input", { type: "date", class: "hub-input", value: draft.data, "aria-label": "Data" }) as HTMLInputElement;
+        data.addEventListener("input", () => { draft.data = data.value; updatePreview(); });
+        sec.append(h("div", { class: "av-actions" }, data, h("span", { class: "hub-note", text: "às" }), hora));
+      }
+      if (draft.quando === "vigia") {
+        const opcoesVigia: [string, string][] = [["", "Escolha um vigia"]];
+        for (const o of v.vigias) opcoesVigia.push([o.id, o.target ? `${kindLabel(o.kind)}: ${o.target}` : kindLabel(o.kind)]);
+        if (draft.vigia && !v.vigias.some((o) => o.id === draft.vigia)) opcoesVigia.push([draft.vigia, "Um vigia que não existe mais"]);
+        sec.append(select(opcoesVigia, draft.vigia, (id) => { draft.vigia = id; updatePreview(); }));
+        if (v.vigias.length === 0) sec.append(h("div", { class: "hub-note", text: "Você ainda não criou nenhum vigia." }));
+      }
+      return sec;
+    }
+
+    function desenharCorpo() {
+      clear(body);
+      const name = h("input", { type: "text", class: "hub-input", maxlength: String(v.maxNome), value: draft.nome, "aria-label": "Nome da rotina", placeholder: "Nome da rotina" }) as HTMLInputElement;
+      name.addEventListener("input", () => { draft.nome = name.value; });
+      body.append(h("div", { class: "av-title", text: draft.id ? "Editar a rotina" : "Nova rotina" }));
+      const modelos = modelosDisponiveis(v.ferramentas);
+      if (!draft.id && modelos.length > 0) {
+        const linha = h("div", { class: "hub-chips" });
+        for (const m of modelos) {
+          linha.append(h("button", {
+            type: "button",
+            class: "hub-btn small",
+            title: m.descricao,
+            text: m.nome,
+            onclick: () => { draft = aplicarModelo(m); desenharCorpo(); },
+          }));
+        }
+        body.append(h("div", { class: "hub-note", text: "Comece por um modelo e ajuste (nada é salvo até você clicar em Salvar):" }), linha);
+      }
+      body.append(name, whenSection(), h("div", { class: "av-title", text: "O que fazer" }));
+      if (draft.passos.length === 0) body.append(h("div", { class: "hub-note", text: "Nenhum passo ainda." }));
+      for (let i = 0; i < draft.passos.length; i++) body.append(stepCard(i));
+      if (picking) {
+        body.append(picker(), h("div", { class: "av-actions" }, button("Cancelar", () => { picking = false; desenharCorpo(); }, "", true)));
+      } else {
+        body.append(h("div", { class: "av-actions" }, button("+ Adicionar passo", () => { picking = true; desenharCorpo(); }, "", true)));
+      }
+      updatePreview();
+      body.append(
+        h("div", { class: "av-title", text: "Prévia" }),
+        preview,
+        h("div", { class: "hub-note", text: "Salvar nunca executa a rotina, e qualquer mudança pede a sua aprovação de novo." }),
+        error,
+        h("div", { class: "av-actions" }, button("Salvar", save, "primary", true), button("Cancelar", () => clear(formBox), "", true)),
+      );
+    }
+
     const save = () => {
-      const lido = lerPassos(steps.value);
-      if (!lido.ok) {
-        error.textContent = lido.error;
+      const problema = validarRascunho(draft, v.ferramentas, v.maxPassos);
+      if (problema) {
+        error.textContent = problema;
         return;
       }
-      let horario = null;
-      if (time.value) {
-        const [hora, minuto] = time.value.split(":").map(Number);
-        horario = { hora, minuto, ate: until.value || null };
-      }
-      void RotinasBridge.save({ id: r?.id ?? null, nome: name.value, passos: lido.passos, horario, vigia: vigia.value || null }).then((res) => {
+      void RotinasBridge.save(montarEntrada(draft, v.ferramentas)).then((res) => {
         if (!res.ok) {
           error.textContent = res.error;
           return;
@@ -146,19 +398,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         show(res);
       });
     };
-    formBox.append(
-      h("div", { class: "av-title", text: r ? t("Edit the routine") : t("New routine") }),
-      h("div", { class: "hub-note", text: t("One step per line: the tool id, then its arguments as JSON. Saving never runs it, and a change asks for your approval again.") }),
-      name,
-      steps,
-      h("div", { class: "av-actions" }, time, until),
-      vigia,
-      error,
-      h("div", { class: "av-actions" }, button(t("Save"), save, "primary", true), button(t("Cancel"), () => clear(formBox), "", true)),
-    );
-    if (view.ferramentas.length > 0) {
-      formBox.append(h("div", { class: "hub-note", text: t("Available tools: {list}", { list: view.ferramentas.map((f) => f.id).join(", ") }) }));
-    }
+
+    formBox.append(body);
+    desenharCorpo();
   }
 
   function ultimaLabel(fim: string, passo: number | null): string {
