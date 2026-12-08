@@ -38,6 +38,8 @@ import { buildMusicCard } from "./music";
 import { bindCoucoudoroPill, buildCoucoudoroCard } from "./coucoudoro";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
 import { buildWhatsAppCard } from "./whatsapp";
+import { buildAvisosWindowsCard } from "./avisos-windows";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel } from "../core/compact";
@@ -364,6 +366,8 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
     holdOpen: (on) => actions.holdOpen(on),
   });
 
+  const avisosCard = buildAvisosWindowsCard({ openSettings: () => actions.openSettingsWindow() });
+
   const el = h("div", { class: "view overview" },
     h("div", { class: "left" }, left),
     h("div", { class: "right" }, right),
@@ -372,7 +376,7 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   let pillIds = "";
   let detailOpen = false;
   let lastFocus: string | null = null;
-  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "mail" | "coucoudoro" | null = null;
+  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "avisos" | "mail" | "coucoudoro" | null = null;
   let cardKey = "";
   /** The list row highlighted at the last sync, to scroll only when it moves. */
   let shownSelection: number | null = null;
@@ -564,6 +568,15 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           cardKey = "";
         }
         whatsappCard.sync();
+      } else if (task && task.id === AVISOS_WINDOWS_ID) {
+        // Its own card in every state: not allowed yet, empty, the list, the summary.
+        if (mode !== "avisos") {
+          clear(leftBody);
+          leftBody.append(avisosCard.el);
+          mode = "avisos";
+          cardKey = "";
+        }
+        avisosCard.sync();
       } else if (task) {
         const info = State.integrations[task.id];
         const key = [
@@ -590,7 +603,7 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
         el.classList.toggle("mail-focused", mailFocused);
         onHeightChange();
       }
-      jump.style.display = detailOpen || mode === "plan" || mode === "diff" ? "none" : "";
+      jump.style.display = detailOpen || mode === "plan" || mode === "diff" || mode === "avisos" ? "none" : "";
       const mailBackend = (State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined)?.backend ?? null;
       const jumpTitle = focusTargetLabel(task?.id, task?.name, mailBackend);
       if (jump.getAttribute("title") !== jumpTitle) {

@@ -158,6 +158,10 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
   // linked and turned on in Settings → Integrations → WhatsApp, off until then.
   { id: "integration_whatsapp", name: "WhatsApp", color: "#25D366", category: "service",
     subtitle: N_("Integration"), source: "n8n", support: "yes", connect: none },
+  // Avisos do Windows (src-tauri/src/avisos_windows): as notificações que o Windows mostra, lidas depois do
+  // "Permitir" em Ajustes → Integrações → Avisos do Windows; desligado até lá.
+  { id: "integration_avisos_windows", name: "Avisos do Windows", color: "#8B93FF", category: "service",
+    subtitle: N_("Integration"), source: "n8n", support: "windows", connect: none },
   // Local countdown: work, then rest, until the user stops. No account, no network.
   { id: "integration_coucoudoro", name: brandText("Coucoudoro"), color: "#0EA5E9", category: "service",
     subtitle: N_("Integration"), source: "n8n", support: "yes", connect: none },

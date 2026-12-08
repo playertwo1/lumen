@@ -44,6 +44,8 @@ import { whatsappSection } from "./whatsapp";
 import { githubContaSection } from "./github-conta";
 import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { WHATSAPP_ID } from "../core/whatsapp";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
+import { avisosWindowsSection } from "./avisos-windows";
 import { updateRows, updatesListener } from "./updates";
 import { backupRows } from "./backup";
 import { colorDot } from "./colors";
@@ -1440,6 +1442,26 @@ function whatsappSections(): HTMLElement[] {
   }), whatsappPessoalSection({ toggle })];
 }
 
+/** Avisos do Windows: a pílula liga com a leitura, como a do WhatsApp. */
+function avisosWindowsSections(): HTMLElement[] {
+  if (!availablePills().some((p) => p.id === AVISOS_WINDOWS_ID)) return [];
+  return [avisosWindowsSection({
+    toggle,
+    pillActive: () => settings.activeIntegrations.includes(AVISOS_WINDOWS_ID),
+    setPill: (on) => {
+      const has = settings.activeIntegrations.includes(AVISOS_WINDOWS_ID);
+      if (on && !has && settings.activeIntegrations.length < MAX_ACTIVE) {
+        settings.activeIntegrations = [...settings.activeIntegrations, AVISOS_WINDOWS_ID];
+      } else if (!on && has) {
+        settings.activeIntegrations = settings.activeIntegrations.filter((x) => x !== AVISOS_WINDOWS_ID);
+      } else {
+        return;
+      }
+      declaredChanged();
+    },
+  })];
+}
+
 // ── General section ───────────────────────────────────────────────────────────
 
 /**
@@ -2328,6 +2350,7 @@ async function render() {
       ...(LUMEN_WINDOWS ? [githubContaSection()] : []),
       integrationsSection(present),
       ...whatsappSections(),
+      ...avisosWindowsSections(),
     ],
     phone: () => [phoneSection(settings.phoneLink ?? false, toggle, settings)],
     shortcuts: () => [shortcutsSection(shortcutReport)],

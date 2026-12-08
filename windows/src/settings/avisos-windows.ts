@@ -1,0 +1,122 @@
+// Ajustes → Integrações → Avisos do Windows. O dono clica em "Permitir" (o Windows pergunta; se ele já
+// tinha negado, abre a página de privacidade do Windows), liga a leitura e escolhe, app por app, o que
+// aparece na ilha. Tudo por cliques: nada de digitar caminho, chave ou texto. O texto dos avisos fica só
+// na memória; aqui só se vê o nome dos apps e as chaves.
+
+import { Bridge, onEvent } from "../core/bridge";
+import { AVISOS_WINDOWS_COLOR, acessoRotulo, podePermitir, type AppAvisos, type AvisosSettingsView } from "../core/avisos-windows";
+import { h } from "../views/dom";
+
+type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
+
+export interface AvisosSettingsHost {
+  toggle: Toggle;
+  /** Se a pílula dos avisos está entre as ativas. */
+  pillActive(): boolean;
+  /** Liga (havendo vaga) ou desliga a pílula, e grava. */
+  setPill(on: boolean): void;
+}
+
+export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
+  let view: AvisosSettingsView | null = null;
+
+  const status = h("div", { class: "hint", role: "status" });
+  const allowBtn = h("button", { class: "primary", text: "Permitir" });
+  const privacyBtn = h("button", { text: "Abrir a privacidade do Windows" });
+  const enableSwitch = host.toggle(false, (on) => void setOptions({ enabled: on }));
+  const skipSwitch = host.toggle(true, (on) => void setOptions({ skipCovered: on }));
+  const apps = h("div", { style: "display:flex;flex-direction:column;gap:6px" });
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+
+  async function setOptions(change: Partial<{ enabled: boolean; skipCovered: boolean }>) {
+    const v = view;
+    if (!v) return;
+    const next = { enabled: v.enabled, skipCovered: v.skipCovered, ...change };
+    try {
+      await Bridge.avisosWindowsSetOptions(next.enabled, next.skipCovered);
+    } catch {
+      // O próximo relato põe as chaves como estão.
+    }
+    if (change.enabled !== undefined) host.setPill(change.enabled);
+  }
+
+  allowBtn.addEventListener("click", () => {
+    status.textContent = "Aguardando a resposta do Windows…";
+    void Bridge.avisosWindowsRequestAccess();
+  });
+  privacyBtn.addEventListener("click", () => void Bridge.avisosWindowsOpenPrivacy());
+
+  function appRow(app: AppAvisos): HTMLElement {
+    const sw = host.toggle(app.on, (on) => void Bridge.avisosWindowsSetApp(app.id, on));
+    sw.setAttribute("aria-label", `Mostrar os avisos de ${app.name}`);
+    return h("div", { class: "row" },
+      h("label", { text: app.covered ? `${app.name} (o Lumen já cobre)` : app.name }),
+      sw,
+    );
+  }
+
+  function setSwitch(el: HTMLElement, on: boolean) {
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  }
+
+  function draw() {
+    const v = view;
+    if (!v) return;
+    status.textContent = acessoRotulo(v.access);
+    const allowed = v.access === "allowed";
+    allowBtn.style.display = podePermitir(v.access) ? "" : "none";
+    privacyBtn.style.display = v.access === "denied" ? "" : "none";
+    allowBtn.textContent = v.access === "denied" ? "Tentar de novo" : "Permitir";
+    body.style.display = allowed ? "" : "none";
+    setSwitch(enableSwitch, v.enabled);
+    setSwitch(skipSwitch, v.skipCovered);
+    apps.replaceChildren();
+    if (v.apps.length === 0) {
+      apps.append(h("div", { class: "hint", text: "Os apps aparecem aqui quando mandarem o primeiro aviso." }));
+    } else {
+      apps.append(...v.apps.map(appRow));
+    }
+  }
+
+  body.append(
+    h("div", { class: "row" }, h("label", { text: "Mostrar os avisos do Windows na ilha" }), enableSwitch),
+    h("div", { class: "row" }, h("label", { text: "Pular os apps que o Lumen já cobre (WhatsApp e Outlook)" }), skipSwitch),
+    h("div", { class: "subhead", text: "Apps" }),
+    apps,
+    h("div", {
+      class: "hint",
+      text: "O Lumen só lê o que o Windows já mostra na central de notificações. O texto dos avisos fica só na memória, nunca é gravado nem enviado, e some quando o Lumen fecha. Com a tela bloqueada, numa apresentação ou em tela cheia, os avisos esperam e aparecem num resumo quando você voltar.",
+    }),
+  );
+
+  const section = h(
+    "section",
+    {},
+    h("h2", {}, h("i", { class: "dot", style: `background:${AVISOS_WINDOWS_COLOR}` }), h("span", { text: "Avisos do Windows" })),
+    h("div", { class: "hint", text: "Veja na ilha as notificações do Telegram, Teams, Discord, do banco e de qualquer app, e copie um código de verificação com um clique." }),
+    status,
+    h("div", { class: "row" }, allowBtn, privacyBtn),
+    body,
+  );
+  body.style.display = "none";
+
+  const apply = (v: AvisosSettingsView | null) => {
+    if (!v) return;
+    view = v;
+    draw();
+  };
+  void Bridge.avisosWindowsSettings().then(apply);
+  let off: (() => void) | null = null;
+  void onEvent<AvisosSettingsView>("avisos-windows-settings", (v) => {
+    // Uma seção redesenhada (outra página, troca de idioma) deixa esta para trás.
+    if (!section.isConnected && view) {
+      off?.();
+      return;
+    }
+    apply(v);
+  }).then((unlisten) => {
+    off = unlisten;
+  });
+  return section;
+}
