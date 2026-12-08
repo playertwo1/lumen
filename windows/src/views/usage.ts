@@ -28,6 +28,7 @@ import { State } from "../core/state";
 import { clear, dot, h, svg } from "./dom";
 import { ICONS } from "./icons";
 import { language } from "../i18n/i18n";
+import { UsoHoje, forAgent, modelRowText, todayLine } from "../core/uso-hoje";
 
 /** The Claude pill is in the header: overview, turned on, relay in. */
 export function claudePillVisible(): boolean {
@@ -336,13 +337,17 @@ function head(color: string, title: string, subtitle: string): HTMLElement {
 export class PlanCard {
   readonly el = h("div", { class: "plan-card" });
   private key = "";
+  /** O detalhe por modelo do gasto de hoje está aberto. */
+  private showModels = false;
 
   /** Re-renders when the numbers change, or every 30 s for the countdowns. */
   sync(now = Date.now()) {
     const agy = State.planDetailIsAgy;
     const codex = State.planDetailIsCodex;
     const u = agy ? State.agyPlanUsage : codex ? State.codexPlanUsage : State.planUsage;
-    const key = `${language()}|${agy ? "agy" : codex}|${JSON.stringify(u)}|${Math.floor(now / 30_000)}`;
+    // O gasto de hoje só é lido com o cartão aberto (e no máximo a cada 60 s); a leitura é incremental.
+    if (!agy) void UsoHoje.load().then((changed) => { if (changed) State.notify(); });
+    const key = `${language()}|${agy ? "agy" : codex}|${JSON.stringify(u)}|${Math.floor(now / 30_000)}|${UsoHoje.loadedAt}|${this.showModels}`;
     if (key === this.key) return;
     this.key = key;
     clear(this.el);
@@ -358,7 +363,37 @@ export class PlanCard {
         gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
         gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
       ),
+      this.todayBlock("claude"),
     );
+  }
+
+  /** "Hoje: ~US$ X · N tokens", com o detalhe por modelo num clique. Estimativa pela tabela de preços do app. */
+  private todayBlock(agent: "claude" | "codex"): HTMLElement {
+    const box = h("div", { class: "plan-today" });
+    const today = UsoHoje.today;
+    if (!today) {
+      if (UsoHoje.error) box.append(h("div", { class: "plan-today-note", text: "Gasto de hoje indisponível" }));
+      return box;
+    }
+    const usage = forAgent(today, agent);
+    if (usage.totalTokens === 0) {
+      box.append(h("div", { class: "plan-today-note", text: "Hoje: nenhum uso registrado" }));
+      return box;
+    }
+    box.append(h("button", {
+      class: "plan-today-line", "aria-expanded": String(this.showModels),
+      title: `Estimativa pelos preços de lista de ${today.pricesFrom}; assinatura não paga por token`,
+      onclick: () => { this.showModels = !this.showModels; State.notify(); },
+    }, h("span", { text: todayLine(usage) }), h("span", { text: this.showModels ? "▴" : "▾" })));
+    if (this.showModels) {
+      const rows = h("div", { class: "plan-today-models" });
+      for (const row of usage.models) {
+        const text = modelRowText(row);
+        rows.append(h("div", { class: "plan-today-row" }, h("span", { text: text.name }), h("span", { text: text.value })));
+      }
+      box.append(rows);
+    }
+    return box;
   }
 
   /** One section per group the CLI returned; the compact summary stays on the pill. */
@@ -386,6 +421,6 @@ export class PlanCard {
         h("span", { class: "plan-credits", text: codexResetsLabel(u) }),
       ),
     );
-    this.el.append(head(codexColor(now), PLAN_TEXT.codexTitle, codexSubtitle(u, now)), rows);
+    this.el.append(head(codexColor(now), PLAN_TEXT.codexTitle, codexSubtitle(u, now)), rows, this.todayBlock("codex"));
   }
 }

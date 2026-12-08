@@ -116,7 +116,8 @@ fn parse_page(value: &Value) -> Result<(Vec<Value>, Option<String>), String> {
             "status":booking["status"].as_str().unwrap_or(""),
             "attendeeName":attendee.and_then(|a| a["name"].as_str()),
             "attendeeEmail":attendee.and_then(|a| a["email"].as_str()),"attendeeNotes":notes,
-            "attendeeTimeZone":attendee.and_then(|a| a["timeZone"].as_str())}));
+            "attendeeTimeZone":attendee.and_then(|a| a["timeZone"].as_str()),
+            "meetingUrl":booking["meetingUrl"].as_str(),"location":booking["location"].as_str()}));
     }
     let has_more = value["pagination"]["hasMore"].as_bool().ok_or_else(invalid)?;
     let next = if has_more {

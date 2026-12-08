@@ -11,7 +11,7 @@ export type CompactCenterAction =
   | { kind: "plan"; provider: PlanProvider }
   | { kind: "task"; taskId: string }
   | { kind: "music" }
-  | { kind: "view"; view: "overview" | "taskCapture" };
+  | { kind: "view"; view: "overview" | "taskCapture" | "agenda" };
 
 export interface CompactNotice {
   text: string;
@@ -29,10 +29,14 @@ export interface CompactInputs {
   mailUnread: number;
   todos: TodoItem[];
   music: { title: string; artist: string } | null;
+  /** O próximo compromisso das agendas conectadas (core/ilha-info.ts), já em texto. */
+  event?: { text: string; soon: boolean } | null;
+  /** O clima da cidade escolhida em Ajustes → Clima, já em texto. */
+  weather?: string | null;
 }
 
 export interface CompactCenterItem {
-  kind: "approval" | "notice" | "whatsapp" | "mail" | "task" | "music";
+  kind: "approval" | "notice" | "whatsapp" | "mail" | "task" | "music" | "event" | "weather";
   text: string;
   dot: string | null;
   note: boolean;
@@ -186,6 +190,17 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
+  if (input.event && input.event.text.trim()) {
+    return {
+      kind: "event",
+      text: input.event.text.trim(),
+      dot: input.event.soon ? "#F5A524" : "#A78BFA",
+      note: false,
+      urgent: false,
+      action: { kind: "view", view: "agenda" },
+    };
+  }
+
   const nextTask = nextRelevantTodo(input.todos, input.now);
   if (nextTask) {
     const { item, overdue } = nextTask;
@@ -207,6 +222,17 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: true,
       urgent: false,
       action: { kind: "music" },
+    };
+  }
+
+  if (input.weather && input.weather.trim()) {
+    return {
+      kind: "weather",
+      text: input.weather.trim(),
+      dot: null,
+      note: false,
+      urgent: false,
+      action: { kind: "view", view: "agenda" },
     };
   }
 

@@ -33,6 +33,9 @@ pub struct AgendaEvent {
     pub end_ms: i64,
     pub all_day: bool,
     pub tz: Option<String>,
+    /// O link de videochamada (Meet, Zoom, Teams), quando o evento traz um. Só abre com o clique em "Entrar".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// O que uma fonte devolveu: o estado dela ("ok", "not_connected", "reconnect" ou "offline") e os
@@ -176,6 +179,7 @@ fn google_event(e: &crate::google::GoogleCalendarEvent) -> Option<AgendaEvent> {
         end_ms,
         all_day: e.all_day,
         tz: if e.all_day { None } else { e.time_zone.clone().or(start_tz) },
+        link: e.meeting_link.clone(),
     })
 }
 
@@ -228,6 +232,7 @@ pub fn calcom_report(bookings: &[Value]) -> SourceReport {
                 all_day: false,
                 // O horário da reserva vem em UTC; o fuso que importa é o de quem reservou.
                 tz: Some(b["attendeeTimeZone"].as_str().filter(|z| !z.is_empty()).unwrap_or("UTC").to_string()),
+                link: super::reuniao::first_meeting_link([b["meetingUrl"].as_str(), b["location"].as_str(), b["attendeeNotes"].as_str()]),
             })
         })
         .collect();
@@ -253,7 +258,7 @@ mod tests {
     use serde_json::json;
 
     fn event(id: &str, source: &'static str, start: i64, end: i64) -> AgendaEvent {
-        AgendaEvent { id: id.into(), source, title: "Sintético".into(), start_ms: start, end_ms: end, all_day: false, tz: None }
+        AgendaEvent { id: id.into(), source, title: "Sintético".into(), start_ms: start, end_ms: end, all_day: false, tz: None, link: None }
     }
 
     #[test]
@@ -303,6 +308,7 @@ mod tests {
                     html_link: None,
                     status: None,
                     time_zone: Some("Europe/Lisbon".into()),
+                    meeting_link: None,
                 },
                 crate::google::GoogleCalendarEvent {
                     id: "g2".into(),
@@ -315,6 +321,7 @@ mod tests {
                     html_link: None,
                     status: None,
                     time_zone: None,
+                    meeting_link: None,
                 },
             ],
             message: None,

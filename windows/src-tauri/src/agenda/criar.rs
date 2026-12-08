@@ -548,7 +548,7 @@ mod tests {
         let gate = Mutex::new(Gate::new(None));
         let fake = Fake::default();
         let now = at(0, 0) - 3_600_000;
-        let meeting = AgendaEvent { id: "g".into(), source: "google", title: "Sintético".into(), start_ms: at(10, 0), end_ms: at(11, 0), all_day: false, tz: None };
+        let meeting = AgendaEvent { id: "g".into(), source: "google", title: "Sintético".into(), start_ms: at(10, 0), end_ms: at(11, 0), all_day: false, tz: None, link: None };
         // Em cima de um evento, no silêncio e com a agenda incompleta: nada é criado.
         for (blocks, complete) in [(vec![(at(10, 15), at(10, 45))], true), (vec![(at(22, 30), at(23, 0))], true), (vec![(at(6, 0), at(6, 30))], true), (vec![(at(12, 0), at(12, 30))], false)] {
             let input = plan_input(&gate, &blocks);

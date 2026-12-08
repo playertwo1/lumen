@@ -207,6 +207,9 @@ pub struct GoogleCalendarEvent {
     /// Fuso do próprio evento, quando o Calendar informa. A hora em `start` permanece a do evento.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// Link de videochamada (Meet, Zoom ou Teams) do evento, se houver.
+    #[serde(default)]
+    pub meeting_link: Option<String>,
 }
 
 /// Leitura da agenda principal. Não carrega token, e os estados não se misturam com o Cal.com.
@@ -1742,6 +1745,23 @@ struct CalendarEventRaw {
     html_link: Option<String>,
     start: Option<CalendarEventDateTime>,
     end: Option<CalendarEventDateTime>,
+    #[serde(rename = "hangoutLink")]
+    hangout_link: Option<String>,
+    #[serde(rename = "conferenceData")]
+    conference_data: Option<CalendarConferenceData>,
+}
+
+#[derive(Deserialize)]
+struct CalendarConferenceData {
+    #[serde(default, rename = "entryPoints")]
+    entry_points: Vec<CalendarEntryPoint>,
+}
+
+#[derive(Deserialize)]
+struct CalendarEntryPoint {
+    #[serde(rename = "entryPointType")]
+    kind: Option<String>,
+    uri: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1772,6 +1792,11 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         .end
         .and_then(|e| e.date_time.or(e.date))
         .unwrap_or_else(|| start.clone());
+    let meeting_link = crate::agenda::reuniao::first_meeting_link(
+        std::iter::once(raw.hangout_link.as_deref())
+            .chain(raw.conference_data.iter().flat_map(|c| c.entry_points.iter().filter(|e| e.kind.as_deref() == Some("video")).map(|e| e.uri.as_deref())))
+            .chain([raw.location.as_deref(), raw.description.as_deref()]),
+    );
     Some(GoogleCalendarEvent {
         id,
         summary: raw
@@ -1786,6 +1811,7 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         html_link: raw.html_link,
         status: raw.status,
         time_zone,
+        meeting_link,
     })
 }
 
