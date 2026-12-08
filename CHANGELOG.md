@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 0.7.60 — 8 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Reúne as PRs #114 a #120.
+
+- **Sessões de agentes:** o cartão some ao recusar ou apertar Esc no terminal, o estado aparece em cores, a conversa mostra o título e o Windows Terminal abre na aba exata.
+- **Avisos do Windows:** notificações de qualquer app na ilha, modo silêncio com resumo e botão "Copiar código".
+- **Área de transferência:** histórico cifrado que ignora gerenciadores de senha, e "Copiar texto da tela" (OCR offline).
+- **Robustez:** os auxiliares fecham junto com o Lumen, a atualização retoma e confere o SHA-256, e as configurações têm backup e restauração.
+- **Ilha com informações:** agenda (próximo compromisso, "Entrar" na reunião, mês), clima (liga ao escolher a cidade) e uso de IA do dia.
+- **Música:** qualquer player, com letra opcional, perfis por app e Ctrl+Alt para clicar através da ilha.
+
 ## Windows 0.7.59 — 8 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne as PRs #106, #107, #108 e #109.
