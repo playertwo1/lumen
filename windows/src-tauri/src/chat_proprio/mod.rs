@@ -545,7 +545,7 @@ mod tests {
         let msgs: Vec<StoredMessage> = texts
             .iter()
             .enumerate()
-            .map(|(i, (t, from_me))| StoredMessage { id: format!("m{i}"), sender: chat.into(), sender_name: name.into(), text: (*t).into(), ts: 1_000 + i as i64, from_me: *from_me })
+            .map(|(i, (t, from_me))| StoredMessage { id: format!("m{i}"), sender: chat.into(), sender_name: name.into(), text: (*t).into(), ts: 1_000 + i as i64, from_me: *from_me, media: String::new() })
             .collect();
         store.upsert(chat, name, msgs);
         store
@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn two_people_with_the_same_name_ask_for_the_full_name() {
         let mut store = store_with("5500000000001@s.whatsapp.net", "Ana Costa", &[("oi", false)]);
-        store.upsert("5500000000002@s.whatsapp.net", "Ana Lima", vec![StoredMessage { id: "x".into(), sender: "5500000000002@s.whatsapp.net".into(), sender_name: "Ana Lima".into(), text: "oi".into(), ts: 5, from_me: false }]);
+        store.upsert("5500000000002@s.whatsapp.net", "Ana Lima", vec![StoredMessage { id: "x".into(), sender: "5500000000002@s.whatsapp.net".into(), sender_name: "Ana Lima".into(), text: "oi".into(), ts: 5, from_me: false, media: String::new() }]);
         let out = summary_text(&store, "ana");
         assert!(out.starts_with("Achei mais de uma:") && out.contains("Ana Costa") && out.contains("Ana Lima"), "{out}");
     }

@@ -37,6 +37,10 @@ pub struct StoredMessage {
     /// Milissegundos desde 1970.
     pub ts: i64,
     pub from_me: bool,
+    /// O tipo da mídia ("image", "sticker", "audio", "voice"), vazio sem mídia que o painel mostre.
+    /// Cópias antigas não têm o campo: ficam vazias.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub media: String,
 }
 
 /// Algo tirado de uma conversa (promessa, pendência, resumo…): preenchido a partir da J2.
@@ -346,7 +350,7 @@ mod tests {
     }
 
     fn msg(id: &str, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: "5500000000001@s.whatsapp.net".into(), sender_name: "Contato Teste".into(), text: text.into(), ts, from_me: false }
+        StoredMessage { id: id.into(), sender: "5500000000001@s.whatsapp.net".into(), sender_name: "Contato Teste".into(), text: text.into(), ts, from_me: false, media: String::new() }
     }
 
     const KEY: [u8; 32] = [7u8; 32];

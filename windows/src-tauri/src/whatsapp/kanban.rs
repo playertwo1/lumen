@@ -457,7 +457,7 @@ mod tests {
     const NOW: i64 = 1_000;
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: A.into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me }
+        StoredMessage { id: id.into(), sender: A.into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me, media: String::new() }
     }
 
     fn store() -> Store {

@@ -89,6 +89,8 @@ pub struct MessageView {
     pub from: String,
     pub text: String,
     pub ts: i64,
+    /// "image", "sticker", "audio" ou "voice" quando há mídia para mostrar; vazio senão.
+    pub media: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -119,6 +121,7 @@ pub fn messages_view(store: &crate::whatsapp::store::Store, id: &str) -> Option<
                 from: if m.from_me { String::new() } else { m.sender_name.clone() },
                 text: m.text.clone(),
                 ts: m.ts,
+                media: m.media.clone(),
             })
             .collect(),
         more: more.label(),
@@ -134,6 +137,79 @@ pub fn painel_messages(window: WebviewWindow, id: String) -> Result<MessagesView
     pessoal::with_store(|store| messages_view(store, &id))
         .flatten()
         .ok_or_else(|| "Conversa não encontrada. Ela pode ter saído do quadro.".to_string())
+}
+
+/// Teto de uma foto ou figurinha, e de um áudio, lidos da ponte para mostrar no painel.
+const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A mídia de uma mensagem, pronta para a página: o tipo (pelo cabeçalho dos bytes) e o conteúdo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MediaData {
+    pub mime: String,
+    pub base64: String,
+}
+
+/// O tipo de uma imagem ou áudio pelos primeiros bytes; `None` quando não é um formato conhecido.
+pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
+    let at = |n: usize, s: &[u8]| b.len() >= n + s.len() && &b[n..n + s.len()] == s;
+    if at(0, &[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if at(0, b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        Some("image/webp")
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        Some("image/gif")
+    } else if at(0, b"OggS") {
+        Some("audio/ogg")
+    } else if at(0, b"ID3") || (b.len() >= 2 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) {
+        Some("audio/mpeg")
+    } else if at(4, b"ftyp") {
+        Some("audio/mp4")
+    } else {
+        None
+    }
+}
+
+/// Lê (só leitura) a mídia pela ponte pessoal. Qualquer outro provedor, ou nenhum, recusa; nada é
+/// gravado em disco.
+pub async fn media_data(provider: Option<&crate::whatsapp::provider::Provider>, chat: &str, message_id: &str, kind: &str) -> Result<MediaData, String> {
+    use base64::Engine;
+    use crate::whatsapp::provider::Provider;
+    let Some(provider @ Provider::Pessoal { .. }) = provider else {
+        return Err("Foto e áudio só aparecem com a ponte pessoal do WhatsApp.".into());
+    };
+    let (max, want_audio) = match kind {
+        "image" | "sticker" => (MAX_IMAGE_BYTES, false),
+        "audio" | "voice" => (MAX_AUDIO_BYTES, true),
+        _ => return Err("Este tipo de mídia não aparece no painel.".into()),
+    };
+    let bytes = provider.bridge_media(chat, message_id, max).await.map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
+    if bytes.len() as u64 > max {
+        return Err("A mídia é grande demais para o painel.".into());
+    }
+    let mime = sniff_mime(&bytes).filter(|m| m.starts_with("audio/") == want_audio).ok_or_else(|| "Formato de mídia não reconhecido.".to_string())?;
+    Ok(MediaData { mime: mime.into(), base64: base64::engine::general_purpose::STANDARD.encode(&bytes) })
+}
+
+/// A foto ou o áudio de uma mensagem da conversa do cartão `id`, sob demanda e só leitura. O chat e
+/// o tipo vêm da cópia cifrada, nunca da página.
+#[tauri::command]
+pub async fn painel_wa_media(window: WebviewWindow, id: String, message_id: String) -> Result<MediaData, String> {
+    only_island(&window)?;
+    if id.len() > 64 || message_id.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    let found = pessoal::with_store(|store| {
+        let chat = store.chat_ids().into_iter().find(|c| kanban::card_id(c) == id)?;
+        let m = store.chat(&chat)?.messages.iter().find(|m| m.id == message_id)?;
+        Some((chat, m.media.clone()))
+    })
+    .flatten();
+    let Some((chat, kind)) = found else { return Err("Mensagem não encontrada.".into()) };
+    let provider = pessoal::provider();
+    media_data(provider.as_deref(), &chat, &message_id, &kind).await
 }
 
 /// "Aprovar" no cartão da conversa: o mesmo caminho do Hub (cria o rascunho na ponte e abre o
@@ -171,7 +247,7 @@ mod tests {
     }
 
     fn msg(n: usize, from_me: bool) -> StoredMessage {
-        StoredMessage { id: format!("m{n}"), sender: A.into(), sender_name: "Ana Sintetica".into(), text: format!("mensagem sintetica {n}"), ts: 1000 + n as i64, from_me }
+        StoredMessage { id: format!("m{n}"), sender: A.into(), sender_name: "Ana Sintetica".into(), text: format!("mensagem sintetica {n}"), ts: 1000 + n as i64, from_me, media: String::new() }
     }
 
     #[test]
@@ -219,6 +295,50 @@ mod tests {
         assert!(!is_shown_kind(CardKind::Email, Column::WontDo));
         assert!(!is_shown_kind(CardKind::Task, Column::NeedsYou));
         assert!(!is_shown_kind(CardKind::Promise, Column::ToDo));
+    }
+
+    fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn the_mime_comes_from_the_first_bytes() {
+        assert_eq!(sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]), Some("image/jpeg"));
+        assert_eq!(sniff_mime(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
+        assert_eq!(sniff_mime(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff_mime(b"RIFF\x10\0\0\0WAVEfmt "), None, "RIFF que não é WEBP");
+        assert_eq!(sniff_mime(b"GIF89a\x01\0"), Some("image/gif"));
+        assert_eq!(sniff_mime(b"OggS\0\x02"), Some("audio/ogg"));
+        assert_eq!(sniff_mime(b"ID3\x04\0\0"), Some("audio/mpeg"));
+        assert_eq!(sniff_mime(&[0xFF, 0xFB, 0x90, 0x00]), Some("audio/mpeg"));
+        assert_eq!(sniff_mime(b"\0\0\0\x20ftypM4A "), Some("audio/mp4"));
+        assert_eq!(sniff_mime(b"<html>"), None);
+        assert_eq!(sniff_mime(&[]), None);
+        assert_eq!(sniff_mime(&[0xFF]), None);
+    }
+
+    #[test]
+    fn media_is_refused_unless_the_bridge_is_the_personal_one() {
+        use crate::whatsapp::gateway::Kind;
+        use crate::whatsapp::provider::{parse_base, Provider};
+        let orbit = Provider::new(Kind::Orbit, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
+        let err = block_on(media_data(Some(&orbit), A, "m1", "image")).unwrap_err();
+        assert!(err.contains("ponte pessoal"), "{err}");
+        let none = block_on(media_data(None, A, "m1", "voice")).unwrap_err();
+        assert!(none.contains("ponte pessoal"), "{none}");
+        let pessoal = Provider::new(Kind::Pessoal, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
+        let kind = block_on(media_data(Some(&pessoal), A, "m1", "video")).unwrap_err();
+        assert!(kind.contains("não aparece"), "{kind}");
+    }
+
+    #[test]
+    fn the_media_kind_reaches_the_page() {
+        let mut store = store();
+        store.upsert(A, "Ana Sintetica", vec![StoredMessage { media: "image".into(), ..msg(1, false) }, msg(2, false)]);
+        let view = messages_view(&store, &kanban::card_id(A)).unwrap();
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["messages"][0]["media"], "image");
+        assert_eq!(json["messages"][1]["media"], "");
     }
 
     /// Os corpos dos comandos de cada arquivo, a partir do `#[tauri::command]`, sem os testes.

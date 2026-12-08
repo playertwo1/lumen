@@ -718,7 +718,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: "5500000000009@s.whatsapp.net".into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me }
+        StoredMessage { id: id.into(), sender: "5500000000009@s.whatsapp.net".into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me, media: String::new() }
     }
 
     fn convo(last_from_me: bool, last: &str) -> Vec<StoredMessage> {

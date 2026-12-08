@@ -1,0 +1,196 @@
+// Foto e áudio do WhatsApp no painel: a imagem vira <img>, o áudio vira <audio>, no máximo 2 downloads
+// ao mesmo tempo, o cache não rebaixa e esconder o painel revoga os object URLs. Dados sintéticos.
+
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
+
+const { root } = installFakeDom();
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
+    return {
+      ...loaded,
+      format: "module",
+      source: ts.transpileModule(String(loaded.source), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText,
+    };
+  },
+});
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+window.addEventListener = () => {};
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const { buildPainel, REFRESH_MS } = await import("../src/painel/painel.ts");
+const { State } = await import("../src/core/state.ts");
+const { WhatsApp } = await import("../src/core/whatsapp.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const originalInvoke = internals.invoke;
+setLanguage("pt-BR");
+
+const waConv = (over = {}) => ({
+  id: "5500000000009@s.whatsapp.net",
+  name: "Carla Sintetica",
+  isGroup: false,
+  messages: [{ id: "w1", chat: "c", sender: "s", senderName: "Carla Sintetica", text: "Chego às 18h?", media: { kind: "none" }, date: 1_700_000_000_000, fromMe: false, mentionsMe: false }],
+  unread: 1,
+  lastActivity: 1_700_000_000_000,
+  ...over,
+});
+const waView = (conversations) => ({ on: true, link: { state: "connected" }, conversations, unread: 1, sending: false, sendError: null, down: false });
+const card = (id, title) => ({
+  id, kind: "conversa", column: "precisa", title, group: false, summary: "x", summaryParts: [{ kind: "text", text: "x" }],
+  sources: [], draft: "", draftExpiresAt: 0, receipt: null, lastTs: 1, status: "ready", moveToken: "t", mail: null,
+});
+
+const mounted = [];
+function mount() {
+  const painel = buildPainel({ closePainel() {}, decide() {}, showCardFor() {} });
+  mounted.push(painel);
+  return { painel, page: painel.el };
+}
+const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+
+function cleanup(t) {
+  const before = WhatsApp.view;
+  t.after(() => {
+    for (const p of mounted.splice(0)) p.setShown(false);
+    internals.invoke = originalInvoke;
+    WhatsApp.view = before;
+    mock.timers.reset();
+    State.mode = "hidden";
+  });
+}
+
+
+const PNG = "iVBORw0KGgo="; // só o cabeçalho: o painel não decodifica a imagem
+const msg = (id, media, text) => ({ id, fromMe: false, from: "Carla Sintetica", text, ts: 1_700_000_000_000 + Number(id.slice(1)), media });
+const ID = "0123456789abcdef";
+
+function setup(t, messages, media) {
+  cleanup(t);
+  WhatsApp.view = waView([]);
+  const urls = { made: [], revoked: [] };
+  const realCreate = URL.createObjectURL;
+  const realRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = (blob) => {
+    const u = `blob:sintetico/${urls.made.length}/${blob.type}`;
+    urls.made.push(u);
+    return u;
+  };
+  URL.revokeObjectURL = (u) => urls.revoked.push(u);
+  t.after(() => {
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+  });
+  const calls = { media: [], active: 0, peak: 0, messages: 0 };
+  const waits = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "painel_board") return { available: true, brain: "ok", cards: [card(ID, "Carla Sintetica")] };
+    if (cmd === "painel_mail_state") return "ok";
+    if (cmd === "painel_messages") {
+      calls.messages++;
+      return { messages, more: "" };
+    }
+    if (cmd === "painel_wa_media") {
+      calls.media.push(args.messageId);
+      calls.active++;
+      calls.peak = Math.max(calls.peak, calls.active);
+      const r = media(args.messageId);
+      await new Promise((resolve) => waits.push(resolve));
+      calls.active--;
+      if (r instanceof Error) throw r;
+      return r;
+    }
+    return undefined;
+  };
+  const release = async () => {
+    while (waits.length) waits.shift()();
+    await flush();
+  };
+  return { urls, calls, release };
+}
+
+test("a foto vira <img> na bolha, o áudio vira <audio>, e a legenda fica embaixo", async (t) => {
+  const { calls, release } = setup(t, [msg("m1", "image", "Olha isso"), msg("m2", "voice", "[áudio]"), msg("m3", "", "só texto")], (id) =>
+    id === "m1" ? { mime: "image/png", base64: PNG } : { mime: "audio/ogg", base64: "T2dnUw==" });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.match(page.textContent, /Olha isso/, "antes de carregar, o texto de sempre");
+  assert.match(page.textContent, /\[áudio\]/);
+  await release();
+  await release();
+  const img = page.find("img")[0];
+  assert.ok(img, "a foto virou <img>");
+  assert.equal(img.getAttribute("src"), "blob:sintetico/0/image/png");
+  const audio = page.find("audio")[0];
+  assert.ok(audio, "o áudio virou <audio>");
+  assert.equal(audio.getAttribute("preload"), "none");
+  assert.equal(audio.getAttribute("controls"), "");
+  assert.match(page.textContent, /Olha isso/, "a legenda continua embaixo");
+  assert.doesNotMatch(page.textContent, /\[áudio\]/, "o rótulo sozinho não se repete");
+  assert.match(page.textContent, /só texto/);
+  assert.deepEqual(calls.media.sort(), ["m1", "m2"], "mensagem de texto não pede mídia");
+});
+
+test("no máximo 2 downloads ao mesmo tempo e a mídia já baixada não é pedida de novo", async (t) => {
+  const many = ["m1", "m2", "m3", "m4", "m5"].map((id) => msg(id, "image", "[imagem]"));
+  const { calls, release } = setup(t, many, () => ({ mime: "image/png", base64: PNG }));
+  mock.timers.enable({ apis: ["setInterval"] });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.equal(calls.media.length, 2, "só 2 começam");
+  for (let i = 0; i < 4; i++) await release();
+  assert.equal(calls.media.length, 5);
+  assert.equal(calls.peak, 2);
+  const first = page.find("img")[0];
+  mock.timers.tick(REFRESH_MS);
+  await flush();
+  await release();
+  assert.equal(calls.media.length, 5, "o refresh não rebaixa");
+  assert.equal(page.find("img").length, 5);
+  assert.equal(page.find("img")[0], first, "a mesma imagem: não pisca");
+});
+
+test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cache", async (t) => {
+  const { urls, calls, release } = setup(t, [msg("m1", "image", "[imagem]"), msg("m2", "sticker", "[figurinha]")], (id) =>
+    id === "m1" ? { mime: "image/png", base64: PNG } : new Error("ponte fora"));
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  await release();
+  await release();
+  assert.equal(page.find("img").length, 1, "só a que carregou");
+  assert.match(page.textContent, /\[figurinha\]/, "a que falhou fica com o rótulo");
+  assert.equal(urls.made.length, 1);
+  painel.setShown(false);
+  assert.deepEqual(urls.revoked, urls.made, "todo URL foi revogado");
+  assert.equal(page.find("img").length, 0);
+  // Mostrar de novo recomeça: o cache foi limpo, então baixa outra vez.
+  painel.setShown(true);
+  await flush();
+  assert.equal(calls.media.length, 4, "nada ficou guardado");
+  painel.setShown(false);
+});
+
+test("uma resposta de mídia que chega depois de esconder o painel não cria URL", async (t) => {
+  const { urls, release } = setup(t, [msg("m1", "image", "[imagem]")], () => ({ mime: "image/png", base64: PNG }));
+  const { painel } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.setShown(false);
+  await release();
+  assert.equal(urls.made.length, 0);
+});
