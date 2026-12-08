@@ -34,6 +34,9 @@ export const SHORTCUT_TEXT = {
   captureTask: N_("Capture a task"),
   captureScreen: N_("Capture part of the screen"),
   voiceCommand: N_("Voice command"),
+  // Só com texto em português (pt-BR, D-053.7), em extra.json.
+  clipboardHistory: N_("Clipboard history"),
+  ocrScreen: N_("Copy text from the screen"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -66,7 +69,9 @@ export type ShortcutId =
   | "noteIdea"
   | "captureTask"
   | "captureScreen"
-  | "voiceCommand";
+  | "voiceCommand"
+  | "clipboardHistory"
+  | "ocrScreen";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -101,6 +106,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("captureScreen", "Ctrl+Alt+P", false, true),
   // Comando de voz (M2b): "brilho a 20%", "tirar som". V de voz, livre nos layouts AltGr verificados.
   def("voiceCommand", "Ctrl+Alt+V", true, true),
+  // Histórico da área de transferência e "Copiar texto da tela": H e O não são caracteres AltGr nos layouts verificados.
+  def("clipboardHistory", "Ctrl+Alt+H", true, true),
+  def("ocrScreen", "Ctrl+Alt+O", true, true),
 ];
 
 export interface Binding {

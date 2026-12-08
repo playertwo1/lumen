@@ -314,6 +314,8 @@ class AppState {
   droppedFile: { name: string; path: string; capture?: boolean } | null = null;
   /** The snip on the island, until paste, copy, ask, or cancel. */
   captureFile: { name: string; path: string } | null = null;
+  /** O texto lido da tela, até fechar o cartão "Copiar texto da tela". */
+  ocrResult: { ok: boolean; text: string; error: string } | null = null;
   droppedFileReady = false;
   /** Mochi dropped on another app's window: sent with the next question, once. */
   windowContext: { appName: string; title: string; url?: string | null } | null = null;

@@ -63,13 +63,30 @@ struct Flight {
 static FLIGHT: std::sync::Mutex<Option<Flight>> = std::sync::Mutex::new(None);
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What the snip is for: the chat's capture card, or "Copiar texto da tela" (offline OCR, ocr.rs).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Chat,
+    Ocr,
+}
+
 /// Starts the system snip. The island hears `capture-ready` or `capture-empty`.
 pub fn begin(app: tauri::AppHandle) {
+    begin_mode(app, Mode::Chat);
+}
+
+/// Starts the system snip to read its text. The picture is read in memory and never saved; the island hears
+/// `ocr-result` (or `capture-empty` when the snip is cancelled).
+pub fn begin_ocr(app: tauri::AppHandle) {
+    begin_mode(app, Mode::Ocr);
+}
+
+fn begin_mode(app: tauri::AppHandle, mode: Mode) {
     if BUSY.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&app)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&app, mode)));
         BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
         if result.is_err() {
             let _ = app.emit_to(crate::island::WINDOW_LABEL, "capture-empty", ());
@@ -77,8 +94,8 @@ pub fn begin(app: tauri::AppHandle) {
     });
 }
 
-fn run(app: &tauri::AppHandle) {
-    let previous_text = clipboard_text();
+fn run(app: &tauri::AppHandle, mode: Mode) {
+    let previous_text = if mode == Mode::Chat { clipboard_text() } else { None };
     let front = foreground();
     let before = clipboard_sequence();
     let _ = std::process::Command::new("explorer.exe").arg("ms-screenclip:").spawn();
@@ -86,6 +103,10 @@ fn run(app: &tauri::AppHandle) {
     let png = if changed { await_png(clipboard_png) } else { None };
     if snip_kept(changed, png.as_deref()) {
         if let Some(bytes) = png {
+            if mode == Mode::Ocr {
+                crate::ocr::read_and_publish(app, &bytes);
+                return;
+            }
             if let Ok(path) = store(&captures_dir(), &bytes) {
                 *FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Flight { previous_text, front });
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -234,7 +255,7 @@ fn clipboard_png() -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn put_png(bytes: &[u8]) -> bool {
+pub(crate) fn put_png(bytes: &[u8]) -> bool {
     use windows::Win32::Foundation::{HGLOBAL, HANDLE};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -262,7 +283,7 @@ fn put_png(bytes: &[u8]) -> bool {
 }
 
 #[cfg(not(windows))]
-fn put_png(_bytes: &[u8]) -> bool {
+pub(crate) fn put_png(_bytes: &[u8]) -> bool {
     false
 }
 

@@ -76,6 +76,9 @@ pub const ACTIONS: &[ActionDef] = &[
     action("captureScreen", "Ctrl+Alt+P", false, true),
     // Comando de voz (M2b): "brilho a 20%", "tirar som". V de voz, livre nos layouts AltGr verificados.
     action("voiceCommand", "Ctrl+Alt+V", true, true),
+    // Histórico da área de transferência e "Copiar texto da tela". H e O não são caracteres AltGr nos layouts verificados.
+    action("clipboardHistory", "Ctrl+Alt+H", true, true),
+    action("ocrScreen", "Ctrl+Alt+O", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -104,6 +107,8 @@ pub fn description(id: &str) -> &'static str {
         "captureTask" => n_("Capture a task"),
         "captureScreen" => n_("Capture part of the screen"),
         "voiceCommand" => n_("Voice command"),
+        "clipboardHistory" => n_("Clipboard history"),
+        "ocrScreen" => n_("Copy text from the screen"),
         _ => "Coucou",
     }
 }
@@ -706,10 +711,10 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 15] = [
+    const MAC_IDS: [&str; 17] = [
         "toggleIsland", "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow",
         "nextPill", "prevPill", "muteToggle", "desktopToggle", "wardrobeToggle", "newSession", "noteIdea",
-        "captureTask", "captureScreen", "voiceCommand",
+        "captureTask", "captureScreen", "voiceCommand", "clipboardHistory", "ocrScreen",
     ];
 
     fn never(_: &Shortcut) -> Option<String> {
