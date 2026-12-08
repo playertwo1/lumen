@@ -197,7 +197,7 @@ impl Agent {
             }
             (Agent::Antigravity, false) => Box::new(|v| antigravity_uninstall(v).map(Some)),
             (Agent::Antigravity, true) => {
-                let block = antigravity_block(relay);
+                let block = antigravity_block(relay, None);
                 Box::new(move |v| antigravity_install(v, &block).map(Some))
             }
             (Agent::Cursor, false) => Box::new(|v| groups_uninstall(v, "cursor").map(Some)),
@@ -526,17 +526,25 @@ fn gemini_install(root: &Value, commands: &[(String, String, u64)]) -> Result<Va
 const ANTIGRAVITY_TOOL_EVENTS: &[&str] = &["PreToolUse", "PostToolUse"];
 const ANTIGRAVITY_LIFECYCLE_EVENTS: &[&str] = &["PreInvocation", "PostInvocation", "Stop"];
 
-fn antigravity_block(relay: &Relay) -> Value {
+/// The group Coucou writes. For a T3 Code account (agy_t3.rs) `account` is its sanitized name:
+/// the relay then tags the events with it and never waits on the island, T3 approves by itself.
+pub(crate) fn antigravity_block(relay: &Relay, account: Option<&str>) -> Value {
+    let who = account.map(|a| format!(" --account {a}")).unwrap_or_default();
     let handler = |event: &str| {
-        let timeout = if event == "PreToolUse" { crate::agy_approvals::HOOK_TIMEOUT } else { 10 };
+        let timeout = if event == "PreToolUse" && account.is_none() { crate::agy_approvals::HOOK_TIMEOUT } else { 10 };
         json!({
             "type": "command",
-            "command": relay.command(Shell::Cmd, &format!("--agent antigravity {event}")),
+            "command": relay.command(Shell::Cmd, &format!("--agent antigravity{who} {event}")),
             "timeout": timeout,
         })
     };
     let mut block = Map::new();
     for event in ANTIGRAVITY_TOOL_EVENTS {
+        // T3 runs Antigravity in `acp` mode with its own approval control: any answer of ours on
+        // PreToolUse could change that and stall automatic subagents, so accounts skip it.
+        if account.is_some() && *event == "PreToolUse" {
+            continue;
+        }
         block.insert((*event).into(), json!([{ "matcher": "*", "hooks": [handler(event)] }]));
     }
     for event in ANTIGRAVITY_LIFECYCLE_EVENTS {
@@ -546,12 +554,12 @@ fn antigravity_block(relay: &Relay) -> Value {
 }
 
 /// A `coucou` group Coucou wrote (it runs the relay as `--agent antigravity`).
-fn antigravity_is_ours(group: &Value) -> bool {
+pub(crate) fn antigravity_is_ours(group: &Value) -> bool {
     let text = group.to_string();
     text.contains(MARKER) && text.contains("--agent antigravity")
 }
 
-fn antigravity_install(root: &Value, block: &Value) -> Result<Value, String> {
+pub(crate) fn antigravity_install(root: &Value, block: &Value) -> Result<Value, String> {
     let mut root = root.as_object().cloned().unwrap_or_default();
     if root.get("coucou").is_some_and(|g| !antigravity_is_ours(g)) {
         return Err(crate::i18n::t("A hook group named \"coucou\" that Coucou did not write is already there — Coucou has not touched it."));
@@ -561,7 +569,7 @@ fn antigravity_install(root: &Value, block: &Value) -> Result<Value, String> {
 }
 
 /// Removes Coucou's group, and only if it is Coucou's.
-fn antigravity_uninstall(root: &Value) -> Result<Value, String> {
+pub(crate) fn antigravity_uninstall(root: &Value) -> Result<Value, String> {
     let mut root = root.as_object().cloned().unwrap_or_default();
     if root.get("coucou").is_some_and(antigravity_is_ours) {
         root.remove("coucou");
@@ -1190,17 +1198,32 @@ mod tests {
     }
 
     #[test]
+    fn a_t3_account_block_has_no_pre_tool_use_but_the_main_folder_keeps_it() {
+        let main = antigravity_block(&linux(), None);
+        assert!(main.get("PreToolUse").is_some());
+        let acct = antigravity_block(&linux(), Some("conta-b"));
+        assert!(acct.get("PreToolUse").is_none());
+        for e in ["PostToolUse", "PreInvocation", "PostInvocation", "Stop"] {
+            assert!(acct.get(e).is_some(), "{e}");
+        }
+        assert!(antigravity_is_ours(&acct));
+        let root = json!({ "agent-habitat": { "Stop": [{ "command": "x" }] } });
+        let after = antigravity_install(&root, &acct).unwrap();
+        assert_eq!(antigravity_uninstall(&after).unwrap(), root);
+    }
+
+    #[test]
     fn a_coucou_group_someone_else_wrote_is_neither_replaced_nor_removed() {
         let theirs = json!({ "coucou": { "Stop": [{ "command": "/bin/notify" }] } });
-        assert!(antigravity_install(&theirs, &antigravity_block(&linux())).is_err());
+        assert!(antigravity_install(&theirs, &antigravity_block(&linux(), None)).is_err());
         assert_eq!(antigravity_uninstall(&theirs).unwrap(), theirs);
     }
 
     #[test]
     fn on_windows_antigravity_runs_the_relay_path_quoted_only_when_needed() {
-        let block = antigravity_block(&windows(WIN));
+        let block = antigravity_block(&windows(WIN), None);
         assert_eq!(block["Stop"][0]["command"], format!("{WIN} --agent antigravity Stop"));
-        let block = antigravity_block(&windows(WIN_SPACE));
+        let block = antigravity_block(&windows(WIN_SPACE), None);
         assert_eq!(block["Stop"][0]["command"], format!("\"{WIN_SPACE}\" --agent antigravity Stop"));
     }
 

@@ -40,6 +40,10 @@ pub fn gate(payload: &Value, enabled: bool, home: &Path) -> Option<Gate> {
     if !enabled || payload.get("coucou_agent").and_then(Value::as_str) != Some("antigravity") {
         return None;
     }
+    // A T3 Code account: T3 approves in T3, the island never holds the command.
+    if payload.get("coucou_account").is_some() {
+        return None;
+    }
     let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or_default();
     if tool != "run_command" && !tool.ends_with(":run_command") {
         return None;
@@ -190,6 +194,7 @@ mod tests {
             ("tool_input", json!({ "command": "   " })),
             ("tool_input", json!({})),
             ("coucou_command_cut", json!(true)),
+            ("coucou_account", json!("conta-a")),
         ] {
             let mut p = run("npm install");
             p[key] = value;

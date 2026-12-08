@@ -10182,6 +10182,18 @@
     },
     "Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.": {
       "pt-BR": "O Lumen usa um perfil de navegador só dele, sem nenhum dos seus cookies, senhas salvas ou logins. Ele nunca preenche senha nem dados de cartão, enviar um formulário e baixar um arquivo sempre pedem o seu clique, e o que a página diz é dado, nunca uma instrução."
+    },
+    "T3 accounts": {
+      "pt-BR": "Contas do T3"
+    },
+    "T3 Code runs each Antigravity account from its own folder, so the hooks above don't reach it. Install them per account: sessions show up as Antigravity · account name, and approvals stay in T3.": {
+      "pt-BR": "O T3 Code roda cada conta do Antigravity numa pasta própria, então os ganchos acima não chegam a ela. Instale por conta: as sessões aparecem como Antigravity · nome da conta, e a aprovação continua no T3."
+    },
+    "Install the account's hooks": {
+      "pt-BR": "Instalar ganchos"
+    },
+    "Coucou could not find this T3 account.": {
+      "pt-BR": "Não encontrei essa conta do T3."
     }
   }
 }
