@@ -11,6 +11,8 @@ import type { SpotifyState } from "./spotify";
 import type { LyricLine, MusicState } from "./music";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
+import type { EstadoSilencio } from "./atencao";
 import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
@@ -265,6 +267,14 @@ export interface PhoneAnswersStatus {
   enabled: boolean;
 }
 
+/** "Copiar texto da tela": o que o Rust leu de um recorte (ocr.rs). */
+export interface OcrResult {
+  ok: boolean;
+  text: string;
+  /** O que dizer ao dono, em português, quando `ok` é falso. */
+  error: string;
+}
+
 export const Bridge = {
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
@@ -272,6 +282,9 @@ export const Bridge = {
   captureCancel: (path: string) => call<boolean>("capture_cancel", { path }),
   captureCopy: (path: string) => call<boolean>("capture_copy", { path }),
   capturePaste: (path: string) => call<boolean>("capture_paste", { path }),
+  /** "Copiar texto da tela": o recorte do Windows, lido offline; a ilha ouve `ocr-result`. */
+  ocrBegin: () => call<void>("ocr_begin"),
+  ocrCopy: (text: string) => call<boolean>("ocr_copy", { text }),
   /** The system's languages as the webview sees them, for Rust's own texts (i18n.rs). */
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 
@@ -634,6 +647,23 @@ export const Bridge = {
   /** Whether there is a Spotify to launch (Settings). */
   spotifyInstalled: () => call<boolean>("spotify_installed"),
 
+  // ── Avisos do Windows (src-tauri/src/avisos_windows) ──────────────────────
+  /** A lista da ilha, pedida uma vez ao começar (depois vem o evento "avisos-windows"). Só a ilha. */
+  avisosWindowsIsland: () => call<AvisosIslandView>("avisos_windows_island"),
+  /** As escolhas e os apps, para os Ajustes. */
+  avisosWindowsSettings: () => call<AvisosSettingsView>("avisos_windows_settings"),
+  /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
+  avisosWindowsRequestAccess: () => call<void>("avisos_windows_request_access"),
+  avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
+  avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
+    call<void>("avisos_windows_set_options", { enabled, skipCovered }),
+  avisosWindowsSetApp: (app: string, on: boolean) => call<void>("avisos_windows_set_app", { app, on }),
+  /** O "x" de um aviso; id vazio limpa todos. */
+  avisosWindowsDismiss: (id: string) => call<void>("avisos_windows_dismiss", { id }),
+  /** "Copiar código": só no clique. */
+  avisosWindowsCopy: (text: string) => call<boolean>("avisos_windows_copy", { text }),
+  /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
+  quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),

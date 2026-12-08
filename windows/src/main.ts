@@ -16,6 +16,8 @@ import { applyMusic, registerMusicHandlers } from "./island/music";
 import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
+import { registerAtencaoHandlers } from "./island/atencao";
+import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import "./painel/painel.css";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
@@ -191,6 +193,8 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
+  registerAtencaoHandlers(island);
+  registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
   // Rust may have read Spotify before this page listened: ask once.

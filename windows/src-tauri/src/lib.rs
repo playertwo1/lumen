@@ -13,6 +13,7 @@ mod action_cards;
 mod ajudantes;
 mod agent_hooks;
 mod agent_usage;
+mod avisos_windows;
 mod agenda;
 mod orbit;
 mod painel;
@@ -91,6 +92,8 @@ mod webview_drop;
 mod permission_notifications;
 mod webview_memory;
 mod capture;
+mod clipboard;
+mod ocr;
 mod vitals;
 mod uso_agentes;
 mod whatsapp;
@@ -1302,6 +1305,14 @@ pub fn run() {
             capture_cancel,
             capture_copy,
             capture_paste,
+            clipboard::clipboard_list,
+            clipboard::clipboard_copy,
+            clipboard::clipboard_pin,
+            clipboard::clipboard_delete,
+            clipboard::clipboard_clear,
+            clipboard::clipboard_set_enabled,
+            ocr::ocr_begin,
+            ocr::ocr_copy,
             mail::mail_refresh,
             mail::mail_more,
             mail::mail_search,
@@ -1513,6 +1524,15 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open,
             spotify::spotify_installed,
+            avisos_windows::avisos_windows_island,
+            avisos_windows::avisos_windows_settings,
+            avisos_windows::avisos_windows_request_access,
+            avisos_windows::avisos_windows_open_privacy,
+            avisos_windows::avisos_windows_set_options,
+            avisos_windows::avisos_windows_set_app,
+            avisos_windows::avisos_windows_dismiss,
+            avisos_windows::avisos_windows_copy,
+            avisos_windows::avisos_quiet_state,
             music::music_refresh,
             music::music_control,
             music::music_lyrics,
@@ -1737,6 +1757,7 @@ pub fn run() {
             delegar::setup(&handle);
             computer_use::acao::setup(&handle);
             uso_agentes::setup(&handle);
+            clipboard::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -1777,6 +1798,8 @@ pub fn run() {
             click_hold::sync(&handle, loaded.click_through_hold);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
+            // Avisos do Windows: só lê depois do "Permitir" e com a leitura ligada; parado não gasta CPU.
+            avisos_windows::start(&handle);
             shortcuts::apply(&handle, &loaded.shortcuts);
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());

@@ -28,6 +28,7 @@ import { buildWardrobe } from "./wardrobe";
 import { buildUpdate } from "./update";
 import { buildWhatsNew } from "./whatsnew";
 import { buildLaunch } from "./launch";
+import { buildClipboardView, buildOcrView } from "./area-transferencia";
 import { buildAgendaView } from "./agenda-ilha";
 import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
@@ -37,6 +38,8 @@ import { buildMusicCard } from "./music";
 import { bindCoucoudoroPill, buildCoucoudoroCard } from "./coucoudoro";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
 import { buildWhatsAppCard } from "./whatsapp";
+import { buildAvisosWindowsCard } from "./avisos-windows";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel } from "../core/compact";
@@ -157,6 +160,31 @@ export function buildHeader(actions: ViewActions): ViewHost {
     },
     svg(ICONS.taskCheck, 16, { stroke: 1.75 }),
   );
+  // Área de transferência (histórico) e "Copiar texto da tela" (recorte lido offline), direto no cabeçalho.
+  const tabClipboard = h(
+    "button",
+    {
+      class: "tab",
+      title: "Área de transferência",
+      "aria-label": "Área de transferência",
+      onclick: () => go("clipboard"),
+    },
+    svg(ICONS.clipboardList, 16, { stroke: 1.7 }),
+  );
+  const tabOcr = h(
+    "button",
+    {
+      class: "tab",
+      title: "Copiar texto da tela",
+      "aria-label": "Copiar texto da tela",
+      onclick: () => {
+        actions.blip();
+        actions.collapse();
+        void Bridge.ocrBegin();
+      },
+    },
+    svg(ICONS.textScan, 16, { stroke: 1.7 }),
+  );
   // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
   const tabAgenda = h(
     "button",
@@ -213,7 +241,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda, tabNotes, tabMail),
+    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda, tabNotes, tabMail, tabClipboard, tabOcr),
     headerActions,
   );
 
@@ -226,6 +254,8 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
       tabTasks.classList.toggle("on", v === "taskCapture" || v === "taskConfirm");
+      tabClipboard.classList.toggle("on", v === "clipboard");
+      tabOcr.classList.toggle("on", v === "ocr");
       tabAgenda.classList.toggle("on", v === "agenda");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
@@ -336,6 +366,8 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
     holdOpen: (on) => actions.holdOpen(on),
   });
 
+  const avisosCard = buildAvisosWindowsCard({ openSettings: () => actions.openSettingsWindow() });
+
   const el = h("div", { class: "view overview" },
     h("div", { class: "left" }, left),
     h("div", { class: "right" }, right),
@@ -344,7 +376,7 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   let pillIds = "";
   let detailOpen = false;
   let lastFocus: string | null = null;
-  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "mail" | "coucoudoro" | null = null;
+  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "avisos" | "mail" | "coucoudoro" | null = null;
   let cardKey = "";
   /** The list row highlighted at the last sync, to scroll only when it moves. */
   let shownSelection: number | null = null;
@@ -536,6 +568,15 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           cardKey = "";
         }
         whatsappCard.sync();
+      } else if (task && task.id === AVISOS_WINDOWS_ID) {
+        // Its own card in every state: not allowed yet, empty, the list, the summary.
+        if (mode !== "avisos") {
+          clear(leftBody);
+          leftBody.append(avisosCard.el);
+          mode = "avisos";
+          cardKey = "";
+        }
+        avisosCard.sync();
       } else if (task) {
         const info = State.integrations[task.id];
         const key = [
@@ -562,7 +603,7 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
         el.classList.toggle("mail-focused", mailFocused);
         onHeightChange();
       }
-      jump.style.display = detailOpen || mode === "plan" || mode === "diff" ? "none" : "";
+      jump.style.display = detailOpen || mode === "plan" || mode === "diff" || mode === "avisos" ? "none" : "";
       const mailBackend = (State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined)?.backend ?? null;
       const jumpTitle = focusTargetLabel(task?.id, task?.name, mailBackend);
       if (jump.getAttribute("title") !== jumpTitle) {
@@ -1093,6 +1134,8 @@ export function buildViews(
   map.set("update", buildUpdate());
   map.set("whatsNew", buildWhatsNew());
   map.set("launch", buildLaunch(actions));
+  map.set("clipboard", buildClipboardView(actions));
+  map.set("ocr", buildOcrView(actions));
   map.set("agenda", buildAgendaView(actions));
   map.set("taskCapture", buildTaskCaptureView(actions));
   map.set("taskConfirm", buildTaskConfirmView(actions));

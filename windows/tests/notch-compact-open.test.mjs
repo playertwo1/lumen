@@ -185,7 +185,7 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
   assert.equal(withApproval?.text, "Aprovação · Claude Code");
 });
 
-test("header do Notch aberto tem 8 abas somente icônicas incluindo tarefas, Agenda, Anotador e E-mail", () => {
+test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Agenda, Anotador, E-mail, área de transferência e texto da tela", () => {
   const actionsDone = [];
   const hubPages = [];
   const header = buildHeader({
@@ -219,7 +219,7 @@ test("header do Notch aberto tem 8 abas somente icônicas incluindo tarefas, Age
   });
 
   const tabs = header.el.find(".tab");
-  assert.equal(tabs.length, 8);
+  assert.equal(tabs.length, 10);
   for (const tab of tabs) {
     assert.equal(tab.textContent, "");
     assert.equal(tab.find("svg").length, 1);
@@ -256,6 +256,13 @@ test("header do Notch aberto tem 8 abas somente icônicas incluindo tarefas, Age
   header.sync();
   assert.equal(tasksTab.classList.contains("on"), false);
   assert.equal(tabs[0].classList.contains("on"), true);
+
+  const clipboardTab = tabs[8];
+  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
+  clipboardTab.fire("click");
+  assert.equal(State.view, "clipboard");
+  assert.equal(tabs[9].getAttribute("title"), "Copiar texto da tela");
+  State.view = "overview";
 });
 
 test("view taskCapture mostra cabeçalho rápido, botão Criar proposta e aviso de confirmação", () => {

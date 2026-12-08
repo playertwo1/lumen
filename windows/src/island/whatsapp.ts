@@ -8,6 +8,7 @@ import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { WHATSAPP_ID, WhatsApp, type WaIslandView } from "../core/whatsapp";
 import type { BotEmoteName } from "../core/layout";
+import { portao } from "./atencao";
 
 export interface WhatsAppHost {
   /** The compact island, so the badge is seen. */
@@ -26,7 +27,17 @@ let resetTimer: number | null = null;
 
 export function registerWhatsAppHandlers(island: WhatsAppHost) {
   void onEvent<WaIslandView>("whatsapp", applyWhatsApp);
-  void onEvent<WaPillEvent>("whatsapp-pill", (e) => handlePillEvent(island, e));
+  void onEvent<WaPillEvent>("whatsapp-pill", (e) => {
+    // Uma mensagem nova só aparece se a ilha pode aparecer (tela desbloqueada, sem apresentação, tela cheia
+    // ou "não perturbe"); senão espera na fila de atenção e sai no resumo ao voltar.
+    if (e.kind === "message") {
+      void portao({ fonte: "whatsapp", app: "WhatsApp", conversa: e.name }, () => handlePillEvent(island, e), false).then((decisao) => {
+        if (decisao !== "fila") handlePillEvent(island, e);
+      });
+    } else {
+      handlePillEvent(island, e);
+    }
+  });
   void Bridge.whatsappIsland().then((view) => {
     if (view) applyWhatsApp(view);
   });

@@ -51,13 +51,20 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
     ["integration_coucoudoro", "Coucoudoro", "#0EA5E9", "service", "Integration"],
   ];
   assert.deepEqual(
-    PILL_CATALOG.filter((p) => !["integration_git", "integration_gitlab", "integration_gitea", "agent_orca", "integration_player"].includes(p.id))
+    PILL_CATALOG.filter((p) => !["integration_git", "integration_gitlab", "integration_gitea", "agent_orca", "integration_player", "integration_avisos_windows"].includes(p.id))
       .map((p) => [p.id, p.name, p.color, p.category, p.subtitle]),
     mac,
   );
   assert.deepEqual(PILL_CATEGORIES.map((c) => c.title), [
     "Where you code", "Agents", "AI for the chat", "Services",
   ]);
+});
+
+test("Avisos do Windows is a Windows-only service pill with nothing to set up in the catalog", () => {
+  const def = pillDefinition("integration_avisos_windows");
+  assert.deepEqual([def.name, def.category, def.support, def.connect.kind], ["Avisos do Windows", "service", "windows", "none"]);
+  assert.ok(availablePills("windows").some((p) => p.id === "integration_avisos_windows"));
+  assert.ok(!availablePills("linux").some((p) => p.id === "integration_avisos_windows"));
 });
 
 test("GitLab is a supported service integration", () => {
@@ -130,7 +137,7 @@ test("this build leaves out what only macOS has", () => {
   // Spotify: MPRIS on Linux, the system media controls on Windows.
   assert.ok(linux.includes("integration_spotify"));
   assert.ok(windows.includes("integration_spotify"));
-  assert.deepEqual(linux, windows.filter((id) => !["integration_git", "integration_mail", "integration_youtubemusic", "integration_player"].includes(id)));
+  assert.deepEqual(linux, windows.filter((id) => !["integration_git", "integration_mail", "integration_youtubemusic", "integration_player", "integration_avisos_windows"].includes(id)));
 });
 
 test("Spotify: a service on both systems with nothing to set up", () => {
