@@ -10,7 +10,7 @@ import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
-import { agentColor, agentName, takesCard, validateAgent } from "./agents";
+import { agentColor, agentName, takesCard, validateAccount, validateAgent } from "./agents";
 import type { Island } from "./island";
 import { parseClaudePlan, restorePlanUsage } from "../core/plan";
 import { refreshPlanForAgent, setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
@@ -237,6 +237,8 @@ interface HookPayload {
   coucou_diff_truncated?: boolean;
   /** Optional agent tag: lowercase, digits and hyphens, ≤ 24 chars. */
   coucou_agent?: string;
+  /** A T3 Code account of Antigravity (`--account`): the pill reads "Antigravity · <name>". */
+  coucou_account?: string;
   /** "agy_pre_tool": an Antigravity command Coucou may show on the card (agents.ts).
    *  "mochi_tool": an internal Lumen tool confirmation (approval_bridge.rs). */
   coucou_kind?: string;
@@ -574,6 +576,12 @@ function handleHook(island: Island, payload: HookPayload) {
     if (isExternalAgent) {
       State.upsertExternalAgent(agentId, agentName(validAgent!), agentColor(validAgent!));
       const t = State.tasks.find((x) => x.id === agentId);
+      // The session says whose account it runs on; one without an account is the plain agent again.
+      const label = agentName(validAgent!, validAgent === "antigravity" ? validateAccount(payload.coucou_account) : null);
+      if (t && t.name !== label) {
+        t.name = label;
+        State.notify();
+      }
       if (t && cwd) t.sessionCwd = cwd;
       if (t && sessionId) t.sessionId = sessionId;
     } else {

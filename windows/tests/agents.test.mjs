@@ -45,3 +45,12 @@ test("Antigravity gets a card only for the commands Coucou itself puts on one", 
   assert.equal(takesCard("antigravity", undefined), false);
   assert.equal(takesCard("gemini", "agy_pre_tool"), false);
 });
+
+test("a T3 account tag is a plain name and shows after the agent's name", async () => {
+  const { validateAccount } = await import("../src/island/agents.ts");
+  assert.equal(validateAccount("conta-a_1"), "conta-a_1");
+  for (const bad of ["", "a b", "x".repeat(33), "a;b", undefined, 3]) assert.equal(validateAccount(bad), null, String(bad));
+  assert.equal(agentName("antigravity", "conta-a"), "Antigravity · conta-a");
+  assert.equal(agentName("antigravity"), "Antigravity");
+  assert.equal(agentName("antigravity", null), "Antigravity");
+});

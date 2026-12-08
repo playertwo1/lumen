@@ -568,6 +568,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Delete e-mail?",
   "Session completed",
   "Attachments",
+  "T3 accounts",
+  "T3 Code runs each Antigravity account from its own folder, so the hooks above don't reach it. Install them per account: sessions show up as Antigravity · account name, and approvals stay in T3.",
+  "Install the account's hooks",
+  "Coucou could not find this T3 account.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

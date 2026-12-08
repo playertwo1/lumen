@@ -371,6 +371,16 @@ test("an agent in error does not hold the front", () => {
   assert.equal(State.focusId, "agent_antigravity");
 });
 
+test("an Antigravity session from a T3 account reads Antigravity · name, and one without goes back", () => {
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "t1", coucou_agent: "antigravity", coucou_account: "conta-a", prompt: "hi" });
+  assert.equal(task("agent_antigravity").name, "Antigravity · conta-a");
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "t2", coucou_agent: "antigravity", coucou_account: "bad name!", prompt: "hi" });
+  assert.equal(task("agent_antigravity").name, "Antigravity");
+  // Only Antigravity carries an account.
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "t3", coucou_agent: "codex", coucou_account: "conta-a", prompt: "hi" });
+  assert.equal(task("agent_codex").name, "Codex");
+});
+
 test("a tagged agent gets its own pill next to Claude Code's", () => {
   hook({ hook_event_name: "PreToolUse", cwd: "/p/proj", coucou_agent: "gemini", tool_name: "Bash", tool_input: { command: "ls" } });
   assert.equal(State.tasks[0].id, "agent_claude-desktop");

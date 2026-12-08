@@ -2,7 +2,7 @@
 // going through the same steps — preview the exact diff, click to confirm, and
 // only then does agents.rs back the file up and write it.
 
-import { Bridge, type AgentHookStatus, type AgyApprovalsStatus } from "../core/bridge";
+import { Bridge, type AgentHookStatus, type AgyApprovalsStatus, type AgyT3Account } from "../core/bridge";
 import { clear, h } from "../views/dom";
 import { renderDiff, statusDot } from "./parts";
 import { t } from "../i18n/i18n";
@@ -25,6 +25,13 @@ const TEXT = {
   get agyApprovalsOn() { return t("Before Antigravity runs a shell command that none of its rules covers, the notch asks you first: Allow, Deny or Reply in terminal. Antigravity waits up to 2 min, then asks in its terminal. Coucou can't see Antigravity's mode, so in Auto mode the notch also asks about commands Antigravity would have run on its own."); },
   get agyApprovalsOff() { return t("Antigravity asks for permission in its terminal, as usual."); },
   get agyApprovalsUpdate() { return t("Click Install hooks once more, then restart Antigravity: hooks from an older Coucou don't let it wait for your answer."); },
+  // Antigravity rodado pelo T3 Code: uma conta por pasta do T3, cada uma com o próprio hooks.json.
+  get t3Title() { return t("T3 accounts"); },
+  get t3Intro() { return t("T3 Code runs each Antigravity account from its own folder, so the hooks above don't reach it. Install them per account: sessions show up as Antigravity · account name, and approvals stay in T3."); },
+  get t3Installed() { return t("Installed"); },
+  get t3NotInstalled() { return t("Not installed"); },
+  get t3Install() { return t("Install the account's hooks"); },
+  get t3Remove() { return t("Remove"); },
   previewInstall: (name: string) => t("This is exactly what changes for {name}. Nothing else is touched.", { name }),
   get previewRemove() { return t("This removes Coucou's entries only. Everything else stays."); },
   backup: (to: string) => (to ? t("Backup → {path}", { path: to }) : t("No existing file — nothing to back up.")),
@@ -186,6 +193,91 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
   }
 
   draw();
-  if (status.id === "antigravity") void refresh();
+  if (status.id === "antigravity") {
+    void refresh();
+    // Looked up once, when the page opens: no timer.
+    const t3 = h("div", { style: "display:flex;flex-direction:column;gap:8px" });
+    block.append(t3);
+    void t3AccountsInto(t3);
+  }
+  return block;
+}
+
+/** Settings → Agents → Antigravity → T3 accounts (agy_t3.rs): the same diff dialog as every agent, per account. */
+async function t3AccountsInto(box: HTMLElement) {
+  const accounts = await Bridge.agyT3Accounts();
+  if (accounts.length === 0) return;
+  box.append(h("div", { class: "hint", text: TEXT.t3Title }), h("div", { class: "hint", text: TEXT.t3Intro }));
+  for (const account of accounts) box.append(t3AccountBlock(account));
+}
+
+function t3AccountBlock(initial: AgyT3Account): HTMLElement {
+  let account = initial;
+  const head = h("div", { class: "row" });
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const block = h("div", { style: "display:flex;flex-direction:column;gap:8px" }, head, body);
+
+  async function refresh() {
+    const fresh = (await Bridge.agyT3Accounts()).find((a) => a.folder === account.folder);
+    if (fresh) account = fresh;
+    draw();
+  }
+
+  function draw() {
+    clear(head);
+    clear(body);
+    head.append(
+      h("div", { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
+        statusDot(account.installed),
+        h("span", { style: "font-size:12.5px", text: account.name }),
+      ),
+      h("span", { class: "hint", text: account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled }),
+      h("span", { class: "spacer" }),
+      h("button", { class: "primary", text: TEXT.t3Install, onclick: () => void showPreview(true) }),
+    );
+    if (account.installed) {
+      head.append(h("button", { class: "danger", text: TEXT.t3Remove, onclick: () => void showPreview(false) }));
+    }
+    body.append(h("span", { class: "path", text: account.path }));
+  }
+
+  async function showPreview(install: boolean) {
+    let plan;
+    try {
+      plan = await Bridge.agyT3Preview(account.folder, install);
+    } catch (err) {
+      clear(body);
+      body.append(
+        h("div", { class: "notice err", text: errorText(err) }),
+        h("div", { class: "row" }, h("button", { text: TEXT.back, onclick: draw })),
+      );
+      return;
+    }
+    clear(body);
+    body.append(
+      h("div", { class: "hint", text: install ? TEXT.previewInstall(account.name) : TEXT.previewRemove }),
+      renderDiff(plan.diff),
+      h("div", { class: "row" }, h("span", { class: "path", text: TEXT.backup(plan.backup) })),
+    );
+    const confirm = h("button", {
+      class: install ? "primary" : "danger",
+      text: install ? TEXT.confirmInstall : TEXT.confirmRemove,
+    });
+    confirm.addEventListener("click", async () => {
+      confirm.disabled = true;
+      try {
+        const backups = await Bridge.agyT3Apply(account.folder, install, plan.fingerprint);
+        clear(body);
+        body.append(h("div", { class: "notice ok", text: TEXT.done(backups, install ? t("Start a new Antigravity conversation to pick the hooks up.") : "") }));
+        window.setTimeout(() => void refresh(), 2600);
+      } catch (err) {
+        confirm.disabled = false;
+        body.append(h("div", { class: "notice err", text: TEXT.failed(err) }));
+      }
+    });
+    body.append(h("div", { class: "row" }, confirm, h("button", { text: TEXT.cancel, onclick: draw })));
+  }
+
+  draw();
   return block;
 }

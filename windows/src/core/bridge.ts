@@ -416,6 +416,15 @@ export const Bridge = {
   /** Off by default; only from the switch in Settings. */
   agyApprovalsSetEnabled: (enabled: boolean) =>
     callOrThrow<AgyApprovalsStatus>("agy_approvals_set_enabled", { enabled }),
+  // ── Antigravity accounts run by T3 Code (agy_t3.rs) ───────────────────────────
+  /** Read from disk each time the page opens. Never fails: no T3 means no accounts. */
+  agyT3Accounts: async () => (await call<AgyT3Account[]>("agy_t3_accounts")) ?? [],
+  /** Diff to show before anything is written. `install: false` previews removal. */
+  agyT3Preview: (folder: string, install: boolean) =>
+    callOrThrow<AgentHookPlan>("agy_t3_preview", { folder, install }),
+  /** Only ever after an explicit click, with the fingerprint of the preview shown. Returns the backups taken. */
+  agyT3Apply: (folder: string, install: boolean, fingerprint: string) =>
+    callOrThrow<string>("agy_t3_apply", { folder, install, fingerprint }),
   // ── Orca: its install, whether it runs, and its terminals (orca.rs) ──────────
   /** Never fails: a missing or closed Orca reports fewer things. */
   orcaState: () => call<OrcaState>("orca_state"),
@@ -854,6 +863,16 @@ export interface OrcaState {
   installed: boolean;
   running: boolean;
   terminals: OrcaTerminal[];
+}
+
+/** An Antigravity account T3 Code runs, as agy_t3.rs finds it. */
+export interface AgyT3Account {
+  /** The account's folder under T3 (a hash); what the other calls take. */
+  folder: string;
+  name: string;
+  installed: boolean;
+  /** The hooks.json Coucou writes. */
+  path: string;
 }
 
 export interface AgentHookStatus {

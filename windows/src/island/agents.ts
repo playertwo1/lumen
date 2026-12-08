@@ -65,7 +65,14 @@ export function agentColor(id: string): string {
   return FALLBACK_COLORS[Math.abs(h) % FALLBACK_COLORS.length];
 }
 
-/** The pill label: the agent's own name when Coucou knows it, else its id. */
-export function agentName(id: string): string {
-  return KNOWN_AGENTS[id]?.name ?? id;
+/** The `--account` tag of a T3 Code account (agy_t3.rs): letters, digits, `-` and `_`, up to 32. */
+export function validateAccount(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 32) return null;
+  return /^[A-Za-z0-9_-]+$/.test(raw) ? raw : null;
+}
+
+/** The pill label: the agent's own name when Coucou knows it, else its id. With an account: "Antigravity · conta-a". */
+export function agentName(id: string, account?: string | null): string {
+  const name = KNOWN_AGENTS[id]?.name ?? id;
+  return account ? `${name} · ${account}` : name;
 }

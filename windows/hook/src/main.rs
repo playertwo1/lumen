@@ -95,10 +95,18 @@ mod unix;
 #[cfg(target_os = "linux")]
 use unix::{connect, parent};
 
-/// What the command line says: `--agent <name>` and the event name.
+/// What the command line says: `--agent <name>`, `--account <name>` and the event name.
 struct Args {
     agent: String,
     event: String,
+    /// A T3 Code account (`--account`): its sessions say whose they are, and the island never
+    /// holds their commands, T3 approves in T3. Empty when absent or not a plain name.
+    account: String,
+}
+
+/// An account name as Coucou writes it: ASCII letters, digits, `-` and `_`, up to 32.
+fn valid_account(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn args() -> Args {
@@ -108,16 +116,22 @@ fn args() -> Args {
 fn parse_args(args: impl Iterator<Item = String>) -> Args {
     let mut agent = String::new();
     let mut event = String::new();
+    let mut account = String::new();
     let mut it = args;
     while let Some(arg) = it.next() {
         if arg == "--agent" {
             // One spelling for every comparison downstream (reply.rs, run_status.rs).
             agent = it.next().unwrap_or_default().to_ascii_lowercase();
+        } else if arg == "--account" {
+            let name = it.next().unwrap_or_default();
+            if valid_account(&name) {
+                account = name;
+            }
         } else if event.is_empty() {
             event = arg;
         }
     }
-    Args { agent, event }
+    Args { agent, event, account }
 }
 
 /// One event, ready to forward.
@@ -161,7 +175,8 @@ fn main() {
     // would be held for nothing, its decision being thrown away (reply.rs).
     // Antigravity's PreToolUse always waits: briefly, or for the click once the
     // card is up.
-    let agy = reply::waits_on_pre_tool(&args.agent, &event.name);
+    // A T3 Code account does not wait: T3 approves, the reply is "ask" at once.
+    let agy = reply::waits_on_pre_tool(&args.agent, &event.name) && args.account.is_empty();
     let waits_for_answer = agy || (event.name == "PermissionRequest" && reply::takes_decisions(&args.agent));
     let (budget, extended) = match (agy, waits_for_answer) {
         (true, _) => (AGY_FIRST_LINE_BUDGET, AGY_DECISION_BUDGET),
@@ -311,8 +326,11 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
 
     add_terminal_context(map, env);
 
-    if reply::waits_on_pre_tool(&args.agent, &name) {
+    if reply::waits_on_pre_tool(&args.agent, &name) && args.account.is_empty() {
         tag_antigravity_pre_tool(map);
+    }
+    if !args.account.is_empty() {
+        map.insert("coucou_account".into(), Value::String(args.account.clone()));
     }
 
     // Kept whole: what goes back to Claude Code must be its own input, not the
@@ -560,7 +578,7 @@ mod tests {
     use super::*;
 
     fn run(raw: &str, agent: &str, event: &str) -> (Value, Event) {
-        let args = Args { agent: agent.into(), event: event.into() };
+        let args = Args { agent: agent.into(), event: event.into(), account: String::new() };
         let ev = prepare(raw.as_bytes(), &args, &|_| None, "/home/me/here").expect("forwarded");
         let v = serde_json::from_str(ev.line.trim_end()).unwrap();
         (v, ev)
@@ -589,7 +607,7 @@ mod tests {
 
     #[test]
     fn the_event_name_is_found_without_building_the_payload() {
-        let args = Args { agent: String::new(), event: "stop".into() };
+        let args = Args { agent: String::new(), event: "stop".into(), account: String::new() };
         assert_eq!(event_name_of(br#"{"hook_event_name":"PermissionRequest","x":[1,2]}"#, &args), "PermissionRequest");
         assert_eq!(event_name_of(b"\xEF\xBB\xBF{\"hook_event_name\":\"Stop\"}", &args), "Stop");
         assert_eq!(event_name_of(br#"{"hook_event_name":""}"#, &args), "stop");
@@ -642,7 +660,7 @@ mod tests {
     #[test]
     fn a_herdr_pane_is_forwarded_with_its_binary_and_distro() {
         let raw = r#"{"hook_event_name":"UserPromptSubmit","session_id":"s1"}"#;
-        let args = Args { agent: String::new(), event: String::new() };
+        let args = Args { agent: String::new(), event: String::new(), account: String::new() };
         let env = env_of(&[
             ("HERDR_PANE_ID", "w1:pA"),
             ("HERDR_BIN_PATH", "/usr/bin/herdr"),
@@ -769,7 +787,7 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_is_not_forwarded() {
-        let args = Args { agent: "copilot".into(), event: "preToolUse".into() };
+        let args = Args { agent: "copilot".into(), event: "preToolUse".into(), account: String::new() };
         for raw in ["", "not json", "[1,2]"] {
             assert!(prepare(raw.as_bytes(), &args, &|_| None, "/").is_none());
         }
@@ -936,6 +954,31 @@ mod tests {
             let (v, _) = run(r#"{"tool_name":"run_command"}"#, agent, event);
             assert!(v.get("coucou_kind").is_none(), "{agent} {event}");
         }
+    }
+
+    #[test]
+    fn a_t3_account_is_tagged_and_its_pre_tool_use_never_waits() {
+        let args = parse_args(["--agent", "antigravity", "--account", "conta-a", "PreToolUse"].map(String::from).into_iter());
+        assert_eq!((args.agent.as_str(), args.account.as_str(), args.event.as_str()), ("antigravity", "conta-a", "PreToolUse"));
+        // The account may come first, and a name that is not plain is dropped.
+        let args = parse_args(["--account", "a b", "--agent", "antigravity", "Stop"].map(String::from).into_iter());
+        assert_eq!((args.account.as_str(), args.event.as_str()), ("", "Stop"));
+        let args = parse_args(["--account", &"x".repeat(33), "Stop"].map(String::from).into_iter());
+        assert_eq!(args.account, "");
+
+        let raw = r#"{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"npm i"}}}"#;
+        let args = Args { agent: "antigravity".into(), event: "PreToolUse".into(), account: "conta-a".into() };
+        let ev = prepare(raw.as_bytes(), &args, &|_| None, "/w").unwrap();
+        let v: Value = serde_json::from_str(ev.line.trim_end()).unwrap();
+        assert_eq!(v["coucou_account"], "conta-a");
+        assert_eq!(v["coucou_agent"], "antigravity");
+        // Not the card kind: the app has nothing to hold.
+        assert!(v.get("coucou_kind").is_none());
+        // And the reply is the no-opinion "ask", never "{}" (which Antigravity reads as a denial).
+        assert_eq!(reply::stdout("antigravity", "PreToolUse", None, None).as_deref(), Some(r#"{"decision":"ask"}"#));
+        // Without --account nothing is added.
+        let (plain, _) = run(raw, "antigravity", "PreToolUse");
+        assert!(plain.get("coucou_account").is_none());
     }
 
     #[test]

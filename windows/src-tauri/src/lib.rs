@@ -21,6 +21,7 @@ mod vigia;
 mod rotinas;
 mod agents;
 mod agy_approvals;
+mod agy_t3;
 mod agy_rules;
 mod chat;
 mod chat_proprio;
@@ -636,6 +637,26 @@ fn agent_hooks_apply(agent: String, install: bool, fingerprint: String) -> Resul
     let backups = agents::apply(&agent, install, &fingerprint)?;
     let done = if install { "installed" } else { "removed" };
     log::line(format!("agent hooks {done} for {agent}"));
+    Ok(backups)
+}
+
+/// The Antigravity accounts T3 Code runs, found on disk when the page opens.
+#[tauri::command]
+fn agy_t3_accounts() -> Vec<agy_t3::AccountStatus> {
+    agy_t3::list()
+}
+
+#[tauri::command]
+fn agy_t3_preview(folder: String, install: bool) -> Result<config_file::Plan, String> {
+    agy_t3::preview(&folder, install)
+}
+
+/// Only ever called from an explicit click, with the fingerprint of the preview the user looked at.
+#[tauri::command]
+fn agy_t3_apply(folder: String, install: bool, fingerprint: String) -> Result<String, String> {
+    let backups = agy_t3::apply(&folder, install, &fingerprint)?;
+    let done = if install { "installed" } else { "removed" };
+    log::line(format!("agent hooks {done} for a T3 Antigravity account"));
     Ok(backups)
 }
 
@@ -1327,6 +1348,9 @@ pub fn run() {
             agent_hooks_list,
             agent_hooks_preview,
             agent_hooks_apply,
+            agy_t3_accounts,
+            agy_t3_preview,
+            agy_t3_apply,
             status_line_preview,
             status_line_apply,
             codex_plan_usage,
