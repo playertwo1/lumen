@@ -160,7 +160,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
   const tabAgenda = h(
     "button",
-    { class: "tab", title: "Agenda", "aria-label": "Agenda", onclick: () => go("agenda") },
+    { class: "tab", title: tl("Agenda"), "aria-label": tl("Agenda"), onclick: () => go("agenda") },
     svg(ICONS.calendarLine, 16, { stroke: 1.7 }),
   );
   // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.

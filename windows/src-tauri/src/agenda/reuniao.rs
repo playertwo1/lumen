@@ -65,7 +65,7 @@ mod tests {
         assert!(find_meeting_link("http://meet.google.com/abc-defg-hij").is_none());
         assert!(find_meeting_link("https://meet.google.com/").is_none());
         assert!(find_meeting_link("https://zoom.us/pricing").is_none());
-        assert!(find_meeting_link("https://user:pw@meet.google.com/abc").is_none());
+        assert!(find_meeting_link("https://teste:exemplo@meet.google.com/abc").is_none());
         assert!(find_meeting_link("Sala 3, sem link").is_none());
     }
 

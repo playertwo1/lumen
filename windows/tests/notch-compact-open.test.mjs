@@ -185,7 +185,7 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
   assert.equal(withApproval?.text, "Aprovação · Claude Code");
 });
 
-test("header do Notch aberto tem 7 abas somente icônicas incluindo tarefas, Anotador e E-mail", () => {
+test("header do Notch aberto tem 8 abas somente icônicas incluindo tarefas, Agenda, Anotador e E-mail", () => {
   const actionsDone = [];
   const hubPages = [];
   const header = buildHeader({
@@ -219,7 +219,7 @@ test("header do Notch aberto tem 7 abas somente icônicas incluindo tarefas, Ano
   });
 
   const tabs = header.el.find(".tab");
-  assert.equal(tabs.length, 7);
+  assert.equal(tabs.length, 8);
   for (const tab of tabs) {
     assert.equal(tab.textContent, "");
     assert.equal(tab.find("svg").length, 1);
@@ -230,11 +230,17 @@ test("header do Notch aberto tem 7 abas somente icônicas incluindo tarefas, Ano
   tasksTab.fire("click");
   assert.deepEqual(actionsDone, ["taskCapture"]);
 
-  const notesTab = tabs[5];
+  const agendaTab = tabs[5];
+  assert.equal(agendaTab.getAttribute("title"), "Agenda");
+  agendaTab.fire("click");
+  assert.deepEqual(actionsDone, ["taskCapture", "agenda"]);
+  State.view = "taskCapture";
+
+  const notesTab = tabs[6];
   assert.equal(notesTab.getAttribute("title"), "Abrir Anotador");
   notesTab.fire("click");
 
-  const mailTab = tabs[6];
+  const mailTab = tabs[7];
   assert.equal(mailTab.getAttribute("title"), "Abrir E-mail (Visão geral)");
   mailTab.fire("click");
   assert.deepEqual(hubPages, ["notes", "mailOverview"]);
