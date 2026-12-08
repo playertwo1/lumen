@@ -15,13 +15,14 @@ pub mod adaptador;
 pub mod acao;
 pub mod autorizacao;
 pub mod bloqueio;
+pub mod esc;
 pub mod leitura;
 pub mod resultado;
 
 use serde::Serialize;
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
-use autorizacao::Config;
+use autorizacao::{Aprovacao, Config};
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
@@ -75,6 +76,31 @@ pub fn computador_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, S
     mudar(|c| c.ligado = ligado)
 }
 
+/// "Quais aplicativos": só os da lista (padrão) ou todos. Os bloqueios de senha, credenciais, elevação,
+/// administrador e cofre continuam valendo nos dois.
+#[tauri::command]
+pub fn computador_todos_apps(window: WebviewWindow, todos: bool) -> Result<Config, String> {
+    so_hub(&window)?;
+    mudar(|c| c.todos_apps = todos)
+}
+
+/// "Aprovação": cada passo (padrão), o plano uma vez ou nunca. Mudar a escolha esquece um plano já aprovado.
+#[tauri::command]
+pub fn computador_aprovacao(window: WebviewWindow, aprovacao: Aprovacao) -> Result<Config, String> {
+    so_hub(&window)?;
+    acao::esquecer_plano();
+    mudar(|c| c.aprovacao = aprovacao)
+}
+
+/// "Segure Shift direito para pedir ao Lumen": liga ou desliga o gancho de teclado na hora.
+#[tauri::command]
+pub fn computador_shift_direito(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
+    so_hub(&window)?;
+    let c = mudar(|c| c.shift_direito = ligado)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
+}
+
 /// A lista inteira de aplicativos autorizados (o Rust revalida cada nome).
 #[tauri::command]
 pub fn computador_apps(window: WebviewWindow, apps: Vec<String>) -> Result<Config, String> {
@@ -104,7 +130,8 @@ mod tests {
         let v = serde_json::to_value(autorizacao::carregar_de(&path)).unwrap();
         let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         chaves.sort();
-        assert_eq!(chaves, vec!["apps".to_string(), "ligado".to_string()]);
+        // Só as escolhas do dono (nunca um campo qualquer do arquivo).
+        assert_eq!(chaves, ["apps", "aprovacao", "ligado", "shiftDireito", "todosApps"].map(String::from).to_vec());
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         let corpo = src.split("pub fn computador_estado").nth(1).unwrap().split("fn mudar(").next().unwrap();

@@ -95,23 +95,38 @@ struct Watch {
     masks: bool,
 }
 
-static SINK: Mutex<Option<Sender<(KeyEvent, Instant)>>> = Mutex::new(None);
-static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+/// One watched shortcut with its channel. The dictation key and the "Shift direito" key of the agent
+/// each have their own slot, and their own keyboard hook, so one never disturbs the other.
+struct Slot {
+    sink: Mutex<Option<Sender<(KeyEvent, Instant)>>>,
+    watch: Mutex<Option<Watch>>,
+}
 
-fn send(event: KeyEvent) {
-    if let Some(tx) = SINK.lock().unwrap().as_ref() {
+static DICTATION: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
+static AGENT: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
+
+fn send(slot: &Slot, event: KeyEvent) {
+    if let Some(tx) = slot.sink.lock().unwrap().as_ref() {
         let _ = tx.send((event, Instant::now()));
     }
 }
 
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    hook_in(&DICTATION, code, wparam, lparam)
+}
+
+unsafe extern "system" fn hook_agent(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    hook_in(&AGENT, code, wparam, lparam)
+}
+
+unsafe fn hook_in(slot: &Slot, code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         // Our own Ctrl+V, and other programs' synthetic keys, are not the user's.
         if info.flags.0 & LLKHF_INJECTED.0 == 0 {
             let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
-            if on_key(info.vkCode, down, up) {
+            if on_key(slot, info.vkCode, down, up) {
                 // A shortcut's own letter (Alt + Shift + F): the app in front
                 // never gets it, or it would act on it too.
                 return LRESULT(1);
@@ -122,8 +137,8 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 }
 
 /// One key; true when the app in front must not get it.
-fn on_key(vk: u32, down: bool, up: bool) -> bool {
-    let mut guard = WATCH.lock().unwrap();
+fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> bool {
+    let mut guard = slot.watch.lock().unwrap();
     let Some(w) = guard.as_mut() else { return false };
     if let Some(i) = w.vks.iter().position(|&k| k == vk) {
         if !down && !up {
@@ -138,8 +153,8 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
         drop(guard);
         let step = mask_step(edge, masks, vk);
         match edge {
-            ComboEdge::Down | ComboEdge::Repeat => send(KeyEvent::Down),
-            ComboEdge::Up => send(KeyEvent::Up),
+            ComboEdge::Down | ComboEdge::Repeat => send(slot, KeyEvent::Down),
+            ComboEdge::Up => send(slot, KeyEvent::Up),
             ComboEdge::Part | ComboEdge::Outside => {}
         }
         // Never from inside the hook: Windows hands it injected keys of its own.
@@ -168,9 +183,9 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
         return false;
     }
     if vk == VK_ESCAPE {
-        send(KeyEvent::Escape);
+        send(slot, KeyEvent::Escape);
     } else if !is_modifier(vk) {
-        send(KeyEvent::Other);
+        send(slot, KeyEvent::Other);
     }
     false
 }
@@ -194,6 +209,7 @@ fn release_masked(vk: u16) {
 
 /// The hook's thread; it ends when dropped.
 pub struct KeyListener {
+    slot: &'static Slot,
     thread_id: u32,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -206,27 +222,38 @@ impl Drop for KeyListener {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        *SINK.lock().unwrap() = None;
-        *WATCH.lock().unwrap() = None;
+        *self.slot.sink.lock().unwrap() = None;
+        *self.slot.watch.lock().unwrap() = None;
     }
 }
 
 /// Watches the keys `codes` (KeyboardEvent.code names), held together to dictate.
 pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+    listen_in(&DICTATION, hook, codes, tx)
+}
+
+/// The same, for the agent's own key (right Shift to ask Lumen): a separate hook, only while the option is on.
+pub fn listen_agent(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+    listen_in(&AGENT, hook_agent, codes, tx)
+}
+
+type HookProc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
+
+fn listen_in(slot: &'static Slot, proc_: HookProc, codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
     let vks: Vec<u32> = codes.iter().filter_map(|c| code_vk(c)).collect();
     if vks.is_empty() || vks.len() != codes.len() {
         return Err(format!("unknown keys: {codes:?}"));
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
     let masks = vks.iter().any(|&v| matches!(v, VK_LMENU | VK_LWIN | VK_RWIN));
-    *WATCH.lock().unwrap() = Some(Watch { combo: Combo::new(vks.len()), vks, modifier, masks });
-    *SINK.lock().unwrap() = Some(tx);
+    *slot.watch.lock().unwrap() = Some(Watch { combo: Combo::new(vks.len()), vks, modifier, masks });
+    *slot.sink.lock().unwrap() = Some(tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
     let thread = std::thread::Builder::new()
         .name("coucou-flow-keys".into())
         .spawn(move || unsafe {
             let module = GetModuleHandleW(None).ok();
-            let handle = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module.map(Into::into), 0) {
+            let handle = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc_), module.map(Into::into), 0) {
                 Ok(h) => h,
                 Err(err) => {
                     let _ = ready_tx.send(Err(err.to_string()));
@@ -243,7 +270,7 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
         })
         .map_err(|e| e.to_string())?;
     match ready_rx.recv_timeout(Duration::from_secs(3)) {
-        Ok(Ok(thread_id)) => Ok(KeyListener { thread_id, thread: Some(thread) }),
+        Ok(Ok(thread_id)) => Ok(KeyListener { slot, thread_id, thread: Some(thread) }),
         Ok(Err(err)) => Err(err),
         Err(_) => Err("the keyboard hook did not start".into()),
     }

@@ -14,7 +14,12 @@ export type Modo = "pc" | "web";
 export interface Destino {
   ligado: boolean;
   lista: string[];
+  /** "Todos os aplicativos" ligado em Controle do PC: o app pode ficar em branco ou fora da lista. */
+  todos?: boolean;
 }
+
+/** O destino quando o dono liberou todos os aplicativos e não escolheu um. */
+export const QUALQUER_APP = "*";
 
 export type Situacao =
   | { tipo: "ligar" }
@@ -26,12 +31,14 @@ export type Situacao =
 /** O que falta para o destino digitado valer: ligar a chave, autorizar o app ou site, ou nada. */
 export function situacao(modo: Modo, destino: Destino, digitado: string): Situacao {
   if (!destino.ligado) return { tipo: "ligar" };
+  if (modo === "pc" && destino.todos && !digitado.trim()) return { tipo: "pronto", alvo: QUALQUER_APP };
   if (!digitado.trim()) return { tipo: "sem-destino" };
   if (modo === "pc") {
     const nome = nomeDeApp(digitado);
     if (!nome) return { tipo: "invalido" };
     const na = destino.lista.find((a) => a.toLowerCase() === nome.toLowerCase());
-    return na ? { tipo: "pronto", alvo: na } : { tipo: "autorizar", alvo: nome };
+    if (na) return { tipo: "pronto", alvo: na };
+    return destino.todos ? { tipo: "pronto", alvo: nome } : { tipo: "autorizar", alvo: nome };
   }
   const dominio = dominioDe(digitado);
   if (!dominio) return { tipo: "invalido" };
@@ -42,6 +49,9 @@ export function situacao(modo: Modo, destino: Destino, digitado: string): Situac
 export function montarMensagem(modo: Modo, alvo: string, tarefa: string): string | null {
   const limpa = tarefa.replace(/\s+/g, " ").trim();
   if (!limpa || !alvo) return null;
+  if (modo === "pc" && alvo === QUALQUER_APP) {
+    return `Em qualquer app do PC: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`;
+  }
   if (modo === "pc") {
     return `No app ${alvo}: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, só neste app.)`;
   }
@@ -53,7 +63,7 @@ const TEXTOS = {
     titulo: "No PC",
     lista: "Apps autorizados",
     vazia: "Nenhum app autorizado ainda.",
-    campo: "App (da lista ou novo)",
+    campo: "App (da lista ou novo; opcional com Todos os aplicativos)",
     autorizar: "Autorizar este app",
     chave: "Pode controlar este PC",
     pagina: "computador",
@@ -128,7 +138,7 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     if (r.ok) {
       const v = r.value as Partial<ComputadorConfig & WebConfig>;
       const lista = m === "pc" ? v.apps : v.dominios;
-      destino = { ligado: v.ligado === true, lista: Array.isArray(lista) ? lista : [] };
+      destino = { ligado: v.ligado === true, lista: Array.isArray(lista) ? lista : [], todos: m === "pc" && v.todosApps === true };
       aviso = "";
     } else {
       aviso = r.error;

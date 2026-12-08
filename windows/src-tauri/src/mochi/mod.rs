@@ -467,6 +467,13 @@ impl MochiRuntime {
             }
         };
 
+        // "Aprovar o plano uma vez" (Controle do PC): o clique no cartão vale para as ações seguintes da tarefa.
+        if tool.id == crate::computer_use::acao::ID
+            && matches!(permit.decision(), PermissionDecision::AllowedOnce | PermissionDecision::AllowedAlways)
+        {
+            crate::computer_use::acao::marcar_plano_aprovado_se_configurado();
+        }
+
         if let Some(obs) = observer {
             obs.on_executing(tool.id);
         }

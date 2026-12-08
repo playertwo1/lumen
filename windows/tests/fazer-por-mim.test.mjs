@@ -32,6 +32,21 @@ test("app fora da lista pede autorização, na lista fica pronto (sem diferencia
   assert.deepEqual(situacao("pc", d, "calculadora"), { tipo: "pronto", alvo: "Calculadora" });
 });
 
+test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () => {
+  const d = { ligado: true, lista: ["Calculadora"], todos: true };
+  assert.deepEqual(situacao("pc", d, ""), { tipo: "pronto", alvo: "*" });
+  assert.deepEqual(situacao("pc", d, "Bloco de Notas"), { tipo: "pronto", alvo: "Bloco de Notas" });
+  assert.deepEqual(situacao("pc", d, "calculadora"), { tipo: "pronto", alvo: "Calculadora" });
+  assert.deepEqual(situacao("pc", d, "-x"), { tipo: "invalido" });
+  assert.deepEqual(situacao("pc", { ...d, ligado: false }, ""), { tipo: "ligar" });
+  // A web não muda: continua só nos sites da lista.
+  assert.deepEqual(situacao("web", d, ""), { tipo: "sem-destino" });
+  const m = montarMensagem("pc", "*", " abra o   site ");
+  assert.match(m, /^Em qualquer app do PC: abra o site /);
+  assert.match(m, /ler_tela/);
+  assert.match(m, /Firefox/);
+});
+
 test("site fora da lista pede autorização; o endereço vira o domínio", () => {
   const d = { ligado: true, lista: ["exemplo.test"] };
   assert.deepEqual(situacao("web", d, "https://Outro.test/caminho"), { tipo: "autorizar", alvo: "outro.test" });

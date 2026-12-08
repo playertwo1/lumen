@@ -308,7 +308,7 @@ mod ausentes {
     fn j17_ler_tela_e_ler_pagina_sem_os_programas_dao_erro_claro_e_o_chat_continua() {
         let tela = crate::computer_use::leitura::executar(
             &crate::computer_use::leitura::Pedido::Elementos { app: "Notepad".into(), janela: None },
-            &crate::computer_use::autorizacao::Config { ligado: true, apps: vec!["Notepad".into()] },
+            &crate::computer_use::autorizacao::Config { ligado: true, apps: vec!["Notepad".into()], ..Default::default() },
             &SemExecutavel,
             &NuncaRoda,
         )

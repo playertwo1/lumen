@@ -87,6 +87,8 @@ pub struct Pill {
     /// Parks the Windows cursor poll while the pill is hidden.
     poll: (Mutex<bool>, Condvar),
     announce_seq: std::sync::atomic::AtomicU64,
+    /// A mensagem fixa em cima (id + 1), ou 0.
+    fixo: std::sync::atomic::AtomicU64,
 }
 
 impl Pill {
@@ -162,6 +164,7 @@ pub fn setup(app: &AppHandle) {
         pointer_watch: AtomicBool::new(false),
         poll: (Mutex::new(false), Condvar::new()),
         announce_seq: std::sync::atomic::AtomicU64::new(1),
+        fixo: std::sync::atomic::AtomicU64::new(0),
     });
     app.manage(pill.clone());
     show(app, &pill, false);
@@ -485,6 +488,38 @@ pub fn announce(app: &AppHandle, icon: &str, tint: &str, text: String, action: O
         }
         dismiss(&app, id);
     });
+}
+
+/// Uma mensagem que fica até alguém tirá-la (o Lumen agindo sem cartão): sem prazo, com botão. Devolve o id.
+pub fn announce_fixo(app: &AppHandle, icon: &str, tint: &str, text: String, action: Option<(String, &str)>) -> u64 {
+    let Some(pill) = get(app) else { return 0 };
+    let id = pill.announce_seq.fetch_add(1, Ordering::Relaxed);
+    let (label, action_id) = match action {
+        Some((label, id)) => (Some(label), Some(id.to_string())),
+        None => (None, None),
+    };
+    let a = Announcement { id, icon: icon.into(), tint: tint.into(), text, action: label, action_id };
+    pill.fixo.store(id + 1, Ordering::Relaxed);
+    update(app, |s| s.announcement = Some(a));
+    id
+}
+
+/// Troca o texto da mensagem fixa `id` (o passo atual), se ela ainda é a que aparece.
+pub fn set_text(app: &AppHandle, id: u64, text: String) {
+    update(app, |s| {
+        if let Some(a) = s.announcement.as_mut().filter(|a| a.id == id) {
+            a.text = text;
+        }
+    });
+}
+
+/// Tira a mensagem fixa, se ainda é ela que aparece.
+pub fn clear_fixo(app: &AppHandle) {
+    let Some(pill) = get(app) else { return };
+    let marca = pill.fixo.swap(0, Ordering::Relaxed);
+    if marca > 0 {
+        dismiss(app, marca - 1);
+    }
 }
 
 /// Takes a message away (its ✕, its button, or its time ran out). The page

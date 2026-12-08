@@ -65,6 +65,8 @@ pub enum PermissionDecision {
     AllowedOnce,
     AllowedAlways,
     AlreadyAlwaysAllowed,
+    /// O dono escolheu não aprovar este tipo de ação (Controle do PC: "Nunca" ou o plano já aprovado).
+    SemAprovacao,
 }
 
 /// Token não forjável emitido exclusivamente por `PermissionEngine::authorize`.
@@ -145,6 +147,8 @@ enum EngineState {
 pub struct PermissionEngine {
     config_path: PathBuf,
     state: Mutex<EngineState>,
+    /// Ferramentas de risco médio que o dono dispensou de cartão (só `agir_na_tela`, pela configuração dele).
+    dispensa: fn(&str) -> bool,
 }
 
 impl PermissionEngine {
@@ -164,7 +168,15 @@ impl PermissionEngine {
         Self {
             config_path,
             state: Mutex::new(initial),
+            dispensa: crate::computer_use::acao::dispensa_cartao,
         }
+    }
+
+    /// Troca a regra de dispensa (os testes não leem o disco do dono).
+    #[cfg(test)]
+    pub fn com_dispensa(mut self, dispensa: fn(&str) -> bool) -> Self {
+        self.dispensa = dispensa;
+        self
     }
 
     /// Caminho do arquivo `mochi-permissions.json` gerenciado por este motor.
@@ -250,6 +262,8 @@ impl PermissionEngine {
                 RiskLevel::Medium => {
                     if cfg.always_allow.iter().any(|id| id == tool_id) {
                         Some(PermissionDecision::AlreadyAlwaysAllowed)
+                    } else if (self.dispensa)(tool_id) {
+                        Some(PermissionDecision::SemAprovacao)
                     } else {
                         None
                     }
@@ -612,6 +626,39 @@ mod tests {
         assert_eq!(token.decision(), PermissionDecision::AutoLow);
         assert_eq!(requester.call_count(), 0);
         assert!(engine.status().healthy);
+    }
+
+    #[tokio::test]
+    async fn dispensa_do_dono_pula_o_cartao_de_risco_medio_so_para_a_ferramenta_dispensada() {
+        let dir = TempDir::new("dispensa");
+        write_valid_default(&dir.config());
+        let engine = PermissionEngine::load_from(dir.config()).com_dispensa(|id| id == "agir_na_tela");
+        let requester = StubRequester::new(UserApprovalReply::Deny);
+
+        let token = engine
+            .authorize("agir_na_tela", RiskLevel::Medium, "Controlar o app.", &requester)
+            .await
+            .expect("a ferramenta dispensada executa direto");
+        assert_eq!(token.decision(), PermissionDecision::SemAprovacao);
+        assert_eq!(requester.call_count(), 0, "nenhum cartão foi criado");
+
+        // Outra ferramenta de risco médio continua pedindo o clique.
+        let e = engine.authorize("outra_media", RiskLevel::Medium, "x", &requester).await;
+        assert!(e.is_err());
+        assert_eq!(requester.call_count(), 1);
+        // E o risco alto nunca é dispensado.
+        let e = engine.authorize("agir_na_tela", RiskLevel::High, "x", &requester).await;
+        assert!(e.is_err());
+        assert_eq!(requester.call_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn dispensa_nao_vale_com_o_arquivo_de_permissoes_corrompido() {
+        let dir = TempDir::new("dispensa-corrompido");
+        std::fs::write(dir.config(), b"{ nao e json").unwrap();
+        let engine = PermissionEngine::load_from(dir.config()).com_dispensa(|_| true);
+        let requester = StubRequester::new(UserApprovalReply::AllowOnce);
+        assert!(engine.authorize("agir_na_tela", RiskLevel::Medium, "x", &requester).await.is_err());
     }
 
     #[tokio::test]
