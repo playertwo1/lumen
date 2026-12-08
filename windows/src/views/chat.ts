@@ -34,6 +34,7 @@ import { mailPlanCard } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
+import { fazerPorMim } from "./fazer-por-mim";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -304,6 +305,11 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   });
   const modelRow = h("div", { class: "model-row" }, modelBtn);
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
+  // O agente de desktop e o de navegador só existem no Windows. A tarefa vai ao chat pelo mesmo `submit`.
+  const fazer = HOST_OS === "windows"
+    ? fazerPorMim({ onChange: () => onHeightChange(), enviar: (texto) => void submit(texto), ocupado: () => sending })
+    : null;
+  if (fazer) modelRow.prepend(fazer.button);
 
   const runStatus = h("span", { class: "mochi-run-status" });
   const cancelBtn = h("button", {
@@ -327,6 +333,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   });
   body.append(chipRow, log, picker.el, statusRow, errorBanner, modelRow);
   if (attach) body.append(attach.menu, attach.chipRow);
+  if (fazer) body.append(fazer.panel);
   body.append(bar);
   void loadSubscriptions().then(() => drawModelButton());
 
@@ -429,11 +436,13 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   /** The capture that already went out with a question: it does not go again. */
   let sentCapture: string | null = null;
 
-  async function submit() {
-    const query = input.value.trim();
+  /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
+  async function submit(texto?: string) {
+    const query = (texto ?? input.value).trim();
     if (!query || sending) return;
     if (picker.isOpen) picker.close();
-    input.value = "";
+    fazer?.close();
+    if (texto === undefined) input.value = "";
     sending = true;
     drawModelButton();
     Sound.play("send");
@@ -531,6 +540,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
 
       // Leaving the chat folds the picker away.
       if (State.view !== "prompt" && picker.isOpen) picker.close();
+      if (State.view !== "prompt") fazer?.close();
       drawModelButton();
       syncControls();
 
