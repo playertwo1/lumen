@@ -10,6 +10,8 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
+import type { EstadoSilencio } from "./atencao";
 import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
@@ -632,6 +634,24 @@ export const Bridge = {
   voiceCommand: () => call<void>("voice_command"),
   /** Whether there is a Spotify to launch (Settings). */
   spotifyInstalled: () => call<boolean>("spotify_installed"),
+
+  // ── Avisos do Windows (src-tauri/src/avisos_windows) ──────────────────────
+  /** A lista da ilha, pedida uma vez ao começar (depois vem o evento "avisos-windows"). Só a ilha. */
+  avisosWindowsIsland: () => call<AvisosIslandView>("avisos_windows_island"),
+  /** As escolhas e os apps, para os Ajustes. */
+  avisosWindowsSettings: () => call<AvisosSettingsView>("avisos_windows_settings"),
+  /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
+  avisosWindowsRequestAccess: () => call<void>("avisos_windows_request_access"),
+  avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
+  avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
+    call<void>("avisos_windows_set_options", { enabled, skipCovered }),
+  avisosWindowsSetApp: (app: string, on: boolean) => call<void>("avisos_windows_set_app", { app, on }),
+  /** O "x" de um aviso; id vazio limpa todos. */
+  avisosWindowsDismiss: (id: string) => call<void>("avisos_windows_dismiss", { id }),
+  /** "Copiar código": só no clique. */
+  avisosWindowsCopy: (text: string) => call<boolean>("avisos_windows_copy", { text }),
+  /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
+  quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */

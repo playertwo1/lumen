@@ -13,6 +13,7 @@ mod action_cards;
 mod ajudantes;
 mod agent_hooks;
 mod agent_usage;
+mod avisos_windows;
 mod agenda;
 mod orbit;
 mod painel;
@@ -1477,6 +1478,15 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open,
             spotify::spotify_installed,
+            avisos_windows::avisos_windows_island,
+            avisos_windows::avisos_windows_settings,
+            avisos_windows::avisos_windows_request_access,
+            avisos_windows::avisos_windows_open_privacy,
+            avisos_windows::avisos_windows_set_options,
+            avisos_windows::avisos_windows_set_app,
+            avisos_windows::avisos_windows_dismiss,
+            avisos_windows::avisos_windows_copy,
+            avisos_windows::avisos_quiet_state,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
             whatsapp::whatsapp_mark_all_read,
@@ -1725,6 +1735,8 @@ pub fn run() {
             spotify::sync(&handle, &loaded.active_integrations);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
+            // Avisos do Windows: só lê depois do "Permitir" e com a leitura ligada; parado não gasta CPU.
+            avisos_windows::start(&handle);
             shortcuts::apply(&handle, &loaded.shortcuts);
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());

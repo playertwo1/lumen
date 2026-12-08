@@ -11,6 +11,7 @@
 
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
+import { botaoCopiarCodigo } from "./copiar-codigo";
 import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import {
@@ -47,6 +48,9 @@ function bubble(m: WaMessage, isGroup: boolean): HTMLElement {
   if (isGroup && !m.fromMe && m.senderName) box.append(h("div", { class: "wa-sender", text: m.senderName }));
   if (label) box.append(h("div", { class: "wa-media", text: t(label) }));
   if (value) box.append(h("div", { class: "wa-text", text: value }));
+  // Um código de verificação numa mensagem recebida: um clique copia (nunca nas minhas).
+  const copiar = !m.fromMe && m.text ? botaoCopiarCodigo(m.text) : null;
+  if (copiar) box.append(copiar);
   return h("div", { class: m.fromMe ? "wa-line mine" : "wa-line" }, box);
 }
 

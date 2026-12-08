@@ -8,6 +8,9 @@ import { availablePills } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import type { Island } from "./island";
+import { MAIL_ID } from "../core/mail";
+import { portao } from "./atencao";
+import { NOMES_FONTE } from "../core/atencao";
 
 const GITHUB = "integration_github";
 
@@ -102,6 +105,21 @@ function handle(island: Island, update: IntegrationUpdate) {
   };
 
   const event = update.event;
+  if (event && event.success && update.id === MAIL_ID) {
+    // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
+    const pop = () => popEvent(island, update);
+    void portao({ fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label }, pop, false).then((decisao) => {
+      if (decisao !== "fila") pop();
+    });
+  } else if (event) {
+    popEvent(island, update);
+  }
+
+  State.notify();
+}
+
+function popEvent(island: Island, update: IntegrationUpdate) {
+  const event = update.event;
   if (event) {
     const task = State.tasks.find((t) => t.id === update.id);
     if (task) {
@@ -133,6 +151,5 @@ function handle(island: Island, update: IntegrationUpdate) {
       );
     }
   }
-
   State.notify();
 }

@@ -111,6 +111,12 @@ windows = { version = "0.61", features = [
   "Win32_UI_Notifications",
   "Data_Xml_Dom",
   "UI_Notifications",
+  # Avisos do Windows (avisos_windows/): o ouvinte de notificações e o vigia da pasta delas.
+  "UI_Notifications_Management",
+  "ApplicationModel",
+  "Foundation_Collections",
+  "Win32_System_IO",
+  "Win32_System_RemoteDesktop",
   "Win32_UI_WindowsAndMessaging",
   # Flow dictation's keyboard hook.
   "Win32_System_LibraryLoader",

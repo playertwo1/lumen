@@ -11,6 +11,7 @@
 
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
+import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
 import { effectiveMailUnread } from "../core/compact";
 import {
@@ -443,6 +444,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     headChildren.push(h("span", { class: "int-ago", text: timeAgo(m.date) }));
     const subject = h("div", { class: "mail-detail-subject", tabindex: "-1", role: "heading", "aria-level": "2", text: m.subject || "Sem assunto" });
     const body = h("div", { class: "mail-detail-text" }, h("div", { ...(preview ? {} : { role: "status" }), text }));
+    // Um código de verificação na prévia do e-mail: um clique copia.
+    const copiar = preview ? botaoCopiarCodigo(preview.text, m.subject || "") : null;
+    if (copiar) body.append(copiar);
     if (preview === undefined) {
       body.append(h("button", { id: "mail-detail-retry", class: "link-btn mail-retry", text: "Tentar novamente", onclick: () => loadPreview(m) }));
     }
