@@ -23,6 +23,7 @@ import {
 import { Sound } from "../core/sound";
 import { State, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
+import { popAllowed } from "../core/music";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
 import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
@@ -750,6 +751,8 @@ export class Island {
 
   /** Alert from the hook server: open on this view. Pinned alerts never auto-close. */
   alert(view: IslandViewName) {
+    // "Só avisos importantes" (Perfis por app): permissões e perguntas passam; o resto do que é automático espera.
+    if (!popAllowed(State.quietApp, view)) return;
     this.fsm.pinned = State.isPinned;
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
@@ -777,12 +780,15 @@ export class Island {
     return this.updateHintOn() ? "update" : State.defaultView();
   }
 
-  reveal() {
+  /** `user`: a click or a menu asked for it. Otherwise it is the island's own doing, which "só avisos importantes" holds back. */
+  reveal(user = false) {
+    if (!user && !popAllowed(State.quietApp, null)) return;
     this.fsm.reveal();
   }
 
   /** Music started playing: the compact island, without the peek sound (musicReveal). */
   revealSilently() {
+    if (!popAllowed(State.quietApp, null)) return;
     this.silentReveal = true;
     this.fsm.reveal();
     this.silentReveal = false;

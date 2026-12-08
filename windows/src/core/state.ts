@@ -174,6 +174,12 @@ export interface Settings {
   showCodexPlanInNotch: boolean;
   /** Show the Antigravity plan pill in the island's header. */
   showAntigravityPlanInNotch: boolean;
+  /** Letra sincronizada no cartão do player de música (LRCLIB). Desligado: nada vai à rede por letras. */
+  showLyrics: boolean;
+  /** Perfis por app: nome do programa (`chrome.exe`) → "hide" ou "alerts". */
+  appProfiles: Record<string, string>;
+  /** Segurar Ctrl+Alt (esquerdos) deixa o clique atravessar a ilha. */
+  clickThroughHold: boolean;
   /** Notify when 5h or weekly quota reaches 50/40/30/20/10% remaining across Claude, Codex and Antigravity. */
   planThresholdAlerts: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -249,6 +255,9 @@ export const DEFAULT_SETTINGS: Settings = {
   planRelayInstalled: false,
   showCodexPlanInNotch: false,
   showAntigravityPlanInNotch: false,
+  showLyrics: false,
+  appProfiles: {},
+  clickThroughHold: false,
   planThresholdAlerts: true,
   chatProvider: "anthropic",
   chatModels: {},
@@ -288,6 +297,8 @@ class AppState {
 
   isPinned = false;
   paused = false;
+  /** O app da frente tem o perfil "só avisos importantes" (Configurações → Perfis por app): nada abre sozinho. */
+  quietApp = false;
   mochiRunState: MochiRunStatePayload | null = null;
 
   uploadProgress = 0;
