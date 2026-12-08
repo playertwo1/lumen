@@ -282,6 +282,35 @@
   color: var(--dim-2);
 }
 
+/* O estado da sessão: bolinha colorida e uma palavra (session-mood.ts). */
+.pn-mood {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12.5px var(--font);
+  color: var(--dim-2);
+}
+
+.pn-mood-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #7b808a;
+}
+
+.pn-mood.needs .pn-mood-dot {
+  background: #ef4444;
+}
+
+.pn-mood.asked .pn-mood-dot {
+  background: #f59e0b;
+}
+
+.pn-mood.working .pn-mood-dot {
+  background: var(--green-2);
+}
+
 .pn-small {
   font: 400 12.5px var(--font);
   color: var(--dim-2);

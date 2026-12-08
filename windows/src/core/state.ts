@@ -9,6 +9,7 @@ import {
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
+import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
 import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
@@ -68,6 +69,8 @@ export interface AgentTask {
   sessionId?: string | null;
   /** Claude's final message after Stop, one line; cleared when a new turn starts. */
   finalLine?: string | null;
+  /** What the hooks said about the session besides the pill's state: title, how the turn ended… (session-mood.ts). */
+  track?: SessionTrack;
 }
 
 export interface ApprovalInfo {
@@ -459,6 +462,12 @@ class AppState {
     this.setFocus(info.pillId);
   }
 
+  /** Nothing waits for you on this pill any more (answered on the island, or in the terminal). */
+  clearNeedsYou(pillId: string) {
+    const t = this.tasks.find((x) => x.id === pillId);
+    if (t?.track?.needsTool) t.track.needsTool = null;
+  }
+
   /**
    * The card has its answer, or is withdrawn: the session carries on, and the
    * pill you were on comes back — unless you moved to another one meanwhile.
@@ -608,6 +617,7 @@ class AppState {
       delete t.stepSeq;
       t.pillBadge = null;
       t.finalLine = null;
+      delete t.track;
       const def = pillDefinition(id);
       if (def) t.name = def.name;
       this.clearSessionDiffs(id);

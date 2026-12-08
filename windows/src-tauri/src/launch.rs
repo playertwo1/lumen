@@ -461,7 +461,8 @@ pub async fn drop_into_session(session_id: String, path: Option<String>, paths: 
         #[cfg(windows)]
         let focused = match owners.as_deref() {
             Some(owners) => {
-                let terminal_focus = platform::focus_session_window_for_drop(owners, &folder);
+                let title = session_window::title(&session_id);
+                let terminal_focus = platform::focus_session_window_for_drop(owners, &folder, title.as_deref());
                 if terminal_focus == platform::DropSessionFocus::NotWindowsTerminal {
                     platform::focus_session_window(owners, &folder) || in_herdr
                 } else {

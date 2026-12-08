@@ -70,6 +70,7 @@ mod portal;
 mod recap;
 mod secrets;
 mod session_window;
+mod transcript;
 mod settings;
 mod shortcuts;
 mod sounds;
@@ -430,9 +431,12 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
     #[cfg(windows)]
     {
-        let focused = tauri::async_runtime::spawn_blocking(move || platform::focus_session_window(&owners, &folder))
-            .await
-            .unwrap_or(false);
+        let title = session_id.as_deref().and_then(session_window::title);
+        let focused = tauri::async_runtime::spawn_blocking(move || {
+            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+        })
+        .await
+        .unwrap_or(false);
         if focused || in_herdr {
             return true;
         }
@@ -510,11 +514,16 @@ async fn open_focus_target(pill_id: String, session_id: Option<String>, path: Op
                 if let Some(owners) = session_window::lookup(sid) {
                     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
                     #[cfg(windows)]
-                    if tauri::async_runtime::spawn_blocking(move || platform::focus_session_window(&owners, &folder))
+                    {
+                        let title = session_window::title(sid);
+                        if tauri::async_runtime::spawn_blocking(move || {
+                            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+                        })
                         .await
                         .unwrap_or(false)
-                    {
-                        return true;
+                        {
+                            return true;
+                        }
                     }
                 }
                 if herdr::focus(sid) {

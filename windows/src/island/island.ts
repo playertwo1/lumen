@@ -372,6 +372,7 @@ export class Island {
             : d;
         Sound.play(effective === "deny" ? "blip" : "approve");
         void Bridge.approvalDecision(req.requestId, effective);
+        State.clearNeedsYou(req.pillId);
         this.closeApproval();
       },
       answer: (answers) => {
@@ -379,6 +380,7 @@ export class Island {
         if (!req) return;
         Sound.play("approve");
         void Bridge.approvalAnswer(req.requestId, answers);
+        State.clearNeedsYou(req.pillId);
         this.closeApproval();
       },
       answerInTerminal: () => {
