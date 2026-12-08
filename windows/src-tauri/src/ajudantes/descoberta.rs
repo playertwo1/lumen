@@ -297,7 +297,7 @@ pub struct Live {
 
 impl Live {
     pub fn novo() -> Result<Live, String> {
-        let token = crate::secrets::get("github-token").ok_or("Configure o token do GitHub em Ajustes → Integrações → GitHub.")?;
+        let token = crate::github_conta::token_leitura().ok_or("Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.")?;
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())

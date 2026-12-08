@@ -40,6 +40,7 @@ import { mcpSection } from "./mcp";
 import { chatGptAccountSection } from "./chatgpt";
 import { phoneSection } from "./phone";
 import { whatsappSection } from "./whatsapp";
+import { githubContaSection } from "./github-conta";
 import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updateRows, updatesListener } from "./updates";
@@ -2196,6 +2197,7 @@ async function render() {
     ],
     integrations: () => [
       ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError)] : []),
+      ...(LUMEN_WINDOWS ? [githubContaSection()] : []),
       integrationsSection(present),
       ...whatsappSections(),
     ],

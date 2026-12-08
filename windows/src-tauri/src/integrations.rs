@@ -612,7 +612,7 @@ async fn poll_stripe(app: AppHandle) {
 // ── GitHub ────────────────────────────────────────────────────────────────────
 
 async fn poll_github(app: AppHandle) {
-    let Some(token) = secrets::get("github-token") else { return };
+    let Some(token) = crate::github_conta::token_leitura_async().await else { return };
     let http = client();
 
     let user = http
@@ -810,7 +810,7 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return false;
     }
-    let Some(token) = secrets::get("github-token") else { return false };
+    let Some(token) = crate::github_conta::token_leitura_async().await else { return false };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.pulse_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
@@ -839,7 +839,7 @@ async fn run_github_activity(app: &AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return;
     }
-    let Some(token) = secrets::get("github-token") else { return };
+    let Some(token) = crate::github_conta::token_leitura_async().await else { return };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.activity_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
@@ -888,7 +888,7 @@ pub fn github_refresh_if_stale(section: &str) {
 /// its requests still in flight, and fetch again right away.
 pub fn github_token_changed(app: &AppHandle) {
     GITHUB.generation.fetch_add(1, Ordering::SeqCst);
-    let has_token = secrets::get("github-token").is_some();
+    let has_token = secrets::get("github-token").is_some() || crate::github_conta::usa_gh();
     {
         let mut cache = GITHUB.cache.lock().unwrap();
         cache.pulse = None;

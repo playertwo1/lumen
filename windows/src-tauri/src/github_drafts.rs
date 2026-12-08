@@ -117,8 +117,7 @@ struct Live<'a> {
 }
 
 pub(crate) fn credentials() -> Result<(Client, String), String> {
-    let token = crate::secrets::get(KEY).filter(|t| t.starts_with("github_pat_"))
-        .ok_or("Configure o token dedicado para PRs em Ajustes → Integrações → GitHub.")?;
+    let token = crate::github_conta::token_escrita()?;
     let client = Client::builder().timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "Não foi possível configurar a conexão com o GitHub.")?;
@@ -179,7 +178,7 @@ impl Ports for Live<'_> {
     }
 
     fn token_unchanged(&self) -> bool {
-        crate::secrets::get(KEY).as_deref() == Some(self.token.as_str())
+        crate::github_conta::escrita_mantida(&self.token)
     }
 
     fn audit(&self, decision: AuditDecision, result: AuditResult) {

@@ -23,6 +23,7 @@ import {
 import type { HubContext } from "../shell";
 import { button, select, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
+import { githubContaSection } from "../../settings/github-conta";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -37,7 +38,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(message, listBox, addBox);
+  page.append(githubContaSection(), message, listBox, addBox);
 
   let configured: RepoConfig[] = [];
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.

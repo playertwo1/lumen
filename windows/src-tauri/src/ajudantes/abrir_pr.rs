@@ -444,7 +444,7 @@ impl Gh for Live<'_> {
     }
 
     fn token_igual(&self) -> bool {
-        crate::secrets::get(github_drafts::KEY).as_deref() == Some(self.token.as_str())
+        crate::github_conta::escrita_mantida(&self.token)
     }
 
     fn auditar(&self, decisao: AuditDecision, resultado: AuditResult) {
