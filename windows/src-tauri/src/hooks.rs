@@ -36,6 +36,9 @@ pub const HOOK_EVENTS: &[(&str, u64)] = &[
     ("StopFailure", 10),
     ("SubagentStart", 10),
     ("SubagentStop", 10),
+    // Compacting the conversation: the session row says "Trabalhando" meanwhile.
+    ("PreCompact", 10),
+    ("PostCompact", 10),
 ];
 
 /// Marker that identifies a Coucou entry inside settings.json.

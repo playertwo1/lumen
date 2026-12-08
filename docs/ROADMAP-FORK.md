@@ -138,6 +138,8 @@ Só depois de 1 a 4; o dono escolhe a ordem.
   - [ ] **A3, vínculos:** vínculos manuais e links de volta, com IDs estáveis, sem duplicar; renomear ou arquivar não quebra.
   - [ ] **A6, busca semântica:** investigar notas relacionadas e só propor se mostrar ganho sobre a busca textual, com custo aceitável e fontes confiáveis.
 
+- [ ] **Player de música de qualquer app e perfis por app** (código na `main` depois do PR `feat/musica-perfis`; sem validação real). Teste real no Windows: (1) ligar a pílula "Player de música" e ver capa, título, tocar/pausar/próxima/anterior e progresso com YouTube no navegador, Apple Music e VLC; (2) ligar "Mostrar letra" e ver a linha acompanhar a música (a rede só é usada com ele ligado, só para a LRCLIB); (3) em Configurações → Geral → Perfis por app, escolher um app aberto, ver "Esconder a ilha" sumir com a ilha enquanto ele está na frente e "Só avisos importantes" segurar o que abre sozinho, com pedido de permissão aparecendo sempre; (4) ligar "Segurar Ctrl+Alt para clicar através da ilha" e clicar atrás da ilha com as teclas apertadas, sem estragar o ditado nem o Shift direito.
+
 ## 7. Pausadas (D-053)
 
 Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.
