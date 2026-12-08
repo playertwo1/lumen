@@ -257,12 +257,23 @@ fn media_label(media: &Media) -> &'static str {
     }
 }
 
+/// O tipo de mídia que o painel sabe mostrar (foto, figurinha, áudio, voz); vazio nos outros.
+fn media_kind(media: &Media) -> &'static str {
+    match media {
+        Media::Image => "image",
+        Media::Sticker => "sticker",
+        Media::Audio { .. } => "audio",
+        Media::Voice { .. } => "voice",
+        _ => "",
+    }
+}
+
 fn to_stored(m: &Message) -> Option<StoredMessage> {
     let text = if m.text.trim().is_empty() { media_label(&m.media).to_string() } else { m.text.clone() };
     if text.is_empty() {
         return None;
     }
-    Some(StoredMessage { id: m.id.clone(), sender: m.sender.clone(), sender_name: m.sender_name.clone(), text, ts: m.date, from_me: m.from_me })
+    Some(StoredMessage { id: m.id.clone(), sender: m.sender.clone(), sender_name: m.sender_name.clone(), text, ts: m.date, from_me: m.from_me, media: media_kind(&m.media).into() })
 }
 
 /// Pede à ponte a lista de conversas e, das que a regra deixa ler e que mexeram desde o cursor, as
@@ -654,7 +665,7 @@ pub(crate) fn bridge_settings_changed() {
 }
 
 /// A ponte pessoal ligada, se há uma (J2.4: a criação do rascunho de envio vai por ela).
-pub(super) fn provider() -> Option<Arc<Provider>> {
+pub(crate) fn provider() -> Option<Arc<Provider>> {
     st().provider.clone()
 }
 

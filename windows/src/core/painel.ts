@@ -47,12 +47,41 @@ export interface PanelMessage {
   from: string;
   text: string;
   ts: number;
+  /** "image", "sticker", "audio" ou "voice" quando há mídia para mostrar; vazio senão. */
+  media: string;
 }
 
 export interface PanelMessages {
   messages: PanelMessage[];
   /** "e mais N mensagens", ou vazio. */
   more: string;
+}
+
+export interface PanelMedia {
+  mime: string;
+  base64: string;
+}
+
+/** Quantas mídias baixam ao mesmo tempo no painel. */
+export const MAX_MEDIA_DOWNLOADS = 2;
+
+export interface MediaEntry {
+  state: "loading" | "ok" | "fail";
+  url: string;
+  el: HTMLElement | null;
+}
+
+/** Revoga todos os object URLs e esvazia o cache (o painel escondido não guarda mídia). */
+export function dropMedia(cache: Map<string, MediaEntry>): void {
+  for (const entry of cache.values()) if (entry.url) URL.revokeObjectURL(entry.url);
+  cache.clear();
+}
+
+export function mediaUrl(media: PanelMedia): string {
+  const bin = atob(media.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: media.mime }));
 }
 
 export interface MailBody {
@@ -359,6 +388,8 @@ export const PainelBridge = {
   collapse: () => ask<void>("painel_recolher"),
   board: () => ask<KanbanBoard>("painel_board"),
   messages: (card: KanbanCard) => ask<PanelMessages>("painel_messages", { id: card.id }),
+  /** A foto ou o áudio de uma mensagem da cópia (só leitura, só com a ponte pessoal); nada é gravado em disco. */
+  waMedia: (card: KanbanCard, messageId: string) => ask<PanelMedia>("painel_wa_media", { id: card.id, messageId }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
   approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("painel_approve", { id: card.id, token: card.moveToken, text }),
   mailState: () => ask<MailState>("painel_mail_state"),

@@ -1509,6 +1509,7 @@ pub fn run() {
             painel::painel_recolher,
             painel::painel_board,
             painel::painel_messages,
+            painel::painel_wa_media,
             painel::painel_approve,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,

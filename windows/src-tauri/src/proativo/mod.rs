@@ -404,7 +404,7 @@ mod tests {
     const A: &str = "5500000000001@s.whatsapp.net";
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: String::new(), sender_name: String::new(), text: text.into(), ts, from_me }
+        StoredMessage { id: id.into(), sender: String::new(), sender_name: String::new(), text: text.into(), ts, from_me, media: String::new() }
     }
 
     fn store() -> Store {

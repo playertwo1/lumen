@@ -64,6 +64,10 @@ import {
   type MailState,
   type PainelArea,
   type PanelMessages,
+  type MediaEntry,
+  MAX_MEDIA_DOWNLOADS,
+  dropMedia,
+  mediaUrl,
   type TriageFilter,
   type TriageTag,
 } from "../core/painel";
@@ -159,6 +163,12 @@ interface PainelState {
   refreshKey: string;
   /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
   messagesKey: string;
+  /** Fotos e áudios já baixados da conversa (por cartão e mensagem): só em memória, soltos ao esconder o painel. */
+  media: Map<string, MediaEntry>;
+  mediaQueue: Array<() => void>;
+  mediaActive: number;
+  /** A foto aberta em tamanho maior, ou null. */
+  zoomKey: string | null;
   /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
   scrollEnd: boolean;
 }
@@ -195,6 +205,10 @@ function initialState(): PainelState {
     liveSendBtn: null,
     refreshKey: "",
     messagesKey: "",
+    media: new Map<string, MediaEntry>(),
+    mediaQueue: [],
+    mediaActive: 0,
+    zoomKey: null,
     scrollEnd: true,
   };
 }
@@ -308,10 +322,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.waMessages = r.ok ? r.value : null;
     st.messagesKey = key;
     if (!r.ok) setFlash(r.error);
+    if (r.ok) loadMedia(card, r.value);
     if (same) return;
     // A conversa só rola para o fim quando chega mensagem nova.
     st.scrollEnd = true;
     if (!typing()) draw();
+  }
+
+  /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
+  function loadMedia(card: KanbanCard, view: PanelMessages) {
+    const cache = st.media;
+    for (const m of view.messages) {
+      if (!m.media) continue;
+      const key = `${card.id}/${m.id}`;
+      if (cache.has(key)) continue;
+      cache.set(key, { state: "loading", url: "", el: null });
+      st.mediaQueue.push(() => void fetchMedia(card, m.id, key));
+    }
+    pumpMedia();
+  }
+
+  function pumpMedia() {
+    while (st.mediaActive < MAX_MEDIA_DOWNLOADS && st.mediaQueue.length > 0) {
+      st.mediaActive++;
+      st.mediaQueue.shift()!();
+    }
+  }
+
+  async function fetchMedia(card: KanbanCard, messageId: string, key: string) {
+    const mine = st;
+    const r = await PainelBridge.waMedia(card, messageId);
+    // Escondido (ou recomeçado) no meio do caminho: nada de URL novo para vazar.
+    if (!shown || st !== mine || mine.media.get(key)?.state !== "loading") return;
+    mine.mediaActive--;
+    let entry: MediaEntry = { state: "fail", url: "", el: null };
+    if (r.ok) {
+      try {
+        entry = { state: "ok", url: mediaUrl(r.value), el: null };
+      } catch {
+        entry = { state: "fail", url: "", el: null };
+      }
+    }
+    mine.media.set(key, entry);
+    pumpMedia();
+    if (st.waSelected === card.id && !typing()) draw();
   }
 
   async function loadMailBody() {
@@ -534,12 +588,54 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.waMessages.more) list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
     for (const m of st.waMessages.messages) {
       const who = m.fromMe ? t("You") : m.from || "?";
+      const card = whatsappCards(st.board).find((c) => c.id === st.waSelected);
+      const media = card && m.media ? mediaNode(`${card.id}/${m.id}`, m.media) : null;
+      // Sem a mídia (carregando, falha ou outro provedor) fica o rótulo de texto de sempre.
+      const bubble = media === null ? h("div", { class: "pn-bubble", text: m.text }) : mediaBubble(media, m.text);
       list.append(h("div", { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
-        h("div", { class: "pn-bubble", text: m.text }),
+        bubble,
         h("div", { class: "pn-time", text: messageTime(m.ts) }),
       ));
     }
     return list;
+  }
+
+  /** O elemento da mídia já baixada (o mesmo nó a cada desenho, para a imagem não piscar). */
+  function mediaNode(key: string, kind: string): HTMLElement | null {
+    const entry = st.media.get(key);
+    if (!entry || entry.state !== "ok") return null;
+    if (!entry.el) {
+      if (kind === "audio" || kind === "voice") {
+        entry.el = h("audio", { class: "pn-audio", controls: true, preload: "none", src: entry.url, "aria-label": "Mensagem de áudio" });
+      } else {
+        const img = h("img", { class: "pn-photo", src: entry.url, alt: "Foto", decoding: "sync" });
+        img.addEventListener("click", () => {
+          st.zoomKey = key;
+          draw();
+        });
+        entry.el = img;
+      }
+    }
+    return entry.el;
+  }
+
+  function mediaBubble(media: HTMLElement, text: string): HTMLElement {
+    const bubble = h("div", { class: "pn-bubble pn-media-bubble" }, media);
+    // A legenda continua embaixo; o rótulo "[imagem]" sozinho não repete o que já se vê.
+    if (!/^\[[^\]]+\]$/.test(text)) bubble.append(h("div", { class: "pn-caption", text }));
+    return bubble;
+  }
+
+  /** A foto em tamanho maior: um clique em qualquer lugar fecha. */
+  function zoomView(): HTMLElement | null {
+    const entry = st.zoomKey ? st.media.get(st.zoomKey) : undefined;
+    if (!entry || entry.state !== "ok") return null;
+    const overlay = h("div", { class: "pn-zoom", role: "dialog", "aria-label": "Foto" }, h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }));
+    overlay.addEventListener("click", () => {
+      st.zoomKey = null;
+      draw();
+    });
+    return overlay;
   }
 
   /** As mensagens que a ligação do WhatsApp já trouxe (as mais recentes), sempre como texto. */
@@ -1024,6 +1120,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawFlash();
     clear(body);
     body.append(area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : drawAgents());
+    const zoom = area === "whatsapp" ? zoomView() : null;
+    if (zoom) body.append(zoom);
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
@@ -1259,6 +1357,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página.
     stopTimer();
     markOpen(null);
+    dropMedia(st.media);
     st = initialState();
     clear(body);
     clear(pills);
