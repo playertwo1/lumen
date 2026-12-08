@@ -90,7 +90,7 @@ test("fazer backup mostra o arquivo salvo e cancelar o seletor n찾o mostra nada"
   internals.invoke = originalInvoke;
 });
 
-test("restaurar mostra a lista e s처 grava depois do clique em Restaurar, e ent찾o pede para reiniciar", async () => {
+test("restaurar mostra a lista e s처 grava depois do clique em Restaurar, e ent찾o reinicia sozinho", async () => {
   const answers = {
     backup_abrir: { createdAt: "2026-12-08 10:20", version: "0.7.59", note: null, items: [item("changes", 3)] },
     backup_restaurar: { count: 1, savedAs: "antes.zip" },
@@ -104,10 +104,8 @@ test("restaurar mostra a lista e s처 grava depois do clique em Restaurar, e ent�
   click(page, "Restaurar");
   await flush();
   assert.deepEqual(calls, ["backup_abrir", "backup_restaurar"]);
-  assert.match(page.textContent, /1 arquivo restaurado.*antes\.zip/);
-  click(page, "Reiniciar o Lumen");
-  await flush();
-  assert.deepEqual(calls.at(-1), "backup_reiniciar");
+  assert.match(page.textContent, /Backup restaurado\. O Lumen vai reiniciar agora\..*antes\.zip/);
+  assert.ok(!page.textContent.includes("Reiniciar o Lumen"), "reinicia sozinho, sem bot찾o");
   internals.invoke = originalInvoke;
 });
 
