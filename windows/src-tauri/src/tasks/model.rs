@@ -465,9 +465,11 @@ pub fn known_time_zone(raw: Option<&str>) -> String {
 pub fn tz_offset_minutes(zone: &str) -> Option<i64> {
     match zone.trim() {
         "America/Sao_Paulo" | "America/Fortaleza" | "America/Recife" | "America/Bahia"
-        | "America/Belem" | "America/Argentina/Buenos_Aires" => Some(-180),
-        "America/Manaus" | "America/Cuiaba" | "America/Porto_Velho" | "America/Boa_Vista" => Some(-240),
-        "America/Rio_Branco" => Some(-300),
+        | "America/Belem" | "America/Maceio" | "America/Araguaina" | "America/Santarem"
+        | "America/Argentina/Buenos_Aires" => Some(-180),
+        "America/Manaus" | "America/Cuiaba" | "America/Campo_Grande" | "America/Porto_Velho"
+        | "America/Boa_Vista" => Some(-240),
+        "America/Rio_Branco" | "America/Eirunepe" => Some(-300),
         "America/Noronha" => Some(-120),
         "UTC" | "Etc/UTC" | "GMT" => Some(0),
         other => {
@@ -905,5 +907,31 @@ mod tests {
         assert!(!tombstone.source_stale);
         assert_eq!(tombstone.version, 4);
         assert_eq!(tombstone.deleted_at.as_deref(), Some("2026-11-16T10:00:00Z"));
+    }
+
+    #[test]
+    fn todos_os_fusos_do_brasil_sao_conhecidos() {
+        let esperado = [
+            ("America/Noronha", -120),
+            ("America/Belem", -180),
+            ("America/Fortaleza", -180),
+            ("America/Recife", -180),
+            ("America/Araguaina", -180),
+            ("America/Maceio", -180),
+            ("America/Bahia", -180),
+            ("America/Sao_Paulo", -180),
+            ("America/Santarem", -180),
+            ("America/Campo_Grande", -240),
+            ("America/Cuiaba", -240),
+            ("America/Porto_Velho", -240),
+            ("America/Boa_Vista", -240),
+            ("America/Manaus", -240),
+            ("America/Eirunepe", -300),
+            ("America/Rio_Branco", -300),
+        ];
+        for (zona, minutos) in esperado {
+            assert_eq!(tz_offset_minutes(zona), Some(minutos), "{zona}");
+            assert_eq!(known_time_zone(Some(zona)), zona, "{zona} não pode virar São Paulo");
+        }
     }
 }
