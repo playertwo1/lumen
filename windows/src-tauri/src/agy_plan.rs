@@ -44,6 +44,7 @@ fn run(exe: &std::path::Path, args: &[&str], timeout: Duration) -> Option<String
         .stderr(Stdio::null());
     platform::no_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
+    crate::platform::job::adopt_std(&child);
     let stdout = child.stdout.take()?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {

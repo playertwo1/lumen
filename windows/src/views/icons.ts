@@ -93,6 +93,8 @@ export const ICONS = {
   textScan: "M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5M8 10h8M8 14h5.5",
   pin: "M9 4h6l-1 5 3 3v1.5H13V20l-1 1-1-1v-6.5H7V12l3-3-1-5z",
   trash: "M5 7h14M10 4h4M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7M10 11v6M14 11v6",
+  // Agenda: uma folhinha com as duas argolas (traço).
+  calendarLine: "M6.5 5h11A2.5 2.5 0 0 1 20 7.5v10a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-10A2.5 2.5 0 0 1 6.5 5zM4 10h16M8 3v4M16 3v4",
   notepad: "M6.5 3.5h11a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM8 8.5h8M8 12h8M8 15.5h5",
   // envelope (stroked): atalho no header para abrir E-mail (Visão geral)
   envelope: "M4.5 5.5h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM3.8 7l8.2 5.7L20.2 7",

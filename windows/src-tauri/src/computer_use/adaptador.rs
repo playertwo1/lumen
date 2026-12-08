@@ -319,6 +319,7 @@ fn executar(exe: &Path, args: &[String], entrada: Option<Vec<u8>>, prazo: Durati
     cmd.args(args).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
     crate::platform::no_console(&mut cmd);
     let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
+    crate::platform::job::adopt_std(&filho);
     // O texto entra por uma linha própria e a entrada fecha ao terminar, para o programa ver o fim.
     let escritor = entrada.and_then(|bytes| {
         let mut pipe = filho.stdin.take()?;

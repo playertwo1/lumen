@@ -87,6 +87,7 @@ pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     platform::no_console(cmd.as_std_mut());
 
     let mut child = cmd.spawn().map_err(|e| tf("Could not start Claude Code: {error}", &[("error", &e.to_string())]))?;
+    crate::platform::job::adopt_tokio(&child);
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(request.prompt.as_bytes()).await.map_err(|e| e.to_string())?;
     }

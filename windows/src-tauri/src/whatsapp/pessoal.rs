@@ -439,6 +439,7 @@ fn sync_bridge(prefs: &PessoalPrefs) {
     crate::platform::no_console(&mut cmd);
     match cmd.spawn() {
         Ok(child) => {
+            crate::platform::job::adopt_std(&child);
             audit("ponte-iniciada", None, 0);
             s.child = Some(child);
             s.launched_with = Some(signature);

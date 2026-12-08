@@ -58,10 +58,12 @@ export function buildUpdate(): ViewHost {
 
       const phase = s.phase;
       if (phase.kind === "error") {
-        title.textContent = t("The update didn't go through");
+        // O Lumen continua na versão atual; o download parado fica guardado e "Tentar de novo" continua dele.
+        title.textContent = "A atualização não terminou";
         line.textContent = phase.message;
         buttons("error", () => [
-          btn(t("Get it on GitHub"), "primary", () => Updates.openPage()),
+          ...(s.canInstall ? [btn("Tentar de novo", "primary", () => Updates.install())] : []),
+          btn("Baixar pelo GitHub", s.canInstall ? "secondary" : "primary", () => Updates.openPage()),
           btn(t("OK"), "secondary", () => Updates.dismiss()),
         ]);
         return;

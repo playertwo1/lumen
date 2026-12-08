@@ -5,6 +5,9 @@
 
 use std::path::PathBuf;
 
+// Os auxiliares do Lumen morrem com ele (Job Object no Windows; nada nas outras plataformas).
+pub mod job;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

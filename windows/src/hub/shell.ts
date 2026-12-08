@@ -15,7 +15,7 @@ import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
   | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
-  | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts"
+  | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts" | "clima"
   | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
   | "actionCards" | "kanban" | "agenda" | "avisos" | "vigia"
   | "rotinas" | "ajudantes" | "computador" | "navegacaoWeb";
@@ -48,6 +48,7 @@ export const NOTCH_PAGES: PageDef[] = [
   { id: "integrations", icon: "puzzle", title: () => t("Integrations"), subtitle: () => t("Stripe, GitHub, Vercel, n8n, Notion and the rest.") },
   { id: "phone", icon: "phone", title: () => t("Android phone"), subtitle: () => t("Your agents and their approvals on your Android phone, over your Wi-Fi.") },
   { id: "shortcuts", icon: "keyboard", title: () => t("Shortcuts"), subtitle: () => t("The keys that open the island and its actions.") },
+  { id: "clima", icon: "sun", title: () => "Clima" },
 ];
 
 /** Mail (classic Outlook): Windows only, Linux has no Outlook. */

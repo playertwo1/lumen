@@ -589,6 +589,7 @@ impl McpSession {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Não foi possível iniciar `{}`: {e}", resolved.display()))?;
+        crate::platform::job::adopt_tokio(&child);
         let stdin = child.stdin.take().ok_or("stdin MCP indisponível")?;
         let stdout = child.stdout.take().ok_or("stdout MCP indisponível")?;
         let mut stderr = child.stderr.take().ok_or("stderr MCP indisponível")?;

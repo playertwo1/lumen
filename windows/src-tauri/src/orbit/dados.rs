@@ -182,7 +182,7 @@ pub fn agenda_event(item: &Item) -> Option<AgendaEvent> {
             (utc_ms_from_local(y, m, d, 0, 0, TODO_TIME_ZONE), utc_ms_from_local(ny, nm, nd, 0, 0, TODO_TIME_ZONE), true)
         }
     };
-    Some(AgendaEvent { id: card_id(item.id), source: SOURCE_ORBIT, title, start_ms, end_ms, all_day, tz: Some(TODO_TIME_ZONE.to_string()) })
+    Some(AgendaEvent { id: card_id(item.id), source: SOURCE_ORBIT, title, start_ms, end_ms, all_day, tz: Some(TODO_TIME_ZONE.to_string()), link: None })
 }
 
 #[cfg(test)]

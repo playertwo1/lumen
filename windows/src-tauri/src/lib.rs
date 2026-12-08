@@ -44,6 +44,7 @@ mod fullscreen;
 mod music;
 mod flow;
 mod github;
+mod backup;
 mod github_conta;
 mod github_drafts;
 mod git;
@@ -54,6 +55,7 @@ mod i18n;
 mod identity;
 mod integrations;
 mod calcom;
+mod clima;
 mod chatgpt;
 mod island;
 mod launch;
@@ -751,6 +753,18 @@ async fn agent_usage_read() -> agent_usage::Snapshot {
     tauri::async_runtime::spawn_blocking(agent_usage::read).await.unwrap_or_default()
 }
 
+/// Today's tokens and estimated cost per model (Claude Code and Codex), read from their local logs
+/// and only the bytes appended since the last call. Called when the usage card opens, never on a timer.
+#[tauri::command]
+async fn usage_today(window: tauri::WebviewWindow) -> Result<uso_agentes::custo::Today, String> {
+    if window.label() != island::WINDOW_LABEL {
+        return Err("not from this window".into());
+    }
+    tauri::async_runtime::spawn_blocking(|| uso_agentes::custo::today(tasks::model::now_utc_ms()))
+        .await
+        .map_err(|_| "Não foi possível ler o uso de hoje.".to_string())
+}
+
 #[tauri::command]
 fn approval_decision(app: AppHandle, request_id: String, decision: String) {
     resolve_approval(&app, &request_id, &decision);
@@ -1250,6 +1264,8 @@ pub fn run() {
         log::line(format!("could not set toast app identity: {err}"));
     }
     platform::prepare_environment();
+    // Os auxiliares do Lumen (ponte do WhatsApp, MCP, CLIs de chat) morrem com ele.
+    platform::job::init();
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
@@ -1436,6 +1452,11 @@ pub fn run() {
             secret_clear,
             refresh_integration,
             github_refresh,
+            backup::backup_criar,
+            backup::backup_abrir,
+            backup::backup_cancelar,
+            backup::backup_restaurar,
+            backup::backup_reiniciar,
             github_conta::github_conta_estado,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
@@ -1531,7 +1552,16 @@ pub fn run() {
             chat_proprio::chat_proprio_set_pin,
             chat_proprio::chat_proprio_clear_pin,
             chat_proprio::chat_proprio_unlock,
+            usage_today,
             agenda::agenda_view,
+            agenda::agenda_island,
+            agenda::agenda_join,
+            clima::clima_estado,
+            clima::clima_buscar,
+            clima::clima_escolher,
+            clima::clima_unidade,
+            clima::clima_desligar,
+            clima::clima_ler,
             agenda::agenda_proposals,
             agenda::agenda_propose_text,
             agenda::agenda_detect,

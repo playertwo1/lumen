@@ -119,6 +119,7 @@ pub fn sync(wanted: bool, binary: &str, url: &str, credential: &str) -> bool {
     crate::platform::no_console(&mut cmd);
     match cmd.spawn() {
         Ok(child) => {
+            crate::platform::job::adopt_std(&child);
             crate::log::line(format!("whatsapp: GOWA started (pid {})", child.id()));
             s.child = Some(child);
             s.last_start = Some(Instant::now());
