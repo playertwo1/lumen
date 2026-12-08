@@ -6,7 +6,7 @@ A autorização recorrente de 2026-11-12 cobre publicar cada etapa concluída de
 
 1. [ ] Pedido do proprietário registrado (data e o que entra na versão).
 2. [ ] Validações locais: `python scripts/test-whats-new.py windows`, em `windows/` `npx tsc --noEmit`, `npm test` e `npm run build`, em `windows/src-tauri/` `cargo test --lib`.
-3. [ ] CHANGELOG com a seção da versão, linha na tabela de versões do README e What's new em `windows/src/whats-new/whats-new.json`.
+3. [ ] CHANGELOG com a seção da versão, linha na tabela de versões do README, badge de versão no topo do README e What's new em `windows/src/whats-new/whats-new.json`.
 4. [ ] A versão é a mesma em `windows/package.json`, `windows/package-lock.json`, `windows/Cargo.toml`, nas entradas `coucou` e `coucou-hook` de `windows/Cargo.lock` e em `windows/src-tauri/tauri.conf.json`. `scripts/test-lumen-upgrade.ps1` lê a versão nova do `package.json`.
 5. [ ] Preflight: rodar o workflow `Windows` (`windows.yml`) no branch da release, baixar os artefatos e examiná-los com o Microsoft Defender. O upgrade sintético MSI/NSIS tem de preservar os dados.
 6. [ ] Merge na `main`, push para `origin` (`playertwo1/lumen`) e tag `windows-vX.Y.Z`. Conferir o workflow da tag, a release e os assets (`Lumen-Windows-X.Y.Z-setup.exe`, `Lumen-Windows-X.Y.Z.msi`) e o `windows-latest`.
