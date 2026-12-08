@@ -85,5 +85,5 @@ export function madeLine(made: BackupMade): string {
 
 export function restoredLine(r: BackupRestored): string {
   const saved = r.savedAs ? ` O que havia antes ficou guardado em ${r.savedAs}.` : "";
-  return `Pronto: ${r.count === 1 ? "1 arquivo restaurado" : `${r.count} arquivos restaurados`}.${saved} Reinicie o Lumen para valer.`;
+  return `Backup restaurado. O Lumen vai reiniciar agora.${saved}`;
 }

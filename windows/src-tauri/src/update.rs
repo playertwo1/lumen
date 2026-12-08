@@ -289,6 +289,13 @@ pub fn installer_outcome(kind: InstallKind, code: Option<i32>) -> InstallerOutco
     }
 }
 
+/// Whether Lumen waits for the installer to end. The NSIS setup closes the running Lumen itself, so it
+/// is waited for (a cancel or a failure is then reported). Windows Installer does not: with Lumen still
+/// running it shows a "files in use" dialog, so for the MSI Lumen quits right after starting it.
+pub fn waits_for_installer(kind: InstallKind) -> bool {
+    !matches!(kind, InstallKind::Msi)
+}
+
 pub const MSG_DIGEST_MISMATCH: &str = "O arquivo baixado não é o que o GitHub publicou para esta versão. Apaguei o download e nada foi instalado.";
 pub const MSG_INSTALLER_CANCELLED: &str = "A instalação foi cancelada. O Lumen continua na versão atual.";
 pub const MSG_INSTALLER_FAILED: &str = "O instalador não terminou. O Lumen continua na versão atual.";
@@ -878,6 +885,10 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
         t("Windows blocked the installer. Get the new version from its release page instead.")
     })?;
     set_phase(app, Phase::Installing);
+    if !waits_for_installer(kind) {
+        // MSI: Lumen must be gone for msiexec to replace the files.
+        return Ok(());
+    }
     // Waits for the installer without polling. A successful update closes Lumen from outside, so what
     // comes back here is an installer that was cancelled or failed: the running version stays.
     let status = tauri::async_runtime::spawn_blocking(move || child.wait()).await;
@@ -1476,6 +1487,8 @@ mod tests {
     #[test]
     fn a_failed_or_cancelled_installer_leaves_the_running_version_alone() {
         use InstallerOutcome::*;
+        assert!(waits_for_installer(InstallKind::Setup));
+        assert!(!waits_for_installer(InstallKind::Msi));
         assert_eq!(installer_outcome(InstallKind::Setup, Some(0)), Done);
         assert_eq!(installer_outcome(InstallKind::Setup, Some(1)), Cancelled);
         assert_eq!(installer_outcome(InstallKind::Setup, Some(2)), Failed);

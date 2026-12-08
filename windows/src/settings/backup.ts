@@ -76,7 +76,6 @@ export function backupRows(): HTMLElement[] {
     if (!r.ok) return say("err", r.error);
     clear(body);
     body.append(h("div", { class: "notice ok", role: "status", text: restoredLine(r.value) }));
-    body.append(h("div", {}, h("button", { class: "primary", text: "Reiniciar o Lumen", onclick: () => void BackupBridge.reiniciar() })));
   }
 
   make.addEventListener("click", () => void doMake());

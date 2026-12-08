@@ -411,7 +411,7 @@ pub struct Restored {
 
 /// "Restaurar": guarda um zip datado do que há agora e só então grava.
 #[tauri::command]
-pub fn backup_restaurar(window: WebviewWindow) -> Result<Restored, String> {
+pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restored, String> {
     so_hub(&window)?;
     let Some(incoming) = pending().take() else { return Err("Escolha o backup de novo.".into()) };
     let config_dir = crate::platform::config_dir();
@@ -431,8 +431,21 @@ pub fn backup_restaurar(window: WebviewWindow) -> Result<Restored, String> {
         write_zip(&safety, &now, crate::update::current_version(), &human)
             .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     }
-    let count = write_files(&config_dir, &files)?;
-    crate::log::line(format!("backup: restored {count} file(s)"));
+    // Nada grava as configurações da memória por cima do que está sendo restaurado.
+    crate::settings::block_saves(true);
+    let count = match write_files(&config_dir, &files) {
+        Ok(count) => count,
+        Err(e) => {
+            crate::settings::block_saves(false);
+            return Err(e);
+        }
+    };
+    crate::log::line(format!("backup: restored {count} file(s), restarting"));
+    // O Lumen guarda as configurações na memória: reinicia sozinho, depois de a tela dizer isso.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.restart();
+    });
     Ok(Restored { count, saved_as: if now.is_empty() { String::new() } else { file_name_of(&safety) } })
 }
 

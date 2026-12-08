@@ -44,8 +44,8 @@ test("the screen says what is not in the backup, and never asks for a path or JS
   assert.match(text, /Senhas e chaves não entram; conecte de novo depois/);
   assert.match(text, /Conversas/);
   assert.match(madeLine({ fileName: "Lumen-backup-20261208.zip", labels: ["Configurações gerais", "Pasta do Orbit"] }), /^Backup salvo em Lumen-backup-20261208\.zip \(Configurações gerais, Pasta do Orbit\)\.$/);
-  assert.match(restoredLine({ count: 2, savedAs: "antes-de-restaurar-20261208-102030.zip" }), /2 arquivos restaurados.*antes-de-restaurar.*Reinicie o Lumen/);
-  assert.match(restoredLine({ count: 1, savedAs: "" }), /^Pronto: 1 arquivo restaurado\. Reinicie o Lumen para valer\.$/);
+  assert.match(restoredLine({ count: 2, savedAs: "antes-de-restaurar-20261208-102030.zip" }), /^Backup restaurado\. O Lumen vai reiniciar agora\..*antes-de-restaurar/);
+  assert.match(restoredLine({ count: 1, savedAs: "" }), /^Backup restaurado\. O Lumen vai reiniciar agora\.$/);
 });
 
 // ── A tela ────────────────────────────────────────────────────────────────────

@@ -236,7 +236,18 @@ pub fn load() -> Settings {
     load_from(&settings_path())
 }
 
+/// Set once a backup restore started writing: the settings in memory are older than the restored
+/// file, so any later save would overwrite it. Lumen restarts right after, and loads the restored file.
+static SAVES_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn block_saves(blocked: bool) {
+    SAVES_BLOCKED.store(blocked, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn save(settings: &Settings) -> std::io::Result<()> {
+    if SAVES_BLOCKED.load(std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
     let dir = config_dir();
     crate::platform::ensure_private_dir(&dir)?;
     save_to(&settings_path(), settings)
