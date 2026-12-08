@@ -8,6 +8,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
+import type { LyricLine, MusicState } from "./music";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
 import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
@@ -632,6 +633,20 @@ export const Bridge = {
   voiceCommand: () => call<void>("voice_command"),
   /** Whether there is a Spotify to launch (Settings). */
   spotifyInstalled: () => call<boolean>("spotify_installed"),
+
+  // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
+  /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
+  musicRefresh: () => call<MusicState | null>("music_refresh"),
+  /** `seek`: segundos. True quando o player aceitou. */
+  musicControl: (action: "playPause" | "next" | "previous" | "seek", value?: number) =>
+    call<boolean>("music_control", { action, value: value ?? null }),
+  /** A letra sincronizada (disco ou LRCLIB). Só com "Mostrar letra" ligado; sem isso, nada vai à rede. */
+  musicLyrics: (artist: string, title: string, album: string, duration: number) =>
+    call<{ lines: LyricLine[] } | null>("music_lyrics", { artist, title, album, duration }),
+
+  // ── Perfis por app (src-tauri/src/app_profiles.rs) ─────────────────────────
+  /** Os apps com janela aberta e os que passaram pela frente há pouco, para escolher com cliques. */
+  appProfilesCandidates: () => call<{ exe: string; name: string }[]>("app_profiles_candidates"),
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */

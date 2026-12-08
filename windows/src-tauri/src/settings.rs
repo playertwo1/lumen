@@ -139,6 +139,14 @@ pub struct Settings {
     /// Piloto dos cartões de ação (OpenBot no Lúmen 01): leitura de CI por fixture e ação simulada no Hub.
     /// Desligado por padrão, sem disparo ao iniciar; só se liga editando o settings.json (o webview não muda).
     pub action_cards_pilot: bool,
+    /// Letra sincronizada no cartão de música (LRCLIB). Desligado por padrão: só com ele ligado o app consulta a rede
+    /// por letras (music.rs).
+    pub show_lyrics: bool,
+    /// Perfis por app: o nome do programa (`chrome.exe`, em minúsculas) → "hide" (esconde a ilha enquanto ele está
+    /// na frente) ou "alerts" (só avisos importantes: nada abre sozinho, salvo pedidos de permissão).
+    pub app_profiles: BTreeMap<String, String>,
+    /// Segurar Ctrl+Alt (os da esquerda) deixa os cliques atravessarem a ilha enquanto as teclas estão apertadas.
+    pub click_through_hold: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -218,6 +226,9 @@ impl Default for Settings {
             island_corner: "top".into(),
             agy_approvals_enabled: false,
             action_cards_pilot: false,
+            show_lyrics: false,
+            app_profiles: BTreeMap::new(),
+            click_through_hold: false,
         }
     }
 }
@@ -538,7 +549,10 @@ mod tests {
   "closedIsland": "music",
   "islandCorner": "bottomRight",
   "agyApprovalsEnabled": true,
-  "actionCardsPilot": true
+  "actionCardsPilot": true,
+  "showLyrics": true,
+  "appProfiles": { "game.exe": "hide", "chrome.exe": "alerts" },
+  "clickThroughHold": true
 }"##;
 
     fn custom() -> Value {
@@ -1082,6 +1096,9 @@ mod tests {
                 "islandCorner",
                 "agyApprovalsEnabled",
                 "actionCardsPilot",
+                "showLyrics",
+                "appProfiles",
+                "clickThroughHold",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

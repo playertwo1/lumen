@@ -51,7 +51,7 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
     ["integration_coucoudoro", "Coucoudoro", "#0EA5E9", "service", "Integration"],
   ];
   assert.deepEqual(
-    PILL_CATALOG.filter((p) => !["integration_git", "integration_gitlab", "integration_gitea", "agent_orca"].includes(p.id))
+    PILL_CATALOG.filter((p) => !["integration_git", "integration_gitlab", "integration_gitea", "agent_orca", "integration_player"].includes(p.id))
       .map((p) => [p.id, p.name, p.color, p.category, p.subtitle]),
     mac,
   );
@@ -124,10 +124,13 @@ test("this build leaves out what only macOS has", () => {
   assert.ok(!linux.includes("integration_mail"));
   assert.ok(windows.includes("integration_youtubemusic"));
   assert.ok(!linux.includes("integration_youtubemusic"));
+  // Player de música (qualquer app): só no Windows, onde existem os controles de mídia do sistema.
+  assert.ok(windows.includes("integration_player"));
+  assert.ok(!linux.includes("integration_player"));
   // Spotify: MPRIS on Linux, the system media controls on Windows.
   assert.ok(linux.includes("integration_spotify"));
   assert.ok(windows.includes("integration_spotify"));
-  assert.deepEqual(linux, windows.filter((id) => !["integration_git", "integration_mail", "integration_youtubemusic"].includes(id)));
+  assert.deepEqual(linux, windows.filter((id) => !["integration_git", "integration_mail", "integration_youtubemusic", "integration_player"].includes(id)));
 });
 
 test("Spotify: a service on both systems with nothing to set up", () => {

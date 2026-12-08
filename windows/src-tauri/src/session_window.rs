@@ -158,6 +158,22 @@ pub fn pick_tab<'a, W>(tabs: &'a [(W, String)], folder: &str) -> Option<&'a W> {
     matches.next().is_none().then_some(&selected.0)
 }
 
+/// The terminal tab of a session, from the most specific hint to the least: the
+/// conversation's own title (the terminal shows it once the agent sets it), then
+/// the folder. A hint that matches no tab, or more than one, falls through to the
+/// next, so a tab is never picked by a guess. Too short a title would match
+/// anything and is not used.
+pub fn pick_tab_by_hints<'a, W>(tabs: &'a [(W, String)], hints: &[&str]) -> Option<&'a W> {
+    hints
+        .iter()
+        .map(|h| h.trim())
+        .filter(|h| h.chars().count() >= MIN_TAB_HINT)
+        .find_map(|hint| pick_tab(tabs, hint))
+}
+
+/// A hint shorter than this would match tabs that have nothing to do with the session.
+const MIN_TAB_HINT: usize = 3;
+
 /// The last folder name of a path, either separator.
 pub fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default()
@@ -205,6 +221,28 @@ pub fn lookup(session: &str) -> Option<Vec<u32>> {
 
 pub fn forget(session: &str) {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(s, _)| s != session);
+    TITLES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(s, _)| s != session);
+}
+
+/// Session ID → the conversation's title, so "Open terminal" can tell its tab.
+/// Memory only, capped like `SESSIONS`.
+static TITLES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+pub fn remember_title(session: &str, title: &str) {
+    if !valid_session(session) || title.trim().is_empty() {
+        return;
+    }
+    let mut list = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(s, _)| s != session);
+    list.push((session.to_string(), title.trim().to_string()));
+    let excess = list.len().saturating_sub(MAX_SESSIONS);
+    list.drain(..excess);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn title(session: &str) -> Option<String> {
+    let list = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    list.iter().find(|(s, _)| s == session).map(|(_, t)| t.clone())
 }
 
 #[cfg(test)]
@@ -405,6 +443,36 @@ mod tests {
         let split_pane_tab = vec![(7, "coucou — PowerShell".to_string())];
         assert_eq!(pick_tab(&split_pane_tab, "coucou"), Some(&7));
         assert_eq!(pick_window(&[(7, "coucou — Windows Terminal".into())], "coucou"), Some(&7));
+    }
+
+    #[test]
+    fn the_title_picks_the_tab_and_the_folder_is_the_fallback() {
+        let tabs = vec![
+            (1, "PowerShell".to_string()),
+            (2, "✳ Ajustar a ilha".to_string()),
+            (3, "lumen — pwsh".to_string()),
+            (4, "lumen — pwsh".to_string()),
+        ];
+        // The title is unique: it wins over an ambiguous folder.
+        assert_eq!(pick_tab_by_hints(&tabs, &["Ajustar a ilha", "lumen"]), Some(&2));
+        // No tab has the title (the terminal did not take it): the folder is tried, and is ambiguous here.
+        assert_eq!(pick_tab_by_hints(&tabs, &["Outro título", "lumen"]), None);
+        assert_eq!(pick_tab_by_hints(&tabs[..3], &["Outro título", "lumen"]), Some(&3));
+        // Too short a hint matches anything: not used. Empty hints pick nothing.
+        assert_eq!(pick_tab_by_hints(&tabs, &["ab", ""]), None);
+        assert_eq!(pick_tab_by_hints::<i32>(&[], &["Ajustar a ilha"]), None);
+    }
+
+    #[test]
+    fn titles_are_remembered_per_session_and_forgotten_with_it() {
+        remember_title("s-title-1", "  Ajustar a ilha ");
+        assert_eq!(title("s-title-1").as_deref(), Some("Ajustar a ilha"));
+        remember_title("s-title-1", "Outro");
+        assert_eq!(title("s-title-1").as_deref(), Some("Outro"));
+        remember_title("bad id/..", "x");
+        assert_eq!(title("bad id/.."), None);
+        forget("s-title-1");
+        assert_eq!(title("s-title-1"), None);
     }
 
     #[test]

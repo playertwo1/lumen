@@ -742,6 +742,12 @@ pub fn focus_process_window(pid: u32, folder: &str) -> bool {
 
 /// Brings forward the window a session remembered (`window_owners`).
 pub fn focus_session_window(owners: &[u32], folder: &str) -> bool {
+    focus_session_window_hinted(owners, folder, None)
+}
+
+/// The same, and in Windows Terminal the tab of the session: found by the
+/// conversation's title when the terminal shows it, else by the folder.
+pub fn focus_session_window_hinted(owners: &[u32], folder: &str, title: Option<&str>) -> bool {
     let Some(pid) = owners.first().copied() else { return false };
     let windows = top_windows();
     if process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe")) {
@@ -750,7 +756,7 @@ pub fn focus_session_window(owners: &[u32], folder: &str) -> bool {
             .filter(|(_, owner, _)| *owner == pid)
             .map(|(hwnd, _, _)| *hwnd)
             .collect();
-        if focus_terminal_tab(&terminal_windows, folder) {
+        if focus_terminal_tab(&terminal_windows, &[title.unwrap_or_default(), folder]) {
             return true;
         }
     }
@@ -771,7 +777,7 @@ impl DropSessionFocus {
     }
 }
 
-pub fn focus_session_window_for_drop(owners: &[u32], folder: &str) -> DropSessionFocus {
+pub fn focus_session_window_for_drop(owners: &[u32], folder: &str, title: Option<&str>) -> DropSessionFocus {
     let Some(pid) = owners.first().copied() else { return DropSessionFocus::NotWindowsTerminal };
     if !process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe")) {
         return DropSessionFocus::NotWindowsTerminal;
@@ -782,15 +788,16 @@ pub fn focus_session_window_for_drop(owners: &[u32], folder: &str) -> DropSessio
         .filter(|(_, owner, _)| *owner == pid)
         .map(|(hwnd, _, _)| *hwnd)
         .collect();
-    if focus_terminal_tab(&terminal_windows, folder) {
+    if focus_terminal_tab(&terminal_windows, &[title.unwrap_or_default(), folder]) {
         return DropSessionFocus::ExactTab;
     }
     let _ = focus_process_window(pid, folder);
     DropSessionFocus::WindowOnly
 }
 
-/// Select a uniquely named Windows Terminal tab; ambiguity keeps the old window-only fallback.
-fn focus_terminal_tab(windows: &[isize], folder: &str) -> bool {
+/// Select a uniquely named Windows Terminal tab (by the first hint that names one
+/// tab and one only); ambiguity keeps the old window-only fallback.
+fn focus_terminal_tab(windows: &[isize], hints: &[&str]) -> bool {
     use windows::core::Interface;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     use windows::Win32::System::Variant::VARIANT;
@@ -799,7 +806,7 @@ fn focus_terminal_tab(windows: &[isize], folder: &str) -> bool {
         UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
     };
 
-    if folder.is_empty() || windows.is_empty() {
+    if hints.iter().all(|h| h.trim().is_empty()) || windows.is_empty() {
         return false;
     }
     let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -824,7 +831,7 @@ fn focus_terminal_tab(windows: &[isize], folder: &str) -> bool {
                 }
             }
             let choices: Vec<((isize, i32), String)> = tabs.iter().map(|((hwnd, index), name, _)| ((*hwnd, *index), name.clone())).collect();
-            let &(raw, index) = session_window::pick_tab(&choices, folder)?;
+            let &(raw, index) = session_window::pick_tab_by_hints(&choices, hints)?;
             let (_, _, item) = tabs.iter().find(|((candidate, n), _, _)| *candidate == raw && *n == index)?;
             if !bring_forward(raw) {
                 return Some(false);
