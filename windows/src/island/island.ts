@@ -24,6 +24,7 @@ import { Sound } from "../core/sound";
 import { State, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { MAIL_ID, type MailCardData } from "../core/mail";
+import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
 import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
 import { CALM, type MochiMood } from "../mochi/mood";
@@ -642,6 +643,8 @@ export class Island {
     else this.closedEl.classList.remove("on");
     if (mode === "compact") this.lastCompactW = this.targetSize().w;
     this.syncClockTimer();
+    // Agenda e clima só leem e só andam com a ilha à vista; escondida, fica só o próximo limite.
+    IlhaInfo.setVisible(mode !== "hidden");
     this.scheduleClosedLife();
     this.updateWindowCollapsed();
     this.animateGeometry(modeOrder(mode) < modeOrder(prev));
@@ -909,6 +912,24 @@ export class Island {
     const snap = await TasksBridge.state();
     if (!snap) return;
     this.setCompactTodos(snap.items ?? []);
+  }
+
+  /** Agenda ou clima mudaram: redesenha o compacto. */
+  infoChanged() {
+    this.dirty = true;
+    this.ensureRunning();
+  }
+
+  /**
+   * O aviso gentil de 10 minutos: uma linha no compacto, sem som e sem notificação (o aviso de
+   * 30 min dos vigias, se ligado, é outro canal). Só avisa uma vez por compromisso.
+   */
+  eventHeadsUp(event: IslandEvent) {
+    if (State.paused || State.pendingApproval) return;
+    const minutes = Math.max(1, Math.ceil((event.startMs - Date.now()) / 60_000));
+    if (State.mode === "hidden") this.revealSilently();
+    this.pushCompactNotice(`Em ${minutes} min · ${event.title}`, "#F5A524", { kind: "view", view: "agenda" }, 12_000);
+    this.ensureRunning();
   }
 
   setCompactTodos(items: TodoItem[]) {
@@ -1282,6 +1303,8 @@ export class Island {
       mailUnread,
       todos: this.compactTodos,
       music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
+      event: IlhaInfo.compactLine(now.getTime()),
+      weather: IlhaInfo.weatherOn && IlhaInfo.weather ? weatherLine(IlhaInfo.weather, now.getTime()) : null,
     });
   }
 

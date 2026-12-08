@@ -88,6 +88,8 @@ export const ICONS = {
   // checkmark.square (stroked): aba rápida de nova tarefa no header
   taskCheck: "M6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-11A2.5 2.5 0 0 1 6.5 4zM8.4 12.2l2.4 2.4 4.8-4.8",
   // note.text (stroked): atalho no header para abrir o Anotador
+  // Agenda: uma folhinha com as duas argolas (traço).
+  calendarLine: "M6.5 5h11A2.5 2.5 0 0 1 20 7.5v10a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-10A2.5 2.5 0 0 1 6.5 5zM4 10h16M8 3v4M16 3v4",
   notepad: "M6.5 3.5h11a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM8 8.5h8M8 12h8M8 15.5h5",
   // envelope (stroked): atalho no header para abrir E-mail (Visão geral)
   envelope: "M4.5 5.5h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM3.8 7l8.2 5.7L20.2 7",

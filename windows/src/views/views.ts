@@ -28,6 +28,7 @@ import { buildWardrobe } from "./wardrobe";
 import { buildUpdate } from "./update";
 import { buildWhatsNew } from "./whatsnew";
 import { buildLaunch } from "./launch";
+import { buildAgendaView } from "./agenda-ilha";
 import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
@@ -154,6 +155,12 @@ export function buildHeader(actions: ViewActions): ViewHost {
     },
     svg(ICONS.taskCheck, 16, { stroke: 1.75 }),
   );
+  // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
+  const tabAgenda = h(
+    "button",
+    { class: "tab", title: "Agenda", "aria-label": "Agenda", onclick: () => go("agenda") },
+    svg(ICONS.calendarLine, 16, { stroke: 1.7 }),
+  );
   // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.
   const tabNotes = h(
     "button",
@@ -204,7 +211,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabNotes, tabMail),
+    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda, tabNotes, tabMail),
     headerActions,
   );
 
@@ -217,6 +224,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
       tabTasks.classList.toggle("on", v === "taskCapture" || v === "taskConfirm");
+      tabAgenda.classList.toggle("on", v === "agenda");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
@@ -1072,6 +1080,7 @@ export function buildViews(
   map.set("update", buildUpdate());
   map.set("whatsNew", buildWhatsNew());
   map.set("launch", buildLaunch(actions));
+  map.set("agenda", buildAgendaView(actions));
   map.set("taskCapture", buildTaskCaptureView(actions));
   map.set("taskConfirm", buildTaskConfirmView(actions));
   map.set("taskReminder", buildTaskReminderView(actions));

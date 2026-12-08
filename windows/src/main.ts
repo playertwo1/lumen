@@ -5,6 +5,7 @@ import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
 import { Sound } from "./core/sound";
 import { State, type MochiRunStatePayload, type Settings } from "./core/state";
 import { Island } from "./island/island";
+import { IlhaInfo } from "./core/ilha-info";
 import { registerHookHandlers } from "./island/hooks";
 import { registerPhoneLink } from "./island/phone-link";
 import { registerIntegrationHandlers, refreshConfigured } from "./island/integrations";
@@ -208,6 +209,10 @@ async function main() {
   await onEvent<null>("recap-check", checkRecap);
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
+  // Agenda e clima na ilha: lê ao ficar visível, avisa 10 min antes, redesenha o compacto.
+  IlhaInfo.onChange(() => island.infoChanged());
+  IlhaInfo.headsUp = (event) => island.eventHeadsUp(event);
+  window.setTimeout(() => void IlhaInfo.refresh(), 3000);
   void island.refreshTasks();
   await onEvent<TaskReminderPayload>("task-reminder", (payload) => island.taskReminder(payload));
   await onEvent<string>("task-snoozed", () => island.taskSnoozed());
