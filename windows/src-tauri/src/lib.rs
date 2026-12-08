@@ -73,6 +73,7 @@ mod session_window;
 mod settings;
 mod shortcuts;
 mod sounds;
+mod sync_ext;
 mod speech;
 mod spotify;
 mod tasks;
