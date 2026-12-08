@@ -409,6 +409,32 @@ pub fn google_save_client_config(
     build_status(&SystemCredentialStore)
 }
 
+/// "Escolher o arquivo baixado (.json)": o seletor do sistema, e o arquivo é lido e guardado aqui no
+/// Rust. O conteúdo (o segredo do cliente) nunca volta para a tela. `None` quando o dono cancela.
+#[tauri::command]
+pub async fn google_pick_client_file(app: AppHandle) -> Result<Option<GoogleStatus>, String> {
+    let title = "Escolher o arquivo do Google".to_string();
+    let start = downloads_dir().to_string_lossy().into_owned();
+    let picked = tauri::async_runtime::spawn_blocking(move || crate::platform::pick_json_file(&app, Some(&start), &title))
+        .await
+        .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let Some(path) = picked else { return Ok(None) };
+    import_client_file(&SystemCredentialStore, Path::new(&path)).map(Some)
+}
+
+/// "Procurar em Downloads": o `client_secret_*.json` mais recente, só o caminho (a tela pergunta
+/// "Usar este?" antes de importar).
+#[tauri::command]
+pub fn google_find_client_download() -> Option<String> {
+    newest_client_download(&downloads_dir()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Importa o arquivo que o dono confirmou (o achado em Downloads).
+#[tauri::command]
+pub fn google_import_client_file(path: String) -> Result<GoogleStatus, String> {
+    import_client_file(&SystemCredentialStore, Path::new(&path))
+}
+
 #[tauri::command]
 pub fn google_clear_client_config() -> Result<GoogleStatus, String> {
     clear_auth_secrets(&SystemCredentialStore)?;
@@ -591,6 +617,67 @@ fn parse_client_config_input(
         client_id: validate_client_id(trimmed)?,
         client_secret: secret_override,
     })
+}
+
+/// O arquivo do Google é pequeno; mais que isto não é um `client_secret_*.json`.
+const MAX_CLIENT_FILE_BYTES: u64 = 64 * 1024;
+
+fn downloads_dir() -> PathBuf {
+    crate::platform::home_dir().join("Downloads")
+}
+
+/// O texto de um `client_secret_*.json` baixado do Google: precisa ser de "App para computador"
+/// (`installed`). Nenhuma mensagem de erro leva o conteúdo.
+fn parse_client_file_text(text: &str) -> Result<ClientConfig, String> {
+    let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|_| "Esse arquivo não é o JSON do Google. Escolha o client_secret_….json que você baixou.".to_string())?;
+    let Some(node) = root.get("installed") else {
+        return Err(if root.get("web").is_some() {
+            "Esse arquivo é de um app da web. Crie o ID do cliente do tipo \"App para computador\" e baixe o JSON de novo.".to_string()
+        } else {
+            "Esse arquivo não parece ser do Google (falta o ID do cliente). Escolha o client_secret_….json.".to_string()
+        });
+    };
+    let client_id = node
+        .get("client_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Esse arquivo não parece ser do Google (falta o ID do cliente). Escolha o client_secret_….json.".to_string())?;
+    let client_id = validate_client_id(client_id)?;
+    Ok(ClientConfig {
+        client_id,
+        client_secret: clean_opt(node.get("client_secret").and_then(Value::as_str)),
+    })
+}
+
+/// Lê o arquivo, valida e guarda pelo mesmo caminho do campo colado (Credential Manager).
+fn import_client_file(store: &impl CredentialStore, path: &Path) -> Result<GoogleStatus, String> {
+    let is_json = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if !is_json || !path.is_file() {
+        return Err("Escolha o arquivo .json que o Google deixou na sua pasta Downloads.".into());
+    }
+    let size = fs::metadata(path).map_err(|_| "Não consegui abrir esse arquivo.".to_string())?.len();
+    if size > MAX_CLIENT_FILE_BYTES {
+        return Err("Esse arquivo é grande demais para ser o do Google. Escolha o client_secret_….json.".into());
+    }
+    let text = fs::read_to_string(path).map_err(|_| "Não consegui ler esse arquivo.".to_string())?;
+    let parsed = parse_client_file_text(&text)?;
+    save_client_config(store, &parsed)?;
+    build_status(store)
+}
+
+/// O `client_secret*.json` mais recente da pasta (por data de modificação).
+fn newest_client_download(dir: &Path) -> Option<PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("client_secret") && name.ends_with(".json")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(_, p)| p.is_file())
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p)
 }
 
 fn save_client_config(store: &impl CredentialStore, cfg: &ClientConfig) -> Result<(), String> {
@@ -2298,6 +2385,60 @@ mod tests {
 
         assert!(parse_client_config_input("  ", None).is_err());
         assert!(parse_client_config_input("cid com espaco", None).is_err());
+    }
+
+    const DESKTOP_JSON: &str = r#"{"installed":{"client_id":"cid-file.apps.googleusercontent.com","client_secret":"sec-file","redirect_uris":["http://localhost"]}}"#;
+
+    #[test]
+    fn client_file_text_needs_a_desktop_client() {
+        let ok = parse_client_file_text(DESKTOP_JSON).unwrap();
+        assert_eq!(ok.client_id, "cid-file.apps.googleusercontent.com");
+        assert_eq!(ok.client_secret.as_deref(), Some("sec-file"));
+        let bom = format!("\u{feff}{DESKTOP_JSON}");
+        assert!(parse_client_file_text(&bom).is_ok());
+
+        let web = parse_client_file_text(r#"{"web":{"client_id":"w.apps.googleusercontent.com"}}"#).unwrap_err();
+        assert!(web.contains("App para computador"), "{web}");
+        assert!(parse_client_file_text("não é json").is_err());
+        assert!(parse_client_file_text(r#"{"installed":{}}"#).is_err());
+        assert!(parse_client_file_text(r#"{"outro":1}"#).is_err());
+        // O erro nunca repete o conteúdo do arquivo.
+        let leak = parse_client_file_text(r#"{"installed":{"client_id":"com espaco","client_secret":"segredo-x"}}"#).unwrap_err();
+        assert!(!leak.contains("segredo-x"));
+    }
+
+    #[test]
+    fn import_client_file_saves_through_the_store_and_rejects_bad_files() {
+        let dir = temp_workspace("client-file");
+        let store = MemoryStore::default();
+        let good = dir.join("client_secret_exemplo.test.json");
+        fs::write(&good, DESKTOP_JSON).unwrap();
+        let status = import_client_file(&store, &good).unwrap();
+        assert!(status.configured && status.has_client_secret);
+        assert_eq!(store.get(KEY_CLIENT_ID).unwrap().as_deref(), Some("cid-file.apps.googleusercontent.com"));
+        assert_eq!(store.get(KEY_CLIENT_SECRET).unwrap().as_deref(), Some("sec-file"));
+
+        let wrong_ext = dir.join("client_secret.txt");
+        fs::write(&wrong_ext, DESKTOP_JSON).unwrap();
+        assert!(import_client_file(&store, &wrong_ext).is_err());
+        let big = dir.join("grande.json");
+        fs::write(&big, vec![b' '; (MAX_CLIENT_FILE_BYTES + 1) as usize]).unwrap();
+        assert!(import_client_file(&store, &big).unwrap_err().contains("grande"));
+        assert!(import_client_file(&store, &dir.join("nao-existe.json")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newest_client_download_picks_the_latest_matching_file() {
+        let dir = temp_workspace("downloads");
+        assert_eq!(newest_client_download(&dir), None);
+        fs::write(dir.join("foto.json"), "{}").unwrap();
+        fs::write(dir.join("client_secret_antigo.json"), DESKTOP_JSON).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(dir.join("Client_Secret_novo.json"), DESKTOP_JSON).unwrap();
+        let found = newest_client_download(&dir).unwrap();
+        assert_eq!(found.file_name().unwrap().to_string_lossy(), "Client_Secret_novo.json");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -30,7 +30,10 @@ import {
   type PlanView,
   type Proposal,
 } from "../../core/agenda";
+import { ConectarBridge } from "../../core/conectar";
+import { OrbitBridge, connected as orbitIsOn } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
+import { googleWizard, orbitConnector } from "../conectar";
 import type { HubContext } from "../shell";
 import { button } from "../ui";
 
@@ -176,11 +179,12 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const sourcesBox = h("div", { class: "ag-sources" });
+  const connectBox = h("div", { class: "ag-connect" });
   const bar = h("div", { class: "ag-bar" });
   const days = h("div", { class: "ag-days" });
   const proposalsBox = h("div", { class: "ag-proposals" });
   const planBox = h("div", { class: "ag-plan" });
-  page.append(message, bar, sourcesBox, days, proposalsBox, planBox);
+  page.append(message, bar, sourcesBox, connectBox, days, proposalsBox, planBox);
 
   let mode: "day" | "week" = "day";
   let anchor = dateIn(Date.now(), OWNER_ZONE);
@@ -220,12 +224,58 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  /** O chip de uma fonte desconectada vira botão que leva ao "Conectar" dela. */
+  function chipAction(s: { id: string; state: string }): { label: string; run: () => Promise<void> } | null {
+    if (s.id === "google" && (s.state === "not_connected" || s.state === "reconnect")) {
+      return { label: "Conectar Google Agenda", run: openGoogleWizard };
+    }
+    if (s.id === "orbit" && s.state === "not_connected") return { label: "Conectar o Orbit", run: connectOrbit };
+    return null;
+  }
+
+  const plainButton = (text: string, onclick: () => void, kind: "" | "primary" | "danger" = "") => button(text, onclick, kind, true);
+
+  async function openGoogleWizard() {
+    clear(connectBox);
+    const wizard = googleWizard(plainButton, (status) => {
+      if (status.connected) void load();
+    });
+    connectBox.append(wizard.el);
+    await wizard.start();
+  }
+
+  /** Orbit: se a pasta é achada sozinha, conecta direto; senão abre a escolha. */
+  async function connectOrbit() {
+    clear(connectBox);
+    const found = await ConectarBridge.detectOrbit();
+    if (found.ok && found.value) {
+      const r = await OrbitBridge.setRoot(found.value);
+      if (r.ok && orbitIsOn(r.value)) {
+        await load();
+        return;
+      }
+    }
+    const panel = orbitConnector(plainButton, () => {
+      clear(connectBox);
+      void load();
+    });
+    connectBox.append(panel.el);
+    await panel.update(null);
+  }
+
   function drawDays() {
     clear(sourcesBox);
     clear(days);
     if (!view) return;
     for (const s of view.sources) {
       const note = sourceNote(s);
+      const action = chipAction(s);
+      if (action) {
+        sourcesBox.append(
+          h("button", { type: "button", class: "hub-tag ag-source ag-source-action", "data-state": s.state, "data-source": s.id, text: action.label, onclick: () => void action.run() }),
+        );
+        continue;
+      }
       sourcesBox.append(h("span", { class: "hub-tag ag-source", "data-state": s.state, text: note ? `${sourceName(s.id)}: ${note}` : sourceName(s.id) }));
     }
     for (const date of visibleDays(mode, anchor)) {

@@ -338,6 +338,11 @@ pub fn pick_folder(_app: &AppHandle, start: Option<&str>, title: &str) -> Option
     None
 }
 
+/// "Choose a file…" for a `.json` file: not offered on Linux (the Google wizard is Windows-only).
+pub fn pick_json_file(_app: &AppHandle, _start: Option<&str>, _title: &str) -> Option<String> {
+    None
+}
+
 /// Our own `which`: the first executable file named `stem` on $PATH.
 pub fn find_on_path(stem: &str) -> Option<PathBuf> {
     let dirs = std::env::var_os("PATH")?;

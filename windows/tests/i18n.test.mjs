@@ -207,8 +207,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "{count} messages back in the inbox",
   "{count} could not be returned; try again.",
   "Orbit (work)",
-  "Orbit folder",
-  "Connect Orbit",
   "Turn off Orbit",
   "Orbit not connected. Choose the Orbit folder to see your work pendencies here.",
   "Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.",

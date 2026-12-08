@@ -4,6 +4,7 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
+import { googleWizard } from "../hub/conectar";
 import {
   Bridge,
   GoogleBridge,
@@ -1093,6 +1094,20 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
   let notice = "";
   let busy = false;
   let confirmRestore = false;
+  let wizardOpen = false;
+  const wizard = googleWizard(
+    (text, onclick, kind = "") => {
+      const b = h("button", { class: kind === "primary" ? "primary" : "", text });
+      b.addEventListener("click", onclick);
+      return b as HTMLButtonElement;
+    },
+    (next) => {
+      if (next.connected) {
+        status = next;
+        draw();
+      }
+    },
+  );
 
   async function runAction(fn: () => Promise<void>) {
     busy = true;
@@ -1122,6 +1137,19 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
       body.append(retry);
       if (error) body.append(h("div", { class: "notice err", text: error }));
       return;
+    }
+
+    // 0) O assistente passo a passo (só cliques), o mesmo da página Agenda do Hub
+    if (!status.connected) {
+      const toggleWizard = h("button", { class: status.configured ? "" : "primary", text: wizardOpen ? "Fechar o assistente" : "Conectar com passo a passo" });
+      toggleWizard.disabled = busy;
+      toggleWizard.addEventListener("click", () => {
+        wizardOpen = !wizardOpen;
+        if (wizardOpen) void wizard.start();
+        draw();
+      });
+      body.append(toggleWizard);
+      if (wizardOpen) body.append(wizard.el);
     }
 
     // 1) Client ID / JSON OAuth do projeto Google Cloud próprio

@@ -19,6 +19,7 @@
 
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
+import { orbitConnector } from "../conectar";
 import {
   COLUMN_ORDER,
   KanbanBridge,
@@ -355,6 +356,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  /** "Conectar o Orbit" só com cliques: acha a pasta sozinho ou abre o seletor de pasta. */
+  const orbitConnect = orbitConnector(
+    (text, onclick, kind = "") => button(text, onclick, kind, true),
+    (board) => {
+      orbit = board;
+      orbitMessage = "";
+      drawOrbit();
+      draw();
+    },
+  );
+
   /** A área "Orbit (trabalho)": o estado, a pasta, "Responder cliente PJ" e o formulário de nova pendência. */
   function drawOrbit() {
     clear(orbitBox);
@@ -364,11 +376,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     const head = h("div", { class: "kb-mail-account" }, h("b", { text: t("Orbit (work)") }));
-    const folder = h("input", { type: "text", class: "kb-account", "aria-label": t("Orbit folder"), placeholder: t("Orbit folder") }) as HTMLInputElement;
-    folder.value = orbit?.root ?? "";
-    head.append(folder, button(t("Connect Orbit"), () => void chooseRoot(folder.value.trim() || null), "", true));
     if (orbit && orbit.state !== "notConfigured") head.append(button(t("Turn off Orbit"), () => void chooseRoot(null), "", true));
-    orbitBox.append(head);
+    orbitBox.append(head, orbitConnect.el);
+    void orbitConnect.update(orbit);
     const why = orbitNote(orbit);
     if (why) orbitBox.append(h("div", { class: "hub-note kb-orbit-note", role: "status", text: why }));
     if (orbitMessage) orbitBox.append(h("div", { class: "hub-note", role: "status", text: orbitMessage }));
