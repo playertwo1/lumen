@@ -19,6 +19,7 @@ import { Launch } from "../core/launch";
 import { recordAgentWork } from "../mochi/work-streak";
 import { createLocalRunWatcher } from "./local-runs";
 import { VigiaBridge } from "../core/vigia";
+import { BLOCKING_TOOLS, cleanTitle, isTaskNotification, startsBackgroundTask, type SessionTrack } from "../core/session-mood";
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
@@ -117,7 +118,7 @@ function cancelStopTimer(id: string): boolean {
  */
 const BUSY_STATES = new Set(["working", "thinking", "searching", "approval", "question"]);
 const busySessions = new WeakMap<object, Map<string, number>>();
-const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending"]);
+const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending", "PreCompact", "PostCompact"]);
 // shortcut: a session killed without Stop or SessionEnd counts as busy for 10 min; upgrade to a liveness check if that shows.
 const BUSY_STALE_MS = 10 * 60_000;
 
@@ -235,6 +236,10 @@ interface HookPayload {
   coucou_run_status?: 0 | 1 | 2 | 3;
   /** Set by the relay when an edit was too big to forward whole (> 256 KB). */
   coucou_diff_truncated?: boolean;
+  /** Stop: the relay saw the last words end in a question (they are cut before they reach us). */
+  coucou_asks?: boolean;
+  /** The conversation's own title, read by the app from the transcript (Claude Code) or Codex's index. */
+  coucou_title?: string;
   /** Optional agent tag: lowercase, digits and hyphens, ≤ 24 chars. */
   coucou_agent?: string;
   /** A T3 Code account of Antigravity (`--account`): the pill reads "Antigravity · <name>". */
@@ -393,6 +398,20 @@ function clearSession(id: string) {
   t.pillBadge = null;
   t.sessionId = null;
   t.finalLine = null;
+  delete t.track;
+}
+
+/** What the hooks know about the pill's session (title, how the turn ended…), made on first use. */
+function trackOf(id: string): SessionTrack | null {
+  const t = State.tasks.find((x) => x.id === id);
+  if (!t) return null;
+  return (t.track ??= {});
+}
+
+/** A turn starts or goes on: how the last one ended is no longer true. */
+function resetTurnEnd(id: string) {
+  const track = trackOf(id);
+  if (track) track.turnEnd = null;
 }
 
 /** The final message stays on the card until the next turn starts. */
@@ -429,6 +448,15 @@ export function registerHookHandlers(island: Island) {
     dropQueued((x) => x.requestId === requestId);
     if (State.pendingApproval?.requestId !== requestId) return;
     dropPendingCard(island);
+  });
+  // Refused or interrupted in the terminal: no hook says so, the transcript did. The relay sends
+  // this just before approval-expired (which takes the card down), so the card is still found.
+  void onEvent<string>("approval-answered-in-terminal", (requestId) => {
+    const waiting = State.pendingApproval?.requestId === requestId
+      ? State.pendingApproval
+      : State.approvalQueue.find((x) => x.requestId === requestId);
+    if (waiting) State.clearNeedsYou(waiting.pillId);
+    State.notify();
   });
   void onEvent<string>("approval-decided", (requestId) => {
     dropQueued((x) => x.requestId === requestId);
@@ -630,6 +658,15 @@ function handleHook(island: Island, payload: HookPayload) {
     dropPendingCard(island);
   }
 
+  // A turn that is over leaves nothing waiting for you.
+  if (TURN_OVER.has(name)) {
+    const track = trackOf(agentId);
+    if (track) {
+      track.needsTool = null;
+      track.compacting = false;
+    }
+  }
+
   // Read after the card above is dropped: its pill may have handed the front
   // back to the pill you were on.
   const focused = State.focusId === agentId;
@@ -642,6 +679,7 @@ function handleHook(island: Island, payload: HookPayload) {
       ensurePill();
       takeFront();
       clearFinalLine(agentId);
+      resetTurnEnd(agentId);
       // Hermes through its gateway says where the session comes from.
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
         State.appendStep(agentId, payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1));
@@ -654,6 +692,12 @@ function handleHook(island: Island, payload: HookPayload) {
       ensurePill();
       supersedeStop();
       clearFinalLine(agentId);
+      resetTurnEnd(agentId);
+      // A background task reporting back is the agent's own prompt, not yours.
+      if (isTaskNotification(payload.prompt ?? payload.message)) {
+        const track = trackOf(agentId);
+        if (track) track.backgroundTasks = Math.max(0, (track.backgroundTasks ?? 0) - 1);
+      }
       State.updateTask(agentId, "thinking");
       takeFront();
       // The field is `prompt`; reading `message` meant this step was always blank.
@@ -670,7 +714,13 @@ function handleHook(island: Island, payload: HookPayload) {
       localRuns.observe(payload);
       supersedeStop();
       clearFinalLine(agentId);
+      resetTurnEnd(agentId);
       const tool = payload.tool_name ?? "Tool";
+      // A question or a plan waits for you, whether or not a permission card comes with it.
+      if (BLOCKING_TOOLS.has(tool)) {
+        const track = trackOf(agentId);
+        if (track) track.needsTool = tool;
+      }
       const isQuestion = tool === "ask_question" || tool.endsWith(":ask_question");
       if (isQuestion) {
         State.updateTask(agentId, "question");
@@ -687,6 +737,15 @@ function handleHook(island: Island, payload: HookPayload) {
 
     case "PostToolUse":
       supersedeStop();
+      resetTurnEnd(agentId);
+      settleNeed(agentId, payload.tool_name);
+      if (startsBackgroundTask(payload.tool_name, payload.tool_input)) {
+        const track = trackOf(agentId);
+        if (track) {
+          track.backgroundTasks = (track.backgroundTasks ?? 0) + 1;
+          track.backgroundAt = Date.now();
+        }
+      }
       // The question was answered in the terminal: the card would be lying.
       if (
         payload.tool_name === "AskUserQuestion" &&
@@ -702,6 +761,8 @@ function handleHook(island: Island, payload: HookPayload) {
 
     case "PostToolUseFailure":
       supersedeStop();
+      resetTurnEnd(agentId);
+      settleNeed(agentId, payload.tool_name);
       State.updateTask(agentId, "working");
       if (recordLocalRun(payload, agentId) === null) State.appendStep(agentId, t("⚠ failed"));
       break;
@@ -734,6 +795,12 @@ function handleHook(island: Island, payload: HookPayload) {
         break;
       }
       State.updateTask(agentId, "finished");
+      const stopTrack = trackOf(agentId);
+      if (stopTrack) {
+        stopTrack.turnEnd = payload.coucou_asks ? "asked" : "done";
+        stopTrack.needsTool = null;
+        stopTrack.compacting = false;
+      }
       if (finalText) {
         State.appendStep(agentId, finalText);
         const t = State.tasks.find((x) => x.id === agentId);
@@ -810,6 +877,23 @@ function handleHook(island: Island, payload: HookPayload) {
       }
       break;
 
+    case "PreCompact": {
+      // The conversation is being shortened: still working, not stuck.
+      ensurePill();
+      supersedeStop();
+      resetTurnEnd(agentId);
+      const track = trackOf(agentId);
+      if (track) track.compacting = true;
+      State.updateTask(agentId, "working");
+      break;
+    }
+
+    case "PostCompact": {
+      const track = trackOf(agentId);
+      if (track) track.compacting = false;
+      break;
+    }
+
     case "SubagentStart":
       State.appendStep(agentId, t("+ subagent"));
       break;
@@ -823,6 +907,11 @@ function handleHook(island: Island, payload: HookPayload) {
       break;
 
     case "PermissionRequest": {
+      // Whatever becomes of the card, the agent is waiting for you (here or in its terminal).
+      {
+        const track = trackOf(agentId);
+        if (track) track.needsTool = payload.tool_name ?? "Tool";
+      }
       // Only Claude Code and the agents the relay can answer for (Codex, Copilot
       // CLI, Muse Code, and Antigravity's commands when that is turned on — same
       // as the Mac) get a card. Anyone else's request is declined at once, so the
@@ -905,5 +994,17 @@ function handleHook(island: Island, payload: HookPayload) {
       break;
   }
   if (MID_TURN.has(name)) markBusy(agentId, sessionId);
+  // The conversation's own title, read by the app from the transcript; the folder stays until there is one.
+  const title = cleanTitle(payload.coucou_title);
+  if (title) {
+    const track = trackOf(agentId);
+    if (track) track.title = title;
+  }
   State.notify();
+}
+
+/** The tool a request for you was open on has run or failed: it no longer waits. */
+function settleNeed(agentId: string, tool: string | undefined) {
+  const track = trackOf(agentId);
+  if (track && (!tool || track.needsTool === tool)) track.needsTool = null;
 }

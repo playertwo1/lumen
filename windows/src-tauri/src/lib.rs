@@ -38,7 +38,10 @@ mod delegar_quadro;
 mod desktop;
 mod files;
 #[cfg(windows)]
+mod app_profiles;
+mod click_hold;
 mod fullscreen;
+mod music;
 mod flow;
 mod github;
 mod github_conta;
@@ -70,6 +73,7 @@ mod portal;
 mod recap;
 mod secrets;
 mod session_window;
+mod transcript;
 mod settings;
 mod shortcuts;
 mod sounds;
@@ -189,6 +193,9 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     spotify::sync(&app, &settings.active_integrations);
+    music::sync(&app, &settings.active_integrations);
+    app_profiles::sync(&app, &settings.app_profiles);
+    click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
@@ -432,9 +439,12 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
     #[cfg(windows)]
     {
-        let focused = tauri::async_runtime::spawn_blocking(move || platform::focus_session_window(&owners, &folder))
-            .await
-            .unwrap_or(false);
+        let title = session_id.as_deref().and_then(session_window::title);
+        let focused = tauri::async_runtime::spawn_blocking(move || {
+            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+        })
+        .await
+        .unwrap_or(false);
         if focused || in_herdr {
             return true;
         }
@@ -512,11 +522,16 @@ async fn open_focus_target(pill_id: String, session_id: Option<String>, path: Op
                 if let Some(owners) = session_window::lookup(sid) {
                     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
                     #[cfg(windows)]
-                    if tauri::async_runtime::spawn_blocking(move || platform::focus_session_window(&owners, &folder))
+                    {
+                        let title = session_window::title(sid);
+                        if tauri::async_runtime::spawn_blocking(move || {
+                            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+                        })
                         .await
                         .unwrap_or(false)
-                    {
-                        return true;
+                        {
+                            return true;
+                        }
                     }
                 }
                 if herdr::focus(sid) {
@@ -1487,6 +1502,10 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open,
             spotify::spotify_installed,
+            music::music_refresh,
+            music::music_control,
+            music::music_lyrics,
+            app_profiles::app_profiles_candidates,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
             whatsapp::whatsapp_mark_all_read,
@@ -1734,6 +1753,9 @@ pub fn run() {
             // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
             vigia::start(&handle);
             spotify::sync(&handle, &loaded.active_integrations);
+            music::sync(&handle, &loaded.active_integrations);
+            app_profiles::sync(&handle, &loaded.app_profiles);
+            click_hold::sync(&handle, loaded.click_through_hold);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
             shortcuts::apply(&handle, &loaded.shortcuts);

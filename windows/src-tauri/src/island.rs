@@ -133,6 +133,8 @@ pub struct PollGate {
     pub rect: Mutex<IslandRect>,
     /// Mirrors the window flag so we only call into the OS when it changes.
     ignoring: AtomicBool,
+    /// Ctrl+Alt held ("clicar através da ilha", click_hold.rs): the window lets every click through.
+    pub click_through_hold: AtomicBool,
 }
 
 impl PollGate {
@@ -144,6 +146,7 @@ impl PollGate {
             collapsed_size: Mutex::new((STRIP_W, STRIP_H)),
             rect: Mutex::new(IslandRect::default()),
             ignoring: AtomicBool::new(false),
+            click_through_hold: AtomicBool::new(false),
         }
     }
 
@@ -861,7 +864,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     && y >= 0.0
                     && y <= size.1;
 
-                let accept = on_island || dragging;
+                let accept = (on_island || dragging) && !gate.click_through_hold.load(Ordering::Relaxed);
                 if gate.ignoring.load(Ordering::Relaxed) == accept {
                     // Under the gate's lock, and only while it is open: a tick
                     // still running as the island folds must not make the
@@ -890,6 +893,9 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
 /// The cursor is on the folded window: it takes the mouse, and the page hears
 /// `closed-hover` (it opens the compact island).
 fn wake_if_hovered(app: &AppHandle, gate: &PollGate) {
+    if gate.click_through_hold.load(Ordering::Relaxed) {
+        return;
+    }
     let Some(win) = window(app) else { return };
     let (Ok(origin), Ok(size), Some((cx, cy))) = (win.outer_position(), win.inner_size(), cursor_physical()) else { return };
     let x = cx - origin.x as f64;

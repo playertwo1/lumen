@@ -32,6 +32,8 @@ import { buildClipboardView, buildOcrView } from "./area-transferencia";
 import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
+import { PLAYER_ID } from "../core/music";
+import { buildMusicCard } from "./music";
 import { bindCoucoudoroPill, buildCoucoudoroCard } from "./coucoudoro";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
 import { buildWhatsAppCard } from "./whatsapp";
@@ -339,6 +341,8 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   // Spotify's card and pill are kept and updated in place: the progress bar
   // runs on, and a slider being dragged must not be rebuilt under the pointer.
   const spotifyCard = buildSpotifyCard();
+  // The "Player de música" card (any app's media session): same idea, its own state.
+  const musicCard = buildMusicCard();
   let spotifyPill: SpotifyPillHost | null = null;
   // Coucoudoro's card and pill label too: the clock runs on, the buttons keep their hover.
   const coucoudoroCard = buildCoucoudoroCard({ keyboard: (on) => actions.keyboard(on) });
@@ -360,7 +364,7 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   let pillIds = "";
   let detailOpen = false;
   let lastFocus: string | null = null;
-  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "whatsapp" | "mail" | "coucoudoro" | null = null;
+  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "mail" | "coucoudoro" | null = null;
   let cardKey = "";
   /** The list row highlighted at the last sync, to scroll only when it moves. */
   let shownSelection: number | null = null;
@@ -517,6 +521,15 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           cardKey = "";
         }
         spotifyCard.sync();
+      } else if (task && task.id === PLAYER_ID) {
+        // Any player's card: playing, or the idle one.
+        if (mode !== "music") {
+          clear(leftBody);
+          leftBody.append(musicCard.el);
+          mode = "music";
+          cardKey = "";
+        }
+        musicCard.sync();
       } else if (task && task.id === COUCOUDORO_ID) {
         // Its own card for every state: ready, work, rest, paused.
         if (mode !== "coucoudoro") {

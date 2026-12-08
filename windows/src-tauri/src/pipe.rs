@@ -39,6 +39,7 @@ use crate::agy_approvals;
 use crate::island::WINDOW_LABEL;
 use crate::log;
 use crate::session_window;
+use crate::transcript;
 
 /// Slightly under coucou-hook's own 110 s wait, so we always answer first.
 pub(crate) const DECISION_TIMEOUT: Duration = Duration::from_secs(108);
@@ -278,6 +279,10 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         .unwrap_or_default()
         .to_string();
 
+    // The transcript's path is for the backend only (the title, the ghost-card watcher).
+    let transcript = take_transcript(&mut payload);
+    annotate_title(&mut payload, &event, transcript.as_deref()).await;
+
     note_session_window(&pipe, &payload, &event);
     crate::herdr::observe(&payload, &event);
     crate::delegar_quadro::observe(&payload, &event);
@@ -323,6 +328,7 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         });
     }
     crate::recap::note_request(&app, &id, &payload);
+    let target = watch_target(&payload, transcript);
     payload["request_id"] = json!(id);
     log::line(format!("hook PermissionRequest id={id}"));
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
@@ -330,11 +336,26 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     // Answered in the terminal (or the app) instead: Claude Code ends the relay,
     // its end of the connection closes, and the island must drop the card at
     // once rather than keep offering a question that is already settled.
+    // And a refusal or Esc in the terminal: refused or interrupted in the terminal, which fires no hook: the transcript
+    // says so. Only followed while this card is up; nothing is approved by it.
+    let in_terminal = async {
+        match target {
+            Some((path, tool, input)) => transcript::settled_in_terminal(path, tool, input).await,
+            None => std::future::pending().await,
+        }
+    };
+    let mut in_terminal_now = false;
     let decision = tokio::select! {
         d = wait_for_decision(&id, &mut rx) => d,
         () = client_gone(&mut pipe) => {
             log::line(format!("hook id={id} answered elsewhere"));
             crate::recap::forget_request(&app, &id);
+            None
+        }
+        outcome = in_terminal => {
+            log::line(format!("hook id={id} answered in the terminal ({outcome:?})"));
+            crate::recap::forget_request(&app, &id);
+            in_terminal_now = true;
             None
         }
     };
@@ -354,6 +375,11 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
             let _ = pipe.flush().await;
         }
         None => {
+            // The terminal answered (refused, or Esc): nothing is waiting for the user any
+            // more. Said first, so the island still finds the card it takes down next.
+            if in_terminal_now {
+                let _ = app.emit_to(WINDOW_LABEL, "approval-answered-in-terminal", &id);
+            }
             let _ = app.emit_to(WINDOW_LABEL, "approval-expired", &id);
         }
     }
@@ -471,6 +497,60 @@ async fn client_gone(pipe: &mut impl Relay) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
+    }
+}
+
+/// The transcript of a Claude Code session, taken out of the payload: the island
+/// never needs the path. Only a file inside Claude Code's own folder, and only for
+/// Claude Code itself (other agents write their own, different, formats).
+fn take_transcript(payload: &mut Value) -> Option<std::path::PathBuf> {
+    let raw = payload.as_object_mut()?.remove("transcript_path")?;
+    let claude = matches!(payload.get("coucou_agent").and_then(Value::as_str), None | Some("claude-desktop"));
+    let path = std::path::PathBuf::from(raw.as_str()?);
+    let dir = crate::hooks::settings_path().parent()?.to_path_buf();
+    (claude && transcript::trusted(&path, &dir)).then_some(path)
+}
+
+/// What the watcher needs of a permission request: the transcript, the tool and its input.
+fn watch_target(payload: &Value, transcript: Option<std::path::PathBuf>) -> Option<(std::path::PathBuf, String, Value)> {
+    let tool = payload.get("tool_name").and_then(Value::as_str)?.to_string();
+    Some((transcript?, tool, payload.get("tool_input").cloned().unwrap_or(Value::Null)))
+}
+
+/// Events after which the conversation's title may have changed. Read once per
+/// event, never on a timer, and never from a tool event (too frequent).
+fn title_event(event: &str) -> bool {
+    matches!(event, "SessionStart" | "UserPromptSubmit" | "Stop" | "PostCompact")
+}
+
+/// Adds `coucou_title` — Claude Code's own title of the conversation, or Codex's
+/// `thread_name` — for the session row. Without one the island keeps its folder.
+async fn annotate_title(payload: &mut Value, event: &str, transcript: Option<&std::path::Path>) {
+    if !title_event(event) {
+        return;
+    }
+    let session = payload.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let session_for_tab = session.clone();
+    let codex = payload.get("coucou_agent").and_then(Value::as_str) == Some("codex");
+    let path = transcript.map(std::path::Path::to_path_buf);
+    let title = tauri::async_runtime::spawn_blocking(move || {
+        if codex {
+            let home = std::env::var_os("CODEX_HOME")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| crate::platform::home_dir().join(".codex"));
+            transcript::codex_thread_name(&home.join("session_index.jsonl"), &session)
+        } else {
+            path.and_then(|p| transcript::read_title(&p))
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+    if let (Some(title), Some(map)) = (title, payload.as_object_mut()) {
+        // "Open terminal" finds the session's tab by it.
+        session_window::remember_title(&session_for_tab, &title);
+        map.insert("coucou_title".into(), Value::String(title));
     }
 }
 

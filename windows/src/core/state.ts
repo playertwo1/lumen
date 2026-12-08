@@ -9,6 +9,7 @@ import {
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
+import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
 import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
@@ -68,6 +69,8 @@ export interface AgentTask {
   sessionId?: string | null;
   /** Claude's final message after Stop, one line; cleared when a new turn starts. */
   finalLine?: string | null;
+  /** What the hooks said about the session besides the pill's state: title, how the turn ended… (session-mood.ts). */
+  track?: SessionTrack;
 }
 
 export interface ApprovalInfo {
@@ -174,6 +177,12 @@ export interface Settings {
   showCodexPlanInNotch: boolean;
   /** Show the Antigravity plan pill in the island's header. */
   showAntigravityPlanInNotch: boolean;
+  /** Letra sincronizada no cartão do player de música (LRCLIB). Desligado: nada vai à rede por letras. */
+  showLyrics: boolean;
+  /** Perfis por app: nome do programa (`chrome.exe`) → "hide" ou "alerts". */
+  appProfiles: Record<string, string>;
+  /** Segurar Ctrl+Alt (esquerdos) deixa o clique atravessar a ilha. */
+  clickThroughHold: boolean;
   /** Notify when 5h or weekly quota reaches 50/40/30/20/10% remaining across Claude, Codex and Antigravity. */
   planThresholdAlerts: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -249,6 +258,9 @@ export const DEFAULT_SETTINGS: Settings = {
   planRelayInstalled: false,
   showCodexPlanInNotch: false,
   showAntigravityPlanInNotch: false,
+  showLyrics: false,
+  appProfiles: {},
+  clickThroughHold: false,
   planThresholdAlerts: true,
   chatProvider: "anthropic",
   chatModels: {},
@@ -288,6 +300,8 @@ class AppState {
 
   isPinned = false;
   paused = false;
+  /** O app da frente tem o perfil "só avisos importantes" (Configurações → Perfis por app): nada abre sozinho. */
+  quietApp = false;
   mochiRunState: MochiRunStatePayload | null = null;
 
   uploadProgress = 0;
@@ -461,6 +475,12 @@ class AppState {
     this.setFocus(info.pillId);
   }
 
+  /** Nothing waits for you on this pill any more (answered on the island, or in the terminal). */
+  clearNeedsYou(pillId: string) {
+    const t = this.tasks.find((x) => x.id === pillId);
+    if (t?.track?.needsTool) t.track.needsTool = null;
+  }
+
   /**
    * The card has its answer, or is withdrawn: the session carries on, and the
    * pill you were on comes back — unless you moved to another one meanwhile.
@@ -610,6 +630,7 @@ class AppState {
       delete t.stepSeq;
       t.pillBadge = null;
       t.finalLine = null;
+      delete t.track;
       const def = pillDefinition(id);
       if (def) t.name = def.name;
       this.clearSessionDiffs(id);

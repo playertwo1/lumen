@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+mod asks;
 mod normalize;
 mod reply;
 mod run_status;
@@ -63,7 +64,11 @@ const PARENT_POLL: Duration = Duration::from_millis(100);
 
 /// Fields that are pointless to forward and can be enormous (a whole file read,
 /// a full command output). The island never shows them.
-const DROPPED_FIELDS: &[&str] = &["tool_response", "tool_output", "transcript_path", "error"];
+///
+/// `transcript_path` is kept: the app reads the conversation's title and follows a
+/// pending permission card through it, then takes the path out before the island
+/// sees it.
+const DROPPED_FIELDS: &[&str] = &["tool_response", "tool_output", "error"];
 /// Longest string forwarded for any single field; the island truncates to far
 /// less than this anyway.
 const MAX_FIELD_LEN: usize = 2_000;
@@ -314,6 +319,14 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
 
     if let Some(status) = run_status::local_run_status(&name, map) {
         map.insert("coucou_run_status".into(), Value::Number(status.into()));
+    }
+
+    // A question sits at the end of the message, which the cap below cuts off.
+    if name == "Stop" {
+        let words = map.get("last_assistant_message").or_else(|| map.get("message")).and_then(Value::as_str);
+        if words.is_some_and(asks::asks_user) {
+            map.insert("coucou_asks".into(), Value::Bool(true));
+        }
     }
 
     for field in DROPPED_FIELDS {
@@ -603,6 +616,26 @@ mod tests {
         assert_eq!(args.agent, "antigravity");
         assert_eq!(args.event, "PreToolUse");
         assert_eq!(reply::stdout(&args.agent, "Stop", None, None).as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn a_question_at_the_end_of_a_long_answer_survives_the_cut() {
+        let long = format!("{} Quer que eu continue?", "x".repeat(3000));
+        let raw = serde_json::json!({
+            "hook_event_name": "Stop", "session_id": "s", "transcript_path": "/home/me/.claude/projects/p/s.jsonl",
+            "last_assistant_message": long,
+        })
+        .to_string();
+        let (v, _) = run(&raw, "", "");
+        assert_eq!(v["coucou_asks"], true);
+        // The string itself is still cut; the path stays for the app to read the title from.
+        assert!(v["last_assistant_message"].as_str().unwrap().ends_with('…'));
+        assert_eq!(v["transcript_path"], "/home/me/.claude/projects/p/s.jsonl");
+        let (v, _) = run(r#"{"hook_event_name":"Stop","last_assistant_message":"Tudo pronto."}"#, "", "");
+        assert!(v.get("coucou_asks").is_none());
+        // Only the end of a turn says anything about a question.
+        let (v, _) = run(r#"{"hook_event_name":"UserPromptSubmit","last_assistant_message":"Pronto?"}"#, "", "");
+        assert!(v.get("coucou_asks").is_none());
     }
 
     #[test]
