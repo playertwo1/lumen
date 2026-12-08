@@ -44,6 +44,7 @@ mod fullscreen;
 mod music;
 mod flow;
 mod github;
+mod backup;
 mod github_conta;
 mod github_drafts;
 mod git;
@@ -1248,6 +1249,8 @@ pub fn run() {
         log::line(format!("could not set toast app identity: {err}"));
     }
     platform::prepare_environment();
+    // Os auxiliares do Lumen (ponte do WhatsApp, MCP, CLIs de chat) morrem com ele.
+    platform::job::init();
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
@@ -1426,6 +1429,11 @@ pub fn run() {
             secret_clear,
             refresh_integration,
             github_refresh,
+            backup::backup_criar,
+            backup::backup_abrir,
+            backup::backup_cancelar,
+            backup::backup_restaurar,
+            backup::backup_reiniciar,
             github_conta::github_conta_estado,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,

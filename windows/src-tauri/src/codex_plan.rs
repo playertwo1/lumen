@@ -72,6 +72,7 @@ pub fn read() -> Option<Value> {
     }
     platform::no_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
+    crate::platform::job::adopt_std(&child);
 
     let answer = (|| {
         let mut stdin = child.stdin.take()?;

@@ -338,6 +338,15 @@ pub fn pick_folder(_app: &AppHandle, start: Option<&str>, title: &str) -> Option
     None
 }
 
+/// The settings backup (backup.rs) is Windows-only for now: no picker on Linux.
+pub fn pick_zip_file(_app: &AppHandle, _title: &str) -> Option<String> {
+    None
+}
+
+pub fn save_zip_file(_app: &AppHandle, _suggested: &str, _title: &str) -> Option<String> {
+    None
+}
+
 /// "Choose a file…" for a `.json` file: not offered on Linux (the Google wizard is Windows-only).
 pub fn pick_json_file(_app: &AppHandle, _start: Option<&str>, _title: &str) -> Option<String> {
     None
