@@ -41,6 +41,7 @@ mod files;
 mod fullscreen;
 mod flow;
 mod github;
+mod github_conta;
 mod github_drafts;
 mod git;
 mod google;
@@ -1404,6 +1405,10 @@ pub fn run() {
             secret_clear,
             refresh_integration,
             github_refresh,
+            github_conta::github_conta_estado,
+            github_conta::github_conta_usar_gh,
+            github_conta::github_conta_desconectar,
+            github_conta::github_conta_entrar,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_n8n,

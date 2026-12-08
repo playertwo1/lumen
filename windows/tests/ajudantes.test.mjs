@@ -48,6 +48,7 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
   const calls = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
     return [];
   };
@@ -79,6 +80,7 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   let stored = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
     if (cmd === "ajudantes_gravar") stored = [args.config];
     if (cmd === "ajudantes_remover") stored = [];
@@ -116,6 +118,7 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
   const vista = (semPasta) => ({ sessoes: [pasta, "C:/sintetico/outra"], associacoes: assoc, semPasta });
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
     if (cmd === "ajudantes_listar") return [cfg({ revisor: true }), cfg({ repo: "dono/so-ci", consertaCi: true })];
     if (cmd === "ajudantes_pastas") return vista(assoc.length ? [] : ["dono/repo"]);
@@ -150,6 +153,7 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
 test("uma resposta fora do formato das pastas não derruba a página", async () => {
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     return cmd === "ajudantes_listar" ? [cfg({ triagem: true })] : [];
   };
   const page = root();
