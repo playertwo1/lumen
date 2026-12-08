@@ -540,6 +540,11 @@ pub(crate) fn antigravity_block(relay: &Relay, account: Option<&str>) -> Value {
     };
     let mut block = Map::new();
     for event in ANTIGRAVITY_TOOL_EVENTS {
+        // T3 runs Antigravity in `acp` mode with its own approval control: any answer of ours on
+        // PreToolUse could change that and stall automatic subagents, so accounts skip it.
+        if account.is_some() && *event == "PreToolUse" {
+            continue;
+        }
         block.insert((*event).into(), json!([{ "matcher": "*", "hooks": [handler(event)] }]));
     }
     for event in ANTIGRAVITY_LIFECYCLE_EVENTS {
@@ -1190,6 +1195,21 @@ mod tests {
         }
         assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_t3_account_block_has_no_pre_tool_use_but_the_main_folder_keeps_it() {
+        let main = antigravity_block(&linux(), None);
+        assert!(main.get("PreToolUse").is_some());
+        let acct = antigravity_block(&linux(), Some("conta-b"));
+        assert!(acct.get("PreToolUse").is_none());
+        for e in ["PostToolUse", "PreInvocation", "PostInvocation", "Stop"] {
+            assert!(acct.get(e).is_some(), "{e}");
+        }
+        assert!(antigravity_is_ours(&acct));
+        let root = json!({ "agent-habitat": { "Stop": [{ "command": "x" }] } });
+        let after = antigravity_install(&root, &acct).unwrap();
+        assert_eq!(antigravity_uninstall(&after).unwrap(), root);
     }
 
     #[test]
