@@ -208,6 +208,7 @@ function fakeRust(state) {
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:event|")) return originalInvoke(cmd, args);
     sent.push([cmd, args]);
+    if (state.on?.[cmd]) return state.on[cmd](args);
     switch (cmd) {
       case "painel_board": return state.board;
       case "painel_mail_state": return state.mail ?? "ok";
@@ -378,7 +379,7 @@ test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula con
   painel.setShown(false);
 });
 
-test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excluir pede o segundo clique", async (t) => {
+test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excluir age no primeiro clique", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const sent = fakeRust({
@@ -401,26 +402,18 @@ test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excl
   assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_mail_reply").map(([, a]) => a), [{ id: "fedcba9876543210" }]);
   assert.match(page.textContent, /Nada foi enviado/);
 
-  // Excluir: o primeiro clique só arma ("Excluir?"); o segundo move para Excluídos e oferece Desfazer.
-  const del = button(page, "Excluir");
-  del.fire("click");
-  await flush();
-  assert.equal(sent.filter(([cmd]) => cmd === "painel_mail_delete").length, 0, "um clique não exclui");
-  assert.equal(del.textContent, "Excluir?");
-  del.fire("blur");
-  assert.equal(del.textContent, "Excluir", "sair do botão desarma");
-  del.fire("click");
-  del.fire("click");
+  // Excluir: um clique move para Excluídos e o aviso oferece Restaurar.
+  button(page, "Excluir").fire("click");
   await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_mail_delete").map(([, a]) => a), [{ id: "fedcba9876543210" }]);
   assert.match(page.textContent, /Movido para Excluídos\./);
-  button(page, "Desfazer").fire("click");
+  button(page, "Restaurar").fire("click");
   await flush();
   assert.equal(sent.filter(([cmd]) => cmd === "painel_mail_desfazer").length, 1);
   painel.setShown(false);
 });
 
-test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomenda e Excluir segue o fluxo de dois cliques", async (t) => {
+test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomenda e Excluir age no primeiro clique", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const message = (n, name, subject) => ({ entryId: String(n), storeId: "mailcraft", account: "a", senderName: name, address: `${name.toLowerCase()}@sintetico.test`, subject, date: 1_700_000_000_000, unread: false, flagged: false, local: "" });
@@ -463,9 +456,6 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   // A triagem só recomenda: nada foi excluído, aberto ou movido até agora.
   assert.ok(!sent.some(([cmd]) => cmd === "mail_act" || cmd === "painel_mail_delete" || cmd === "mail_open"), "recomendar não age");
   const del = page.find("button").filter((b) => b.textContent === "Excluir")[1];
-  del.fire("click");
-  await flush();
-  assert.ok(!sent.some(([cmd]) => cmd === "mail_act"), "um clique só arma");
   del.fire("click");
   await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "mail_act").map(([, a]) => a.kind), ["delete"]);
@@ -802,7 +792,7 @@ test("a conversa aberta mostra a mensagem nova que chegou e o painel não redese
   assert.equal(page.find("textarea")[0].value, "Combinado", "o rascunho continua");
 });
 
-test("um e-mail não lido da caixa tem Excluir em dois cliques com Desfazer e sai da lista", async (t) => {
+test("um e-mail não lido da caixa tem Excluir em um clique com Restaurar e sai da lista", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const beforeMail = State.integrations["integration_mail"];
@@ -818,16 +808,86 @@ test("um e-mail não lido da caixa tem Excluir em dois cliques com Desfazer e sa
   assert.ok(del, "o e-mail da caixa tem Excluir");
   del.fire("click");
   await flush();
-  assert.ok(!sent.some(([cmd]) => cmd === "mail_act"), "um clique só arma");
-  assert.equal(del.textContent, "Excluir?");
-  del.fire("click");
-  await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "mail_act").map(([, a]) => [a.kind, a.message.entryId]), [["delete", "e1"]]);
   assert.ok(!page.textContent.includes("Reunião sintética"), "saiu da lista");
   assert.match(page.textContent, /Movido para Excluídos\./);
-  button(page, "Desfazer").fire("click");
+  button(page, "Restaurar").fire("click");
   await flush();
   assert.ok(sent.some(([cmd, a]) => cmd === "mail_act" && a.kind === "undelete"));
   assert.match(page.textContent, /Reunião sintética/);
+  painel.setShown(false);
+});
+
+const SEM_CONTROLE = "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
+
+test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com controle; um clique reabre e a caixa recarrega", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = beforeMail; });
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail()] } };
+  let restarts = 0;
+  let release;
+  let controlled = false;
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    mail: "semTriagem",
+    body: { text: "Corpo.", attachments: [] },
+    on: {
+      mail_act: () => { if (!controlled) throw new Error(SEM_CONTROLE); },
+      mail_restart_mailcraft: () => { restarts++; return new Promise((resolve) => { release = () => { controlled = true; resolve("MailCraft aberto com o canal de controle na porta 7991."); }; }); },
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  assert.equal(button(page, "Reiniciar MailCraft com controle"), undefined, "sem erro, sem botão");
+  button(page, "Excluir").fire("click");
+  await flush();
+  assert.match(page.textContent, /--control 7991/);
+  const fix = button(page, "Reiniciar MailCraft com controle");
+  assert.ok(fix, "o aviso traz o botão de reiniciar");
+  assert.match(page.textContent, /Reunião sintética/, "a mensagem continua na lista");
+  fix.fire("click");
+  fix.fire("click");
+  await flush();
+  assert.equal(restarts, 1, "um clique só");
+  assert.equal(button(page, "Reiniciando…").disabled, true);
+  release();
+  await flush();
+  assert.match(page.textContent, /MailCraft reaberto com controle\. Já dá para excluir\./);
+  assert.equal(button(page, "Reiniciar MailCraft com controle"), undefined);
+  assert.ok(sent.filter(([cmd]) => cmd === "painel_board").length >= 2, "a caixa foi recarregada");
+  button(page, "Excluir").fire("click");
+  await flush();
+  assert.ok(!page.textContent.includes("Reunião sintética"), "agora exclui");
+  painel.setShown(false);
+});
+
+test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = beforeMail; });
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail()] } };
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    mail: "semTriagem",
+    body: { text: "Corpo.", attachments: [] },
+    on: {
+      mail_act: () => { throw new Error(SEM_CONTROLE); },
+      mail_restart_mailcraft: () => { throw new Error("Não consegui fechar o MailCraft."); },
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  button(page, "Excluir").fire("click");
+  await flush();
+  button(page, "Reiniciar MailCraft com controle").fire("click");
+  await flush();
+  assert.match(page.textContent, /Não consegui fechar o MailCraft\./);
   painel.setShown(false);
 });

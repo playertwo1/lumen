@@ -343,13 +343,6 @@
   color: #ff5a67;
 }
 
-/* Armado: o próximo clique exclui. */
-.pn-btn.danger.armed {
-  background: #f4505e;
-  border-color: #f4505e;
-  color: #14070a;
-}
-
 .pn-btn.on {
   border-color: #2dd4bf;
   color: #5eead4;

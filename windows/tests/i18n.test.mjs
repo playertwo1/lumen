@@ -565,7 +565,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Moved to Deleted items.",
   "Back in the inbox.",
   "No activity recorded yet.",
-  "Delete e-mail?",
   "Session completed",
   "Attachments",
 ]);
