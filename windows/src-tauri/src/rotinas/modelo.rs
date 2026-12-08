@@ -33,14 +33,25 @@ fn objeto_vazio() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
-/// Todo dia, a esta hora (fuso do dono), até a data `ate` (inclusive), se houver.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A esta hora (fuso do dono): todo dia, ou só nos `dias` da semana (0 = segunda … 6 = domingo), ou
+/// uma vez só em `em`; até a data `ate` (inclusive), se houver. `dias` e `em` vazios = todo dia.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Horario {
     pub hora: u8,
     pub minuto: u8,
     #[serde(default)]
     pub ate: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dias: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub em: Option<String>,
+}
+
+/// O dia da semana de `aaaa-mm-dd`: 0 = segunda … 6 = domingo (1970-01-01 foi quinta).
+pub fn dia_da_semana(dia: &str) -> Option<u8> {
+    let (y, m, d) = parse_date(dia)?;
+    u8::try_from((days_from_civil(y, m, d) + 3).rem_euclid(7)).ok()
 }
 
 /// Como a última execução terminou: só um código fixo e o passo, nunca resultado nem argumento.
@@ -102,7 +113,17 @@ pub fn impressao_de(nome: &str, passos: &[Passo], horario: &Option<Horario>, vig
     let corpo = json!({
         "nome": nome,
         "passos": passos.iter().map(|p| json!({ "f": p.ferramenta, "a": p.argumentos })).collect::<Vec<_>>(),
-        "horario": horario.as_ref().map(|h| json!({ "h": h.hora, "m": h.minuto, "ate": h.ate })),
+        "horario": horario.as_ref().map(|h| {
+            let mut v = json!({ "h": h.hora, "m": h.minuto, "ate": h.ate });
+            // Só entram quando usados: a impressão das rotinas antigas (todo dia) não muda.
+            if !h.dias.is_empty() {
+                v["d"] = json!(h.dias);
+            }
+            if let Some(em) = &h.em {
+                v["em"] = json!(em);
+            }
+            v
+        }),
         "vigia": vigia,
     });
     let digest = ring::digest::digest(&ring::digest::SHA256, canonico(&corpo).as_bytes());
@@ -166,6 +187,20 @@ pub fn validar(
             }
             if hoje.is_some_and(|hoje| ate.as_str() < hoje) {
                 return Err("A data de fim já passou.".into());
+            }
+        }
+        if h.dias.iter().any(|d| *d > 6) || (1..h.dias.len()).any(|i| h.dias[..i].contains(&h.dias[i])) {
+            return Err("Os dias da semana são inválidos.".into());
+        }
+        if let Some(em) = &h.em {
+            if parse_date(em).is_none() {
+                return Err("A data precisa ser aaaa-mm-dd.".into());
+            }
+            if !h.dias.is_empty() || h.ate.is_some() {
+                return Err("Uma vez só não combina com dias da semana nem data de fim.".into());
+            }
+            if hoje.is_some_and(|hoje| em.as_str() < hoje) {
+                return Err("A data já passou.".into());
             }
         }
     }
@@ -445,7 +480,7 @@ mod tests {
         let mudancas = [
             Entrada { id: Some(id.clone()), ..entrada("a", vec![passo("t_baixo", "b")]) },
             Entrada { id: Some(id.clone()), ..entrada("a2", vec![passo("t_baixo", "a")]) },
-            Entrada { id: Some(id.clone()), horario: Some(Horario { hora: 8, minuto: 0, ate: None }), ..entrada("a", vec![passo("t_baixo", "a")]) },
+            Entrada { id: Some(id.clone()), horario: Some(Horario { hora: 8, minuto: 0, ate: None, ..Horario::default() }), ..entrada("a", vec![passo("t_baixo", "a")]) },
             Entrada { id: Some(id.clone()), vigia: Some("ci".into()), ..entrada("a", vec![passo("t_baixo", "a")]) },
             Entrada { id: Some(id.clone()), ..entrada("a", vec![passo("t_baixo", "a"), passo("t_medio", "a")]) },
         ];
@@ -481,7 +516,7 @@ mod tests {
         }
         assert!(loja.rotinas.is_empty());
         // Horário e vigia inválidos.
-        for h in [Horario { hora: 24, minuto: 0, ate: None }, Horario { hora: 8, minuto: 60, ate: None }, Horario { hora: 8, minuto: 0, ate: Some("sexta".into()) }, Horario { hora: 8, minuto: 0, ate: Some("2020-01-01".into()) }] {
+        for h in [Horario { hora: 24, minuto: 0, ate: None, ..Horario::default() }, Horario { hora: 8, minuto: 60, ate: None, ..Horario::default() }, Horario { hora: 8, minuto: 0, ate: Some("sexta".into()), ..Horario::default() }, Horario { hora: 8, minuto: 0, ate: Some("2020-01-01".into()), ..Horario::default() }] {
             let e = Entrada { horario: Some(h), ..entrada("a", vec![passo("t_baixo", "a")]) };
             assert!(loja.salvar(e, &reg, AGORA).is_err());
         }
@@ -542,7 +577,27 @@ mod tests {
         assert!(dia_seguinte("sexta").is_none());
         let mut loja = Loja::default();
         let hoje = dia_de(AGORA);
-        let e = Entrada { horario: Some(Horario { hora: 8, minuto: 0, ate: Some(hoje) }), ..entrada("a", vec![passo("t_baixo", "a")]) };
+        let e = Entrada { horario: Some(Horario { hora: 8, minuto: 0, ate: Some(hoje), ..Horario::default() }), ..entrada("a", vec![passo("t_baixo", "a")]) };
         assert!(loja.salvar(e, &registro(), AGORA).is_ok());
+    }
+
+    #[test]
+    fn weekdays_and_once_change_the_fingerprint_and_are_validated() {
+        assert_eq!(dia_da_semana("2026-12-07"), Some(0)); // segunda
+        assert_eq!(dia_da_semana("2026-12-13"), Some(6)); // domingo
+        let base = Horario { hora: 8, minuto: 0, ..Horario::default() };
+        let passos = vec![passo("t_baixo", "a")];
+        let diario = impressao_de("a", &passos, &Some(base.clone()), &None);
+        let semana = Horario { dias: vec![0, 2], ..base.clone() };
+        assert_ne!(diario, impressao_de("a", &passos, &Some(semana), &None));
+        let uma = Horario { em: Some("2026-12-30".into()), ..base.clone() };
+        assert_ne!(diario, impressao_de("a", &passos, &Some(uma), &None));
+        let hoje = dia_de(AGORA);
+        let ok = |h: Horario| validar("a", &passos, &Some(h), &None, &registro(), Some(&hoje));
+        assert!(ok(Horario { dias: vec![0, 4], ..base.clone() }).is_ok());
+        assert!(ok(Horario { dias: vec![7], ..base.clone() }).is_err());
+        assert!(ok(Horario { dias: vec![1, 1], ..base.clone() }).is_err());
+        assert!(ok(Horario { em: Some("2000-01-01".into()), ..base.clone() }).is_err());
+        assert!(ok(Horario { em: Some(hoje.clone()), dias: vec![1], ..base }).is_err());
     }
 }

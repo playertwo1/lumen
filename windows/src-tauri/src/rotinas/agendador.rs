@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use super::modelo::{dia_de, dia_seguinte, Horario, Loja, Rotina, ZONA};
+use super::modelo::{dia_da_semana, dia_de, dia_seguinte, Horario, Loja, Rotina, ZONA};
 use crate::tasks::model::{parse_date, utc_ms_from_local};
 
 /// Depois do horário, a rotina ainda pode disparar por tanto tempo; passou disso, o dia é pulado.
@@ -22,6 +22,12 @@ fn instante(h: &Horario, dia: &str) -> Option<i64> {
 }
 
 fn vale_no_dia(h: &Horario, dia: &str) -> bool {
+    if h.em.as_deref().is_some_and(|em| em != dia) {
+        return false;
+    }
+    if !h.dias.is_empty() && !dia_da_semana(dia).is_some_and(|d| h.dias.contains(&d)) {
+        return false;
+    }
     h.ate.as_deref().is_none_or(|ate| dia <= ate)
 }
 
@@ -115,7 +121,7 @@ mod tests {
             id: None,
             nome: "manhã".into(),
             passos: vec![Passo { ferramenta: "t_baixo".into(), argumentos: json!({ "etiqueta": "x" }) }],
-            horario: Some(Horario { hora: 8, minuto: 0, ate: ate.map(String::from) }),
+            horario: Some(Horario { hora: 8, minuto: 0, ate: ate.map(String::from), ..Horario::default() }),
             vigia: None,
         };
         let antes = utc_ms_from_local(2026, 12, 1, 12, 0, ZONA);
@@ -180,7 +186,7 @@ mod tests {
         assert!(devidas(&l, Relogio::em(2026, 12, 7, 8, 1).agora()).is_empty());
         // Aprovada e mudada depois: a aprovação deixa de valer sozinha.
         let mut l = loja(None);
-        l.rotinas[0].horario = Some(Horario { hora: 9, minuto: 0, ate: None });
+        l.rotinas[0].horario = Some(Horario { hora: 9, minuto: 0, ..Horario::default() });
         assert!(!precisa_tarefa(&l, agora));
         // Aprovada sem horário (só pedido ou vigia): nada a esperar.
         let mut l = loja(None);
@@ -198,5 +204,20 @@ mod tests {
         assert_eq!(dormir(&l, quase.agora()), Some(Duration::from_secs(60)));
         let na_janela = Relogio::em(2026, 12, 7, 8, 1);
         assert_eq!(dormir(&l, na_janela.agora()), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn weekdays_and_once_only_fire_on_their_days() {
+        // 2026-12-07 é segunda, 2026-12-08 terça.
+        let mut l = loja(None);
+        l.rotinas[0].horario = Some(Horario { hora: 8, minuto: 0, dias: vec![1], ..Horario::default() });
+        l.rotinas[0].aprovacao = Some(l.rotinas[0].impressao());
+        assert!(devidas(&l, Relogio::em(2026, 12, 7, 8, 1).agora()).is_empty());
+        assert_eq!(devidas(&l, Relogio::em(2026, 12, 8, 8, 1).agora()).len(), 1);
+        l.rotinas[0].horario = Some(Horario { hora: 8, minuto: 0, em: Some("2026-12-09".into()), ..Horario::default() });
+        l.rotinas[0].aprovacao = Some(l.rotinas[0].impressao());
+        assert!(devidas(&l, Relogio::em(2026, 12, 8, 8, 1).agora()).is_empty());
+        assert_eq!(devidas(&l, Relogio::em(2026, 12, 9, 8, 1).agora()).len(), 1);
+        assert!(devidas(&l, Relogio::em(2026, 12, 10, 8, 1).agora()).is_empty());
     }
 }
