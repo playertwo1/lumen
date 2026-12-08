@@ -506,6 +506,7 @@ async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
     let mut child = cmd
         .spawn()
         .map_err(|e| tf("Could not start {tool}: {error}", &[("tool", cli.name()), ("error", &e.to_string())]))?;
+    crate::platform::job::adopt_tokio(&child);
     if let Some(mut stdin) = child.stdin.take() {
         if stdin_prompt {
             stdin.write_all(full_prompt(r).as_bytes()).await.map_err(|e| e.to_string())?;

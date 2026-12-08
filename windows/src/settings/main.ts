@@ -45,6 +45,7 @@ import { githubContaSection } from "./github-conta";
 import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updateRows, updatesListener } from "./updates";
+import { backupRows } from "./backup";
 import { colorDot } from "./colors";
 import { renderDiff, statusDot } from "./parts";
 import {
@@ -1612,6 +1613,7 @@ export function generalSection(): HTMLElement {
     ...mochiAuditRows(),
     ...mochiPermissionsRows(),
     ...updateRows(toggle, version),
+    ...(LUMEN_WINDOWS ? backupRows() : []),
     languageRow(),
   );
 }

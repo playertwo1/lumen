@@ -63,6 +63,10 @@ miniz_oxide = "0.8"
 # Rust, default features (clock, rayon) off.
 lopdf = { version = "0.46", default-features = false }
 
+# The settings backup (backup.rs) is a .zip: reading and writing with the DEFLATE that flate2 (already in the tree
+# through lopdf and png) provides. Default features off: no encryption, bzip2, zstd, xz or lzma (zopfli comes with `deflate`). MIT.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 # The island's file drop reads paths straight from WebView2 (webview_drop.rs).
@@ -104,6 +108,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  # Helpers that die with Lumen (platform/job.rs): one Job Object with KILL_ON_JOB_CLOSE.
+  "Win32_System_JobObjects",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",

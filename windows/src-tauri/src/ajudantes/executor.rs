@@ -463,6 +463,7 @@ impl Processos for Real {
         }
         crate::platform::no_console(&mut cmd);
         let mut filho = cmd.spawn().map_err(|e| format!("não abriu: {e}"))?;
+        crate::platform::job::adopt_std(&filho);
         let mut saida = filho.stdout.take();
         let leitor = std::thread::spawn(move || {
             let mut buf = Vec::new();
