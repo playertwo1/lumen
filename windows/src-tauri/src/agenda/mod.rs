@@ -16,6 +16,7 @@ pub mod extrai;
 pub mod fontes;
 pub mod plano;
 pub mod proposta;
+pub mod reuniao;
 
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -73,6 +74,38 @@ pub async fn agenda_view(window: WebviewWindow, app: AppHandle, view: String, da
     let (from, to) = fontes::range_for(&view, date.as_deref(), now_utc_ms(), ZONE)?;
     let reports = fontes::read_all(&sources(&app), from, to).await;
     Ok(fontes::merge(reports, from, to))
+}
+
+// ── Ilha: o próximo compromisso e a agenda da ilha ────────────────────────────
+
+/// A janela máxima de uma leitura da ilha (a grade do mês cabe com folga).
+const ISLAND_MAX_SPAN_MS: i64 = 62 * 24 * 3_600_000;
+
+fn only_island(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
+}
+
+/// Os compromissos de todas as fontes conectadas entre dois instantes, para a ilha. Só leitura; o
+/// título e o link só vão para a janela da ilha.
+#[tauri::command]
+pub async fn agenda_island(window: WebviewWindow, app: AppHandle, from_ms: i64, to_ms: i64) -> Result<AgendaView, String> {
+    only_island(&window)?;
+    if to_ms <= from_ms || to_ms - from_ms > ISLAND_MAX_SPAN_MS {
+        return Err("Janela de datas inválida.".into());
+    }
+    let reports = fontes::read_all(&sources(&app), from_ms, to_ms).await;
+    Ok(fontes::merge(reports, from_ms, to_ms))
+}
+
+/// O clique em "Entrar": abre o link de reunião, só se for de um host de videochamada conhecido.
+#[tauri::command]
+pub fn agenda_join(window: WebviewWindow, url: String) -> Result<(), String> {
+    only_island(&window)?;
+    if !reuniao::is_meeting_url(&url) {
+        return Err("Esse link não é de uma videochamada conhecida.".into());
+    }
+    crate::platform::open_url(url.trim());
+    Ok(())
 }
 
 // ── J4.2: propostas das mensagens e dos e-mails ───────────────────────────────

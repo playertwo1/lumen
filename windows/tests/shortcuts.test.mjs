@@ -18,7 +18,7 @@ import { Sound } from "../src/core/sound.ts";
 const MAC_IDS = [
   "toggleIsland", "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow",
   "nextPill", "prevPill", "muteToggle", "desktopToggle", "wardrobeToggle", "newSession", "noteIdea",
-  "captureTask", "captureScreen", "voiceCommand",
+  "captureTask", "captureScreen", "voiceCommand", "clipboardHistory", "ocrScreen",
 ];
 
 // ── Defaults (testDefaultsExhaustive, testAllDefaultsHaveModifier, testNoDefaultDuplicates) ──
@@ -82,7 +82,7 @@ test("only the island toggle is off by default, and every action is ported", () 
   }
   assert.deepEqual(activeKeys({}).map(([id]) => id), [
     "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow", "nextPill", "prevPill", "muteToggle", "desktopToggle",
-    "wardrobeToggle", "newSession", "noteIdea", "captureTask", "voiceCommand",
+    "wardrobeToggle", "newSession", "noteIdea", "captureTask", "voiceCommand", "clipboardHistory", "ocrScreen",
   ]);
   // The Mac's ⌃⌥D, on the same letter.
   assert.equal(SHORTCUTS.find((d) => d.id === "desktopToggle").defaultKeys, "Ctrl+Alt+D");

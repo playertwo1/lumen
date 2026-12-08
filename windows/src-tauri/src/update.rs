@@ -184,6 +184,123 @@ pub fn parse_digest(digest: &str) -> Option<String> {
     (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
 }
 
+// ── Resuming a download, and how an installer ended ─────────────────────────────
+//
+// An interrupted download keeps its partial file in the temp folder and asks GitHub for the rest with
+// an HTTP `Range` request. When the server answers with the whole file instead (it ignored `Range`),
+// the download starts over. The ideas follow BrimDeck's DownloadRoutes.cs (Apache-2.0, a different
+// program); the code here is Lumen's own.
+
+/// What to do with a partial file of `have` bytes for an asset of `total` bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resume {
+    /// Nothing usable: download from the first byte (a partial bigger than the asset is thrown away).
+    Fresh,
+    /// Ask for the bytes from this offset on.
+    From(u64),
+    /// Every byte is already there: only the checksum is left.
+    Complete,
+}
+
+pub fn resume_plan(have: u64, total: u64) -> Resume {
+    if have == 0 || have > total {
+        Resume::Fresh
+    } else if have == total {
+        Resume::Complete
+    } else {
+        Resume::From(have)
+    }
+}
+
+/// `bytes 100-199/200` → (100, 199, 200). A `*` total or any other shape → None.
+pub fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let rest = value.trim().strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let (start, end, total) = (start.trim().parse().ok()?, end.trim().parse().ok()?, total.trim().parse().ok()?);
+    (start <= end && end < total).then_some((start, end, total))
+}
+
+/// What the server's answer to a `Range: bytes=from-` request means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeReply {
+    /// 206 from exactly `from`, to the end of the asset: append it to the partial file.
+    Append,
+    /// The server ignored `Range` (200) or the partial no longer fits (416): start over.
+    Restart,
+    /// Anything else.
+    Failed,
+}
+
+pub fn range_reply(status: u16, content_range: Option<&str>, from: u64, total: u64) -> RangeReply {
+    match status {
+        206 => match content_range.and_then(parse_content_range) {
+            Some((start, end, size)) if start == from && size == total && end + 1 == total => RangeReply::Append,
+            _ => RangeReply::Restart,
+        },
+        200 | 416 => RangeReply::Restart,
+        _ => RangeReply::Failed,
+    }
+}
+
+/// The installer is run only when its SHA-256 is the one GitHub published (`expected` comes from
+/// `parse_digest`, lowercase; `got` is hex from the hasher).
+pub fn digest_matches(expected: &str, got: &str) -> bool {
+    expected.len() == 64 && expected.eq_ignore_ascii_case(got)
+}
+
+const DOWNLOAD_DIR_PREFIX: &str = "lumen-update-";
+
+/// The temp folder of one release's download: the version and the start of the asset's digest, so a
+/// partial file is only ever continued for the very same file.
+pub fn download_dir_name(version: &str, digest_hex: &str) -> String {
+    format!("{DOWNLOAD_DIR_PREFIX}{version}-{}", &digest_hex[..digest_hex.len().min(12)])
+}
+
+/// A download folder from an earlier launch that can go: the version it holds is not newer than the
+/// one running (it was installed, or is older), or it is a leftover of the old per-process naming.
+pub fn stale_download_dir(name: &str, current: &str) -> bool {
+    if name.starts_with("coucou-update-") {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix(DOWNLOAD_DIR_PREFIX) else { return false };
+    let version = rest.split('-').next().unwrap_or("");
+    !is_newer(version, current)
+}
+
+/// How the installer's process ended, while Lumen was still alive to see it (a successful NSIS update
+/// closes Lumen itself, so reaching here means it did not finish, or it finished without needing that).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallerOutcome {
+    Done,
+    Cancelled,
+    Failed,
+}
+
+pub fn installer_outcome(kind: InstallKind, code: Option<i32>) -> InstallerOutcome {
+    match (kind, code) {
+        (InstallKind::Setup, Some(0)) => InstallerOutcome::Done,
+        // NSIS: 1 is "cancelled by the user", 2 "aborted by the script".
+        (InstallKind::Setup, Some(1)) => InstallerOutcome::Cancelled,
+        // MSI: success, success with a restart pending, restart started; 1602 is "user cancelled".
+        (InstallKind::Msi, Some(0 | 3010 | 1641)) => InstallerOutcome::Done,
+        (InstallKind::Msi, Some(1602)) => InstallerOutcome::Cancelled,
+        _ => InstallerOutcome::Failed,
+    }
+}
+
+/// Whether Lumen waits for the installer to end. The NSIS setup closes the running Lumen itself, so it
+/// is waited for (a cancel or a failure is then reported). Windows Installer does not: with Lumen still
+/// running it shows a "files in use" dialog, so for the MSI Lumen quits right after starting it.
+pub fn waits_for_installer(kind: InstallKind) -> bool {
+    !matches!(kind, InstallKind::Msi)
+}
+
+pub const MSG_DIGEST_MISMATCH: &str = "O arquivo baixado não é o que o GitHub publicou para esta versão. Apaguei o download e nada foi instalado.";
+pub const MSG_INSTALLER_CANCELLED: &str = "A instalação foi cancelada. O Lumen continua na versão atual.";
+pub const MSG_INSTALLER_FAILED: &str = "O instalador não terminou. O Lumen continua na versão atual.";
+pub const MSG_DOWNLOAD_INTERRUPTED: &str = "O download foi interrompido. O que já foi baixado fica guardado e continua de onde parou.";
+
 // ── How this copy was installed ───────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -677,12 +794,13 @@ pub async fn check(app: &AppHandle, manual: bool) {
 
 // ── Install (Windows) ─────────────────────────────────────────────────────────
 
-/// Old downloads left in the temp folder by an update that ran: Coucou quits
-/// before the installer is done with its file, so they go at the next launch.
+/// Download folders left in the temp folder by an earlier launch: the installer's file is still in use
+/// when Lumen quits, so what is done with goes at the next launch. A partial download of a version
+/// that is still newer than this one stays, so "Tentar de novo" can continue it.
 fn remove_old_downloads() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with("coucou-update-") {
+        if stale_download_dir(&entry.file_name().to_string_lossy(), current_version()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -709,13 +827,14 @@ pub fn install(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         match run(&app, &release, kind).await {
             Ok(()) => {
-                crate::log::line(format!("update: running the {kind:?} installer for {}, quitting", release.version));
+                crate::log::line(format!("update: the {kind:?} installer for {} finished, quitting", release.version));
                 set_phase(&app, Phase::Installing);
-                // Long enough for the card to say so; the installer closes a Coucou still open.
+                // Long enough for the card to say so; the installer starts Lumen again.
                 tokio::time::sleep(Duration::from_millis(1200)).await;
                 app.exit(0);
             }
             Err(message) => {
+                // The running version stays: the card says so and offers "Tentar de novo".
                 crate::log::line(format!("update: failed: {message}"));
                 set_phase(&app, Phase::Error { message });
             }
@@ -733,58 +852,181 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
     if asset.size == 0 || asset.size > MAX_INSTALLER {
         return Err(t("The download isn't the file GitHub published for this version, so nothing was installed."));
     }
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("coucou-update-{}-{nonce}", std::process::id()));
+    // The same folder for the same file, so an interrupted download (or a retry) continues where it stopped.
+    let dir = std::env::temp_dir().join(download_dir_name(&release.version, &expected));
     std::fs::create_dir_all(&dir).map_err(|_| t("The download failed. Try again, or get the new version on GitHub."))?;
     let path = dir.join(&asset.name);
+    let partial = dir.join(format!("{}.partial", asset.name));
 
-    let got = download(app, asset, &path).await.inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&dir);
-    })?;
-    set_phase(app, Phase::Verifying);
-    if got != expected {
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(t("The download isn't the file GitHub published for this version, so nothing was installed."));
+    // A whole, checked file from an attempt whose installer did not finish: no new download.
+    let mut have_file = false;
+    if path.is_file() {
+        have_file = hash_file(&path).is_ok_and(|h| digest_matches(&expected, &h));
+        if !have_file {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    if !have_file {
+        let got = download(app, asset, &partial).await?;
+        set_phase(app, Phase::Verifying);
+        if !digest_matches(&expected, &got) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(MSG_DIGEST_MISMATCH.to_string());
+        }
+        std::fs::rename(&partial, &path).map_err(|_| t("Windows blocked the installer. Get the new version from its release page instead."))?;
     }
 
     let system_root = std::env::var("SystemRoot").ok();
     let (program, args) = installer_command(kind, &path, system_root.as_deref())
         .ok_or_else(|| t("The download failed. Try again, or get the new version on GitHub."))?;
-    std::process::Command::new(program).args(args).spawn().map_err(|err| {
+    // The installer is not Lumen's helper: it is not put in the Job Object, so it outlives Lumen.
+    let mut child = std::process::Command::new(program).args(args).spawn().map_err(|err| {
         crate::log::line(format!("update: could not start the installer: {err}"));
         t("Windows blocked the installer. Get the new version from its release page instead.")
     })?;
-    Ok(())
+    set_phase(app, Phase::Installing);
+    if !waits_for_installer(kind) {
+        // MSI: Lumen must be gone for msiexec to replace the files.
+        return Ok(());
+    }
+    // Waits for the installer without polling. A successful update closes Lumen from outside, so what
+    // comes back here is an installer that was cancelled or failed: the running version stays.
+    let status = tauri::async_runtime::spawn_blocking(move || child.wait()).await;
+    let code = status.ok().and_then(Result::ok).and_then(|s| s.code());
+    crate::log::line(format!("update: the installer ended with code {code:?}"));
+    match installer_outcome(kind, code) {
+        InstallerOutcome::Done => Ok(()),
+        InstallerOutcome::Cancelled => Err(MSG_INSTALLER_CANCELLED.to_string()),
+        InstallerOutcome::Failed => Err(MSG_INSTALLER_FAILED.to_string()),
+    }
 }
 
-/// Streams the asset to `path` from GitHub only, hashing as it comes, with the
-/// progress on the card. Returns the SHA-256 of exactly `asset.size` bytes.
-async fn download(app: &AppHandle, asset: &Asset, path: &Path) -> Result<String, String> {
+/// SHA-256 (hex) of a file already on disk.
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    hash_into(&mut ctx, path)?;
+    Ok(hex(ctx.finish().as_ref()))
+}
+
+fn hash_into(ctx: &mut ring::digest::Context, path: &Path) -> std::io::Result<()> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        ctx.update(&buf[..n]);
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Up to this many automatic resumes in one attempt; after that the card offers "Tentar de novo".
+const MAX_RESUMES: u32 = 3;
+
+enum Step {
+    /// The connection dropped or GitHub answered oddly: the partial file stays, ask for the rest.
+    Retry(String),
+    Fatal(String),
+}
+
+/// Downloads the asset to `partial` from GitHub only, continuing a partial file with a `Range` request,
+/// and returns the SHA-256 of exactly `asset.size` bytes.
+async fn download(app: &AppHandle, asset: &Asset, partial: &Path) -> Result<String, String> {
+    let mut attempt = 0;
+    loop {
+        match download_once(app, asset, partial).await {
+            Ok(hash) => return Ok(hash),
+            Err(Step::Fatal(message)) => return Err(message),
+            Err(Step::Retry(why)) => {
+                crate::log::line(format!("update: download interrupted ({why}), attempt {attempt}"));
+                if attempt >= MAX_RESUMES {
+                    return Err(MSG_DOWNLOAD_INTERRUPTED.to_string());
+                }
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
+            }
+        }
+    }
+}
+
+async fn download_once(app: &AppHandle, asset: &Asset, partial: &Path) -> Result<String, Step> {
     use std::io::Write;
-    let failed = || t("The download failed. Try again, or get the new version on GitHub.");
+    let failed = || Step::Fatal(t("The download failed. Try again, or get the new version on GitHub."));
+    let blocked = || Step::Fatal(t("Windows blocked the installer. Get the new version from its release page instead."));
     if !allowed_url(&asset.url) {
         return Err(failed());
     }
-    let mut response = github_client(Duration::from_secs(900))?
+    let have = std::fs::metadata(partial).map(|m| m.len()).unwrap_or(0);
+    let mut from = match resume_plan(have, asset.size) {
+        Resume::Complete => return hash_file(partial).map_err(|_| failed()),
+        Resume::From(n) => n,
+        Resume::Fresh => 0,
+    };
+
+    let mut request = github_client(Duration::from_secs(900))
+        .map_err(Step::Fatal)?
         .get(&asset.url)
-        .header("Accept", "application/octet-stream")
-        .send()
-        .await
-        .map_err(|_| failed())?;
-    if response.status().as_u16() != 200 || response.url().scheme() != "https" || !allowed_host(response.url().host_str()) {
+        .header("Accept", "application/octet-stream");
+    if from > 0 {
+        request = request.header("Range", format!("bytes={from}-"));
+    }
+    let mut response = request.send().await.map_err(|e| Step::Retry(e.to_string()))?;
+    if response.url().scheme() != "https" || !allowed_host(response.url().host_str()) {
         return Err(failed());
     }
-    let mut out = std::fs::File::create(path).map_err(|_| failed())?;
+    let code = response.status().as_u16();
+    let mut append = false;
+    if from > 0 {
+        let content_range = response.headers().get("content-range").and_then(|v| v.to_str().ok());
+        match range_reply(code, content_range, from, asset.size) {
+            RangeReply::Append => append = true,
+            RangeReply::Restart => {
+                if code == 416 {
+                    // The partial no longer fits the file: drop it and ask again from the start.
+                    let _ = std::fs::remove_file(partial);
+                    return Err(Step::Retry("range not satisfiable".to_string()));
+                }
+                // The server ignored Range: it sends the whole file, so start over.
+                from = 0;
+            }
+            RangeReply::Failed => return Err(Step::Retry(format!("HTTP {code}"))),
+        }
+    } else if code != 200 {
+        return Err(if code >= 500 { Step::Retry(format!("HTTP {code}")) } else { failed() });
+    }
+
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut got: u64 = 0;
+    let mut out = if append {
+        hash_into(&mut hash, partial).map_err(|_| failed())?;
+        std::fs::OpenOptions::new().append(true).open(partial).map_err(|_| blocked())?
+    } else {
+        std::fs::File::create(partial).map_err(|_| blocked())?
+    };
+    let mut got: u64 = from;
     let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            // The connection dropped: what was written stays, and the next try asks for the rest.
+            Err(e) => {
+                let _ = out.flush();
+                return Err(Step::Retry(e.to_string()));
+            }
+        };
         got += chunk.len() as u64;
         if got > asset.size {
-            return Err(t("The download isn't the file GitHub published for this version, so nothing was installed."));
+            drop(out);
+            let _ = std::fs::remove_file(partial);
+            return Err(Step::Fatal(t("The download isn't the file GitHub published for this version, so nothing was installed.")));
         }
         // Defender holding or removing the file shows up here.
-        out.write_all(&chunk).map_err(|_| t("Windows blocked the installer. Get the new version from its release page instead."))?;
+        out.write_all(&chunk).map_err(|_| blocked())?;
         hash.update(&chunk);
         if last_emit.elapsed() > Duration::from_millis(250) {
             last_emit = std::time::Instant::now();
@@ -794,9 +1036,9 @@ async fn download(app: &AppHandle, asset: &Asset, path: &Path) -> Result<String,
     out.flush().map_err(|_| failed())?;
     drop(out);
     if got != asset.size {
-        return Err(failed());
+        return Err(Step::Retry(format!("ended at {got} of {} bytes", asset.size)));
     }
-    Ok(hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(hash.finish().as_ref()))
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -1161,5 +1403,100 @@ mod tests {
         }).unwrap()).unwrap();
         assert_eq!(round.snoozed_version.as_deref(), Some("0.6.0"));
         assert_eq!(round.asked_at, Some(7));
+    }
+    #[test]
+    fn a_partial_download_is_continued_only_when_it_fits() {
+        assert_eq!(resume_plan(0, 1000), Resume::Fresh);
+        assert_eq!(resume_plan(400, 1000), Resume::From(400));
+        assert_eq!(resume_plan(999, 1000), Resume::From(999));
+        assert_eq!(resume_plan(1000, 1000), Resume::Complete);
+        assert_eq!(resume_plan(1001, 1000), Resume::Fresh);
+    }
+
+    #[test]
+    fn content_range_is_read_strictly() {
+        assert_eq!(parse_content_range("bytes 400-999/1000"), Some((400, 999, 1000)));
+        assert_eq!(parse_content_range(" bytes 0-0/1 "), Some((0, 0, 1)));
+        for bad in ["", "bytes */1000", "bytes 400-999/*", "bytes 999-400/1000", "bytes 0-1000/1000", "items 0-1/2", "bytes 0-1"] {
+            assert_eq!(parse_content_range(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_range_answer_is_appended_only_when_it_is_the_rest_of_the_same_file() {
+        let ok = Some("bytes 400-999/1000");
+        assert_eq!(range_reply(206, ok, 400, 1000), RangeReply::Append);
+        // Another offset, another size or a short range: not the rest of this file.
+        assert_eq!(range_reply(206, Some("bytes 0-999/1000"), 400, 1000), RangeReply::Restart);
+        assert_eq!(range_reply(206, Some("bytes 400-999/2000"), 400, 1000), RangeReply::Restart);
+        assert_eq!(range_reply(206, Some("bytes 400-700/1000"), 400, 1000), RangeReply::Restart);
+        assert_eq!(range_reply(206, None, 400, 1000), RangeReply::Restart);
+        // The server ignored Range, or the partial no longer fits: start over.
+        assert_eq!(range_reply(200, None, 400, 1000), RangeReply::Restart);
+        assert_eq!(range_reply(416, None, 400, 1000), RangeReply::Restart);
+        assert_eq!(range_reply(404, None, 400, 1000), RangeReply::Failed);
+        assert_eq!(range_reply(503, ok, 400, 1000), RangeReply::Failed);
+    }
+
+    #[test]
+    fn the_installer_runs_only_with_the_digest_github_published() {
+        let hex = "e8234a092e8fe1bf6eed0395e6db13052be8fe47413949c2b7fa368467342337";
+        assert!(digest_matches(hex, hex));
+        assert!(digest_matches(hex, &hex.to_uppercase()));
+        let mut other = hex.to_string();
+        other.replace_range(0..1, "f");
+        assert!(!digest_matches(hex, &other));
+        assert!(!digest_matches(hex, ""));
+        assert!(!digest_matches("", ""));
+        assert!(!digest_matches(&hex[..32], &hex[..32]));
+    }
+
+    #[test]
+    fn the_digest_of_a_file_on_disk_is_the_sha256_of_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("lumen-update-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("abc.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        // SHA-256("abc"), from FIPS 180-2.
+        assert_eq!(hash_file(&file).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        // A resumed hash (the partial first, then the rest) is the same as the whole.
+        let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+        std::fs::write(&file, b"ab").unwrap();
+        hash_into(&mut ctx, &file).unwrap();
+        ctx.update(b"c");
+        assert_eq!(hex(ctx.finish().as_ref()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_folders_are_per_file_and_old_ones_go() {
+        let hex = "e8234a092e8fe1bf6eed0395e6db13052be8fe47413949c2b7fa368467342337";
+        let name = download_dir_name("0.7.60", hex);
+        assert_eq!(name, "lumen-update-0.7.60-e8234a092e8f");
+        // Newer than what runs: the partial stays, for "Tentar de novo".
+        assert!(!stale_download_dir(&name, "0.7.59"));
+        // Installed (same version) or older: it goes.
+        assert!(stale_download_dir(&name, "0.7.60"));
+        assert!(stale_download_dir(&name, "0.8.0"));
+        // The old per-process folders always go; strangers' folders are never touched.
+        assert!(stale_download_dir("coucou-update-1234-5678", "0.7.59"));
+        assert!(!stale_download_dir("something-else", "0.7.59"));
+        assert!(!stale_download_dir("lumen-notes", "0.7.59"));
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_installer_leaves_the_running_version_alone() {
+        use InstallerOutcome::*;
+        assert!(waits_for_installer(InstallKind::Setup));
+        assert!(!waits_for_installer(InstallKind::Msi));
+        assert_eq!(installer_outcome(InstallKind::Setup, Some(0)), Done);
+        assert_eq!(installer_outcome(InstallKind::Setup, Some(1)), Cancelled);
+        assert_eq!(installer_outcome(InstallKind::Setup, Some(2)), Failed);
+        assert_eq!(installer_outcome(InstallKind::Setup, None), Failed);
+        assert_eq!(installer_outcome(InstallKind::Msi, Some(0)), Done);
+        assert_eq!(installer_outcome(InstallKind::Msi, Some(3010)), Done);
+        assert_eq!(installer_outcome(InstallKind::Msi, Some(1602)), Cancelled);
+        assert_eq!(installer_outcome(InstallKind::Msi, Some(1603)), Failed);
+        assert_eq!(installer_outcome(InstallKind::Msi, Some(1618)), Failed);
     }
 }

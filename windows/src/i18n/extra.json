@@ -5959,21 +5959,6 @@
       "ko": "설치 중… Coucou가 꺼졌다가 알아서 돌아와요.",
       "ja": "インストール中… Coucou は閉じて、自動で戻ってきます。"
     },
-    "The update didn't go through": {
-      "zh-Hans": "更新未完成",
-      "hi": "अपडेट पूरा नहीं हुआ",
-      "es": "La actualización no se completó",
-      "ar": "لم يكتمل التحديث",
-      "fr": "La mise à jour n’a pas abouti",
-      "bn": "আপডেট সম্পন্ন হয়নি",
-      "pt-BR": "A atualização não foi concluída",
-      "ru": "Обновление не удалось",
-      "id": "Pembaruan tidak berhasil",
-      "de": "Das Update hat nicht geklappt",
-      "tr": "Güncelleme tamamlanamadı",
-      "ko": "업데이트가 안 됐어요",
-      "ja": "アップデートできませんでした"
-    },
     "Install {version}": {
       "zh-Hans": "安装 {version}",
       "hi": "{version} इंस्टॉल करें",
@@ -10203,6 +10188,12 @@
     },
     "Coucou could not find this T3 account.": {
       "pt-BR": "Não encontrei essa conta do T3."
+    },
+    "Clipboard history": {
+      "pt-BR": "Área de transferência"
+    },
+    "Copy text from the screen": {
+      "pt-BR": "Copiar texto da tela"
     }
   }
 }

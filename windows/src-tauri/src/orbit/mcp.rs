@@ -196,6 +196,7 @@ impl StdioTransport {
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = cmd.spawn().map_err(|_| OrbitError::Offline)?;
+        crate::platform::job::adopt_tokio(&child);
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(OrbitError::Offline);
         };

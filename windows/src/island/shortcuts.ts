@@ -7,7 +7,7 @@
 // island has the keyboard: it takes it for the chat, and when a global
 // shortcut opens it.
 
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge, onEvent, type OcrResult } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
 import { cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
 import { Sound } from "../core/sound";
@@ -151,6 +151,17 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
       host.flyOutOrHome();
       break;
 
+    case "clipboardHistory":
+      resume();
+      host.alert("clipboard");
+      break;
+
+    case "ocrScreen":
+      resume();
+      if (State.mode === "expanded") host.collapse();
+      void Bridge.ocrBegin();
+      break;
+
     case "captureScreen":
       resume();
       if (State.mode === "expanded") host.collapse();
@@ -230,6 +241,13 @@ export function registerShortcutHandlers(host: ShortcutHost, resume: () => void)
     Sound.play("gulp");
     host.emote("surprised");
     host.alert("capture");
+  });
+  void onEvent<OcrResult>("ocr-result", (result) => {
+    resume();
+    State.ocrResult = result;
+    Sound.play(result.ok ? "gulp" : "error");
+    host.emote(result.ok ? "happy" : "annoyed");
+    host.alert("ocr");
   });
   void onEvent<null>("capture-empty", () => {
     Sound.play("error");

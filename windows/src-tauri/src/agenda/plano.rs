@@ -199,7 +199,7 @@ mod tests {
     }
 
     fn ev(id: &str, start: (i64, i64), end: (i64, i64)) -> AgendaEvent {
-        AgendaEvent { id: id.into(), source: "google", title: "Sintético".into(), start_ms: at(start.0, start.1), end_ms: at(end.0, end.1), all_day: false, tz: None }
+        AgendaEvent { id: id.into(), source: "google", title: "Sintético".into(), start_ms: at(start.0, start.1), end_ms: at(end.0, end.1), all_day: false, tz: None, link: None }
     }
 
     fn tasks(n: usize, minutes: i64) -> Vec<PlanTask> {
