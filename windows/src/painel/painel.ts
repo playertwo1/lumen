@@ -146,6 +146,8 @@ interface PainelState {
   proposals: Proposta[];
   flashText: string;
   flashUndo: (() => void) | null;
+  /** O MailCraft está sendo reaberto com o canal de controle (o botão do aviso fica desativado). */
+  restarting: boolean;
   /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
   shownFor: string | null;
   agentsKey: string;
@@ -186,6 +188,7 @@ function initialState(): PainelState {
     proposals: [],
     flashText: "",
     flashUndo: null,
+    restarting: false,
     shownFor: null,
     agentsKey: "",
     pillsKey: "",
@@ -405,8 +408,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     flash.append(st.flashText);
     if (st.flashUndo) {
       const undo = st.flashUndo;
-      flash.append(h("button", { type: "button", class: "pn-link", text: t("Undo"), onclick: () => undo() }));
+      flash.append(h("button", { type: "button", class: "pn-btn plain", text: "Restaurar", onclick: () => undo() }));
     }
+    // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
+    if (st.flashText.includes("--control") || st.restarting) {
+      const fix = actionButton(st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle", () => void restartMailCraft(), "primary", undefined, st.restarting);
+      flash.append(" ", fix);
+    }
+  }
+
+  async function restartMailCraft() {
+    if (st.restarting) return;
+    st.restarting = true;
+    drawFlash();
+    let failure = "";
+    try {
+      await MailBridge.restartMailCraft();
+    } catch (err) {
+      failure = String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, "");
+    }
+    if (!shown) return;
+    st.restarting = false;
+    if (failure) return setFlash(failure);
+    setFlash("MailCraft reaberto com controle. Já dá para excluir.");
+    await refresh();
   }
 
   function drawTabs() {
@@ -499,28 +524,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return b;
   }
 
-  /**
-   * "Excluir" pede o segundo clique, como o do Hub: o primeiro arma o botão ("Excluir?"), o segundo
-   * move a mensagem para Excluídos (dá para desfazer). Sair do botão desarma.
-   */
+  /** "Excluir" age no primeiro clique: a mensagem vai para Excluídos e o aviso traz o "Restaurar". */
   function deleteButton(run: () => void): HTMLButtonElement {
-    const label = h("span", { text: t("Delete e-mail") });
-    const b = h("button", { type: "button", class: "pn-btn danger" }, svg(PATHS.trash, 16, { stroke: 1.8 }), label);
-    b.addEventListener("click", () => {
-      if (!b.classList.contains("armed")) {
-        b.classList.add("armed");
-        label.textContent = t("Delete e-mail?");
-        return;
-      }
-      b.classList.remove("armed");
-      label.textContent = t("Delete e-mail");
-      run();
-    });
-    b.addEventListener("blur", () => {
-      b.classList.remove("armed");
-      label.textContent = t("Delete e-mail");
-    });
-    return b as HTMLButtonElement;
+    return h("button", { type: "button", class: "pn-btn danger", onclick: run }, svg(PATHS.trash, 16, { stroke: 1.8 }), h("span", { text: t("Delete e-mail") })) as HTMLButtonElement;
   }
 
   // ── Conversas ──
