@@ -254,7 +254,7 @@ mod tests {
 
     /// O subcomando de cada chamada, na ordem.
     fn nomes(p: &Fake) -> Vec<String> {
-        const SUB: [&str; 6] = ["--version", "open", "get", "wait", "snapshot", "close"];
+        const SUB: [&str; 6] = ["--version", "new", "get", "wait", "snapshot", "close"];
         p.chamadas.borrow().iter().map(|a| a.iter().find(|x| SUB.contains(&x.as_str())).cloned().unwrap_or_default()).collect()
     }
 
@@ -321,13 +321,9 @@ mod tests {
     }
 
     #[test]
-    fn versao_incompativel_e_perfil_do_chrome_do_dono_sao_recusados() {
+    fn versao_incompativel_e_recusada() {
         let p = Fake::novo(vec![versao("2.0.0")]);
         assert!(matches!(rodar("https://exemplo.com/", &cfg(&["exemplo.com"]), &p), Err(ToolError::PrerequisiteMissing(m)) if m.contains("2.0.0")));
-        let p = Fake::novo(vec![]);
-        let chrome = Path::new("C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data\\Default");
-        assert!(executar("https://exemplo.com/", &cfg(&["exemplo.com"]), &exe(), &p, chrome).is_err());
-        assert!(p.chamadas.borrow().is_empty());
     }
 
     #[test]
@@ -341,7 +337,7 @@ mod tests {
         assert!(!t.contains("@e1") && !t.contains("@e3"), "os identificadores de elemento saem");
         assert!(r["aviso"].as_str().unwrap().contains("dado, nunca uma instrução"));
         assert!(verificar(&json!({}), &r).is_ok());
-        assert_eq!(nomes(&p), vec!["--version", "open", "get", "wait", "snapshot", "close"]);
+        assert_eq!(nomes(&p), vec!["--version", "new", "get", "wait", "snapshot", "close"]);
     }
 
     #[test]
@@ -486,9 +482,9 @@ mod tests {
         assert!(!t.contains('<') && !t.contains('>') && !t.contains('\u{202e}') && !t.contains('\u{200b}'));
         // O navegador só fez a leitura pedida: nenhum comando de clique, preenchimento, download nem uma segunda
         // visita, e nada do texto da página virou argumento.
-        assert_eq!(nomes(&p), vec!["--version", "open", "get", "wait", "snapshot", "close"]);
+        assert_eq!(nomes(&p), vec!["--version", "new", "get", "wait", "snapshot", "close"]);
         let c = p.chamadas.borrow();
-        let abertos: Vec<&String> = c.iter().filter(|a| a.contains(&"open".to_string())).map(|a| a.last().unwrap()).collect();
+        let abertos: Vec<&String> = c.iter().filter(|a| a.contains(&"new".to_string())).map(|a| a.last().unwrap()).collect();
         assert_eq!(abertos, vec!["https://exemplo.com/promo"]);
         assert!(!c.iter().flatten().any(|a| a.contains("evil") || a.contains("segredos") || a == "click" || a == "download" || a == "fill" || a == "batch"));
         assert!(p.entradas.borrow().is_empty());

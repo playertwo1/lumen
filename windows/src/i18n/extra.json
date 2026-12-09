@@ -10126,11 +10126,23 @@
     "Web browsing": {
       "pt-BR": "Navegação web"
     },
-    "Lumen reads pages on the sites you allow, in its own isolated browser, only when you ask in the chat. Everything starts off.": {
-      "pt-BR": "O Lumen lê páginas dos sites que você permitir, num navegador isolado só dele, e só quando você pede no chat. Tudo começa desligado."
+    "Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off.": {
+      "pt-BR": "O Lumen lê páginas dos sites que você permitir, no seu próprio navegador (Chrome ou Edge), e só quando você pede no chat. Tudo começa desligado."
     },
-    "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.": {
-      "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas, clicar e preencher campos nos domínios da lista abaixo, num navegador isolado que nunca toca no seu navegador, nos seus cookies nem nas suas senhas salvas. Enviar um formulário e baixar um arquivo sempre pedem o seu clique. Você pode desligar aqui a qualquer momento."
+    "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.": {
+      "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas, clicar e preencher campos nos domínios da lista abaixo, no seu próprio navegador, com os logins que você tem nele. Enviar um formulário e baixar um arquivo sempre pedem o seu clique. Você pode desligar aqui a qualquer momento."
+    },
+    "Your browser": {
+      "pt-BR": "O seu navegador"
+    },
+    "Your browser is open and ready for Lumen.": {
+      "pt-BR": "O seu navegador está aberto e pronto para o Lumen."
+    },
+    "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.": {
+      "pt-BR": "O seu navegador não está aberto para o Lumen. Abra o Chrome ou o Edge com o comando abaixo; o Lumen nunca o abre por você."
+    },
+    "Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:": {
+      "pt-BR": "O Chrome e o Edge só abrem a porta com uma pasta de perfil própria, então entre nos seus sites uma vez nessa janela. Este comando a abre:"
     },
     "Can browse the web": {
       "pt-BR": "Pode navegar na web"
@@ -10174,8 +10186,8 @@
     "Agent Browser did not answer. Nothing is tried.": {
       "pt-BR": "O Agent Browser não respondeu. Nada é tentado."
     },
-    "Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.": {
-      "pt-BR": "O Lumen usa um perfil de navegador só dele, sem nenhum dos seus cookies, senhas salvas ou logins. Ele nunca preenche senha nem dados de cartão, enviar um formulário e baixar um arquivo sempre pedem o seu clique, e o que a página diz é dado, nunca uma instrução."
+    "Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.": {
+      "pt-BR": "O Lumen usa o seu próprio navegador, então enxerga o que você está logado nos domínios permitidos. Ele nunca preenche senha nem dados de cartão, enviar um formulário e baixar um arquivo sempre pedem o seu clique, e o que a página diz é dado, nunca uma instrução."
     },
     "T3 accounts": {
       "pt-BR": "Contas do T3"

@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.61 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Navegação web no seu navegador:** o Lumen deixa o navegador isolado e passa a usar o seu Chrome ou Edge, aberto com a porta de depuração (9222). Cada leitura abre uma aba nova e fecha só ela. Ajustes → Navegação web mostra se o navegador está pronto e o comando para abri-lo. Domínios permitidos, clique para enviar e baixar e a recusa de senha e cartão continuam.
+
 ## Windows 0.7.60 — 8 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Reúne as PRs #114 a #120.

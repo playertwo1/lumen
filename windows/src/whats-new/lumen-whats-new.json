@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.7.61",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Navegação no seu navegador" },
+          "detail": { "pt-BR": "O Lumen lê páginas no seu Chrome ou Edge; veja o comando em Ajustes → Navegação web." }
+        }
+      ]
+    },
+    {
       "version": "0.7.60",
       "items": [
         {
