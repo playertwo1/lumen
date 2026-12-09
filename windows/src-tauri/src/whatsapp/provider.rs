@@ -522,6 +522,42 @@ impl Provider {
         }
     }
 
+    /// Os bytes da foto, figurinha ou áudio de uma mensagem para o painel, até `max_bytes`. GOWA:
+    /// `GET /message/{id}/download?phone={chat}` manda o gateway baixar a mídia (para a pasta
+    /// `statics` dele, não para o disco do Lumen) e dizer onde; o arquivo é então lido do próprio
+    /// gateway, em `/statics/…`. A ponte pessoal usa a rota de leitura de mídia dela. Orbit e
+    /// OpenWA recusam. Só leitura: nada é enviado a ninguém.
+    pub async fn media(&self, chat: &str, message_id: &str, max_bytes: u64) -> Result<Vec<u8>, WaError> {
+        match self {
+            Provider::Pessoal { .. } => self.bridge_media(chat, message_id, max_bytes).await,
+            Provider::Gowa { http, device } => {
+                let path = format!("/message/{}/download", path_component(message_id));
+                let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("phone", chat.to_string())], None).await?;
+                let file = gowa::media_path(&data).ok_or_else(|| WaError::Refused("sem arquivo de mídia".into()))?;
+                let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
+                let (bytes, code) = http.call_capped(Method::GET, &file, &[], None, Duration::from_secs(60), cap).await?;
+                if code != 200 {
+                    return Err(WaError::Refused(format!("HTTP {code}")));
+                }
+                Ok(bytes)
+            }
+            _ => Err(WaError::Refused("sem leitura de mídia".into())),
+        }
+    }
+
+    /// As conversas do gateway (jid, nome, última mensagem em ms), até `limit` (GOWA aceita 100,
+    /// a ponte 200), sem filtro de idade. OpenWA não tem a lista.
+    pub async fn chat_list(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
+        match self {
+            Provider::Gowa { http, device } => {
+                let data = Self::gowa_scoped(http, device, Method::GET, "/chats", &[("limit", limit.clamp(1, 100).to_string())], None).await?;
+                Ok(gowa::chats(&data))
+            }
+            Provider::Orbit { .. } | Provider::Pessoal { .. } => self.bridge_chats(limit).await,
+            Provider::Openwa { .. } => Err(WaError::Refused("sem lista de conversas".into())),
+        }
+    }
+
     /// Cria na ponte pessoal o **rascunho** de uma mensagem de texto (J2.4): `POST /api/sends`. Não
     /// envia nada: a ponte guarda o rascunho por 1 h e o Approval Gate manda só depois que o dono
     /// aprova lá. `rationale` é um texto fixo do Lumen, nunca conteúdo de conversa.
@@ -834,6 +870,68 @@ mod tests {
         let (base, _rx) = capturing_bridge("200 OK", "{}");
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
         assert!(matches!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused(_))));
+    }
+
+    const GOWA_DEVICES: &str = r#"{"code":"SUCCESS","results":[{"id":"d1","state":"logged_in","jid":"5500000000002:1@s.whatsapp.net"}]}"#;
+    const CHAT: &str = "5500000000001@s.whatsapp.net";
+
+    #[test]
+    fn gowa_media_asks_the_download_route_then_reads_the_file_from_the_gateway_itself() {
+        // O link do arquivo nomeia outro host: só o caminho vale, e o arquivo vem do gateway configurado.
+        let (base, seen) = fake_bridge(
+            vec![
+                ("/devices", "200 OK", GOWA_DEVICES),
+                ("/message/M1/download", "200 OK", r#"{"code":"SUCCESS","results":{"media_type":"audio","file_url":"http://outro-host.example:9/statics/media/x/a.ogg","file_size":8}}"#),
+                ("/statics/media/x/a.ogg", "200 OK", "OggS-bytes"),
+            ],
+            3,
+        );
+        let provider = Provider::new(Kind::Gowa, base, None).unwrap();
+        let bytes = block_on(provider.media(CHAT, "M1", 1024)).unwrap();
+        assert_eq!(bytes, b"OggS-bytes");
+        let targets: Vec<String> = seen.try_iter().collect();
+        assert_eq!(targets[0], "/devices");
+        assert_eq!(targets[1], "/message/M1/download?phone=5500000000001%40s.whatsapp.net&device_id=d1");
+        assert_eq!(targets[2], "/statics/media/x/a.ogg");
+    }
+
+    #[test]
+    fn gowa_media_refuses_an_answer_without_a_file_under_statics_and_a_file_over_the_ceiling() {
+        let (base, _seen) = fake_bridge(
+            vec![
+                ("/devices", "200 OK", GOWA_DEVICES),
+                ("/message/M2/download", "200 OK", r#"{"code":"SUCCESS","results":{"file_path":"../../etc/passwd"}}"#),
+                ("/message/M3/download", "404 Not Found", r#"{"code":"NOT_FOUND"}"#),
+            ],
+            3,
+        );
+        let provider = Provider::new(Kind::Gowa, base, None).unwrap();
+        assert!(matches!(block_on(provider.media(CHAT, "M2", 1024)), Err(WaError::Refused(_))));
+        assert_eq!(block_on(provider.media(CHAT, "M3", 1024)), Err(WaError::Refused("NOT_FOUND".into())));
+        // Orbit e OpenWA não leem mídia.
+        let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
+        assert!(matches!(block_on(orbit.media(CHAT, "M1", 1024)), Err(WaError::Refused(_))));
+        let openwa = Provider::new(Kind::Openwa, closed_port(), None).unwrap();
+        assert!(matches!(block_on(openwa.media(CHAT, "M1", 1024)), Err(WaError::Refused(_))));
+    }
+
+    #[test]
+    fn gowa_lists_up_to_100_chats_without_an_age_filter() {
+        let (base, seen) = fake_bridge(
+            vec![
+                ("/devices", "200 OK", GOWA_DEVICES),
+                ("/chats", "200 OK", r#"{"code":"SUCCESS","results":{"data":[{"jid":"5500000000001@s.whatsapp.net","name":"Contato Teste","last_message_time":"2020-01-01T10:00:00Z"},{"jid":"120363000000000001@g.us","name":"Grupo Teste","last_message_time":"2019-01-01T10:00:00Z"}]}}"#),
+            ],
+            2,
+        );
+        let provider = Provider::new(Kind::Gowa, base, None).unwrap();
+        let chats = block_on(provider.chat_list(500)).unwrap();
+        assert_eq!(chats.len(), 2, "conversas de 2019 e 2020 também entram");
+        assert_eq!(chats[0].1, "Contato Teste");
+        let targets: Vec<String> = seen.try_iter().collect();
+        assert_eq!(targets[1], "/chats?limit=100&device_id=d1", "o teto do GOWA é 100");
+        let openwa = Provider::new(Kind::Openwa, closed_port(), None).unwrap();
+        assert!(matches!(block_on(openwa.chat_list(100)), Err(WaError::Refused(_))));
     }
 
     #[test]

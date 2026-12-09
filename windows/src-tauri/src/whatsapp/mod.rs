@@ -474,6 +474,7 @@ fn stop(forget: bool) {
     c.backfilled = false;
     c.last_webhook = None;
     c.naming.clear();
+    *panel_cache() = PanelCache::default();
     c.failures = 0;
     c.down = false;
     c.sending = false;
@@ -1268,12 +1269,280 @@ pub fn whatsapp_install(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+// ── O painel grande: todas as conversas e a conversa aberta ───────────────────
+//
+// A lista vem do gateway (até 100 conversas, sem filtro de idade) e a conversa aberta é lida de
+// novo a cada pedido do painel; nada roda sozinho aqui: quem pede é a página, com o painel aberto.
+// Texto de mensagem só passa pela memória (nada em log nem em arquivo).
+
+/// Quantas conversas a lista do painel mostra.
+pub const PANEL_CHATS: usize = 100;
+/// Quantas mensagens da conversa aberta o painel lê e mostra.
+pub const PANEL_MESSAGES: usize = 50;
+/// Quantas conversas sem prévia ganham a última mensagem por pedido da lista (uma chamada cada).
+const PREVIEWS_PER_CALL: usize = 20;
+
+/// Uma linha da lista de conversas do painel.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRow {
+    pub id: String,
+    pub name: String,
+    pub is_group: bool,
+    /// Milissegundos desde 1970 da última atividade.
+    pub last_activity: i64,
+    pub unread: u32,
+    /// A última mensagem conhecida (para a prévia); `None` quando ainda não foi lida.
+    pub last: Option<Message>,
+}
+
+/// A conversa aberta no painel: as últimas mensagens, as mais antigas primeiro.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationView {
+    pub id: String,
+    pub name: String,
+    pub is_group: bool,
+    pub messages: Vec<Message>,
+}
+
+type Previews = std::collections::HashMap<String, Message>;
+
+/// O que a lista do gateway e as últimas mensagens lidas ficam guardando, só em memória.
+#[derive(Default)]
+struct PanelCache {
+    chats: Vec<(String, String, i64)>,
+    previews: Previews,
+}
+
+static PANEL_CACHE: LazyLock<Mutex<PanelCache>> = LazyLock::new(|| Mutex::new(PanelCache::default()));
+
+fn panel_cache() -> MutexGuard<'static, PanelCache> {
+    PANEL_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Junta a lista do gateway com o que a caixa já sabe (não lidas, última mensagem, nomes): a mais
+/// recente primeiro, sem as ignoradas nem o que não é conversa (Status, canais), no máximo `limit`.
+pub fn merge_rows(list: &[(String, String, i64)], inbox: &Inbox, previews: &Previews, filters: &Filters, limit: usize) -> Vec<ChatRow> {
+    let mut rows: std::collections::HashMap<String, ChatRow> = std::collections::HashMap::new();
+    for (jid, name, last_ms) in list {
+        let id = model::normalized(jid);
+        if !model::is_conversation(&id) || filters.ignored.contains(&id) {
+            continue;
+        }
+        let row = rows.entry(id.clone()).or_insert_with(|| ChatRow {
+            is_group: model::is_group(&id),
+            name: if model::unnamed(&id, name) { model::display_number(&id) } else { name.clone() },
+            id,
+            last_activity: 0,
+            unread: 0,
+            last: None,
+        });
+        row.last_activity = row.last_activity.max(*last_ms);
+    }
+    for conv in inbox.conversations.values() {
+        if !model::is_conversation(&conv.id) || filters.ignored.contains(&conv.id) {
+            continue;
+        }
+        let row = rows.entry(conv.id.clone()).or_insert_with(|| ChatRow {
+            id: conv.id.clone(),
+            name: conv.name.clone(),
+            is_group: conv.is_group,
+            last_activity: 0,
+            unread: 0,
+            last: None,
+        });
+        if model::unnamed(&conv.id, &row.name) && !model::unnamed(&conv.id, &conv.name) {
+            row.name = conv.name.clone();
+        }
+        row.unread = conv.unread;
+        row.last_activity = row.last_activity.max(conv.last_activity);
+        row.last = conv.messages.last().cloned();
+    }
+    for row in rows.values_mut() {
+        if let Some(p) = previews.get(&row.id) {
+            if row.last.as_ref().is_none_or(|l| l.date < p.date) {
+                row.last = Some(p.clone());
+            }
+            row.last_activity = row.last_activity.max(p.date);
+        }
+    }
+    let mut out: Vec<ChatRow> = rows.into_values().collect();
+    out.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
+    out.truncate(limit);
+    out
+}
+
+/// A lista das conversas para o painel: lida do gateway agora e juntada com a caixa. Se o gateway
+/// não responde, vale a última lista lida e o que a caixa já tem.
+pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
+    let (provider, gen, me) = {
+        let c = ctl();
+        if !c.should_run() {
+            return Err("O WhatsApp está desligado.".into());
+        }
+        (c.provider.clone(), c.generation, c.me.clone())
+    };
+    let Some(provider) = provider else { return Err("O WhatsApp não está ligado.".into()) };
+    let listed = provider.chat_list(PANEL_CHATS).await;
+    if let Ok(list) = &listed {
+        panel_cache().chats = list.clone();
+    }
+    // As últimas mensagens das conversas que ainda não têm prévia (só as do topo, poucas por vez).
+    let wanted: Vec<String> = if listed.is_ok() {
+        let c = ctl();
+        let cache = panel_cache();
+        merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS)
+            .into_iter()
+            .filter(|r| r.last.as_ref().is_none_or(|l| l.date + 1000 < r.last_activity))
+            .take(PREVIEWS_PER_CALL)
+            .map(|r| r.id)
+            .collect()
+    } else {
+        vec![]
+    };
+    for chat in wanted {
+        let Ok(mut latest) = provider.messages(&chat, 1, me.as_deref()).await else { continue };
+        if let Some(m) = latest.pop() {
+            panel_cache().previews.insert(model::normalized(&chat), m);
+        }
+    }
+    let c = ctl();
+    if c.generation != gen {
+        return Err("O WhatsApp foi reiniciado. Tente de novo.".into());
+    }
+    let cache = panel_cache();
+    let rows = merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS);
+    if listed.is_err() && rows.is_empty() {
+        return Err("Não consegui ler as conversas agora.".into());
+    }
+    Ok(rows)
+}
+
+/// Lê de novo as últimas mensagens da conversa (o que chegou e o que o dono mandou do celular) e as
+/// guarda na caixa como histórico: não conta como não lida nem faz o personagem reagir.
+pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> {
+    let key = model::normalized(chat);
+    let (provider, gen, me, name) = {
+        let c = ctl();
+        let Some(p) = c.provider.clone() else { return Err("O WhatsApp não está ligado.".into()) };
+        let listed = panel_cache().chats.iter().find(|(jid, _, _)| model::normalized(jid) == key).map(|(_, n, _)| n.clone());
+        (p, c.generation, c.me.clone(), listed)
+    };
+    let fetched = provider.messages(&key, PANEL_MESSAGES, me.as_deref()).await;
+    let mut c = ctl();
+    if c.generation != gen {
+        return Err("O WhatsApp foi reiniciado. Tente de novo.".into());
+    }
+    let filters = c.filters();
+    if let Ok(history) = fetched.as_ref() {
+        for message in history.iter().cloned() {
+            c.inbox.add(message, &filters, name.as_deref(), true);
+        }
+        if let Some(n) = name.as_deref().filter(|n| !model::unnamed(&key, n)) {
+            c.inbox.rename(&key, n);
+        }
+    }
+    match c.inbox.conversations.get(&key) {
+        Some(conv) => Ok(ConversationView { id: conv.id.clone(), name: conv.name.clone(), is_group: conv.is_group, messages: conv.messages.clone() }),
+        None if fetched.is_err() => Err("Não consegui ler esta conversa agora.".into()),
+        None => Err("Conversa não encontrada.".into()),
+    }
+}
+
+/// As últimas `last` mensagens da conversa na caixa, as mais antigas primeiro.
+pub fn panel_thread(chat: &str, last: usize) -> Vec<Message> {
+    let c = ctl();
+    let Some(conv) = c.inbox.conversations.get(&model::normalized(chat)) else { return vec![] };
+    let skip = conv.messages.len().saturating_sub(last);
+    conv.messages[skip..].to_vec()
+}
+
+/// O tipo de mídia da página ("image", "sticker", "audio", "voice") para a mídia de uma mensagem.
+pub fn panel_media_kind(media: &model::Media) -> Option<&'static str> {
+    match media {
+        model::Media::Image => Some("image"),
+        model::Media::Sticker => Some("sticker"),
+        model::Media::Voice { .. } => Some("voice"),
+        model::Media::Audio { .. } => Some("audio"),
+        _ => None,
+    }
+}
+
+/// Quem lê a mídia de uma mensagem da caixa: o gateway ligado. O chat e o tipo da mídia vêm da
+/// caixa, nunca da página.
+pub fn panel_media_target(chat: &str, message_id: &str) -> Option<(Arc<Provider>, String, &'static str)> {
+    let key = model::normalized(chat);
+    let c = ctl();
+    let provider = c.provider.clone()?;
+    let message = c.inbox.conversations.get(&key)?.messages.iter().find(|m| m.id == message_id)?;
+    Some((provider, key, panel_media_kind(&message.media)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn msg(id: &str, chat: &str, text: &str) -> Message {
         Message::new(id, chat, chat, text, gateway::now_ms())
+    }
+
+    fn live_msg(id: &str, chat: &str, text: &str, date: i64, from_me: bool) -> Message {
+        let mut m = Message::new(id, chat, chat, text, date);
+        m.from_me = from_me;
+        m
+    }
+
+    #[test]
+    fn the_panel_list_has_every_chat_newest_first_with_the_inbox_unread_and_previews() {
+        const A: &str = "5500000000001@s.whatsapp.net";
+        const B: &str = "5500000000003@s.whatsapp.net";
+        const G: &str = "120363000000000001@g.us";
+        let list = vec![
+            (A.to_string(), "Ana Sintetica".to_string(), 3_000),
+            (B.to_string(), "".to_string(), 1_000),
+            (G.to_string(), "Grupo Teste".to_string(), 2_000),
+            ("status@broadcast".to_string(), "Status".to_string(), 9_000),
+            ("1203@newsletter".to_string(), "Canal".to_string(), 9_500),
+            ("5500000000009@s.whatsapp.net".to_string(), "Ignorada".to_string(), 8_000),
+        ];
+        let mut inbox = Inbox::default();
+        let mut filters = Filters::default();
+        filters.ignored.insert("5500000000009@s.whatsapp.net".to_string());
+        inbox.add(live_msg("a1", A, "oi, tudo bem?", 3_000, false), &filters, None, false);
+        let mut previews = std::collections::HashMap::new();
+        previews.insert(G.to_string(), live_msg("g1", G, "reuniao amanha", 2_000, false));
+        let rows = merge_rows(&list, &inbox, &previews, &filters, 100);
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [A, G, B], "ordem pela última atividade; Status, canal e ignorada fora");
+        assert_eq!((rows[0].name.as_str(), rows[0].unread), ("Ana Sintetica", 1));
+        assert_eq!(rows[0].last.as_ref().unwrap().text, "oi, tudo bem?");
+        assert!(rows[1].is_group && rows[1].last.as_ref().unwrap().text == "reuniao amanha");
+        assert_eq!(rows[2].name, "+5500000000003", "sem nome, o número");
+        assert!(rows[2].last.is_none() && rows[2].unread == 0);
+        // Sem teto de idade: todas as que o gateway lista entram, até o limite pedido.
+        assert_eq!(merge_rows(&list, &inbox, &previews, &filters, 2).len(), 2);
+        // Uma conversa só da caixa (chegou pelo webhook e o gateway ainda não listou) também aparece.
+        let only_inbox = merge_rows(&[], &inbox, &previews, &filters, 100);
+        assert_eq!(only_inbox.len(), 1);
+        // O formato que a página recebe.
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!((json["lastActivity"].as_i64(), json["isGroup"].as_bool()), (Some(3_000), Some(false)));
+        assert_eq!(json["last"]["fromMe"], false);
+    }
+
+    #[test]
+    fn the_inbox_keeps_50_messages_for_the_open_conversation_and_what_the_phone_sent_arrives_as_mine() {
+        const A: &str = "5500000000001@s.whatsapp.net";
+        let mut inbox = Inbox::default();
+        let filters = Filters::default();
+        for n in 1..=60 {
+            inbox.add(live_msg(&format!("m{n}"), A, &format!("t{n}"), n, n % 7 == 0), &filters, None, true);
+        }
+        let conv = inbox.conversations.get(A).unwrap();
+        assert_eq!(conv.messages.len(), 50);
+        assert_eq!(conv.messages[0].id, "m11");
+        assert!(conv.messages.iter().any(|m| m.from_me), "o que o dono respondeu pelo celular entra");
+        assert_eq!(conv.unread, 0, "histórico nunca conta como não lido");
     }
 
     fn fresh_ctl() -> Ctl {

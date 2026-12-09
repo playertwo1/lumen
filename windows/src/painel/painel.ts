@@ -10,8 +10,9 @@
 // clique em "Aprovar", pelo mesmo caminho do cartão da ilha (`decide`), e nunca pelo painel sozinho.
 //
 // Desempenho: com o painel fechado, ou a ilha escondida, esta página não tem timer nem guarda texto.
-// Ao abrir, lê tudo uma vez e liga UM timer de 20 s (WhatsApp e e-mail não têm evento); ao fechar,
-// desliga e esquece o conteúdo. As sessões dos agentes vêm do estado da ilha, sem timer. Todo texto
+// Ao abrir, lê tudo uma vez e liga UM timer de 20 s (WhatsApp e e-mail não têm evento); com uma
+// conversa ao vivo escolhida na aba Conversas liga também um de 5 s que a relê (o que chegou e o que o
+// dono mandou do celular); ao fechar, desliga os dois e esquece o conteúdo. As sessões dos agentes vêm do estado da ilha, sem timer. Todo texto
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import { clear, h, svg } from "../views/dom";
@@ -23,7 +24,7 @@ import { Bridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { WHATSAPP_ID, WhatsApp, canSend, canSendNow, lastMessages, preview, previewParts, sendErrorLabel, sendReply, type WaConversation } from "../core/whatsapp";
+import { WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, type WaConversation, type WaMessage } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -64,8 +65,27 @@ import {
   type MailBody,
   type MailState,
   type PainelArea,
+  type PanelMedia,
   type PanelMessages,
+  type PanelChatRow,
+  type PanelConversation,
   type MediaEntry,
+  LIVE_CHAT_MS,
+  LIVE_MESSAGES,
+  asConversation,
+  authorHue,
+  chatTime,
+  clock,
+  filterChats,
+  groupByDay,
+  isChatList,
+  isConversation,
+  liveMediaKind,
+  mergeLive,
+  mergeMessages,
+  rowsFromView,
+  showsAuthor,
+  sortChats,
   MAX_MEDIA_DOWNLOADS,
   dropMedia,
   mediaUrl,
@@ -74,6 +94,7 @@ import {
 } from "../core/painel";
 import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { t, tl } from "../i18n/i18n";
+import type { AskResult } from "../core/ask";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
 export const REFRESH_MS = 20_000;
@@ -81,6 +102,8 @@ export const REFRESH_MS = 20_000;
 export const CLICK_GUARD_MS = 600;
 /** Quantas mensagens a triagem e o resumo leem. */
 const INBOX_LIMIT = 50;
+/** Quantas fotos e áudios da conversa ao vivo são baixados (os mais recentes). */
+const MAX_LIVE_MEDIA = 12;
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
   whatsapp: () => t("Conversations"),
@@ -166,6 +189,8 @@ interface PainelState {
   refreshKey: string;
   /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
   messagesKey: string;
+  /** A chave da lista de conversas lida do gateway. */
+  chatsKey: string;
   /** Fotos e áudios já baixados da conversa (por cartão e mensagem): só em memória, soltos ao esconder o painel. */
   media: Map<string, MediaEntry>;
   mediaQueue: Array<() => void>;
@@ -174,6 +199,17 @@ interface PainelState {
   zoomKey: string | null;
   /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
   scrollEnd: boolean;
+  /** Todas as conversas do WhatsApp lidas do gateway (null enquanto não vieram: vale o cartão pequeno). */
+  chats: PanelChatRow[] | null;
+  /** O que o dono digitou na busca do topo da lista. */
+  chatQuery: string;
+  /** A conversa ao vivo aberta, lida do gateway de novo a cada poucos segundos com o painel à mostra. */
+  liveThread: PanelConversation | null;
+  /** O que mudou nas mensagens dela: só redesenha (e rola) quando muda. */
+  liveKey: string;
+  /** "Gerar resposta" em andamento, e o motivo (em palavras) de uma que não saiu. */
+  generating: boolean;
+  genError: string;
 }
 
 function initialState(): PainelState {
@@ -209,11 +245,18 @@ function initialState(): PainelState {
     liveSendBtn: null,
     refreshKey: "",
     messagesKey: "",
+    chatsKey: "",
     media: new Map<string, MediaEntry>(),
     mediaQueue: [],
     mediaActive: 0,
     zoomKey: null,
     scrollEnd: true,
+    chats: null,
+    chatQuery: "",
+    liveThread: null,
+    liveKey: "",
+    generating: false,
+    genError: "",
   };
 }
 
@@ -221,6 +264,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let area: PainelArea = "whatsapp";
   let shown = false;
   let timer: number | null = null;
+  /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
+  let liveTimer: number | null = null;
   let st = initialState();
 
 
@@ -270,7 +315,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const changed = first || key !== st.refreshKey;
     st.refreshKey = key;
     if (changed && !typing()) draw();
-    await Promise.all([loadMessages(), loadMailBody()]);
+    await Promise.all([loadMessages(), loadMailBody(), loadChats()]);
+    void loadLive();
   }
 
   /** O que estava escolhido continua escolhido se ainda existe; senão vai para o primeiro. */
@@ -284,7 +330,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function keepSelection() {
-    const wa = [...whatsappCards(st.board).map((c) => c.id), ...liveWa().map(waLiveId)];
+    const wa = [...whatsappCards(st.board).map((c) => c.id), ...liveRows().map((r) => LIVE_PREFIX + r.id)];
     if (!wa.some((id) => id === st.waSelected)) {
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
@@ -292,6 +338,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.waMessages = null;
       st.waDraft = "";
       st.waReply = "";
+      resetLive();
     }
     if (waOpened && LIVE_PREFIX + waOpened !== st.waSelected) markOpen(null);
     const mail = [...mailCards(st.board).map((c) => c.id), ...liveMail().map(mailLiveId)];
@@ -313,7 +360,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function typing(): boolean {
     const active = document.activeElement as HTMLElement | null;
-    return !!active && active.tagName === "TEXTAREA" && body.contains(active);
+    return !!active && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.classList.contains("pn-search"))) && body.contains(active);
   }
 
   async function loadMessages() {
@@ -335,15 +382,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
   function loadMedia(card: KanbanCard, view: PanelMessages) {
-    const cache = st.media;
     for (const m of view.messages) {
-      if (!m.media) continue;
-      const key = `${card.id}/${m.id}`;
-      if (cache.has(key)) continue;
-      cache.set(key, { state: "loading", url: "", el: null });
-      st.mediaQueue.push(() => void fetchMedia(card, m.id, key));
+      if (m.media) queueMedia(`${card.id}/${m.id}`, card.id, () => PainelBridge.waMedia(card, m.id));
     }
     pumpMedia();
+  }
+
+  /** As fotos, figurinhas e áudios mais recentes da conversa ao vivo (os mais antigos ficam como rótulo). */
+  function loadLiveMedia(chat: string, conv: PanelConversation) {
+    const wanted = conv.messages.filter((m) => liveMediaKind(m) !== null).slice(-MAX_LIVE_MEDIA);
+    for (const m of wanted) queueMedia(liveMediaKey(chat, m.id), LIVE_PREFIX + chat, () => PainelBridge.waLiveMedia(chat, m.id));
+    pumpMedia();
+  }
+
+  function liveMediaKey(chat: string, messageId: string): string {
+    return `${LIVE_PREFIX}${chat}/${messageId}`;
+  }
+
+  function queueMedia(key: string, owner: string, load: () => Promise<AskResult<PanelMedia>>) {
+    if (st.media.has(key)) return;
+    st.media.set(key, { state: "loading", url: "", el: null });
+    st.mediaQueue.push(() => void fetchMedia(owner, key, load));
   }
 
   function pumpMedia() {
@@ -353,9 +412,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
-  async function fetchMedia(card: KanbanCard, messageId: string, key: string) {
+  async function fetchMedia(owner: string, key: string, load: () => Promise<AskResult<PanelMedia>>) {
     const mine = st;
-    const r = await PainelBridge.waMedia(card, messageId);
+    const r = await load();
     // Escondido (ou recomeçado) no meio do caminho: nada de URL novo para vazar.
     if (!shown || st !== mine || mine.media.get(key)?.state !== "loading") return;
     mine.mediaActive--;
@@ -369,7 +428,86 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     mine.media.set(key, entry);
     pumpMedia();
-    if (st.waSelected === card.id && !typing()) draw();
+    if (st.waSelected === owner && !typing()) draw();
+  }
+
+  /** Todas as conversas do WhatsApp (até 100): lidas ao abrir o painel e a cada leitura de fundo. */
+  async function loadChats() {
+    const mine = st;
+    const r = await PainelBridge.waChats();
+    if (!shown || st !== mine || !r.ok || !isChatList(r.value)) return;
+    const key = JSON.stringify(r.value.map((c) => [c.id, c.name, c.unread, c.lastActivity, c.last?.id ?? null]));
+    const same = st.chats !== null && key === st.chatsKey;
+    st.chats = r.value;
+    st.chatsKey = key;
+    if (same) return;
+    withRows(keepSelection);
+    if (area === "whatsapp") {
+      if (typing()) st.waDirty = true;
+      else draw();
+    }
+  }
+
+  /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
+  function selectedLiveChat(): string | null {
+    return st.waSelected !== null && st.waSelected.startsWith(LIVE_PREFIX) ? st.waSelected.slice(LIVE_PREFIX.length) : null;
+  }
+
+  function resetLive() {
+    st.liveThread = null;
+    st.liveKey = "";
+    st.genError = "";
+    st.generating = false;
+  }
+
+  /** As linhas ao vivo da lista (sem as que têm cartão no quadro), da mais recente para a mais antiga. */
+  function liveRows(): PanelChatRow[] {
+    const known = new Set(whatsappCards(st.board).map((c) => c.title.trim().toLocaleLowerCase("pt-BR")));
+    const view = WhatsApp.view;
+    const base = st.chats ?? [];
+    const merged = st.chats ? (view.on ? mergeLive(base, view.conversations) : base) : rowsFromView(liveWa());
+    return sortChats(merged.filter((r) => !known.has(r.name.trim().toLocaleLowerCase("pt-BR"))));
+  }
+
+  /** A conversa ao vivo aberta: o que o gateway devolveu juntado com o que o cartão pequeno já recebeu (o webhook chega antes da próxima leitura). */
+  function liveConv(): PanelConversation | null {
+    const chat = selectedLiveChat();
+    if (chat === null) return null;
+    const fromView = WhatsApp.view.conversations.find((c) => c.id === chat);
+    const read = st.liveThread && st.liveThread.id === chat ? st.liveThread : null;
+    if (read && fromView) return { ...read, messages: mergeMessages(read.messages, fromView.messages, LIVE_MESSAGES) };
+    if (read) return read;
+    return fromView ? asConversation(fromView) : null;
+  }
+
+  /** Lê de novo a conversa ao vivo aberta (o que chegou e o que o dono mandou pelo celular). */
+  async function loadLive() {
+    const chat = selectedLiveChat();
+    if (!shown || chat === null) return;
+    const mine = st;
+    const r = await PainelBridge.waConversation(chat);
+    if (!shown || st !== mine || selectedLiveChat() !== chat || !r.ok || !isConversation(r.value)) return;
+    const key = JSON.stringify(r.value.messages.map((m) => [m.id, m.text, m.date, m.media.kind]));
+    const same = st.liveThread !== null && st.liveThread.id === chat && key === st.liveKey;
+    st.liveThread = r.value;
+    st.liveKey = key;
+    if (same) return;
+    // Só leva ao fim quando o dono já estava no fim (ou é a primeira leitura): quem subiu para ler não é puxado.
+    const thread = body.querySelector(".pn-messages") as HTMLElement | null;
+    st.scrollEnd = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    loadLiveMedia(chat, r.value);
+    if (typing()) st.waDirty = true;
+    else draw();
+  }
+
+  /** O timer de 5 s só roda com o painel à mostra, na aba Conversas e com uma conversa ao vivo escolhida. */
+  function syncLiveTimer() {
+    const want = shown && area === "whatsapp" && selectedLiveChat() !== null;
+    if (want && liveTimer === null) liveTimer = window.setInterval(() => void loadLive(), LIVE_CHAT_MS);
+    if (!want && liveTimer !== null) {
+      window.clearInterval(liveTimer);
+      liveTimer = null;
+    }
   }
 
   async function loadMailBody() {
@@ -413,10 +551,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function liveMail(): MailMessage[] {
     return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(st.board))
       .filter((m) => !st.deletedLive.has(mailLiveId(m)));
-  }
-
-  function waLiveId(c: WaConversation): string {
-    return LIVE_PREFIX + c.id;
   }
 
   function mailLiveId(m: MailMessage): string {
@@ -645,17 +779,40 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return overlay;
   }
 
-  /** As mensagens que a ligação do WhatsApp já trouxe (as mais recentes), sempre como texto. */
-  function liveMessagesView(conv: WaConversation): HTMLElement {
-    const list = h("div", { class: "pn-messages", "aria-live": "polite" });
-    for (const m of lastMessages(conv, 50)) {
-      const who = m.fromMe ? t("You") : m.senderName || conv.name;
-      const { label, value } = previewParts(m);
-      const text = label === null ? value : value ? `${t(label)} · ${value}` : t(label);
-      list.append(h("div", { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
-        h("div", { class: "pn-bubble", text }),
-        h("div", { class: "pn-time", text: messageTime(m.date) }),
-      ));
+  /** O texto de uma mensagem ao vivo quando a mídia não aparece (ou a legenda quando aparece). */
+  function liveText(m: WaMessage, withMedia: boolean): string {
+    const { label, value } = previewParts(m);
+    if (withMedia) return m.text;
+    return label === null ? value : value ? `${t(label)} · ${value}` : t(label);
+  }
+
+  /**
+   * A conversa ao vivo no estilo do WhatsApp: separador de data, bolhas à esquerda e à direita com a
+   * hora dentro, o nome de quem escreveu nos grupos, a foto e o áudio dentro da bolha (as mais
+   * recentes; o resto fica como rótulo).
+   */
+  function liveMessagesView(conv: PanelConversation): HTMLElement {
+    const list = h("div", { class: "pn-messages pn-wa", "aria-live": "polite" });
+    const messages = conv.messages.slice(-LIVE_MESSAGES);
+    let index = 0;
+    for (const group of groupByDay(messages)) {
+      list.append(h("div", { class: "pn-daysep" }, h("span", { text: group.label })));
+      for (const m of group.messages) {
+        const author = showsAuthor(messages, index++, conv.isGroup);
+        const kind = liveMediaKind(m);
+        const media = kind ? mediaNode(liveMediaKey(conv.id, m.id), kind) : null;
+        const text = liveText(m, media !== null);
+        const bubble = h("div", { class: media ? "pn-wbubble pn-media-bubble" : "pn-wbubble" });
+        if (author) {
+          const name = h("div", { class: "pn-author", text: m.senderName || conv.name });
+          name.style.setProperty("--h", String(authorHue(m.sender)));
+          bubble.append(name);
+        }
+        if (media) bubble.append(media);
+        if (text) bubble.append(h("div", { class: media ? "pn-caption" : "pn-wtext", text }));
+        bubble.append(h("div", { class: "pn-wtime", text: clock(m.date) }));
+        list.append(h("div", { class: m.fromMe ? "pn-wmsg me" : "pn-wmsg", title: m.fromMe ? t("You") : m.senderName || conv.name }, bubble));
+      }
     }
     return list;
   }
@@ -698,7 +855,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
-  async function sendLive(conv: WaConversation) {
+  async function sendLive(conv: PanelConversation) {
     const text = st.waReply;
     if (st.sendingLive || !canSendNow(text)) return;
     st.sendingLive = true;
@@ -718,7 +875,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
-  function liveReplyView(conv: WaConversation): HTMLElement {
+  function liveReplyView(conv: PanelConversation): HTMLElement {
     const connected = WhatsApp.view.link.state === "connected";
     const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": "Responder no WhatsApp", spellcheck: true }) as HTMLTextAreaElement;
     field.value = st.waReply;
@@ -738,27 +895,85 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }
     });
     sync();
+    // "Gerar resposta" só põe o texto no campo: o dono edita e clica em Enviar. Nada é enviado sozinho.
+    const generate = actionButton(st.generating ? t("Generating…") : t("Generate reply"), () => void generateLive(conv), "plain", PATHS.sparkle, st.generating || conv.messages.length === 0);
     const box = h("div", { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" }, field),
-      h("div", { class: "pn-suggest-side" }, send),
+      h("div", { class: "pn-suggest-side" }, generate, send),
     );
     const err = WhatsApp.view.sendError;
     const note = connected ? (err ? sendErrorLabel(err) : null) : whatsappLinkWarning(WhatsApp.view);
-    return h("div", {}, box, note ? h("div", { class: connected ? "pn-error" : "pn-small", role: connected ? "alert" : "status", text: note }) : null);
+    return h("div", {}, box,
+      note ? h("div", { class: connected ? "pn-error" : "pn-small", role: connected ? "alert" : "status", text: note }) : null,
+      st.genError ? h("div", { class: "pn-error", role: "alert", text: st.genError }) : null,
+    );
+  }
+
+  /** "Gerar resposta": pede o texto ao modelo e o põe no campo; quem edita e envia é o dono. */
+  async function generateLive(conv: PanelConversation) {
+    if (st.generating) return;
+    const mine = st;
+    st.generating = true;
+    st.genError = "";
+    draw();
+    const r = await PainelBridge.waGenerate(conv.id);
+    if (!shown || st !== mine) return;
+    st.generating = false;
+    if (r.ok && typeof r.value === "string" && r.value.trim()) {
+      if (selectedLiveChat() === conv.id) st.waReply = r.value;
+    } else {
+      st.genError = r.ok ? "O modelo não devolveu uma resposta." : r.error;
+    }
+    draw();
+    if (!st.genError) (body.querySelector(".pn-draft") as HTMLTextAreaElement | null)?.focus();
+  }
+
+  /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia e a bolinha de não lidas. */
+  function chatRow(r: PanelChatRow): HTMLElement {
+    const on = LIVE_PREFIX + r.id === st.waSelected;
+    const avatar = h("span", { class: r.isGroup ? "pn-avatar group" : "pn-avatar", text: initials(r.name), "aria-hidden": "true" });
+    avatar.style.setProperty("--h", String(authorHue(r.id)));
+    const line = r.last ? preview(r.last, r.isGroup) : "";
+    return h("button", { type: "button", class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`, onclick: () => pickLive(r) },
+      avatar,
+      h("div", { class: "pn-row-text" },
+        h("div", { class: "pn-chat-top" },
+          h("div", { class: "pn-row-title", text: r.name }),
+          h("span", { class: "pn-chat-time", text: chatTime(r.lastActivity) }),
+        ),
+        h("div", { class: "pn-chat-bottom" },
+          h("div", { class: "pn-row-sub", text: line }),
+          r.unread > 0 ? h("span", { class: "pn-badge" }, r.unread > 99 ? "99+" : String(r.unread), h("span", { class: "pn-sr", text: r.unread === 1 ? " nova" : " novas" })) : null,
+        ),
+      ),
+    );
+  }
+
+  function pickLive(r: PanelChatRow) {
+    st.waSelected = LIVE_PREFIX + r.id;
+    st.waMessages = null;
+    st.waDraft = "";
+    st.waReply = "";
+    st.scrollEnd = true;
+    resetLive();
+    markOpen(r.id);
+    draw();
+    void loadLive();
   }
 
   function drawWhatsapp(): HTMLElement {
     const cards = whatsappCards(st.board);
-    const live = liveWa();
+    const live = liveRows();
     const why = whatsappNote(st.board);
     if (!st.loadedOnce) return empty(t("Loading…"));
     if (cards.length === 0 && live.length === 0) return empty(why ?? t("No conversation is waiting for you."));
-    const rows = cards.map((c) =>
+    const cardRows = cards.map((c) =>
       listRow(c.id === st.waSelected, () => {
         st.waSelected = c.id;
         st.waMessages = null;
         st.waDraft = "";
         st.waReply = "";
+        resetLive();
         markOpen(null);
         draw();
         void loadMessages();
@@ -766,26 +981,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-title", text: c.title }),
       h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
       ));
-    for (const c of live) {
-      const last = c.messages[c.messages.length - 1];
-      const news = c.unread > 0 ? `${c.unread} ${c.unread === 1 ? "nova" : "novas"}` : "";
-      const line = last ? (news ? `${news} · ${preview(last, c.isGroup)}` : preview(last, c.isGroup)) : news;
-      rows.push(listRow(waLiveId(c) === st.waSelected, () => {
-        st.waSelected = waLiveId(c);
-        st.waMessages = null;
-        st.waDraft = "";
-        st.waReply = "";
-        markOpen(c.id);
-        draw();
-      },
-      h("div", { class: "pn-row-title", text: c.name }),
-      h("div", { class: "pn-row-sub", text: line }),
-      ));
-    }
+    // A busca do topo filtra as conversas ao vivo pelo nome; os cartões do quadro ficam sempre.
+    const rows = h("div", { class: "pn-rows" }, ...cardRows);
+    const fillRows = () => {
+      for (const r of filterChats(live, st.chatQuery)) rows.append(chatRow(r));
+      if (st.chatQuery.trim() && !rows.querySelector(".pn-row")) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
+    };
+    fillRows();
+    const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
+    search.value = st.chatQuery;
+    search.addEventListener("input", () => {
+      st.chatQuery = search.value;
+      clear(rows);
+      for (const c of cardRows) rows.append(c);
+      fillRows();
+    });
+    search.addEventListener("blur", (e) => {
+      const next = (e as FocusEvent).relatedTarget as Node | null;
+      if (st.waDirty && shown && !(next && body.contains(next))) draw();
+    });
     const card = cards.find((c) => c.id === st.waSelected) ?? null;
-    const conv = card ? null : live.find((c) => waLiveId(c) === st.waSelected) ?? null;
+    const conv = card ? null : liveConv();
     const warning = whatsappLinkWarning(WhatsApp.view);
-    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, h("div", { class: "pn-rows" }, ...rows));
+    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, live.length > 0 ? search : null, rows);
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
       detail.append(h("div", { class: "pn-title", text: card.title }), messagesView());
@@ -794,6 +1012,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (draft) detail.append(draft);
     } else if (conv) {
       detail.append(h("div", { class: "pn-title", text: conv.name }), liveMessagesView(conv), liveReplyView(conv));
+    } else if (selectedLiveChat() !== null) {
+      detail.append(empty(t("Loading…")));
     } else {
       detail.append(empty(t("Choose a conversation.")));
     }
@@ -1144,6 +1364,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       thread.scrollTop = st.scrollEnd ? thread.scrollHeight : before;
       st.scrollEnd = false;
     }
+    syncLiveTimer();
   }
 
   // ── Ações ──
@@ -1156,7 +1377,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.scrollEnd = true;
     draw();
     if (next === "email") void loadMailBody();
-    if (next === "whatsapp") void loadMessages();
+    if (next === "whatsapp") {
+      void loadMessages();
+      void loadLive();
+    }
   }
 
   async function approveCard(card: KanbanCard, text: string) {
@@ -1372,6 +1596,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página.
     stopTimer();
+    syncLiveTimer();
     markOpen(null);
     dropMedia(st.media);
     st = initialState();
@@ -1437,7 +1662,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     },
     area: () => area,
     select,
-    timers: () => (timer === null ? 0 : 1),
+    timers: () => (timer === null ? 0 : 1) + (liveTimer === null ? 0 : 1),
     focus: focusTab,
   };
 }

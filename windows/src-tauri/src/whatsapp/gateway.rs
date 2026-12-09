@@ -310,6 +310,16 @@ pub mod gowa {
         }
     }
 
+    /// `GET /message/{id}/download?phone=…` → `results: {file_path, file_url, media_type, …}`: GOWA
+    /// baixa a mídia para a pasta `statics` dela e diz onde. Só o caminho (nunca o host que o link
+    /// nomeia) volta: a mídia é lida do próprio gateway, em `/statics/…`, sem `..`.
+    pub fn media_path(data: &[u8]) -> Option<String> {
+        let r = results(data)?;
+        let from_url = r.get("file_url").and_then(Value::as_str).and_then(|u| reqwest::Url::parse(u).ok()).map(|u| u.path().to_string());
+        let from_file = r.get("file_path").and_then(Value::as_str).map(|p| format!("/{}", p.replace('\\', "/").trim_start_matches("./").trim_start_matches('/')));
+        from_url.into_iter().chain(from_file).find(|p| p.starts_with("/statics/") && !p.contains("..") && !p.contains('?') && !p.contains('#'))
+    }
+
     /// `GET /group/info?group_id=…` → `results: {Name, …}`.
     pub fn group_name(data: &[u8]) -> Option<String> {
         text(results(data)?.get("Name"))
@@ -740,6 +750,17 @@ mod tests {
         match parse_webhook(kind, body.as_bytes(), me) {
             Some(WebhookEvent::Message(m)) => m,
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_media_path_comes_from_the_download_answer_and_only_under_statics() {
+        let url = br#"{"results":{"file_url":"http://localhost:3000/statics/media/628/2026-06-09/a b.ogg","file_path":"statics/media/628/x.ogg"}}"#;
+        assert_eq!(gowa::media_path(url).as_deref(), Some("/statics/media/628/2026-06-09/a%20b.ogg"));
+        let only_path = br#"{"results":{"file_path":".\\statics\\media\\628\\x.jpg"}}"#;
+        assert_eq!(gowa::media_path(only_path).as_deref(), Some("/statics/media/628/x.jpg"));
+        for bad in [r#"{"results":{"file_path":"/etc/passwd"}}"#, r#"{"results":{"file_url":"http://x/other/a.jpg"}}"#, r#"{"results":{"file_path":"statics/../secret"}}"#, r#"{"results":{}}"#, "nope"] {
+            assert_eq!(gowa::media_path(bad.as_bytes()), None, "{bad}");
         }
     }
 
