@@ -1421,6 +1421,49 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
   return h("section", {}, h("h2", {}, h("span", { text: t("Integrations") })), note, list);
 }
 
+// Ponte do Orbit com a placa pelo relay (src-tauri/src/orbit/ponte.rs). Só pt-BR (D-053.7).
+const PONTE_ORBIT_FIELDS: IntegrationDef["fields"] = [
+  { key: "orbit-ponte-relay-url", label: "Relay (URL)", placeholder: "https://…/v1/orbit/sua-sala", secret: false },
+  { key: "orbit-ponte-relay-key", label: "Chave do relay", placeholder: "…", secret: true },
+  { key: "orbit-ponte-orbit-url", label: "Orbit (URL)", placeholder: "http://127.0.0.1:8090", secret: false },
+  { key: "orbit-ponte-orbit-key", label: "Chave do Orbit", placeholder: "orbd_…", secret: true },
+];
+
+function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
+  const rows = h("div", { style: "display:flex;flex-direction:column;gap:6px" });
+  for (const field of PONTE_ORBIT_FIELDS) {
+    const input = h("input", {
+      type: field.secret ? "password" : "text",
+      placeholder: present[field.key] ? CHAT_STRINGS.stored : field.placeholder,
+      autocomplete: "off",
+      spellcheck: "false",
+      style: "flex:1 1 auto;min-width:0",
+    }) as HTMLInputElement;
+    const saveBtn = h("button", { text: "Salvar" });
+    const dotEl = statusDot(present[field.key] ?? false);
+    saveBtn.addEventListener("click", async () => {
+      const value = input.value.trim();
+      try {
+        await Bridge.secretSet(field.key, value);
+        present[field.key] = value.length > 0;
+        input.value = "";
+        input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
+        dotEl.style.background = value ? "#22c55e" : "#f4505e";
+      } catch {
+        dotEl.style.background = "#f5a524";
+      }
+    });
+    rows.append(
+      h("div", { class: "row" }, h("label", { style: "min-width:104px", text: field.label }), input, saveBtn, dotEl),
+    );
+  }
+  const hint = h("div", {
+    class: "hint",
+    text: "Leva o Orbit à placa em qualquer rede, pela Cloudflare. Com os quatro campos salvos, o Lumen envia os dados do Orbit ao relay a cada 15 s e repassa as ações da placa. Os dados vão sem cifra para a sua conta da Cloudflare. Salvar um campo vazio desliga a ponte.",
+  });
+  return h("section", {}, h("h2", {}, h("span", { text: "Ponte do Orbit com a placa" })), hint, rows);
+}
+
 /** WhatsApp (experimental), under the other integrations: its pill is turned on from its own switch. */
 function whatsappSections(): HTMLElement[] {
   if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [whatsappPessoalSection({ toggle })];
@@ -2269,6 +2312,7 @@ async function render() {
   const keys = [
     "stripe-api-key", "github-token", "github-pr-token", "gitlab-url", "gitlab-token", "gitea-url", "gitea-token", "vercel-token",
     "n8n-url", "n8n-api-key", "resend-api-key", "notion-api-key", "calcom-api-key",
+    ...PONTE_ORBIT_FIELDS.map((f) => f.key),
   ];
   const present: Record<string, boolean> = {};
   for (const k of keys) present[k] = (await Bridge.secretPresent(k)) ?? false;
@@ -2349,6 +2393,7 @@ async function render() {
       ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError)] : []),
       ...(LUMEN_WINDOWS ? [githubContaSection()] : []),
       integrationsSection(present),
+      ponteOrbitSection(present),
       ...whatsappSections(),
       ...avisosWindowsSections(),
     ],

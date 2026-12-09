@@ -30,6 +30,11 @@ pub const KNOWN_KEYS: &[&str] = &[
     "calcom-api-key",
     // « OK Coucou »'s answers in an ElevenLabs voice.
     "elevenlabs-api-key",
+    // Ponte do Orbit com a placa pelo relay (orbit/ponte.rs).
+    "orbit-ponte-relay-url",
+    "orbit-ponte-relay-key",
+    "orbit-ponte-orbit-url",
+    "orbit-ponte-orbit-key",
 ];
 
 fn entry(key: &str) -> Option<Entry> {
