@@ -1,10 +1,10 @@
-//! J16: o Lumen lê páginas da web e age nelas pelo Agent Browser, num navegador isolado e só em sites permitidos.
+//! J16: o Lumen lê páginas da web e age nelas pelo Agent Browser, no navegador do próprio dono (Chrome ou Edge com a porta de depuração) e só em sites permitidos.
 //!
 //! M6.1 a M6.3 só leem (`leitura`). M6.4 clica e preenche (`acao`: `agir_na_pagina`, risco médio, e
 //! `enviar_formulario`, risco alto) e M6.5 baixa arquivos (`download`: `baixar_arquivo`, risco alto).
 //! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia) e a
 //!   normalização de endereços (só http e https; sem usuário e senha, sem rede local a não ser que o dono liste).
-//! - `adaptador`: o Agent Browser em processo separado, com perfil na pasta do app, prazo e diagnóstico.
+//! - `adaptador`: o Agent Browser em processo separado, conectado à porta do navegador do dono, com prazo e diagnóstico.
 //! - `leitura`: a ferramenta `ler_pagina` do chat (risco baixo).
 //! - `pagina`: o snapshot em controles, e o que nunca se preenche (senha, cartão) nem se clica sem o clique do dono.
 //! - `acao` e `download`: as ferramentas de ação, só no chat do Lumen (capacidade `web_acao`).
@@ -34,15 +34,24 @@ pub struct NavegadorView {
     /// `pronto`, `ausente`, `incompativel` ou `falhou`.
     pub estado: &'static str,
     pub versao: Option<String>,
+    /// A porta de depuração do navegador do dono responde em 127.0.0.1 (só leitura; nada é aberto nem enviado).
+    pub aberto: bool,
 }
 
 pub fn navegador_view(e: adaptador::Estado) -> NavegadorView {
     match e {
-        adaptador::Estado::Pronto(v) => NavegadorView { estado: "pronto", versao: Some(v) },
-        adaptador::Estado::Ausente => NavegadorView { estado: "ausente", versao: None },
-        adaptador::Estado::Incompativel(v) => NavegadorView { estado: "incompativel", versao: Some(v) },
-        adaptador::Estado::Falhou(_) => NavegadorView { estado: "falhou", versao: None },
+        adaptador::Estado::Pronto(v) => NavegadorView { estado: "pronto", versao: Some(v), aberto: false },
+        adaptador::Estado::Ausente => NavegadorView { estado: "ausente", versao: None, aberto: false },
+        adaptador::Estado::Incompativel(v) => NavegadorView { estado: "incompativel", versao: Some(v), aberto: false },
+        adaptador::Estado::Falhou(_) => NavegadorView { estado: "falhou", versao: None, aberto: false },
     }
+}
+
+/// Só tenta uma conexão local curta à porta de depuração; não manda nenhum dado.
+fn porta_do_dono_responde() -> bool {
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, adaptador::PORTA_DEPURACAO));
+    TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
 }
 
 #[tauri::command]
@@ -83,12 +92,14 @@ pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Conf
     mudar(|c| c.dominios = dominios)
 }
 
-/// Instalado ou ausente. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
+/// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
 #[tauri::command]
 pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, String> {
     so_hub(&window)?;
     tokio::task::spawn_blocking(|| {
-        navegador_view(adaptador::diagnostico(&adaptador::LocalizadorReal, &crate::computer_use::adaptador::ProcessoReal))
+        let mut v = navegador_view(adaptador::diagnostico(&adaptador::LocalizadorReal, &crate::computer_use::adaptador::ProcessoReal));
+        v.aberto = porta_do_dono_responde();
+        v
     })
     .await
     .map_err(|_| "o diagnóstico foi interrompido".to_string())
@@ -116,21 +127,20 @@ mod tests {
 
     #[test]
     fn o_diagnostico_vira_a_vista_dos_ajustes() {
-        assert_eq!(navegador_view(adaptador::Estado::Ausente), NavegadorView { estado: "ausente", versao: None });
+        assert_eq!(navegador_view(adaptador::Estado::Ausente), NavegadorView { estado: "ausente", versao: None, aberto: false });
         assert_eq!(navegador_view(adaptador::Estado::Pronto("0.42.0".into())).estado, "pronto");
         assert_eq!(navegador_view(adaptador::Estado::Incompativel("1.0.0".into())).estado, "incompativel");
         assert_eq!(navegador_view(adaptador::Estado::Falhou("x".into())).versao, None);
     }
 
     /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
-    /// três da M6.4 e M6.5 (clicar, preencher e baixar), e nenhum arquivo mexe em cookie, login salvo, script
-    /// ou em um navegador já aberto do dono.
+    /// três da M6.4 e M6.5 (clicar, preencher e baixar), e nenhum arquivo mexe em cookie, login salvo ou script.
     #[test]
     fn a_leitura_nunca_tem_comando_de_acao_nem_de_perfil_do_dono() {
         let fora_dos_testes = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
         let sempre = [
             "\"eval\"", "\"cookies\"", "\"storage\"", "\"auth\"", "\"state\"", "\"clipboard\"", "\"upload\"", "\"keyboard\"",
-            "\"--headed\"", "\"--auto-connect\"", "\"--cdp\"", "\"--state\"", "\"--restore\"", "\"--session-name\"",
+            "\"--headed\"", "\"--auto-connect\"", "\"--profile\"", "\"--state\"", "\"--restore\"", "\"--session-name\"",
             "\"--allow-file-access\"", "\"--extension\"", "\"--executable-path\"", "\"--args\"", "\"--ignore-https-errors\"",
             "\"--headers\"", "\"--proxy\"",
         ];

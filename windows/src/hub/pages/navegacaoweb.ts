@@ -9,6 +9,8 @@ import {
   comDominio,
   semDominio,
   textoDoNavegador,
+  textoDoNavegadorDoDono,
+  COMANDO_DO_NAVEGADOR,
   type NavegadorView,
   type WebConfig,
   type WebResult,
@@ -22,7 +24,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "navegacaoWeb",
       t("Web browsing"),
-      t("Lumen reads pages on the sites you allow, in its own isolated browser, only when you ask in the chat. Everything starts off."),
+      t("Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off."),
       [],
       true,
     ),
@@ -48,7 +50,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function master(): HTMLElement {
     if (asking && !config.ligado) {
       return card(
-        h("div", { class: "hub-note", text: t("Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in an isolated browser that never touches your own browser, cookies or saved passwords. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.") }),
+        h("div", { class: "hub-note", text: t("Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.") }),
         h("div", { class: "av-actions" },
           button(t("Yes, turn on"), () => void WebBridge.ligar(true).then(show), "primary", true),
           button(t("Cancel"), () => { asking = false; draw(); }, "", true)),
@@ -81,21 +83,30 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     c.append(divider(), h("div", { class: "av-actions" }, input, button(t("Add"), add, "primary", true)));
-    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen uses a browser profile of its own, with none of your cookies, saved passwords or logins. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.") }));
+    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.") }));
     return c;
+  }
+
+  function donoCard(): HTMLElement {
+    return card(
+      h("div", { class: "hub-note", text: textoDoNavegadorDoDono(navegador?.aberto === true) }),
+      h("div", { class: "hub-note", text: t("Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:") }),
+      h("code", { class: "hub-note", text: COMANDO_DO_NAVEGADOR }),
+    );
   }
 
   function draw() {
     clear(box);
     box.append(master(), label(t("Agent Browser")));
     box.append(card(h("div", { class: "hub-note", text: navegador ? textoDoNavegador(navegador) : t("Checking Agent Browser…") })));
+    box.append(label(t("Your browser")), donoCard());
     box.append(label(t("Allowed domains")), dominiosCard());
   }
 
   show(await WebBridge.config());
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo, sem abrir navegador); depois só redesenha.
   void WebBridge.diagnostico().then((r) => {
-    navegador = r.ok ? r.value : { estado: "falhou", versao: null };
+    navegador = r.ok ? r.value : { estado: "falhou", versao: null, aberto: false };
     draw();
   });
 }

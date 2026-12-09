@@ -1303,9 +1303,9 @@ mod tests {
         assert_eq!(e[0], format!(r#"[["fill","@e5","{TEXTO}"]]"#));
         let fill = c.iter().find(|a| a.contains(&"batch".to_string())).unwrap();
         assert_eq!(fill, &vec!["--session", "lumen-leitura", "--json", "batch", "--bail", "--omit-command"]);
-        assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), "lumen-leitura".into(), "close".into()]);
-        // Nenhuma opção que mexa em perfil, cookie, login ou Chrome já aberto do dono.
-        for proibido in ["--auto-connect", "--cdp", "--state", "--restore", "--session-name", "auth", "cookies", "storage", "--headed", "eval", "--allow-file-access", "--extension"] {
+        assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), "lumen-leitura".into(), "tab".into(), "close".into()]);
+        // Nenhuma opção que mexa em cookie, login salvo ou estado do navegador do dono.
+        for proibido in ["--auto-connect", "--profile", "--state", "--restore", "--session-name", "auth", "cookies", "storage", "--headed", "eval", "--allow-file-access", "--extension"] {
             assert!(!c.iter().flatten().any(|x| x == proibido), "{proibido}");
         }
         // Os controles vão só por referência.

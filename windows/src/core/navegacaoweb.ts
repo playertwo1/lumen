@@ -13,6 +13,8 @@ export interface WebConfig {
 export interface NavegadorView {
   estado: "pronto" | "ausente" | "incompativel" | "falhou";
   versao: string | null;
+  /** O navegador do dono está aberto com a porta de depuração. */
+  aberto?: boolean;
 }
 
 export type WebResult<T> = AskResult<T>;
@@ -89,6 +91,16 @@ export function textoDoNavegador(a: NavegadorView): string {
       return t("Agent Browser did not answer. Nothing is tried.");
   }
 }
+
+/** A linha sobre o navegador do dono (Chrome ou Edge aberto com a porta de depuração). */
+export function textoDoNavegadorDoDono(aberto: boolean): string {
+  return aberto
+    ? t("Your browser is open and ready for Lumen.")
+    : t("Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.");
+}
+
+/** O comando que o dono roda uma vez (Chrome 136 em diante exige uma pasta de perfil própria para a porta). */
+export const COMANDO_DO_NAVEGADOR = '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\\Lumen\\chrome"';
 
 export const WebBridge = {
   config: () => ask<WebConfig>("web_config"),

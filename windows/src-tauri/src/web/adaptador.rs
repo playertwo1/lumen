@@ -3,12 +3,14 @@
 //! existe durante uma leitura e é fechado no fim (`Sessao` fecha ao ser largada). Nada daqui escreve no
 //! registro (`log`): o que o navegador lê só segue para quem pediu a leitura.
 //!
-//! Perfil: uma pasta própria do app (`navegador-perfil`), nunca o perfil principal do usuário, seus cookies
-//! ou senhas salvas. Nenhuma opção que ligue o navegador a um Chrome já aberto (`--auto-connect`, `--cdp`),
-//! a estado salvo (`--state`, `--restore`) ou ao cofre de logins (`auth`) é usada.
+//! Navegador: o do próprio dono (Chrome ou Edge já aberto com a porta de depuração remota em 127.0.0.1,
+//! `--cdp`), por decisão dele em 2026-12-08. Não há mais navegador isolado. O app nunca abre nem reinicia o
+//! navegador do dono: se a porta estiver fechada, a leitura falha com uma mensagem clara. Cada leitura abre
+//! uma aba nova (`tab new`) e fecha só essa aba no fim. Continuam fora: `--auto-connect`, estado salvo
+//! (`--state`, `--restore`), cookies, o cofre de logins (`auth`) e qualquer script (`eval`).
 //!
-//! Interface usada (agent-browser 0.42): `--version`; com `--session NOME`: `open URL` (a primeira vez com
-//! `--profile PASTA --idle-timeout 2m --max-output N`), `wait --fn EXPRESSÃO --timeout MS`, `get url`,
+//! Interface usada (agent-browser 0.42): `--version`; com `--session NOME`: `tab new URL` (a primeira vez com
+//! `--cdp PORTA --idle-timeout 2m --max-output N`), `wait --fn EXPRESSÃO --timeout MS`, `get url`,
 //! `snapshot --compact --urls` e `close`. `--json` onde a saída é lida por máquina: um envelope
 //! `{"success":bool,"data":...,"error":...}`. A página é sempre lida pelo snapshot de acessibilidade.
 //!
@@ -38,6 +40,8 @@ pub const ESPERA_CONTEUDO_MS: u32 = 5000;
 pub const MAX_PAGINA: usize = 400_000;
 pub const SESSAO: &str = "lumen-leitura";
 pub const PASTA_PERFIL: &str = "navegador-perfil";
+/// A porta de depuração remota do Chrome ou Edge do dono (`--remote-debugging-port=9222`), só em 127.0.0.1.
+pub const PORTA_DEPURACAO: u16 = 9222;
 /// A espera por conteúdo: constante, nunca montada com texto da página nem do pedido.
 const CONDICAO_CONTEUDO: &str = "document.readyState === 'complete' && !!document.body && document.body.innerText.trim().length > 0";
 
@@ -95,14 +99,6 @@ pub fn versao_da_saida(texto: &str) -> Option<String> {
         .rev()
         .find(|p| p.split('.').count() == 3 && p.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
         .map(str::to_string)
-}
-
-/// A pasta do perfil só vale se for do próprio app: nunca dentro do Chrome, do Edge ou de outro navegador.
-pub fn perfil_valido(p: &Path) -> bool {
-    let s = p.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
-    p.is_absolute()
-        && p.file_name().is_some_and(|n| n == PASTA_PERFIL)
-        && !["user data", "/google/", "/chrome", "/microsoft/edge", "/mozilla/", "/brave", "/opera"].iter().any(|r| s.contains(r))
 }
 
 pub fn pasta_do_perfil() -> PathBuf {
@@ -209,16 +205,12 @@ fn ler_lote(saida: &Saida) -> Result<(), ErroNavegador> {
 pub struct AgentBrowser<'a> {
     exe: PathBuf,
     processo: &'a dyn Processo,
-    perfil: PathBuf,
     pub versao: String,
 }
 
 /// Localiza, roda `--version` e confere a série. Ausente ou incompatível: nada mais é tentado.
-pub fn conectar<'a>(loc: &dyn Localizador, processo: &'a dyn Processo, perfil: &Path) -> Result<AgentBrowser<'a>, ErroNavegador> {
+pub fn conectar<'a>(loc: &dyn Localizador, processo: &'a dyn Processo, _perfil: &Path) -> Result<AgentBrowser<'a>, ErroNavegador> {
     let exe = loc.executavel().ok_or(ErroNavegador::Ausente)?;
-    if !perfil_valido(perfil) {
-        return Err(ErroNavegador::Falha("pasta de perfil recusada".into()));
-    }
     let saida = processo.rodar(&exe, &["--version".to_string()], PRAZO_VERSAO).map_err(ErroNavegador::Falha)?;
     if saida.codigo != Some(0) {
         return Err(ErroNavegador::Falha("a versão não foi lida".into()));
@@ -227,7 +219,7 @@ pub fn conectar<'a>(loc: &dyn Localizador, processo: &'a dyn Processo, perfil: &
     if !versao_compativel(&versao) {
         return Err(ErroNavegador::Incompativel(versao.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').take(20).collect()));
     }
-    Ok(AgentBrowser { exe, processo, perfil: perfil.to_path_buf(), versao })
+    Ok(AgentBrowser { exe, processo, versao })
 }
 
 pub fn diagnostico(loc: &dyn Localizador, processo: &dyn Processo) -> Estado {
@@ -268,12 +260,12 @@ impl<'a> AgentBrowser<'a> {
 }
 
 impl Sessao<'_, '_> {
-    /// Abre a página no perfil do app. O endereço já foi conferido por `autorizacao::analisar_url`.
+    /// Abre a página numa aba nova do navegador do dono. O endereço já foi conferido por `autorizacao::analisar_url`.
     pub fn abrir(&mut self, url: &str) -> Result<(), ErroNavegador> {
         let n = self.nav;
-        let perfil = n.perfil.to_string_lossy().into_owned();
+        let porta = PORTA_DEPURACAO.to_string();
         let max = MAX_PAGINA.to_string();
-        let args = n.args(&["--profile", &perfil, "--idle-timeout", "2m", "--max-output", &max, "--json", "open", url]);
+        let args = n.args(&["--cdp", &porta, "--idle-timeout", "2m", "--max-output", &max, "--json", "tab", "new", url]);
         self.aberta = true;
         let saida = n.rodar(args, PRAZO_ABRIR)?;
         ler_envelope(&saida).map(|_| ())
@@ -359,11 +351,12 @@ impl Sessao<'_, '_> {
         ler_envelope(&saida).map(|_| ())
     }
 
-    /// Fecha o navegador. Sem resposta é só uma falha que não muda nada: ele também fecha sozinho (`--idle-timeout`).
+    /// Fecha só a aba aberta por esta leitura; o navegador do dono continua aberto. Sem resposta é só uma
+    /// falha que não muda nada: a conexão também se desfaz sozinha (`--idle-timeout`).
     pub fn fechar(&mut self) {
         if std::mem::take(&mut self.aberta) {
             let n = self.nav;
-            let _ = n.rodar(n.args(&["close"]), PRAZO_FECHAR);
+            let _ = n.rodar(n.args(&["tab", "close"]), PRAZO_FECHAR);
         }
     }
 }
@@ -485,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn os_argumentos_vao_separados_sem_shell_e_so_com_o_perfil_do_app() {
+    fn os_argumentos_vao_separados_sem_shell_e_conectam_so_na_porta_do_dono() {
         let url = "https://exemplo.com/a?b=1&c=2; calc & dir";
         let p = Fake::novo(vec![versao("0.42.0"), envelope("{}"), envelope(r#"{"url":"https://exemplo.com/"}"#), envelope("{}"), ok("Page: x\n"), envelope("{}")]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
@@ -498,40 +491,22 @@ mod tests {
         }
         let c = p.chamadas.borrow();
         assert_eq!(c[0], vec!["--version"]);
-        let pf = perfil().to_string_lossy().into_owned();
+        let porta = PORTA_DEPURACAO.to_string();
         // O endereço é um único argumento, inteiro, sem interpretação.
         assert_eq!(
             c[1],
-            vec!["--session", SESSAO, "--profile", pf.as_str(), "--idle-timeout", "2m", "--max-output", "400000", "--json", "open", url]
+            vec!["--session", SESSAO, "--cdp", porta.as_str(), "--idle-timeout", "2m", "--max-output", "400000", "--json", "tab", "new", url]
         );
         assert_eq!(c[2], vec!["--session", SESSAO, "--json", "get", "url"]);
         assert_eq!(c[3][..5], ["--session", SESSAO, "--json", "wait", "--fn"]);
         assert_eq!(c[4], vec!["--session", SESSAO, "snapshot", "--compact", "--urls"]);
         // A sessão fecha o navegador ao ser largada, mesmo sem ninguém pedir.
-        assert_eq!(c[5], vec!["--session", SESSAO, "close"]);
+        assert_eq!(c[5], vec!["--session", SESSAO, "tab", "close"]);
         assert_eq!(c.len(), 6);
-        // Nenhuma opção que mexa em perfil, cookie, login ou Chrome já aberto do dono.
-        for proibido in ["--auto-connect", "--cdp", "--state", "--restore", "--session-name", "auth", "cookies", "storage", "--headed", "eval", "--allow-file-access", "--extension"] {
+        // Nenhuma opção que mexa em cookie, login salvo ou estado do navegador do dono.
+        for proibido in ["--auto-connect", "--profile", "--state", "--restore", "--session-name", "auth", "cookies", "storage", "--headed", "eval", "--allow-file-access", "--extension"] {
             assert!(!c.iter().flatten().any(|x| x == proibido), "{proibido}");
         }
-    }
-
-    #[test]
-    fn o_perfil_so_vale_na_pasta_do_app() {
-        assert!(perfil_valido(&perfil()));
-        for ruim in [
-            "C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data\\Default",
-            "C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data\\navegador-perfil",
-            "C:\\Users\\x\\AppData\\Local\\Microsoft\\Edge\\navegador-perfil",
-            "navegador-perfil",
-            "C:\\Users\\x\\outra-pasta",
-        ] {
-            assert!(!perfil_valido(Path::new(ruim)), "{ruim}");
-        }
-        let p = Fake::novo(vec![]);
-        let e = conectar(&exe(), &p, Path::new("C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\User Data\\Default")).err();
-        assert!(matches!(e, Some(ErroNavegador::Falha(_))));
-        assert!(p.chamadas.borrow().is_empty());
     }
 
     #[test]
@@ -544,7 +519,7 @@ mod tests {
             assert_eq!(s.url_atual(), Err(ErroNavegador::Fechou));
         }
         let c = p.chamadas.borrow();
-        assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), SESSAO.into(), "close".into()]);
+        assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), SESSAO.into(), "tab".into(), "close".into()]);
     }
 
     #[test]
