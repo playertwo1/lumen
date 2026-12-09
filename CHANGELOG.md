@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows 0.7.62 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Ouvir áudios do WhatsApp:** os áudios recebidos ganham um player dentro da conversa, e fotos e figurinhas aparecem na bolha (só em memória).
+- **Aba Conversas completa:** lista com até 100 conversas, busca por nome, não lidas e "Gerar resposta" (você edita e clica em Enviar).
+- **Ponte do Orbit com a placa:** a placa lê o Orbit fora de casa pelo relay; liga só com as quatro chaves salvas em Ajustes.
+
 ## Windows 0.7.61 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Navegação web no seu navegador:** o Lumen deixa o navegador isolado e passa a usar o seu Chrome ou Edge, aberto com a porta de depuração (9222). Cada leitura abre uma aba nova e fecha só ela. Ajustes → Navegação web mostra se o navegador está pronto e o comando para abri-lo. Domínios permitidos, clique para enviar e baixar e a recusa de senha e cartão continuam.
