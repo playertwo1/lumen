@@ -243,7 +243,7 @@ pub struct Fetch {
 }
 
 /// O rótulo de uma mensagem que não é texto (a J1.6 troca o áudio pela transcrição).
-fn media_label(media: &Media) -> &'static str {
+pub(super) fn media_label(media: &Media) -> &'static str {
     match media {
         Media::None => "",
         Media::Image => "[imagem]",

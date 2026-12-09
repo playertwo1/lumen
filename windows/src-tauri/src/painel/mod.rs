@@ -22,7 +22,7 @@ use tauri::{AppHandle, State, WebviewWindow};
 use crate::island::{self, BigSize};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::kanban::{self, Board, CardKind, Column};
-use crate::whatsapp::{aprovar, pessoal};
+use crate::whatsapp::{self, aprovar, pessoal, resposta};
 
 /// Quantas mensagens de uma conversa o painel mostra (a cópia da J1 já guarda no máximo isso).
 const MAX_MESSAGES: usize = 50;
@@ -172,20 +172,20 @@ pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Lê (só leitura) a mídia pela ponte pessoal. Qualquer outro provedor, ou nenhum, recusa; nada é
-/// gravado em disco.
+/// Lê (só leitura) a mídia pelo GOWA ou pela ponte pessoal. Qualquer outro provedor, ou nenhum,
+/// recusa; o Lumen não grava nada em disco.
 pub async fn media_data(provider: Option<&crate::whatsapp::provider::Provider>, chat: &str, message_id: &str, kind: &str) -> Result<MediaData, String> {
     use base64::Engine;
     use crate::whatsapp::provider::Provider;
-    let Some(provider @ Provider::Pessoal { .. }) = provider else {
-        return Err("Foto e áudio só aparecem com a ponte pessoal do WhatsApp.".into());
+    let Some(provider @ (Provider::Pessoal { .. } | Provider::Gowa { .. })) = provider else {
+        return Err("Foto e áudio só aparecem com a ligação do WhatsApp (GOWA) ou a ponte pessoal.".into());
     };
     let (max, want_audio) = match kind {
         "image" | "sticker" => (MAX_IMAGE_BYTES, false),
         "audio" | "voice" => (MAX_AUDIO_BYTES, true),
         _ => return Err("Este tipo de mídia não aparece no painel.".into()),
     };
-    let bytes = provider.bridge_media(chat, message_id, max).await.map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
+    let bytes = provider.media(chat, message_id, max).await.map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
     if bytes.len() as u64 > max {
         return Err("A mídia é grande demais para o painel.".into());
     }
@@ -210,6 +210,55 @@ pub async fn painel_wa_media(window: WebviewWindow, id: String, message_id: Stri
     let Some((chat, kind)) = found else { return Err("Mensagem não encontrada.".into()) };
     let provider = pessoal::provider();
     media_data(provider.as_deref(), &chat, &message_id, &kind).await
+}
+
+/// A foto ou o áudio de uma mensagem da conversa ao vivo (a ligação do WhatsApp), sob demanda e só
+/// leitura. O chat e o tipo da mídia vêm da caixa em memória, nunca da página; sem a ligação ao
+/// vivo, tenta a ponte pessoal.
+#[tauri::command]
+pub async fn painel_wa_live_media(window: WebviewWindow, chat: String, message_id: String) -> Result<MediaData, String> {
+    only_island(&window)?;
+    if chat.len() > 200 || message_id.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    if let Some((provider, key, kind)) = whatsapp::panel_media_target(&chat, &message_id) {
+        if matches!(provider.as_ref(), crate::whatsapp::provider::Provider::Gowa { .. }) {
+            return media_data(Some(provider.as_ref()), &key, &message_id, kind).await;
+        }
+        let bridge = pessoal::provider();
+        return media_data(bridge.as_deref(), &key, &message_id, kind).await;
+    }
+    Err("Mensagem não encontrada.".into())
+}
+
+/// Todas as conversas do WhatsApp (até 100), da ligação ao vivo, com a última mensagem e as não lidas.
+#[tauri::command]
+pub async fn painel_wa_chats(window: WebviewWindow) -> Result<Vec<whatsapp::ChatRow>, String> {
+    only_island(&window)?;
+    whatsapp::panel_chats().await
+}
+
+/// A conversa aberta, lida de novo do gateway (as últimas 50 mensagens, inclusive o que o dono
+/// mandou do celular).
+#[tauri::command]
+pub async fn painel_wa_conversation(window: WebviewWindow, chat: String) -> Result<whatsapp::ConversationView, String> {
+    only_island(&window)?;
+    if chat.is_empty() || chat.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    whatsapp::panel_conversation(&chat).await
+}
+
+/// "Gerar resposta": o texto que o modelo sugere para a conversa ao vivo, a partir das últimas 30
+/// mensagens da caixa. Só devolve o texto: quem edita e envia é o dono, pelo clique em Enviar.
+#[tauri::command]
+pub async fn painel_wa_generate(window: WebviewWindow, app: AppHandle, chat: String) -> Result<String, String> {
+    only_island(&window)?;
+    if chat.is_empty() || chat.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    let messages: Vec<_> = whatsapp::panel_thread(&chat, resposta::REPLY_MESSAGES).iter().map(resposta::stored_for_prompt).collect();
+    resposta::generate_for_app(app, &messages).await
 }
 
 /// "Aprovar" no cartão da conversa: o mesmo caminho do Hub (cria o rascunho na ponte e abre o
@@ -329,6 +378,68 @@ mod tests {
         let pessoal = Provider::new(Kind::Pessoal, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
         let kind = block_on(media_data(Some(&pessoal), A, "m1", "video")).unwrap_err();
         assert!(kind.contains("não aparece"), "{kind}");
+    }
+
+    /// Um GOWA falso na porta de loopback: responde pelo caminho, com o corpo dado.
+    fn fake_gowa(routes: Vec<(&'static str, &'static str)>) -> crate::whatsapp::provider::Provider {
+        use std::io::{Read, Write};
+        use crate::whatsapp::gateway::Kind;
+        use crate::whatsapp::provider::{parse_base, Provider};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten().take(3) {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let target = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let path = target.split('?').next().unwrap_or("");
+                let body = routes.iter().find(|r| r.0 == path).map(|r| r.1).unwrap_or("{}");
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(body.as_bytes());
+            }
+        });
+        Provider::new(Kind::Gowa, base, None).unwrap()
+    }
+
+    #[test]
+    fn gowa_media_is_read_and_typed_by_its_first_bytes_and_the_kind_must_match() {
+        let gowa = fake_gowa(vec![
+            ("/devices", r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#),
+            ("/message/m1/download", r#"{"results":{"file_path":"statics/media/a.ogg"}}"#),
+            ("/statics/media/a.ogg", "OggS\0\x02abc"),
+        ]);
+        let ok = block_on(media_data(Some(&gowa), A, "m1", "voice")).unwrap();
+        assert_eq!(ok.mime, "audio/ogg");
+        assert!(!ok.base64.is_empty());
+        // Vídeo e documento continuam como rótulo: nem chega ao gateway.
+        let video = block_on(media_data(Some(&gowa), A, "m1", "video")).unwrap_err();
+        assert!(video.contains("não aparece"), "{video}");
+    }
+
+    #[test]
+    fn gowa_audio_is_not_taken_for_a_photo() {
+        let gowa = fake_gowa(vec![
+            ("/devices", r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#),
+            ("/message/m1/download", r#"{"results":{"file_path":"statics/media/a.ogg"}}"#),
+            ("/statics/media/a.ogg", "OggS\0\x02abc"),
+        ]);
+        let err = block_on(media_data(Some(&gowa), A, "m1", "image")).unwrap_err();
+        assert!(err.contains("não reconhecido"), "{err}");
+    }
+
+    #[test]
+    fn the_live_media_kind_comes_from_the_message_type_and_video_has_none() {
+        use crate::whatsapp::model::Media;
+        assert_eq!(whatsapp::panel_media_kind(&Media::Image), Some("image"));
+        assert_eq!(whatsapp::panel_media_kind(&Media::Sticker), Some("sticker"));
+        assert_eq!(whatsapp::panel_media_kind(&Media::Voice { seconds: None }), Some("voice"));
+        assert_eq!(whatsapp::panel_media_kind(&Media::Audio { seconds: Some(3) }), Some("audio"));
+        for other in [Media::None, Media::Video, Media::Document { name: None }, Media::Location, Media::Contact, Media::Other] {
+            assert_eq!(whatsapp::panel_media_kind(&other), None);
+        }
+        // Sem a ligação ao vivo no teste, o chat e a mensagem não existem: nada a ler.
+        assert!(whatsapp::panel_media_target(A, "m1").is_none());
     }
 
     #[test]

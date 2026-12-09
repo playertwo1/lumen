@@ -10194,6 +10194,18 @@
     },
     "Copy text from the screen": {
       "pt-BR": "Copiar texto da tela"
+    },
+    "Generate reply": {
+      "zh-Hans": "生成回复", "hi": "उत्तर तैयार करें", "es": "Generar respuesta", "ar": "إنشاء رد", "fr": "Générer une réponse", "bn": "উত্তর তৈরি করুন", "pt-BR": "Gerar resposta", "ru": "Сгенерировать ответ", "id": "Buat balasan", "de": "Antwort erzeugen", "tr": "Yanıt oluştur", "ko": "답장 생성", "ja": "返信を生成"
+    },
+    "Generating…": {
+      "zh-Hans": "正在生成…", "hi": "तैयार हो रहा है…", "es": "Generando…", "ar": "جارٍ الإنشاء…", "fr": "Génération…", "bn": "তৈরি হচ্ছে…", "pt-BR": "Gerando…", "ru": "Генерация…", "id": "Membuat…", "de": "Wird erzeugt…", "tr": "Oluşturuluyor…", "ko": "생성 중…", "ja": "生成中…"
+    },
+    "Search conversations": {
+      "zh-Hans": "搜索对话", "hi": "बातचीत खोजें", "es": "Buscar conversaciones", "ar": "البحث في المحادثات", "fr": "Rechercher une conversation", "bn": "কথোপকথন খুঁজুন", "pt-BR": "Buscar conversas", "ru": "Поиск по чатам", "id": "Cari percakapan", "de": "Unterhaltungen suchen", "tr": "Sohbetlerde ara", "ko": "대화 검색", "ja": "会話を検索"
+    },
+    "No conversation matches your search.": {
+      "zh-Hans": "没有符合搜索的对话。", "hi": "खोज से कोई बातचीत मेल नहीं खाती।", "es": "Ninguna conversación coincide con la búsqueda.", "ar": "لا توجد محادثة تطابق البحث.", "fr": "Aucune conversation ne correspond à la recherche.", "bn": "অনুসন্ধানের সাথে কোনো কথোপকথন মেলেনি।", "pt-BR": "Nenhuma conversa corresponde à busca.", "ru": "Нет чатов, подходящих под запрос.", "id": "Tidak ada percakapan yang cocok dengan pencarian.", "de": "Keine Unterhaltung passt zur Suche.", "tr": "Aramayla eşleşen sohbet yok.", "ko": "검색과 일치하는 대화가 없습니다.", "ja": "検索に一致する会話はありません。"
     }
   }
 }

@@ -8,10 +8,10 @@ import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
-import type { WaConversation, WaIslandView } from "./whatsapp";
+import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
 import { sessionMood, type SessionMood } from "./session-mood";
-import { t } from "../i18n/i18n";
+import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas. */
 export type PainelArea = "whatsapp" | "email" | "agentes";
@@ -83,6 +83,174 @@ export function mediaUrl(media: PanelMedia): string {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return URL.createObjectURL(new Blob([bytes], { type: media.mime }));
+}
+
+// ── Conversas ao vivo: a lista com todas, a conversa aberta, o estilo do WhatsApp ──
+
+/** Uma linha da lista de conversas (`ChatRow` em src-tauri/src/whatsapp/mod.rs). */
+export interface PanelChatRow {
+  id: string;
+  name: string;
+  isGroup: boolean;
+  lastActivity: number;
+  unread: number;
+  /** A última mensagem conhecida, para a prévia. */
+  last: WaMessage | null;
+}
+
+/** A conversa aberta (`ConversationView` no Rust): as últimas mensagens, as mais antigas primeiro. */
+export interface PanelConversation {
+  id: string;
+  name: string;
+  isGroup: boolean;
+  messages: WaMessage[];
+}
+
+/** A conversa ao vivo aberta é lida de novo neste intervalo, só com o painel à mostra nela (ms). */
+export const LIVE_CHAT_MS = 5_000;
+/** A lista de conversas é lida de novo neste intervalo, só com o painel à mostra (ms). */
+export const CHAT_LIST_MS = 15_000;
+/** Quantas mensagens da conversa aberta aparecem. */
+export const LIVE_MESSAGES = 50;
+
+/** Minúsculas e sem acento, para a busca por nome. */
+export function foldSearch(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+/** A mais recente primeiro; empate pelo nome, para a ordem não pular entre leituras. */
+export function sortChats(rows: readonly PanelChatRow[]): PanelChatRow[] {
+  return [...rows].sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
+}
+
+/** A busca do topo da lista: filtra pelo nome (sem acento nem maiúsculas) ou pelos dígitos do número. */
+export function filterChats(rows: readonly PanelChatRow[], query: string): PanelChatRow[] {
+  const q = foldSearch(query);
+  if (!q) return [...rows];
+  const digits = q.replace(/\D/g, "");
+  return rows.filter((r) => foldSearch(r.name).includes(q) || (digits.length >= 3 && r.id.split("@")[0].includes(digits)));
+}
+
+/** As conversas que o cartão pequeno já tinha (`view.conversations`) no formato da lista, para quando a lista do gateway não vem. */
+export function rowsFromView(conversations: readonly WaConversation[]): PanelChatRow[] {
+  return conversations.map((c) => ({ id: c.id, name: c.name, isGroup: c.isGroup, lastActivity: c.lastActivity, unread: c.unread, last: c.messages[c.messages.length - 1] ?? null }));
+}
+
+/**
+ * A lista do gateway com o que o cartão pequeno já recebeu pelo webhook: se a conversa dele é mais
+ * nova (mensagem que chegou depois da última leitura), vale a dele; conversa que a lista ainda não tem entra.
+ */
+export function mergeLive(rows: readonly PanelChatRow[], conversations: readonly WaConversation[]): PanelChatRow[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const c of conversations) {
+    const fresh = rowsFromView([c])[0];
+    const old = byId.get(c.id);
+    if (!old) byId.set(c.id, fresh);
+    else if (fresh.lastActivity >= old.lastActivity) byId.set(c.id, { ...old, unread: fresh.unread, lastActivity: fresh.lastActivity, last: fresh.last ?? old.last });
+    else byId.set(c.id, { ...old, unread: fresh.unread });
+  }
+  return [...byId.values()];
+}
+
+/** As mensagens de duas leituras juntas, sem repetir o id, as mais antigas primeiro, as últimas `keep`. */
+export function mergeMessages(a: readonly WaMessage[], b: readonly WaMessage[], keep: number): WaMessage[] {
+  const byId = new Map<string, WaMessage>();
+  for (const m of [...a, ...b]) byId.set(m.id, byId.get(m.id) ?? m);
+  return [...byId.values()].sort((x, y) => x.date - y.date).slice(-keep);
+}
+
+/** O dia local de um instante, "2026-12-09": a chave do separador de data. */
+export function dayKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function startOfDay(ts: number): number {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** Dias inteiros entre `ts` e `now` (0 = hoje, 1 = ontem), pelo calendário local. */
+export function daysAgo(ts: number, now: number = Date.now()): number {
+  return Math.round((startOfDay(now) - startOfDay(ts)) / 86_400_000);
+}
+
+/** "Hoje", "Ontem", o dia da semana (até 6 dias atrás) ou "05/12/2026": o separador de data da conversa. */
+export function dayLabel(ts: number, now: number = Date.now()): string {
+  const ago = daysAgo(ts, now);
+  if (ago <= 0) return t("Today");
+  if (ago === 1) return t("Yesterday");
+  if (ago < 7) return weekdayShort(new Date(ts).getDay());
+  return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+/** A hora da linha da lista: "14:32" hoje, "Ontem", o dia da semana ou "05/12/26". */
+export function chatTime(ts: number, now: number = Date.now()): string {
+  if (!ts) return "";
+  const ago = daysAgo(ts, now);
+  if (ago <= 0) return clock(ts);
+  if (ago === 1) return t("Yesterday");
+  if (ago < 7) return weekdayShort(new Date(ts).getDay());
+  return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
+/** "14:32": a hora dentro da bolha. */
+export function clock(ts: number): string {
+  return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+export interface DayGroup {
+  key: string;
+  label: string;
+  messages: WaMessage[];
+}
+
+/** As mensagens (as mais antigas primeiro) agrupadas por dia, cada grupo com o seu separador. */
+export function groupByDay(messages: readonly WaMessage[], now: number = Date.now()): DayGroup[] {
+  const groups: DayGroup[] = [];
+  for (const m of messages) {
+    const key = dayKey(m.date);
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.messages.push(m);
+    else groups.push({ key, label: dayLabel(m.date, now), messages: [m] });
+  }
+  return groups;
+}
+
+/** Em grupo, a mensagem de outra pessoa mostra o nome de quem escreveu, só quando muda o autor em sequência. */
+export function showsAuthor(messages: readonly WaMessage[], index: number, isGroup: boolean): boolean {
+  const m = messages[index];
+  if (!isGroup || m.fromMe) return false;
+  const before = messages[index - 1];
+  return !before || before.fromMe || before.sender !== m.sender || dayKey(before.date) !== dayKey(m.date);
+}
+
+/** Uma cor estável para o nome de quem escreve no grupo (a mesma pessoa, a mesma cor). */
+export function authorHue(sender: string): number {
+  let h = 0;
+  for (let i = 0; i < sender.length; i++) h = (h * 31 + sender.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+/** A foto e o áudio de uma mensagem ao vivo sabem ser mostrados; o resto fica como rótulo. */
+export function liveMediaKind(m: WaMessage): "image" | "sticker" | "audio" | "voice" | null {
+  const k = m.media.kind;
+  return k === "image" || k === "sticker" || k === "audio" || k === "voice" ? k : null;
+}
+
+/** A conversa ao vivo no formato que o desenho da conversa usa (as de `view.conversations` já têm todos os campos). */
+export function asConversation(c: PanelConversation | WaConversation): PanelConversation {
+  return { id: c.id, name: c.name, isGroup: c.isGroup, messages: c.messages };
+}
+
+/** Um valor devolvido pelo Rust que é uma lista de conversas de verdade (um comando que não respondeu devolve nada). */
+export function isChatList(value: unknown): value is PanelChatRow[] {
+  return Array.isArray(value) && value.every((r) => r && typeof r.id === "string" && typeof r.name === "string");
+}
+
+export function isConversation(value: unknown): value is PanelConversation {
+  const v = value as PanelConversation | null | undefined;
+  return !!v && typeof v.id === "string" && Array.isArray(v.messages);
 }
 
 export interface MailBody {
@@ -397,6 +565,14 @@ export const PainelBridge = {
   messages: (card: KanbanCard) => ask<PanelMessages>("painel_messages", { id: card.id }),
   /** A foto ou o áudio de uma mensagem da cópia (só leitura, só com a ponte pessoal); nada é gravado em disco. */
   waMedia: (card: KanbanCard, messageId: string) => ask<PanelMedia>("painel_wa_media", { id: card.id, messageId }),
+  /** Todas as conversas do WhatsApp (até 100), da ligação ao vivo. */
+  waChats: () => ask<PanelChatRow[]>("painel_wa_chats"),
+  /** A conversa ao vivo, lida de novo do gateway (as últimas 50 mensagens). */
+  waConversation: (chat: string) => ask<PanelConversation>("painel_wa_conversation", { chat }),
+  /** A foto ou o áudio de uma mensagem da conversa ao vivo (só leitura); o chat e o tipo vêm da caixa do Rust. */
+  waLiveMedia: (chat: string, messageId: string) => ask<PanelMedia>("painel_wa_live_media", { chat, messageId }),
+  /** "Gerar resposta": só o texto sugerido; nada é enviado. */
+  waGenerate: (chat: string) => ask<string>("painel_wa_generate", { chat }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
   approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("painel_approve", { id: card.id, token: card.moveToken, text }),
   mailState: () => ask<MailState>("painel_mail_state"),

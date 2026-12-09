@@ -1,0 +1,353 @@
+// A aba Conversas do painel com a ligação ao vivo: a lista com todas as conversas e a busca, a conversa
+// aberta lida de novo a cada 5 s só com o painel à mostra, foto e áudio dentro da bolha, o separador de
+// data, "Gerar resposta" (só põe o texto no campo) e a lógica pura (busca, ordem, dias). Dados sintéticos.
+
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
+
+installFakeDom();
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
+    return {
+      ...loaded,
+      format: "module",
+      source: ts.transpileModule(String(loaded.source), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      }).outputText,
+    };
+  },
+});
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+window.addEventListener = () => {};
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const { buildPainel } = await import("../src/painel/painel.ts");
+const core = await import("../src/core/painel.ts");
+const { State } = await import("../src/core/state.ts");
+const { WhatsApp } = await import("../src/core/whatsapp.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+const { filterChats, sortChats, groupByDay, dayLabel, chatTime, mergeLive, mergeMessages, showsAuthor, foldSearch, rowsFromView, LIVE_CHAT_MS } = core;
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const originalInvoke = internals.invoke;
+setLanguage("pt-BR");
+
+const NOW = new Date(2026, 11, 9, 15, 0).getTime();
+const at = (days, hour = 10, minute = 0) => new Date(2026, 11, 9 - days, hour, minute).getTime();
+const msg = (id, date, over = {}) => ({ id, chat: "c", sender: "s1", senderName: "Carla Sintetica", text: `texto ${id}`, media: { kind: "none" }, date, fromMe: false, mentionsMe: false, ...over });
+const row = (id, name, lastActivity, over = {}) => ({ id, name, isGroup: false, lastActivity, unread: 0, last: null, ...over });
+
+// ── Lógica pura ──
+
+test("a busca filtra pelo nome sem acento nem maiúsculas, e por dígitos do número", () => {
+  const rows = [row("5500000000001@s.whatsapp.net", "Ana Sintética", 1), row("5500000000002@s.whatsapp.net", "Bruno", 2), row("120363@g.us", "Grupo da Família", 3, { isGroup: true })];
+  assert.deepEqual(filterChats(rows, "sintetica").map((r) => r.name), ["Ana Sintética"]);
+  assert.deepEqual(filterChats(rows, "  FAMILIA ").map((r) => r.name), ["Grupo da Família"]);
+  assert.equal(filterChats(rows, "").length, 3, "busca vazia: todas");
+  assert.deepEqual(filterChats(rows, "0000002").map((r) => r.name), ["Bruno"], "número");
+  assert.equal(filterChats(rows, "zzz").length, 0);
+  assert.equal(foldSearch("Ação"), "acao");
+});
+
+test("a lista vai da atividade mais recente para a mais antiga, com desempate estável, sem mexer na original", () => {
+  const rows = [row("a", "Zeca", 10), row("b", "Ana", 30), row("c", "Bia", 30), row("d", "Caio", 20)];
+  assert.deepEqual(sortChats(rows).map((r) => r.id), ["b", "c", "d", "a"]);
+  assert.deepEqual(rows.map((r) => r.id), ["a", "b", "c", "d"]);
+});
+
+test("as mensagens se agrupam por dia, cada dia com o seu separador", () => {
+  const messages = [msg("a", at(9)), msg("b", at(1, 9)), msg("c", at(1, 20)), msg("d", at(0, 8)), msg("e", at(0, 9))];
+  const groups = groupByDay(messages, NOW);
+  assert.deepEqual(groups.map((g) => g.messages.map((m) => m.id).join("")), ["a", "bc", "de"]);
+  assert.equal(groups[1].label, "Ontem");
+  assert.equal(groups[2].label, "Hoje");
+  assert.match(groups[0].label, /^\d{2}\/\d{2}\/2026$/, "mais de uma semana: a data");
+  assert.equal(dayLabel(at(3), NOW).length > 0, true);
+  assert.deepEqual(groupByDay([], NOW), []);
+});
+
+test("a hora da linha da lista: hora hoje, Ontem, dia da semana, data", () => {
+  assert.match(chatTime(at(0, 9, 5), NOW), /^09:05$/);
+  assert.equal(chatTime(at(1), NOW), "Ontem");
+  assert.match(chatTime(at(10), NOW), /^\d{2}\/\d{2}\/\d{2}$/);
+  assert.equal(chatTime(0, NOW), "");
+});
+
+test("a lista do gateway junta com o que o cartão pequeno recebeu pelo webhook, e as mensagens se juntam sem repetir", () => {
+  const rows = [row("a", "Ana", 100, { unread: 0 }), row("b", "Bia", 50)];
+  const view = [
+    { id: "a", name: "Ana", isGroup: false, messages: [msg("w1", 200)], unread: 2, lastActivity: 200 },
+    { id: "z", name: "Zé", isGroup: false, messages: [msg("z1", 10)], unread: 1, lastActivity: 10 },
+    { id: "b", name: "Bia", isGroup: false, messages: [msg("b1", 5)], unread: 3, lastActivity: 5 },
+  ];
+  const merged = mergeLive(rows, view);
+  const by = Object.fromEntries(merged.map((r) => [r.id, r]));
+  assert.deepEqual([by.a.unread, by.a.lastActivity, by.a.last.id], [2, 200, "w1"], "a mensagem nova vale");
+  assert.equal(by.z.name, "Zé", "conversa que a lista ainda não tinha");
+  assert.deepEqual([by.b.unread, by.b.lastActivity], [3, 50], "a do gateway é mais nova: só as não lidas");
+  assert.equal(rowsFromView(view)[0].last.id, "w1");
+  const joined = mergeMessages([msg("m1", 1), msg("m2", 2)], [msg("m2", 2, { text: "outra" }), msg("m3", 3)], 50);
+  assert.deepEqual(joined.map((m) => m.id), ["m1", "m2", "m3"]);
+  assert.equal(joined[1].text, "texto m2", "vale a leitura do gateway");
+  assert.equal(mergeMessages(Array.from({ length: 60 }, (_, i) => msg(`m${i}`, i)), [], 50).length, 50);
+});
+
+test("em grupo o nome de quem escreve aparece quando muda o autor; em conversa a dois e nas minhas, nunca", () => {
+  const list = [msg("1", 1, { sender: "x" }), msg("2", 2, { sender: "x" }), msg("3", 3, { sender: "y" }), msg("4", 4, { fromMe: true }), msg("5", 5, { sender: "y" })];
+  assert.deepEqual(list.map((_, i) => showsAuthor(list, i, true)), [true, false, true, false, true]);
+  assert.deepEqual(list.map((_, i) => showsAuthor(list, i, false)), [false, false, false, false, false]);
+  assert.equal(core.liveMediaKind(msg("i", 1, { media: { kind: "image" } })), "image");
+  assert.equal(core.liveMediaKind(msg("v", 1, { media: { kind: "video" } })), null, "vídeo continua como rótulo");
+});
+
+// ── A tela ──
+
+const mounted = [];
+function mount() {
+  const painel = buildPainel({ closePainel() {}, decide() {}, showCardFor() {} });
+  mounted.push(painel);
+  return { painel, page: painel.el };
+}
+const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+const waView = (conversations, over = {}) => ({ on: true, link: { state: "connected" }, conversations, unread: 0, sending: false, sendError: null, down: false, ...over });
+
+function setup(t, handlers = {}) {
+  const before = WhatsApp.view;
+  const sent = [];
+  const realCreate = URL.createObjectURL;
+  const realRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = (blob) => `blob:sintetico/${blob.type}`;
+  URL.revokeObjectURL = () => {};
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    sent.push([cmd, args]);
+    if (handlers[cmd]) return handlers[cmd](args);
+    if (cmd === "painel_board") return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_mail_state") return "ok";
+    return undefined;
+  };
+  t.after(() => {
+    for (const p of mounted.splice(0)) p.setShown(false);
+    internals.invoke = originalInvoke;
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+    WhatsApp.view = before;
+    mock.timers.reset();
+    State.mode = "hidden";
+  });
+  return sent;
+}
+
+const CHATS = [
+  row("5500000000001@s.whatsapp.net", "Ana Sintetica", at(0, 9), { unread: 2, last: msg("l1", at(0, 9), { text: "Chego às 18h?" }) }),
+  row("5500000000002@s.whatsapp.net", "Bruno Sintetico", at(40), { last: msg("l2", at(40), { text: "valeu!", fromMe: true }) }),
+  row("120363@g.us", "Grupo Sintetico", at(2, 8), { isGroup: true, last: msg("l3", at(2, 8), { text: "reuniao", senderName: "Davi" }) }),
+];
+
+test("a lista traz todas as conversas do gateway, antigas também, com prévia, hora e bolinha de não lidas", async (t) => {
+  setup(t, { painel_wa_chats: () => CHATS });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const titles = page.find(".pn-row-title").map((n) => n.textContent);
+  assert.deepEqual(titles, ["Ana Sintetica", "Grupo Sintetico", "Bruno Sintetico"], "pela última atividade, sem filtro de idade");
+  assert.match(page.textContent, /Chego às 18h\?/, "prévia");
+  assert.match(page.textContent, /Davi: reuniao/, "em grupo a prévia leva o nome");
+  assert.match(page.textContent, /Você: valeu!/);
+  assert.equal(page.find(".pn-badge").length, 1);
+  assert.match(page.find(".pn-badge")[0].textContent, /^2 novas$/);
+  assert.equal(page.find(".pn-avatar").length, 3);
+  assert.equal(page.find(".pn-avatar")[0].textContent, "AS");
+});
+
+test("a busca do topo filtra a lista por nome e mostra a frase quando nada combina", async (t) => {
+  setup(t, { painel_wa_chats: () => CHATS });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const search = page.find(".pn-search")[0];
+  assert.ok(search, "campo de busca");
+  search.value = "bruno";
+  search.fire("input");
+  assert.deepEqual(page.find(".pn-row-title").map((n) => n.textContent), ["Bruno Sintetico"]);
+  search.value = "xyz";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.match(page.textContent, /Nenhuma conversa corresponde à busca\./);
+  search.value = "";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 3);
+});
+
+test("a conversa aberta é lida do gateway, mostra o separador de data, a hora na bolha e o que o dono mandou do celular", async (t) => {
+  const thread = [
+    msg("a1", at(1, 9), { text: "Bom dia" }),
+    msg("a2", at(1, 9, 5), { text: "Respondi pelo celular", fromMe: true }),
+    msg("a3", at(0, 9), { text: "Chego às 18h?" }),
+  ];
+  const sent = setup(t, { painel_wa_chats: () => CHATS, painel_wa_conversation: ({ chat }) => ({ id: chat, name: "Ana Sintetica", isGroup: false, messages: thread }) });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.ok(sent.some(([cmd, args]) => cmd === "painel_wa_conversation" && args.chat === "5500000000001@s.whatsapp.net"));
+  assert.match(page.textContent, /Respondi pelo celular/);
+  assert.deepEqual(page.find(".pn-daysep").map((n) => n.textContent), ["Ontem", "Hoje"]);
+  assert.equal(page.find(".pn-wmsg").filter((n) => n.classList.contains("me")).length, 1, "a minha à direita");
+  assert.equal(page.find(".pn-wmsg").length, 3);
+  assert.match(page.find(".pn-wtime")[0].textContent, /^09:00$/, "hora dentro da bolha");
+});
+
+test("em grupo a bolha de quem não sou eu leva o nome do autor", async (t) => {
+  const thread = [msg("g1", at(0, 9), { sender: "d@s.whatsapp.net", senderName: "Davi", text: "oi grupo" })];
+  setup(t, { painel_wa_chats: () => [CHATS[2]], painel_wa_conversation: () => ({ id: "120363@g.us", name: "Grupo Sintetico", isGroup: true, messages: thread }) });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.equal(page.find(".pn-author")[0]?.textContent, "Davi");
+});
+
+test("foto e áudio ao vivo viram <img> e <audio> dentro da bolha, pelo comando novo, e vídeo fica como rótulo", async (t) => {
+  const thread = [
+    msg("p1", at(0, 9), { media: { kind: "image" }, text: "Olha isso" }),
+    msg("p2", at(0, 9, 1), { media: { kind: "voice", seconds: 7 }, text: "" }),
+    msg("p3", at(0, 9, 2), { media: { kind: "video" }, text: "" }),
+  ];
+  const media = [];
+  setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) => ({ id: chat, name: "Ana Sintetica", isGroup: false, messages: thread }),
+    painel_wa_live_media: (args) => {
+      media.push(args);
+      return args.messageId === "p1" ? { mime: "image/png", base64: "iVBORw0KGgo=" } : { mime: "audio/ogg", base64: "T2dnUw==" };
+    },
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  await flush();
+  assert.deepEqual(media.map((m) => m.messageId).sort(), ["p1", "p2"], "vídeo não pede mídia");
+  assert.deepEqual(media[0], { chat: "5500000000001@s.whatsapp.net", messageId: media[0].messageId }, "só o chat e a mensagem vão; o tipo vem do Rust");
+  assert.equal(page.find("img").length, 1);
+  assert.equal(page.find("audio").length, 1);
+  assert.match(page.textContent, /Olha isso/, "a legenda fica embaixo da foto");
+  assert.match(page.textContent, /Vídeo/, "vídeo continua como rótulo");
+  // O clique na foto abre o zoom, e outro clique fecha.
+  page.find("img")[0].fire("click");
+  assert.equal(page.find(".pn-zoom").length, 1);
+  page.find(".pn-zoom")[0].fire("click");
+  assert.equal(page.find(".pn-zoom").length, 0);
+});
+
+test("com uma conversa ao vivo escolhida ela é relida a cada 5 s; escondido o painel, nenhum timer", async (t) => {
+  let reads = 0;
+  const thread = [msg("a1", at(0, 9), { text: "primeira" })];
+  setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) => {
+      reads++;
+      return { id: chat, name: "Ana Sintetica", isGroup: false, messages: thread };
+    },
+  });
+  mock.timers.enable({ apis: ["setInterval"] });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  assert.equal(painel.timers(), 0);
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.timers(), 2, "o de 20 s e o da conversa ao vivo");
+  const first = reads;
+  // Chega uma mensagem do celular entre duas leituras: aparece na próxima.
+  thread.push(msg("a2", at(0, 9, 30), { text: "mandei do celular", fromMe: true }));
+  assert.ok(!page.textContent.includes("mandei do celular"));
+  mock.timers.tick(LIVE_CHAT_MS);
+  await flush();
+  assert.equal(reads, first + 1);
+  assert.match(page.textContent, /mandei do celular/);
+  // Outra aba: o timer curto some.
+  painel.select("email");
+  assert.equal(painel.timers(), 1);
+  painel.select("whatsapp");
+  assert.equal(painel.timers(), 2);
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0, "escondido, nenhum timer");
+  mock.timers.tick(LIVE_CHAT_MS * 4);
+  await flush();
+  assert.equal(reads, first + 2, "nada é lido com o painel escondido");
+});
+
+test("Gerar resposta põe o texto no campo, mostra Gerando… e nunca envia", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const thread = [msg("a1", at(0, 9), { text: "Pode mandar o contrato?" })];
+  const sent = setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) => ({ id: chat, name: "Ana Sintetica", isGroup: false, messages: thread }),
+    painel_wa_generate: async () => {
+      await gate;
+      return "Mando até sexta.";
+    },
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const generate = button(page, "Gerar resposta");
+  assert.ok(generate, "botão ao lado do Enviar");
+  generate.fire("click");
+  await flush();
+  assert.ok(button(page, "Gerando…")?.disabled, "enquanto gera");
+  assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_wa_generate").map(([, a]) => a), [{ chat: "5500000000001@s.whatsapp.net" }]);
+  release();
+  await flush();
+  assert.equal(page.find("textarea")[0].value, "Mando até sexta.");
+  assert.ok(button(page, "Gerar resposta"));
+  assert.equal(button(page, "Enviar").disabled, false, "o dono ainda precisa clicar");
+  assert.ok(!sent.some(([cmd]) => cmd === "whatsapp_send"), "nada foi enviado");
+});
+
+test("Gerar resposta que falha mostra o motivo em palavras e não mexe no campo", async (t) => {
+  const thread = [msg("a1", at(0, 9), { text: "Oi" })];
+  setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) => ({ id: chat, name: "Ana Sintetica", isGroup: false, messages: thread }),
+    painel_wa_generate: () => {
+      throw "Sem cota agora: as assinaturas estão abaixo de 10 %. Tente de novo mais tarde.";
+    },
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const field = page.find("textarea")[0];
+  field.value = "rascunho do dono";
+  field.fire("input");
+  button(page, "Gerar resposta").fire("click");
+  await flush();
+  assert.match(page.textContent, /Sem cota agora/);
+  assert.equal(page.find("textarea")[0].value, "rascunho do dono");
+  assert.ok(button(page, "Gerar resposta"), "pode tentar de novo");
+});
+
+test("sem a lista do gateway a aba continua com as conversas do cartão pequeno (como antes)", async (t) => {
+  setup(t, { painel_wa_chats: () => { throw "Não consegui ler as conversas agora."; } });
+  WhatsApp.view = waView([{ id: "5500000000009@s.whatsapp.net", name: "Carla Sintetica", isGroup: false, messages: [msg("w1", at(0, 9), { text: "Chego às 18h?" })], unread: 1, lastActivity: at(0, 9) }]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.deepEqual(page.find(".pn-row-title").map((n) => n.textContent), ["Carla Sintetica"]);
+  assert.match(page.textContent, /Chego às 18h\?/);
+});
