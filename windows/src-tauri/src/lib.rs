@@ -1796,6 +1796,8 @@ pub fn run() {
             mail::start(handle.clone());
             // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
             vigia::start(&handle);
+            // Ponte do Orbit com a placa pelo relay: só trabalha com as quatro chaves salvas.
+            orbit::ponte::start();
             spotify::sync(&handle, &loaded.active_integrations);
             music::sync(&handle, &loaded.active_integrations);
             app_profiles::sync(&handle, &loaded.app_profiles);

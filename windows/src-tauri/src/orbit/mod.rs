@@ -19,6 +19,7 @@ pub mod dados;
 pub mod detectar;
 pub mod estado;
 pub mod mcp;
+pub mod ponte;
 
 use std::future::Future;
 use std::pin::Pin;
