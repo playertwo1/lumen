@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows 0.8.0 — 10 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Restauração de backup:** se um arquivo falhar, os que já tinham sido trocados voltam ao que eram; sem cópia de segurança completa, a restauração nem começa.
+- **Navegador:** com a porta do seu navegador fechada, o Lumen não abre mais um Chrome do Agent Browser e mostra a mensagem certa quando o tempo acaba.
+- **Ponte do Orbit:** uma rota maliciosa não sai mais de `/api/device/`, e uma ação já feita não se repete quando a resposta falha.
+
 ## Windows 0.7.63 — 10 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Fusos do Brasil nas tarefas:** o Lumen reconhece os 16 fusos do país. Antes, Campo Grande, Eirunepé, Maceió, Araguaína e Santarém viravam São Paulo, com até 2 horas de diferença.

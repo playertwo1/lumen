@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.0`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.0) | 10 dez. 2026 | Restauração de backup mais segura e correções no navegador e na ponte do Orbit |
 | [`windows-v0.7.63`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.63) | 10 dez. 2026 | Tarefas com o horário certo em todos os fusos do Brasil |
 | [`windows-v0.7.62`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.62) | 9 dez. 2026 | Ouvir áudios do WhatsApp no painel, barra lateral reorganizada em grupos e ponte do Orbit com a placa |
 | [`windows-v0.7.61`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.61) | 9 dez. 2026 | Navegação web no seu próprio Chrome ou Edge (porta de depuração), sem navegador isolado |
