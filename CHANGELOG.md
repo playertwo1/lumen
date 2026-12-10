@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.7.63 — 10 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Fusos do Brasil nas tarefas:** o Lumen reconhece os 16 fusos do país. Antes, Campo Grande, Eirunepé, Maceió, Araguaína e Santarém viravam São Paulo, com até 2 horas de diferença.
+
 ## Windows 0.7.62 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Ouvir áudios do WhatsApp:** os áudios recebidos ganham um player dentro da conversa, e fotos e figurinhas aparecem na bolha (só em memória).
