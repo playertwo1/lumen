@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::acao::{conferir_href, disponivel};
 use super::adaptador::{self, LocalizadorReal};
 use super::autorizacao::{self, Alvo as AlvoWeb, Config};
-use super::leitura::{abrir_permitida, erro as erro_tool, limpo, Vez};
+use super::leitura::{abrir_permitida, destino_permitido, erro as erro_tool, limpo, Vez};
 use super::pagina::{self, Achado, Pagina};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry};
@@ -167,6 +167,7 @@ pub fn rodar(
 
 pub fn baixar_nela(pag: &dyn Pagina, pedido: &Pedido, cfg: &Config, final_alvo: &AlvoWeb, pasta: &Path) -> Result<Value, ToolError> {
     let bruto = pag.snapshot().map_err(erro_tool)?;
+    destino_permitido(&pag.url_atual().map_err(erro_tool)?, cfg)?;
     let elems = pagina::elementos(&bruto);
     let el = match pagina::achar(&elems, &pedido.nome_do_link, pedido.papel.as_deref()) {
         Achado::Um(e) => e,
@@ -383,6 +384,16 @@ mod tests {
     }
 
     #[test]
+    fn pagina_que_saiu_da_lista_antes_do_download_nao_baixa() {
+        let pasta = pasta_temp("saiu");
+        let pag = Falsa::nova("https://outro.org/relatorios", PAGINA);
+        let e = baixar(&pag, &pedido("Exportar", "dados.csv"), &pasta).unwrap_err();
+        assert!(matches!(&e, ToolError::PermissionDenied(m) if m.contains("outro.org")), "{e:?}");
+        assert_eq!(pag.chamou("baixar"), 0);
+        assert!(!pasta.exists());
+    }
+
+    #[test]
     fn arquivo_vazio_ou_grande_demais_nao_fica() {
         let pasta = pasta_temp("vazio");
         // O navegador que não grava nada.
@@ -430,6 +441,7 @@ mod tests {
             envelope(r#"{"url":"https://exemplo.com/relatorios"}"#),
             envelope("{}"),
             fa::ok("@e2 [link] \"Baixar PDF\" href=\"https://exemplo.com/relatorio.pdf\"\n"),
+            envelope(r#"{"url":"https://exemplo.com/relatorios"}"#),
             envelope("{}"),
             envelope("{}"),
         ]);
