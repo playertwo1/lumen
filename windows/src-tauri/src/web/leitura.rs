@@ -44,7 +44,7 @@ pub fn planejar(args: &Value) -> Result<autorizacao::Alvo, ToolError> {
 
 pub(super) fn erro(e: ErroNavegador) -> ToolError {
     match e {
-        ErroNavegador::Ausente | ErroNavegador::SemNavegador | ErroNavegador::Incompativel(_) => ToolError::PrerequisiteMissing(e.explicacao()),
+        ErroNavegador::Ausente | ErroNavegador::SemNavegador | ErroNavegador::SemPorta | ErroNavegador::Incompativel(_) => ToolError::PrerequisiteMissing(e.explicacao()),
         outro => ToolError::ExecutionFailed(outro.explicacao()),
     }
 }

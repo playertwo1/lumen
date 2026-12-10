@@ -58,6 +58,8 @@ pub enum ErroNavegador {
     Lento,
     /// O navegador fechou ou travou no meio da leitura.
     Fechou,
+    /// A porta de depuração do navegador do dono não responde (Chrome ou Edge não abertos para o Lumen).
+    SemPorta,
     /// A saída não é a esperada.
     SaidaInvalida,
     Falha(String),
@@ -72,6 +74,7 @@ impl ErroNavegador {
             Self::SiteForaDoAr => "o site não respondeu (fora do ar, endereço que não existe ou conexão recusada)".into(),
             Self::Lento => "a página demorou demais para abrir".into(),
             Self::Fechou => "o navegador fechou no meio da leitura".into(),
+            Self::SemPorta => "o seu navegador não está aberto para o Lumen; abra o Chrome ou o Edge com a porta de depuração 9222 (o comando está em Ajustes, Navegação web) e tente de novo".into(),
             Self::SaidaInvalida => "o Agent Browser respondeu algo que não entendo".into(),
             Self::Falha(m) => format!("o Agent Browser não respondeu: {m}"),
         }
@@ -111,7 +114,10 @@ pub fn pasta_do_perfil() -> PathBuf {
 fn classificar_erro(texto: &str) -> ErroNavegador {
     let t = texto.to_ascii_lowercase();
     let tem = |ps: &[&str]| ps.iter().any(|p| t.contains(p));
-    if tem(&["timeout", "timed out", "err_timed_out"]) {
+    // Antes do prazo: a falha da porta também diz "Timeout connecting to CDP".
+    if tem(&["cdp connection failed", "cdp discovery"]) {
+        ErroNavegador::SemPorta
+    } else if tem(&["timeout", "timed out", "err_timed_out"]) {
         ErroNavegador::Lento
     } else if tem(&["err_name_not_resolved", "err_connection", "err_internet", "err_address", "err_ssl", "err_cert", "dns", "unreachable"]) {
         ErroNavegador::SiteForaDoAr
@@ -267,8 +273,13 @@ impl Sessao<'_, '_> {
         let max = MAX_PAGINA.to_string();
         let args = n.args(&["--cdp", &porta, "--idle-timeout", "2m", "--max-output", &max, "--json", "tab", "new", url]);
         self.aberta = true;
-        let saida = n.rodar(args, PRAZO_ABRIR)?;
-        ler_envelope(&saida).map(|_| ())
+        let aberta = n.rodar(args, PRAZO_ABRIR).and_then(|saida| ler_envelope(&saida).map(|_| ()));
+        // Sem a porta do dono não há aba a fechar: um `tab close` agora faria o Agent Browser abrir um
+        // Chrome dele, que ficaria até o prazo ocioso.
+        if aberta == Err(ErroNavegador::SemPorta) {
+            self.aberta = false;
+        }
+        aberta
     }
 
     /// O endereço em que a página parou, depois de qualquer redirecionamento.
@@ -520,6 +531,16 @@ mod tests {
         }
         let c = p.chamadas.borrow();
         assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), SESSAO.into(), "tab".into(), "close".into()]);
+    }
+
+    #[test]
+    fn porta_do_dono_fechada_vira_erro_claro_e_nenhum_tab_close_roda() {
+        let texto = "CDP connection failed: All CDP discovery methods failed for 127.0.0.1:9222: /json/version: Timeout connecting to CDP at 127.0.0.1:9222";
+        let p = Fake::novo(vec![versao("0.42.0"), falha(1, texto)]);
+        let a = conectar(&exe(), &p, &perfil()).unwrap();
+        assert_eq!(a.sessao().abrir("https://exemplo.com/"), Err(ErroNavegador::SemPorta));
+        assert!(ErroNavegador::SemPorta.explicacao().contains("9222"));
+        assert_eq!(p.chamadas.borrow().len(), 2, "só --version e o tab new: nada de tab close");
     }
 
     #[test]
