@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.0 — restauração de backup, navegador e ponte do Orbit
+
+- [x] Pedido do dono em 2026-12-10: integrar as duas correções auditadas e publicar como 0.8. Conteúdo: `49f27c5c` (porta do navegador fechada não abre um Chrome do Agent Browser), `68028263` e `274b511d` (restauração de backup com rollback) e PR #127 (ponte do Orbit). Release pelo PR #130 (merge `1e6ebd6d`); tag `windows-v0.8.0`.
+- [x] Auditoria independente com PASS nas três correções.
+- [x] Validações locais: `tsc` limpo, 1134 testes JS, build, 1976 testes Rust (15 ignorados) e What's new.
+- [x] Preflight: [workflow `48612273386`](https://github.com/playertwo1/lumen/actions/runs/48612273386) verde, com upgrade sintético MSI/NSIS; Defender sem ameaças. O check macOS do PR não rodou (o GitHub não alocou runner).
+- [x] [Workflow da tag `48618588325`](https://github.com/playertwo1/lumen/actions/runs/48618588325) verde. Release publicada em 2026-12-10T18:56:53Z. SHA-256 dos finais baixados igual aos digests do GitHub e ao `windows-latest`; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.0-setup.exe` (21362486 bytes): `106d4538e2a37b6331a58228e3a486c39a1300a833521e3ae2474dee40264301`
+  - MSI `Lumen-Windows-0.8.0.msi` (25690112 bytes): `90fa03b3206776ff1af60f4cc1b0a8bc6cf849927f306da71f6b2c36f810b1ca`
+- [ ] **NOT_RUN:** interface (GUI) da 0.8.0; instalar no PC do dono; restaurar um backup real; navegador real pelo app; ponte do Orbit com a placa.
+
 ### Windows 0.7.63 — fusos do Brasil nas tarefas
 
 - [x] Pedido do dono em 2026-12-10: integrar a PR #111 e publicar pelo fluxo normal, incluindo mover o `windows-latest`. Conteúdo: PR #111 (os 16 fusos do Brasil nas tarefas). Release pelo PR #128 (merge `f7c6ea05`); tag `windows-v0.7.63`.
