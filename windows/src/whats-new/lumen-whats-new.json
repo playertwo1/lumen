@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.8.0",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Restaurar backup ficou mais seguro" },
+          "detail": { "pt-BR": "Se a restauração falhar no meio, o Lumen desfaz o que já tinha trocado." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Sem Chrome inesperado" },
+          "detail": { "pt-BR": "Se o seu navegador não estiver acessível, o Lumen avisa em vez de abrir outro Chrome." }
+        }
+      ]
+    },
+    {
       "version": "0.7.63",
       "items": [
         {

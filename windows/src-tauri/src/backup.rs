@@ -286,16 +286,22 @@ pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
 
 /// Grava cada arquivo por um temporário e uma troca.
 pub fn write_files(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<usize, String> {
+    write_files_with(config_dir, files, |path, bytes| {
+        std::fs::write(path, bytes)?;
+        Ok(())
+    })
+}
+
+fn write_files_with<F>(config_dir: &Path, files: &[(String, Value, Option<Value>)], mut write: F) -> Result<usize, String>
+where F: FnMut(&Path, &[u8]) -> std::io::Result<()> {
     let mut written = 0;
     for (name, value, _) in files {
-        if !is_allowed(name) {
-            continue;
-        }
+        if !is_allowed(name) { continue; }
         let dest = config_dir.join(name);
         let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
         let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
         crate::platform::ensure_private_dir(config_dir).map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
-        std::fs::write(&temp, bytes)
+        write(&temp, &bytes)
             .and_then(|()| std::fs::rename(&temp, &dest))
             .map_err(|_| {
                 let _ = std::fs::remove_file(&temp);
@@ -304,6 +310,99 @@ pub fn write_files(config_dir: &Path, files: &[(String, Value, Option<Value>)]) 
         written += 1;
     }
     Ok(written)
+}
+
+/// Snapshot every target before writing; a failed read aborts before any mutation.
+fn snapshot_files(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+    files.iter().filter(|(name, _, _)| is_allowed(name)).map(|(name, _, _)| {
+        let path = config_dir.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok((name.clone(), Some(bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name.clone(), None)),
+            Err(_) => Err(format!("Não consegui ler {name}; nada foi mudado.")),
+        }
+    }).collect()
+}
+
+fn snapshot_error(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+    snapshot_files(config_dir, files)
+}
+
+/// Restore originals after a partial write; retain the recovery ZIP regardless of rollback outcome.
+fn rollback_files(config_dir: &Path, originals: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for (name, original) in originals.iter().rev() {
+        let path = config_dir.join(name);
+        let result = match original {
+            Some(bytes) => restore_file_atomic(&path, bytes),
+            None => match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            },
+        };
+        if result.is_err() { failures.push(name.as_str()); }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(format!("Falha ao reverter: {}.", failures.join(", "))) }
+}
+
+fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_extension(format!("json.rollback-{}", std::process::id()));
+    std::fs::write(&temp, bytes)?;
+    match std::fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            // Windows rename does not replace an existing file; use ReplaceFileW/MoveFileExW there.
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                let to_wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+                let src = to_wide(&temp);
+                let dst = to_wide(path);
+                let replaced = unsafe { ::windows::Win32::Storage::FileSystem::MoveFileExW(
+                    ::windows::core::PCWSTR(src.as_ptr()), ::windows::core::PCWSTR(dst.as_ptr()),
+                    ::windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0x1 | 0x8),
+                ) };
+                if replaced.is_ok() { return Ok(()); }
+            }
+            let _ = std::fs::remove_file(&temp);
+            Err(first)
+        }
+    }
+}
+
+fn write_files_with_rollback(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)]) -> Result<usize, String> {
+    write_files_with_rollback_using(config_dir, files, originals, |dir, items, changed| write_files_tracked(dir, items, changed))
+}
+
+fn write_files_tracked(config_dir: &Path, files: &[(String, Value, Option<Value>)], changed: &mut Vec<String>) -> Result<usize, String> {
+    let mut written = 0;
+    for (name, value, _) in files {
+        if !is_allowed(name) { continue; }
+        let dest = config_dir.join(name);
+        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+        let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
+        crate::platform::ensure_private_dir(config_dir).map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, &dest)).map_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+            "Não consegui gravar os arquivos.".to_string()
+        })?;
+        changed.push(name.clone());
+        written += 1;
+    }
+    Ok(written)
+}
+
+fn write_files_with_rollback_using<F>(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)], write: F) -> Result<usize, String>
+where F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String> {
+    let mut changed = Vec::new();
+    match write(config_dir, files, &mut changed) {
+        Ok(count) => Ok(count),
+        Err(error) => match rollback_files(config_dir, &originals.iter().filter(|(name, _)| changed.contains(name)).cloned().collect::<Vec<_>>()) {
+            Ok(()) => Err(error),
+            Err(rollback) => Err(format!("{error} {rollback}")),
+        },
+    }
 }
 
 // ── Telas ─────────────────────────────────────────────────────────────────────
@@ -416,24 +515,21 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
     let Some(incoming) = pending().take() else { return Err("Escolha o backup de novo.".into()) };
     let config_dir = crate::platform::config_dir();
     let files = final_files(&config_dir, &incoming);
+    let originals = snapshot_error(&config_dir, &files)?;
 
     let (human, file_stamp) = stamp();
     let dir = safety_dir();
     crate::platform::ensure_private_dir(&dir).map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     let safety = dir.join(format!("antes-de-restaurar-{file_stamp}.zip"));
     // Os arquivos de agora, como estão em disco, sem filtro: é o caminho de volta.
-    let now: Vec<(String, Vec<u8>)> = incoming
-        .files
-        .iter()
-        .filter_map(|(name, _)| Some((name.clone(), std::fs::read(config_dir.join(name)).ok()?)))
-        .collect();
+    let now: Vec<(String, Vec<u8>)> = originals.iter().filter_map(|(name, bytes)| bytes.as_ref().map(|b| (name.clone(), b.clone()))).collect();
     if !now.is_empty() {
         write_zip(&safety, &now, crate::update::current_version(), &human)
             .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     }
     // Nada grava as configurações da memória por cima do que está sendo restaurado.
     crate::settings::block_saves(true);
-    let count = match write_files(&config_dir, &files) {
+    let count = match write_files_with_rollback(&config_dir, &files, &originals) {
         Ok(count) => count,
         Err(e) => {
             crate::settings::block_saves(false);
@@ -489,6 +585,38 @@ mod tests {
                 assert!(!name.contains(forbidden), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn snapshot_fails_before_mutation_and_records_absent_files() {
+        let dir = temp_dir("snapshot");
+        std::fs::write(dir.join("settings.json"), b"original").unwrap();
+        std::fs::create_dir(dir.join("orbit.json")).unwrap();
+        let files = vec![("settings.json".into(), json!({"x":1}), None), ("orbit.json".into(), json!({"x":2}), None)];
+        assert!(snapshot_files(&dir, &files).is_err());
+        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"original");
+        std::fs::remove_dir(dir.join("orbit.json")).unwrap();
+        let snap = snapshot_files(&dir, &files).unwrap();
+        assert_eq!(snap[0].1.as_deref(), Some(&b"original"[..]));
+        assert_eq!(snap[1].1, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn selective_write_failure_rolls_back_existing_and_absent_files() {
+        let dir = temp_dir("rollback");
+        std::fs::write(dir.join("settings.json"), b"before").unwrap();
+        let files = vec![("settings.json".into(), json!({"x":1}), None), ("orbit.json".into(), json!({"x":2}), None)];
+        let originals = snapshot_files(&dir, &files).unwrap();
+        let result = write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
+            write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
+            changed.push("settings.json".into());
+            Err("Falha simulada na segunda gravação.".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"before");
+        assert!(!dir.join("orbit.json").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
