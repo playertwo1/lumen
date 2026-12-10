@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.63 — fusos do Brasil nas tarefas
+
+- [x] Pedido do dono em 2026-12-10: integrar a PR #111 e publicar pelo fluxo normal, incluindo mover o `windows-latest`. Conteúdo: PR #111 (os 16 fusos do Brasil nas tarefas). Release pelo PR #128 (merge `f7c6ea05`); tag `windows-v0.7.63`.
+- [x] Validações locais: `tsc` limpo, 1134 testes JS, build, 1971 testes Rust (15 ignorados) e What's new.
+- [x] Preflight: [workflow `48558078436`](https://github.com/playertwo1/lumen/actions/runs/48558078436) verde, com upgrade sintético MSI/NSIS; Defender sem ameaças.
+- [x] [Workflow da tag `48570694086`](https://github.com/playertwo1/lumen/actions/runs/48570694086) verde. Release publicada em 2026-12-10T15:01:50Z. SHA-256 dos finais baixados igual aos digests do GitHub e ao `windows-latest`; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.63-setup.exe` (21360447 bytes): `33d047f43cfe32c57c06f6661c4657221017b8f5bbf916b8808464440fdf162f`
+  - MSI `Lumen-Windows-0.7.63.msi` (25686016 bytes): `2118337800126823d9c41f2003a07612e6222cee50724074d92144abc2f75da6`
+- [ ] **NOT_RUN:** instalar a 0.7.63 no PC do dono; conferir no uso real o horário de uma tarefa em fuso diferente de São Paulo.
+
 ### Windows 0.7.62 — áudios do WhatsApp e barra lateral por função
 
 - [x] Pedido do dono em 2026-12-09: ouvir os áudios recebidos no WhatsApp, reorganizar a barra lateral e "pode lançar a 0.7.62". Conteúdo: PR #123 (aba Conversas com áudio e foto), PR #124 (navegação web), ponte do Orbit com a placa, [barra lateral](../../superpowers/specs/2026-12-09-barra-lateral.md) com grupos que abrem e fecham, telas dos Ajustes sem esperar o Orca e textos do Mac removidos. Release pelo PR #125 (merge `b0a49ed0`); tag `windows-v0.7.62`.
