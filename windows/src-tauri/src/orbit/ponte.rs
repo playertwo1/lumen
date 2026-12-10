@@ -8,7 +8,7 @@
 //   resposta volta para a placa.
 // Desligada sem as quatro chaves no Credential Manager. O log guarda só códigos e contagens.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -25,6 +25,12 @@ const AGENTE: &str = "lumen-ponte-orbit/1";
 const PREFIXO_API: &str = "/api/device/";
 const MAX_PAGINAS_TAREFAS: usize = 20;
 const MAX_CORPO_RESPOSTA: usize = 60 * 1024;
+const MAX_FEITAS: usize = 128;
+
+/// Últimas ações já repetidas no Orbit, com a resposta (status e corpo). Se o relay não recebeu a
+/// resposta e a ação continua na fila, ela é só devolvida de novo, sem rodar outra vez.
+#[derive(Default)]
+struct Feitas(VecDeque<(String, u16, String)>);
 
 /// Recurso do relay e a rota de leitura do Orbit que o alimenta (as mesmas que a placa usa).
 const RECURSOS: &[(&str, &str)] = &[
@@ -76,6 +82,7 @@ async fn ciclo() {
     let mut proxima_cfg = Instant::now();
     let mut proximos_dados = Instant::now();
     let mut ultimo_estado = String::new();
+    let mut feitas = Feitas::default();
     loop {
         if Instant::now() >= proxima_cfg {
             let nova = tauri::async_runtime::spawn_blocking(ler_config).await.ok().flatten();
@@ -88,7 +95,7 @@ async fn ciclo() {
             proxima_cfg = Instant::now() + INTERVALO_DADOS;
         }
         if let Some(c) = &cfg {
-            let (aplicadas, erro_fila) = drenar_fila(&http, c).await;
+            let (aplicadas, erro_fila) = drenar_fila(&http, c, &mut feitas).await;
             let mut erro_dados = None;
             if aplicadas > 0 || Instant::now() >= proximos_dados {
                 erro_dados = enviar_dados(&http, c, &mut enviados).await;
@@ -189,7 +196,10 @@ fn juntar_paginas(paginas: Vec<Value>) -> Option<Value> {
 
 /// Só rotas da API da placa: o relay não pode fazer o Lumen chamar outra coisa no Orbit.
 fn rota_permitida(rota: &str) -> bool {
+    // O leitor de URL resolve `%2e%2e` como `..`, e o servidor pode decodificar `%2f` e `%5c`.
+    let caminho = rota.split('?').next().unwrap_or("").to_ascii_lowercase();
     rota.starts_with(PREFIXO_API)
+        && !["%2e", "%2f", "%5c"].iter().any(|cod| caminho.contains(cod))
         && !rota.contains("..")
         && !rota.contains("://")
         && !rota.contains('\\')
@@ -197,7 +207,7 @@ fn rota_permitida(rota: &str) -> bool {
 }
 
 /// Repete no Orbit as ações da fila e devolve as respostas. Devolve quantas aplicou e o erro.
-async fn drenar_fila(http: &reqwest::Client, c: &Config) -> (usize, Option<&'static str>) {
+async fn drenar_fila(http: &reqwest::Client, c: &Config, feitas: &mut Feitas) -> (usize, Option<&'static str>) {
     let fila: Value = match http.get(format!("{}/fila", c.relay)).bearer_auth(&c.relay_key).send().await {
         Ok(r) if r.status().is_success() => match r.json().await {
             Ok(v) => v,
@@ -214,10 +224,21 @@ async fn drenar_fila(http: &reqwest::Client, c: &Config) -> (usize, Option<&'sta
         if id.is_empty() || id.len() > 64 || !id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-') {
             continue;
         }
-        let (status, resposta) = if !rota_permitida(rota) {
-            (400, r#"{"error":"rota não permitida"}"#.to_string())
+        let metodo = acao.get("metodo").and_then(Value::as_str).unwrap_or("");
+        let chave = format!("{id}\n{metodo}\n{rota}\n{corpo}");
+        let (status, resposta) = if let Some((_, status, resposta)) = feitas.0.iter().find(|f| f.0 == chave) {
+            (*status, resposta.clone())
         } else {
-            repetir_no_orbit(http, c, acao.get("metodo").and_then(Value::as_str).unwrap_or(""), rota, corpo).await
+            let (status, resposta) = if !rota_permitida(rota) {
+                (400, r#"{"error":"rota não permitida"}"#.to_string())
+            } else {
+                repetir_no_orbit(http, c, metodo, rota, corpo).await
+            };
+            if feitas.0.len() == MAX_FEITAS {
+                feitas.0.pop_front();
+            }
+            feitas.0.push_back((chave, status, resposta.clone()));
+            (status, resposta)
         };
         let ok = http
             .put(format!("{}/fila/{id}", c.relay))
@@ -293,6 +314,66 @@ mod tests {
         assert!(!rota_permitida("/api/device/x\r\nHost: outro"));
         assert!(!rota_permitida("/api/device\\x"));
         assert!(!rota_permitida("api/device/tasks"));
+    }
+
+    #[test]
+    fn rota_com_ponto_ou_barra_codificados_nao_sai_da_api_da_placa() {
+        // O leitor de URL do reqwest trata `%2e%2e` como `..`.
+        let url = reqwest::Url::parse("http://127.0.0.1:8090/api/device/%2e%2e/admin").unwrap();
+        assert_eq!(url.path(), "/api/admin");
+        for rota in [
+            "/api/device/%2e%2e/admin",
+            "/api/device/%2E%2E/%2E%2E/admin",
+            "/api/device/.%2e/admin",
+            "/api/device/%2e./admin",
+            "/api/device/x%2f..%2fadmin",
+            "/api/device/x%2F%2E%2E%2Fadmin",
+            "/api/device/x%5cadmin",
+        ] {
+            assert!(!rota_permitida(rota), "{rota}");
+        }
+        // Outros códigos continuam valendo, e o ponto codificado na busca não muda o caminho.
+        assert!(rota_permitida("/api/device/messages/abc%40c.us/history?limit=8"));
+        assert!(rota_permitida("/api/device/tasks?q=a%2eb"));
+    }
+
+    /// Relay e Orbit falsos em 127.0.0.1: o relay sempre devolve a mesma ação e recusa a resposta.
+    #[test]
+    fn acao_que_continua_na_fila_so_roda_uma_vez_no_orbit() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let no_orbit = Arc::new(AtomicUsize::new(0));
+        let contador = no_orbit.clone();
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming() {
+                let mut conexao = conexao.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = conexao.read(&mut buf).unwrap_or(0);
+                let pedido = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let (status, corpo) = if pedido.starts_with("GET /fila ") {
+                    ("200 OK", r#"{"acoes":[{"id":"ab-1","metodo":"POST","rota":"/api/device/tasks/1/done"}]}"#)
+                } else if pedido.starts_with("POST /api/device/") {
+                    contador.fetch_add(1, Ordering::SeqCst);
+                    ("200 OK", "{}")
+                } else {
+                    ("500 Internal Server Error", "")
+                };
+                let _ = write!(conexao, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
+            }
+        });
+        let c = Config { relay: base.clone(), relay_key: "r".into(), orbit: base, orbit_key: "o".into() };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut feitas = Feitas::default();
+        tauri::async_runtime::block_on(async {
+            for _ in 0..3 {
+                drenar_fila(&http, &c, &mut feitas).await;
+            }
+        });
+        assert_eq!(no_orbit.load(Ordering::SeqCst), 1);
     }
 
     #[test]
