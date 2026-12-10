@@ -29,6 +29,12 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "My day",
+  "Voice and dictation",
+  "Automation",
+  "Agents and connections",
+  "Island",
+  "Dictation settings",
   "Clipboard history",
   "Copy text from the screen",
   "Session in progress",
@@ -100,7 +106,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Waiting on others",
   "Finished",
   "Won’t do",
-  "Assistant",
   "Conversation board",
   "(no title)",
   "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.",

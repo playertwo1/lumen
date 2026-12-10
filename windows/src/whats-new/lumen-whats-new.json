@@ -7,6 +7,11 @@
           "icon": "chat",
           "title": { "pt-BR": "Ouça os áudios do WhatsApp" },
           "detail": { "pt-BR": "Os áudios recebidos têm player dentro da conversa, na aba Conversas do painel." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Barra lateral nova" },
+          "detail": { "pt-BR": "Telas agrupadas por função: clique no título do grupo para abrir ou fechar." }
         }
       ]
     },

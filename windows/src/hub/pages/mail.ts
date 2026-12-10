@@ -962,7 +962,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     ctx.hero(
       "mailOverview",
-      "E-mail pessoal",
+      t("Overview"),
       "MailCraft como provedor principal (triagem completa, resumo e rascunhos); Outlook clássico como opção secundária.",
       [],
       true,

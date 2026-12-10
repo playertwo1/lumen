@@ -29,8 +29,17 @@ window.addEventListener = () => {};
 
 const { h } = await import("../src/views/dom.ts");
 const { onLanguageChange, setLanguage, t } = await import("../src/i18n/i18n.ts");
-const { FLOW_PAGES, NOTCH_PAGES, startHub } = await import("../src/hub/shell.ts");
-const pages = [...FLOW_PAGES, ...NOTCH_PAGES];
+const { ASSISTANT_PAGES, FLOW_PAGES, MAIL_PAGES, NOTCH_PAGES, PILOT_PAGES, SIDEBAR_GROUPS, startHub } = await import("../src/hub/shell.ts");
+const everyPage = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES];
+// The fake status has no Windows (no user agent): the buttons a Linux build draws, in the sidebar's order.
+const windowsOnly = new Set([...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES].map((page) => page.id));
+const pages = SIDEBAR_GROUPS.flatMap((group) => group.pages)
+  .filter((id) => !windowsOnly.has(id))
+  .map((id) => everyPage.find((page) => page.id === id));
+const general = pages.findIndex((page) => page.id === "general");
+const dictation = pages.findIndex((page) => page.id === "dictation");
+// Linux has no "E-mail" group: these are the headings it draws.
+const headings = SIDEBAR_GROUPS.filter((group) => group.pages.some((id) => !windowsOnly.has(id)));
 
 beforeEach(() => {
   setLanguage("en");
@@ -59,7 +68,7 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
     const logo = root.find(".hub-brand")[0].find("CANVAS")[0];
     const labels = buttons.map((button) => button.find("SPAN")[0]);
     const groups = root.find(".hub-group");
-    buttons[FLOW_PAGES.length].fire("click");
+    buttons[general].fire("click");
     await settle();
     assert.equal(hub.current(), "general");
     assert.equal(root.find("H1")[0].textContent, "General");
@@ -71,17 +80,16 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
       assert.deepEqual(root.find(".hub-item"), buttons, "keep the existing buttons");
       assert.deepEqual(buttons.map((button) => button.find("SPAN")[0]), labels);
       assert.deepEqual(buttons.map((button) => button.textContent), pages.map((page) => page.title()));
-      assert.equal(groups[0].textContent, "Flow");
-      assert.equal(groups[1].textContent, t("Notch"));
+      assert.deepEqual(groups.map((group) => group.textContent), headings.map((group) => group.title()));
       assert.equal(root.find(".hub-status")[0].textContent, t("Dictation is off"));
       assert.equal(root.find(".hub-brand")[0].find("CANVAS")[0], logo);
       assert.equal(hub.current(), "general");
-      assert.deepEqual(buttons.filter((button) => button.classList.contains("on")), [buttons[FLOW_PAGES.length]]);
+      assert.deepEqual(buttons.filter((button) => button.classList.contains("on")), [buttons[general]]);
       assert.equal(root.find("H1")[0].textContent, t("General"));
       assert.equal(document.documentElement.dataset.dir, language === "ar" ? "rtl" : "ltr");
     }
     assert.deepEqual(calls, [], "redrawing must not save settings or request data");
-    buttons[0].fire("click");
+    buttons[dictation].fire("click");
     await settle();
     assert.equal(hub.current(), "dictation", "existing click listeners still work");
   } finally {
@@ -117,10 +125,78 @@ test("the sidebar uses the selected language on its first render", async () => {
   const { root, off, buttons } = await openHub();
   try {
     assert.deepEqual(buttons.map((button) => button.textContent), pages.map((page) => page.title()));
-    assert.equal(root.find(".hub-group")[1].textContent, t("Notch"));
+    assert.deepEqual(root.find(".hub-group").map((group) => group.textContent), headings.map((group) => group.title()));
     assert.equal(root.find(".hub-status")[0].textContent, t("Dictation is off"));
   } finally {
     off();
+  }
+});
+
+test("every page has exactly one place in the sidebar, and its button opens it", async () => {
+  const placed = SIDEBAR_GROUPS.flatMap((group) => group.pages);
+  assert.deepEqual([...placed].sort(), [...everyPage, ...PILOT_PAGES].map((page) => page.id).sort());
+  const { hub, off, buttons } = await openHub();
+  try {
+    for (const [i, page] of pages.entries()) {
+      buttons[i].fire("click");
+      await settle();
+      assert.equal(hub.current(), page.id);
+    }
+  } finally {
+    off();
+  }
+});
+
+test("groups open and close, remember it, and the arrow keys walk only what is on screen", async () => {
+  const stored = new Map();
+  globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  try {
+    const { root, hub, off, buttons } = await openHub();
+    try {
+      const sections = root.find(".hub-section");
+      const toggles = root.find(".hub-group");
+      const open = () => sections.map((section) => section.classList.contains("open"));
+      const voice = headings.findIndex((group) => group.id === "voice");
+      assert.deepEqual(sections.map((section) => section.getAttribute("aria-label")), headings.map((group) => group.title()));
+      assert.deepEqual(open(), headings.map((group) => group.id === "voice"), "only the shown page's group");
+      assert.equal(toggles[voice].getAttribute("aria-expanded"), "true");
+
+      toggles[0].fire("click");
+      assert.equal(open()[0], true);
+      assert.equal(toggles[0].getAttribute("aria-expanded"), "true");
+      assert.deepEqual(JSON.parse(stored.get("lumen.sidebar.open")), [headings[0].id]);
+
+      buttons[general].fire("click");
+      await settle();
+      assert.equal(hub.current(), "general");
+      assert.equal(open()[headings.findIndex((group) => group.id === "island")], true, "navigation opens the group");
+
+      let focused = toggles[0];
+      for (const el of [...toggles, ...buttons]) el.focus = () => { focused = el; };
+      Object.defineProperty(document, "activeElement", { configurable: true, get: () => focused });
+      const press = (key) => root.find(".hub-groups")[0].listeners.get("keydown").forEach((listener) => listener({ key, preventDefault() {} }));
+      press("ArrowDown");
+      assert.equal(focused, buttons[0], "first page of the open group");
+      press("End");
+      assert.equal(focused, buttons.at(-1));
+      press("Home");
+      assert.equal(focused, toggles[0]);
+      toggles[0].fire("click");
+      press("ArrowDown");
+      assert.equal(focused, toggles[1], "a closed group's pages are skipped");
+    } finally {
+      delete document.activeElement;
+      off();
+    }
+
+    const again = await openHub();
+    try {
+      assert.equal(again.root.find(".hub-section")[0].classList.contains("open"), false, "closed stays closed");
+    } finally {
+      again.off();
+    }
+  } finally {
+    delete globalThis.localStorage;
   }
 });
 
@@ -160,6 +236,37 @@ test("cartões de ação: com a flag ligada aparece o grupo Piloto, sem disparar
       assert.equal(sent("action_cards_ci").length, 0, "só abrir a página lê a fixture");
     } finally {
       off();
+    }
+  } finally {
+    internals.invoke = invoke;
+  }
+});
+
+test("the Hub opens on the conversation board on Windows, on Dictation elsewhere", async () => {
+  const invoke = internals.invoke;
+  const status = (platform) => ({
+    prefs: { enabled: false, key: "right_ctrl", keyCombo: [], edge: "bottom", pillOffset: 0.5, hidePill: false, mic: "", keepDays: 30, cleanup: false, cleanupEngine: "claude",
+      defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system", voiceGender: "female", voiceViaChat: false, muteOthers: true,
+      oneTapHandsFree: false, speechModel: "parakeet", commandButtons: null, livePreview: false },
+    models: { parakeet: { state: "missing" }, downloadMb: 700, whisper: { state: "missing" }, whisperMb: 1036 },
+    keys: "ok", hasClaudeKey: false, mics: [], platform, autostarted: false,
+  });
+  try {
+    internals.invoke = async (cmd, args) => (cmd === "flow_status" ? status("windows") : invoke(cmd, args));
+    const windows = await openHub();
+    try {
+      assert.equal(windows.hub.current(), "kanban");
+      assert.deepEqual(windows.buttons.filter((button) => button.classList.contains("on")).map((button) => button.textContent), [t("Conversation board")]);
+    } finally {
+      windows.off();
+    }
+
+    internals.invoke = async (cmd, args) => (cmd === "flow_status" ? status("linux") : invoke(cmd, args));
+    const linux = await openHub();
+    try {
+      assert.equal(linux.hub.current(), "dictation");
+    } finally {
+      linux.off();
     }
   } finally {
     internals.invoke = invoke;

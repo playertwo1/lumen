@@ -76,8 +76,8 @@ body.hub-window ::selection {
 /* ── Sidebar ──────────────────────────────────────────────────────────────── */
 
 .hub-side {
-  width: 228px;
-  flex: 0 0 228px;
+  width: 240px;
+  flex: 0 0 240px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -87,13 +87,14 @@ body.hub-window ::selection {
 
 .hub-groups,
 .hub-search-results {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
 
 .hub-brand {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -108,6 +109,7 @@ body.hub-window ::selection {
 
 /* ── Settings search field & results ── */
 .hub-search {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -251,6 +253,10 @@ body.hub-window ::selection {
   font: 500 13px var(--font);
   color: var(--hub-text);
   line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .hub-search-row-subtitle {
@@ -289,19 +295,138 @@ body.hub-window ::selection {
   padding: 12px 10px 6px;
 }
 
-.hub-item {
+.hub-section + .hub-section {
+  margin-top: 2px;
+  border-top: 1px solid var(--hub-line);
+  padding-top: 2px;
+}
+
+/* The heading opens and closes its group, and stays while an open group scrolls. */
+.hub-section button.hub-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 11px;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
-  padding: 0 12px;
-  height: 34px;
-  border-radius: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--hub-void);
+  text-align: start;
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+.hub-section button.hub-group:hover:not(:disabled) {
+  color: var(--hub-text);
+  transform: none;
+}
+
+.hub-section button.hub-group:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: -2px;
+}
+
+/* One line even in the narrow sidebar: tighter tracking, and an ellipsis as the last resort. */
+.hub-section .hub-group span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 960px) {
+  .hub-section .hub-group span {
+    letter-spacing: 0;
+  }
+  .hub-section button.hub-group {
+    padding: 0 6px;
+    gap: 4px;
+  }
+}
+
+.hub-section .hub-group svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-section.open .hub-group svg {
+  transform: rotate(90deg);
+}
+
+[dir="rtl"] .hub-section:not(.open) .hub-group svg,
+[data-dir="rtl"] .hub-section:not(.open) .hub-group svg {
+  transform: rotate(180deg);
+}
+
+/* A closed group that holds the shown page says so. */
+.hub-section:not(.open) button.hub-group.has-current {
+  color: var(--hub-accent);
+}
+
+/* 0fr to 1fr animates to the list's own height; hidden takes its buttons out of the Tab order. */
+.hub-section-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+.hub-section.open .hub-section-body {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+
+.hub-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Only a click moves: a group opened by navigation is just there. */
+.hub-section.animate .hub-section-body {
+  transition: grid-template-rows 200ms cubic-bezier(0.16, 1, 0.3, 1), visibility 200ms;
+}
+
+.hub-section.animate .hub-group svg {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-section.animate .hub-section-body,
+  .hub-section.animate .hub-group svg {
+    transition: none;
+  }
+}
+
+.hub-item {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-radius: 8px;
   background: transparent;
   color: var(--hub-secondary);
-  font: 500 13.5px var(--font);
+  font: 400 13px/1.25 var(--font);
   text-align: start;
-  transition: background 120ms ease-out, color 120ms ease-out;
+  /* Focus or the active page scrolled into view lands below the sticky heading. */
+  scroll-margin-block: 34px 8px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .hub-item svg {
@@ -314,6 +439,11 @@ body.hub-window ::selection {
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.9;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hub-item:active:not(:disabled) svg {
+  transform: scale(0.86);
 }
 
 .hub-item:hover:not(:disabled) {
@@ -326,10 +456,45 @@ body.hub-window ::selection {
   transform: none;
 }
 
-.hub-item.on {
-  background: rgba(243, 238, 230, 0.1);
+/* The tint sweeps in from the icon: it shows which row took the click. Hover keeps it. */
+.hub-item.on,
+.hub-item.on:hover:not(:disabled) {
+  --hub-item-tint: color-mix(in srgb, var(--hub-accent) 18%, transparent);
+  background: linear-gradient(var(--hub-item-tint), var(--hub-item-tint)) left / 100% 100% no-repeat;
   color: var(--hub-text);
   font-weight: 600;
+}
+
+.hub-item.on {
+  animation: hub-item-select 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[dir="rtl"] .hub-item.on,
+[data-dir="rtl"] .hub-item.on {
+  background-position: right;
+}
+
+@keyframes hub-item-select {
+  from {
+    background-size: 24% 100%;
+  }
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-item.on {
+    animation: none;
+  }
+  .hub-item:active:not(:disabled) svg {
+    transform: none;
+  }
+}
+
+.hub-item.on svg {
+  color: var(--hub-accent);
+  opacity: 1;
 }
 
 .hub-item:focus-visible,
@@ -5489,7 +5654,7 @@ button.hub-icon.tasks-cal-close {
 /* Quadro de conversas (J2.3): colunas lado a lado, cartões no mesmo estilo dos cartões de ação. */
 
 .kb-note { margin: 4px 0 10px; }
-.kb-board { display: grid; grid-template-columns: repeat(5, minmax(230px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
+.kb-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-bottom: 8px; }
 .kb-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .kb-column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
 .kb-cards { display: flex; flex-direction: column; gap: 8px; }
