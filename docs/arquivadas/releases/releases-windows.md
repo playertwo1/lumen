@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.7.62 — áudios do WhatsApp e barra lateral por função
+
+- [x] Pedido do dono em 2026-12-09: ouvir os áudios recebidos no WhatsApp, reorganizar a barra lateral e "pode lançar a 0.7.62". Conteúdo: PR #123 (aba Conversas com áudio e foto), PR #124 (navegação web), ponte do Orbit com a placa, [barra lateral](../../superpowers/specs/2026-12-09-barra-lateral.md) com grupos que abrem e fecham, telas dos Ajustes sem esperar o Orca e textos do Mac removidos. Release pelo PR #125 (merge `b0a49ed0`); tag `windows-v0.7.62`.
+- [x] Validações locais: `tsc` limpo, 1134 testes JS, build, 1970 testes Rust e What's new.
+- [x] Preflight: [workflow `48438777658`](https://github.com/playertwo1/lumen/actions/runs/48438777658) verde, com upgrade sintético MSI/NSIS; Defender sem ameaças. A primeira tentativa (`48437548547`) falhou num teste do painel com data fixa, corrigido antes.
+- [x] [Workflow da tag `48440929686`](https://github.com/playertwo1/lumen/actions/runs/48440929686) verde. Release publicada em 2026-12-10T00:52:04Z. SHA-256 dos finais baixados igual aos digests do GitHub e ao `windows-latest`; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.7.62-setup.exe` (21359830 bytes): `0725118c0014937dd83338d3fe74f3893e3c79db2a51f289c36677ed1b5b57dd`
+  - MSI `Lumen-Windows-0.7.62.msi` (25686016 bytes): `28183a745e9c968251487a4f65fdd8e11b375e281a5d60547c7f22aa73e69607`
+- [x] Instalada no PC do dono pelo setup silencioso (0.7.61 → 0.7.62); app reaberto na 0.7.62.
+- [ ] **NOT_RUN:** ouvir um áudio recebido no painel; usar a barra lateral nova; ponte do Orbit com a placa fora de casa.
+
 ### Windows 0.7.55 — a ilha mostra quem trabalha
 
 - [x] Pedido do dono em 2026-12-07: "a ilha mostra quem trabalha". Conteúdo: PR #89 (a ilha passa o foco para o agente que começa um pedido ou abre uma sessão; não troca com a ilha aberta, com cartão na tela nem tirando o foco de outro agente ocupado). Release pelo PR #90 (merge `82400e5c`); tag `windows-v0.7.55`.

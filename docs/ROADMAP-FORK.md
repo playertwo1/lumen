@@ -30,6 +30,7 @@ Tudo daqui já foi publicado (ou está na `main`), com testes sintéticos; falta
 
 ### (a) Base já em uso
 
+- [ ] **Áudio do WhatsApp no painel (0.7.62):** abrir a aba Conversas e tocar um áudio recebido.
 - [ ] **Barra lateral por função (0.7.62):** os itens estão em Meu dia, E-mail, Voz e ditado, Automação, Agentes e conexões e Ilha; conferir no uso se cada coisa está onde você procura. [Spec](superpowers/specs/2026-12-09-barra-lateral.md).
 - [ ] **L8.1–L8.6 e Apagar/Spam da triagem (0.7.12):** ditado "segure uma tecla" e mãos livres (se falhar, o `coucou.log` mostra cada tecla e decisão, sem texto), Anotador → Tarefa, motor da limpeza, Orca em Agentes e Abas ativas, WhatsApp pela ponte do Orbit. [Roteiro](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **Cristal na abertura (0.7.10, 0.7.11 e 0.7.13):** ícone no Menu Iniciar, janela de abertura e saudação da ilha. [Roteiro](arquivadas/etapas/l8-ajustes-uso-real.md).
