@@ -334,7 +334,7 @@ fn rollback_files(config_dir: &Path, originals: &[(String, Option<Vec<u8>>)]) ->
     for (name, original) in originals.iter().rev() {
         let path = config_dir.join(name);
         let result = match original {
-            Some(bytes) => std::fs::write(&path, bytes),
+            Some(bytes) => restore_file_atomic(&path, bytes),
             None => match std::fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -346,15 +346,59 @@ fn rollback_files(config_dir: &Path, originals: &[(String, Option<Vec<u8>>)]) ->
     if failures.is_empty() { Ok(()) } else { Err(format!("Falha ao reverter: {}.", failures.join(", "))) }
 }
 
+fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_extension(format!("json.rollback-{}", std::process::id()));
+    std::fs::write(&temp, bytes)?;
+    match std::fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            // Windows rename does not replace an existing file; use ReplaceFileW/MoveFileExW there.
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                let to_wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+                let src = to_wide(&temp);
+                let dst = to_wide(path);
+                let replaced = unsafe { ::windows::Win32::Storage::FileSystem::MoveFileExW(
+                    ::windows::core::PCWSTR(src.as_ptr()), ::windows::core::PCWSTR(dst.as_ptr()),
+                    ::windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0x1 | 0x8),
+                ) };
+                if replaced.is_ok() { return Ok(()); }
+            }
+            let _ = std::fs::remove_file(&temp);
+            Err(first)
+        }
+    }
+}
+
 fn write_files_with_rollback(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)]) -> Result<usize, String> {
-    write_files_with_rollback_using(config_dir, files, originals, |dir, items| write_files(dir, items))
+    write_files_with_rollback_using(config_dir, files, originals, |dir, items, changed| write_files_tracked(dir, items, changed))
+}
+
+fn write_files_tracked(config_dir: &Path, files: &[(String, Value, Option<Value>)], changed: &mut Vec<String>) -> Result<usize, String> {
+    let mut written = 0;
+    for (name, value, _) in files {
+        if !is_allowed(name) { continue; }
+        let dest = config_dir.join(name);
+        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+        let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
+        crate::platform::ensure_private_dir(config_dir).map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, &dest)).map_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+            "Não consegui gravar os arquivos.".to_string()
+        })?;
+        changed.push(name.clone());
+        written += 1;
+    }
+    Ok(written)
 }
 
 fn write_files_with_rollback_using<F>(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)], write: F) -> Result<usize, String>
-where F: FnOnce(&Path, &[(String, Value, Option<Value>)]) -> Result<usize, String> {
-    match write(config_dir, files) {
+where F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String> {
+    let mut changed = Vec::new();
+    match write(config_dir, files, &mut changed) {
         Ok(count) => Ok(count),
-        Err(error) => match rollback_files(config_dir, originals) {
+        Err(error) => match rollback_files(config_dir, &originals.iter().filter(|(name, _)| changed.contains(name)).cloned().collect::<Vec<_>>()) {
             Ok(()) => Err(error),
             Err(rollback) => Err(format!("{error} {rollback}")),
         },
@@ -564,8 +608,9 @@ mod tests {
         std::fs::write(dir.join("settings.json"), b"before").unwrap();
         let files = vec![("settings.json".into(), json!({"x":1}), None), ("orbit.json".into(), json!({"x":2}), None)];
         let originals = snapshot_files(&dir, &files).unwrap();
-        let result = write_files_with_rollback_using(&dir, &files, &originals, |dir, items| {
+        let result = write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
             write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
+            changed.push("settings.json".into());
             Err("Falha simulada na segunda gravação.".into())
         });
         assert!(result.is_err());
