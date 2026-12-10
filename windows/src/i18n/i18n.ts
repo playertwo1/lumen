@@ -23,6 +23,8 @@ export type Language = (typeof LANGUAGE_CODES)[number];
 export const LUMEN_WINDOWS = typeof __LUMEN_WINDOWS__ !== "undefined" && __LUMEN_WINDOWS__;
 export const PRODUCT_NAME = LUMEN_WINDOWS ? "Lumen" : "Coucou";
 
+const MOCHI_ARTICLE: Record<string, string> = { do: "da", no: "na", pelo: "pela", ao: "à", um: "uma", num: "numa", o: "a", O: "A" };
+
 /** The non-English catalogs remain generated upstream; only the Windows Lumen build relabels legacy copy. */
 export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
   if (!lumen) return text;
@@ -35,6 +37,13 @@ export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
     .replace(/Coucoudoro/gi, "Foco")
     .replace(/Open the wardrobe/gi, "Abrir detalhes da bússola")
     .replace(/Abrir (?:o )?guarda-roupa/gi, "Abrir detalhes da bússola")
+    // Settings › Geral: the Mac comparisons and the Mac's notch, which a PC does not have.
+    .replace(/Um PC não tem notch:\s*(\p{Ll})/gu, (_match, first: string) => first.toUpperCase())
+    .replace(/Notch \(no alto, ao centro\)/g, "No alto, ao centro")
+    .replace(/\bo notch a mostra\b/g, "a ilha a mostra")
+    .replace(/\bMochi,\s*como num Mac sem notch\b/gi, "Mochi")
+    // Bússola is feminine: the article before Mochi changes with it.
+    .replace(/\b(do|no|pelo|ao|um|num|o|O) Mochi\b/g, (_match, article: string) => `${MOCHI_ARTICLE[article]} Bússola`)
     .replace(/\bCoucou\b/gi, "Lumen")
     .replace(/\bMochi\b/gi, "Bússola");
   return out.replace(/\u0000(\d+)\u0000/g, (_token, index: string) => protectedTokens[Number(index)]);

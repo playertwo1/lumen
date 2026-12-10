@@ -35,7 +35,7 @@ export interface BackupRestored {
 export const NOT_INCLUDED: readonly string[] = [
   "Senhas e chaves não entram; conecte de novo depois (elas ficam no cofre do Windows).",
   "Conversas, mensagens, e-mails, notas, tarefas e históricos também não entram.",
-  "Permissões e autorizações (Mochi, agente de PC, ajudantes) e a ligação com o celular ficam como estão neste computador.",
+  "Permissões e autorizações (Bússola, agente de PC, ajudantes) e a ligação com o celular ficam como estão neste computador.",
 ];
 
 export const BackupBridge = {

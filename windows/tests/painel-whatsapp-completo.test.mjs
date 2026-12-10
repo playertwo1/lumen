@@ -41,8 +41,10 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
 
-const NOW = new Date(2026, 11, 9, 15, 0).getTime();
-const at = (days, hour = 10, minute = 0) => new Date(2026, 11, 9 - days, hour, minute).getTime();
+// Relative to the real today: the panel labels "Hoje" and "Ontem" from the machine's clock.
+const TODAY = new Date();
+const at = (days, hour = 10, minute = 0) => new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() - days, hour, minute).getTime();
+const NOW = at(0, 15);
 const msg = (id, date, over = {}) => ({ id, chat: "c", sender: "s1", senderName: "Carla Sintetica", text: `texto ${id}`, media: { kind: "none" }, date, fromMe: false, mentionsMe: false, ...over });
 const row = (id, name, lastActivity, over = {}) => ({ id, name, isGroup: false, lastActivity, unread: 0, last: null, ...over });
 
@@ -70,7 +72,7 @@ test("as mensagens se agrupam por dia, cada dia com o seu separador", () => {
   assert.deepEqual(groups.map((g) => g.messages.map((m) => m.id).join("")), ["a", "bc", "de"]);
   assert.equal(groups[1].label, "Ontem");
   assert.equal(groups[2].label, "Hoje");
-  assert.match(groups[0].label, /^\d{2}\/\d{2}\/2026$/, "mais de uma semana: a data");
+  assert.match(groups[0].label, /^\d{2}\/\d{2}\/\d{4}$/, "mais de uma semana: a data");
   assert.equal(dayLabel(at(3), NOW).length > 0, true);
   assert.deepEqual(groupByDay([], NOW), []);
 });

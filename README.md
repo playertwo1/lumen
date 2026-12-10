@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.7.62`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.62) | 9 dez. 2026 | Ouvir áudios do WhatsApp no painel, barra lateral reorganizada em grupos e ponte do Orbit com a placa |
 | [`windows-v0.7.61`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.61) | 9 dez. 2026 | Navegação web no seu próprio Chrome ou Edge (porta de depuração), sem navegador isolado |
 | [`windows-v0.7.60`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.60) | 8 dez. 2026 | Sessões de agentes com estado em cores, título e aba exata do Windows Terminal; avisos de qualquer app com modo silêncio e "Copiar código"; área de transferência cifrada e OCR offline; ilha com agenda, clima e uso de IA; música de qualquer player com letra e perfis por app |
 | [`windows-v0.7.59`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.59) | 8 dez. 2026 | GitHub conectado pela conta do GitHub CLI num clique; Orbit detectado sozinho e assistente do Google Agenda; rotinas montadas por cliques; agente de PC em qualquer app, com opção sem aprovação e Shift direito para falar |

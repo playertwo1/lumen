@@ -1,7 +1,6 @@
-// The Coucou window: a sidebar with Flow (dictation, the Notetaker, the
-// statistics, the dictionary, the snippets, the styles and their settings)
-// and Notch (every setting of the island), and the page on the right, under
-// its coloured band. Port of FlowHub.swift.
+// The Coucou window: a sidebar with the pages grouped by what the owner does
+// with them (SIDEBAR_GROUPS), and the page on the right, under its coloured
+// band. Port of FlowHub.swift.
 
 import "./hub.css";
 import { h, clear } from "../views/dom";
@@ -36,7 +35,7 @@ export const FLOW_PAGES: PageDef[] = [
   { id: "dictionary", icon: "book", title: () => t("Dictionary") },
   { id: "snippets", icon: "bolt", title: () => t("Snippets") },
   { id: "styles", icon: "text", title: () => t("Styles") },
-  { id: "flowsettings", icon: "sliders", title: () => t("Settings") },
+  { id: "flowsettings", icon: "sliders", title: () => t("Dictation settings") },
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
@@ -66,17 +65,66 @@ export const PILOT_PAGES: PageDef[] = [
 
 /** O ajudante de mensagens (etapa J): o quadro das conversas que esperam o dono. Só Windows, como o Mail. */
 export const ASSISTANT_PAGES: PageDef[] = [
-  { id: "kanban", icon: "check", title: () => t("Conversation board") },
+  { id: "kanban", icon: "columns", title: () => t("Conversation board") },
   { id: "agenda", icon: "calendar", title: () => t("Agenda") },
-  { id: "avisos", icon: "bolt", title: () => t("Notices") },
-  { id: "vigia", icon: "clock", title: () => t("Summary and watchers") },
+  { id: "avisos", icon: "bell", title: () => t("Notices") },
+  { id: "vigia", icon: "eye", title: () => t("Summary and watchers") },
   { id: "rotinas", icon: "clock", title: () => t("Routines") },
-  { id: "ajudantes", icon: "terminal", title: () => t("Repository helpers") },
-  { id: "computador", icon: "sliders", title: () => t("PC control") },
-  { id: "navegacaoWeb", icon: "window", title: () => t("Web browsing") },
+  { id: "ajudantes", icon: "branch", title: () => t("Repository helpers") },
+  { id: "computador", icon: "monitor", title: () => t("PC control") },
+  { id: "navegacaoWeb", icon: "globe", title: () => t("Web browsing") },
 ];
 
 const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];
+
+/**
+ * The sidebar: groups by function, each with its main page first and its settings last.
+ * The lists above say what a page is; this one says only where its button goes.
+ * Spec: docs/superpowers/specs/2026-12-09-barra-lateral.md.
+ */
+export const SIDEBAR_GROUPS: { id: string; title: () => string; pages: PageId[] }[] = [
+  { id: "day", title: () => t("My day"), pages: ["kanban", "avisos", "agenda", "tasks", "notes"] },
+  { id: "mail", title: () => t("E-mail"), pages: ["mailOverview", "mailRules", "mailBanned", "mailVIP"] },
+  { id: "voice", title: () => t("Voice and dictation"), pages: ["dictation", "voice", "dictionary", "snippets", "styles", "insights", "flowsettings"] },
+  { id: "automation", title: () => t("Automation"), pages: ["rotinas", "vigia", "ajudantes", "computador", "navegacaoWeb"] },
+  { id: "connections", title: () => t("Agents and connections"), pages: ["agents", "chat", "integrations", "phone"] },
+  { id: "island", title: () => t("Island"), pages: ["general", "pills", "shortcuts", "clima"] },
+  // Only with the pilot's flag on.
+  { id: "pilot", title: () => "Piloto", pages: ["actionCards"] },
+];
+
+/** Which groups the owner left open. A convenience of this window: losing it only closes them. */
+const OPEN_GROUPS_KEY = "lumen.sidebar.open";
+
+function readOpenGroups(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveOpenGroups(open: Set<string>) {
+  try {
+    localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify([...open]));
+  } catch {
+    // Blocked storage: the groups still open and close until the window is reloaded.
+  }
+}
+
+/** Pages that need Windows (classic Outlook, the assistant): no button elsewhere. */
+const WINDOWS_ONLY = new Set<PageId>([...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id));
+
+/** One group of the sidebar as drawn: only the pages this system has. */
+interface SidebarGroup {
+  id: string;
+  title: () => string;
+  pages: PageId[];
+  section: HTMLElement;
+  heading: HTMLElement;
+  label: HTMLElement;
+}
 
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
@@ -149,12 +197,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     setWindowShown(shown);
     if (shown) playLumenIntro();
   }
-  let current: PageId = "dictation";
   let activeAnchor: string | null = null;
   let searchHits: SettingsSearchHit[] = [];
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
+  // On Windows the Hub opens on the conversation board; elsewhere on Dictation.
+  let current: PageId = status.platform === "windows" ? "kanban" : "dictation";
   const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
+  const groups: SidebarGroup[] = [];
+  const openGroups = readOpenGroups();
   const labels = new Map<PageId, HTMLElement>();
   const searchRows = new Map<string, HTMLElement>();
   const statusLine = h("div", { class: "hub-status" });
@@ -201,6 +252,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     statusLine.append(h("i", { class: "dot", style: `background:${color}` }), h("span", { text }));
   }
 
+  function setOpen(group: SidebarGroup, open: boolean, animate: boolean) {
+    group.section.classList.toggle("animate", animate);
+    group.section.classList.toggle("open", open);
+    group.heading.setAttribute("aria-expanded", String(open));
+  }
+
   function updateSearchRowHighlights() {
     for (const [id, rowEl] of searchRows) {
       rowEl.classList.toggle("on", id === activeAnchor);
@@ -213,7 +270,22 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     ctx.onLeave = undefined;
     current = def.id;
     activeAnchor = targetAnchor ?? null;
-    for (const [id, el] of items) el.classList.toggle("on", id === current);
+    // The group of the shown page opens, without moving: it may have been reached from the search.
+    for (const group of groups) {
+      const holds = group.pages.includes(current);
+      group.heading.classList.toggle("has-current", holds);
+      if (holds) setOpen(group, true, false);
+    }
+    for (const [id, el] of items) {
+      el.classList.toggle("on", id === current);
+      if (id === current) {
+        el.setAttribute("aria-current", "page");
+        // Opened from the search or from outside the window: its button may be scrolled away.
+        el.scrollIntoView?.({ block: "nearest" });
+      } else {
+        el.removeAttribute("aria-current");
+      }
+    }
     updateSearchRowHighlights();
     const token = ++rendering;
     const page_ = h("div", { class: "hub-page" });
@@ -245,7 +317,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   // ── The sidebar ──
-  const side = h("nav", { class: "hub-side" });
+  const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
   const logo = h("canvas", {});
   side.append(h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })));
   liveMochi(logo as HTMLCanvasElement);
@@ -255,6 +327,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     class: "hub-search-input",
     type: "text",
     placeholder: t("Search settings"),
+    "aria-label": t("Search settings"),
     spellcheck: "false",
   }) as HTMLInputElement;
 
@@ -276,25 +349,52 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const resultsContainer = h("div", { class: "hub-search-results", style: "display:none" });
   side.append(groupsContainer, resultsContainer);
 
-  const group = (title: string, pages: PageDef[]) => {
-    const heading = h("div", { class: "hub-group", text: title });
-    groupsContainer.append(heading);
-    for (const p of pages) {
+  for (const group of SIDEBAR_GROUPS) {
+    const pages = group.pages.filter(
+      (id) => (status.platform === "windows" || !WINDOWS_ONLY.has(id)) && (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+    );
+    if (pages.length === 0) continue;
+    const label = h("span", { text: group.title() });
+    const heading = h("button", { class: "hub-group", "aria-expanded": "false", "aria-controls": `hub-group-${group.id}` }, label, icon("chevronRight"));
+    const list = h("div", { class: "hub-section-list" });
+    const body = h("div", { class: "hub-section-body", id: `hub-group-${group.id}` }, list);
+    const section = h("div", { class: "hub-section", role: "group", "aria-label": group.title() }, heading, body);
+    const entry: SidebarGroup = { id: group.id, title: group.title, pages, section, heading, label };
+    groups.push(entry);
+    groupsContainer.append(section);
+    for (const id of pages) {
+      const p = ALL.find((def) => def.id === id)!;
       const b = h("button", { class: "hub-item", onclick: () => void show(p.id) });
-      const label = h("span", { text: p.title() });
-      b.append(icon(p.icon), label);
+      const itemLabel = h("span", { text: p.title() });
+      b.append(icon(p.icon), itemLabel);
       items.set(p.id, b);
-      labels.set(p.id, label);
-      groupsContainer.append(b);
+      labels.set(p.id, itemLabel);
+      list.append(b);
     }
-    return heading;
-  };
-  group("Flow", FLOW_PAGES);
-  const notchGroup = group(t("Notch"), NOTCH_PAGES);
-  if (status.platform === "windows") group("Mail", MAIL_PAGES);
-  if (status.platform === "windows") group(t("Assistant"), ASSISTANT_PAGES);
-  // Flag desligada (o padrão): o menu fica exatamente como era, sem grupo nem página.
-  if (pilotOn) group("Piloto", PILOT_PAGES);
+    heading.addEventListener("click", () => {
+      const open = !section.classList.contains("open");
+      setOpen(entry, open, true);
+      if (open) openGroups.add(group.id);
+      else openGroups.delete(group.id);
+      saveOpenGroups(openGroups);
+    });
+    setOpen(entry, openGroups.has(group.id), false);
+  }
+
+  // Up and Down walk what is on screen (headings and the open groups' pages), Home and End jump
+  // to its ends; Tab still works.
+  groupsContainer.addEventListener("keydown", (e) => {
+    const list = groups.flatMap((group) => [
+      group.heading,
+      ...(group.section.classList.contains("open") ? group.pages.map((id) => items.get(id)!) : []),
+    ]);
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    list[Math.min(list.length - 1, Math.max(0, to))].focus();
+  });
 
   function renderSearchResults() {
     clear(resultsContainer);
@@ -360,6 +460,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   onLanguageChange(() => {
     searchInput.placeholder = t("Search settings");
+    searchInput.setAttribute("aria-label", t("Search settings"));
     if (searchInput.value.trim()) renderSearchResults();
   });
 
@@ -388,7 +489,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         const label = labels.get(p.id);
         if (label) label.textContent = p.title();
       }
-      notchGroup.textContent = t("Notch");
+      for (const group of groups) {
+        group.label.textContent = group.title();
+        group.section.setAttribute("aria-label", group.title());
+      }
       drawStatus();
       void show(current);
     },

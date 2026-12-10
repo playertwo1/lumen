@@ -112,7 +112,7 @@ export function modelsControl(ctx: HubContext, onReady?: () => void, which: Spee
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
   const prefs = status.prefs;
-  page.append(ctx.hero("flowsettings", t("Settings"), null));
+  page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
 
   // ── Keys ──
   const keys: [FlowKey, string][] = [

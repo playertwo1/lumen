@@ -15,6 +15,7 @@ import {
   type HookPreview,
   type HookStatus,
   type MochiAuditEntry,
+  type OrcaState,
   type ShortcutsReport,
   type SubscriptionStatus,
 } from "../core/bridge";
@@ -1669,7 +1670,7 @@ export function generalSection(): HTMLElement {
       h("label", { text: t("Position") }),
       corner,
     ),
-    h("div", { class: "hint", text: "Ou segure a ilha (fora do Mochi e dos botões) e arraste: ao soltar, ela gruda na borda mais próxima." }),
+    h("div", { class: "hint", text: "Ou segure a ilha (fora da Bússola e dos botões) e arraste: ao soltar, ela gruda na borda mais próxima." }),
     h("div", { class: "row" },
       h("label", { text: t("Closed island shows") }),
       closed,
@@ -2294,15 +2295,28 @@ async function main() {
 /** The Notch page being shown. */
 let notchPage: PageId = "general";
 
+/**
+ * Orca answers through its command line, which takes seconds: the page is drawn
+ * with `placeholder` in place, and the answer takes its place when it arrives.
+ */
+function whenOrcaAnswers(
+  asked: Promise<OrcaState | null>,
+  placeholder: HTMLElement,
+  sections: (state: OrcaState | null) => HTMLElement[],
+): HTMLElement {
+  void asked.then((state) => placeholder.replaceWith(...sections(state)));
+  return placeholder;
+}
+
 /** Reads what the sections of the Notch page show and draws them. */
 async function render() {
+  const container = root;
   const status = (await Bridge.hooksStatus()) ?? {
     installed: false, planRelayInstalled: false, settingsPath: "", hookPath: "", hookReady: false,
   };
-  const [agents, mcpAgents, orca] = await Promise.all([
+  const [agents, mcpAgents] = await Promise.all([
     Bridge.agentHooksList(),
     MochiBridge.mcpStatus().catch(() => []),
-    Bridge.orcaState(),
   ]);
 
   const hasKey = (await Bridge.secretPresent("anthropic-api-key")) ?? false;
@@ -2357,6 +2371,12 @@ async function render() {
     }
   }
 
+  // Another page was asked for while this one was reading: that one draws.
+  if (root !== container) return;
+
+  // Only the two pages that show Orca ask for it.
+  const orca = notchPage === "pills" || notchPage === "agents" ? Bridge.orcaState() : Promise.resolve(null);
+
   declaredViews.length = 0;
   localRedraw = null;
   shortcutsListener = null;
@@ -2364,11 +2384,15 @@ async function render() {
   clear(root);
   const sections: Partial<Record<PageId, () => HTMLElement[]>> = {
     general: () => [generalSection()],
-    pills: () => [activePillsSection(connected), ...orcaTabsSections(orca)],
+    pills: () => [activePillsSection(connected), whenOrcaAnswers(orca, h("div"), orcaTabsSections)],
     agents: () => [
       claudeSection(status),
       agentsSection(agents),
-      orcaAgentSection(orca),
+      whenOrcaAnswers(
+        orca,
+        h("section", {}, h("h2", {}, h("span", { text: "Orca" })), h("div", { class: "hint", text: "Verificando…" })),
+        (state) => [orcaAgentSection(state)],
+      ),
       mcpSection(mcpAgents, status.hookReady),
       planSection(status),
     ],

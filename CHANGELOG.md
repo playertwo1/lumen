@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 0.7.62 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Ouvir áudios do WhatsApp:** os áudios recebidos ganham um player dentro da conversa, e fotos e figurinhas aparecem na bolha (só em memória).
+- **Aba Conversas completa:** lista com até 100 conversas, busca por nome, não lidas e "Gerar resposta" (você edita e clica em Enviar).
+- **Barra lateral reorganizada:** as telas ficam agrupadas por função (Meu dia, E-mail, Voz e ditado, Automação, Agentes e conexões, Ilha), com a tela ativa em destaque.
+- **Grupos que abrem e fecham:** clique no título para recolher ou abrir; o Lumen lembra da sua escolha. O Quadro de conversas não corta mais a última coluna.
+- **Abre no Quadro de conversas:** os títulos das telas agora são os mesmos da barra lateral, e textos herdados do Mac sumiram de Geral.
+- **Telas mais rápidas:** Agentes, Chat, Integrações, Celular, Geral, Abas ativas e Atalhos não esperam mais o Orca para aparecer.
+- **Navegação web mais segura:** o endereço é conferido de novo depois de ler ou antes de baixar, para um redirecionamento não trazer conteúdo de um site fora da lista.
+- **Ponte do Orbit com a placa:** a placa lê o Orbit fora de casa pelo relay; liga só com as quatro chaves salvas em Ajustes.
+
 ## Windows 0.7.61 — 9 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Navegação web no seu navegador:** o Lumen deixa o navegador isolado e passa a usar o seu Chrome ou Edge, aberto com a porta de depuração (9222). Cada leitura abre uma aba nova e fecha só ela. Ajustes → Navegação web mostra se o navegador está pronto e o comando para abri-lo. Domínios permitidos, clique para enviar e baixar e a recusa de senha e cartão continuam.

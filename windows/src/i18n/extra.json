@@ -8761,9 +8761,6 @@
     "Won’t do": {
       "pt-BR": "Não vou fazer"
     },
-    "Assistant": {
-      "pt-BR": "Assistente"
-    },
     "Conversation board": {
       "pt-BR": "Quadro de conversas"
     },
@@ -10218,6 +10215,24 @@
     },
     "No conversation matches your search.": {
       "zh-Hans": "没有符合搜索的对话。", "hi": "खोज से कोई बातचीत मेल नहीं खाती।", "es": "Ninguna conversación coincide con la búsqueda.", "ar": "لا توجد محادثة تطابق البحث.", "fr": "Aucune conversation ne correspond à la recherche.", "bn": "অনুসন্ধানের সাথে কোনো কথোপকথন মেলেনি।", "pt-BR": "Nenhuma conversa corresponde à busca.", "ru": "Нет чатов, подходящих под запрос.", "id": "Tidak ada percakapan yang cocok dengan pencarian.", "de": "Keine Unterhaltung passt zur Suche.", "tr": "Aramayla eşleşen sohbet yok.", "ko": "검색과 일치하는 대화가 없습니다.", "ja": "検索に一致する会話はありません。"
+    },
+    "My day": {
+      "pt-BR": "Meu dia"
+    },
+    "Voice and dictation": {
+      "pt-BR": "Voz e ditado"
+    },
+    "Automation": {
+      "pt-BR": "Automação"
+    },
+    "Agents and connections": {
+      "pt-BR": "Agentes e conexões"
+    },
+    "Island": {
+      "pt-BR": "Ilha"
+    },
+    "Dictation settings": {
+      "pt-BR": "Ajustes do ditado"
     }
   }
 }
