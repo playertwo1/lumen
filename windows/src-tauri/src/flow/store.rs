@@ -155,6 +155,10 @@ pub struct Prefs {
     pub pill_mascot: PillMascot,
     /// The pill's command buttons (mochi/buttons.rs), by id, in order. `None` shows them all; an empty list, none.
     pub command_buttons: Option<Vec<String>>,
+    /// The key that cancels a dictation (KeyboardEvent.code). Esc in profiles that never chose.
+    pub cancel_key: String,
+    /// After pasting, the dictated text stays on the clipboard instead of the previous one coming back.
+    pub keep_dictated_copied: bool,
 }
 
 impl Default for Prefs {
@@ -184,6 +188,8 @@ impl Default for Prefs {
             boost_quiet: false,
             pill_mascot: PillMascot::None,
             command_buttons: None,
+            cancel_key: super::logic::DEFAULT_CANCEL_KEY.into(),
+            keep_dictated_copied: false,
         }
     }
 }

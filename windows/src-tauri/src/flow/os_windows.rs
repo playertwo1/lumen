@@ -3,6 +3,7 @@
 // the app in front, from the foreground window's program.
 
 use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -100,12 +101,27 @@ struct Watch {
 struct Slot {
     sink: Mutex<Option<Sender<(KeyEvent, Instant)>>>,
     watch: Mutex<Option<Watch>>,
+    /// The virtual key that cancels (Esc unless the user chose another for dictation).
+    cancel_vk: AtomicU32,
 }
 
-static DICTATION: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
-static AGENT: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
+static DICTATION: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
+static AGENT: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
 /// "Segurar Ctrl+Alt para clicar através da ilha" (click_hold.rs): o terceiro gancho, só enquanto a opção está ligada.
-static CLICK_HOLD: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None) };
+static CLICK_HOLD: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
+
+/// The dictation's cancel key (a KeyboardEvent.code name). Anything unknown is Esc.
+pub fn set_cancel_key(code: &str) {
+    let vk = if code == "Escape" { Some(VK_ESCAPE) } else { code_vk(code) };
+    DICTATION.cancel_vk.store(vk.unwrap_or(VK_ESCAPE), Ordering::SeqCst);
+}
+
+/// A Ctrl, Alt (AltGr too) or Win key is down that is not part of the dictation shortcut.
+fn foreign_modifier_held(vks: &[u32]) -> bool {
+    [VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|&vk| !vks.contains(&vk) && (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0)
+}
 
 fn send(slot: &Slot, event: KeyEvent) {
     if let Some(tx) = slot.sink.lock().unwrap().as_ref() {
@@ -188,8 +204,14 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> bool {
     if !down {
         return false;
     }
-    if vk == VK_ESCAPE {
-        send(slot, KeyEvent::Escape);
+    let cancel_vk = slot.cancel_vk.load(Ordering::SeqCst);
+    if vk == cancel_vk {
+        // The key is only watched, never swallowed. Esc cancels whatever is held;
+        // another key leaves Alt+Tab, AltGr+key and the like to the system.
+        let foreign = slot.watch.lock().unwrap().as_ref().is_some_and(|w| foreign_modifier_held(&w.vks));
+        if super::logic::cancel_should_fire(if cancel_vk == VK_ESCAPE { "Escape" } else { "other" }, foreign) {
+            send(slot, KeyEvent::Escape);
+        }
     } else if !is_modifier(vk) {
         send(slot, KeyEvent::Other);
     }
