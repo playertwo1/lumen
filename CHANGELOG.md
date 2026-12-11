@@ -2,11 +2,12 @@
 
 ## Windows 0.8.2 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
 
-Silenciar o WhatsApp (spec em `docs/superpowers/specs/2026-12-11-whatsapp-silenciar.md`).
+Silenciar o WhatsApp (spec em `docs/superpowers/specs/2026-12-11-whatsapp-silenciar.md`) e o agent-desktop 1.4 no Controle do PC (PR #134, spec em `docs/superpowers/specs/2026-12-11-agent-desktop-1-4.md`).
 
 - **Silenciar o WhatsApp por um tempo:** 1 hora, 8 horas, até amanhã às 8h ou até reativar. Enquanto vale, a ilha não mostra pílula, som nem o Mochi reagindo; as mensagens ficam guardadas e a pílula volta sozinha quando o prazo acaba.
 - **Silenciar pessoas e grupos:** escolha pelo nome entre as conversas recentes e as mensagens delas somem. A lista "Silenciados" tem "Reativar" em cada uma.
 - **Na própria conversa:** "Silenciar conversa" e "Silenciar WhatsApp" no cartão da ilha e na conversa aberta no painel, além de Ajustes → WhatsApp.
+- **Controle do PC com o agent-desktop 1.4:** quando um gesto é recusado mas pode ter chegado ao app, o Lumen não digita de novo; com a 1.4.1 ele tenta digitar sem tomar o teclado; texto que não chega ao campo para o passo, e janelas com controles demais ganham uma mensagem clara. Quem continua na 1.3 segue como antes.
 
 ## Windows 0.8.1 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
 
