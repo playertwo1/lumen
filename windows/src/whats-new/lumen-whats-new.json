@@ -12,6 +12,11 @@
           "icon": "chat",
           "title": { "pt-BR": "Silenciar pessoas e grupos" },
           "detail": { "pt-BR": "Escolha pelo nome em Ajustes ou direto na conversa, na ilha ou no painel." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Controle do PC mais seguro" },
+          "detail": { "pt-BR": "Com o agent-desktop 1.4, o Lumen não digita duas vezes e digita sem tomar o teclado." }
         }
       ]
     },

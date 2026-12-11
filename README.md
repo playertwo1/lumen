@@ -60,7 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
-| [`windows-v0.8.2`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.2) | 11 dez. 2026 | Silenciar o WhatsApp por um tempo e esconder pessoas e grupos, inclusive na própria conversa |
+| [`windows-v0.8.2`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.2) | 11 dez. 2026 | Silenciar o WhatsApp por um tempo e esconder pessoas e grupos, inclusive na própria conversa; Controle do PC com o agent-desktop 1.4 |
 | [`windows-v0.8.1`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.1) | 11 dez. 2026 | Ditado: gravações baixas, frases-atalho exatas, downloads que retomam e tecla de cancelar configurável |
 | [`windows-v0.8.0`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.0) | 10 dez. 2026 | Restauração de backup mais segura e correções no navegador e na ponte do Orbit |
 | [`windows-v0.7.63`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.63) | 10 dez. 2026 | Tarefas com o horário certo em todos os fusos do Brasil |
