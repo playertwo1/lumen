@@ -6,7 +6,7 @@
     <div id="root"></div>
     <script type="module">
       // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
-      // Abra com ?cenario=conversas|emails|triagem|resumo|agentes|trabalhando|concluido
+      // Abra com ?cenario=conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
       // (sem o parâmetro, abre a ilha compacta).
       const params = new URLSearchParams(location.search);
       const now = new Date(); now.setHours(9, 24, 0, 0);
@@ -42,12 +42,20 @@
         { message: mm("2", "Davi Ramos", "davi@sintetico.test", "Revisão da pauta"), category: "informativo", recommend: "manter", reason: "Atualização do projeto" },
       ];
       window.__calls = [];
+      // Como o app: 70 % × 63 % da área de trabalho (a janela menos uma barra de tarefas de 48 px).
+      const big = () => { const h = innerHeight - 48; return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }; };
       window.__answers = {
         boot: { settings: { language: "pt-BR", activeIntegrations: ["agent_antigravity", "agent_codex", "integration_youtubemusic", "integration_mail"] }, cursorPoll: false },
-        painel_expandir: () => (window.__calls.push("painel_expandir"), { width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
-        painel_tamanho: () => ({ width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
+        painel_expandir: () => (window.__calls.push("painel_expandir"), big()),
+        painel_tamanho: () => big(),
         painel_recolher: () => (window.__calls.push("painel_recolher"), null),
         painel_board: () => board,
+        agenda_island: (a) => ({ fromMs: a.fromMs, toMs: a.toMs, sources: [{ id: "google", label: "Agenda sintética", state: "ok" }], events: [
+          { id: "ev1", source: "google", title: "Revisão da oficina", startMs: Date.now() + 25 * 60e3, endMs: Date.now() + 55 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" },
+          { id: "ev2", source: "google", title: "Almoço com Bia", startMs: at(12, 30), endMs: at(13, 30), allDay: false, tz: null },
+        ] }),
+        clima_ler: () => ({ city: "Cidade sintética", unit: "c", temperature: 24, code: 1, isDay: true, label: "Nublado", icon: "nublado", rainAtMs: null, fetchedMs: Date.now() }),
+        agenda_join: (a) => (window.__calls.push("agenda_join:" + a.url), null),
         painel_messages: () => ({ messages: msgs, more: "" }),
         painel_approve: (a) => (window.__calls.push("painel_approve:" + a.id), board),
         painel_mail_state: () => "ok",
@@ -56,9 +64,20 @@
         painel_mail_open: (a) => (window.__calls.push("painel_mail_open:" + a.id), null),
         painel_mail_delete: (a) => (window.__calls.push("painel_mail_delete:" + a.id), null),
         painel_mail_desfazer: () => (window.__calls.push("painel_mail_desfazer"), null),
+        mail_detail: () => ({ text: "Separei as fotos da oficina de sábado.\n\nVou mandar o resto do material ainda hoje.", attachments: [] }),
         mail_act: (a) => (window.__calls.push("mail_act:" + a.kind), null),
         mail_open: (a) => (window.__calls.push("mail_open"), null),
         mail_classify: () => ({ items, note: null }),
+        usage_today: () => ({ day: "2026-12-11", totalTokens: 1250000, costUsd: 3.4, partial: false, pricesFrom: "2026-12-01", models: [
+          { agent: "claude", model: "claude-sonnet-4-5-20250929", totalTokens: 900000, costUsd: 2.6 },
+          { agent: "codex", model: "gpt-5-codex", totalTokens: 350000, costUsd: 0.8 },
+        ] }),
+        agent_usage_read: () => ({ sourceAvailable: true, partial: false, sessions: [], daily: [], projects: [], costUsd: null, history: [
+          { sessionId: "h1", date: "2026-12-11", project: "oficina-digital", agent: "Codex", state: "done", lastActiveAt: new Date(Date.now() - 2 * 3600e3).toISOString() },
+          { sessionId: "h2", date: "2026-12-11", project: "revisao-da-agenda", agent: "Claude", state: "active", lastActiveAt: new Date(Date.now() - 20 * 60e3).toISOString() },
+          { sessionId: "h3", date: "2026-12-10", project: null, agent: "Codex", state: "error", lastActiveAt: new Date(Date.now() - 30 * 3600e3).toISOString() },
+        ] }),
+        ajudantes_propostas: () => [{ id: "aj-1", ajudante: "revisor", acaoId: "comentar_pr", repo: "sintetico/app", numero: 12, titulo: "Revisão do cadastro", corpo: "Pontos para ajustar no cadastro sintético.", diff: "", aviso: "", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: Date.now(), prazoMs: Date.now() + 3600e3, recibo: null, podeAbrirPr: false }],
         mail_summarize_inbox: () => ({
           count: 5, unread: 2, backend: "mailcraft", warnings: [],
           summary: "## Prioridades\nMateriais da oficina chegam antes de sábado.\n\n## Pendências\nConfirme a reserva da sala com Bia Martins.\n\n## Avisos\nDavi Ramos enviou uma revisão da pauta.",
@@ -72,10 +91,54 @@
       const claude = byId("agent_claude-desktop"), codex = byId("agent_codex");
       claude.name = "Claude Code"; claude.state = "working"; claude.sessionId = "s-claude"; claude.sessionCwd = "C:\\projetos\\revisao-da-agenda";
       claude.steps = ["Sessão iniciada", "Arquivos analisados", "Verificando alterações"];
+      claude.stepTimes = [at(9, 17), at(9, 18), at(9, 21)];
       codex.state = "approval"; codex.sessionId = "s-codex"; codex.sessionCwd = "C:\\projetos\\oficina-digital"; codex.steps = ["Lê · package.json"];
-      const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais." };
+      const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais.", stepTimes: [at(9, 19), at(9, 24)], track: { turnEnd: "done", turnEndAt: at(9, 24) } };
       S.tasks.push(gemini);
       if (params.get("sem-permissao") === null) S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+      const DAY = 864e5;
+      const mailMsg = (n, name, address, subject, date) => ({ entryId: n, storeId: "mailcraft", account: "conta@sintetico.test", senderName: name, address, subject, date, unread: true, flagged: false, local: "" });
+      S.integrations.integration_mail = { error: null, loaded: true, configured: true, data: { unread: 4, messages: [
+        mailMsg("n1", "Lia Valverde", "lia@sintetico.test", "Fotos da oficina", Date.now() - 40 * 60e3),
+        mailMsg("n2", "Caio Nogueira", "caio@sintetico.test", "Orçamento revisado", Date.now() - 26 * 3600e3),
+        mailMsg("n3", "Nina Prado", "nina@sintetico.test", "Pauta da semana", Date.now() - 4 * DAY),
+        mailMsg("n4", "Bia Martins", "bia@sintetico.test", "Contrato antigo", Date.now() - 30 * DAY),
+      ] } };
+      const cen = params.get("cenario") ?? "";
+      if (cen === "agentes-vazio") {
+        // Sem sessão nenhuma: nenhum pill ativo, nenhuma permissão, nada rodando.
+        for (const x of S.tasks) Object.assign(x, { state: "idle", steps: [], stepTimes: [], sessionId: null, finalLine: null, track: undefined });
+        S.pendingApproval = null;
+      }
+      if (cen.startsWith("agentes") || cen === "github") {
+        // Cotas dos planos (a aba Agentes e o Hoje nos agentes): um plano lido de cada agente.
+        const now = Date.now();
+        S.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 2 * 3600e3 }, sevenDay: { usedPct: 71, resetsAt: now + 3 * 864e5 } };
+        S.codexPlanUsage = { updatedAt: now, planType: "plus", fiveHour: { usedPct: 12, resetsAt: now + 4 * 3600e3 }, sevenDay: { usedPct: 35, resetsAt: now + 5 * 864e5 } };
+      }
+      if (cen === "github") {
+        // GitHub sintético: dois PRs meus (um com CI vermelho), um para revisar, dois repositórios no CI e 52 semanas de grade.
+        const day0 = Date.now() - 363 * 864e5;
+        const weeks = Array.from({ length: 52 }, (_, w) => Array.from({ length: 7 }, (_, d) => {
+          const date = new Date(day0 + (w * 7 + d) * 864e5);
+          const count = (w * 3 + d * 5) % 9;
+          const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+          return { date: key, count, level: count === 0 ? 0 : Math.min(4, Math.ceil(count / 2)), weekday: date.getDay() };
+        }));
+        const pr = (repo, number, title, ci, review, isDraft = false) => ({ id: `${repo}#${number}`, title, url: `https://github.com/${repo}/pull/${number}`, repo, number, isDraft, ci, review, headSha: null });
+        S.integrations.integration_github = { error: null, loaded: true, configured: true, data: {
+          totalRepos: 7, totalStars: 42, activity: { total: 360, weeks, fetchedAt: Date.now() },
+          pulse: {
+            login: "dona-sintetica", fetchedAt: Date.now(),
+            myPRs: [pr("sintetico/app", 12, "Ajusta o cadastro sintético", "failure", "changesRequested"), pr("sintetico/site", 4, "Rascunho do site", "success", "pending", true)],
+            toReview: [pr("outra/lib", 31, "Nova API de pagamentos", "pending", "approved")],
+            mainCI: [
+              { repo: "sintetico/app", url: "https://github.com/sintetico/app", branch: "main", ci: "failure", headSha: null },
+              { repo: "sintetico/site", url: "https://github.com/sintetico/site", branch: "main", ci: "success", headSha: null },
+            ],
+          },
+        } };
+      }
       S.notify();
       const c = params.get("cenario");
       if (c) {
@@ -86,12 +149,14 @@
         const click = (txt) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === txt)?.click();
         const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
         if (c !== "conversas") {
-          if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
+          if (c === "github") click("GitHub");
+          else if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
           else click("Agentes");
           await new Promise((r) => setTimeout(r, 300));
         }
         if (c === "triagem") { click("Fazer triagem"); }
         if (c === "resumo") { click("Resumir caixa"); }
+        if (c === "emails") document.querySelector(".pn-mail")?.click();
         if (c === "trabalhando") row("Claude Code");
         if (c === "concluido") row("Gemini");
       }

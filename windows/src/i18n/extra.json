@@ -9370,8 +9370,56 @@
     "Choose an e-mail.": {
       "pt-BR": "Escolha um e-mail."
     },
-    "Choose a session.": {
-      "pt-BR": "Escolha uma sessão."
+    "This week": {
+      "pt-BR": "Esta semana"
+    },
+    "Older": {
+      "pt-BR": "Mais antigos"
+    },
+    "Waiting for you": {
+      "pt-BR": "Esperando você"
+    },
+    "Recents": {
+      "pt-BR": "Recentes"
+    },
+    "Draft ready": {
+      "pt-BR": "Rascunho pronto"
+    },
+    "Drafts ready": {
+      "pt-BR": "Rascunhos prontos"
+    },
+    "Unread mail": {
+      "pt-BR": "Não lidas"
+    },
+    "Unread: {n}": {
+      "pt-BR": "Não lidas: {n}"
+    },
+    "Last summary": {
+      "pt-BR": "Último resumo"
+    },
+    "See summary": {
+      "pt-BR": "Ver resumo"
+    },
+    "Last message at {time}": {
+      "pt-BR": "Última mensagem às {time}"
+    },
+    "Open WhatsApp settings": {
+      "pt-BR": "Abrir ajustes do WhatsApp"
+    },
+    "Join": {
+      "pt-BR": "Entrar"
+    },
+    "Waiting conversations": {
+      "pt-BR": "Conversas esperando"
+    },
+    "Unread e-mails": {
+      "pt-BR": "E-mails não lidos"
+    },
+    "Agents waiting": {
+      "pt-BR": "Agentes aguardando"
+    },
+    "No e-mail matches this filter.": {
+      "pt-BR": "Nenhum e-mail com este filtro."
     },
     "Show the card": {
       "pt-BR": "Ver o cartão"
@@ -9465,6 +9513,57 @@
     },
     "Session completed": {
       "pt-BR": "Sessão concluída"
+    },
+    "Completed at {time}": {
+      "pt-BR": "Concluída às {time}"
+    },
+    "Connect GitHub to see your PRs and CI": {
+      "pt-BR": "Conecte o GitHub para ver seus PRs e o CI"
+    },
+    "Connect GitHub": {
+      "pt-BR": "Conectar GitHub"
+    },
+    "Changes requested": {
+      "pt-BR": "Mudanças pedidas"
+    },
+    "Review pending": {
+      "pt-BR": "Revisão pendente"
+    },
+    "CI: {state}": {
+      "pt-BR": "CI: {state}"
+    },
+    "Open Actions": {
+      "pt-BR": "Abrir Actions"
+    },
+    "See Actions": {
+      "pt-BR": "Ver Actions"
+    },
+    "Your activity": {
+      "pt-BR": "Sua atividade"
+    },
+    "Profile on GitHub": {
+      "pt-BR": "Perfil no GitHub"
+    },
+    "Renews {when}": {
+      "pt-BR": "Renova {when}"
+    },
+    "Session done": {
+      "pt-BR": "Concluída"
+    },
+    "Today in the agents": {
+      "pt-BR": "Hoje nos agentes"
+    },
+    "Tokens today": {
+      "pt-BR": "Tokens de hoje"
+    },
+    "No token count for today yet.": {
+      "pt-BR": "Ainda sem contagem de tokens hoje."
+    },
+    "Plan limits": {
+      "pt-BR": "Cotas"
+    },
+    "Delegated sessions on the board": {
+      "pt-BR": "Sessões delegadas no quadro"
     },
     "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.": {
       "pt-BR": "30 minutos antes de um compromisso da sua agenda, o Lumen manda as últimas mensagens com a pessoa, as tarefas ligadas e as promessas em aberto. É o único aviso que sai na hora, fora do silêncio."

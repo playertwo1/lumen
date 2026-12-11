@@ -14,11 +14,11 @@ import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas. */
-export type PainelArea = "whatsapp" | "email" | "agentes";
-export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes"];
+export type PainelArea = "whatsapp" | "email" | "agentes" | "github";
+export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes", "github"];
 
-/** O que o painel mostra do quadro: conversas e e-mails nas colunas abertas (`is_shown_kind` no Rust). */
-const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
+/** O que o painel mostra do quadro: conversas, e-mails e sessões delegadas nas colunas abertas (`is_shown_kind` no Rust). */
+export const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
 
 // ── Tamanho ──
 
@@ -34,7 +34,10 @@ export interface BigSize {
   windowHeight: number;
 }
 
-/** O tamanho da forma num monitor de `monitor` px lógicos (o que o navegador de desenvolvimento usa, sem Rust). */
+/**
+ * O tamanho da forma numa área de trabalho de `monitor` px lógicos (o monitor sem a barra de tarefas;
+ * no navegador de desenvolvimento, sem Rust, a janela). O app usa `island::big_size`, a mesma conta.
+ */
 export function bigShape(monitor: { width: number; height: number }): { w: number; h: number } {
   return { w: Math.round(monitor.width * BIG_W_SHARE), h: Math.round(monitor.height * BIG_H_SHARE) };
 }
@@ -430,6 +433,10 @@ export interface AgentRow {
   folder: string | null;
   /** Os últimos passos da sessão, do mais antigo ao mais novo. */
   activity: string[];
+  /** A hora (ms) em que a ilha recebeu cada passo de `activity`; null quando ela não sabe. */
+  activityTimes: (number | null)[];
+  /** A hora (ms) em que a ilha viu o turno terminar, se terminou. */
+  endedAt: number | null;
   /** O título da conversa (do Claude Code ou do Codex); sem ele, a pasta. */
   title: string | null;
   /** Precisa de você, perguntou algo, trabalhando ou terminou (session-mood.ts). */
@@ -453,6 +460,18 @@ function stepText(step: string, steps: readonly string[]): string | null {
   return diff ? t("Edited {file}", { file: diff.filename }) : (lastTextStep(steps) ?? null);
 }
 
+/** Os últimos passos em palavras, cada um com a hora em que a ilha o recebeu (null sem hora alinhada). */
+function activityOf(task: AgentTask): { text: string; at: number | null }[] {
+  const times = task.stepTimes && task.stepTimes.length === task.steps.length ? task.stepTimes : null;
+  const from = Math.max(0, task.steps.length - ACTIVITY_STEPS);
+  const out: { text: string; at: number | null }[] = [];
+  for (let i = from; i < task.steps.length; i++) {
+    const text = stepText(task.steps[i], task.steps);
+    if (text) out.push({ text, at: times ? times[i] : null });
+  }
+  return out;
+}
+
 function doingOf(task: AgentTask): string | null {
   const last = task.steps[task.steps.length - 1];
   return last === undefined ? null : stepText(last, task.steps);
@@ -473,6 +492,7 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
     const ask = waitingFor(task.id);
     const active = task.state !== "idle" || task.steps.length > 0 || !!task.sessionId || !!ask || !!task.finalLine;
     if (!active) continue;
+    const activity = activityOf(task);
     rows.push({
       id: task.id,
       name: task.name,
@@ -484,7 +504,9 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
       waitingTool: ask && !ask.questions ? ask.tool || null : null,
       canOpen: !!task.sessionId || task.id === CLAUDE_DESKTOP_ID,
       folder: folderName(task.sessionCwd),
-      activity: task.steps.slice(-ACTIVITY_STEPS).map((s) => stepText(s, task.steps)).filter((s): s is string => !!s),
+      activity: activity.map((a) => a.text),
+      activityTimes: activity.map((a) => a.at),
+      endedAt: task.track?.turnEndAt ?? null,
       title: task.track?.title ?? null,
       mood: sessionMood({ state: ask ? (ask.questions ? "question" : "approval") : task.state, waiting: !!ask, track: task.track }),
     });
@@ -551,6 +573,90 @@ export function agentsNote(rows: readonly AgentRow[]): string | null {
 }
 
 // ── Ponte com o Rust ──
+
+// ── A ilha grande: a faixa Hoje, e as listas de conversas e e-mails ──
+
+/** Os grupos de data da caixa de entrada: hoje, ontem, esta semana (até 6 dias atrás) e o resto. */
+export type MailGroupId = "hoje" | "ontem" | "semana" | "antigas";
+const MAIL_GROUP_ORDER: MailGroupId[] = ["hoje", "ontem", "semana", "antigas"];
+
+export function mailGroup(ts: number, now: number = Date.now()): MailGroupId {
+  const ago = daysAgo(ts, now);
+  if (ago <= 0) return "hoje";
+  if (ago === 1) return "ontem";
+  return ago < 7 ? "semana" : "antigas";
+}
+
+/** O nome do grupo de e-mails na lista. */
+export function mailGroupLabel(id: MailGroupId): string {
+  switch (id) {
+    case "hoje": return t("Today");
+    case "ontem": return t("Yesterday");
+    case "semana": return t("This week");
+    case "antigas": return t("Older");
+  }
+}
+
+export interface MailGroup<T> {
+  id: MailGroupId;
+  items: T[];
+}
+
+/** Os itens do mais novo ao mais antigo, agrupados pelo grupo de data; só saem os grupos que têm algum item. */
+export function groupMails<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): MailGroup<T>[] {
+  const groups: MailGroup<T>[] = MAIL_GROUP_ORDER.map((id) => ({ id, items: [] }));
+  for (const item of [...items].sort((a, b) => at(b) - at(a))) {
+    groups[MAIL_GROUP_ORDER.indexOf(mailGroup(at(item), now))].items.push(item);
+  }
+  return groups.filter((g) => g.items.length > 0);
+}
+
+/** Os itens (na ordem dada) com o separador do dia de cada um: o mesmo corte de `groupByDay`, para qualquer item com hora. */
+export function groupByDayAt<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): { key: string; label: string; items: T[] }[] {
+  const groups: { key: string; label: string; items: T[] }[] = [];
+  for (const item of items) {
+    const key = dayKey(at(item));
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.items.push(item);
+    else groups.push({ key, label: dayLabel(at(item), now), items: [item] });
+  }
+  return groups;
+}
+
+/** O filtro da lista de e-mails: todos, só os não lidos, ou as etiquetas da triagem (importantes e revisar). */
+export type MailFilter = "todas" | "naoLidas" | "importantes" | "revisar";
+export const MAIL_FILTERS: MailFilter[] = ["todas", "naoLidas", "importantes", "revisar"];
+
+/** Se um e-mail passa pelo filtro: `unread` é a leitura da caixa, `tag` a etiqueta da triagem (ou null). */
+export function keepMail(filter: MailFilter, unread: boolean, tag: TriageTag | null): boolean {
+  switch (filter) {
+    case "todas": return true;
+    case "naoLidas": return unread;
+    case "importantes": return tag === "importante";
+    case "revisar": return tag === "revisar";
+  }
+}
+
+/** A chave que liga um e-mail do quadro ou da caixa à linha da triagem (remetente e assunto, sem maiúsculas). */
+export function mailKey(sender: string, subject: string): string {
+  return `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
+}
+
+/** A etiqueta da triagem de cada e-mail, pela chave de `mailKey`. */
+export function tagsByMail(items: readonly ClassifiedMail[]): Map<string, TriageTag> {
+  return new Map(items.map((item) => [mailKey(senderName(item.message), item.message.subject), triageTag(item)]));
+}
+
+/** Os três contadores da faixa Hoje: conversas esperando você (cartões que pedem resposta e não lidas da ligação), e-mails não lidos e agentes que precisam de você. */
+export interface HojeCounts {
+  conversas: number;
+  emails: number;
+  agentes: number;
+}
+
+export function hojeCounts(waiting: number, unreadChats: number, unreadMails: number, needing: number): HojeCounts {
+  return { conversas: waiting + unreadChats, emails: unreadMails, agentes: needing };
+}
 
 export type PainelResult<T> = AskResult<T>;
 

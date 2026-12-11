@@ -170,9 +170,12 @@ test("o corpo do e-mail que falhou não é pedido de novo a cada leitura", async
     }
     return { messages: [], more: "" };
   };
-  const { painel } = mount();
+  const { painel, page } = mount();
   painel.setShown(true);
   painel.select("email");
+  await flush();
+  // Nada vem escolhido sozinho: o dono escolhe o e-mail (e o corpo que falhou é pedido uma vez).
+  page.find(".pn-row").find((b) => b.textContent.includes("Davi")).fire("click");
   await flush();
   const after = details;
   assert.ok(after >= 1);
