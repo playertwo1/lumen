@@ -10317,6 +10317,78 @@
     },
     "Dictation settings": {
       "pt-BR": "Ajustes do ditado"
+    },
+    "Today's agenda": {
+      "pt-BR": "Agenda de hoje"
+    },
+    "Connect your calendar to see today's events.": {
+      "pt-BR": "Conecte sua agenda para ver os compromissos de hoje."
+    },
+    "Connect agenda": {
+      "pt-BR": "Conectar agenda"
+    },
+    "Nothing on the agenda today.": {
+      "pt-BR": "Nada na agenda hoje."
+    },
+    "Pending on the board": {
+      "pt-BR": "Pendências no quadro"
+    },
+    "Nothing pending on the board.": {
+      "pt-BR": "Nada pendente no quadro."
+    },
+    "Open on the board": {
+      "pt-BR": "Abrir no quadro"
+    },
+    "No tasks to show right now.": {
+      "pt-BR": "Nenhuma tarefa para mostrar agora."
+    },
+    "Nothing late or due today.": {
+      "pt-BR": "Nada atrasado nem para hoje."
+    },
+    "Overdue tasks": {
+      "pt-BR": "Atrasadas"
+    },
+    "See all": {
+      "pt-BR": "Ver todas"
+    },
+    "Mark done": {
+      "pt-BR": "Concluir"
+    },
+    "Postpone 1 h": {
+      "pt-BR": "Adiar 1 h"
+    },
+    "The date or time is unclear, so nothing was saved. Set it in Tasks.": {
+      "pt-BR": "A data ou a hora não ficou clara, então nada foi gravado. Escolha em Tarefas."
+    },
+    "Open in Tasks": {
+      "pt-BR": "Abrir em Tarefas"
+    },
+    "Create": {
+      "pt-BR": "Criar"
+    },
+    "What do you need to do?": {
+      "pt-BR": "O que você precisa fazer?"
+    },
+    "New task": {
+      "pt-BR": "Nova tarefa"
+    },
+    "Ask Lumen": {
+      "pt-BR": "Pergunte ao Lumen"
+    },
+    "Tasks today": {
+      "pt-BR": "Tarefas hoje"
+    },
+    "Task done": {
+      "pt-BR": "Tarefa concluída"
+    },
+    "Task reopened": {
+      "pt-BR": "Tarefa reaberta"
+    },
+    "Task postponed 1 h": {
+      "pt-BR": "Tarefa adiada 1 h"
+    },
+    "Task created": {
+      "pt-BR": "Tarefa criada"
     }
   }
 }

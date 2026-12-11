@@ -6,7 +6,7 @@
     <div id="root"></div>
     <script type="module">
       // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
-      // Abra com ?cenario=conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
+      // Abra com ?cenario=dia|conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
       // (sem o parâmetro, abre a ilha compacta).
       const params = new URLSearchParams(location.search);
       const now = new Date(); now.setHours(9, 24, 0, 0);
@@ -29,6 +29,9 @@
           card("e3", "email", "Reserva da sala", { lastTs: at(8, 40), mail: { sender: "Bia Martins", subject: "Reserva da sala" } }),
           card("e4", "email", "Confirmação de entrega", { lastTs: at(8, 15), mail: { sender: "Rui Campos", subject: "Confirmação de entrega" } }),
           card("e5", "email", "Horários de sábado", { lastTs: at(8, 1), mail: { sender: "Nina Prado", subject: "Horários de sábado" } }),
+          // Meu dia: uma promessa e uma sugestão de tarefa nas colunas abertas (as pendências do quadro).
+          card("p1", "promessa", "Enviar a proposta", { column: "afazer", summary: "Prometeu mandar a proposta até sexta." }),
+          card("t1", "tarefa", "Ligar para o cliente", { summary: "Sugestão a partir da conversa com Lia." }),
         ],
       };
       const msgs = [
@@ -42,6 +45,18 @@
         { message: mm("2", "Davi Ramos", "davi@sintetico.test", "Revisão da pauta"), category: "informativo", recommend: "manter", reason: "Atualização do projeto" },
       ];
       window.__calls = [];
+      // As tarefas do Lumen (dados fictícios): duas atrasadas, três de hoje, uma de outro dia e uma concluída.
+      const diaISO = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+      const tarefa = (id, text, due_date, due_time, priority = "normal", over = {}) => ({ id, text, due: "", due_date, due_time, time_zone: "America/Sao_Paulo", alert_minutes: 20, priority, subtasks: [], recurrence: null, series_id: null, done: false, created_at: new Date(at(8, 0)).toISOString(), done_at: null, snoozed_until: null, version: 1, deleted_at: null, ...over });
+      window.__tasks = [
+        tarefa("ta1", "Pagar o boleto da oficina", diaISO(-1), null, "high"),
+        tarefa("ta2", "Enviar a nota fiscal", diaISO(-2), "09:00"),
+        tarefa("ta3", "Ligar para a loja", diaISO(0), "16:00"),
+        tarefa("ta4", "Revisar o contrato de locação", diaISO(0), null, "urgent"),
+        tarefa("ta5", "Separar os materiais", diaISO(0), "11:30"),
+        tarefa("ta6", "Comprar a tinta", diaISO(5), null),
+        tarefa("ta7", "Mandar o recibo", diaISO(0), "08:00", "normal", { done: true, done_at: new Date(at(8, 5)).toISOString() }),
+      ];
       // Como o app: 70 % × 63 % da área de trabalho (a janela menos uma barra de tarefas de 48 px).
       const big = () => { const h = innerHeight - 48; return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }; };
       window.__answers = {
@@ -53,9 +68,26 @@
         agenda_island: (a) => ({ fromMs: a.fromMs, toMs: a.toMs, sources: [{ id: "google", label: "Agenda sintética", state: "ok" }], events: [
           { id: "ev1", source: "google", title: "Revisão da oficina", startMs: Date.now() + 25 * 60e3, endMs: Date.now() + 55 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" },
           { id: "ev2", source: "google", title: "Almoço com Bia", startMs: at(12, 30), endMs: at(13, 30), allDay: false, tz: null },
+          { id: "ev0", source: "google", title: "Café com Nina", startMs: at(8, 30), endMs: at(9, 0), allDay: false, tz: null },
         ] }),
         clima_ler: () => ({ city: "Cidade sintética", unit: "c", temperature: 24, code: 1, isDay: true, label: "Nublado", icon: "nublado", rainAtMs: null, fetchedMs: Date.now() }),
         agenda_join: (a) => (window.__calls.push("agenda_join:" + a.url), null),
+        // Meu dia: as tarefas do Lumen (fictícias). Duas atrasadas, três de hoje e uma de outro dia.
+        tasks_state: () => ({ items: window.__tasks, shortcuts: { enabled_date_shortcuts: ["today", "tomorrow"], time_shortcuts_minutes: [540, 840], default_alert_minutes: 20 }, windows_notifications_available: false, voice_ready: false, recording: false, quarantined_file: null }),
+        tasks_toggle_done: (a) => {
+          window.__calls.push("tasks_toggle_done:" + a.id + ":" + a.done);
+          const x = window.__tasks.find((i) => i.id === a.id);
+          if (x) Object.assign(x, { done: a.done, done_at: a.done ? new Date().toISOString() : null });
+          return { item: x, next_occurrence: null };
+        },
+        tasks_snooze: (a) => (window.__calls.push("tasks_snooze:" + a.id + ":" + a.minutes), window.__tasks.find((i) => i.id === a.id) ?? null),
+        tasks_propose_from_text: (a) => ({ id: "p-prev", title: a.text.replace(/\s+às.*$/, ""), date_state: "explicit", due_date: new Date(Date.now() + 864e5).toISOString().slice(0, 10), date_phrase: "amanhã", time_state: "explicit", due_time: "14:30", time_phrase: "às 14h30", priority: "normal" }),
+        tasks_confirm_proposal: (a) => {
+          window.__calls.push("tasks_confirm_proposal:" + a.input.text);
+          const item = { id: "nova-" + window.__tasks.length, text: a.input.text, due: "", due_date: a.input.due_date ?? null, due_time: a.input.due_time ?? null, time_zone: "America/Sao_Paulo", alert_minutes: 20, priority: "normal", subtasks: [], recurrence: null, series_id: null, done: false, created_at: new Date().toISOString(), done_at: null, snoozed_until: null, version: 1, deleted_at: null };
+          window.__tasks.push(item);
+          return item;
+        },
         painel_messages: () => ({ messages: msgs, more: "" }),
         painel_approve: (a) => (window.__calls.push("painel_approve:" + a.id), board),
         painel_mail_state: () => "ok",
@@ -149,7 +181,8 @@
         const click = (txt) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === txt)?.click();
         const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
         if (c !== "conversas") {
-          if (c === "github") click("GitHub");
+          if (c === "dia") click("Meu dia");
+          else if (c === "github") click("GitHub");
           else if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
           else click("Agentes");
           await new Promise((r) => setTimeout(r, 300));

@@ -266,11 +266,12 @@ function fakeRust(state) {
 const mounted = [];
 
 function mount() {
-  const calls = { close: 0, decide: [], card: [] };
+  const calls = { close: 0, decide: [], card: [], chat: 0 };
   const actions = {
     closePainel: () => calls.close++,
     decide: (d) => calls.decide.push(d),
     showCardFor: (id) => calls.card.push(id),
+    openChat: () => calls.chat++,
   };
   const painel = buildPainel(actions);
   mounted.push(painel);
@@ -327,9 +328,9 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.equal(page.find("textarea")[0].value, "Mando até sexta.");
   assert.ok(sent.some(([cmd]) => cmd === "painel_messages"));
   assert.ok(!sent.some(([cmd]) => /kanban_|send/.test(cmd)), "só comandos do painel");
-  // Abre em Conversas, com as quatro abas na ordem pedida.
+  // Abre em Conversas, com as cinco abas na ordem pedida (Meu dia primeiro).
   assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Conversas", "E-mails", "Agentes", "GitHub"]);
+  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Meu dia", "Conversas", "E-mails", "Agentes", "GitHub"]);
 
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
@@ -644,10 +645,11 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
   painel.focus();
   assert.equal(document.activeElement.textContent, "Conversas");
   const tabs = page.find("button").filter((b) => b.getAttribute("role") === "tab");
-  tabs[0].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  // Cinco abas: Meu dia (0), Conversas (1), E-mails (2)…
+  tabs[1].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
   assert.equal(painel.area(), "email");
   assert.equal(document.activeElement.textContent, "E-mails");
-  page.find("button").filter((b) => b.getAttribute("role") === "tab")[1].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
+  page.find("button").filter((b) => b.getAttribute("role") === "tab")[2].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
   assert.equal(painel.area(), "whatsapp");
   // As pílulas do canto (as mesmas da ilha) alcançam-se por Tab e levam à aba delas.
   const pills = page.find(".pill");
@@ -1145,7 +1147,7 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   painel.setShown(false);
 });
 
-test("as quatro abas: as setas passam pela GitHub, dão a volta e fechar leva para Conversas", async (t) => {
+test("as cinco abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Conversas", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -1154,11 +1156,11 @@ test("as quatro abas: as setas passam pela GitHub, dão a volta e fechar leva pa
   await flush();
   painel.select("agentes");
   const tabs = () => page.find("button").filter((b) => b.getAttribute("role") === "tab");
-  tabs()[2].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  tabs()[3].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
   assert.equal(painel.area(), "github");
   assert.equal(document.activeElement.textContent, "GitHub");
-  tabs()[3].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
-  assert.equal(painel.area(), "whatsapp", "a seta dá a volta");
+  tabs()[4].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(painel.area(), "dia", "a seta dá a volta e cai em Meu dia");
   tabs()[0].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
   assert.equal(painel.area(), "github");
   painel.setShown(false);
@@ -1270,9 +1272,10 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   assert.ok(button(page, "Entrar"), "o compromisso com link tem Entrar");
   // Três contadores: conversas esperando (o cartão aberto), e-mails não lidos e agentes (nenhum).
   const counters = page.find(".pn-counter");
-  assert.equal(counters.length, 3);
-  assert.deepEqual(counters.map((c) => c.find("b")[0].textContent), ["1", "1", "0"]);
+  assert.equal(counters.length, 4);
+  assert.deepEqual(counters.map((c) => c.find("b")[0].textContent), ["1", "1", "0", "0"]);
   assert.ok(counters[2].classList.contains("off"), "zerado fica apagado, mas no lugar");
+  assert.ok(counters[3].classList.contains("off"), "tarefas de hoje zeradas também ficam apagadas");
   assert.ok(!counters[0].classList.contains("off"));
   // Clicar no contador de e-mails leva à aba E-mails.
   counters[1].fire("click");
@@ -1377,7 +1380,8 @@ test("a parte pura das listas: grupos de e-mail por dia, filtros, contadores da 
   assert.equal(core.keepMail("naoLidas", false, null), false);
   assert.equal(core.keepMail("importantes", true, "importante"), true);
   assert.equal(core.keepMail("revisar", true, "importante"), false);
-  assert.deepEqual(core.hojeCounts(2, 1, 3, 0), { conversas: 3, emails: 3, agentes: 0 });
+  assert.deepEqual(core.hojeCounts(2, 1, 3, 0), { conversas: 3, emails: 3, agentes: 0, tarefas: 0 });
+  assert.deepEqual(core.hojeCounts(0, 0, 0, 0, 2).tarefas, 2);
   assert.deepEqual(core.groupByDayAt([{ t: ago(1) }, { t: now - 60e3 }, { t: now }], (x) => x.t, now).map((g) => g.items.length), [1, 2]);
 });
 
@@ -1416,5 +1420,208 @@ test("sem WhatsApp e sem conversa, o lado direito diz o estado da ligação e le
   await flush();
   assert.match(page.textContent, /Ligue “Ler meu WhatsApp pessoal”|Turn on|Ler meu WhatsApp/);
   assert.ok(button(page, "Abrir ajustes do WhatsApp"), "o botão leva aos ajustes");
+  painel.setShown(false);
+});
+
+// ── Meu dia: a aba da agenda, das pendências do quadro e das tarefas (aba-dia.ts) ──
+
+const diaCore = await import("../src/core/aba-dia.ts");
+const tasksCore = await import("../src/core/tasks.ts");
+const { DEFAULT_SHORTCUT_SETTINGS, formatLocalDate, todayIsoLocal } = tasksCore;
+
+const tarefa = (over = {}) => ({
+  id: "t-sintetica", text: "Tarefa sintética", due: "", due_date: null, due_time: null, time_zone: "America/Sao_Paulo",
+  alert_minutes: 20, priority: "normal", subtasks: [], recurrence: null, series_id: null, done: false,
+  created_at: "2026-12-10T09:00:00Z", done_at: null, snoozed_until: null, version: 1, deleted_at: null, ...over,
+});
+
+const proposta = (over = {}) => ({
+  id: "p-sintetica", title: "Mandar o orçamento", date_state: "explicit", due_date: formatLocalDate(new Date(Date.now() + 864e5)),
+  date_phrase: "amanhã", time_state: "explicit", due_time: "14:30", time_phrase: "às 14h30", priority: "normal", ...over,
+});
+
+const snapshot = (items) => ({
+  items, shortcuts: DEFAULT_SHORTCUT_SETTINGS, windows_notifications_available: false, voice_ready: false, recording: false, quarantined_file: null,
+});
+
+test("Meu dia, a parte pura: agenda de hoje com o destaque, pendências do quadro e tarefas de hoje e atrasadas", () => {
+  const now = new Date(2026, 11, 11, 10).getTime();
+  const at = (h, m, day = 11) => new Date(2026, 11, day, h, m).getTime();
+  const ev = (id, title, startMs, endMs, over = {}) => ({ id, source: "google", title, startMs, endMs, allDay: false, tz: null, ...over });
+  const events = [
+    ev("cafe", "Café sintético", at(8, 0), at(8, 30)),
+    ev("revisao", "Revisão sintética", at(9, 50), at(10, 20), { link: "https://meet.sintetico.test/x" }),
+    ev("almoco", "Almoço sintético", at(12, 30), at(13, 30)),
+    ev("outro", "Outro dia", at(9, 0, 12), at(10, 0, 12)),
+  ];
+  const agenda = diaCore.agendaHoje(events, now);
+  assert.deepEqual(agenda.lista.map((e) => e.id), ["cafe", "revisao", "almoco"]);
+  assert.equal(agenda.destaque.id, "revisao", "o que está em andamento fica destacado");
+  assert.equal(diaCore.agendaHoje(events, at(14, 0)).destaque, null, "depois do último, nada fica destacado");
+
+  const board = { available: true, brain: "ok", cards: [
+    card({ id: "pr1", kind: "promessa", column: "afazer", title: "Enviar a proposta", summary: "Prometeu até sexta." }),
+    card({ id: "tk1", kind: "tarefa", column: "esperando", title: "Revisar a pauta", summary: null }),
+    card({ id: "tk2", kind: "tarefa", column: "feito", title: "Já feito" }),
+    card({ id: "cv1", kind: "conversa", column: "precisa", title: "Conversa de Ana" }),
+  ] };
+  assert.deepEqual(diaCore.pendencias(board).map((c) => c.id), ["pr1", "tk1"]);
+  assert.match(diaCore.linhaDaPendencia(diaCore.pendencias(board)[0]).sub, /Prometeu até sexta\./);
+  assert.deepEqual(diaCore.pendencias(null), []);
+
+  const today = "2026-12-11";
+  const items = [
+    tarefa({ id: "atrasada", text: "Atrasada", due_date: "2026-12-09" }),
+    tarefa({ id: "hoje", text: "De hoje", due_date: today, due_time: "14:00" }),
+    tarefa({ id: "depois", text: "Futura", due_date: "2026-12-20" }),
+    tarefa({ id: "sem-data", text: "Sem data" }),
+    tarefa({ id: "feita", text: "Feita", due_date: today, done: true }),
+  ];
+  const grupos = diaCore.tarefasDeHoje(items, today);
+  assert.deepEqual(grupos.atrasadas.map((x) => x.id), ["atrasada"]);
+  assert.deepEqual(grupos.hoje.map((x) => x.id), ["hoje"]);
+  assert.equal(diaCore.contadorTarefas(items, today), 2);
+  assert.equal(diaCore.contadorTarefas(null, today), 0);
+  assert.match(diaCore.linhaDaTarefa(items[1], now).sub, /Hoje · 14:00 · aviso 20m · Normal/);
+});
+
+test("Nova tarefa, a parte pura: a entrada leva só a data e a hora explícitas, e a ambígua não monta entrada com data", () => {
+  const p = proposta({ title: "  Mandar o orçamento  ", due_date: "2026-12-12", due_time: "14:30", priority: "high" });
+  assert.deepEqual(diaCore.entradaDaProposta(p, null), { text: "Mandar o orçamento", due_date: "2026-12-12", due_time: "14:30", alert_minutes: 20, priority: "high", recurrence: null });
+  assert.equal(diaCore.entradaDaProposta(p, { ...DEFAULT_SHORTCUT_SETTINGS, default_alert_minutes: 5 }).alert_minutes, 5);
+  // Sem data explícita a hora também não entra (o editor da ilha faz igual).
+  const semData = diaCore.entradaDaProposta({ ...p, date_state: "unspecified", due_date: null }, null);
+  assert.equal(semData.due_date, null);
+  assert.equal(semData.due_time, null);
+  const ambigua = { ...p, date_state: "ambiguous" };
+  assert.equal(diaCore.propostaAmbigua(ambigua), true);
+  assert.equal(diaCore.entradaDaProposta(ambigua, null).due_date, null);
+  assert.equal(diaCore.propostaAmbigua(p), false);
+  assert.match(diaCore.prazoDaProposta(p, Date.now()), /14:30/);
+});
+
+test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adiar 1 h e Pergunte ao Lumen; nenhum timer novo", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => { IlhaInfo.loaded = loaded; IlhaInfo.sources = sources; });
+  const now = Date.now();
+  const hoje = todayIsoLocal();
+  const ontem = formatLocalDate(new Date(now - 864e5));
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [{ id: "ev1", source: "google", title: "Revisão sintética", startMs: now - 10 * 60e3, endMs: now + 20 * 60e3, allDay: false, tz: null, link: "https://meet.sintetico.test/dia" }];
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [card({ id: "pr1", kind: "promessa", column: "afazer", title: "Enviar a proposta" })] },
+    messages: { messages: [], more: "" },
+    on: {
+      tasks_state: () => snapshot([
+        tarefa({ id: "t-ontem", text: "Pagar a conta", due_date: ontem }),
+        tarefa({ id: "t-hoje", text: "Ligar para a loja", due_date: hoje, due_time: "16:00" }),
+        tarefa({ id: "t-depois", text: "Futura", due_date: "2099-01-01" }),
+      ]),
+      tasks_toggle_done: (a) => tarefa({ id: a.id, done: a.done }),
+      tasks_snooze: (a) => tarefa({ id: a.id }),
+    },
+  });
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  const leituras = () => sent.filter(([c]) => c === "tasks_state").length;
+  assert.equal(leituras(), 1, "as tarefas são lidas ao abrir o painel");
+  painel.select("dia");
+  await flush();
+  assert.equal(painel.area(), "dia");
+  assert.equal(painel.timers(), 1, "a aba Meu dia não liga timer nenhum");
+  const text = page.textContent;
+  assert.match(text, /Revisão sintética/);
+  assert.ok(button(page, "Entrar"), "o compromisso em andamento tem Entrar");
+  assert.match(text, /Pagar a conta/);
+  assert.match(text, /Ligar para a loja/);
+  assert.doesNotMatch(text, /Futura/, "tarefa de outro dia fica de fora");
+  assert.match(text, /Enviar a proposta/);
+  assert.equal(page.find(".pn-counter")[3].find("b")[0].textContent, "2", "o contador leva as atrasadas e as de hoje");
+  // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
+  const concluir = page.find("button").filter((b) => b.textContent === "Concluir");
+  assert.equal(concluir.length, 2);
+  concluir[1].fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([c]) => c === "tasks_toggle_done").map(([, a]) => a), [{ id: "t-hoje", done: true }]);
+  assert.match(page.textContent, /Tarefa concluída/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.deepEqual(sent.filter(([c]) => c === "tasks_toggle_done").map(([, a]) => a), [{ id: "t-hoje", done: true }, { id: "t-hoje", done: false }]);
+  assert.match(page.textContent, /Tarefa reaberta/);
+  assert.equal(leituras(), 3, "depois de concluir e de desfazer, lê de novo; sem timer");
+  // Adiar 1 h manda o minuto certo.
+  page.find("button").filter((b) => b.textContent === "Adiar 1 h")[0].fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "tasks_snooze" && a.id === "t-ontem" && a.minutes === 60), "Adiar 1 h chama snooze com 60 minutos");
+  // Pergunte ao Lumen: o botão chama o caminho do chat (a ilha encolhe o painel e abre o chat).
+  button(page, "Pergunte ao Lumen").fire("click");
+  assert.equal(calls.chat, 1);
+  // Ver todas leva à página Tarefas do Hub.
+  button(page, "Ver todas").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"));
+  assert.equal(painel.timers(), 1, "continua um timer só com o painel à mostra");
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
+});
+
+test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua não grava e leva a Tarefas; falha do modelo aparece em palavras", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  let next = proposta();
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: (a) => (a.text.startsWith("falha") ? Promise.reject(new Error("Sem modelo de IA ligado.")) : next),
+      tasks_confirm_proposal: (a) => tarefa({ id: "nova", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+  const typeAndPropose = async (text) => {
+    const field = page.find("input")[0];
+    field.value = text;
+    field.fire("input");
+    button(page, "Criar").fire("click");
+    await flush();
+  };
+  // Primeiro clique: só propõe. Nada é gravado, e o cartão traz o segundo Criar.
+  await typeAndPropose("Mandar o orçamento amanhã às 14h30");
+  assert.ok(sent.some(([c, a]) => c === "tasks_propose_from_text" && a.text === "Mandar o orçamento amanhã às 14h30"));
+  assert.ok(!sent.some(([c]) => c === "tasks_confirm_proposal"), "a proposta não grava sozinha");
+  assert.match(page.textContent, /Mandar o orçamento/);
+  const criar = page.find("button").filter((b) => b.textContent === "Criar");
+  assert.equal(criar.length, 2, "o campo e o cartão têm cada um o seu Criar");
+  // Segundo clique, no cartão: aí sim grava, com a data e a hora que vieram explícitas.
+  criar[1].fire("click");
+  await flush();
+  const gravado = sent.find(([c]) => c === "tasks_confirm_proposal");
+  assert.deepEqual(gravado[1].input, { text: "Mandar o orçamento", due_date: next.due_date, due_time: "14:30", alert_minutes: 20, priority: "normal", recurrence: null });
+  assert.match(page.textContent, /Tarefa criada/);
+
+  // Data ambígua: nenhum Criar no cartão, nada gravado, e o cartão leva a Tarefas.
+  next = proposta({ date_state: "ambiguous", due_date: null, date_phrase: "depois" });
+  await typeAndPropose("Algo para depois");
+  assert.equal(page.find("button").filter((b) => b.textContent === "Criar").length, 1, "só o Criar do campo");
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1, "a ambígua não grava");
+  assert.match(page.textContent, /nada foi gravado/);
+  button(page, "Abrir em Tarefas").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"));
+
+  // O modelo que falha: a falha aparece em palavras e nada é gravado.
+  await typeAndPropose("falha de teste");
+  assert.match(page.textContent, /Sem modelo de IA ligado\./);
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
   painel.setShown(false);
 });

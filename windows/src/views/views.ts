@@ -86,6 +86,8 @@ export interface ViewActions {
   closePainel(): void;
   /** Brings up the card a session is waiting on (the big panel's "Show the card"). */
   showCardFor(pillId: string): void;
+  /** The big panel's "Ask Lumen": it shrinks and the chat opens with the field focused. */
+  openChat(): void;
 }
 
 export interface ViewHost {

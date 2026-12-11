@@ -20,7 +20,7 @@ import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
 import { ICONS } from "../views/icons";
-import { Bridge } from "../core/bridge";
+import { Bridge, TasksBridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
@@ -103,12 +103,15 @@ import {
 } from "../core/painel";
 import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { githubConnection } from "../core/aba-github";
-import { IlhaBridge, IlhaInfo, countdown, eventTime, nextEvent, weatherLine } from "../core/ilha-info";
+import { IlhaBridge, IlhaInfo, countdown, eventTime, nextEvent, nothingConnected, weatherLine } from "../core/ilha-info";
 import { cotasDosAgentes, delegatedSessions } from "../core/aba-agentes-hoje";
+import { agendaHoje, contadorTarefas, entradaDaProposta, pendencias, propostaAmbigua, SNOOZE_MINUTES, tarefasDeHoje, type AgendaState } from "../core/aba-dia";
+import { todayIsoLocal, type TodoItem, type TodoProposal, type TodoShortcutSettings } from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
 import { ageLabel } from "../core/plan";
 import { githubTab } from "./aba-github";
+import { diaTab } from "./aba-dia";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import type { AskResult } from "../core/ask";
@@ -123,6 +126,7 @@ const INBOX_LIMIT = 50;
 const MAX_LIVE_MEDIA = 12;
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
+  dia: () => t("My day"),
   whatsapp: () => t("Conversations"),
   email: () => t("E-mails"),
   agentes: () => t("Agents"),
@@ -161,6 +165,8 @@ export interface PainelActions {
   decide(d: "allow" | "deny"): void;
   /** Traz o cartão que espera o dono (a pergunta, a fila); quem responde é o clique nele. */
   showCardFor(pillId: string): void;
+  /** "Pergunte ao Lumen": o painel encolhe e o chat abre com o foco no campo (a ilha faz isso). */
+  openChat(): void;
 }
 
 export interface PainelHandle {
@@ -218,6 +224,16 @@ interface PainelState {
   proposals: Proposta[];
   flashText: string;
   flashUndo: (() => void) | null;
+  /** O rótulo do botão de desfazer do aviso ("Restaurar" nos e-mails, "Desfazer" nas tarefas). */
+  flashUndoLabel: string;
+  /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando; `null` sem leitura) e o padrão de aviso. */
+  tasks: TodoItem[] | null;
+  tasksShortcuts: TodoShortcutSettings | null;
+  /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
+  diaText: string;
+  diaBusy: boolean;
+  diaProposal: TodoProposal | null;
+  diaError: string;
   /** O MailCraft está sendo reaberto com o canal de controle (o botão do aviso fica desativado). */
   restarting: boolean;
   /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
@@ -287,6 +303,13 @@ function initialState(): PainelState {
     proposals: [],
     flashText: "",
     flashUndo: null,
+    flashUndoLabel: "Restaurar",
+    tasks: null,
+    tasksShortcuts: null,
+    diaText: "",
+    diaBusy: false,
+    diaProposal: null,
+    diaError: "",
     restarting: false,
     shownFor: null,
     agentsKey: "",
@@ -365,6 +388,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.loadedOnce = true;
     if (first) {
       void loadAgentsToday();
+      // As tarefas de hoje ao abrir (depois só quando o dono concluir, adiar ou criar: sem timer).
+      void loadTasks();
       // Uma leitura da agenda e do clima ao abrir (o IlhaInfo tem o próprio intervalo de 5 min).
       void IlhaInfo.refresh();
     }
@@ -657,9 +682,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Desenho ──
 
-  function setFlash(text: string, undo: (() => void) | null = null) {
+  function setFlash(text: string, undo: (() => void) | null = null, undoLabel = "Restaurar") {
     st.flashText = text;
     st.flashUndo = undo;
+    st.flashUndoLabel = undoLabel;
     drawFlash();
   }
 
@@ -670,7 +696,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     flash.append(st.flashText);
     if (st.flashUndo) {
       const undo = st.flashUndo;
-      flash.append(h("button", { type: "button", class: "pn-btn plain", text: "Restaurar", onclick: () => undo() }));
+      flash.append(h("button", { type: "button", class: "pn-btn plain", text: st.flashUndoLabel, onclick: () => undo() }));
     }
     // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
     if (st.flashText.includes("--control") || st.restarting) {
@@ -727,11 +753,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (line.childNodes.length > 0) today.append(line);
     const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
-    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length);
+    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
     today.append(h("div", { class: "pn-counters" },
       counter(counts.conversas, t("Waiting conversations"), "whatsapp"),
       counter(counts.emails, t("Unread e-mails"), "email"),
       counter(counts.agentes, t("Agents waiting"), "agentes"),
+      counter(counts.tarefas, t("Tasks today"), "dia"),
     ));
   }
 
@@ -1482,6 +1510,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
+  /** A aba Meu dia: a agenda de hoje, as pendências do quadro, as tarefas e a proposta (só o que já está na tela). */
+  function drawDia(): HTMLElement {
+    const now = Date.now();
+    const agendaState: AgendaState = !IlhaInfo.loaded ? "lendo" : nothingConnected(IlhaInfo.sources) ? "desligada" : "ligada";
+    return diaTab({
+      now,
+      agenda: agendaHoje(IlhaInfo.events, now),
+      agendaState,
+      pendencias: pendencias(st.board),
+      tarefas: st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
+      texto: st.diaText,
+      pensando: st.diaBusy,
+      proposta: st.diaProposal,
+      erro: st.diaError,
+      typed: (text) => {
+        st.diaText = text;
+      },
+      propose: () => void proposeTask(),
+      create: () => void createTask(),
+      discard: discardProposal,
+      done: (item) => void finishTask(item),
+      snooze: (item) => void snoozeTask(item),
+      openChat: () => actions.openChat(),
+    });
+  }
+
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
@@ -1642,7 +1696,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     clear(body);
-    body.append(area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
+    body.append(area === "dia" ? drawDia() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
     const zoom = area === "whatsapp" ? zoomView() : null;
     if (zoom) body.append(zoom);
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
@@ -1847,6 +1901,110 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     else void Bridge.openSession(x.sessionId ?? null, x.sessionCwd ?? null);
   }
 
+  // ── Meu dia: tarefas do Lumen (lidas ao abrir o painel e depois de cada comando; nenhum timer) ──
+
+  /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
+  async function loadTasks() {
+    const snap = await TasksBridge.state();
+    if (!shown) return;
+    st.tasks = snap?.items ?? null;
+    st.tasksShortcuts = snap?.shortcuts ?? null;
+    drawToday();
+    if (area === "dia") draw();
+  }
+
+  /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
+  function failureText(err: unknown): string {
+    return String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, "");
+  }
+
+  /** "Concluir": o aviso traz "Desfazer", que manda de volta para pendente (o mesmo comando com done falso). */
+  async function finishTask(item: TodoItem) {
+    try {
+      await TasksBridge.toggleDone(item.id, true);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Task done"), () => void reopenTask(item.id), t("Undo"));
+    await loadTasks();
+  }
+
+  async function reopenTask(id: string) {
+    try {
+      await TasksBridge.toggleDone(id, false);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Task reopened"));
+    await loadTasks();
+  }
+
+  async function snoozeTask(item: TodoItem) {
+    try {
+      await TasksBridge.snooze(item.id, SNOOZE_MINUTES);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Task postponed 1 h"));
+    await loadTasks();
+  }
+
+  /** "Criar" do campo: só propõe (o modelo lê o texto); nada é gravado até o segundo clique no cartão. */
+  async function proposeTask() {
+    const text = st.diaText.trim();
+    if (!text || st.diaBusy) return;
+    st.diaBusy = true;
+    st.diaError = "";
+    st.diaProposal = null;
+    draw();
+    let proposal: TodoProposal | null = null;
+    let error = "";
+    try {
+      proposal = await TasksBridge.proposeFromText(text);
+    } catch (err) {
+      error = failureText(err);
+    }
+    st.diaBusy = false;
+    if (!shown) return;
+    st.diaProposal = proposal ?? null;
+    st.diaError = error;
+    draw();
+  }
+
+  /** "Criar" do cartão: a segunda confirmação. Proposta ambígua nunca grava (o cartão não tem o botão). */
+  async function createTask() {
+    const proposal = st.diaProposal;
+    if (!proposal || st.diaBusy || propostaAmbigua(proposal)) return;
+    st.diaBusy = true;
+    st.diaError = "";
+    draw();
+    let error = "";
+    try {
+      await TasksBridge.confirmProposal(entradaDaProposta(proposal, st.tasksShortcuts));
+    } catch (err) {
+      error = failureText(err);
+    }
+    st.diaBusy = false;
+    if (!shown) return;
+    if (error) {
+      st.diaError = error;
+      return draw();
+    }
+    st.diaProposal = null;
+    st.diaText = "";
+    setFlash(t("Task created"));
+    await loadTasks();
+  }
+
+  function discardProposal() {
+    st.diaProposal = null;
+    st.diaError = "";
+    draw();
+  }
+
   // ── Visível ou escondido ──
 
   /**
@@ -1915,7 +2073,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // A agenda e o clima que o IlhaInfo lê (pela ilha, com o relógio dela) atualizam a faixa Hoje.
   IlhaInfo.onChange(() => {
-    if (shown) drawToday();
+    if (!shown) return;
+    drawToday();
+    if (area === "dia") draw();
   });
 
   return {
