@@ -58,10 +58,13 @@ export interface WaIslandView {
   sendError: WaSendError | null;
   /** The gateway failed twice in a row: the pill's red dot. */
   down: boolean;
+  /** Unix ms until which the whole WhatsApp is silenced; 0 when it isn't. */
+  silencedUntil: number;
 }
 
 export const IDLE_WHATSAPP: WaIslandView = {
   on: false, link: { state: "off" }, conversations: [], unread: 0, sending: false, sendError: null, down: false,
+  silencedUntil: 0,
 };
 
 /** The page's copy of what Rust keeps. */
@@ -90,6 +93,8 @@ export interface WaPrefs {
   autoStart: boolean;
   gowaPath: string;
   gowaVersion: string | null;
+  /** Unix ms; 0 when the WhatsApp isn't silenced. */
+  silencedUntil: number;
 }
 
 /** SettingsView in src-tauri/src/whatsapp/mod.rs. */
@@ -107,6 +112,8 @@ export interface WaSettingsView {
   gowaDir: string;
   pillActive: boolean;
   ignored: { id: string; name: string }[];
+  /** Up to 50 recent chats that aren't silenced yet, for the "silence a chat" picker. */
+  recent: { id: string; name: string }[];
 }
 
 export type WaTestResult =
@@ -251,6 +258,55 @@ export async function sendReply(
   const sent = await Bridge.whatsappSend(chat, text);
   if (sent && unchanged()) clear();
   return sent;
+}
+
+// ── Silêncio ──────────────────────────────────────────────────────────────────
+
+/** Até eu reativar: ano 9999, o mesmo valor que Rust guarda (prefs.rs). */
+export const SILENCE_FOREVER = 253402300799000;
+
+export type SilenceOption = "1h" | "8h" | "amanha" | "sempre";
+
+/** The four silence choices, in the order they're shown. Literal pt-BR, as the other new copy. */
+export const SILENCE_OPTIONS: { option: SilenceOption; label: string }[] = [
+  { option: "1h", label: "1 hora" },
+  { option: "8h", label: "8 horas" },
+  { option: "amanha", label: "Até amanhã" },
+  { option: "sempre", label: "Até eu reativar" },
+];
+
+const HOUR = 3_600_000;
+
+/** When a silence chosen now ends (Unix ms). "amanha" is tomorrow at 08:00, local time. */
+export function silenceUntil(option: SilenceOption, now: number): number {
+  switch (option) {
+    case "1h": return now + HOUR;
+    case "8h": return now + 8 * HOUR;
+    case "amanha": {
+      const d = new Date(now);
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8, 0).getTime();
+    }
+    case "sempre": return SILENCE_FOREVER;
+  }
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** What Settings and the card say while silenced; null once it's over (or never was). */
+export function silenceLabel(until: number, now: number): string | null {
+  if (until <= now) return null;
+  if (until >= SILENCE_FOREVER) return "Silenciado até você reativar";
+  const end = new Date(until);
+  const clock = `${two(end.getHours())}:${two(end.getMinutes())}`;
+  const today = new Date(now);
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (sameDay(end, today)) return `Silenciado até ${clock}`;
+  if (sameDay(end, tomorrow)) return `Silenciado até amanhã, ${clock}`;
+  return `Silenciado até ${two(end.getDate())}/${two(end.getMonth() + 1)}, ${clock}`;
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
 // ── Settings' words ───────────────────────────────────────────────────────────

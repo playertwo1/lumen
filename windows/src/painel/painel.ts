@@ -24,7 +24,7 @@ import { Bridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, type WaConversation, type WaMessage } from "../core/whatsapp";
+import { SILENCE_OPTIONS, WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, silenceUntil, type WaConversation, type WaMessage } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -156,6 +156,9 @@ interface PainelState {
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
   waReply: string;
+  /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
+  waIgnoreArmed: boolean;
+  waSilenceOpen: boolean;
   mailSelected: string | null;
   mailBody: MailBody | null;
   mailError: string | null;
@@ -221,6 +224,8 @@ function initialState(): PainelState {
     waMessages: null,
     waDraft: "",
     waReply: "",
+    waIgnoreArmed: false,
+    waSilenceOpen: false,
     mailSelected: null,
     mailBody: null,
     mailError: null,
@@ -338,6 +343,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.waMessages = null;
       st.waDraft = "";
       st.waReply = "";
+      st.waIgnoreArmed = false;
+      st.waSilenceOpen = false;
       resetLive();
     }
     if (waOpened && LIVE_PREFIX + waOpened !== st.waSelected) markOpen(null);
@@ -954,11 +961,43 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.waMessages = null;
     st.waDraft = "";
     st.waReply = "";
+    st.waIgnoreArmed = false;
+    st.waSilenceOpen = false;
     st.scrollEnd = true;
     resetLive();
     markOpen(r.id);
     draw();
     void loadLive();
+  }
+
+  /** Silenciar na conversa aberta: esta conversa (um segundo clique confirma) ou o WhatsApp por um tempo. */
+  function liveSilenceView(conv: PanelConversation): HTMLElement {
+    const options = h("div", { class: "pn-wa-silence-row", style: st.waSilenceOpen ? "" : "display:none" });
+    const all = actionButton("Silenciar WhatsApp", () => {
+      st.waSilenceOpen = !st.waSilenceOpen;
+      options.style.display = st.waSilenceOpen ? "" : "none";
+      all.classList.toggle("on", st.waSilenceOpen);
+    }, "plain");
+    all.classList.toggle("on", st.waSilenceOpen);
+    const ignore = actionButton(st.waIgnoreArmed ? "Confirmar: silenciar" : "Silenciar conversa", () => {
+      if (!st.waIgnoreArmed) {
+        st.waIgnoreArmed = true;
+        const label = ignore.querySelector("span");
+        if (label) label.textContent = "Confirmar: silenciar";
+        return;
+      }
+      st.waIgnoreArmed = false;
+      void Bridge.whatsappIgnore(conv.id);
+    }, "plain");
+    for (const { option, label } of SILENCE_OPTIONS) {
+      options.append(actionButton(label, () => {
+        st.waSilenceOpen = false;
+        all.classList.remove("on");
+        options.style.display = "none";
+        void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
+      }, "plain"));
+    }
+    return h("div", { class: "pn-wa-silence" }, h("div", { class: "pn-wa-silence-row" }, ignore, all), options);
   }
 
   function drawWhatsapp(): HTMLElement {
@@ -1011,7 +1050,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const draft = draftView(card);
       if (draft) detail.append(draft);
     } else if (conv) {
-      detail.append(h("div", { class: "pn-title", text: conv.name }), liveMessagesView(conv), liveReplyView(conv));
+      detail.append(h("div", { class: "pn-title", text: conv.name }), liveSilenceView(conv), liveMessagesView(conv), liveReplyView(conv));
     } else if (selectedLiveChat() !== null) {
       detail.append(empty(t("Loading…")));
     } else {
