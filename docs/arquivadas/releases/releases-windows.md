@@ -2,6 +2,18 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.3 — agent-desktop 1.4.1 embutido e ilha como assistente
+
+- [x] Pedido do dono em 2026-12-11: levar a versão mais nova do agent-desktop junto com o Lumen, testar de verdade, instalar no PC e publicar. Conteúdo: agent-desktop 1.4.1 (Apache-2.0) no instalador, baixado por `windows/scripts/fetch-agent-desktop.ps1` com SHA-256 fixado, e o Controle do PC usando primeiro a cópia ao lado do Lumen; PR #142 (ilha como assistente). Release pelo PR #143 (merge `477a4a2f`); tag `windows-v0.8.3`.
+- [x] Validações locais: `tsc` limpo, 1172 testes JS, 2034 testes Rust (15 ignorados) e What's new. Checks do PR (`build` e `test`) verdes.
+- [x] Preflight: [workflow `48893190053`](https://github.com/playertwo1/lumen/actions/runs/48893190053) verde; o setup traz `agent-desktop.exe` (4483584 bytes) e `licenses/agent-desktop-LICENSE.txt`; Defender sem ameaças.
+- [x] [Workflow da tag `48897358967`](https://github.com/playertwo1/lumen/actions/runs/48897358967) verde. Release publicada em 2026-12-11T23:49:01Z. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.3-setup.exe` (22973440 bytes): `a0fd30d8b5a3e1455bcc1b85d3c8cbd64bef2cf8574bb66781952559a4e17151`
+  - MSI `Lumen-Windows-0.8.3.msi` (27795456 bytes): `b9c974c611889abe4ec0641a864400e17e99997a78c5baf97676fb8414bc74de`
+- [x] Instalada no PC do dono por cima da 0.7.60 (NSIS silencioso, saída 0); o `agent-desktop.exe` instalado responde 1.4.1.
+- [x] Teste real com o agent-desktop embutido, numa janela de teste descartável: `list-windows` e `snapshot` acham a janela, o campo e o botão; `set-value` com acentos entregue e verificado, com o texto idêntico lido de volta; `click` no botão muda o título da janela.
+- [ ] **NOT_RUN:** o Controle do PC pedido pelo chat do Lumen (o modelo escolhendo a ação e o cartão de clique) com a cópia embutida; a aba Meu dia e "Criar tarefa" da ilha no uso real.
+
 ### Windows 0.8.1 — ditado PT-BR inspirado na Arara 0.7.0
 
 - [x] Pedido do dono em 2026-12-11: fazer as PRs abertas e as specs que pedem, gerar um exe versionado e publicar a release no GitHub. Conteúdo: PR #112 (mutex envenenado), PR #113 (badge do README), PR #132 (spec) e as fases 1 a 5 da [spec](../../superpowers/specs/2026-12-10-arara-070-ditado-pt-br.md): gravações baixas, frases-atalho exatas, downloads que retomam, tecla de cancelar e clipboard, e o [estudo de CPU/GPU](../../superpowers/specs/2026-12-11-ditado-cpu-gpu-estudo.md). Release pelo PR #133 (merge `320d3928`); tag `windows-v0.8.1`.
