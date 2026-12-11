@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.1 — ditado PT-BR inspirado na Arara 0.7.0
+
+- [x] Pedido do dono em 2026-12-11: fazer as PRs abertas e as specs que pedem, gerar um exe versionado e publicar a release no GitHub. Conteúdo: PR #112 (mutex envenenado), PR #113 (badge do README), PR #132 (spec) e as fases 1 a 5 da [spec](../../superpowers/specs/2026-12-10-arara-070-ditado-pt-br.md): gravações baixas, frases-atalho exatas, downloads que retomam, tecla de cancelar e clipboard, e o [estudo de CPU/GPU](../../superpowers/specs/2026-12-11-ditado-cpu-gpu-estudo.md). Release pelo PR #133 (merge `320d3928`); tag `windows-v0.8.1`.
+- [x] Validações locais: `tsc` limpo, 1139 testes JS, build, 2018 testes Rust (15 ignorados) e What's new.
+- [x] Preflight: [workflow `48781671289`](https://github.com/playertwo1/lumen/actions/runs/48781671289) verde; Defender sem ameaças. Checks do PR (`build` e `test`) verdes.
+- [x] [Workflow da tag `48785540323`](https://github.com/playertwo1/lumen/actions/runs/48785540323) verde. Release publicada em 2026-12-11T13:08:34Z. SHA-256 dos finais baixados igual aos digests do GitHub; `windows-latest` atualizado; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.1-setup.exe` (21379450 bytes): `5cd5ad2f1ffe027d6579cb009d96b2515f4b459a21bf4c231d8d13f768e2dc50`
+  - MSI `Lumen-Windows-0.8.1.msi` (25710592 bytes): `f14b7e19ebc3d81238194dd471d812a979241c4d29353dbfb33319c2307f68dc`
+- [ ] **NOT_RUN:** instalar a 0.8.1 no PC do dono; A/B de 30 trechos PT-BR (WER e latência) antes de ligar "Melhorar gravações baixas" por padrão; colagem real (D01–D03), Alt+Tab/AltGr e tecla de cancelar no teclado real (D04, P02); clipboard real com imagem/arquivo (P03); frase-atalho exata ditada de verdade (S01, S02); download real de modelo interrompido e retomado (M01–M03); estudo de CPU/GPU no Galaxy Book.
+
 ### Windows 0.8.0 — restauração de backup, navegador e ponte do Orbit
 
 - [x] Pedido do dono em 2026-12-10: integrar as duas correções auditadas e publicar como 0.8. Conteúdo: `49f27c5c` (porta do navegador fechada não abre um Chrome do Agent Browser), `68028263` e `274b511d` (restauração de backup com rollback) e PR #127 (ponte do Orbit). Release pelo PR #130 (merge `1e6ebd6d`); tag `windows-v0.8.0`.
