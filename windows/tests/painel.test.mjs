@@ -279,6 +279,10 @@ function mount() {
 
 function reset() {
   State.tasks = [];
+  delete State.integrations.integration_github;
+  State.planUsage = null;
+  State.codexPlanUsage = null;
+  State.agyPlanUsage = null;
   State.pendingApproval = null;
   State.approvalQueue = [];
   State.mode = "hidden";
@@ -319,9 +323,9 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.equal(page.find("textarea")[0].value, "Mando até sexta.");
   assert.ok(sent.some(([cmd]) => cmd === "painel_messages"));
   assert.ok(!sent.some(([cmd]) => /kanban_|send/.test(cmd)), "só comandos do painel");
-  // Abre em Conversas, com as três abas na ordem pedida.
+  // Abre em Conversas, com as quatro abas na ordem pedida.
   assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Conversas", "E-mails", "Agentes"]);
+  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Conversas", "E-mails", "Agentes", "GitHub"]);
 
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
@@ -663,9 +667,12 @@ test("Esc fecha o painel só quando ele está à mostra, antes de a ilha tratar 
   painel.setShown(false);
 });
 
-test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam que nada foi publicado e dá para descartar (o botão Publicar só manda com o clique)", async (t) => {
+const propostaLinha = (page, texto) => page.find("button").find((b) => b.textContent.includes(texto));
+
+test("as propostas dos ajudantes aparecem na aba GitHub só como texto, avisam que nada foi publicado e dá para descartar (o botão Publicar só manda com o clique)", async (t) => {
   finish(t);
   setLanguage("pt-BR");
+  State.integrations.integration_github = ghInfo();
   const proposta = {
     id: "aj-1", ajudante: "revisor", acaoId: "comentar_pr", repo: "dono/repo", numero: 7, titulo: "Título sintético",
     corpo: "Revisão sintética <img src=x onerror=alert(1)>", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 1, prazoMs: 2, recibo: null,
@@ -683,11 +690,13 @@ test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam 
   };
   const { painel, page } = mount();
   painel.setShown(true);
-  painel.select("agentes");
+  painel.select("github");
   await flush();
   assert.match(page.textContent, /Propostas dos ajudantes/);
   assert.match(page.textContent, /Revisão de PR · dono\/repo #7/);
   assert.match(page.textContent, /Esperando você\. Nada foi publicado\./);
+  propostaLinha(page, "Revisão de PR").fire("click");
+  await flush();
   assert.match(page.textContent, /<img src=x onerror=alert\(1\)>/, "o texto do ajudante entra como texto, nunca como HTML");
   assert.equal(page.find("img").length, 0);
   assert.ok(!sent.some(([c]) => c === "ajudantes_publicar"), "sem clique o painel não publica nada");
@@ -702,6 +711,7 @@ test("as propostas dos ajudantes aparecem na aba Agentes só como texto, avisam 
 test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o conserta CI mostra o diff sem botão de publicar", async (t) => {
   finish(t);
   setLanguage("pt-BR");
+  State.integrations.integration_github = ghInfo();
   const comentario = {
     id: "aj-1", ajudante: "revisor", acaoId: "comentar_pr", repo: "dono/repo", numero: 7, titulo: "Título sintético",
     corpo: "Revisão sintética", diff: "", aviso: "Daily limit reached for this repository: publish it with your click.", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 1, prazoMs: 2, recibo: null,
@@ -733,7 +743,9 @@ test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o con
   };
   const { painel, page } = mount();
   painel.setShown(true);
-  painel.select("agentes");
+  painel.select("github");
+  await flush();
+  propostaLinha(page, "Revisão de PR").fire("click");
   await flush();
   assert.match(page.textContent, /Limite do dia atingido neste repositório/);
   button(page, "Publicar").fire("click");
@@ -743,7 +755,7 @@ test("Publicar manda o id do cartão uma vez, mostra o recibo com o link e o con
   assert.match(page.textContent, /Link: https:\/\/github\.com\/dono\/repo\/pull\/7#issuecomment-99/);
   assert.ok(!button(page, "Publicar"), "publicado não publica de novo");
   // O cartão do conserta CI: o diff como texto, o botão "Abrir PR em rascunho" (J12.5) e nenhum botão de publicar.
-  const linha = page.find("button").find((b) => /CI falhou em abc1234/.test(b.textContent));
+  const linha = propostaLinha(page, "Correção de CI");
   assert.ok(linha, "o cartão do conserta CI está na lista");
   linha.fire("click");
   await flush();
@@ -972,4 +984,234 @@ test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) 
   await flush();
   assert.match(page.textContent, /Não consegui fechar o MailCraft\./);
   painel.setShown(false);
+});
+
+// ── A aba GitHub, as cotas e "Hoje nos agentes" (dados sintéticos) ──
+
+const semanas = (n) => Array.from({ length: n }, (_, w) => Array.from({ length: 7 }, (_, d) => {
+  const count = (w * 7 + d) % 5;
+  return { date: `2026-12-${String(1 + w * 7 + d).padStart(2, "0")}`, count, level: Math.min(4, count), weekday: d };
+}));
+
+const githubData = () => ({
+  pulse: {
+    login: "dona-sintetica",
+    myPRs: [
+      { id: "sint/app#12", title: "Ajusta o cadastro sintético", url: "https://github.com/sint/app/pull/12", repo: "sint/app", number: 12, isDraft: false, ci: "failure", review: "changesRequested", headSha: "abc" },
+      { id: "sint/site#4", title: "Rascunho do site sintético", url: "https://github.com/sint/site/pull/4", repo: "sint/site", number: 4, isDraft: true, ci: "success", review: "pending", headSha: null },
+    ],
+    toReview: [
+      { id: "outra/lib#31", title: "Nova API sintética", url: "https://github.com/outra/lib/pull/31", repo: "outra/lib", number: 31, isDraft: false, ci: "pending", review: "approved", headSha: null },
+    ],
+    mainCI: [
+      { repo: "sint/app", url: "https://github.com/sint/app", branch: "main", ci: "failure", headSha: null },
+      { repo: "sint/site", url: "https://github.com/sint/site", branch: "main", ci: "success", headSha: null },
+    ],
+    fetchedAt: 1,
+  },
+  totalRepos: 7,
+  totalStars: 42,
+  activity: { total: 120, weeks: semanas(3), fetchedAt: 1 },
+});
+
+const ghInfo = () => ({ data: githubData(), error: null, loaded: true, configured: true });
+
+const uso = () => ({
+  day: "2026-12-11", totalTokens: 1_250_000, costUsd: 3.4, partial: false, pricesFrom: "2026-12-01",
+  models: [
+    { agent: "claude", model: "claude-sonnet-4-5-20250929", totalTokens: 900_000, costUsd: 2.6 },
+    { agent: "codex", model: "gpt-5-codex", totalTokens: 350_000, costUsd: 0.8 },
+  ],
+});
+
+const historico = (sourceAvailable = true) => ({
+  sourceAvailable, partial: false, daily: [], projects: [], costUsd: null, sessions: [],
+  history: sourceAvailable ? [{ sessionId: "s-hist", date: "2026-12-11", project: "oficina-digital", agent: "Codex", state: "done", lastActiveAt: new Date(Date.now() - 3_600_000).toISOString() }] : [],
+});
+
+const boardComSessao = () => ({
+  available: true, brain: "ok",
+  cards: [card({ id: "sessao-1", kind: "sessao", column: "afazer", title: "Codex · oficina-digital", summary: null, summaryParts: [] })],
+});
+
+test("a aba GitHub: seções com contagem, o detalhe do PR com Abrir no GitHub e Ver Actions, e os links só para github.com", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+  const text = page.textContent;
+  for (const secao of ["Meus PRs", "Para revisar", "CI do branch padrão"]) assert.ok(text.includes(secao), secao);
+  assert.match(text, /Ajusta o cadastro sintético/);
+  assert.match(text, /app#12/);
+  assert.match(text, /Mudanças pedidas/);
+  assert.match(text, /Rascunho/);
+  // A leitura do GitHub pede uma vez por abertura da aba, e a atividade aparece sem item escolhido.
+  assert.equal(sent.filter(([c]) => c === "github_refresh").length, 1);
+  assert.match(text, /Sua atividade/);
+  assert.equal(page.find(".pn-grid-cell").length, 21, "3 semanas de 7 dias");
+  // O PR com CI vermelho: o detalhe leva ao PR e às Actions do repositório.
+  page.find("button").find((b) => b.textContent.includes("Ajusta o cadastro sintético")).fire("click");
+  await flush();
+  button(page, "Abrir no GitHub").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_url" && a.url === "https://github.com/sint/app/pull/12"));
+  button(page, "Ver Actions").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_url" && a.url === "https://github.com/sint/app/actions"));
+  painel.setShown(false);
+});
+
+test("a aba GitHub sem conexão mostra o cartão que leva a Ajustes, e nenhum campo de token", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+  assert.match(page.textContent, /Conecte o GitHub para ver seus PRs e o CI/);
+  assert.equal(page.find("input").length, 0, "nada de token na tela");
+  button(page, "Conectar GitHub").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "integrations"));
+  painel.setShown(false);
+});
+
+test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as delegadas do quadro; as cotas só com plano lido", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: boardComSessao(),
+    on: { usage_today: uso, agent_usage_read: () => historico() },
+  });
+  const now = Date.now();
+  State.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 }, sevenDay: { usedPct: 71, resetsAt: now + 3 * 86_400_000 } };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("agentes");
+  await flush();
+  const text = page.textContent;
+  assert.match(text, /Hoje nos agentes/);
+  assert.match(text, /Tokens de hoje/);
+  assert.match(text, /Claude Code/);
+  assert.match(text, /900 mil tokens/);
+  assert.match(text, /Sessões recentes/);
+  assert.match(text, /Codex · oficina-digital/);
+  assert.match(text, /Sessões delegadas no quadro/);
+  assert.match(text, /Codex · oficina-digital/);
+  // Cotas: 42 % em verde na janela de 5 h, 71 % em laranja na semana, e a renovação escrita.
+  assert.match(text, /Cotas/);
+  assert.match(text, /42 %Renova em \d+ h/);
+  assert.match(text, /71 %Renova seg\./);
+  painel.setShown(false);
+});
+
+test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lido não há cotas", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: { usage_today: uso, agent_usage_read: () => historico(false) },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("agentes");
+  await flush();
+  assert.match(page.textContent, /Hoje nos agentes/);
+  assert.ok(!page.textContent.includes("Sessões recentes"), "sem fonte, o bloco some");
+  assert.ok(!page.textContent.includes("Cotas"), "sem plano lido, as cotas não aparecem");
+  painel.setShown(false);
+});
+
+test("as quatro abas: as setas passam pela GitHub, dão a volta e fechar leva para Conversas", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("agentes");
+  const tabs = () => page.find("button").filter((b) => b.getAttribute("role") === "tab");
+  tabs()[2].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(painel.area(), "github");
+  assert.equal(document.activeElement.textContent, "GitHub");
+  tabs()[3].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(painel.area(), "whatsapp", "a seta dá a volta");
+  tabs()[0].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
+  assert.equal(painel.area(), "github");
+  painel.setShown(false);
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.area(), "whatsapp");
+  painel.setShown(false);
+});
+
+test("a aba GitHub e o Hoje nos agentes não ligam timer nenhum: continua 1 com o painel à mostra", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: boardComSessao(), on: { usage_today: uso, agent_usage_read: () => historico() } });
+  State.integrations.integration_github = ghInfo();
+  const { painel } = mount();
+  painel.setShown(true);
+  await flush();
+  for (const area of ["github", "agentes", "github", "whatsapp"]) {
+    painel.select(area);
+    await flush();
+    assert.equal(painel.timers(), 1, area);
+  }
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
+});
+
+test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item escolhido", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const aba = await import("../src/core/aba-github.ts");
+  assert.equal(aba.githubConnection(undefined).kind, "connect");
+  assert.equal(aba.githubConnection({ configured: true, error: null, data: {} }).kind, "loading");
+  assert.deepEqual(aba.githubConnection({ configured: true, error: "Token recusado.", data: {} }), { kind: "error", text: "Token recusado." });
+  const conn = aba.githubConnection(ghInfo());
+  assert.equal(conn.kind, "ready");
+  const sections = aba.githubSections(conn.pulse, []);
+  assert.deepEqual(sections.map((s) => [s.id, s.items.length]), [["myPRs", 2], ["toReview", 1], ["mainCI", 2]]);
+  const proposta = { id: "aj-9", ajudante: "revisor", acaoId: "comentar_pr", repo: "sint/app", numero: 12, titulo: "Revisão sintética", corpo: "x", diff: "", aviso: "", terminou: true, agente: "Claude Code", estado: "awaiting", criadoMs: 1, prazoMs: 2, recibo: null, podeAbrirPr: false };
+  const comProposta = aba.githubSections(conn.pulse, [proposta]);
+  assert.equal(comProposta.at(-1).id, "proposals");
+  assert.equal(aba.findGhItem(comProposta, "prop:aj-9").title, "Revisão de PR · sint/app #12");
+  assert.equal(aba.findGhItem(sections, "pr:nao-existe"), null);
+  // Só https de github.com abre; qualquer outro host some.
+  assert.equal(aba.prLink(conn.pulse.myPRs[0]), "https://github.com/sint/app/pull/12");
+  assert.equal(aba.prLink({ ...conn.pulse.myPRs[0], url: "https://exemplo.test/pull/1" }), null);
+});
+
+test("a parte pura de Hoje nos agentes: cotas com a cor do nível, janela passada conta zero e histórico sem fonte", async () => {
+  const hoje = await import("../src/core/aba-agentes-hoje.ts");
+  const now = Date.now();
+  const cotas = hoje.cotasDosAgentes([
+    { name: "Claude Code", usage: { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 3_600_000 }, sevenDay: { usedPct: 95, resetsAt: now + 86_400_000 } } },
+    { name: "Codex", usage: null },
+  ], now);
+  assert.deepEqual(cotas.map((c) => c.name), ["Claude Code"]);
+  assert.equal(cotas[0].five.color, "#22C55E");
+  assert.equal(cotas[0].week.color, "#F4505E");
+  const passada = hoje.cotasDosAgentes([{ name: "Codex", usage: { updatedAt: now, fiveHour: { usedPct: 90, resetsAt: now - 1 } } }], now);
+  assert.equal(passada[0].five.pct, 0, "um reset que já passou não mostra o uso antigo");
+  // As sessões recentes: a mais nova primeiro, as sem hora no fim, no máximo 8.
+  const sessions = Array.from({ length: 10 }, (_, i) => ({
+    sessionId: `s${i}`, date: "2026-12-11", project: null, agent: "Codex", state: "done",
+    lastActiveAt: i === 3 ? null : new Date(now - i * 60_000).toISOString(),
+  }));
+  const recent = hoje.recentSessions(sessions);
+  assert.equal(recent.length, 8);
+  assert.equal(recent[0].sessionId, "s0");
+  assert.ok(!recent.some((s) => s.sessionId === "s3"), "sem hora, a sessão fica de fora quando passa do limite");
+  // Os tokens de hoje saem por agente, e sem contagem não há linhas.
+  assert.deepEqual(hoje.tokensDeHoje(null), []);
+  assert.deepEqual(hoje.tokensDeHoje(uso()).map((l) => l.name), ["Claude Code", "Codex"]);
 });

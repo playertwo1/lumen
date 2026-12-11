@@ -1,0 +1,167 @@
+// A aba GitHub do painel grande: a parte pura, sem DOM, para testar no Node. Diz o que cada seção
+// lista e o que cada detalhe mostra, a partir do que a ilha já lê do GitHub
+// (`State.integrations["integration_github"]`, pelo `readPulse`, `readStats` e `readActivity`) e das
+// propostas dos ajudantes (`AjudantesBridge.propostas`). Quem desenha é src/painel/aba-github.ts.
+// Nada novo é lido daqui: links passam por `safeGitHubUrl` antes de abrir.
+
+import { t } from "../i18n/i18n";
+import { alvoDaProposta, situacaoDaProposta, tipoDaProposta, type Proposta } from "./ajudantes";
+import {
+  GH_STRINGS,
+  actionsUrl,
+  ciWord,
+  profileUrl,
+  readActivity,
+  readPulse,
+  readStats,
+  safeGitHubUrl,
+  sectionTitle,
+  shortRepo,
+  type CIState,
+  type GitHubActivity,
+  type GitHubPR,
+  type GitHubPulse,
+  type GitHubRepoCI,
+  type GitHubStats,
+  type ReviewState,
+} from "./github";
+
+/** As seções da lista, na ordem em que aparecem. */
+export type GhSectionId = "myPRs" | "toReview" | "mainCI" | "proposals";
+
+/** Um chip pequeno da linha: a palavra do CI, a da revisão ou "Rascunho". */
+export interface GhChip {
+  text: string;
+  tone: "ci" | "review" | "draft";
+  ci?: CIState;
+}
+
+/** Uma linha da lista. `key` é o que o painel guarda como escolhido ("pr:…", "repo:…", "prop:…"). */
+export interface GhItem {
+  key: string;
+  title: string;
+  sub: string;
+  chips: GhChip[];
+}
+
+export interface GhSection {
+  id: GhSectionId;
+  title: string;
+  items: GhItem[];
+}
+
+/** Como a aba está: sem GitHub conectado, com erro, lendo a primeira vez, ou com os dados. */
+export type GhConnection =
+  | { kind: "connect" }
+  | { kind: "error"; text: string }
+  | { kind: "loading" }
+  | { kind: "ready"; pulse: GitHubPulse; stats: GitHubStats | null; activity: GitHubActivity | null; error: string | null };
+
+/** A palavra da revisão (`null` quando o GitHub não disse). */
+export function reviewWord(review: ReviewState): string | null {
+  switch (review) {
+    case "approved": return t("Approved");
+    case "changesRequested": return t("Changes requested");
+    case "pending": return t("Review pending");
+    default: return null;
+  }
+}
+
+/** O estado da conexão a partir da integração da ilha: os dados do pulso mandam; sem eles, conectar, erro ou carregar. */
+export function githubConnection(info: { configured: boolean; error: string | null; data: Record<string, unknown> } | undefined): GhConnection {
+  const data = info?.data ?? {};
+  const pulse = readPulse(data);
+  if (!pulse) {
+    if (!info?.configured) return { kind: "connect" };
+    return info.error ? { kind: "error", text: info.error } : { kind: "loading" };
+  }
+  return { kind: "ready", pulse, stats: readStats(data), activity: readActivity(data), error: info?.error ?? null };
+}
+
+/** "CI: falhando", "CI: desconhecido": o estado do CI escrito, para o detalhe. */
+export function ciLine(ci: CIState): string {
+  return t("CI: {state}", { state: ciWord(ci) ?? GH_STRINGS.unknown });
+}
+
+/** O PR, com a referência "repo#número" e os chips de CI, revisão e rascunho. */
+function prItem(pr: GitHubPR): GhItem {
+  const chips: GhChip[] = [];
+  const ci = ciWord(pr.ci);
+  if (ci) chips.push({ text: ci, tone: "ci", ci: pr.ci });
+  const review = reviewWord(pr.review);
+  if (review) chips.push({ text: review, tone: "review" });
+  if (pr.isDraft) chips.push({ text: GH_STRINGS.draft, tone: "draft" });
+  return { key: `pr:${pr.id}`, title: pr.title, sub: `${shortRepo(pr.repo)}#${pr.number}`, chips };
+}
+
+/** Uma linha do CI da branch principal: o repositório, a branch e a palavra do estado. */
+function repoItem(repo: GitHubRepoCI): GhItem {
+  const ci = ciWord(repo.ci);
+  return {
+    key: `repo:${repo.repo}`,
+    title: shortRepo(repo.repo),
+    sub: repo.branch,
+    chips: ci ? [{ text: ci, tone: "ci", ci: repo.ci }] : [],
+  };
+}
+
+/** Uma proposta dos ajudantes: tipo · alvo, e a situação dela (sem o texto, que aparece no detalhe). */
+export function proposalItem(p: Proposta): GhItem {
+  return { key: `prop:${p.id}`, title: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}`, sub: situacaoDaProposta(p), chips: [] };
+}
+
+/**
+ * As seções da lista: Meus PRs, Para revisar, CI da main e, quando há, as propostas dos ajudantes.
+ * Uma seção sem itens continua aparecendo (com "Nada aqui"), menos as propostas, que só existem quando há uma.
+ */
+export function githubSections(pulse: GitHubPulse, proposals: readonly Proposta[]): GhSection[] {
+  const sections: GhSection[] = [
+    { id: "myPRs", title: sectionTitle("myPRs"), items: pulse.myPRs.map(prItem) },
+    { id: "toReview", title: sectionTitle("toReview"), items: pulse.toReview.map(prItem) },
+    { id: "mainCI", title: sectionTitle("mainCI"), items: pulse.mainCI.map(repoItem) },
+  ];
+  if (proposals.length > 0) sections.push({ id: "proposals", title: t("Helper proposals"), items: proposals.map(proposalItem) });
+  return sections;
+}
+
+/** O item escolhido, em qualquer seção; `null` quando não há (o painel mostra a atividade). */
+export function findGhItem(sections: readonly GhSection[], key: string | null): GhItem | null {
+  if (key === null) return null;
+  for (const s of sections) {
+    const item = s.items.find((i) => i.key === key);
+    if (item) return item;
+  }
+  return null;
+}
+
+/** O PR pelo id ("owner/repo#7") dentro do pulso, ou `null`. */
+export function prById(pulse: GitHubPulse, id: string): GitHubPR | null {
+  return [...pulse.myPRs, ...pulse.toReview].find((p) => p.id === id) ?? null;
+}
+
+/** O repositório pelo nome dentro do CI da main, ou `null`. */
+export function repoByName(pulse: GitHubPulse, repo: string): GitHubRepoCI | null {
+  return pulse.mainCI.find((r) => r.repo === repo) ?? null;
+}
+
+// ── Links: sempre pelo filtro de github.com ──
+
+/** O PR no GitHub (só https de github.com). */
+export function prLink(pr: GitHubPR): string | null {
+  return safeGitHubUrl(pr.url);
+}
+
+/** A página de Actions do repositório do PR, onde um CI vermelho se explica. */
+export function prActionsLink(pr: GitHubPR): string | null {
+  return safeGitHubUrl(actionsUrl(`https://github.com/${pr.repo}`));
+}
+
+/** A página de Actions de um repositório do CI da main. */
+export function repoActionsLink(repo: GitHubRepoCI): string | null {
+  return safeGitHubUrl(actionsUrl(repo.url));
+}
+
+/** O perfil de quem está logado. */
+export function profileLink(login: string): string | null {
+  return login ? safeGitHubUrl(profileUrl(login)) : null;
+}

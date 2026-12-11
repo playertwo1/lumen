@@ -1089,3 +1089,218 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* ── Agentes sem sessão (Hoje nos agentes e as cotas) e a aba GitHub ── */
+
+/* A coluna da esquerda na aba Agentes: as sessões, e embaixo as cotas (só o que coube). */
+.pn-col {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* A lista de sessões guarda pelo menos 150 px (o cabeçalho e uma linha); as cotas encolhem e rolam se faltar altura. */
+.pn-col > .pn-list {
+  flex: 1 1 auto;
+  min-height: 150px;
+}
+
+/* As cotas cabem quando há altura; em tela baixa, rolam em vez de cortar o agente de baixo. */
+.pn-cotas {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-cotas .pn-pane-head {
+  font-size: 17px;
+}
+
+.pn-cota {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.pn-cota-name {
+  font: 600 14px var(--font);
+  color: var(--ink);
+}
+
+.pn-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.pn-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* Cada agente: o nome, e embaixo as duas janelas lado a lado (5 h e semana), com a barra e a renovação. */
+.pn-cota-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.pn-cota-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pn-cota-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font: 400 12.5px var(--font);
+  color: var(--dim-2);
+}
+
+.pn-cota-top b {
+  font-weight: 600;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pn-cota-reset {
+  font: 400 11.5px var(--font);
+  color: var(--dim-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Os cabeçalhos das seções (com a contagem) e o "Nada aqui" de cada uma. */
+.pn-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 4px;
+  font: 600 12.5px var(--font);
+  color: var(--dim);
+}
+
+.pn-group-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-variant-numeric: tabular-nums;
+}
+
+.pn-group-empty {
+  padding: 0 14px 6px;
+}
+
+.pn-gh-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pn-gh-chip {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: 500 12px var(--font);
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.pn-gh-chip.review {
+  color: #8ab4f8;
+  background: rgba(138, 180, 248, 0.16);
+}
+
+.pn-gh-chip.draft {
+  color: var(--dim-2);
+}
+
+.pn-gh-numbers {
+  display: flex;
+  gap: 28px;
+}
+
+.pn-gh-number {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pn-gh-number b {
+  font: 600 20px var(--font);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A grade de contribuições: 24 semanas de quadradinhos, a mais antiga à esquerda. */
+.pn-grid {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pn-grid-week {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pn-grid-cell {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.pn-grid-cell.empty {
+  background: transparent;
+}
+
+.pn-meta {
+  flex-wrap: wrap;
+}
+
+/* "Hoje nos agentes": blocos de linhas, uma linha de dois lados por item. */
+.pn-hoje-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pn-hoje-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: #14161a;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pn-hoje-side {
+  flex: none;
+  font: 500 13px var(--font);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.pn-gh-profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

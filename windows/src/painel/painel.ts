@@ -1,6 +1,6 @@
 // O painel grande, desenhado DENTRO da ilha: quando o dono clica no personagem, a própria ilha cresce
 // (até 70 % da largura e 63 % da altura do monitor, presa ao topo) e esta tela ocupa o corpo dela.
-// Três abas (Conversas, E-mails, Agentes), cada uma com a lista à esquerda e o detalhe à direita, no
+// Quatro abas (Conversas, E-mails, Agentes, GitHub), cada uma com a lista à esquerda e o detalhe à direita, no
 // estilo dos cartões e das pílulas da ilha. O personagem fica no canto de cima, à esquerda (quem o
 // desenha é a ilha); Esc ou o clique nele encolhem tudo de volta.
 //
@@ -93,6 +93,13 @@ import {
   type TriageTag,
 } from "../core/painel";
 import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
+import { githubConnection } from "../core/aba-github";
+import { cotasDosAgentes, delegatedSessions } from "../core/aba-agentes-hoje";
+import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
+import type { HistorySession } from "../core/agent-usage";
+import { ageLabel } from "../core/plan";
+import { githubTab } from "./aba-github";
+import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import type { AskResult } from "../core/ask";
 
@@ -109,6 +116,7 @@ const AREA_NAMES: Record<PainelArea, () => string> = {
   whatsapp: () => t("Conversations"),
   email: () => t("E-mails"),
   agentes: () => t("Agents"),
+  github: () => "GitHub",
 };
 
 // Ícones de traço do painel (24×24), no mesmo desenho dos da ilha.
@@ -170,6 +178,15 @@ interface PainelState {
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
   agentSelected: string | null;
+  /** O item escolhido na aba GitHub ("pr:…", "repo:…", "prop:…"); sem ele, a atividade. */
+  githubSelected: string | null;
+  /** A aba GitHub já pediu a leitura nesta abertura do painel (uma vez só). */
+  githubAsked: boolean;
+  /** A chave dos dados do GitHub: a aba só redesenha quando ela muda. */
+  ghKey: string;
+  /** Os tokens de hoje e o histórico de sessões, lidos na leitura de abertura (history null sem fonte). */
+  todayUsage: TodayUsage | null;
+  history: HistorySession[] | null;
   /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
   proposals: Proposta[];
   flashText: string;
@@ -232,6 +249,11 @@ function initialState(): PainelState {
     triageFilter: "todas",
     mailBusy: null,
     agentSelected: null,
+    githubSelected: null,
+    githubAsked: false,
+    ghKey: "",
+    todayUsage: null,
+    history: null,
     proposals: [],
     flashText: "",
     flashUndo: null,
@@ -309,6 +331,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.mailState = ms.ok ? ms.value : null;
     const first = !st.loadedOnce;
     st.loadedOnce = true;
+    if (first) void loadAgentsToday();
     withRows(keepSelection);
     // Só redesenha se os dados mudaram; quem está digitando a resposta não perde o cursor com a leitura de fundo.
     const key = JSON.stringify([st.board, st.mailState, st.proposals]);
@@ -348,7 +371,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailError = null;
     }
     const rows = roundRows ?? currentRows();
-    if (!rows.some((r) => r.id === st.agentSelected) && !st.proposals.some((p) => p.id === st.agentSelected)) st.agentSelected = rows[0]?.id ?? st.proposals[0]?.id ?? null;
+    if (!rows.some((r) => r.id === st.agentSelected)) st.agentSelected = rows[0]?.id ?? null;
   }
 
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
@@ -446,6 +469,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (typing()) st.waDirty = true;
       else draw();
     }
+  }
+
+  /** Os tokens de hoje e o histórico de sessões: lidos só na leitura de quando o painel abre (nunca no timer). */
+  async function loadAgentsToday() {
+    const mine = st;
+    const [, snapshot] = await Promise.all([UsoHoje.load().catch(() => false), Bridge.agentUsageRead().catch(() => null)]);
+    if (!shown || st !== mine) return;
+    st.todayUsage = UsoHoje.today;
+    st.history = snapshot?.sourceAvailable ? snapshot.history : null;
+    if (area === "agentes" && !typing()) draw();
   }
 
   /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
@@ -1192,7 +1225,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
-    if (why && st.proposals.length === 0) return empty(why);
     const list = rows.map((r) => {
       const status = sessionStatus(r);
       const li = listRow(r.id === st.agentSelected, () => {
@@ -1207,25 +1239,42 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       li.append(h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }));
       return li;
     });
+    if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
-    const proposal = st.proposals.find((p) => p.id === st.agentSelected) ?? null;
     const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
     if (row) detail.append(...agentDetail(row));
-    else if (proposal) detail.append(...proposalDetail(proposal));
-    else detail.append(empty(t("Choose a session.")));
-    if (st.proposals.length > 0) {
-      list.push(h("div", { class: "pn-row-sub", text: t("Helper proposals") }));
-      for (const p of st.proposals) {
-        list.push(listRow(p.id === st.agentSelected, () => {
-          st.agentSelected = p.id;
-          draw();
-        },
-        h("div", { class: "pn-row-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
-        h("div", { class: "pn-row-sub", text: p.titulo }),
-        ));
-      }
-    }
-    return split(pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list)), detail);
+    else detail.append(...todayAgentsDetail({ today: st.todayUsage, history: st.history, delegated: delegatedSessions(st.board?.cards ?? []) }));
+    // Coluna da esquerda: as sessões e, embaixo, as cotas dos planos que a ilha já leu.
+    const sessions = pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list));
+    const cotas = cotasPane(cotasDosAgentes([
+      { name: "Claude Code", usage: State.planUsage },
+      { name: "Codex", usage: State.codexPlanUsage },
+      { name: "Antigravity", usage: State.agyPlanUsage },
+    ]));
+    return split(h("div", { class: "pn-col" }, sessions, cotas), detail);
+  }
+
+  /** A aba GitHub: os dados que a ilha já lê da integração, e as propostas dos ajudantes (o mesmo cartão de antes). */
+  function drawGithub(): HTMLElement {
+    return githubTab({
+      info: State.integrations["integration_github"],
+      proposals: st.proposals,
+      selected: st.githubSelected,
+      select: (key) => {
+        st.githubSelected = key;
+        draw();
+      },
+      connect: () => void Bridge.openSettingsWindow("integrations"),
+      proposalDetail,
+    });
+  }
+
+  /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
+  function ghKey(): string {
+    const info = State.integrations["integration_github"];
+    const conn = githubConnection(info);
+    const data = conn.kind === "ready" ? [conn.pulse, conn.stats, conn.activity?.total, conn.activity?.fetchedAt, conn.error] : conn.kind;
+    return JSON.stringify([info?.configured ?? false, info?.error ?? null, data]);
   }
 
   /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, publicar (um clique) ou descartar. */
@@ -1322,10 +1371,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return h("div", { class: `pn-mood ${row.mood}` }, h("span", { class: "pn-mood-dot" }), h("span", { text: MOOD_LABEL[row.mood] }));
   }
 
+  /** O cabeçalho de chips da sessão: a pasta do projeto, o estado escrito e há quanto tempo ela mexeu. */
+  function agentMeta(row: AgentRow): HTMLElement {
+    const status = sessionStatus(row);
+    const last = row.endedAt ?? [...row.activityTimes].reverse().find((x): x is number => x !== null) ?? null;
+    return h("div", { class: "pn-chips pn-meta" },
+      row.folder ? h("span", { class: "pn-chip", text: row.folder }) : null,
+      h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }),
+      last !== null ? h("span", { class: "pn-chip", text: ageLabel(last) }) : null,
+    );
+  }
+
   function agentDetail(row: AgentRow): HTMLElement[] {
     const out: HTMLElement[] = [
       h("div", { class: "pn-title", text: row.name }),
       h("div", { class: "pn-sub", text: row.title || row.folder || row.doing || stateLabel(row.state) }),
+      agentMeta(row),
     ];
     const mood = moodTag(row);
     if (mood) out.push(mood);
@@ -1365,7 +1426,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     clear(body);
-    body.append(area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : drawAgents());
+    body.append(area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
     const zoom = area === "whatsapp" ? zoomView() : null;
     if (zoom) body.append(zoom);
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
@@ -1387,6 +1448,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.scrollEnd = true;
     draw();
     if (next === "email") void loadMailBody();
+    if (next === "github" && !st.githubAsked) {
+      st.githubAsked = true;
+      void Bridge.githubRefresh("pulse");
+    }
     if (next === "whatsapp") {
       void loadMessages();
       void loadLive();
@@ -1639,7 +1704,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
       const rows = currentRows();
-      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (st.agentSelected ?? "");
+      const plans = JSON.stringify([State.planUsage?.updatedAt, State.codexPlanUsage?.updatedAt, State.agyPlanUsage?.updatedAt]);
+      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (st.agentSelected ?? "") + "\u0003" + plans;
       if (key !== st.agentsKey) {
         st.agentsKey = key;
         roundRows = rows;
@@ -1650,6 +1716,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         } finally {
           roundRows = null;
         }
+      }
+      // A aba GitHub acompanha a integração da ilha, sem timer: redesenha só quando o que ela mostra mudou.
+      const gh = ghKey();
+      if (gh !== st.ghKey) {
+        st.ghKey = gh;
+        if (area === "github") draw();
       }
       // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
       const wa = WhatsApp.view;

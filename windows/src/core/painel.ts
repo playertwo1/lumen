@@ -14,11 +14,11 @@ import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas. */
-export type PainelArea = "whatsapp" | "email" | "agentes";
-export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes"];
+export type PainelArea = "whatsapp" | "email" | "agentes" | "github";
+export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes", "github"];
 
-/** O que o painel mostra do quadro: conversas e e-mails nas colunas abertas (`is_shown_kind` no Rust). */
-const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
+/** O que o painel mostra do quadro: conversas, e-mails e sessões delegadas nas colunas abertas (`is_shown_kind` no Rust). */
+export const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
 
 // ── Tamanho ──
 
