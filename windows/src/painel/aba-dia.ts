@@ -145,7 +145,7 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   );
 }
 
-/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica embaixo, fixo. */
+/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica no cabeçalho. */
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
   out.classList.add("pn-dia-tarefas");
@@ -162,7 +162,11 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
       lista.append(group(t("Today")), ...o.tarefas.hoje.map((item) => taskRow(item, o)));
     }
   }
-  out.append(lista, h("div", { class: "pn-actions" }, button(t("See all"), () => openPage("tasks"))));
+  // "Ver todas" no cabeçalho, para a lista ganhar a altura toda.
+  const ver = button(t("See all"), () => openPage("tasks"));
+  ver.classList.add("pn-pane-head-act");
+  out.querySelector(".pn-pane-head")?.append(ver);
+  out.append(lista);
   return out;
 }
 

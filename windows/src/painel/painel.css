@@ -1725,3 +1725,8 @@
 .pn-dia-snooze:focus-visible {
   opacity: 1;
 }
+
+/* O "Ver todas" das tarefas, à direita do título. */
+.pn-dia .pn-pane-head .pn-pane-head-act {
+  margin-left: auto;
+}
