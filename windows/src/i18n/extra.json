@@ -10389,6 +10389,30 @@
     },
     "Task created": {
       "pt-BR": "Tarefa criada"
+    },
+    "Create task": {
+      "pt-BR": "Criar tarefa"
+    },
+    "Who else wrote": {
+      "pt-BR": "Quem mais escreveu"
+    },
+    "Clean inbox": {
+      "pt-BR": "Limpar a caixa"
+    },
+    "Link copied": {
+      "pt-BR": "Link copiado"
+    },
+    "Alert when CI fails": {
+      "pt-BR": "Avisar quando o CI falhar"
+    },
+    "Back to inbox": {
+      "pt-BR": "Voltar à caixa"
+    },
+    "Today: {usage}": {
+      "pt-BR": "Hoje: {usage}"
+    },
+    "From: {name}": {
+      "pt-BR": "De: {name}"
     }
   }
 }

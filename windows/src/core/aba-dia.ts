@@ -106,3 +106,37 @@ export function entradaDaProposta(proposal: TodoProposal, shortcuts: TodoShortcu
 export function destaqueLabel(event: IslandEvent, now: number): string {
   return countdown(event.startMs, now);
 }
+
+/** Quantos remetentes a Caixa de entrada lista em "Quem mais escreveu". */
+export const TOP_REMETENTES = 5;
+/** Quantos caracteres do corpo de um e-mail entram na proposta de tarefa. */
+export const TRECHO_EMAIL = 200;
+
+/** Um remetente da lista de e-mails e quantos e-mails dele há nela. */
+export interface Remetente {
+  name: string;
+  count: number;
+}
+
+/** Os remetentes com mais e-mails na lista (até cinco), o mais frequente primeiro; empate pelo nome. */
+export function remetentesMais(names: readonly string[], limit = TOP_REMETENTES): Remetente[] {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "pt-BR"))
+    .slice(0, limit);
+}
+
+/** O texto que vai ao modelo para "Criar tarefa" numa conversa: "<nome>: <última mensagem recebida>". */
+export function textoDaConversa(nome: string, mensagens: readonly { fromMe: boolean; text: string }[]): string {
+  const ultima = [...mensagens].reverse().find((m) => !m.fromMe && m.text.trim() !== "");
+  return ultima ? `${nome}: ${ultima.text.trim()}` : nome;
+}
+
+/** O texto que vai ao modelo para "Criar tarefa" num e-mail: "<assunto> (de <remetente>): <começo do texto>". */
+export function textoDoEmail(assunto: string, remetente: string, corpo: string | null): string {
+  const cabeca = `${assunto} (de ${remetente})`;
+  const trecho = (corpo ?? "").trim().slice(0, TRECHO_EMAIL);
+  return trecho ? `${cabeca}: ${trecho}` : cabeca;
+}

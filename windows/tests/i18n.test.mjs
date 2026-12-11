@@ -652,6 +652,14 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Task reopened",
   "Task postponed 1 h",
   "Task created",
+  "Create task",
+  "Who else wrote",
+  "Clean inbox",
+  "Link copied",
+  "Alert when CI fails",
+  "Back to inbox",
+  "Today: {usage}",
+  "From: {name}",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

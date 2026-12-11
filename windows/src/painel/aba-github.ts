@@ -56,6 +56,8 @@ export interface GitHubTabOptions {
   connect(): void;
   /** O cartão de uma proposta, o mesmo de antes (texto, Publicar, Abrir PR em rascunho, Descartar). */
   proposalDetail(p: Proposta): HTMLElement[];
+  /** "Copiar link" de um PR: o painel põe o link na área de transferência e avisa. */
+  copyLink(url: string): void;
 }
 
 /** Abre um link já checado pelo filtro de github.com; sem link, nada acontece. */
@@ -188,8 +190,8 @@ function activityDetail(pulse: GitHubPulse, stats: GitHubStats | null, activity:
   return out;
 }
 
-/** O detalhe de um PR: título, repositório, CI e revisão em palavras, e os botões de abrir e de Actions. */
-function prDetail(pr: GitHubPR): HTMLElement[] {
+/** O detalhe de um PR: título, repositório, CI e revisão em palavras, e os botões de abrir, de Actions e de copiar o link. */
+function prDetail(pr: GitHubPR, copyLink: (url: string) => void): HTMLElement[] {
   const out: HTMLElement[] = [
     h("div", { class: "pn-title", text: pr.title }),
     h("div", { class: "pn-sub", text: `${shortRepo(pr.repo)}#${pr.number}` }),
@@ -201,17 +203,24 @@ function prDetail(pr: GitHubPR): HTMLElement[] {
   const buttons = [button(t("Open on GitHub"), () => open(prLink(pr)), "primary")];
   // Um CI vermelho explica-se nas Actions do repositório.
   if (pr.ci === "failure") buttons.push(button(t("See Actions"), () => open(prActionsLink(pr))));
+  buttons.push(button(t("Copy link"), () => {
+    const link = prLink(pr);
+    if (link) copyLink(link);
+  }));
   out.push(h("div", { class: "pn-actions" }, ...buttons));
   return out;
 }
 
-/** O detalhe de um repositório do CI da main: o estado do CI e "Abrir Actions". */
+/** O detalhe de um repositório do CI da main: o estado do CI, "Abrir Actions" e o vigia de CI (página Vigia do Hub). */
 function repoDetail(repo: GitHubRepoCI): HTMLElement[] {
   return [
     h("div", { class: "pn-title", text: shortRepo(repo.repo) }),
     h("div", { class: "pn-sub", text: repo.branch }),
     h("div", { class: "pn-small", text: ciLine(repo.ci) }),
-    h("div", { class: "pn-actions" }, button(t("Open Actions"), () => open(repoActionsLink(repo)), "primary")),
+    h("div", { class: "pn-actions" },
+      button(t("Open Actions"), () => open(repoActionsLink(repo)), "primary"),
+      button(t("Alert when CI fails"), () => void Bridge.openSettingsWindow("vigia")),
+    ),
   ];
 }
 
@@ -233,7 +242,7 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
   const picked = findGhItem(sections, o.selected);
   if (picked && key.startsWith("pr:")) {
     const pr = prById(conn.pulse, key.slice(3));
-    detail.append(...(pr ? prDetail(pr) : activityDetail(conn.pulse, conn.stats, conn.activity)));
+    detail.append(...(pr ? prDetail(pr, o.copyLink) : activityDetail(conn.pulse, conn.stats, conn.activity)));
   } else if (picked && key.startsWith("repo:")) {
     const repo = repoByName(conn.pulse, key.slice(5));
     detail.append(...(repo ? repoDetail(repo) : activityDetail(conn.pulse, conn.stats, conn.activity)));

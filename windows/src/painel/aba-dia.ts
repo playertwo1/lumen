@@ -1,6 +1,7 @@
 // A aba Meu dia do painel grande: duas colunas. À esquerda, a agenda de hoje (o compromisso em andamento
-// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, as
-// tarefas (Atrasadas e Hoje, com Concluir e Adiar 1 h), a Nova tarefa com a proposta e o Pergunte ao Lumen.
+// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, a Nova
+// tarefa (com o Pergunte ao Lumen e os atalhos dentro dela, e a proposta), e depois a lista de tarefas, que
+// é a parte que rola. A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
@@ -44,6 +45,16 @@ export interface DiaTabOptions {
   snooze(item: TodoItem): void;
   /** "Pergunte ao Lumen": o painel encolhe e o chat abre com o foco no campo. */
   openChat(): void;
+}
+
+/** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e os dois botões do cartão. */
+export interface PropostaOpts {
+  now: number;
+  pensando: boolean;
+  erro: string;
+  proposta: TodoProposal | null;
+  create(): void;
+  discard(): void;
 }
 
 /** Abre uma página do Hub em Ajustes (os ids estão em src/hub/shell.ts). */
@@ -111,34 +122,47 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
   );
 }
 
-/** Uma tarefa: o texto, o prazo e a prioridade, e os botões Concluir e Adiar 1 h. */
+/**
+ * O círculo de concluir: 20 px, borda fina, sem texto (o nome está no aria-label e no title). O ✓ verde só
+ * aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
+ */
+function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
+  const label = t("Mark done");
+  return h("button", { type: "button", class: "pn-check", "aria-label": label, title: label, onclick: () => o.done(item) },
+    svg(ICONS.check, 12, { stroke: 2.6 }),
+  ) as HTMLButtonElement;
+}
+
+/** Uma tarefa: o círculo de concluir, o texto com o prazo e a prioridade, e o "Adiar 1 h" discreto. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
   return h("div", { class: "pn-dia-row" },
+    checkButton(item, o),
     h("div", { class: "pn-row-text" }, h("div", { class: "pn-row-title", text: l.title }), h("div", { class: "pn-row-sub", text: l.sub })),
     h("div", { class: "pn-dia-acts" },
-      button(t("Mark done"), () => o.done(item), "primary"),
-      button(t("Postpone 1 h"), () => o.snooze(item)),
+      h("button", { type: "button", class: "pn-btn plain pn-dia-snooze", onclick: () => o.snooze(item) }, h("span", { text: t("Postpone 1 h") })),
     ),
   );
 }
 
-/** As tarefas: Atrasadas e Hoje (o resto fica de fora), e o "Ver todas" que leva à página Tarefas. */
+/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica embaixo, fixo. */
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
+  out.classList.add("pn-dia-tarefas");
+  const lista = h("div", { class: "pn-rows pn-dia-lista" });
   if (o.tarefas === null) {
-    out.append(empty(t("No tasks to show right now.")));
+    lista.append(empty(t("No tasks to show right now.")));
   } else if (o.tarefas.atrasadas.length + o.tarefas.hoje.length === 0) {
-    out.append(empty(t("Nothing late or due today.")));
+    lista.append(empty(t("Nothing late or due today.")));
   } else {
     if (o.tarefas.atrasadas.length > 0) {
-      out.append(group(t("Overdue tasks")), ...o.tarefas.atrasadas.map((item) => taskRow(item, o)));
+      lista.append(group(t("Overdue tasks")), ...o.tarefas.atrasadas.map((item) => taskRow(item, o)));
     }
     if (o.tarefas.hoje.length > 0) {
-      out.append(group(t("Today")), ...o.tarefas.hoje.map((item) => taskRow(item, o)));
+      lista.append(group(t("Today")), ...o.tarefas.hoje.map((item) => taskRow(item, o)));
     }
   }
-  out.append(h("div", { class: "pn-actions" }, button(t("See all"), () => openPage("tasks"))));
+  out.append(lista, h("div", { class: "pn-actions" }, button(t("See all"), () => openPage("tasks"))));
   return out;
 }
 
@@ -146,7 +170,7 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
  * A proposta de uma tarefa: o título e o prazo, e o "Criar" só com o segundo clique (confirmProposal).
  * Proposta ambígua não tem "Criar": explica e leva à página Tarefas, onde a data se escolhe.
  */
-function propostaCard(o: DiaTabOptions, p: TodoProposal): HTMLElement {
+function propostaCard(o: PropostaOpts, p: TodoProposal): HTMLElement {
   const ambiguous = propostaAmbigua(p);
   const card = h("div", { class: "pn-dia-prop" },
     h("div", { class: "pn-row-title", text: p.title }),
@@ -167,7 +191,22 @@ function propostaCard(o: DiaTabOptions, p: TodoProposal): HTMLElement {
   return card;
 }
 
-/** "Nova tarefa": um campo de uma linha e o Criar, que só propõe (proposeFromText); a criação é o cartão. */
+/**
+ * A proposta de tarefa para qualquer tela (Meu dia, uma conversa, um e-mail): o "Pensando…", a falha em
+ * palavras e o cartão com "Criar" e "Cancelar". Quem chama decide onde ela aparece.
+ */
+export function propostaBloco(o: PropostaOpts): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (o.pensando) out.push(h("div", { class: "pn-small", text: t("Thinking…") }));
+  if (o.erro) out.push(h("div", { class: "pn-error", role: "alert", text: o.erro }));
+  if (o.proposta) out.push(propostaCard(o, o.proposta));
+  return out;
+}
+
+/**
+ * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText). Logo abaixo, o Pergunte ao
+ * Lumen e os dois atalhos do Hub (o resumo e os vigias, e as rotinas), e depois a proposta.
+ */
 function novaTarefaPane(o: DiaTabOptions): HTMLElement {
   const field = h("input", {
     type: "text",
@@ -192,31 +231,21 @@ function novaTarefaPane(o: DiaTabOptions): HTMLElement {
   });
   const out = pane(t("New task"), ICONS.plus,
     h("div", { class: "pn-dia-new" }, field, propose),
-  );
-  if (o.pensando) out.append(h("div", { class: "pn-small", text: t("Thinking…") }));
-  if (o.erro) out.append(h("div", { class: "pn-error", role: "alert", text: o.erro }));
-  if (o.proposta) out.append(propostaCard(o, o.proposta));
-  return out;
-}
-
-/**
- * O Pergunte ao Lumen, grande, e os dois atalhos do Hub (o resumo e os vigias, e as rotinas). Sem cabeçalho:
- * é o rodapé da coluna, e a altura da ilha não sobra para mais uma faixa de título.
- */
-function lumenPane(o: DiaTabOptions): HTMLElement {
-  return h("div", { class: "pn-pane pn-dia-foot" },
-    button(t("Ask Lumen"), o.openChat, "primary"),
-    h("div", { class: "pn-dia-shortcuts" },
+    h("div", { class: "pn-dia-acts-row" },
+      button(t("Ask Lumen"), o.openChat, "primary"),
       button(t("Summary and watchers"), () => openPage("vigia")),
       button(t("Routines"), () => openPage("rotinas")),
     ),
+    ...propostaBloco({ now: o.now, pensando: o.pensando, erro: o.erro, proposta: o.proposta, create: o.create, discard: o.discard }),
   );
+  out.classList.add("pn-dia-nova");
+  return out;
 }
 
-/** O detalhe da aba Meu dia: a coluna da esquerda (agenda e pendências) e a da direita (tarefas e Lumen). */
+/** O detalhe da aba Meu dia: a coluna da esquerda (agenda e pendências) e a da direita (Nova tarefa e tarefas). */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   return h("div", { class: "pn-split pn-dia" },
     h("div", { class: "pn-col" }, agendaPane(o), pendenciasPane(o)),
-    h("div", { class: "pn-col" }, tarefasPane(o), novaTarefaPane(o), lumenPane(o)),
+    h("div", { class: "pn-col" }, novaTarefaPane(o), tarefasPane(o)),
   );
 }

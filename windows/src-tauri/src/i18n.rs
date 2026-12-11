@@ -955,6 +955,14 @@ mod tests {
             "Task reopened",
             "Task postponed 1 h",
             "Task created",
+            "Create task",
+            "Who else wrote",
+            "Clean inbox",
+            "Link copied",
+            "Alert when CI fails",
+            "Back to inbox",
+            "Today: {usage}",
+            "From: {name}",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -486,6 +486,11 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   await flush();
   mailRow(page, "Bruno Sintetico").fire("click");
   await flush();
+  // Com o e-mail aberto, a Caixa de entrada volta pelo "Voltar à caixa" (Resumir caixa só existe lá).
+  assert.equal(page.find("button").filter((b) => b.textContent === "Resumir caixa").length, 0);
+  button(page, "Voltar à caixa").fire("click");
+  await flush();
+  assert.equal(page.find("button").filter((b) => b.textContent === "Resumir caixa").length, 1, "Resumir caixa aparece uma vez só");
 
   button(page, "Resumir caixa").fire("click");
   await flush();
@@ -495,6 +500,8 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   for (const part of ["Prioridades", "Pendências", "Avisos", "Materiais chegam antes de sábado."]) assert.ok(text.includes(part), part);
   assert.ok(!text.includes("Corpo."), "o resumo trocou o conteúdo da direita");
 
+  button(page, "Voltar à caixa").fire("click");
+  await flush();
   button(page, "Fazer triagem").fire("click");
   await flush();
   text = page.textContent;
@@ -1347,7 +1354,8 @@ test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada s
   assert.match(text, /Não lidas: 4/);
   assert.ok(button(page, "Resumir caixa") && button(page, "Fazer triagem"));
   // Os grupos: Rascunhos prontos antes, depois Hoje, Ontem, Esta semana e Mais antigos.
-  const groups = page.find(".pn-group").map((g) => g.find("span")[0].textContent);
+  // Só os grupos da lista (o "Quem mais escreveu" é do painel da Caixa, do lado direito).
+  const groups = page.find(".pn-rows")[0].find(".pn-group").map((g) => g.find("span")[0].textContent);
   assert.deepEqual(groups, ["Rascunhos prontos", "Hoje", "Ontem", "Esta semana", "Mais antigos"]);
   // O filtro Não lidas mostra só o que a caixa não leu (sem rascunhos, que são do quadro).
   const chips = page.find(".pn-mail-filters")[0].find("button");
@@ -1355,7 +1363,8 @@ test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada s
   chips[1].fire("click");
   await flush();
   text = page.textContent;
-  assert.ok(!text.includes("Rascunhos prontos"), "sem rascunhos quando só se veem as não lidas");
+  // A lista não tem a seção de rascunhos (o link "Rascunhos prontos" do painel é outra coisa).
+  assert.ok(!page.find(".pn-rows")[0].textContent.includes("Rascunhos prontos"), "sem rascunhos quando só se veem as não lidas");
   assert.equal(page.find(".pn-mail").length, 4);
   // Escolher um e-mail troca a Caixa de entrada pelo e-mail.
   mailRow(page, "Ontem Sintetico").fire("click");
@@ -1543,7 +1552,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   assert.match(text, /Enviar a proposta/);
   assert.equal(page.find(".pn-counter")[3].find("b")[0].textContent, "2", "o contador leva as atrasadas e as de hoje");
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
-  const concluir = page.find("button").filter((b) => b.textContent === "Concluir");
+  const concluir = page.find("button").filter((b) => b.getAttribute("aria-label") === "Concluir");
   assert.equal(concluir.length, 2);
   concluir[1].fire("click");
   await flush();
@@ -1623,5 +1632,224 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
   await typeAndPropose("falha de teste");
   assert.match(page.textContent, /Sem modelo de IA ligado\./);
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+  painel.setShown(false);
+});
+
+
+// ── Criar tarefa, Quem mais escreveu, o chip de hora, Copiar link e o vigia do CI (Meu dia e as outras abas) ──
+
+const diaCore2 = await import("../src/core/aba-dia.ts");
+
+test("a parte pura das tarefas a partir de conversas e e-mails: remetentes (até 5, mais frequente primeiro), texto da conversa e do e-mail", () => {
+  const nomes = ["Ana", "Bia", "Ana", "Caio", "Bia", "Ana", "Dani", "Eva", "Fabi", "Gil"];
+  assert.deepEqual(diaCore2.remetentesMais(nomes), [
+    { name: "Ana", count: 3 }, { name: "Bia", count: 2 }, { name: "Caio", count: 1 }, { name: "Dani", count: 1 }, { name: "Eva", count: 1 },
+  ]);
+  assert.equal(diaCore2.remetentesMais([]).length, 0);
+  // Empate de contagem: vai pelo nome.
+  assert.deepEqual(diaCore2.remetentesMais(["Zoe", "Ana"], 1), [{ name: "Ana", count: 1 }]);
+  // A conversa: a última mensagem que chegou (não a que o dono mandou), sem texto vazio.
+  const msgs = [
+    { fromMe: false, text: "Quer o contrato até sexta?" },
+    { fromMe: true, text: "Vejo isso" },
+    { fromMe: false, text: "  " },
+  ];
+  assert.equal(diaCore2.textoDaConversa("Ana Sintetica", msgs), "Ana Sintetica: Quer o contrato até sexta?");
+  assert.equal(diaCore2.textoDaConversa("Ana Sintetica", []), "Ana Sintetica");
+  // O e-mail: assunto e remetente, e o começo do corpo (200 caracteres no máximo).
+  assert.equal(diaCore2.textoDoEmail("Orçamento", "Bruno", null), "Orçamento (de Bruno)");
+  assert.equal(diaCore2.textoDoEmail("Orçamento", "Bruno", "  Corpo curto.  "), "Orçamento (de Bruno): Corpo curto.");
+  const longo = "x".repeat(300);
+  assert.equal(diaCore2.textoDoEmail("A", "B", longo), `A (de B): ${"x".repeat(200)}`);
+});
+
+test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem recebida; só o segundo Criar grava", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [card({ id: "c-ana", kind: "conversa", column: "precisa", title: "Ana Sintetica", summary: "Quer o contrato.", draft: null })] },
+    messages: { messages: [
+      { id: "m1", fromMe: false, from: "Ana", text: "Quer o contrato até sexta?", ts: now - 60e3, media: "" },
+      { id: "m2", fromMe: true, from: "", text: "Vejo isso", ts: now - 30e3, media: "" },
+    ], more: "" },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () => proposta({ title: "Mandar o contrato" }),
+      tasks_confirm_proposal: (a) => tarefa({ id: "nova-conversa", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+  assert.equal(page.find("button").filter((b) => b.textContent === "Criar").length, 0, "nada de Criar antes de propor");
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  const proposto = sent.find(([c]) => c === "tasks_propose_from_text");
+  assert.equal(proposto[1].text, "Ana Sintetica: Quer o contrato até sexta?", "o texto é o nome e a última mensagem recebida");
+  assert.ok(!sent.some(([c]) => c === "tasks_confirm_proposal"), "a proposta não grava sozinha");
+  assert.match(page.textContent, /Mandar o contrato/);
+  button(page, "Criar").fire("click");
+  await flush();
+  const gravado = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(gravado.length, 1, "o segundo clique grava uma vez");
+  assert.equal(gravado[0][1].input.text, "Mandar o contrato");
+  assert.match(page.textContent, /Tarefa criada/);
+  assert.equal(painel.timers(), 1, "a conversa aberta continua com o timer de sempre");
+  painel.setShown(false);
+});
+
+test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corpo; a proposta aparece no e-mail", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", mailPersonal: true, cards: [mailCard({ draft: null })] },
+    body: { text: "Corpo de teste.", attachments: [] },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () => proposta({ title: "Responder o orçamento" }),
+      tasks_confirm_proposal: (a) => tarefa({ id: "nova-mail", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  const proposto = sent.find(([c]) => c === "tasks_propose_from_text");
+  assert.equal(proposto[1].text, "Orçamento sintético (de Bruno Sintetico): Corpo de teste.");
+  assert.ok(!sent.some(([c]) => c === "tasks_confirm_proposal"));
+  assert.match(page.textContent, /Responder o orçamento/);
+  button(page, "Criar").fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+  painel.setShown(false);
+});
+
+test("Quem mais escreveu: os cinco remetentes com mais e-mails, o clique filtra a lista e outro clique tira o filtro; Resumir caixa aparece uma vez só", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = beforeMail; });
+  const nome = (n, k) => Array.from({ length: k }, (_, i) => unreadMail({ senderName: n, subject: `${n} ${i}`, date: Date.now() - i * 1000 }));
+  State.integrations["integration_mail"] = { data: { unread: 13, messages: [
+    ...nome("Ana Sintetica", 3), ...nome("Bia Sintetica", 2), ...nome("Caio Sintetico", 2),
+    ...nome("Dani Sintetica", 1), ...nome("Eva Sintetica", 1), ...nome("Fabi Sintetica", 1), ...nome("Gil Sintetico", 1),
+  ] } };
+  fakeRust({ board: { available: true, brain: "ok", cards: [] }, mail: "ok" });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  const chips = page.find(".pn-senders")[0].find("button");
+  assert.deepEqual(chips.map((c) => c.textContent), ["Ana Sintetica · 3", "Bia Sintetica · 2", "Caio Sintetico · 2", "Dani Sintetica · 1", "Eva Sintetica · 1"]);
+  assert.equal(page.find(".pn-mail").length, 11);
+  button(page, "Resumir caixa").fire("click");
+  await flush();
+  button(page, "Voltar à caixa").fire("click");
+  await flush();
+  assert.equal(page.find("button").filter((b) => b.textContent === "Resumir caixa").length, 1, "Resumir caixa aparece uma vez só");
+  page.find(".pn-senders")[0].find("button")[1].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-mail").length, 2, "o clique filtra a lista pelo remetente");
+  assert.ok(page.textContent.includes("De: Bia Sintetica"), "o filtro aparece como chip");
+  page.find(".pn-mail-filters")[0].find("button").find((b) => b.textContent === "De: Bia Sintetica").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-mail").length, 11, "o chip tira o filtro");
+  painel.setShown(false);
+});
+
+test("o chip 'há X min' aparece no detalhe da sessão quando ela tem uma hora conhecida", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const now = Date.now();
+  State.tasks = [task({ id: "agent_codex", name: "Codex", steps: ["Lê · package.json"], stepTimes: [now - 5 * 60e3] })];
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  page.find(".pn-row").find((b) => b.textContent.includes("Codex")).fire("click");
+  await flush();
+  assert.match(page.textContent, /há 5 min/, "o chip de hora da última atividade");
+  painel.setShown(false);
+});
+
+test("Copiar link põe o link do PR na área de transferência e avisa; Avisar quando o CI falhar abre o vigia", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const copied = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (text) => void copied.push(text) }, userAgent: "" }, configurable: true });
+  t.after(() => { if (original) Object.defineProperty(globalThis, "navigator", original); });
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+  page.find("button").find((b) => b.textContent.includes("Ajusta o cadastro sintético")).fire("click");
+  await flush();
+  button(page, "Copiar link").fire("click");
+  await flush();
+  assert.deepEqual(copied, ["https://github.com/sint/app/pull/12"]);
+  assert.match(page.textContent, /Link copiado/);
+  // O repositório do CI: o vigia de CI é a página Vigia do Hub.
+  const repoRow = page.find(".pn-row").find((b) => b.textContent.includes("main"));
+  repoRow?.fire("click");
+  await flush();
+  button(page, "Avisar quando o CI falhar").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "vigia"));
+  painel.setShown(false);
+});
+
+test("Meu dia, Part A: Nova tarefa primeiro, com o Pergunte ao Lumen e os atalhos dentro; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: { tasks_state: () => snapshot([tarefa({ id: "t1", text: "Ligar para a loja", due_date: todayIsoLocal() })]) },
+  });
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+  const colunas = page.find(".pn-dia")[0].find(".pn-col");
+  const nova = colunas[1].find(".pn-dia-nova")[0];
+  assert.ok(nova, "a Nova tarefa é a primeira coisa da coluna da direita");
+  assert.ok(colunas[1].find(".pn-pane")[0] === nova, "nenhum painel vem antes dela");
+  assert.ok(nova.find("button").some((b) => b.textContent === "Pergunte ao Lumen"), "Pergunte ao Lumen dentro da Nova tarefa");
+  assert.ok(nova.find("button").some((b) => b.textContent === "Resumo e vigias") && nova.find("button").some((b) => b.textContent === "Rotinas"));
+  assert.equal(page.find(".pn-dia-foot").length, 0, "o cartão separado do Lumen deixou de existir");
+  assert.equal(page.find(".pn-check").length, 1, "um círculo de concluir por tarefa");
+  assert.ok(page.find(".pn-check")[0].getAttribute("aria-label") === "Concluir");
+  assert.equal(page.find(".pn-dia-snooze").length, 1);
+  assert.ok(colunas[1].find(".pn-dia-lista").length === 1, "a lista de tarefas rola dentro do seu próprio bloco");
+  // A tarefa tem Concluir pelo círculo (aria-label) e o Adiar 1 h continua achável pelo texto.
+  button(page, "Adiar 1 h").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "tasks_snooze" && a.id === "t1" && a.minutes === 60));
+  button(page, "Resumo e vigias").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "vigia"));
+  // Limpar a caixa é da aba E-mails (sem e-mail escolhido): leva à página do quadro no Hub.
+  const antes = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = antes; });
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail({ senderName: "Ana Sintetica", subject: "Caixa sintetica" })] } };
+  painel.select("email");
+  await flush();
+  button(page, "Limpar a caixa").fire("click");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "kanban"));
+  assert.equal(calls.chat, 0);
   painel.setShown(false);
 });

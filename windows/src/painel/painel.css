@@ -1597,16 +1597,34 @@
   overflow-wrap: anywhere;
 }
 
-.pn-dia-foot {
-  flex: none;
-  gap: 8px;
-  padding: 12px 14px;
-}
-
-.pn-dia-shortcuts {
+/* O Pergunte ao Lumen e os atalhos, dentro da Nova tarefa: botões comuns, em linha, que quebram. */
+.pn-dia-acts-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 0 8px;
+}
+
+/* A coluna da direita: a Nova tarefa com o tamanho do que tem; a lista de tarefas toma o resto e rola. */
+.pn-dia .pn-col > .pn-dia-nova {
+  flex: none;
+}
+
+.pn-dia .pn-col > .pn-dia-tarefas {
+  flex: 1 1 0;
+  /* Com a coluna rolada, a lista tem de mostrar umas três tarefas (a Nova tarefa pode passar da altura). */
+  min-height: 240px;
+}
+
+/* A regra das colunas (.pn-col > .pn-list .pn-rows) deixa a lista visível; aqui ela tem de rolar. */
+.pn .pn-dia .pn-col > .pn-dia-tarefas .pn-dia-lista {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-task-create {
+  padding: 0 8px;
 }
 
 .pn-dia-row.on {
@@ -1659,11 +1677,51 @@
   background: rgba(255, 255, 255, 0.05);
 }
 
-.pn-dia-foot > .pn-btn {
-  justify-content: center;
+/* O círculo de concluir: 20 px, borda de 1,5 px; o ✓ verde só aparece ao passar o mouse (ou focar). */
+.pn-check {
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: var(--green-2);
+  cursor: pointer;
 }
 
-.pn-dia-foot > .pn-btn.primary {
-  width: 100%;
-  padding-block: 10px;
+.pn-check svg {
+  opacity: 0;
+}
+
+.pn-check:hover,
+.pn-check:focus-visible {
+  border-color: var(--green-2);
+}
+
+.pn-check:hover svg,
+.pn-check:focus-visible svg {
+  opacity: 1;
+}
+
+.pn-check:focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+
+/* "Adiar 1 h": discreto e transparente; só fica nítido ao passar o mouse sobre a linha ou focar o botão. */
+.pn-dia-snooze {
+  opacity: 0.35;
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.pn-dia-row:hover .pn-dia-snooze,
+.pn-dia-snooze:focus-visible {
+  opacity: 1;
 }

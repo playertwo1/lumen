@@ -104,14 +104,14 @@ import {
 import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { githubConnection } from "../core/aba-github";
 import { IlhaBridge, IlhaInfo, countdown, eventTime, nextEvent, nothingConnected, weatherLine } from "../core/ilha-info";
-import { cotasDosAgentes, delegatedSessions } from "../core/aba-agentes-hoje";
-import { agendaHoje, contadorTarefas, entradaDaProposta, pendencias, propostaAmbigua, SNOOZE_MINUTES, tarefasDeHoje, type AgendaState } from "../core/aba-dia";
+import { cotasDosAgentes, delegatedSessions, tokensDeHoje } from "../core/aba-agentes-hoje";
+import { agendaHoje, contadorTarefas, entradaDaProposta, pendencias, propostaAmbigua, remetentesMais, SNOOZE_MINUTES, tarefasDeHoje, textoDaConversa, textoDoEmail, type AgendaState, type Remetente } from "../core/aba-dia";
 import { todayIsoLocal, type TodoItem, type TodoProposal, type TodoShortcutSettings } from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
 import { ageLabel } from "../core/plan";
 import { githubTab } from "./aba-github";
-import { diaTab } from "./aba-dia";
+import { diaTab, propostaBloco } from "./aba-dia";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import type { AskResult } from "../core/ask";
@@ -234,6 +234,10 @@ interface PainelState {
   diaBusy: boolean;
   diaProposal: TodoProposal | null;
   diaError: string;
+  /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
+  propostaDe: string;
+  /** O remetente escolhido em "Quem mais escreveu" (filtra a lista de e-mails); `null` quando não há filtro. */
+  mailFrom: string | null;
   /** O MailCraft está sendo reaberto com o canal de controle (o botão do aviso fica desativado). */
   restarting: boolean;
   /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
@@ -310,6 +314,8 @@ function initialState(): PainelState {
     diaBusy: false,
     diaProposal: null,
     diaError: "",
+    propostaDe: "",
+    mailFrom: null,
     restarting: false,
     shownFor: null,
     agentsKey: "",
@@ -1237,8 +1243,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (card.receipt) detail.append(h("div", { class: "pn-small", text: receiptLine(card.receipt) }));
       const draft = draftView(card);
       if (draft) detail.append(draft);
+      detail.append(...criarTarefaView(`conversa:${card.id}`, textoDaConversa(card.title, st.waMessages?.messages ?? [])));
     } else if (conv) {
       detail.append(chatHead(conv.name, conv.id, conv.messages[conv.messages.length - 1]?.date ?? 0), liveSilenceView(conv), liveMessagesView(conv), liveReplyView(conv));
+      detail.append(...criarTarefaView(`conversa:${conv.id}`, textoDaConversa(conv.name, conv.messages)));
     } else if (selectedLiveChat() !== null) {
       detail.append(empty(t("Loading…")));
     } else {
@@ -1277,11 +1285,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadMailBody();
   }
 
-  /** A "Caixa de entrada" sem e-mail escolhido: quantas não lidas, Resumir caixa e Fazer triagem, e o último resumo. */
-  function inboxView(unread: number): HTMLElement[] {
+  /**
+   * A "Caixa de entrada" sem e-mail escolhido: as não lidas, Resumir caixa e Fazer triagem (o único lugar
+   * deles), o último resumo, Quem mais escreveu (filtra a lista), os rascunhos prontos (rolam até a seção)
+   * e Limpar a caixa, que abre a limpeza do quadro no Hub.
+   */
+  function inboxView(o: { unread: number; senders: Remetente[]; drafts: number }): HTMLElement[] {
     const out: HTMLElement[] = [
       h("div", { class: "pn-title", text: t("Inbox") }),
-      h("div", { class: "pn-caixa-count", text: t("Unread: {n}", { n: String(unread) }) }),
+      h("div", { class: "pn-caixa-count", text: t("Unread: {n}", { n: String(o.unread) }) }),
       h("div", { class: "pn-small", text: t("Choose an e-mail.") }),
       h("div", { class: "pn-actions" },
         actionButton(t("Summarize inbox"), () => void summarizeInbox(), "primary", PATHS.list, st.mailBusy !== null),
@@ -1295,7 +1307,44 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
       })));
     }
+    if (o.senders.length > 0) {
+      out.push(sectionHead(t("Who else wrote"), o.senders.length));
+      out.push(h("div", { class: "pn-chips pn-senders" }, ...o.senders.map((s) =>
+        h("button", { type: "button", class: st.mailFrom === s.name ? "pn-chip on" : "pn-chip", text: `${s.name} · ${s.count}`, onclick: () => pickSender(s.name) }))));
+    }
+    if (o.drafts > 0) out.push(h("div", { class: "pn-actions" }, actionButton(`${t("Drafts ready")}: ${o.drafts}`, showDrafts)));
+    out.push(h("div", { class: "pn-actions" }, actionButton(t("Clean inbox"), () => void Bridge.openSettingsWindow("kanban"), "plain", PATHS.trash)));
     return out;
+  }
+
+  /** Escolhe um remetente para filtrar a lista (um segundo clique tira o filtro). */
+  function pickSender(name: string) {
+    st.mailFrom = st.mailFrom === name ? null : name;
+    draw();
+  }
+
+  /** O link "Rascunhos prontos": a lista volta a Todas e rola até a seção dos rascunhos. */
+  function showDrafts() {
+    st.mailFilter = "todas";
+    st.mailFrom = null;
+    draw();
+    (body.querySelector(".pn-secao-rascunhos") as HTMLElement | null)?.scrollIntoView?.({ block: "start" });
+  }
+
+  /** Nos resumos e na triagem, a volta para a Caixa de entrada (que tem os botões de resumir e triar). */
+  function backToInbox(): HTMLElement {
+    return h("div", { class: "pn-actions" }, actionButton(t("Back to inbox"), () => {
+      st.mailMode = "message";
+      st.mailSelected = null;
+      st.mailBody = null;
+      st.mailError = null;
+      draw();
+    }));
+  }
+
+  /** "Criar tarefa" no e-mail: propõe a partir do assunto, do remetente e do começo do texto (200 caracteres). */
+  function mailTaskView(id: string, assunto: string, remetente: string): HTMLElement[] {
+    return criarTarefaView(`email:${id}`, textoDoEmail(assunto, remetente, st.mailBody?.text ?? null));
   }
 
   function drawMail(): HTMLElement {
@@ -1313,29 +1362,37 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Os filtros de triagem só aparecem depois da triagem; um filtro que sumiu volta para Todas.
     const choices = st.triage ? MAIL_FILTERS : (["todas", "naoLidas"] as MailFilter[]);
     if (!choices.includes(st.mailFilter)) st.mailFilter = "todas";
-    const visible = items.filter((x) => keepMail(st.mailFilter, x.unread, x.tag));
+    // O remetente escolhido em "Quem mais escreveu" filtra junto com o filtro de sempre.
+    const visible = items.filter((x) => keepMail(st.mailFilter, x.unread, x.tag) && (st.mailFrom === null || x.sender === st.mailFrom));
     const drafts = visible.filter((x) => x.card !== null && shownDraft(x.card) !== null);
     const rest = visible.filter((x) => !drafts.includes(x));
-    const summaryBtn = actionButton(t("Summarize inbox"), () => void summarizeInbox(), "plain", PATHS.list, st.mailBusy !== null);
-    const triageBtn = actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, st.mailBusy !== null);
-    summaryBtn.classList.toggle("on", st.mailMode === "summary");
-    triageBtn.classList.toggle("on", st.mailMode === "triage");
-    const tools = h("div", { class: "pn-tools" }, summaryBtn, triageBtn);
     const chips = h("div", { class: "pn-chips pn-mail-filters" }, ...choices.map((f) =>
       h("button", { type: "button", class: f === st.mailFilter ? "pn-chip on" : "pn-chip", "aria-pressed": f === st.mailFilter ? "true" : "false", text: MAIL_FILTER_NAMES[f](), onclick: () => { st.mailFilter = f; draw(); } })));
+    if (st.mailFrom !== null) {
+      chips.append(h("button", { type: "button", class: "pn-chip on", text: t("From: {name}", { name: st.mailFrom }), onclick: () => pickSender(st.mailFrom ?? "") }));
+    }
     const rows = h("div", { class: "pn-rows" });
-    if (drafts.length > 0) rows.append(sectionHead(t("Drafts ready"), drafts.length), ...drafts.map(mailRow));
+    if (drafts.length > 0) {
+      const draftsHead = sectionHead(t("Drafts ready"), drafts.length);
+      draftsHead.classList.add("pn-secao-rascunhos");
+      rows.append(draftsHead, ...drafts.map(mailRow));
+    }
     for (const g of groupMails(rest, (x) => x.at)) rows.append(sectionHead(mailGroupLabel(g.id), g.items.length), ...g.items.map(mailRow));
     if (visible.length === 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No e-mail matches this filter.") }));
-    const list = pane(t("Inbox"), ICONS.envelope, tools, chips, rows);
-    const detail = h("div", { class: "pn-pane pn-detail" });
-    if (st.mailMode === "summary") detail.append(...summaryView());
-    else if (st.mailMode === "triage") detail.append(...triageView());
+    const list = pane(t("Inbox"), ICONS.envelope, chips, rows);
+    // Rola: em 125 % e 150 % a Caixa (quem mais escreveu, Limpar a caixa) passa da altura da ilha.
+    const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+    if (st.mailMode === "summary") detail.append(...summaryView(), backToInbox());
+    else if (st.mailMode === "triage") detail.append(...triageView(), backToInbox());
     else {
       const picked = items.find((x) => x.id === st.mailSelected) ?? null;
-      if (picked?.card) detail.append(...messageView(picked.card));
-      else if (picked?.message) detail.append(...liveMailView(picked.message));
-      else detail.append(...inboxView(live.length));
+      // Com um e-mail aberto, a volta para a Caixa de entrada (onde estão Resumir caixa e Fazer triagem).
+      if (picked?.card) detail.append(backToInbox(), ...messageView(picked.card));
+      else if (picked?.message) detail.append(backToInbox(), ...liveMailView(picked.message));
+      else {
+        const drafted = cards.filter((c) => shownDraft(c) !== null).length;
+        detail.append(...inboxView({ unread: live.length, senders: remetentesMais(items.map((x) => x.sender)), drafts: drafted }));
+      }
     }
     return split(list, detail);
   }
@@ -1364,6 +1421,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       actionButton(t("Open"), () => void mailAction(card, "open")),
       actionButton(t("Reply as draft"), () => void mailAction(card, "reply"), "primary"),
     ));
+    out.push(...mailTaskView(card.id, card.mail?.subject || card.title, sender));
     return out;
   }
 
@@ -1391,6 +1449,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       actionButton(t("Open"), () => void openLiveMail(m)),
       actionButton(t("Reply as draft"), () => void replyLiveMail(m), "primary"),
     ));
+    out.push(...mailTaskView(mailLiveId(m), m.subject || sender, sender));
     return out;
   }
 
@@ -1507,7 +1566,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       },
       connect: () => void Bridge.openSettingsWindow("integrations"),
       proposalDetail,
+      copyLink: copyPrLink,
     });
+  }
+
+  /** "Copiar link" do PR: o link vai para a área de transferência (a mesma API do Markdown) e o aviso diz que copiou. */
+  function copyPrLink(url: string) {
+    const copied = navigator.clipboard?.writeText(url);
+    if (copied) void copied.then(() => setFlash(t("Link copied")), () => undefined);
   }
 
   /** A aba Meu dia: a agenda de hoje, as pendências do quadro, as tarefas e a proposta (só o que já está na tela). */
@@ -1521,13 +1587,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pendencias: pendencias(st.board),
       tarefas: st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
       texto: st.diaText,
-      pensando: st.diaBusy,
-      proposta: st.diaProposal,
-      erro: st.diaError,
+      // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
+      pensando: st.diaBusy && st.propostaDe === "dia",
+      proposta: st.propostaDe === "dia" ? st.diaProposal : null,
+      erro: st.propostaDe === "dia" ? st.diaError : "",
       typed: (text) => {
         st.diaText = text;
       },
-      propose: () => void proposeTask(),
+      propose: () => void proposeTask(st.diaText, "dia"),
       create: () => void createTask(),
       discard: discardProposal,
       done: (item) => void finishTask(item),
@@ -1659,6 +1726,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     ];
     const mood = moodTag(row);
     if (mood) out.push(mood);
+    // Só Claude Code e Codex têm a conta de tokens de hoje (tokensDeHoje, o mesmo número da aba Agentes).
+    const hoje = tokensDeHoje(st.todayUsage).find((x) => x.name === row.name);
+    if (hoje) out.push(h("div", { class: "pn-small pn-agent-hoje", text: t("Today: {usage}", { usage: hoje.value }) }));
     if (row.waiting) out.push(permissionCard(row));
     if (!row.waiting && sessionStatus(row) === "ended") {
       out.push(h("div", { class: "pn-done" },
@@ -1952,18 +2022,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await loadTasks();
   }
 
-  /** "Criar" do campo: só propõe (o modelo lê o texto); nada é gravado até o segundo clique no cartão. */
-  async function proposeTask() {
-    const text = st.diaText.trim();
-    if (!text || st.diaBusy) return;
+  /**
+   * "Criar" (do campo do Meu dia, ou "Criar tarefa" numa conversa ou num e-mail): só propõe (o modelo lê o
+   * texto); nada é gravado até o segundo clique no cartão. `origem` diz de qual tela veio, para o cartão.
+   */
+  async function proposeTask(text: string, origem: string) {
+    const clean = text.trim();
+    if (!clean || st.diaBusy) return;
     st.diaBusy = true;
     st.diaError = "";
     st.diaProposal = null;
+    st.propostaDe = origem;
     draw();
     let proposal: TodoProposal | null = null;
     let error = "";
     try {
-      proposal = await TasksBridge.proposeFromText(text);
+      proposal = await TasksBridge.proposeFromText(clean);
     } catch (err) {
       error = failureText(err);
     }
@@ -1994,6 +2068,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return draw();
     }
     st.diaProposal = null;
+    st.propostaDe = "";
     st.diaText = "";
     setFlash(t("Task created"));
     await loadTasks();
@@ -2002,7 +2077,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function discardProposal() {
     st.diaProposal = null;
     st.diaError = "";
+    st.propostaDe = "";
     draw();
+  }
+
+  /**
+   * O bloco "Criar tarefa" de uma conversa ou de um e-mail: o botão propõe (nada é gravado), e a proposta
+   * aparece aqui mesmo, no cartão que é o da aba Meu dia. `origem` é "conversa:<id>" ou "email:<id>".
+   */
+  function criarTarefaView(origem: string, texto: string): HTMLElement[] {
+    const mine = st.propostaDe === origem;
+    const out: HTMLElement[] = [
+      h("div", { class: "pn-actions pn-task-create" }, actionButton(t("Create task"), () => void proposeTask(texto, origem), "plain", ICONS.plus, st.diaBusy)),
+    ];
+    if (mine) {
+      out.push(...propostaBloco({ now: Date.now(), pensando: st.diaBusy, erro: st.diaError, proposta: st.diaProposal, create: () => void createTask(), discard: discardProposal }));
+    }
+    return out;
   }
 
   // ── Visível ou escondido ──
