@@ -43,9 +43,24 @@ Regras que valem (AGENTS.md, etapa J/M): a API nativa primeiro, a acessibilidade
 - `cargo test --lib computer_use`: envelope com `disposition` (as quatro entregas, valor desconhecido, `ok:false` com código 0), `digita_sem_foco` por versão, efeito lido; no motor, a ordem das vias com e sem a 1.4.1, recusa que pode ter chegado sem segunda tentativa, `TEXT_DROPPED` sem redigitar, recusa sem entrega, efeito lido confirmando só o que o Lumen não lê e respeitando a espera.
 - `cargo test --lib`, `npx tsc --noEmit` e `npm test` em `windows/`.
 
-## Teste real (NOT_RUN)
+## Teste com o programa real (2026-12-11)
 
-Com o agent-desktop atualizado (`npm i -g agent-desktop@1.4.1`) e Controle do PC ligado para o Bloco de Notas: pedir "escreve olá no Bloco de Notas" com outra janela na frente e ver o resultado dizer "acessibilidade (sem tomar o mouse nem o teclado)"; num campo em que o `set-value` falhe, ver o `type` sem foco antes do teclado real. Fica como linha no grupo (c) da validação real, junto com o CP15.
+Agent Desktop atualizado na máquina de desenvolvimento de 1.3.1 para 1.4.1 (`npm i -g agent-desktop@1.4.1`; `version` responde 1.4.1 com envelope 2.7; o `.exe` em `npm\node_modules\agent-desktop\bin\` confere com o `.sha256` do pacote). Teste num arquivo vazio aberto no Bloco de Notas, com os argumentos que o adaptador monta:
+
+| Fluxo | Observado |
+|---|---|
+| `launch` (sem `--activate`) | Janela aberta sem tomar o foco (`focus_returned: true`) |
+| `list-windows --app Notepad` | `data` é a lista; o app vem como `Notepad.exe` e o foco em `is_focused` |
+| `snapshot -i --compact` | Editor `textfield` com referência; o valor só aparece na leitura sem `-i`, que é a que o Lumen usa para conferir |
+| `set-value REF --stdin` | `data.disposition.delivery = delivered_verified` (via `Win32.EM_REPLACESEL`) e o texto na releitura |
+| `type REF --stdin` sem `--headed` | Texto inserido sem foco (`EM_REPLACESEL.insert`), `delivered_verified`, a janela continuou sem foco |
+| `press` sem `--app` | `POLICY_DENIED` com `error.disposition.delivery = not_delivered` |
+| `click` num botão | `delivered_unverified` e `effect: not_observed`/`indeterminate`: o Lumen continua conferindo pela própria leitura |
+| Motor do Lumen (`executar_sequencia`, teste temporário fora do commit) | `digita_sem_foco = true` com a 1.4.1; digitar (substituir) e digitar (acrescentar) com efeito confirmado pela acessibilidade; o clique no "Negrito" ficou em "ação enviada" (a árvore não mostra o estado do botão) |
+
+O teste do dono no app instalado (CP15 e a linha do grupo (c)) continua `NOT_RUN`.
+
+**Achado do teste:** o motor relê a janela antes de cada passo, mas não confere qual aba do aplicativo está ativa. Se a aba muda no meio da sequência, o passo seguinte age na aba nova. Isso vem de antes desta mudança e fica como pendência técnica: comparar o título da janela entre a resolução e a ação, e parar se ele mudar.
 
 ## Rollback
 

@@ -125,6 +125,7 @@ Código que ficou devendo, sem decisão pendente.
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **M2.7:** atualizar o `windows/README.md` com o que a M2 trouxe. [M2](arquivadas/etapas/m2-windows-nativo.md).
 - [ ] **Anotador A0:** a mesma medição do baseline em build `release` (`cargo test --lib --release`); não terminou de compilar em tempo útil por causa de LTO e `codegen-units = 1`. [Anotador](arquivadas/etapas/anotador-inbox-busca.md).
+- [ ] **Controle do PC, troca de aba no meio da sequência:** o `agir_na_tela` relê a janela a cada passo, mas não percebe se o aplicativo trocou de aba (visto no Bloco de Notas com a 1.4.1); comparar o título da janela entre resolver e agir e parar se mudar. [Spec](superpowers/specs/2026-12-11-agent-desktop-1-4.md).
 - [ ] **Upgrade sintético:** `scripts/test-lumen-upgrade.ps1` não rodou para a `0.7.25` (os binários dela foram compilados e publicados localmente via CLI); desde a `0.7.42` o upgrade MSI/NSIS passa no workflow da tag. Conferir se ainda falta algo e fechar.
 
 ## 6. Trabalho novo
