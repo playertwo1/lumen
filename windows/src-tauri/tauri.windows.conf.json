@@ -35,7 +35,11 @@
       "icons/lumen/128x128@2x.png",
       "icons/lumen/icon.ico"
     ],
-    "resources": { "../target/release/coucou-hook.exe": "lumen-hook.exe" },
+    "resources": {
+      "../target/release/coucou-hook.exe": "lumen-hook.exe",
+      "../target/release/agent-desktop.exe": "agent-desktop.exe",
+      "../target/release/agent-desktop-LICENSE.txt": "licenses/agent-desktop-LICENSE.txt"
+    },
     "shortDescription": "Cristal luminoso para suas sessões e ideias.",
     "longDescription": "O Lumen organiza suas sessões de agentes e integrações numa ilha discreta. Revise permissões, responda perguntas, converse e anexe arquivos sem sair do que está fazendo.",
     "windows": {

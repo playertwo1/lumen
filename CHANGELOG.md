@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows 0.8.3 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Agent-desktop embutido:** o instalador traz o agent-desktop 1.4.1 (Apache-2.0, conferido por SHA-256), e o Controle do PC usa essa cópia primeiro. Não é mais preciso instalar o agent-desktop pelo npm; quem já tem outro no PATH continua funcionando.
+- **Ilha como assistente (PR #142):** aba Meu dia com agenda, tarefas (concluir e adiar) e Pergunte ao Lumen; "Criar tarefa" nas conversas e e-mails, que só grava no segundo clique; caixa de entrada com "Quem mais escreveu" e rascunhos prontos.
+
 ## Windows 0.8.2 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Silenciar o WhatsApp (spec em `docs/superpowers/specs/2026-12-11-whatsapp-silenciar.md`) e o agent-desktop 1.4 no Controle do PC (PR #134, spec em `docs/superpowers/specs/2026-12-11-agent-desktop-1-4.md`).
