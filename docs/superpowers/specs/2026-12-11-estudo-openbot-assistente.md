@@ -1,6 +1,6 @@
 # Estudo: o que o OpenBot tem para o Lumen como assistente pessoal
 
-**Data:** 2026-12-11. **Fonte:** [CopilotKit/OpenBot](https://github.com/CopilotKit/OpenBot), commit `40123e0` (2026-12-11). Foram lidos o README, `docs/how-openbot-works.md`, `proactivity.md`, `routines.md`, `approvals.md`, `automatic-learning.md`, `personal-edition.md`, `web-research.md`, trechos de `using-openbot.md` e `coworkers.md`, além do adaptador `agent-antigravity/`. **Estado:** estudo. Nenhum item abaixo entra no roadmap sem a escolha do dono.
+**Data:** 2026-12-11. **Fonte:** [CopilotKit/OpenBot](https://github.com/CopilotKit/OpenBot), commit `40123e0` (2026-12-11). Foram lidos o README, `docs/how-openbot-works.md`, `proactivity.md`, `routines.md`, `approvals.md`, `automatic-learning.md`, `personal-edition.md`, `web-research.md`, trechos de `using-openbot.md` e `coworkers.md`, além do adaptador `agent-antigravity/`. **Estado:** o dono trouxe os itens A e B para o roadmap em 2026-12-11, como O1 a O9 em "Trabalho novo" (seção 6). Os itens C ficam só como referência. Correspondência: A1 → O2, A2 → O3, A3 → O4, A4 → O5, B1 → O6, B2 → O7, B3 → O1 (anotações MCP) e O8 ("só nesta conversa"), B4 → O9.
 
 Este estudo revisa a [pesquisa de 2026-11-10](../../arquivadas/pesquisas/openbot-coucou.md). Desde então, o OpenBot ganhou uma edição pessoal e um app desktop Tauri. O Lumen, por sua vez, já trouxe boa parte das regras dele.
 

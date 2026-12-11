@@ -1,6 +1,6 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-07. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-11. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
 **Última release:** `windows-v0.7.53`. **Na `main`, sem release:** J11.4 (a sessão delegada no kanban, PR #82) e o painel grande com as conversas e os e-mails não lidos (PR #83).
 
@@ -15,7 +15,7 @@ Atualizado em 2026-12-07. **Este é o único lugar com o que falta fazer**, na o
 | 3 | [J8, conferência de utilidade](#3-j8-conferência-de-utilidade) | A revisão de toda a etapa J, no fim da semana de teste |
 | 4 | [Decisões do dono](#4-decisões-do-dono) | O que espera uma escolha para seguir |
 | 5 | [Pendências técnicas](#5-pendências-técnicas) | Código que ficou devendo, sem decisão pendente |
-| 6 | [Trabalho novo](#6-trabalho-novo) | Integração Google, fotos nas tarefas, busca do Anotador |
+| 6 | [Trabalho novo](#6-trabalho-novo) | Integração Google, fotos nas tarefas, busca do Anotador, assistente com o retorno do dono |
 | 7 | [Pausadas](#7-pausadas-d-053) | Fases 0, 1, 2, 2B e 2C (D-053) |
 | 8 | [Ideias parqueadas](#8-ideias-parqueadas) | Só voltam com caso de uso e escopo |
 | — | [Feito e arquivado](#feito-e-arquivado) | O índice do que já passou |
@@ -144,6 +144,17 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 
 - [ ] **Player de música de qualquer app e perfis por app** (código na `main` depois do PR `feat/musica-perfis`; sem validação real). Teste real no Windows: (1) ligar a pílula "Player de música" e ver capa, título, tocar/pausar/próxima/anterior e progresso com YouTube no navegador, Apple Music e VLC; (2) ligar "Mostrar letra" e ver a linha acompanhar a música (a rede só é usada com ele ligado, só para a LRCLIB); (3) em Configurações → Geral → Perfis por app, escolher um app aberto, ver "Esconder a ilha" sumir com a ilha enquanto ele está na frente e "Só avisos importantes" segurar o que abre sozinho, com pedido de permissão aparecendo sempre; (4) ligar "Segurar Ctrl+Alt para clicar através da ilha" e clicar atrás da ilha com as teclas apertadas, sem estragar o ditado nem o Shift direito.
 
+- [ ] **Assistente com o retorno do dono** (pedido de 2026-12-11; [estudo do OpenBot](superpowers/specs/2026-12-11-estudo-openbot-assistente.md)). Cada item num PR próprio, com spec curta antes do código e frases novas só em pt-BR. Nada grava nem envia sem clique; nenhum item chama modelo sozinho nem cria timer novo.
+  - [ ] **O1, risco declarado no MCP** (pode entrar já): o `tools/list` do servidor MCP do Lumen (`mochi/mcp_server.rs`) publica `destructiveHint` nas ferramentas de risco alto e `readOnlyHint` nas que só leem, a partir do risco fixo do registro. Aceite: teste no registro com os três casos (só leitura, mudança comum, risco alto) e teste real em que o Claude Code pede confirmação antes de uma ferramenta de risco alto do Lumen.
+  - [ ] **O2, "Útil" e "Não foi útil" nos avisos** (depois do CP6): "Não foi útil" oferece "Não avisar mais sobre esta conversa" ou "Esperar mais antes de avisar". A regra vira uma frase em Ajustes, com botão para apagar. Sem painel de números (D26); a contagem, se houver, fica só local. Aceite: testes de `proativo/` com a regra aplicada e apagada; uma semana de uso real com pelo menos uma regra criada.
+  - [ ] **O3, "Avisar agora" no que a dose segurou** (depois do CP6): o que o silêncio ou o grupo das 2 h seguraram aparece numa linha da aba de avisos, com "Avisar agora". Aceite: teste de `proativo/dose.rs` em que o item segurado sai na hora pelo clique e não sai de novo no grupo.
+  - [ ] **O4, avisos pausam sozinhos** (depois do CP6): depois de N dias sem nenhum clique em aviso (5 por padrão, na spec), um último aviso diz por que parou e oferece "Religar". Aceite: teste com relógio falso de 4 dias (continua), 5 dias (pausa com um aviso só) e religar (zera a contagem).
+  - [ ] **O5, "Testar" um vigia** (depois do CP6): ao criar um vigia, mostra o que ele teria avisado nos últimos 7 dias, pelo histórico que o Lumen já tem (runs do `gh`, cópia cifrada da J1). Não chama modelo, não grava e não conta como falha. Aceite: teste com histórico sintético e teste real com o vigia de CI.
+  - [ ] **O6, rotina por frase** (depois do CP9): uma caixa no topo de Rotinas manda a frase ao cérebro conectado, que devolve pronta, falta algo, recusada ou não é rotina. A leitura não grava nada; "pronta" abre o formulário atual preenchido, e o dono aprova os passos como hoje. O que não cabe é recusado com o porquê, nunca aproximado. "Desfazer" logo depois de salvar. Sem cérebro, a caixa some. Aceite: testes das quatro respostas com cérebro falso, de "a cada 5 min" recusada e de Desfazer; uma rotina real criada por frase.
+  - [ ] **O7, escrever enquanto o Lumen trabalha** (depois da validação da J7): no chat próprio, a mensagem enviada durante um turno fica "Na fila" e entra na rodada seguinte; "Enviar agora" encerra o turno e manda em seguida; "Remover" desiste. Aceite: teste com cérebro falso de três rodadas e uma mensagem na fila entre a 1ª e a 2ª.
+  - [ ] **O8, "Só nesta conversa" no risco médio** (spec própria, porque mexe na regra "Risco e clique" do AGENTS.md): terceira opção, entre "uma vez" e "sempre permitir esta ferramenta", que vale para a mesma ferramenta até o fim da conversa. O risco alto continua pedindo clique toda vez. Junto, decidir se a [2.9 pausada](arquivadas/pausadas/fase-2-melhorias-windows.md) (sugerir regra depois de 12 aprovações) volta. Aceite: teste de que a permissão some ao fechar a conversa e nunca vale para o risco alto.
+  - [ ] **O9, trazer memória de outro assistente** (só pela J13.4, se a J13 abrir): copiar um prompt, colar no ChatGPT, Claude ou Gemini, colar a resposta de volta e aprovar fato por fato. Colar de novo não duplica. Aceite: teste de dedupe e de que nada entra sem aprovação.
+
 ## 7. Pausadas (D-053)
 
 Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.
@@ -161,10 +172,9 @@ Só voltam com um caso de uso real e o escopo escolhido pelo dono. O registro co
 - **Segunda Mente no Windows:** escolher o escopo (captura e relatório, somente leitura ou paridade total), ler a D-042 e listar os plugins Flutter sem suporte no Windows.
 - **Ponte Notetaker → Segunda Mente pelo Google Drive**, com a gravação de reunião (microfone e som do computador, L-SP3): decidir salvar ao parar ou perguntar a cada chamada; aviso visível, opt-in e nada enviado sem ele.
 - **Conectores externos** (n8n, PowerToys, LocalSend, KDE Connect): só com um caso de uso descrito pelo dono, depois de rever licença e custo de manter.
-- **Ensinar rotina por demonstração:** só se "salvar como rotina" não bastar num caso real; gravar só eventos de acessibilidade, sem vídeo, tela nem texto digitado.
+- **Ensinar rotina por demonstração:** só se "salvar como rotina" e a rotina por frase (O6) não bastarem num caso real; gravar só eventos de acessibilidade, sem vídeo, tela nem texto digitado. O OpenBot só faz isso gravando o navegador e com a CopilotKit Intelligence (serviço à parte).
 - **Ponte AG-UI (OpenBot, PR #24 fechado):** só se um agente externo precisar mostrar estado no Hub.
-- **Carregar as ferramentas aos poucos (L-LE2):** só se a medição mostrar ganho com a lista de ferramentas atual.
-- **Estudo do OpenBot de 2026-12-11** ([spec](superpowers/specs/2026-12-11-estudo-openbot-assistente.md)): candidatos esperando a escolha do dono. Avisos com "Útil" e "Não foi útil", "Avisar mesmo assim", pausa sozinha e "Testar" vigia (depois do CP6); rotina por frase e fila no chat próprio (depois do CP9); "só nesta conversa" e anotações MCP de risco; trazer memória de outro assistente (pela J13.4).
+- **Carregar as ferramentas aos poucos (L-LE2):** só se a medição mostrar ganho. A lista cresceu com as ferramentas de tarefas (J10), delegar (J11), computer use (J15) e web (J16), então a medição já pode ser feita.
 - **OpenBot 01, consulta real** a um repositório público pelo cliente GitHub existente, sem chamadas em segundo plano.
 
 ## Feito e arquivado
