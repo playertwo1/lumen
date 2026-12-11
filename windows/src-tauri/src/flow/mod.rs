@@ -515,7 +515,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
         (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo))
     };
     let mut written = prepared.text.clone();
-    if profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
+    if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app.state::<crate::Shared>().settings.lock_or_recover().clone();
         let cleaned = tauri::async_runtime::block_on(cleanup::clean(&prepared.text, style, app_name.as_deref(), &words, engine, &settings));

@@ -22,6 +22,20 @@ pub struct Snippet {
     pub id: String,
     pub trigger: String,
     pub text: String,
+    /// Quando a frase dispara. Ausente no JSON antigo = `Inside` (comportamento antigo).
+    #[serde(default)]
+    pub mode: SnippetMode,
+}
+
+/// Quando uma frase-atalho dispara.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SnippetMode {
+    /// Em qualquer ponto do ditado (comportamento antigo).
+    #[default]
+    Inside,
+    /// Só quando o texto reconhecido inteiro é a frase.
+    Exact,
 }
 
 /// A fresh id for an entry: time and a counter, unique enough for one machine.
@@ -43,15 +57,58 @@ pub struct Prepared {
     pub text: String,
     /// Mark → the snippet's text.
     pub snippets: BTreeMap<String, String>,
+    /// O ditado inteiro foi uma frase-atalho exata: o texto não passa por limpeza nenhuma.
+    pub exact: bool,
+}
+
+/// A chave de comparação do modo exato: Unicode em NFC (acentos preservados),
+/// sem caixa, sem separadores nem pontuação de fronteira.
+pub fn exact_key(s: &str) -> Vec<String> {
+    use unicode_normalization::UnicodeNormalization;
+    let nfc: String = s.nfc().collect();
+    tokens(&nfc).into_iter().map(|t| t.to_lowercase()).collect()
+}
+
+/// Valida a lista antes de gravar: gatilho vazio e colisão no modo exato são rejeitados.
+pub fn validate_snippets(snippets: &[Snippet]) -> Result<(), String> {
+    let mut seen: Vec<(Vec<String>, &str)> = Vec::new();
+    for s in snippets {
+        let key = exact_key(&s.trigger);
+        if key.is_empty() {
+            return Err("Toda frase-atalho precisa de uma frase com letras ou números. Nada foi salvo.".into());
+        }
+        if s.mode != SnippetMode::Exact {
+            continue;
+        }
+        if let Some((_, other)) = seen.iter().find(|(k, _)| *k == key) {
+            return Err(format!(
+                "A frase «{}» é igual à de outra frase-atalho exata («{}»), ignorando maiúsculas e pontuação. Mude uma delas. Nada foi salvo.",
+                s.trigger.trim(), other.trim()
+            ));
+        }
+        seen.push((key, s.trigger.as_str()));
+    }
+    Ok(())
 }
 
 /// Snippet triggers set aside first (they are said as is), then the
 /// replacements, then the dictionary's words get their exact spelling.
 pub fn prepare(text: &str, words: &[String], replacements: &[Replacement], snippets: &[Snippet]) -> Prepared {
+    // Precedência: uma frase exata que é o ditado inteiro vence tudo (a primeira da lista,
+    // se a lista carregada do disco tiver duplicatas). Nada mais é aplicado: expande uma vez só.
+    let whole = exact_key(text);
+    if !whole.is_empty() {
+        if let Some(snippet) = snippets.iter().find(|s| s.mode == SnippetMode::Exact && !s.text.is_empty() && exact_key(&s.trigger) == whole) {
+            let mark = "⟦1⟧".to_string();
+            let mut marks = BTreeMap::new();
+            marks.insert(mark.clone(), snippet.text.clone());
+            return Prepared { text: mark, snippets: marks, exact: true };
+        }
+    }
     let mut out = text.to_string();
     let mut marks = BTreeMap::new();
     for (index, snippet) in snippets.iter().enumerate() {
-        if snippet.text.is_empty() {
+        if snippet.text.is_empty() || snippet.mode == SnippetMode::Exact {
             continue;
         }
         let mark = format!("⟦{}⟧", index + 1);
@@ -71,7 +128,7 @@ pub fn prepare(text: &str, words: &[String], replacements: &[Replacement], snipp
             out = replacing(word, word, &out);
         }
     }
-    Prepared { text: out, snippets: marks }
+    Prepared { text: out, snippets: marks, exact: false }
 }
 
 /// The marks replaced by their snippets' text.
@@ -277,7 +334,7 @@ mod tests {
     }
 
     fn snip(trigger: &str, text: &str) -> Snippet {
-        Snippet { id: new_id(), trigger: trigger.into(), text: text.into() }
+        Snippet { id: new_id(), trigger: trigger.into(), text: text.into(), mode: SnippetMode::Inside }
     }
 
     #[test]
@@ -311,6 +368,93 @@ mod tests {
         // A snippet with no text is never a mark.
         let empty = vec![snip("vide", "")];
         assert_eq!(apply("c'est vide", &[], &[], &empty), "c'est vide");
+    }
+
+    fn exact(trigger: &str, text: &str) -> Snippet {
+        Snippet { id: new_id(), trigger: trigger.into(), text: text.into(), mode: SnippetMode::Exact }
+    }
+
+    #[test]
+    fn s01_exact_phrase_alone_expands_once() {
+        let list = vec![exact("prompt revisão", "REVISE:\n\n- ã ç")];
+        for said in ["Prompt revisão!", "  PROMPT, revisão. ", "prompt-revisão"] {
+            assert_eq!(apply(said, &[], &[], &list), "REVISE:\n\n- ã ç", "{said}");
+        }
+        let p = prepare("Prompt revisão!", &[], &[], &list);
+        assert!(p.exact);
+        assert_eq!(p.snippets.len(), 1);
+    }
+
+    #[test]
+    fn s01_exact_phrase_inside_a_longer_text_does_not_expand() {
+        let list = vec![exact("prompt revisão", "CORPO")];
+        for said in ["preciso mexer no prompt revisão", "prompt revisão agora", "prompt revisão prompt revisão"] {
+            let p = prepare(said, &[], &[], &list);
+            assert!(!p.exact);
+            assert_eq!(apply(said, &[], &[], &list), said);
+        }
+    }
+
+    #[test]
+    fn s01_accents_are_kept_and_unicode_is_normalized() {
+        let list = vec![exact("revisão", "A")];
+        // Sem acento é outra frase; decomposto (NFD) é a mesma.
+        assert_eq!(apply("revisao", &[], &[], &list), "revisao");
+        assert_eq!(apply("revisa\u{0303}o", &[], &[], &list), "A");
+        assert_eq!(apply("revis\u{e3}o", &[], &[], &list), "A");
+    }
+
+    #[test]
+    fn s01_legacy_snippet_still_works_inside_a_sentence() {
+        let json = r#"[{"id":"a","trigger":"ma signature","text":"Louis"}]"#;
+        let list: Vec<Snippet> = serde_json::from_str(json).unwrap();
+        assert_eq!(list[0].mode, SnippetMode::Inside);
+        assert_eq!(apply("merci, ma signature", &[], &[], &list), "merci, Louis");
+        assert_eq!(apply("ma signature", &[], &[], &list), "Louis");
+        let back = serde_json::to_string(&list).unwrap();
+        assert!(back.contains("\"mode\":\"inside\""));
+        let again: Vec<Snippet> = serde_json::from_str(&back).unwrap();
+        assert_eq!(again, list);
+    }
+
+    #[test]
+    fn s01_precedence_never_expands_twice() {
+        // Exata e legada com a mesma frase: ditado inteiro => só a exata; dentro de frase => só a legada.
+        let list = vec![snip("prompt revisão", "LEGADA"), exact("prompt revisão", "EXATA")];
+        assert_eq!(apply("Prompt revisão", &[], &[], &list), "EXATA");
+        assert_eq!(apply("veja o prompt revisão aqui", &[], &[], &list), "veja o LEGADA aqui");
+        // A exata nunca é aplicada como "dentro", nem o corpo de uma é re-expandido pela outra.
+        let list = vec![exact("a", "prompt revisão"), snip("prompt revisão", "X")];
+        assert_eq!(apply("a", &[], &[], &list), "prompt revisão");
+        // Lista do disco com duplicatas exatas: a primeira vence, uma expansão só.
+        let dup = vec![exact("oi", "UM"), exact("OI!", "DOIS")];
+        assert_eq!(apply("oi", &[], &[], &dup), "UM");
+    }
+
+    #[test]
+    fn s02_expansion_is_literal_and_skips_the_cleaner() {
+        let body = "Olá,\n\n\n## Título ã ç\n- [link](https://exemplo.com/a?b=1&c=2) ⟦9⟧ {x} $(rm -rf)\r\n";
+        let list = vec![exact("minha assinatura", body)];
+        let p = prepare("Minha assinatura.", &["Coucou".to_string()], &[rep("olá", "OI")], &list);
+        assert!(p.exact);
+        assert_eq!(p.text, "⟦1⟧", "o limpador só veria a marca, nunca o corpo");
+        assert_eq!(finish(&p.text, &p.snippets), body);
+        // Limpeza simulada que reescreve tudo menos a marca: o corpo continua idêntico.
+        let cleaned = "texto reescrito ⟦1⟧ fim";
+        assert!(keeps_marks(cleaned, &p.snippets));
+        assert_eq!(finish("⟦1⟧", &p.snippets).as_bytes(), body.as_bytes());
+    }
+
+    #[test]
+    fn validation_rejects_empty_triggers_and_ambiguous_exact_collisions() {
+        assert!(validate_snippets(&[snip("  ", "x")]).unwrap_err().contains("precisa"));
+        assert!(validate_snippets(&[exact("!!!", "x")]).is_err());
+        let err = validate_snippets(&[exact("Prompt revisão", "a"), exact("prompt, revisão!", "b")]).unwrap_err();
+        assert!(err.contains("Nada foi salvo"), "{err}");
+        // Não colidem: acento diferente, exata x legada, duas legadas.
+        assert!(validate_snippets(&[exact("revisao", "a"), exact("revisão", "b")]).is_ok());
+        assert!(validate_snippets(&[exact("oi", "a"), snip("oi", "b")]).is_ok());
+        assert!(validate_snippets(&[snip("oi", "a"), snip("oi", "b")]).is_ok());
     }
 
     #[test]
