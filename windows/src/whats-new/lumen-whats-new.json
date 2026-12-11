@@ -1,6 +1,26 @@
 {
   "releases": [
     {
+      "version": "0.8.1",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Ditado ouve voz baixa" },
+          "detail": { "pt-BR": "Ligue \"Melhorar gravações baixas\" em Ditado para quem fala longe do microfone." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Frases-atalho exatas" },
+          "detail": { "pt-BR": "Um trecho pode disparar só quando você dita a frase inteira, sozinha." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Downloads que retomam" },
+          "detail": { "pt-BR": "Modelos de voz continuam de onde pararam e só valem depois de conferidos." }
+        }
+      ]
+    },
+    {
       "version": "0.8.0",
       "items": [
         {

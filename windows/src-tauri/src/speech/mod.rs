@@ -8,8 +8,8 @@
 // ~/.local/share/coucou/Models (Linux). From then on everything runs offline.
 
 pub mod audio;
+mod fetch;
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -241,11 +241,15 @@ struct Downloads {
     fraction: f64,
     /// The last failure, with what it was downloading.
     error: Option<(&'static str, String)>,
+    /// Copyable text about the last failure (model, step, status, bytes, code): no URL, query or path.
+    diagnostic: Option<String>,
+    /// Stops the download under way; a new download gets a new token.
+    cancel: fetch::CancelToken,
 }
 
 fn downloads() -> &'static Mutex<Downloads> {
     static D: OnceLock<Mutex<Downloads>> = OnceLock::new();
-    D.get_or_init(|| Mutex::new(Downloads { running: None, fraction: 0.0, error: None }))
+    D.get_or_init(|| Mutex::new(Downloads { running: None, fraction: 0.0, error: None, diagnostic: None, cancel: fetch::CancelToken::default() }))
 }
 
 fn state_of(d: &Downloads, which: &'static str) -> ModelState {
@@ -290,6 +294,7 @@ fn emit_status(app: &AppHandle) {
 /// Downloads what is missing, with the progress in `speech-models` events.
 pub fn download(app: AppHandle, which: &str) {
     let which: &'static str = if which == "whisper" { "whisper" } else { "parakeet" };
+    let cancel = fetch::CancelToken::default();
     {
         let mut d = downloads().lock().unwrap();
         if d.running.is_some() {
@@ -298,10 +303,12 @@ pub fn download(app: AppHandle, which: &str) {
         d.running = Some(which);
         d.fraction = 0.0;
         d.error = None;
+        d.diagnostic = None;
+        d.cancel = cancel.clone();
     }
     emit_status(&app);
     tauri::async_runtime::spawn(async move {
-        let result = download_all(&app, sets_of(which)).await;
+        let result = download_all(&app, sets_of(which), &cancel).await;
         {
             let mut d = downloads().lock().unwrap();
             d.running = None;
@@ -320,7 +327,7 @@ pub fn download(app: AppHandle, which: &str) {
     });
 }
 
-async fn download_all(app: &AppHandle, sets: &[&ModelSet]) -> Result<(), String> {
+async fn download_all(app: &AppHandle, sets: &[&ModelSet], cancel: &fetch::CancelToken) -> Result<(), String> {
     let total: u64 = sets.iter().map(|s| s.total_size()).sum();
     let mut done: u64 = 0;
     let client = reqwest::Client::builder()
@@ -339,48 +346,42 @@ async fn download_all(app: &AppHandle, sets: &[&ModelSet]) -> Result<(), String>
                 done += file.size;
                 continue;
             }
-            let part = dir.join(format!("{}.part", file.name));
-            let mut response = client.get(file.url).send().await.map_err(|e| e.to_string())?;
-            if !response.status().is_success() {
-                return Err(format!("{} — HTTP {}", file.name, response.status().as_u16()));
-            }
-            let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-            let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-            let mut got: u64 = 0;
-            while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-                // Disk and hash off the async worker: other tasks keep running meanwhile.
-                tokio::task::block_in_place(|| {
-                    hash.update(&chunk);
-                    out.write_all(&chunk)
-                })
-                .map_err(|e| e.to_string())?;
-                got += chunk.len() as u64;
-                if got > file.size {
-                    break;
-                }
+            let spec = fetch::Spec { name: file.name, url: file.url, size: file.size, sha256: file.sha256 };
+            let base = done;
+            let mut progress = |got: u64| {
                 if last_emit.elapsed() > Duration::from_millis(250) {
                     last_emit = Instant::now();
-                    downloads().lock().unwrap().fraction = (done + got) as f64 / total as f64;
+                    downloads().lock().unwrap().fraction = (base + got) as f64 / total as f64;
                     emit_status(app);
                 }
+            };
+            let policy = fetch::Policy::default();
+            if let Err(e) = fetch::fetch(&client, &spec, &path, &policy, &fetch::RealClock, cancel, &mut progress).await {
+                let diag = e.diagnostic(set.id);
+                crate::log::line(format!("speech download: {diag}"));
+                downloads().lock().unwrap().diagnostic = Some(diag);
+                return Err(e.message());
             }
-            out.flush().map_err(|e| e.to_string())?;
-            drop(out);
-            let digest = hash.finish();
-            let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-            if got != file.size || hex != file.sha256 {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!("{}: the file that came in is not the expected one", file.name));
-            }
-            std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
             done += file.size;
         }
     }
     Ok(())
 }
 
+/// Copyable diagnostic of the last failed download, without secrets.
+pub fn download_diagnostic() -> Option<String> {
+    downloads().lock().unwrap().diagnostic.clone()
+}
+
+/// Cancels the download under way (its partial stays, to resume later).
+pub fn cancel_download() {
+    downloads().lock().unwrap().cancel.cancel();
+}
+
 /// Deletes the models (Settings → Remove the models).
 pub fn remove(app: &AppHandle, which: &str) {
+    // A download under way stops first, so it does not write into a folder being deleted.
+    downloads().lock().unwrap().cancel.cancel();
     unload();
     for set in sets_of(which) {
         let _ = std::fs::remove_dir_all(set.dir());

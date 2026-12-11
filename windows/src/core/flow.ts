@@ -55,11 +55,17 @@ export interface FlowPrefs {
   muteOthers: boolean;
   /** One short press of the key starts hands-free dictation, instead of two. */
   oneTapHandsFree: boolean;
+  /** KeyboardEvent.code of the key that cancels a dictation; "Escape" by default. */
+  cancelKey?: string;
+  /** After pasting, keep the dictated text on the clipboard instead of restoring the previous one. */
+  keepDictatedCopied?: boolean;
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
   speechModel: SpeechModel;
   livePreview: boolean;
+  /** Melhorar gravações baixas: eleva só a voz baixa do ditado. Desligado por padrão. */
+  boostQuiet?: boolean;
   pillMascot?: import("../pill/mascot").PillMascot;
 }
 
@@ -131,10 +137,14 @@ export interface Replacement {
   to: string;
 }
 
+/** Quando a frase-atalho dispara; ausente (arquivo antigo) = "inside". */
+export type SnippetMode = "inside" | "exact";
+
 export interface Snippet {
   id: string;
   trigger: string;
   text: string;
+  mode?: SnippetMode;
 }
 
 export interface AppStyle {
@@ -343,8 +353,14 @@ export const FlowBridge = {
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
   pasteAgain: () => call<void>("flow_paste_again"),
+  /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
+  checkCancelKey: (code: string) => call<string | null>("flow_check_cancel_key", { code }),
   download: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_download", { model }),
   removeModels: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_remove", { model }),
+  /** Stops the download under way; its partial file stays, to resume later. */
+  cancelDownload: () => call<void>("flow_models_cancel"),
+  /** Copyable text about the last failed download (no secrets, no paths); null when there is none. */
+  modelsDiagnostic: () => call<string | null>("flow_models_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),

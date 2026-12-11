@@ -90,6 +90,10 @@ pub trait Env {
         None
     }
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
+    /// The dictation was cancelled: nothing more may be delivered.
+    fn cancelled(&mut self) -> bool {
+        false
+    }
     fn sleep(&mut self, ms: u64);
     /// Timing notes for the log (numbers only); nothing by default.
     fn note(&mut self, _message: &str) {}
@@ -108,24 +112,59 @@ pub enum Delivery {
     /// Windows refused the keystrokes.
     KeystrokeFailed,
     ClipboardFailed,
+    /// The user cancelled the dictation before the words were delivered.
+    Cancelled,
 }
 
 /// Time the target gets to read the clipboard before the user's is put back.
 const RESTORE_DELAY_MS: u64 = 400;
 const ANNOUNCE_DELAY_MS: u64 = 40;
 
+/// What became of the user's own clipboard after a sent paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restore {
+    /// The previous text (or the empty clipboard) is back.
+    Restored,
+    /// "Manter o texto ditado copiado": the dictated text was left on purpose.
+    KeptDictated,
+    /// The user copied something meanwhile: it was not touched.
+    UserCopyKept,
+    /// Image, files or app data was there: it cannot be put back (nor claimed to be).
+    Unsupported,
+    /// Nothing was pasted, so nothing to put back (the words stay for Ctrl+V).
+    NotApplicable,
+}
+
 /// Puts `text` on the clipboard and pastes it once, in the app that was in
 /// front (`target`) when the dictation started. The user's clipboard is put
 /// back after a sent paste, unless it changed meanwhile or cannot be restored.
 pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str>, window: Option<u64>) -> Delivery {
+    deliver_ex(env, text, shift, target, window, false).0
+}
+
+/// `deliver` with the clipboard choice (`keep_dictated`: leave the dictated text
+/// there instead of putting the previous one back) and what became of the
+/// user's clipboard. A cancel seen by `env.cancelled()` before the text is set,
+/// or before the keystroke, delivers nothing.
+pub fn deliver_ex<E: Env>(
+    env: &mut E,
+    text: &str,
+    shift: bool,
+    target: Option<&str>,
+    window: Option<u64>,
+    keep_dictated: bool,
+) -> (Delivery, Restore) {
+    if env.cancelled() {
+        return (Delivery::Cancelled, Restore::NotApplicable);
+    }
     let saved = env.save_clipboard();
     if !env.set_text(text) {
-        return Delivery::ClipboardFailed;
+        return (Delivery::ClipboardFailed, Restore::NotApplicable);
     }
     env.sleep(ANNOUNCE_DELAY_MS);
     let waited = std::time::Instant::now();
     if !env.wait_released() {
-        return Delivery::ModifierHeld;
+        return (Delivery::ModifierHeld, Restore::NotApplicable);
     }
     let released_after = waited.elapsed().as_millis();
     let mut front_changed = false;
@@ -138,29 +177,47 @@ pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str
             env.note(&format!(
                 "paste timing: keys released after {released_after} ms, front_changed=true, target=some"
             ));
-            return Delivery::WindowChanged;
+            return (Delivery::WindowChanged, Restore::NotApplicable);
         }
+    }
+    // Cancelled while the clipboard was being prepared: nothing is typed, and our own text goes away.
+    if env.cancelled() {
+        if env.current_text().as_deref() == Some(text) {
+            put_back(env, saved);
+        }
+        return (Delivery::Cancelled, Restore::NotApplicable);
     }
     let target_kind = if target.is_some() { "some" } else { "none" };
     if env.send_paste(shift).is_err() {
-        return Delivery::KeystrokeFailed;
+        return (Delivery::KeystrokeFailed, Restore::NotApplicable);
+    }
+    if keep_dictated {
+        env.note(&format!("paste timing: keys released after {released_after} ms, keeping dictated text, front_changed={front_changed}, target={target_kind}"));
+        // An image or files that were there are gone either way: say so, never claim otherwise.
+        return (Delivery::Sent, if saved == Saved::Other { Restore::Unsupported } else { Restore::KeptDictated });
     }
     env.sleep(RESTORE_DELAY_MS);
     let still_ours = env.current_text().as_deref() == Some(text);
     env.note(&format!("paste timing: keys released after {released_after} ms, clipboard still ours={still_ours}, front_changed={front_changed}, target={target_kind}"));
     // Only undo our own write: a copy made in the meantime is not touched.
-    if still_ours {
-        match saved {
-            Saved::Text(prev) => {
-                env.set_text(&prev);
-            }
-            Saved::Empty => {
-                env.clear();
-            }
-            Saved::Other => {}
-        }
+    if !still_ours {
+        return (Delivery::Sent, Restore::UserCopyKept);
     }
-    Delivery::Sent
+    let restore = if saved == Saved::Other { Restore::Unsupported } else { Restore::Restored };
+    put_back(env, saved);
+    (Delivery::Sent, restore)
+}
+
+fn put_back<E: Env>(env: &mut E, saved: Saved) {
+    match saved {
+        Saved::Text(prev) => {
+            env.set_text(&prev);
+        }
+        Saved::Empty => {
+            env.clear();
+        }
+        Saved::Other => {}
+    }
 }
 
 /// Reads what `get_text` said. arboard answers `ContentNotAvailable` both for
@@ -191,6 +248,8 @@ fn has_non_text(_c: &mut Clipboard) -> bool {
 /// The real thing: arboard, SendInput, GetForegroundWindow.
 pub struct SystemEnv<'a> {
     pub keys: &'a [String],
+    /// Says true once the dictation was cancelled.
+    pub cancelled: Option<&'a dyn Fn() -> bool>,
 }
 
 impl Env for SystemEnv<'_> {
@@ -218,6 +277,9 @@ impl Env for SystemEnv<'_> {
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         super::os::send_paste(shift)
     }
+    fn cancelled(&mut self) -> bool {
+        self.cancelled.is_some_and(|f| f())
+    }
     fn sleep(&mut self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
@@ -241,10 +303,13 @@ mod tests {
         /// Text copied by the user while the paste was in flight.
         user_copy: Option<String>,
         log: Vec<String>,
+        /// `cancelled()` answers true from this call on (1 = the first check).
+        cancel_from_call: Option<u32>,
+        calls: u32,
     }
     impl Fake {
         fn new() -> Self {
-            Fake { clip: Some("antigo".into()), other: false, released: true, front: Some("chrome".into()), window: Some(7), send_ok: true, set_ok: true, user_copy: None, log: vec![] }
+            Fake { clip: Some("antigo".into()), other: false, released: true, front: Some("chrome".into()), window: Some(7), send_ok: true, set_ok: true, user_copy: None, log: vec![], cancel_from_call: None, calls: 0 }
         }
     }
     impl Env for Fake {
@@ -266,11 +331,89 @@ mod tests {
             self.log.push(format!("paste:{shift}"));
             if self.send_ok { Ok(()) } else { Err("no".into()) }
         }
+        fn cancelled(&mut self) -> bool {
+            self.calls += 1;
+            self.cancel_from_call.is_some_and(|n| self.calls >= n)
+        }
         fn sleep(&mut self, ms: u64) {
             if ms == RESTORE_DELAY_MS {
                 if let Some(c) = self.user_copy.take() { self.clip = Some(c); }
             }
         }
+    }
+
+    // ── Cancel and clipboard choice (Fase 4) ─────────────────────────────────
+    #[test]
+    fn cancelled_before_anything_touches_nothing() {
+        let mut f = Fake::new();
+        f.cancel_from_call = Some(1); // ASR finished after the user cancelled
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Cancelled, Restore::NotApplicable));
+        assert!(f.log.is_empty());
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+    }
+
+    #[test]
+    fn cancelled_just_before_the_keystroke_sends_nothing_and_puts_the_old_text_back() {
+        let mut f = Fake::new();
+        f.cancel_from_call = Some(2);
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false).0, Delivery::Cancelled);
+        assert_eq!(f.log, ["set:x", "set:antigo"]);
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+    }
+
+    #[test]
+    fn default_choice_restores_the_previous_text() {
+        let mut f = Fake::new();
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Sent, Restore::Restored));
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+    }
+
+    #[test]
+    fn keeping_the_dictated_text_leaves_it_on_the_clipboard() {
+        let mut f = Fake::new();
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, true), (Delivery::Sent, Restore::KeptDictated));
+        assert_eq!(f.log, ["set:x", "paste:false"]);
+        assert_eq!(f.clip.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_new_copy_by_the_user_is_never_overwritten() {
+        let mut f = Fake::new();
+        f.user_copy = Some("novo".into());
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Sent, Restore::UserCopyKept));
+        assert_eq!(f.clip.as_deref(), Some("novo"));
+    }
+
+    #[test]
+    fn an_image_or_files_are_never_claimed_restored() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.other = true;
+            assert_eq!(deliver_ex(&mut f, "x", false, None, None, keep), (Delivery::Sent, Restore::Unsupported));
+        }
+    }
+
+    #[test]
+    fn a_changed_window_or_failed_keystroke_never_reports_sent_in_either_mode() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.front = Some("notepad".into());
+            assert_eq!(deliver_ex(&mut f, "x", false, Some("chrome"), None, keep), (Delivery::WindowChanged, Restore::NotApplicable));
+            let mut f = Fake::new();
+            f.send_ok = false;
+            assert_eq!(deliver_ex(&mut f, "x", false, None, None, keep), (Delivery::KeystrokeFailed, Restore::NotApplicable));
+            assert_eq!(f.clip.as_deref(), Some("x")); // the words stay for a manual Ctrl+V
+        }
+    }
+
+    #[test]
+    fn an_old_profile_keeps_the_current_behaviour() {
+        // A profile saved before the new fields: Esc, and the previous text restored.
+        let prefs: crate::flow::store::Prefs = serde_json::from_str(r#"{"enabled":true,"key":"left_alt"}"#).unwrap();
+        assert_eq!(prefs.cancel_key, "Escape");
+        assert!(!prefs.keep_dictated_copied);
+        let mut f = Fake::new();
+        assert_eq!(deliver_ex(&mut f, "x", false, None, None, prefs.keep_dictated_copied).1, Restore::Restored);
     }
 
     #[test]
@@ -407,7 +550,7 @@ mod tests {
         /// Runs `body` with the real clipboard, then restores the original text.
         fn with_original_restored(body: impl FnOnce(&mut SystemEnv<'static>)) {
             let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            let mut env = SystemEnv { keys: &[] };
+            let mut env = SystemEnv { keys: &[], cancelled: None };
             let original = env.save_clipboard();
             if original == Saved::Other {
                 eprintln!("clipboard holds non-text content: test skipped to keep it");

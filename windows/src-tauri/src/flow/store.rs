@@ -150,9 +150,15 @@ pub struct Prefs {
     /// Desktop dictation: "parakeet", "whisper" or "arara_pt_br" (local PT-BR profile).
     pub speech_model: String,
     pub live_preview: bool,
+    /// Melhorar gravações baixas: eleva só a voz baixa do ditado (prévia e transcrição final). Desligado por padrão.
+    pub boost_quiet: bool,
     pub pill_mascot: PillMascot,
     /// The pill's command buttons (mochi/buttons.rs), by id, in order. `None` shows them all; an empty list, none.
     pub command_buttons: Option<Vec<String>>,
+    /// The key that cancels a dictation (KeyboardEvent.code). Esc in profiles that never chose.
+    pub cancel_key: String,
+    /// After pasting, the dictated text stays on the clipboard instead of the previous one coming back.
+    pub keep_dictated_copied: bool,
 }
 
 impl Default for Prefs {
@@ -179,8 +185,11 @@ impl Default for Prefs {
             one_tap_hands_free: false,
             speech_model: "parakeet".into(),
             live_preview: false,
+            boost_quiet: false,
             pill_mascot: PillMascot::None,
             command_buttons: None,
+            cancel_key: super::logic::DEFAULT_CANCEL_KEY.into(),
+            keep_dictated_copied: false,
         }
     }
 }
@@ -332,6 +341,7 @@ impl Store {
         Ok(())
     }
     pub fn set_snippets(&mut self, snippets: Vec<Snippet>) -> Result<(), String> {
+        text::validate_snippets(&snippets)?;
         self.write(&snippets, "snippets.json").map_err(|e| format!("Could not save snippets: {e}"))?;
         self.snippets = snippets;
         Ok(())
@@ -460,6 +470,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn boost_quiet_is_off_for_old_settings() {
+        let old: Prefs = serde_json::from_str(r#"{"livePreview":true}"#).unwrap();
+        assert!(!old.boost_quiet);
+        let on: Prefs = serde_json::from_str(r#"{"boostQuiet":true}"#).unwrap();
+        assert!(on.boost_quiet);
+        assert_eq!(serde_json::to_value(on).unwrap()["boostQuiet"], true);
+    }
+
+    #[test]
     fn mascot_preference_round_trips_and_old_settings_default_to_none() {
         let old: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(old.pill_mascot, PillMascot::None);
@@ -541,9 +560,37 @@ mod tests {
     }
 
     #[test]
+    fn snippet_modes_survive_restart_legacy_files_load_and_a_bad_list_is_rejected_whole() {
+        use super::text::SnippetMode;
+        let (mut store, path) = temp_store();
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("snippets.json"), r#"[{"id":"old","trigger":"ma signature","text":"Louis"}]"#).unwrap();
+        let legacy = Store::load_from(path.clone());
+        assert_eq!(legacy.snippets[0].mode, SnippetMode::Inside);
+        let good = vec![
+            Snippet { id: "a".into(), trigger: "prompt revisão".into(), text: "Linha 1\n\nLinha ã ç".into(), mode: SnippetMode::Exact },
+            Snippet { id: "b".into(), trigger: "assinatura".into(), text: "Louis".into(), mode: SnippetMode::Inside },
+        ];
+        store.set_snippets(good.clone()).unwrap();
+        assert_eq!(Store::load_from(path.clone()).snippets, good);
+        let bad = vec![good[1].clone(), good[0].clone(), Snippet { id: "c".into(), trigger: "Prompt, revisão!".into(), text: "x".into(), mode: SnippetMode::Exact }];
+        let err = store.set_snippets(bad).unwrap_err();
+        assert!(err.contains("Nada foi salvo"));
+        assert_eq!(store.snippets, good, "os outros trechos continuam como estavam");
+        assert_eq!(Store::load_from(path.clone()).snippets, good);
+        assert!(store.set_snippets(vec![Snippet { id: "d".into(), trigger: " ".into(), text: "x".into(), mode: SnippetMode::Inside }]).is_err());
+        assert_eq!(store.snippets, good);
+        let p = store.prepare("Prompt revisão!");
+        assert!(p.exact);
+        assert_eq!(p.snippets.values().next().unwrap(), "Linha 1\n\nLinha ã ç");
+        std::fs::remove_file(path.join("snippets.json")).unwrap();
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
     fn snippet_edits_are_durable_and_failed_writes_keep_the_live_and_saved_snippets() {
         let (mut store, path) = temp_store();
-        let snippets = vec![Snippet { id: "one".into(), trigger: "signature".into(), text: "Hello world".into() }];
+        let snippets = vec![Snippet { id: "one".into(), trigger: "signature".into(), text: "Hello world".into(), mode: Default::default() }];
         store.set_snippets(snippets.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).snippets, snippets);
         let before = std::fs::read(path.join("snippets.json")).unwrap();
@@ -590,7 +637,7 @@ mod tests {
             std::fs::OpenOptions::new().read(true).share_mode(0).open(path.join(format!("{name}.json"))).unwrap()
         ).collect();
         assert!(store.set_words(Words { words: vec!["unsaved".into()], replacements: vec![] }).is_err());
-        assert!(store.set_snippets(vec![Snippet { id: "one".into(), trigger: "unsaved".into(), text: "unsaved".into() }]).is_err());
+        assert!(store.set_snippets(vec![Snippet { id: "one".into(), trigger: "unsaved".into(), text: "unsaved".into(), mode: Default::default() }]).is_err());
         assert!(store.set_styles(default_app_styles()).is_err());
         assert!(store.words.words.is_empty());
         assert!(store.snippets.is_empty());

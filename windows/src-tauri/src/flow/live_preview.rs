@@ -46,17 +46,20 @@ struct Session {
     requested: usize,
     probe: Option<Instant>,
     stable: String,
+    /// Ganho de «Melhorar gravações baixas», fixado na primeira fatia com voz e reaproveitado nas seguintes.
+    gain: Option<f32>,
 }
 
 /// The preview listens with the profile picked when the recording began.
 pub struct Preview {
     session: Arc<Mutex<Session>>,
     profile: DictationProfile,
+    boost: bool,
 }
 
 impl Preview {
-    pub fn new(profile: DictationProfile) -> Self {
-        Self { session: Arc::default(), profile }
+    pub fn new(profile: DictationProfile, boost: bool) -> Self {
+        Self { session: Arc::default(), profile, boost }
     }
 }
 
@@ -146,7 +149,16 @@ impl Preview {
                 Slice::Text { end, boundary } => {
                     let Some(permit) = Permit::try_acquire() else { return };
                     session.requested = end;
-                    (permit, samples[session.cursor..end].to_vec(), end, boundary)
+                    let mut pcm = samples[session.cursor..end].to_vec();
+                    if self.boost {
+                        if session.gain.is_none() {
+                            session.gain = speech::audio::quiet_voice_gain(&pcm);
+                        }
+                        if let Some(gain) = session.gain {
+                            pcm = speech::audio::apply_gain(&pcm, gain);
+                        }
+                    }
+                    (permit, pcm, end, boundary)
                 }
             }
         };

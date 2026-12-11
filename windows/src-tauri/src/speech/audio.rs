@@ -522,9 +522,159 @@ pub fn read_wav(path: &Path) -> std::io::Result<Vec<f32>> {
 }
 
 
+// ── Melhorar gravações baixas ─────────────────────────────────────────────
+// Política local e pura, usada só pelo ditado (prévia e transcrição final) quando
+// a preferência `boost_quiet` está ligada. Nunca toca o áudio de gravações,
+// reuniões, voz de agente nem o medidor do microfone.
+
+/// Ganho máximo: +20 dB.
+pub const BOOST_MAX_GAIN: f32 = 10.0;
+/// Teto de pico: -3 dBFS.
+pub const BOOST_CEILING: f32 = 0.707_945_8;
+/// Nível-alvo da voz (RMS, ~ -20 dBFS).
+const BOOST_TARGET_RMS: f32 = 0.1;
+/// Voz que já passa deste RMS (~ -26 dBFS) não é amplificada.
+const BOOST_LOUD_RMS: f32 = 0.05;
+/// Quadro abaixo deste RMS (~ -50 dBFS) é silêncio/ruído de fundo.
+const BOOST_FLOOR_RMS: f32 = 0.003;
+/// Quadros de 20 ms; é preciso ao menos 160 ms de voz para contar como fala.
+const BOOST_FRAME: usize = (SAMPLE_RATE as usize) / 50;
+const BOOST_MIN_VOICE_FRAMES: usize = 8;
+/// Ganhos abaixo disto não valem a mudança.
+const BOOST_MIN_GAIN: f32 = 1.12;
+
+/// O ganho que eleva a voz baixa, ou `None` quando não há o que fazer:
+/// entrada vazia, com NaN/infinito, silêncio, só um pico isolado ou voz que já é alta.
+/// Usa o percentil 95 do RMS dos quadros com voz (não o pico), então um clique não conta.
+pub fn quiet_voice_gain(samples: &[f32]) -> Option<f32> {
+    if samples.len() < BOOST_FRAME || samples.iter().any(|s| !s.is_finite()) {
+        return None;
+    }
+    let mut rms: Vec<f32> = Vec::new();
+    let mut peaks: Vec<f32> = Vec::new();
+    for frame in samples.chunks_exact(BOOST_FRAME) {
+        let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+        if level >= BOOST_FLOOR_RMS {
+            rms.push(level);
+            peaks.extend(frame.iter().map(|s| s.abs()));
+        }
+    }
+    if rms.len() < BOOST_MIN_VOICE_FRAMES {
+        return None;
+    }
+    rms.sort_by(|a, b| a.total_cmp(b));
+    peaks.sort_by(|a, b| a.total_cmp(b));
+    let voice = rms[(rms.len() - 1) * 95 / 100];
+    if voice >= BOOST_LOUD_RMS {
+        return None;
+    }
+    // O pico robusto (percentil 99,9) da voz limita o ganho antes do limitador.
+    let peak = peaks[(peaks.len() - 1) * 999 / 1000].max(1e-6);
+    let gain = (BOOST_TARGET_RMS / voice).min(BOOST_MAX_GAIN).min(BOOST_CEILING / peak);
+    (gain >= BOOST_MIN_GAIN).then_some(gain)
+}
+
+/// Aplica o ganho com um limitador suave: nenhuma amostra passa do teto e o tamanho não muda.
+pub fn apply_gain(samples: &[f32], gain: f32) -> Vec<f32> {
+    const KNEE: f32 = 0.5;
+    let gain = gain.clamp(1.0, BOOST_MAX_GAIN);
+    samples
+        .iter()
+        .map(|&s| {
+            if !s.is_finite() {
+                return 0.0;
+            }
+            let x = s * gain;
+            let a = x.abs();
+            if a <= KNEE {
+                x
+            } else {
+                let span = BOOST_CEILING - KNEE;
+                x.signum() * (KNEE + span * ((a - KNEE) / span).tanh()).min(BOOST_CEILING)
+            }
+        })
+        .collect()
+}
+
+/// A política inteira para um trecho completo (transcrição final). Sem o que fazer, devolve cópia idêntica.
+pub fn boost_quiet_voice(samples: &[f32]) -> Vec<f32> {
+    match quiet_voice_gain(samples) {
+        Some(gain) => apply_gain(samples, gain),
+        None => samples.to_vec(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quiet_tone(amp: f32, seconds: f32) -> Vec<f32> {
+        let n = (SAMPLE_RATE as f32 * seconds) as usize;
+        (0..n).map(|i| amp * (i as f32 * 0.17).sin()).collect()
+    }
+    fn peak(s: &[f32]) -> f32 {
+        s.iter().fold(0.0, |m, x| m.max(x.abs()))
+    }
+
+    #[test]
+    fn quiet_voice_is_raised_within_the_ceiling() {
+        let input = quiet_tone(0.02, 1.0);
+        let out = boost_quiet_voice(&input);
+        assert_eq!(out.len(), input.len());
+        assert!(peak(&out) > peak(&input) * 5.0);
+        assert!(peak(&out) <= BOOST_CEILING);
+        assert!(quiet_voice_gain(&input).unwrap() <= BOOST_MAX_GAIN);
+    }
+
+    #[test]
+    fn normal_audio_is_left_alone() {
+        let input = quiet_tone(0.5, 1.0);
+        assert_eq!(quiet_voice_gain(&input), None);
+        assert_eq!(boost_quiet_voice(&input), input);
+    }
+
+    #[test]
+    fn silence_and_noise_floor_are_left_alone() {
+        assert_eq!(boost_quiet_voice(&vec![0.0; 16_000]), vec![0.0; 16_000]);
+        let hiss = quiet_tone(0.001, 1.0);
+        assert_eq!(boost_quiet_voice(&hiss), hiss);
+    }
+
+    #[test]
+    fn empty_and_invalid_input_pass_through() {
+        assert!(boost_quiet_voice(&[]).is_empty());
+        let mut bad = quiet_tone(0.02, 1.0);
+        bad[100] = f32::NAN;
+        assert_eq!(quiet_voice_gain(&bad), None);
+        bad[100] = f32::INFINITY;
+        assert_eq!(quiet_voice_gain(&bad), None);
+    }
+
+    #[test]
+    fn an_isolated_spike_is_not_voice() {
+        let mut input = vec![0.0005; 16_000];
+        input[8_000] = 0.9;
+        assert_eq!(quiet_voice_gain(&input), None);
+        assert_eq!(boost_quiet_voice(&input), input);
+    }
+
+    #[test]
+    fn boosting_never_clips_even_with_peaks_inside_quiet_speech() {
+        let mut input = quiet_tone(0.02, 1.0);
+        input[4_000] = 0.6;
+        input[9_000] = -0.95;
+        let out = boost_quiet_voice(&input);
+        assert!(out.iter().all(|s| s.abs() <= BOOST_CEILING));
+        let forced = apply_gain(&quiet_tone(0.9, 0.5), BOOST_MAX_GAIN);
+        assert!(forced.iter().all(|s| s.abs() <= BOOST_CEILING));
+    }
+
+    #[test]
+    fn the_gain_is_stable_for_the_same_voice() {
+        let a = quiet_voice_gain(&quiet_tone(0.02, 1.0)).unwrap();
+        let b = quiet_voice_gain(&quiet_tone(0.02, 2.0)).unwrap();
+        assert!((a - b).abs() / a < 0.02);
+    }
 
     #[test]
     fn a_device_that_hangs_on_close_does_not_hold_the_caller() {

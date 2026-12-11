@@ -3,11 +3,11 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
-import { FlowBridge, type Replacement, type Snippet } from "../../core/flow";
+import { FlowBridge, type Replacement, type Snippet, type SnippetMode } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { emptyState } from "../hero";
 import { pageSave } from "../save";
-import { button, card, icon, iconButton, label } from "../ui";
+import { button, card, icon, iconButton, label, select } from "../ui";
 
 function newId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
@@ -111,14 +111,21 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   const formTitle = h("div", { style: "font:700 14px var(--font)" });
   const trigger = h("input", { class: "hub-input", placeholder: t("What you say, e.g. my signature") }) as HTMLInputElement;
   const text = h("textarea", { class: "hub-textarea", placeholder: t("The text Coucou pastes") }) as HTMLTextAreaElement;
+  const modeLabels: [SnippetMode, string][] = [["inside", "Dentro do ditado"], ["exact", "Só quando for a frase inteira"]];
+  let mode: SnippetMode = "inside";
+  const modeSelect = select(modeLabels, mode, (v) => { mode = v; });
   const cancel = button(t("Cancel"), () => edit(null));
   const saveButton = button(t("Save"), async () => {
     const tr = trigger.value.trim();
     const tx = text.value;
-    if (!tr || !tx.trim()) return;
+    if (!tr) {
+      await write(async () => { throw new Error("Escreva a frase que você vai dizer. Nada foi salvo."); });
+      return;
+    }
+    if (!tx.trim()) return;
     const next = editing
-      ? snippets.map((s) => (s.id === editing!.id ? { ...s, trigger: tr, text: tx } : s))
-      : [...snippets, { id: newId(), trigger: tr, text: tx }];
+      ? snippets.map((s) => (s.id === editing!.id ? { ...s, trigger: tr, text: tx, mode } : s))
+      : [...snippets, { id: newId(), trigger: tr, text: tx, mode }];
     if (await save(next)) edit(null);
   }, "primary");
   const edit = (s: Snippet | null) => {
@@ -126,9 +133,11 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     formTitle.textContent = s ? t("Edit the snippet") : t("New snippet");
     trigger.value = s?.trigger ?? "";
     text.value = s?.text ?? "";
+    mode = s?.mode ?? "inside";
+    modeSelect.value = mode;
     cancel.style.display = s ? "" : "none";
   };
-  page.append(card(formTitle, h("div", { class: "hub-row" }, h("span", { class: "hub-note", style: "width:80px", text: t("You say") }), trigger), text, h("div", { class: "hub-row", style: "justify-content:flex-end" }, cancel, saveButton)));
+  page.append(card(formTitle, h("div", { class: "hub-row" }, h("span", { class: "hub-note", style: "width:80px", text: t("You say") }), trigger), h("div", { class: "hub-row" }, h("span", { class: "hub-note", style: "width:80px", text: "Disparar" }), modeSelect), text, h("div", { class: "hub-row", style: "justify-content:flex-end" }, cancel, saveButton)));
   trigger.style.flex = "1";
   edit(null);
 
@@ -144,7 +153,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     }
     for (const s of snippets) {
       list.append(h("div", { class: "hub-list-row" },
-        h("div", { class: "grow" }, h("div", { style: "font:600 13.5px var(--font)", text: `« ${s.trigger} »` }), h("div", { class: "hub-snippet-text", text: s.text })),
+        h("div", { class: "grow" }, h("div", { style: "font:600 13.5px var(--font)", text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}` }), h("div", { class: "hub-snippet-text", text: s.text })),
         iconButton("pencil", t("Edit"), () => {
           edit(s);
           trigger.focus();

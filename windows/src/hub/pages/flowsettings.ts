@@ -60,21 +60,40 @@ function listenModels(ctx: HubContext, sub: { el: HTMLElement; seen: boolean; ha
   shared.subs.add(sub);
 }
 
+/** Copies the failed download's diagnostic text; the label says how it went. */
+function copyDiagnosticButton(text: string): HTMLButtonElement {
+  const copy: HTMLButtonElement = button("Copiar diagnóstico", () => {
+    navigator.clipboard?.writeText(text).then(
+      () => { copy.textContent = "Diagnóstico copiado"; },
+      () => { copy.textContent = "Não foi possível copiar"; },
+    );
+  }, "", true);
+  return copy;
+}
+
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(ctx: HubContext, onReady?: () => void, which: SpeechModelWeights = "parakeet"): HTMLElement {
   const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
   let confirming = false;
+  // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
+  let generation = 0;
   const draw = (models: ModelsStatus) => {
     clear(el);
+    const drawn = ++generation;
     const m = modelState(models, which);
     if (m.state === "missing") {
       el.append(button(t("Download"), () => void FlowBridge.download(which), "primary"));
     } else if (m.state === "downloading") {
       const bar = h("div", { class: "hub-progress" }, h("i", { style: `width:${Math.round(m.fraction * 100)}%` }));
       el.append(bar, h("span", { class: "hub-note", text: `${Math.round(m.fraction * 100)} %` }));
+      el.append(button("Cancelar download", () => void FlowBridge.cancelDownload(), "", true));
     } else if (m.state === "failed") {
       el.append(h("span", { class: "hub-note", text: m.error, title: m.error, style: "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }));
       el.append(button(t("Retry"), () => void FlowBridge.download(which)));
+      void FlowBridge.modelsDiagnostic().then((text) => {
+        if (!text || drawn !== generation) return;
+        el.append(copyDiagnosticButton(text));
+      });
     } else if (confirming) {
       el.append(
         button(t("Remove the models"), () => {
@@ -137,6 +156,30 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["bottom", t("Bottom")], ["bottom-left", t("Bottom-left")], ["bottom-right", t("Bottom-right")],
     ["left", t("Left")], ["right", t("Right")], ["top", "Em cima"], ["hidden", "Escondida"],
   ];
+  // The cancel key: a short list of keys that type nothing; a clash is refused with the reason.
+  const cancelKeys: [string, string][] = [
+    ["Escape", "Esc"], ["Pause", "Pause"], ["ScrollLock", "Scroll Lock"], ["ContextMenu", "Menu"],
+    ...Array.from({ length: 12 }, (_, i): [string, string] => [`F${i + 1}`, `F${i + 1}`]),
+  ];
+  const cancelKeyPicker = (): HTMLElement => {
+    const current = prefs.cancelKey ?? "Escape";
+    const message = h("span", { class: "hub-note", role: "alert", style: "color:#F7B32B" });
+    message.hidden = true;
+    const pick = select(cancelKeys.map(([id, text]) => [id, text] as [string, string]), current, (code) => {
+      void FlowBridge.checkCancelKey(code).then((problem) => {
+        if (problem) {
+          pick.value = current;
+          message.textContent = problem;
+          message.hidden = false;
+          return;
+        }
+        message.hidden = true;
+        void ctx.setPrefs((p) => (p.cancelKey = code));
+      });
+    });
+    pick.setAttribute("aria-label", "Tecla para cancelar o ditado");
+    return h("span", { class: "mascot-setting" }, pick, message);
+  };
   page.append(label(t("Keys")));
   const keysCard = card(
     row(t("Hold a key to dictate anywhere"), null, toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on)))),
@@ -171,7 +214,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(t("Paste the last dictation again"), t("When the words went to the wrong place."), button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true)),
     divider(),
-    row(t("Cancel a dictation"), null, keycap(t("Esc"))),
+    row("Tecla para cancelar o ditado",
+      "Só vale enquanto você dita. Alt+Tab e AltGr continuam funcionando. Não pode ser a mesma tecla do atalho de ditado nem de outro atalho do Lúmen.",
+      cancelKeyPicker()),
+    divider(),
+    row("Manter o texto ditado copiado",
+      prefs.keepDictatedCopied
+        ? "Depois de colar, o texto ditado fica na área de transferência. O que você tinha copiado antes não volta."
+        : "Desligado: depois de colar, o que você tinha copiado antes volta. Imagem e arquivos copiados não podem ser restaurados.",
+      toggle(prefs.keepDictatedCopied ?? false, (on) => void ctx.setPrefs((p) => (p.keepDictatedCopied = on)).then(() => ctx.navigate("flowsettings")))),
   );
   if (status.keys === "wayland") {
     keysCard.append(h("div", {
@@ -232,6 +283,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         toggle(prefs.muteOthers, (on) => void ctx.setPrefs((p) => (p.muteOthers = on)))),
     );
   }
+  micCard.append(
+    divider(),
+    row("Melhorar gravações baixas",
+      "Eleva só a voz baixa do ditado, até 20 dB e sem estourar o som. Nada é salvo e gravações, reuniões e o medidor ficam como estão.",
+      toggle(prefs.boostQuiet ?? false, (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)))),
+  );
   page.append(anchor("flow.permission", micCard));
 
   // ── Recognition ──

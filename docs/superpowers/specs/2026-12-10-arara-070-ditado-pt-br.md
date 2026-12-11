@@ -71,3 +71,11 @@ O agente deve fatiar a implementação por fase, com commits independentes. A au
 Consultar [Arara #146](https://github.com/davimatosms/Arara-voice/pull/146) e [#145](https://github.com/davimatosms/Arara-voice/pull/145). A história do fallback e da opção Vulkan é sobre os builds do Arara; não prova falha equivalente no Lúmen. Documentar requisitos reais de cada runtime do Lúmen e se fallback de CPU/GPU existe. Só propor alteração em PR separada se um ambiente compatível reproduzir crash ou uma opção for comprovadamente inócua. Testar no Intel Arc do Galaxy Book quando disponível; não esconder seletor de outro sistema nem desativar aceleração funcional.
 
 **PASS do estudo:** separado por engine/plataforma, com evidência ou marcação NOT RUN; comportamento existente preservado se não houver evidência. **FAIL:** incluir binário novo, prometer suporte, forçar GPU ou remover opção com base apenas nas notas do Arara.
+
+## Estado da fase 1 (áudio baixo)
+
+Implementada a função local `boost_quiet_voice` (`windows/src-tauri/src/speech/audio.rs`) e a preferência **Melhorar gravações baixas** (`boostQuiet`, OFF por padrão; JSON antigo sem o campo = OFF). Ganho até +20 dB, teto de pico -3 dBFS, decisão por RMS de quadros de 20 ms (percentil 95), com exigência de 160 ms de voz, o que descarta pico isolado, silêncio e entrada inválida; limitador suave; mesma duração. Vale só para a prévia (ganho fixado na primeira fatia com voz) e a transcrição final; gravações, reuniões, voz de agente e medidor ficam como estão.
+
+- **Testes unitários:** PASS (voz baixa sobe, áudio normal e silêncio intactos, NaN/vazio, pico isolado, sem clipping, mesma duração, ganho estável, padrão OFF).
+- **A/B de 30 trechos PT-BR (WER, saídas inventadas, p50/p95):** **NOT RUN**. Sem esse ensaio a opção **permanece OFF por padrão** e nada aqui é prova de benefício.
+- Piso (-50 dBFS), RMS alvo (-20 dBFS) e limite de voz já alta (-26 dBFS) são pontos de partida a calibrar com fixtures reais; **NOT RUN** em Parakeet, Whisper e Arara PT-BR no Galaxy Book.

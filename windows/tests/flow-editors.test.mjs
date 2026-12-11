@@ -247,3 +247,45 @@ test("choosing who cleans the words saves the engine and says where the text goe
   // The page's save error is a .hub-warn too; no warning may show for a connected engine.
   assert.ok(f.page.find(".hub-warn").every(e => e.style.display === "none" || e.textContent === ""));
 });
+
+test("S01: o modo de disparo da frase-atalho é escolhido, enviado e mostrado; arquivo antigo abre como 'dentro do ditado'", async t => {
+  const f = await fixture(t, snippetsPage);
+  assert.match(f.page.textContent, /Dentro do ditado/);
+  assert.doesNotMatch(f.page.querySelector(".hub-list-row").textContent, /só a frase inteira/);
+  const [trigger] = f.page.find("input");
+  const [text] = f.page.find("textarea");
+  const select = f.page.find("select")[0];
+  assert.equal(select.value, "inside");
+  trigger.value = "Prompt revisão";
+  text.value = "Linha 1\n\nLinha ã ç";
+  select.value = "exact";
+  select.fire("change");
+  button(f.page, "Save").fire("click");
+  await flush();
+  const sentSnippets = sent("flow_set_snippets").at(-1).snippets;
+  assert.equal(sentSnippets.length, 2);
+  assert.equal(sentSnippets[1].mode, "exact");
+  assert.equal(sentSnippets[1].text, "Linha 1\n\nLinha ã ç");
+  assert.equal(sentSnippets[0].mode ?? "inside", "inside");
+  assert.match(f.page.textContent, /só a frase inteira/);
+});
+
+test("S01: rejeição do backend (colisão ou gatilho vazio) mostra a mensagem em pt-BR e mantém o rascunho e a lista", async t => {
+  const f = await fixture(t, snippetsPage);
+  const [trigger] = f.page.find("input");
+  const [text] = f.page.find("textarea");
+  trigger.value = "assinatura";
+  text.value = "corpo";
+  f.write(async () => { throw new Error("A frase «assinatura» é igual à de outra frase-atalho exata. Nada foi salvo."); });
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(error(f.page).textContent, /Nada foi salvo/);
+  assert.equal(trigger.value, "assinatura");
+  assert.equal(f.data.snippets.length, 1);
+  trigger.value = "   ";
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.match(error(f.page).textContent, /Escreva a frase/);
+  assert.equal(f.data.snippets.length, 1);
+});

@@ -296,6 +296,89 @@ impl Combo {
     }
 }
 
+// ── Cancel key ────────────────────────────────────────────────────────────────
+
+/// The cancel key every profile had before it became a choice.
+pub const DEFAULT_CANCEL_KEY: &str = "Escape";
+
+/// Keys that may cancel a dictation: Esc, or a key with no character of its own,
+/// so that typing (and AltGr + letter) is never taken for a cancel.
+pub fn cancel_code_allowed(code: &str) -> bool {
+    code == "Escape"
+        || matches!(code, "Pause" | "ScrollLock" | "ContextMenu")
+        || code.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n))
+}
+
+/// Why a cancel key was refused (the text is what the settings show).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelKeyError {
+    NotAllowed,
+    SameAsDictation,
+    OwnShortcut(String),
+}
+
+impl CancelKeyError {
+    pub fn message(&self) -> String {
+        match self {
+            CancelKeyError::NotAllowed => "Essa tecla não pode cancelar: escolha Esc, Pause, Scroll Lock, Menu ou uma tecla F.".into(),
+            CancelKeyError::SameAsDictation => "Essa tecla já é usada no atalho do ditado: escolha outra para cancelar.".into(),
+            CancelKeyError::OwnShortcut(name) => format!("Essa tecla já é usada por outro atalho do Lúmen ({name}): escolha outra para cancelar."),
+        }
+    }
+}
+
+/// Checks a cancel key against the dictation shortcut (`dictation`, its codes)
+/// and the Lúmen shortcuts that hold keys of their own (`own`: name, codes).
+pub fn validate_cancel_key(code: &str, dictation: &[String], own: &[(&str, &[&str])]) -> Result<(), CancelKeyError> {
+    if !cancel_code_allowed(code) {
+        return Err(CancelKeyError::NotAllowed);
+    }
+    if dictation.iter().any(|c| c == code) {
+        return Err(CancelKeyError::SameAsDictation);
+    }
+    if let Some((name, _)) = own.iter().find(|(_, codes)| codes.contains(&code)) {
+        return Err(CancelKeyError::OwnShortcut((*name).to_string()));
+    }
+    Ok(())
+}
+
+/// The cancel key to use: the saved one if it is still valid, Esc otherwise
+/// (an old or hand-edited profile never ends up with no way to cancel).
+pub fn effective_cancel_key(saved: &str, dictation: &[String], own: &[(&str, &[&str])]) -> String {
+    if validate_cancel_key(saved, dictation, own).is_ok() {
+        saved.to_string()
+    } else {
+        DEFAULT_CANCEL_KEY.to_string()
+    }
+}
+
+/// Whether the cancel key, pressed now, cancels. Esc keeps cancelling whatever
+/// is held (as it always did). Any other key does not while Ctrl, Alt (AltGr
+/// included) or Win is held, unless that modifier is part of the dictation
+/// shortcut being held: Alt+Tab, AltGr+key and system shortcuts stay theirs.
+pub fn cancel_should_fire(cancel_code: &str, foreign_modifier_held: bool) -> bool {
+    cancel_code == DEFAULT_CANCEL_KEY || !foreign_modifier_held
+}
+
+/// Which dictations in flight still count. A cancel invalidates every token
+/// taken before it, so a slow transcription that finishes afterwards finds its
+/// token stale and delivers nothing.
+#[derive(Debug, Default)]
+pub struct CancelEpoch(std::sync::atomic::AtomicU64);
+
+impl CancelEpoch {
+    /// The token of a dictation that starts being written out now.
+    pub fn token(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    pub fn cancel_all(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn is_live(&self, token: u64) -> bool {
+        self.token() == token
+    }
+}
+
 /// Keys that, pressed and let go alone, open a menu: the left Alt (the app's
 /// menu bar) and the Windows keys (Start). The right Alt is AltGr and does not.
 pub fn is_menu_key(vk: u32) -> bool {
@@ -586,6 +669,64 @@ mod tests {
         assert_eq!(k.key_up(0.1), Action::Lock);
         assert_eq!(k.key_down(4.0), Action::Finish);
         assert_eq!(k.key_up(4.1), Action::None);
+        assert!(!k.is_active());
+    }
+
+    #[test]
+    fn the_cancel_key_is_esc_unless_a_valid_other_one_was_chosen() {
+        let alt: Vec<String> = vec!["AltLeft".into()];
+        assert_eq!(effective_cancel_key("Escape", &alt, &[]), "Escape");
+        assert_eq!(effective_cancel_key("F8", &alt, &[]), "F8");
+        // Hand-edited or conflicting: back to Esc.
+        assert_eq!(effective_cancel_key("KeyA", &alt, &[]), "Escape");
+        assert_eq!(effective_cancel_key("", &alt, &[]), "Escape");
+        let f8: Vec<String> = vec!["F8".into()];
+        assert_eq!(effective_cancel_key("F8", &f8, &[]), "Escape");
+    }
+
+    #[test]
+    fn a_cancel_key_that_clashes_is_refused_with_a_message() {
+        let combo: Vec<String> = vec!["AltLeft".into(), "F9".into()];
+        assert_eq!(validate_cancel_key("F9", &combo, &[]), Err(CancelKeyError::SameAsDictation));
+        assert!(CancelKeyError::SameAsDictation.message().contains("atalho do ditado"));
+        let own: [(&str, &[&str]); 1] = [("agente", &["F5"])];
+        assert_eq!(validate_cancel_key("F5", &combo, &own), Err(CancelKeyError::OwnShortcut("agente".into())));
+        assert!(validate_cancel_key("F5", &combo, &own).unwrap_err().message().contains("agente"));
+        // Letters and modifiers type or shift: not allowed.
+        assert_eq!(validate_cancel_key("KeyQ", &combo, &[]), Err(CancelKeyError::NotAllowed));
+        assert_eq!(validate_cancel_key("AltRight", &combo, &[]), Err(CancelKeyError::NotAllowed));
+        assert_eq!(validate_cancel_key("Tab", &combo, &[]), Err(CancelKeyError::NotAllowed));
+        assert_eq!(validate_cancel_key("F10", &combo, &[]), Ok(()));
+        assert_eq!(validate_cancel_key("Escape", &combo, &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_custom_cancel_key_leaves_system_shortcuts_alone() {
+        // Esc: as before. Another key: not with Ctrl/Alt/AltGr/Win held.
+        assert!(cancel_should_fire("Escape", true));
+        assert!(cancel_should_fire("F8", false));
+        assert!(!cancel_should_fire("F8", true));
+    }
+
+    #[test]
+    fn a_cancel_makes_a_late_transcription_stale() {
+        let epoch = CancelEpoch::default();
+        let first = epoch.token();
+        assert!(epoch.is_live(first));
+        epoch.cancel_all(); // the user cancels while the model is still writing
+        assert!(!epoch.is_live(first)); // its late result is dropped
+        let second = epoch.token(); // a new dictation after the cancel is fine
+        assert!(epoch.is_live(second));
+    }
+
+    #[test]
+    fn a_cancel_while_listening_still_works_with_the_state_machine() {
+        let mut k = KeyLogic::default();
+        k.key_down(0.0);
+        assert_eq!(k.key_up(1.0), Action::Finish);
+        assert_eq!(k.escape(), Action::None); // nothing listening: nothing to cancel here
+        k.lock();
+        assert_eq!(k.escape(), Action::Cancel);
         assert!(!k.is_active());
     }
 
