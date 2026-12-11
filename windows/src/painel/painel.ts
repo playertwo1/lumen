@@ -354,7 +354,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
   function rowsKey(rows: AgentRow[]): string {
     return rows
-      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.title, r.mood, r.activity.join("\u0001")].join("\u0002"))
+      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.title, r.mood, r.activity.join("\u0001"), r.activityTimes.join("\u0001"), r.endedAt].join("\u0002"))
       .join("\u0004");
   }
 
@@ -1209,7 +1209,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
     const proposal = st.proposals.find((p) => p.id === st.agentSelected) ?? null;
-    const detail = h("div", { class: "pn-pane pn-detail" });
+    const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
     if (row) detail.append(...agentDetail(row));
     else if (proposal) detail.append(...proposalDetail(proposal));
     else detail.append(empty(t("Choose a session.")));
@@ -1313,9 +1313,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return card;
   }
 
-  /** A bolinha colorida e o estado da sessão em palavras: precisa de você, perguntou algo, trabalhando, terminou. */
+  /**
+   * O humor da sessão só quando diz algo que a etiqueta do estado não diz: "Perguntou algo" (o turno
+   * terminou com uma pergunta, e a etiqueta diria só "Terminou"). Os outros repetiam a etiqueta.
+   */
   function moodTag(row: AgentRow): HTMLElement | null {
-    if (!row.mood) return null;
+    if (row.mood !== "asked") return null;
     return h("div", { class: `pn-mood ${row.mood}` }, h("span", { class: "pn-mood-dot" }), h("span", { text: MOOD_LABEL[row.mood] }));
   }
 
@@ -1331,6 +1334,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       out.push(h("div", { class: "pn-done" },
         h("div", { class: "pn-done-head" }, svg(ICONS.check, 22, { stroke: 2.6 }), h("span", { text: t("Session completed") })),
         row.finalLine ? h("div", { class: "pn-done-text", text: row.finalLine }) : null,
+        row.endedAt ? h("div", { class: "pn-done-at", text: t("Completed at {time}", { time: clock(row.endedAt) }) }) : null,
       ));
     }
     const steps = row.activity;
@@ -1340,7 +1344,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (steps.length === 0) activity.append(h("div", { class: "pn-small", text: t("No activity recorded yet.") }));
     else {
       const list = h("div", { class: "pn-steps" });
-      steps.forEach((s, i) => list.append(h("div", { class: i === steps.length - 1 && sessionStatus(row) === "working" ? "pn-step now" : "pn-step", text: s })));
+      steps.forEach((s, i) => {
+        const at = row.activityTimes[i] ?? null;
+        const step = h("div", { class: i === steps.length - 1 && sessionStatus(row) === "working" ? "pn-step now" : "pn-step" });
+        if (at !== null) step.append(h("span", { class: "pn-step-at", text: clock(at) }));
+        step.append(h("span", { class: "pn-step-text", text: s }));
+        list.append(step);
+      });
       activity.append(list);
     }
     out.push(activity);
@@ -1594,7 +1604,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void refresh();
       return;
     }
-    // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página.
+    // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
+    // abertura começa em Conversas, a aba padrão, e não na última usada.
+    area = "whatsapp";
     stopTimer();
     syncLiveTimer();
     markOpen(null);

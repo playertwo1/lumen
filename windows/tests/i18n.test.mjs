@@ -29,6 +29,7 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Completed at {time}",
   "My day",
   "Voice and dictation",
   "Automation",

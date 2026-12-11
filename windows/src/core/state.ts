@@ -59,6 +59,12 @@ export interface AgentTask {
    * `stepIndex` stops moving once it is full; this keeps counting.
    */
   stepSeq?: number;
+  /**
+   * When the island received each step (ms), parallel to `steps` and capped with it. Only
+   * `appendStep` keeps it; code that rewrites `steps` directly leaves the two out of step, and the
+   * big island then shows no time rather than a wrong one.
+   */
+  stepTimes?: number[];
   source: AgentSource;
   isIntegration: boolean;
   emote?: BotEmoteName | null;
@@ -533,8 +539,13 @@ class AppState {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) return;
     const newest = t.stepSeq ?? t.steps.length - 1;
+    // Times only stay meaningful while they line up with the steps.
+    const times = t.stepTimes && t.stepTimes.length === t.steps.length ? t.stepTimes : [];
     t.steps.push(step);
+    times.push(Date.now());
     if (t.steps.length > 20) t.steps.shift();
+    while (times.length > t.steps.length) times.shift();
+    t.stepTimes = times;
     t.stepIndex = t.steps.length - 1;
     t.stepSeq = newest + 1;
     this.notify();
@@ -628,6 +639,7 @@ class AppState {
       t.steps = [];
       t.stepIndex = 0;
       delete t.stepSeq;
+      delete t.stepTimes;
       t.pillBadge = null;
       t.finalLine = null;
       delete t.track;

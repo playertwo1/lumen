@@ -332,6 +332,7 @@ mod tests {
             "Session in progress",
             "Delegated session",
             "Session completed",
+            "Completed at {time}",
             "Ended with an error",
             "Interrupted",
             "Unknown state",

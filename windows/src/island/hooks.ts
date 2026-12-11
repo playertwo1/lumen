@@ -394,6 +394,7 @@ function clearSession(id: string) {
   t.steps = [];
   t.stepIndex = 0;
   delete t.stepSeq;
+  delete t.stepTimes;
   t.name = pillDefinition(id)?.name ?? t.name;
   t.pillBadge = null;
   t.sessionId = null;
@@ -411,7 +412,10 @@ function trackOf(id: string): SessionTrack | null {
 /** A turn starts or goes on: how the last one ended is no longer true. */
 function resetTurnEnd(id: string) {
   const track = trackOf(id);
-  if (track) track.turnEnd = null;
+  if (track) {
+    track.turnEnd = null;
+    track.turnEndAt = null;
+  }
 }
 
 /** The final message stays on the card until the next turn starts. */
@@ -798,6 +802,7 @@ function handleHook(island: Island, payload: HookPayload) {
       const stopTrack = trackOf(agentId);
       if (stopTrack) {
         stopTrack.turnEnd = payload.coucou_asks ? "asked" : "done";
+        stopTrack.turnEndAt = Date.now();
         stopTrack.needsTool = null;
         stopTrack.compacting = false;
       }

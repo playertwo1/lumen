@@ -64,7 +64,9 @@ const card = (over = {}) => ({
 const mailCard = (over = {}) =>
   card({ id: "fedcba9876543210", kind: "email", title: "Bruno Sintetico", summary: "Pede retorno do orçamento.", draft: null, status: "ready", mail: { sender: "Bruno Sintetico", subject: "Orçamento sintético" }, moveToken: "tok-m", ...over });
 
-test("a ilha grande ocupa 70 % da largura e 63 % da altura do monitor (a faixa pedida: 60 a 70 % e 55 a 65 %)", () => {
+test("a ilha grande ocupa 70 % da largura e 63 % da altura da área de trabalho (a faixa pedida: 60 a 70 % e 55 a 65 %)", () => {
+  // 1920 × 1080 com a barra de tarefas de 48 px: a área de trabalho é 1920 × 1032.
+  assert.deepEqual(core.bigShape({ width: 1920, height: 1032 }), { w: 1344, h: 650 });
   assert.deepEqual(core.bigShape({ width: 1920, height: 1080 }), { w: 1344, h: 680 });
   // 125 % e 150 % de escala do Windows: o monitor lógico é menor, a ilha acompanha.
   assert.deepEqual(core.bigShape({ width: 1536, height: 864 }), { w: 1075, h: 544 });
@@ -109,6 +111,44 @@ test("quem espera um cartão da ilha vem marcado e sobe na lista; o painel nunca
   assert.equal(codex.waitingTool, "Bash");
   assert.equal(codex.state, "approval");
   assert.ok(!JSON.stringify(rows).includes("rm -rf"), "o comando do cartão não vai ao painel");
+});
+
+test("a atividade leva a hora em que a ilha recebeu cada passo e a hora do fim do turno", () => {
+  const t0 = 1_700_000_000_000;
+  const rows = core.agentRows([
+    task({ steps: ["Sessão iniciada", "Lê · main.rs"], stepTimes: [t0, t0 + 60_000], state: "finished", track: { turnEnd: "done", turnEndAt: t0 + 120_000 } }),
+    // Passos gravados por outro caminho, sem horas alinhadas: nenhuma hora, nunca uma errada.
+    task({ id: "agent_cursor", name: "Cursor", steps: ["a", "b"], stepTimes: [t0] }),
+  ], null, []);
+  assert.deepEqual(rows[0].activityTimes, [t0, t0 + 60_000]);
+  assert.equal(rows[0].endedAt, t0 + 120_000);
+  assert.deepEqual(rows[1].activityTimes, [null, null]);
+  assert.equal(rows[1].endedAt, null);
+  // Só os últimos ACTIVITY_STEPS passos, com as horas deles.
+  const many = Array.from({ length: 9 }, (_, i) => `passo ${i}`);
+  const [long] = core.agentRows([task({ steps: many, stepTimes: many.map((_, i) => t0 + i) })], null, []);
+  assert.deepEqual(long.activity, many.slice(-core.ACTIVITY_STEPS));
+  assert.deepEqual(long.activityTimes, many.map((_, i) => t0 + i).slice(-core.ACTIVITY_STEPS));
+});
+
+test("appendStep guarda a hora de cada passo, com o mesmo limite dos passos, e recomeça se as listas divergirem", () => {
+  const before = State.tasks;
+  const x = task({ id: "agent_relogio", steps: [], stepTimes: undefined });
+  State.tasks = [x];
+  try {
+    for (let i = 0; i < 25; i++) State.appendStep("agent_relogio", `passo ${i}`);
+    assert.equal(x.steps.length, 20);
+    assert.equal(x.stepTimes.length, 20);
+    assert.ok(x.stepTimes.every((ms) => typeof ms === "number" && ms > 0));
+    // Alguém reescreve os passos direto: as horas antigas não valem mais.
+    x.steps = ["aviso"];
+    State.appendStep("agent_relogio", "novo");
+    assert.deepEqual(x.steps, ["aviso", "novo"]);
+    assert.equal(x.stepTimes.length, 1);
+    assert.equal(core.agentRows([x], null, [])[0].activityTimes[0], null);
+  } finally {
+    State.tasks = before;
+  }
 });
 
 test("as frases dos estados e do vazio estão em português", () => {
@@ -471,9 +511,9 @@ test("Agentes: estados escritos, atividade, permissão pendente com Aprovar e Ne
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   State.tasks = [
-    task({ id: "agent_claude", name: "Claude Code", steps: ["Sessão iniciada", "Arquivos analisados"] }),
+    task({ id: "agent_claude", name: "Claude Code", steps: ["Sessão iniciada", "Arquivos analisados"], stepTimes: [new Date(2026, 0, 28, 9, 17).getTime(), new Date(2026, 0, 28, 9, 18).getTime()] }),
     task({ id: "agent_codex", name: "Codex", state: "approval", steps: ["Lê · package.json"], sessionCwd: "C:\\sintetico\\oficina-digital" }),
-    task({ id: "agent_gemini", name: "Gemini CLI", state: "finished", steps: ["Leitura da pauta", "Resumo pronto"], finalLine: "Resumo gerado com 3 pontos principais.", sessionCwd: "C:\\sintetico\\pauta" }),
+    task({ id: "agent_gemini", name: "Gemini CLI", state: "finished", steps: ["Leitura da pauta", "Resumo pronto"], finalLine: "Resumo gerado com 3 pontos principais.", sessionCwd: "C:\\sintetico\\pauta", track: { turnEnd: "done", turnEndAt: new Date(2026, 0, 28, 9, 24).getTime() } }),
   ];
   State.pendingApproval = pending;
   const { painel, page, calls } = mount();
@@ -483,6 +523,8 @@ test("Agentes: estados escritos, atividade, permissão pendente com Aprovar e Ne
   let text = page.textContent;
   assert.match(text, /Sessões/);
   for (const word of ["Trabalhando", "Aguardando", "Terminou"]) assert.ok(text.includes(word), `estado escrito: ${word}`);
+  // O humor que só repete a etiqueta ("Precisa de você") saiu da linha e do detalhe.
+  assert.ok(!text.includes("Precisa de você"), "sem o humor repetido");
   // Quem espera abre selecionado e vem primeiro: Codex.
   assert.match(text, /Permissão solicitada/);
   assert.match(text, /npm test/);
@@ -503,12 +545,32 @@ test("Agentes: estados escritos, atividade, permissão pendente com Aprovar e Ne
   text = page.textContent;
   assert.match(text, /Atividade da sessão/);
   assert.match(text, /Arquivos analisados/);
+  // A hora em que a ilha recebeu cada passo.
+  assert.deepEqual(page.find(".pn-step-at").map((n) => n.textContent), ["09:17", "09:18"]);
   // Sessão concluída: o resultado quando há.
   page.find("button").find((b) => b.textContent.includes("Gemini CLI")).fire("click");
   text = page.textContent;
   assert.match(text, /Sessão concluída/);
   assert.match(text, /Resumo gerado com 3 pontos principais\./);
   assert.match(text, /Resumo pronto/);
+  assert.match(text, /Concluída às 09:24/);
+  // Sem hora alinhada, a atividade aparece sem hora (nunca uma hora errada).
+  assert.equal(page.find(".pn-step-at").length, 0);
+  painel.setShown(false);
+});
+
+test("Agentes: 'Perguntou algo' continua, porque a etiqueta diria só 'Terminou'", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  State.tasks = [task({ id: "agent_codex", name: "Codex", state: "finished", finalLine: "Qual pasta?", track: { turnEnd: "asked" } })];
+  State.pendingApproval = null;
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.match(page.textContent, /Perguntou algo/);
+  assert.match(page.textContent, /Terminou/);
   painel.setShown(false);
 });
 
@@ -533,6 +595,26 @@ test("uma pergunta do agente e a fila só têm 'Ver o cartão': o painel nunca d
   page.find("button").find((b) => b.textContent.includes("Cursor")).fire("click");
   assert.ok(!button(page, "Aprovar"), "na fila: sem Aprovar");
   assert.ok(!page.textContent.includes("rm -rf"), "o comando de quem está na fila não vai ao painel");
+  painel.setShown(false);
+});
+
+test("fechar e reabrir a ilha grande volta para Conversas, a aba padrão, mesmo depois de usar outra aba", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  State.tasks = [task({ id: "agent_codex", name: "Codex", state: "working" })];
+  const { painel } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  assert.equal(painel.area(), "agentes");
+  painel.setShown(false);
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.area(), "whatsapp");
+  painel.select("email");
+  painel.setShown(false);
+  painel.setShown(true);
+  assert.equal(painel.area(), "whatsapp");
   painel.setShown(false);
 });
 

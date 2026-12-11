@@ -9481,6 +9481,9 @@
     "Session completed": {
       "pt-BR": "Sessão concluída"
     },
+    "Completed at {time}": {
+      "pt-BR": "Concluída às {time}"
+    },
     "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.": {
       "pt-BR": "30 minutos antes de um compromisso da sua agenda, o Lumen manda as últimas mensagens com a pessoa, as tarefas ligadas e as promessas em aberto. É o único aviso que sai na hora, fora do silêncio."
     },

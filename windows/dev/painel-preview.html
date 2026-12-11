@@ -42,10 +42,12 @@
         { message: mm("2", "Davi Ramos", "davi@sintetico.test", "Revisão da pauta"), category: "informativo", recommend: "manter", reason: "Atualização do projeto" },
       ];
       window.__calls = [];
+      // Como o app: 70 % × 63 % da área de trabalho (a janela menos uma barra de tarefas de 48 px).
+      const big = () => { const h = innerHeight - 48; return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }; };
       window.__answers = {
         boot: { settings: { language: "pt-BR", activeIntegrations: ["agent_antigravity", "agent_codex", "integration_youtubemusic", "integration_mail"] }, cursorPoll: false },
-        painel_expandir: () => (window.__calls.push("painel_expandir"), { width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
-        painel_tamanho: () => ({ width: Math.round(innerWidth * 0.7), height: Math.round(innerHeight * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }),
+        painel_expandir: () => (window.__calls.push("painel_expandir"), big()),
+        painel_tamanho: () => big(),
         painel_recolher: () => (window.__calls.push("painel_recolher"), null),
         painel_board: () => board,
         painel_messages: () => ({ messages: msgs, more: "" }),
@@ -72,8 +74,9 @@
       const claude = byId("agent_claude-desktop"), codex = byId("agent_codex");
       claude.name = "Claude Code"; claude.state = "working"; claude.sessionId = "s-claude"; claude.sessionCwd = "C:\\projetos\\revisao-da-agenda";
       claude.steps = ["Sessão iniciada", "Arquivos analisados", "Verificando alterações"];
+      claude.stepTimes = [at(9, 17), at(9, 18), at(9, 21)];
       codex.state = "approval"; codex.sessionId = "s-codex"; codex.sessionCwd = "C:\\projetos\\oficina-digital"; codex.steps = ["Lê · package.json"];
-      const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais." };
+      const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais.", stepTimes: [at(9, 19), at(9, 24)], track: { turnEnd: "done", turnEndAt: at(9, 24) } };
       S.tasks.push(gemini);
       if (params.get("sem-permissao") === null) S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
       S.notify();

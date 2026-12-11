@@ -34,7 +34,10 @@ export interface BigSize {
   windowHeight: number;
 }
 
-/** O tamanho da forma num monitor de `monitor` px lógicos (o que o navegador de desenvolvimento usa, sem Rust). */
+/**
+ * O tamanho da forma numa área de trabalho de `monitor` px lógicos (o monitor sem a barra de tarefas;
+ * no navegador de desenvolvimento, sem Rust, a janela). O app usa `island::big_size`, a mesma conta.
+ */
 export function bigShape(monitor: { width: number; height: number }): { w: number; h: number } {
   return { w: Math.round(monitor.width * BIG_W_SHARE), h: Math.round(monitor.height * BIG_H_SHARE) };
 }
@@ -430,6 +433,10 @@ export interface AgentRow {
   folder: string | null;
   /** Os últimos passos da sessão, do mais antigo ao mais novo. */
   activity: string[];
+  /** A hora (ms) em que a ilha recebeu cada passo de `activity`; null quando ela não sabe. */
+  activityTimes: (number | null)[];
+  /** A hora (ms) em que a ilha viu o turno terminar, se terminou. */
+  endedAt: number | null;
   /** O título da conversa (do Claude Code ou do Codex); sem ele, a pasta. */
   title: string | null;
   /** Precisa de você, perguntou algo, trabalhando ou terminou (session-mood.ts). */
@@ -453,6 +460,18 @@ function stepText(step: string, steps: readonly string[]): string | null {
   return diff ? t("Edited {file}", { file: diff.filename }) : (lastTextStep(steps) ?? null);
 }
 
+/** Os últimos passos em palavras, cada um com a hora em que a ilha o recebeu (null sem hora alinhada). */
+function activityOf(task: AgentTask): { text: string; at: number | null }[] {
+  const times = task.stepTimes && task.stepTimes.length === task.steps.length ? task.stepTimes : null;
+  const from = Math.max(0, task.steps.length - ACTIVITY_STEPS);
+  const out: { text: string; at: number | null }[] = [];
+  for (let i = from; i < task.steps.length; i++) {
+    const text = stepText(task.steps[i], task.steps);
+    if (text) out.push({ text, at: times ? times[i] : null });
+  }
+  return out;
+}
+
 function doingOf(task: AgentTask): string | null {
   const last = task.steps[task.steps.length - 1];
   return last === undefined ? null : stepText(last, task.steps);
@@ -473,6 +492,7 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
     const ask = waitingFor(task.id);
     const active = task.state !== "idle" || task.steps.length > 0 || !!task.sessionId || !!ask || !!task.finalLine;
     if (!active) continue;
+    const activity = activityOf(task);
     rows.push({
       id: task.id,
       name: task.name,
@@ -484,7 +504,9 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
       waitingTool: ask && !ask.questions ? ask.tool || null : null,
       canOpen: !!task.sessionId || task.id === CLAUDE_DESKTOP_ID,
       folder: folderName(task.sessionCwd),
-      activity: task.steps.slice(-ACTIVITY_STEPS).map((s) => stepText(s, task.steps)).filter((s): s is string => !!s),
+      activity: activity.map((a) => a.text),
+      activityTimes: activity.map((a) => a.at),
+      endedAt: task.track?.turnEndAt ?? null,
       title: task.track?.title ?? null,
       mood: sessionMood({ state: ask ? (ask.questions ? "question" : "approval") : task.state, waiting: !!ask, track: task.track }),
     });
