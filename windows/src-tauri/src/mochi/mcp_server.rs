@@ -21,6 +21,7 @@ use tokio::sync::watch;
 
 use super::approval_bridge::TauriApprovalRequester;
 use super::permissions::{ApprovalRequester, DefaultDenyRequester};
+use super::registry::RiskLevel;
 use super::MochiRuntime;
 
 pub const MCP_ENDPOINT_FILE_NAME: &str = "mochi-mcp-endpoint.json";
@@ -29,6 +30,30 @@ pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_AUTH_LINE_BYTES: usize = 4 * 1024;
 const MAX_RPC_LINE_BYTES: usize = 1024 * 1024;
+
+/// Ferramentas que só leem e nunca mudam nada no computador, na conta ou em arquivos. Só elas ganham
+/// `readOnlyHint: true` no `tools/list`, e só quando o risco do registro é baixo. Entram:
+/// - `ping`: diagnóstico local, não toca em nada;
+/// - `tarefas_buscar`: lista as tarefas abertas na memória, sem gravar;
+/// - `ler_tela`: lista janelas e controles acessíveis, sem clicar nem digitar;
+/// - `ler_mais`: devolve outra página de um resultado já guardado na memória.
+///
+/// Ficam de fora `ler_pagina` (abre uma aba no navegador do dono), `apps`, `janelas`, `audio`,
+/// `brilho` e `midia` (mudam o estado do sistema) e `tarefas_propor` e `propor_rotina` (gravam uma
+/// proposta pendente). Na dúvida, a ferramenta fica fora da lista.
+const SOMENTE_LEITURA: &[&str] = &["ping", "tarefas_buscar", "ler_tela", "ler_mais"];
+
+/// Anotações MCP de uma ferramenta, derivadas só do risco fixo do registro (nunca de quem chama).
+/// Alto: destrutiva. Médio: não só leitura, mas não destrutiva. Baixo: só leitura se estiver em
+/// `SOMENTE_LEITURA`; senão, como médio.
+fn anotacoes(id: &str, risk: RiskLevel) -> Value {
+    match risk {
+        RiskLevel::High => json!({ "readOnlyHint": false, "destructiveHint": true }),
+        RiskLevel::Medium => json!({ "readOnlyHint": false, "destructiveHint": false }),
+        RiskLevel::Low if SOMENTE_LEITURA.contains(&id) => json!({ "readOnlyHint": true }),
+        RiskLevel::Low => json!({ "readOnlyHint": false, "destructiveHint": false }),
+    }
+}
 
 /// Metadados de descoberta local gravados atomicamente enquanto o servidor está ativo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -529,10 +554,12 @@ async fn dispatch_rpc_request(
                 .list_available(&super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await)
                 .into_iter()
                 .map(|desc| {
+                    let annotations = anotacoes(&desc.id, desc.risk);
                     json!({
                         "name": desc.id,
                         "description": desc.description,
                         "inputSchema": desc.input_schema,
+                        "annotations": annotations,
                     })
                 })
                 .collect();
@@ -919,6 +946,7 @@ mod tests {
         assert_eq!(nomes, if cfg!(windows) { vec!["bloquear_tela", "ping"] } else { vec!["ping"] });
         let ping = tools.iter().find(|t| t["name"] == "ping").unwrap();
         assert!(ping["inputSchema"].is_object());
+        assert_eq!(ping["annotations"]["readOnlyHint"], true);
 
         handle.shutdown();
     }
@@ -1311,6 +1339,18 @@ mod tests {
         let lista = rpc_roundtrip(&mut reader, &mut writer, json!({ "jsonrpc": "2.0", "id": 90, "method": "tools/list" })).await;
         let nomes: Vec<&str> = lista["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
         assert!(nomes.contains(&"j11_baixa") && !nomes.contains(&crate::delegar::ID), "{nomes:?}");
+        // As anotações saem do risco do registro: a alta é destrutiva, a média não.
+        let anotacao = |nome: &str| {
+            lista["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == nome)
+                .map(|t| t["annotations"].clone())
+                .unwrap()
+        };
+        assert_eq!(anotacao("j11_alta")["destructiveHint"], true);
+        assert_eq!(anotacao("j11_media")["destructiveHint"], false);
         let resp = rpc_roundtrip(
             &mut reader,
             &mut writer,
@@ -1321,5 +1361,23 @@ mod tests {
         assert_eq!(pedidos.lock().unwrap().len(), 3, "nenhum clique foi pedido para uma ferramenta que o CLI não enxerga");
 
         handle.shutdown();
+    }
+
+    #[test]
+    fn anotacoes_seguem_o_risco_do_registro_e_a_lista_so_leitura() {
+        // Alto: sempre destrutiva, mesmo que o id esteja na lista de leitura.
+        assert_eq!(anotacoes("ping", RiskLevel::High), json!({ "readOnlyHint": false, "destructiveHint": true }));
+        assert_eq!(anotacoes("desligar", RiskLevel::High), json!({ "readOnlyHint": false, "destructiveHint": true }));
+        // Médio: não só leitura e não destrutiva.
+        assert_eq!(anotacoes("janelas", RiskLevel::Medium), json!({ "readOnlyHint": false, "destructiveHint": false }));
+        // Baixo na lista: só leitura.
+        assert_eq!(anotacoes("ping", RiskLevel::Low), json!({ "readOnlyHint": true }));
+        assert_eq!(anotacoes("tarefas_buscar", RiskLevel::Low), json!({ "readOnlyHint": true }));
+        // Baixo fora da lista: não é anotada como leitura.
+        assert_eq!(anotacoes("apps", RiskLevel::Low), json!({ "readOnlyHint": false, "destructiveHint": false }));
+        // Ferramentas que mudam algo nunca entram na lista de leitura.
+        for id in ["ler_pagina", "apps", "janelas", "audio", "brilho", "midia", "tarefas_propor", "propor_rotina"] {
+            assert!(!SOMENTE_LEITURA.contains(&id), "{id} muda algo e não pode ser só leitura");
+        }
     }
 }
