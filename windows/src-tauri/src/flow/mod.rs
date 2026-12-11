@@ -62,6 +62,25 @@ pub enum KeyEvent {
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
+    /// A cancel makes every dictation still being written out stale (nothing is pasted late).
+    epoch: logic::CancelEpoch,
+}
+
+/// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
+fn own_shortcuts() -> Vec<(&'static str, &'static [&'static str])> {
+    vec![("Controle do PC", agente::CODES), ("clicar através da ilha", &crate::click_hold::CODES)]
+}
+
+/// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
+fn effective_cancel_key(prefs: &Prefs) -> String {
+    logic::effective_cancel_key(&prefs.cancel_key, &prefs.key.codes(&prefs.key_combo), &own_shortcuts())
+}
+
+fn apply_cancel_key(prefs: &Prefs) {
+    #[cfg(windows)]
+    os::set_cancel_key(&effective_cancel_key(prefs));
+    #[cfg(not(windows))]
+    let _ = prefs;
 }
 
 struct Running {
@@ -122,7 +141,7 @@ fn is_terminal(id: &str) -> bool {
 pub fn setup(app: &AppHandle) {
     // Sound left muted by a Coucou that quit while listening comes back.
     hush::setup();
-    let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None) });
+    let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None), epoch: logic::CancelEpoch::default() });
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
@@ -160,6 +179,7 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
         return;
     }
     let prefs = flow.store.lock_or_recover().prefs.clone();
+    apply_cancel_key(&prefs);
     let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
     let listener: Option<Box<dyn std::any::Any + Send>> = match os::keys_supported() {
         Ok(()) => match os::listen(&prefs.key.codes(&prefs.key_combo), tx.clone()) {
@@ -253,7 +273,16 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 logic.key_up(secs(at))
             }
             Some((KeyEvent::Other, _)) => logic.other_key(),
-            Some((KeyEvent::Escape, _)) => logic.escape(),
+            Some((KeyEvent::Escape, _)) => {
+                // The cancel key also ends a dictation already being written out, but only while there is one.
+                let action = logic.escape();
+                if action == Action::None && pending.load(Ordering::SeqCst) > 0 {
+                    user_cancel(&app, &flow);
+                    Action::Cancel
+                } else {
+                    action
+                }
+            }
             Some((KeyEvent::HandsFree, _)) => {
                 if logic.is_active() {
                     Action::None
@@ -281,6 +310,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Some((KeyEvent::Cancel, _)) => {
                 logic.reset();
+                user_cancel(&app, &flow);
                 Action::Cancel
             }
             None => logic.tick(secs(Instant::now())),
@@ -317,8 +347,16 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Action::Lock => pill::update(&app, |s| s.phase = "locked".into()),
             Action::Cancel => {
+                // Dropping it stops the microphone and the live preview; the pill goes back to rest
+                // (the preview's text and a "thinking" dot included).
+                if matches!(received, Some((KeyEvent::Escape, _))) && listening.is_some() {
+                    user_cancel(&app, &flow);
+                }
                 drop(listening.take());
-                pill::update(&app, |s| s.phase = "idle".into());
+                pill::update(&app, |s| {
+                    s.phase = "idle".into();
+                    s.live_preview = None;
+                });
             }
             Action::Finish => {
                 if let Some(l) = listening.take() {
@@ -368,6 +406,18 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         }
     }
     pill::update(&app, |s| s.phase = "idle".into());
+}
+
+/// The user cancelled (the cancel key or the pill's ✕): whatever was heard and is still being written
+/// out is dropped, so nothing is pasted afterwards. Text already delivered to an app stays there.
+fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
+    flow.epoch.cancel_all();
+    pill::update(app, |s| {
+        if s.phase == "thinking" {
+            s.phase = "idle".into();
+        }
+        s.live_preview = None;
+    });
 }
 
 /// Opens the microphone. None (and the pill says why) when it can't.
@@ -476,9 +526,11 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
+    // Taken now: a cancel from here on makes this dictation stale.
+    let token = flow.epoch.token();
     pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile);
+        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile, token);
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
         }
@@ -498,21 +550,26 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
-fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile) -> Result<(), String> {
+fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile, token: u64) -> Result<(), String> {
     let started = Instant::now();
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(app, "download", "#3B9EFF", "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento.".into(), None, 8);
         return Err("the voice model is not loaded".into());
     };
+    // Cancelled while the model was writing: the late text is dropped, with no notice.
+    if !flow.epoch.is_live(token) {
+        crate::log::line("flow: cancelled before delivery");
+        return Ok(());
+    }
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
         pill::announce(app, "mic", "#F7B32B", "Não entendi nada. Fale mais perto do microfone.".into(), None, 6);
         return Ok(());
     }
-    let (prepared, style, cleanup, engine, words, key) = {
+    let (prepared, style, cleanup, engine, words, key, keep_dictated) = {
         let store = flow.store.lock_or_recover();
         let app_id = front.map(|(id, _)| id.as_str());
-        (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo))
+        (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo), store.prefs.keep_dictated_copied)
     };
     let mut written = prepared.text.clone();
     if profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
@@ -528,21 +585,41 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
     let target = front.map(|(id, _)| id.as_str());
-    let delivery = paste::deliver(&mut paste::SystemEnv { keys: &key }, &final_text, terminal, target, window);
+    let cancelled = || !flow.epoch.is_live(token);
+    let (delivery, restore) = paste::deliver_ex(
+        &mut paste::SystemEnv { keys: &key, cancelled: Some(&cancelled) },
+        &final_text, terminal, target, window, keep_dictated,
+    );
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste {delivery:?} {restore:?}"));
+    // Cancelled: nothing was pasted and nothing is recorded or announced.
+    if delivery == paste::Delivery::Cancelled {
+        return Ok(());
+    }
     let outcome = match delivery {
         paste::Delivery::Sent => paste::Outcome::Pasted,
         paste::Delivery::ClipboardFailed => paste::Outcome::Failed,
         _ => paste::Outcome::Copied,
     };
-    // Phase codes only: no text, title or clipboard content in the log.
-    crate::log::line(format!("flow: paste {delivery:?}"));
     let entry = {
         let mut store = flow.store.lock_or_recover();
         store.record(&final_text, front.map(|(_, n)| n.as_str()), seconds, store::today(), store::now_ms())
     };
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
     match outcome {
-        paste::Outcome::Pasted => {}
+        paste::Outcome::Pasted => {
+            // Never say the old clipboard came back when it could not (image, files).
+            if restore == paste::Restore::Unsupported {
+                pill::announce(
+                    app,
+                    "clipboard",
+                    "#F7B32B",
+                    "O que estava copiado antes (imagem ou arquivos) não pôde ser restaurado: o texto ditado ficou na área de transferência.".into(),
+                    None,
+                    8,
+                );
+            }
+        }
         paste::Outcome::Copied => {
             pill::update(app, |s| s.phase = "copied".into());
             pill::rest_after(app, "copied", 1800);
@@ -612,8 +689,10 @@ pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> Flow
 }
 
 #[tauri::command]
-pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
+pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) {
     let flow = flow.inner().clone();
+    // A cancel key that clashes (or a hand-edited one) falls back to Esc.
+    prefs.cancel_key = effective_cancel_key(&prefs);
     let before = {
         let mut store = flow.store.lock_or_recover();
         let before = store.prefs.clone();
@@ -624,6 +703,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
         }
         before
     };
+    apply_cancel_key(&prefs);
     pill::update(&app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
@@ -656,6 +736,13 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
         agente::sincronizar(&app);
     }
     let _ = app.emit("flow-prefs", &prefs);
+}
+
+/// Tests a cancel key against the dictation shortcut in use: the message to show, or None when it is fine.
+#[tauri::command]
+pub fn flow_check_cancel_key(flow: State<Arc<Flow>>, code: String) -> Option<String> {
+    let prefs = flow.store.lock_or_recover().prefs.clone();
+    logic::validate_cancel_key(&code, &prefs.key.codes(&prefs.key_combo), &own_shortcuts()).err().map(|e| e.message())
 }
 
 #[tauri::command]

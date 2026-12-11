@@ -137,6 +137,30 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["bottom", t("Bottom")], ["bottom-left", t("Bottom-left")], ["bottom-right", t("Bottom-right")],
     ["left", t("Left")], ["right", t("Right")], ["top", "Em cima"], ["hidden", "Escondida"],
   ];
+  // The cancel key: a short list of keys that type nothing; a clash is refused with the reason.
+  const cancelKeys: [string, string][] = [
+    ["Escape", "Esc"], ["Pause", "Pause"], ["ScrollLock", "Scroll Lock"], ["ContextMenu", "Menu"],
+    ...Array.from({ length: 12 }, (_, i): [string, string] => [`F${i + 1}`, `F${i + 1}`]),
+  ];
+  const cancelKeyPicker = (): HTMLElement => {
+    const current = prefs.cancelKey ?? "Escape";
+    const message = h("span", { class: "hub-note", role: "alert", style: "color:#F7B32B" });
+    message.hidden = true;
+    const pick = select(cancelKeys.map(([id, text]) => [id, text] as [string, string]), current, (code) => {
+      void FlowBridge.checkCancelKey(code).then((problem) => {
+        if (problem) {
+          pick.value = current;
+          message.textContent = problem;
+          message.hidden = false;
+          return;
+        }
+        message.hidden = true;
+        void ctx.setPrefs((p) => (p.cancelKey = code));
+      });
+    });
+    pick.setAttribute("aria-label", "Tecla para cancelar o ditado");
+    return h("span", { class: "mascot-setting" }, pick, message);
+  };
   page.append(label(t("Keys")));
   const keysCard = card(
     row(t("Hold a key to dictate anywhere"), null, toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on)))),
@@ -171,7 +195,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(t("Paste the last dictation again"), t("When the words went to the wrong place."), button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true)),
     divider(),
-    row(t("Cancel a dictation"), null, keycap(t("Esc"))),
+    row("Tecla para cancelar o ditado",
+      "Só vale enquanto você dita. Alt+Tab e AltGr continuam funcionando. Não pode ser a mesma tecla do atalho de ditado nem de outro atalho do Lúmen.",
+      cancelKeyPicker()),
+    divider(),
+    row("Manter o texto ditado copiado",
+      prefs.keepDictatedCopied
+        ? "Depois de colar, o texto ditado fica na área de transferência. O que você tinha copiado antes não volta."
+        : "Desligado: depois de colar, o que você tinha copiado antes volta. Imagem e arquivos copiados não podem ser restaurados.",
+      toggle(prefs.keepDictatedCopied ?? false, (on) => void ctx.setPrefs((p) => (p.keepDictatedCopied = on)).then(() => ctx.navigate("flowsettings")))),
   );
   if (status.keys === "wayland") {
     keysCard.append(h("div", {

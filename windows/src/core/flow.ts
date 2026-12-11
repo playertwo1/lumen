@@ -55,6 +55,10 @@ export interface FlowPrefs {
   muteOthers: boolean;
   /** One short press of the key starts hands-free dictation, instead of two. */
   oneTapHandsFree: boolean;
+  /** KeyboardEvent.code of the key that cancels a dictation; "Escape" by default. */
+  cancelKey?: string;
+  /** After pasting, keep the dictated text on the clipboard instead of restoring the previous one. */
+  keepDictatedCopied?: boolean;
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
@@ -343,6 +347,8 @@ export const FlowBridge = {
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
   pasteAgain: () => call<void>("flow_paste_again"),
+  /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
+  checkCancelKey: (code: string) => call<string | null>("flow_check_cancel_key", { code }),
   download: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_download", { model }),
   removeModels: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_remove", { model }),
 
