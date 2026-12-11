@@ -3,11 +3,13 @@
 //! versão e relata "ausente" sem travar. Nada daqui escreve no registro (`log`): o que o adaptador lê da
 //! tela só segue para quem pediu a leitura.
 //!
-//! Interface usada (agent-desktop 1.3.x): `version`, `list-windows [--app N] [--timeout-ms MS]` e
+//! Interface usada (agent-desktop 1.3 em diante, série 1; recomendada a 1.4.1): `version`, `list-windows [--app N] [--timeout-ms MS]` e
 //! `snapshot --app N [--window-id ID] [-i] --compact [--timeout-ms MS]`. Cada resposta é um envelope JSON
-//! `{"ok":bool,"data":...|"error":{"code":...}}`. Os comandos de ação (M5.4) são só `click REF`,
+//! `{"ok":bool,"data":...|"error":{"code":...}}`; da 1.4.0 em diante o envelope (2.7) traz também
+//! `disposition.delivery` (no erro e no `data` das ações), que diz se a entrada chegou ao aplicativo. Os comandos de ação (M5.4) são só `click REF`,
 //! `set-value REF --stdin` e, quando a acessibilidade não oferece o gesto, `--headed type REF --stdin` e
-//! `--headed click REF`; só `agir` os monta, e só `acao.rs` chama `agir`.
+//! `--headed click REF`; na 1.4.1, antes do `--headed`, `type REF --stdin` sem foco (Edit nativo ou valor
+//! vazio, lido de volta pelo programa). Só `agir` os monta, e só `acao.rs` chama `agir`.
 //!
 //! Os testes usam um `Processo` e um `Localizador` falsos: nada toca a tela de verdade.
 
@@ -49,19 +51,49 @@ pub enum ErroAdaptador {
     /// A saída não é o envelope esperado.
     SaidaInvalida,
     CodigoDeSaida(i32),
-    /// O Agent Desktop recusou, com este código (por exemplo `PERM_DENIED`).
-    Recusou(String),
+    /// O Agent Desktop recusou, com este código (por exemplo `PERM_DENIED`) e o que ele disse da entrega.
+    Recusou(String, Entrega),
     Falha(String),
 }
 
+/// O que a recusa diz sobre a entrega (`error.disposition.delivery`, 1.4.0 em diante).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entrega {
+    /// `not_delivered`: nada chegou ao aplicativo; tentar de outro jeito não duplica nada.
+    NaoEntregue,
+    /// `delivery_uncertain`, `delivered_unverified` ou `delivered_verified`: pode ter chegado.
+    PodeTerChegado,
+    /// Sem `disposition` (1.3.x) ou com um valor que o Lumen não conhece.
+    Desconhecida,
+}
+
+impl Entrega {
+    fn de(v: Option<&Value>) -> Self {
+        match v.and_then(|d| d.pointer("/disposition/delivery")).and_then(Value::as_str) {
+            Some("not_delivered") => Entrega::NaoEntregue,
+            Some("delivery_uncertain" | "delivered_unverified" | "delivered_verified") => Entrega::PodeTerChegado,
+            _ => Entrega::Desconhecida,
+        }
+    }
+}
+
 impl ErroAdaptador {
+    /// Uma recusa sem `disposition` (como a da 1.3.x).
+    pub fn recusou(codigo: &str) -> Self {
+        Self::Recusou(codigo.to_string(), Entrega::Desconhecida)
+    }
+
     pub fn explicacao(&self) -> String {
         match self {
             Self::Ausente => "o Agent Desktop não está instalado neste computador".into(),
             Self::Incompativel(v) => format!("a versão {v} do Agent Desktop não é compatível (preciso da 1.3 ou mais nova da série 1)"),
             Self::SaidaInvalida => "o Agent Desktop respondeu algo que não entendo".into(),
             Self::CodigoDeSaida(c) => format!("o Agent Desktop terminou com erro (código {c})"),
-            Self::Recusou(c) => format!("o Agent Desktop recusou ({c})"),
+            Self::Recusou(c, _) => match c.as_str() {
+                "TREE_TOO_LARGE" => "a janela tem controles demais para ler de uma vez".into(),
+                "TEXT_DROPPED" => "parte do texto não chegou ao campo".into(),
+                _ => format!("o Agent Desktop recusou ({c})"),
+            },
             Self::Falha(m) => format!("o Agent Desktop não respondeu: {m}"),
         }
     }
@@ -81,6 +113,20 @@ pub fn versao_compativel(v: &str) -> bool {
     matches!((partes.next(), partes.next()), (Some(Ok(1)), Some(Ok(m))) if m >= 3)
 }
 
+/// A 1.4.1 digita sem foco no Windows (`type` sem `--headed`, lido de volta pelo programa).
+pub fn digita_sem_foco(v: &str) -> bool {
+    let mut partes = v.trim().split('.').map(|p| p.parse::<u32>().ok());
+    match (partes.next().flatten(), partes.next().flatten(), partes.next().flatten().unwrap_or(0)) {
+        (Some(1), Some(m), p) => m > 4 || (m == 4 && p >= 1),
+        _ => false,
+    }
+}
+
+/// O programa leu o efeito da ação de volta (`data.disposition.delivery = delivered_verified`, 1.4.0 em diante).
+pub fn efeito_lido_pelo_programa(data: &Value) -> bool {
+    data.pointer("/disposition/delivery").and_then(Value::as_str) == Some("delivered_verified")
+}
+
 /// O corpo `data` de um envelope bem-sucedido.
 pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroAdaptador> {
     let v: Result<Value, _> = serde_json::from_str(saida.texto.trim());
@@ -89,7 +135,7 @@ pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroAdaptador> {
         // Um erro do próprio programa vem com o código dele; senão fica o código de saída.
         if let Some(c) = parsed.as_ref().and_then(|p| p.pointer("/error/code")).and_then(Value::as_str) {
             if !c.is_empty() && c.len() <= 40 && c.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_') {
-                return Err(ErroAdaptador::Recusou(c.to_string()));
+                return Err(ErroAdaptador::Recusou(c.to_string(), Entrega::de(parsed.as_ref().and_then(|p| p.get("error")))));
             }
         }
         return Err(ErroAdaptador::CodigoDeSaida(saida.codigo.unwrap_or(-1)));
@@ -99,7 +145,8 @@ pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroAdaptador> {
         Some(true) => p.get("data").cloned().ok_or(ErroAdaptador::SaidaInvalida),
         Some(false) => {
             let c = p.pointer("/error/code").and_then(Value::as_str).unwrap_or("?");
-            Err(ErroAdaptador::Recusou(c.chars().filter(|ch| ch.is_ascii_uppercase() || *ch == '_').take(40).collect()))
+            let entrega = Entrega::de(p.get("error"));
+            Err(ErroAdaptador::Recusou(c.chars().filter(|ch| ch.is_ascii_uppercase() || *ch == '_').take(40).collect(), entrega))
         }
         None => Err(ErroAdaptador::SaidaInvalida),
     }
@@ -436,10 +483,38 @@ mod tests {
         let falha = Ok(Saida { codigo: Some(3), texto: "lixo".into() });
         assert_eq!(conectar(&exe(), &Fake::novo(vec![falha])).err(), Some(ErroAdaptador::CodigoDeSaida(3)));
         let com_erro = Ok(Saida { codigo: Some(1), texto: r#"{"ok":false,"error":{"code":"PERM_DENIED"}}"#.into() });
-        assert_eq!(conectar(&exe(), &Fake::novo(vec![com_erro])).err(), Some(ErroAdaptador::Recusou("PERM_DENIED".into())));
+        assert_eq!(conectar(&exe(), &Fake::novo(vec![com_erro])).err(), Some(ErroAdaptador::recusou("PERM_DENIED")));
         // Código 0 mas ok:false também é recusa.
         let recusa = ok(r#"{"ok":false,"error":{"code":"WINDOW_NOT_FOUND"}}"#);
-        assert_eq!(conectar(&exe(), &Fake::novo(vec![recusa])).err(), Some(ErroAdaptador::Recusou("WINDOW_NOT_FOUND".into())));
+        assert_eq!(conectar(&exe(), &Fake::novo(vec![recusa])).err(), Some(ErroAdaptador::recusou("WINDOW_NOT_FOUND")));
+    }
+
+    #[test]
+    fn a_recusa_da_1_4_traz_a_entrega() {
+        let com = |d: &str| Saida { codigo: Some(1), texto: format!(r#"{{"ok":false,"error":{{"code":"POLICY_DENIED","disposition":{{"delivery":"{d}","retry":"x"}}}}}}"#) };
+        assert_eq!(ler_envelope(&com("not_delivered")).err(), Some(ErroAdaptador::Recusou("POLICY_DENIED".into(), Entrega::NaoEntregue)));
+        for d in ["delivery_uncertain", "delivered_unverified", "delivered_verified"] {
+            assert_eq!(ler_envelope(&com(d)).err(), Some(ErroAdaptador::Recusou("POLICY_DENIED".into(), Entrega::PodeTerChegado)), "{d}");
+        }
+        assert_eq!(ler_envelope(&com("novo_valor")).err(), Some(ErroAdaptador::recusou("POLICY_DENIED")));
+        // Código 0 com ok:false também lê a entrega.
+        let zero = ok(r#"{"ok":false,"error":{"code":"TEXT_DROPPED","disposition":{"delivery":"delivered_unverified"}}}"#).unwrap();
+        assert_eq!(ler_envelope(&zero).err(), Some(ErroAdaptador::Recusou("TEXT_DROPPED".into(), Entrega::PodeTerChegado)));
+        assert!(ErroAdaptador::recusou("TREE_TOO_LARGE").explicacao().contains("controles demais"));
+        assert!(ErroAdaptador::recusou("TEXT_DROPPED").explicacao().contains("parte do texto"));
+    }
+
+    #[test]
+    fn digitar_sem_foco_so_a_partir_da_1_4_1_e_efeito_lido() {
+        for v in ["1.4.1", "1.4.2", "1.5.0", "1.10.0"] {
+            assert!(digita_sem_foco(v), "{v}");
+        }
+        for v in ["1.3.1", "1.4.0", "1.4", "2.0.0", "abc", ""] {
+            assert!(!digita_sem_foco(v), "{v}");
+        }
+        assert!(efeito_lido_pelo_programa(&serde_json::json!({"disposition": {"delivery": "delivered_verified"}})));
+        assert!(!efeito_lido_pelo_programa(&serde_json::json!({"disposition": {"delivery": "delivered_unverified"}})));
+        assert!(!efeito_lido_pelo_programa(&serde_json::json!({})));
     }
 
     #[test]
