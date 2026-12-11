@@ -133,10 +133,14 @@ export interface Replacement {
   to: string;
 }
 
+/** Quando a frase-atalho dispara; ausente (arquivo antigo) = "inside". */
+export type SnippetMode = "inside" | "exact";
+
 export interface Snippet {
   id: string;
   trigger: string;
   text: string;
+  mode?: SnippetMode;
 }
 
 export interface AppStyle {
