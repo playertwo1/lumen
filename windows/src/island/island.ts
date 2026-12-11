@@ -440,6 +440,7 @@ export class Island {
       },
       closePainel: () => this.closePainel(),
       showCardFor: (pillId) => this.showCardFor(pillId),
+      openChat: () => this.openChatFromPainel(),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
@@ -1438,6 +1439,20 @@ export class Island {
     this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
     this.collapse();
     State.view = State.defaultView();
+  }
+
+  /**
+   * "Pergunte ao Lumen" no painel: o painel encolhe como o Esc faz (a janela volta depois da animação,
+   * ver syncPainelWindow) e a ilha abre a vista do chat pelo mesmo caminho do atalho "Abrir o chat"
+   * (forceHome e expand). A vista `prompt` põe o foco no campo ao abrir.
+   */
+  openChatFromPainel() {
+    if (State.mode !== "expanded" || State.view !== "painel") return;
+    State.lastActivity = performance.now();
+    this.painelPinned = false;
+    this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.fsm.forceHome();
+    this.expand("prompt");
   }
 
   /** The display changed under an open panel (another scale, another place): the same panel, resized. */
