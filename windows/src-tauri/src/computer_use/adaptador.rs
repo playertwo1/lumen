@@ -3,6 +3,9 @@
 //! versão e relata "ausente" sem travar. Nada daqui escreve no registro (`log`): o que o adaptador lê da
 //! tela só segue para quem pediu a leitura.
 //!
+//! O Lumen leva o agent-desktop 1.4.1 (Apache-2.0) no instalador, ao lado do executável, e o usa primeiro;
+//! depois procura no PATH e na pasta global do npm. Ainda aceita a 1.3 em diante (série 1).
+//!
 //! Interface usada (agent-desktop 1.3 em diante, série 1; recomendada a 1.4.1): `version`, `list-windows [--app N] [--timeout-ms MS]` e
 //! `snapshot --app N [--window-id ID] [-i] --compact [--timeout-ms MS]`. Cada resposta é um envelope JSON
 //! `{"ok":bool,"data":...|"error":{"code":...}}`; da 1.4.0 em diante o envelope (2.7) traz também
@@ -329,19 +332,22 @@ fn nome_exe_npm() -> &'static str {
     if cfg!(target_arch = "aarch64") { "agent-desktop-win32-arm64.exe" } else { "agent-desktop-win32-x64.exe" }
 }
 
-/// PATH primeiro; depois o executável que o pacote npm global guarda em `node_modules`.
-pub fn localizar_em(path_var: Option<&std::ffi::OsStr>, appdata: Option<&Path>) -> Option<PathBuf> {
+/// Ordem: a cópia embutida na pasta do executável do Lumen (`app_dir`, onde o instalador a deixa);
+/// depois o PATH; por fim o executável que o pacote npm global guarda em `node_modules`.
+pub fn localizar_em(app_dir: Option<&Path>, path_var: Option<&std::ffi::OsStr>, appdata: Option<&Path>) -> Option<PathBuf> {
+    let embutido = app_dir.map(|d| d.join(nome_exe()));
     let no_path = path_var.into_iter().flat_map(std::env::split_paths).map(|d| d.join(nome_exe()));
     let npm = appdata
         .filter(|_| cfg!(windows))
         .map(|d| d.join("npm").join("node_modules").join("agent-desktop").join("bin").join(nome_exe_npm()));
-    no_path.chain(npm).find(|p| p.is_file())
+    embutido.into_iter().chain(no_path).chain(npm).find(|p| p.is_file())
 }
 
 impl Localizador for LocalizadorReal {
     fn executavel(&self) -> Option<PathBuf> {
+        let app_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
         let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-        localizar_em(std::env::var_os("PATH").as_deref(), appdata.as_deref())
+        localizar_em(app_dir.as_deref(), std::env::var_os("PATH").as_deref(), appdata.as_deref())
     }
 }
 
@@ -593,14 +599,65 @@ mod tests {
         assert!(!j[2].minimizada && j[2].em_foco == Some(true) && j[2].elevada);
     }
 
+    /// Uma pasta temporária, só deste teste, que some ao fim dele (mesmo se o teste falhar).
+    struct Pasta(PathBuf);
+    impl Pasta {
+        fn nova(nome: &str, com_exe: bool) -> Self {
+            let dir = std::env::temp_dir().join(format!("lumen-cu-loc-{nome}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            if com_exe {
+                std::fs::write(dir.join(nome_exe()), b"").unwrap();
+            }
+            Pasta(dir)
+        }
+    }
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn localiza_no_path_e_na_pasta_do_npm_nunca_o_cmd() {
-        let dir = std::env::temp_dir().join(format!("lumen-cu-loc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(localizar_em(Some(dir.as_os_str()), None), None);
-        std::fs::write(dir.join(nome_exe()), b"").unwrap();
-        assert_eq!(localizar_em(Some(dir.as_os_str()), None), Some(dir.join(nome_exe())));
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn localiza_no_path_e_nunca_o_cmd() {
+        let vazia = Pasta::nova("vazia", false);
+        assert_eq!(localizar_em(None, Some(vazia.0.as_os_str()), None), None);
+        let com = Pasta::nova("path", true);
+        assert_eq!(localizar_em(None, Some(com.0.as_os_str()), None), Some(com.0.join(nome_exe())));
+        // O .cmd do npm nunca é o alvo: só o executável de verdade.
+        let cmd = Pasta::nova("so-cmd", false);
+        std::fs::write(cmd.0.join("agent-desktop.cmd"), b"").unwrap();
+        assert_eq!(localizar_em(None, Some(cmd.0.as_os_str()), None), None);
+    }
+
+    #[test]
+    fn a_copia_embutida_vence_o_path() {
+        let app = Pasta::nova("app-com", true);
+        let path = Pasta::nova("path-com", true);
+        assert_eq!(localizar_em(Some(app.0.as_path()), Some(path.0.as_os_str()), None), Some(app.0.join(nome_exe())));
+    }
+
+    #[test]
+    fn sem_copia_embutida_usa_o_path() {
+        let app = Pasta::nova("app-sem", false);
+        let path = Pasta::nova("path-sem", true);
+        assert_eq!(localizar_em(Some(app.0.as_path()), Some(path.0.as_os_str()), None), Some(path.0.join(nome_exe())));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sem_embutida_nem_path_usa_a_pasta_do_npm() {
+        let app = Pasta::nova("app-npm", false);
+        let path = Pasta::nova("path-npm", false);
+        let appdata = Pasta::nova("appdata-npm", false);
+        let bin = appdata.0.join("npm").join("node_modules").join("agent-desktop").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(nome_exe_npm()), b"").unwrap();
+        let achado = localizar_em(Some(app.0.as_path()), Some(path.0.as_os_str()), Some(appdata.0.as_path()));
+        assert_eq!(achado, Some(bin.join(nome_exe_npm())));
+        // E com a cópia embutida ou o PATH presentes, o npm perde para eles.
+        std::fs::write(path.0.join(nome_exe()), b"").unwrap();
+        assert_eq!(localizar_em(Some(app.0.as_path()), Some(path.0.as_os_str()), Some(appdata.0.as_path())), Some(path.0.join(nome_exe())));
     }
 
     #[test]

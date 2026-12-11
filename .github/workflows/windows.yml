@@ -57,6 +57,12 @@ jobs:
       - name: Build the hook for Rust tests
         run: cargo build --release -p coucou-hook
 
+      # The installer carries the Agent Desktop 1.4.1 (Apache-2.0), and the
+      # Tauri build script checks that its resources exist. The script checks the SHA-256.
+      - name: Fetch the Agent Desktop for the installer
+        shell: pwsh
+        run: ./scripts/fetch-agent-desktop.ps1
+
       - name: Test the app
         run: npm test
 

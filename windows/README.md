@@ -412,8 +412,9 @@ Ao passar o mouse na pílula, o botão de raio da barra do ditado troca para a b
 
 ## Controle do PC (Lumen, Windows)
 
-O Lumen pode ler, clicar e digitar em aplicativos que você autorizar, pela acessibilidade do Windows, usando o [Agent Desktop](https://github.com/lahfir/agent-desktop) (instalado à parte; sem ele nada é tentado). Tudo vem **desligado**:
+O Lumen pode ler, clicar e digitar em aplicativos que você autorizar, pela acessibilidade do Windows, usando o [Agent Desktop](https://github.com/vercel-labs/agent-desktop) 1.4.1, que o instalador do Lumen leva junto (sem ele nada é tentado). Tudo vem **desligado**:
 
+- **Licença do Agent Desktop.** É software de terceiros, da Vercel Labs, sob a licença Apache-2.0, sem alterações. O instalador traz a licença em `licenses/agent-desktop-LICENSE.txt`. O script `scripts/fetch-agent-desktop.ps1` baixa o pacote oficial e só aceita o SHA-256 fixado no próprio script.
 - **Chave geral.** Em **Ajustes → Controle do PC**, "Pode controlar este PC" começa desligada e pede uma confirmação ao ligar. Desligar vale na hora, até no meio de uma sequência.
 - **Lista de aplicativos.** Começa vazia. Aplicativo fora da lista é recusado com explicação; só você acrescenta nomes.
 - **Só no chat do Lumen.** A ferramenta `agir_na_tela` (risco médio) mostra no cartão todos os passos, de 1 a 8, com o texto inteiro que será digitado, e só age depois do seu clique. Se você escolher "Sempre permitir", ela passa a agir nos apps da lista sem perguntar de novo, mas a chave geral, a lista e os bloqueios continuam valendo. Ela não existe para os agentes externos (MCP) nem para as rotinas.
@@ -458,8 +459,8 @@ O botão **Pausar**, no chat do Lumen, e o item **Pausa** da bandeja cortam de u
 
 ### Problemas comuns
 
-- **"O Agent Desktop (ou o Agent Browser) não está instalado".** Eles são instalados à parte e o Lumen só os localiza (no `PATH` e na pasta global do npm). Sem eles, a leitura e a ação na tela ou na web respondem com esse aviso e o resto do chat continua funcionando.
-- **"A versão ... não é compatível".** O Lumen conhece o Agent Desktop 1.3 em diante (série 1) e o Agent Browser 0.42 em diante (série 0). Atualize o programa.
+- **"O Agent Desktop (ou o Agent Browser) não está instalado".** O Agent Desktop vem no instalador, ao lado do `Lumen.exe`; se faltar, o Lumen procura no `PATH` e na pasta global do npm. O Agent Browser continua instalado à parte e o Lumen só o localiza (no `PATH` e na pasta global do npm). Sem eles, a leitura e a ação na tela ou na web respondem com esse aviso e o resto do chat continua funcionando.
+- **"A versão ... não é compatível".** O Lumen leva o Agent Desktop 1.4.1 e ainda aceita a 1.3 em diante (série 1); o Agent Browser precisa ser da 0.42 em diante (série 0). Atualize o programa.
 - **"O Agent Browser está instalado, mas falta o navegador dele".** Rode `agent-browser install` uma vez.
 - **Site ou aplicativo recusado "fora da lista".** É o esperado: só você acrescenta nomes em **Ajustes → Navegação web** e **Ajustes → Controle do PC**.
 - **Depois de uma queda ou de fechar o app à força.** Nada é retomado sozinho: pedidos de aprovação pendentes somem, e tarefas e cartões de ação que estavam no meio ficam como "indeterminado" ou "expirado". Você decide se pede de novo.
@@ -498,6 +499,7 @@ C++"). WebView2 ships with Windows 10/11.
 ```powershell
 cd windows
 npm install
+pwsh -File scripts/fetch-agent-desktop.ps1   # baixa o Agent Desktop 1.4.1 que o instalador leva (uma vez)
 npm run tauri dev      # live-reloading development build
 npm run pack           # builds the installer and drops it in windows/release/
 ```

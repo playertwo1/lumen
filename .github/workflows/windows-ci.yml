@@ -68,5 +68,11 @@ jobs:
       - name: Build the relay
         run: cargo build --release -p coucou-hook
 
+      # The Agent Desktop 1.4.1 that the installer carries (see windows.yml); the
+      # build script needs it too. The script checks the SHA-256 before using it.
+      - name: Fetch the Agent Desktop for the installer
+        shell: pwsh
+        run: ./scripts/fetch-agent-desktop.ps1
+
       - name: Rust tests
         run: cargo test --workspace --locked
