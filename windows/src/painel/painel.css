@@ -838,12 +838,13 @@
     grid-template-columns: 140px minmax(0, 1fr) 300px;
   }
 
+  /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
   .pn-tabs {
-    gap: 8px;
+    gap: 6px;
   }
 
   .pn-tab {
-    padding: 8px 16px;
+    padding: 8px 12px;
     font-size: 13px;
   }
 
@@ -1577,4 +1578,155 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Meu dia (aba-dia.ts): as linhas da agenda, das pendências e das tarefas, o campo da Nova tarefa e a
+   proposta. Cada linha é um cartão baixo; o destaque da agenda é o fundo um pouco mais claro. */
+.pn-dia-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 14px;
+}
+
+/* O título e o subtítulo quebram em linhas em vez de cortar (o compromisso, o prazo, a coluna). */
+.pn-dia-row .pn-row-title,
+.pn-dia-row .pn-row-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* O Pergunte ao Lumen e os atalhos, dentro da Nova tarefa: botões comuns, em linha, que quebram. */
+.pn-dia-acts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+/* A coluna da direita: a Nova tarefa com o tamanho do que tem; a lista de tarefas toma o resto e rola. */
+.pn-dia .pn-col > .pn-dia-nova {
+  flex: none;
+}
+
+.pn-dia .pn-col > .pn-dia-tarefas {
+  flex: 1 1 0;
+  /* Com a coluna rolada, a lista tem de mostrar umas três tarefas (a Nova tarefa pode passar da altura). */
+  min-height: 240px;
+}
+
+/* A regra das colunas (.pn-col > .pn-list .pn-rows) deixa a lista visível; aqui ela tem de rolar. */
+.pn .pn-dia .pn-col > .pn-dia-tarefas .pn-dia-lista {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-task-create {
+  padding: 0 8px;
+}
+
+.pn-dia-row.on {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pn-dia-row .pn-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pn-dia-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pn-dia-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.pn-dia-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: 400 15px var(--font);
+}
+
+.pn-dia-input:focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+
+.pn-dia-prop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 8px 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* O círculo de concluir: 20 px, borda de 1,5 px; o ✓ verde só aparece ao passar o mouse (ou focar). */
+.pn-check {
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: var(--green-2);
+  cursor: pointer;
+}
+
+.pn-check svg {
+  opacity: 0;
+}
+
+.pn-check:hover,
+.pn-check:focus-visible {
+  border-color: var(--green-2);
+}
+
+.pn-check:hover svg,
+.pn-check:focus-visible svg {
+  opacity: 1;
+}
+
+.pn-check:focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+
+/* "Adiar 1 h": discreto e transparente; só fica nítido ao passar o mouse sobre a linha ou focar o botão. */
+.pn-dia-snooze {
+  opacity: 0.35;
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.pn-dia-row:hover .pn-dia-snooze,
+.pn-dia-snooze:focus-visible {
+  opacity: 1;
+}
+
+/* O "Ver todas" das tarefas, à direita do título. */
+.pn-dia .pn-pane-head .pn-pane-head-act {
+  margin-left: auto;
 }

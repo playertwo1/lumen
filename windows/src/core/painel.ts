@@ -13,9 +13,9 @@ import type { AgentTask, ApprovalInfo } from "./state";
 import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
-/** As áreas do painel, na ordem das abas. */
-export type PainelArea = "whatsapp" | "email" | "agentes" | "github";
-export const AREAS: PainelArea[] = ["whatsapp", "email", "agentes", "github"];
+/** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
+export type PainelArea = "dia" | "whatsapp" | "email" | "agentes" | "github";
+export const AREAS: PainelArea[] = ["dia", "whatsapp", "email", "agentes", "github"];
 
 /** O que o painel mostra do quadro: conversas, e-mails e sessões delegadas nas colunas abertas (`is_shown_kind` no Rust). */
 export const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
@@ -647,15 +647,16 @@ export function tagsByMail(items: readonly ClassifiedMail[]): Map<string, Triage
   return new Map(items.map((item) => [mailKey(senderName(item.message), item.message.subject), triageTag(item)]));
 }
 
-/** Os três contadores da faixa Hoje: conversas esperando você (cartões que pedem resposta e não lidas da ligação), e-mails não lidos e agentes que precisam de você. */
+/** Os contadores da faixa Hoje: conversas esperando você (cartões que pedem resposta e não lidas da ligação), e-mails não lidos, agentes que precisam de você e tarefas de hoje (atrasadas e de hoje). */
 export interface HojeCounts {
   conversas: number;
   emails: number;
   agentes: number;
+  tarefas: number;
 }
 
-export function hojeCounts(waiting: number, unreadChats: number, unreadMails: number, needing: number): HojeCounts {
-  return { conversas: waiting + unreadChats, emails: unreadMails, agentes: needing };
+export function hojeCounts(waiting: number, unreadChats: number, unreadMails: number, needing: number, tasks = 0): HojeCounts {
+  return { conversas: waiting + unreadChats, emails: unreadMails, agentes: needing, tarefas: tasks };
 }
 
 export type PainelResult<T> = AskResult<T>;
