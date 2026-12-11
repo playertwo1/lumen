@@ -796,6 +796,17 @@ pub fn flow_models_remove(app: AppHandle, model: Option<String>) {
     speech::remove(&app, model.as_deref().unwrap_or("parakeet"));
 }
 
+#[tauri::command]
+pub fn flow_models_cancel() {
+    speech::cancel_download();
+}
+
+/// Copyable text about the last failed model download, without URL, query, credentials or user path.
+#[tauri::command]
+pub fn flow_models_diagnostic() -> Option<String> {
+    speech::download_diagnostic()
+}
+
 // ── The pill's page ───────────────────────────────────────────────────────────
 
 #[tauri::command]
