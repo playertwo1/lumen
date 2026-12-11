@@ -164,6 +164,7 @@ Só voltam com um caso de uso real e o escopo escolhido pelo dono. O registro co
 - **Ensinar rotina por demonstração:** só se "salvar como rotina" não bastar num caso real; gravar só eventos de acessibilidade, sem vídeo, tela nem texto digitado.
 - **Ponte AG-UI (OpenBot, PR #24 fechado):** só se um agente externo precisar mostrar estado no Hub.
 - **Carregar as ferramentas aos poucos (L-LE2):** só se a medição mostrar ganho com a lista de ferramentas atual.
+- **Estudo do OpenBot de 2026-12-11** ([spec](superpowers/specs/2026-12-11-estudo-openbot-assistente.md)): candidatos esperando a escolha do dono. Avisos com "Útil" e "Não foi útil", "Avisar mesmo assim", pausa sozinha e "Testar" vigia (depois do CP6); rotina por frase e fila no chat próprio (depois do CP9); "só nesta conversa" e anotações MCP de risco; trazer memória de outro assistente (pela J13.4).
 - **OpenBot 01, consulta real** a um repositório público pelo cliente GitHub existente, sem chamadas em segundo plano.
 
 ## Feito e arquivado
