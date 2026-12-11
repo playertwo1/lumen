@@ -30,6 +30,7 @@ pub mod wayland;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
+use crate::sync_ext::LockExt;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -71,7 +72,7 @@ struct Running {
 
 impl Flow {
     fn send(&self, event: KeyEvent) {
-        if let Some(r) = self.running.lock().unwrap().as_ref() {
+        if let Some(r) = self.running.lock_or_recover().as_ref() {
             let _ = r.tx.send((event, Instant::now()));
         }
     }
@@ -124,7 +125,7 @@ pub fn setup(app: &AppHandle) {
     let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None) });
     app.manage(flow.clone());
     pill::setup(app);
-    let prefs = flow.store.lock().unwrap().prefs.clone();
+    let prefs = flow.store.lock_or_recover().prefs.clone();
     speech::set_dictation_model(prefs.speech_model == "whisper");
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
@@ -154,11 +155,11 @@ fn key_id(key: logic::FlowKey, combo: &[String]) -> String {
 }
 
 fn enable(app: &AppHandle, flow: &Arc<Flow>) {
-    let mut running = flow.running.lock().unwrap();
+    let mut running = flow.running.lock_or_recover();
     if running.is_some() {
         return;
     }
-    let prefs = flow.store.lock().unwrap().prefs.clone();
+    let prefs = flow.store.lock_or_recover().prefs.clone();
     let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
     let listener: Option<Box<dyn std::any::Any + Send>> = match os::keys_supported() {
         Ok(()) => match os::listen(&prefs.key.codes(&prefs.key_combo), tx.clone()) {
@@ -189,7 +190,7 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
 }
 
 fn disable(app: &AppHandle, flow: &Arc<Flow>) {
-    let running = flow.running.lock().unwrap().take();
+    let running = flow.running.lock_or_recover().take();
     if let Some(r) = running {
         let _ = r.tx.send((KeyEvent::Quit, Instant::now()));
     }
@@ -248,7 +249,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             Some((KeyEvent::Down, at)) => logic.key_down(secs(at)),
             Some((KeyEvent::Up, at)) => {
                 // Read at each release, so a change in the settings needs no restart of the keyboard hook.
-                logic.one_tap = flow.store.lock().unwrap().prefs.one_tap_hands_free;
+                logic.one_tap = flow.store.lock_or_recover().prefs.one_tap_hands_free;
                 logic.key_up(secs(at))
             }
             Some((KeyEvent::Other, _)) => logic.other_key(),
@@ -329,7 +330,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         }
         // Ten minutes heard: the dictation ends there and is written out, with a notice,
         // instead of listening on while nothing more is kept.
-        if listening.as_ref().is_some_and(|l| take_is_full(l.take.lock().unwrap().samples.len())) {
+        if listening.as_ref().is_some_and(|l| take_is_full(l.take.lock_or_recover().samples.len())) {
             logic.reset();
             if let Some(l) = listening.take() {
                 finish(&app, &flow, l, pending.clone());
@@ -344,14 +345,14 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 speech::preload_profile(l.profile);
             }
             let preview_enabled = {
-                let store = flow.store.lock().unwrap();
+                let store = flow.store.lock_or_recover();
                 store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden
             };
             if !preview_enabled && l.preview.take().is_some() {
                 pill::update(&app, |s| s.live_preview = None);
             }
             let levels = {
-                let take = l.take.lock().unwrap();
+                let take = l.take.lock_or_recover();
                 if pending.load(Ordering::Relaxed) == 0 {
                     if let Some(preview) = &l.preview {
                         preview.tick(&app, &take.samples);
@@ -372,7 +373,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     let (profile, mic) = {
-        let store = flow.store.lock().unwrap();
+        let store = flow.store.lock_or_recover();
         (DictationProfile::from_pref(&store.prefs.speech_model), store.prefs.mic.clone())
     };
     if !speech::profile_ready(profile) {
@@ -391,7 +392,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
     let capture = audio::Capture::start(source, move |samples| {
-        let mut t = sink_take.lock().unwrap();
+        let mut t = sink_take.lock_or_recover();
         // Ten minutes at most: a dictation left open by mistake stops growing
         // (and the loop in `run` ends it).
         if !take_is_full(t.samples.len()) {
@@ -411,7 +412,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 s.live_preview = None;
             });
             let (quiet, preview) = {
-                let store = flow.store.lock().unwrap();
+                let store = flow.store.lock_or_recover();
                 (store.prefs.mute_others, cfg!(windows) && store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden)
             };
             Some(Listening {
@@ -450,7 +451,7 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
     let (samples, peak) = {
-        let mut t = l.take.lock().unwrap();
+        let mut t = l.take.lock_or_recover();
         (std::mem::take(&mut t.samples), t.peak)
     };
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
@@ -509,14 +510,14 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
         return Ok(());
     }
     let (prepared, style, cleanup, engine, words, key) = {
-        let store = flow.store.lock().unwrap();
+        let store = flow.store.lock_or_recover();
         let app_id = front.map(|(id, _)| id.as_str());
         (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo))
     };
     let mut written = prepared.text.clone();
     if profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         let app_name = front.map(|(_, n)| n.clone());
-        let settings = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        let settings = app.state::<crate::Shared>().settings.lock_or_recover().clone();
         let cleaned = tauri::async_runtime::block_on(cleanup::clean(&prepared.text, style, app_name.as_deref(), &words, engine, &settings));
         if text::keeps_marks(&cleaned, &prepared.snippets) {
             written = cleaned;
@@ -536,7 +537,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste {delivery:?}"));
     let entry = {
-        let mut store = flow.store.lock().unwrap();
+        let mut store = flow.store.lock_or_recover();
         store.record(&final_text, front.map(|(_, n)| n.as_str()), seconds, store::today(), store::now_ms())
     };
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
@@ -561,7 +562,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
 
 /// "Paste again": the last dictation, in the app in front now.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock().unwrap().last_text() else { return };
+    let Some(text) = flow.store.lock_or_recover().last_text() else { return };
     let front = os::foreground_app();
     let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
     if paste::paste(&text, terminal) == paste::Outcome::Pasted {
@@ -591,9 +592,9 @@ pub struct FlowStatus {
 
 #[tauri::command]
 pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> FlowStatus {
-    let settings = shared.settings.lock().unwrap().clone();
+    let settings = shared.settings.lock_or_recover().clone();
     FlowStatus {
-        prefs: flow.store.lock().unwrap().prefs.clone(),
+        prefs: flow.store.lock_or_recover().prefs.clone(),
         models: speech::status(),
         keys: match os::keys_supported() {
             Ok(()) => "ok".into(),
@@ -614,7 +615,7 @@ pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> Flow
 pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
     let flow = flow.inner().clone();
     let before = {
-        let mut store = flow.store.lock().unwrap();
+        let mut store = flow.store.lock_or_recover();
         let before = store.prefs.clone();
         store.prefs = prefs.clone();
         store.save_prefs();
@@ -659,17 +660,17 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
 
 #[tauri::command]
 pub fn flow_history(flow: State<Arc<Flow>>) -> Vec<Entry> {
-    flow.store.lock().unwrap().history.clone()
+    flow.store.lock_or_recover().history.clone()
 }
 
 #[tauri::command]
 pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
-    flow.store.lock().unwrap().delete(&id)
+    flow.store.lock_or_recover().delete(&id)
 }
 
 #[tauri::command]
 pub fn flow_clear(flow: State<Arc<Flow>>, everything: bool) -> Result<(), String> {
-    let mut store = flow.store.lock().unwrap();
+    let mut store = flow.store.lock_or_recover();
     if everything {
         store.clear_everything()
     } else {
@@ -701,7 +702,7 @@ pub struct StatsView {
 
 #[tauri::command]
 pub fn flow_stats(flow: State<Arc<Flow>>) -> StatsView {
-    let store = flow.store.lock().unwrap();
+    let store = flow.store.lock_or_recover();
     let today = store::today();
     let totals = |from: Option<text::Day>| {
         let (words, seconds, dictations) = store.totals(from);
@@ -733,32 +734,32 @@ pub fn flow_stats(flow: State<Arc<Flow>>) -> StatsView {
 
 #[tauri::command]
 pub fn flow_words(flow: State<Arc<Flow>>) -> Words {
-    flow.store.lock().unwrap().words.clone()
+    flow.store.lock_or_recover().words.clone()
 }
 
 #[tauri::command]
 pub fn flow_set_words(flow: State<Arc<Flow>>, words: Words) -> Result<(), String> {
-    flow.store.lock().unwrap().set_words(words)
+    flow.store.lock_or_recover().set_words(words)
 }
 
 #[tauri::command]
 pub fn flow_snippets(flow: State<Arc<Flow>>) -> Vec<Snippet> {
-    flow.store.lock().unwrap().snippets.clone()
+    flow.store.lock_or_recover().snippets.clone()
 }
 
 #[tauri::command]
 pub fn flow_set_snippets(flow: State<Arc<Flow>>, snippets: Vec<Snippet>) -> Result<(), String> {
-    flow.store.lock().unwrap().set_snippets(snippets)
+    flow.store.lock_or_recover().set_snippets(snippets)
 }
 
 #[tauri::command]
 pub fn flow_styles(flow: State<Arc<Flow>>) -> Vec<AppStyle> {
-    flow.store.lock().unwrap().app_styles.clone()
+    flow.store.lock_or_recover().app_styles.clone()
 }
 
 #[tauri::command]
 pub fn flow_set_styles(flow: State<Arc<Flow>>, styles: Vec<AppStyle>) -> Result<(), String> {
-    flow.store.lock().unwrap().set_styles(styles)
+    flow.store.lock_or_recover().set_styles(styles)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -828,7 +829,7 @@ pub fn pill_drag_start(app: AppHandle, grab_x: f64, grab_y: f64) {
 pub fn pill_drag_end(app: AppHandle, flow: State<Arc<Flow>>) {
     let Some((edge, offset)) = pill::drag_end(&app) else { return };
     let prefs = {
-        let mut store = flow.store.lock().unwrap();
+        let mut store = flow.store.lock_or_recover();
         store.prefs.edge = edge;
         store.prefs.pill_offset = offset;
         store.save_prefs();
@@ -847,7 +848,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
     let flow = flow.inner().clone();
     match action.as_str() {
         "dictate" => {
-            if flow.running.lock().unwrap().is_none() {
+            if flow.running.lock_or_recover().is_none() {
                 // Dictation off: the pill only shows for a call or a message.
                 return;
             }

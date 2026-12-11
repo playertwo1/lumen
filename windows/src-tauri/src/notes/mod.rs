@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use crate::sync_ext::LockExt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -216,7 +217,7 @@ fn note_dir(id: &str) -> PathBuf {
 /// J10.8: as notas mais recentes que podem ir anexadas ao chat (id, título, tamanho do texto).
 pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, usize)> {
     let Some(taker) = get(app) else { return Vec::new() };
-    let mut notas = taker.notes.lock().unwrap().clone();
+    let mut notas = taker.notes.lock_or_recover().clone();
     notas.sort_by(|a, b| b.start.cmp(&a.start));
     notas
         .iter()
@@ -229,7 +230,7 @@ pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, us
 /// J10.8: a nota como texto para o anexo (título e Markdown).
 pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
     let taker = get(app)?;
-    let notas = taker.notes.lock().unwrap();
+    let notas = taker.notes.lock_or_recover();
     notas.iter().find(|n| n.id == id).map(|n| (n.title.clone(), markdown(n)))
 }
 
@@ -238,17 +239,17 @@ fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
 }
 
 pub fn is_recording(app: &AppHandle) -> bool {
-    get(app).is_some_and(|n| n.recording.lock().unwrap().is_some())
+    get(app).is_some_and(|n| n.recording.lock_or_recover().is_some())
 }
 
 pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
     let Some(taker) = get(app) else {
         return Ok(());
     };
-    if taker.recording.lock().unwrap().is_some() {
+    if taker.recording.lock_or_recover().is_some() {
         return Err("Não é possível restaurar notas enquanto uma gravação está em andamento.".into());
     }
-    if !taker.working.lock().unwrap().is_empty() {
+    if !taker.working.lock_or_recover().is_empty() {
         return Err("Não é possível restaurar notas enquanto uma transcrição ou resumo está em andamento.".into());
     }
     Ok(())
@@ -270,7 +271,7 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
         }
     }
     loaded.sort_by(|a, b| b.start.cmp(&a.start));
-    *taker.notes.lock().unwrap() = loaded;
+    *taker.notes.lock_or_recover() = loaded;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
     Ok(())
 }
@@ -333,7 +334,7 @@ impl NoteTaker {
     }
 
     fn note(&self, id: &str) -> Option<Note> {
-        self.notes.lock().unwrap().iter().find(|n| n.id == id).cloned()
+        self.notes.lock_or_recover().iter().find(|n| n.id == id).cloned()
     }
 
     /// Writes a change onto the note as it is now (it may have been renamed meanwhile).
@@ -345,7 +346,7 @@ impl NoteTaker {
     /// competem (nem pelo mesmo temporário).
     fn try_change(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) -> Result<Note, String> {
         let updated = {
-            let mut notes = self.notes.lock().unwrap();
+            let mut notes = self.notes.lock_or_recover();
             apply_change(&mut notes, id, f, |n| self.save(n))?
         };
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
@@ -370,7 +371,7 @@ impl NoteTaker {
     /// e, se falhar, fica na versão anterior (a nota é retomada no próximo início).
     fn change_in_memory(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) {
         let updated = {
-            let mut notes = self.notes.lock().unwrap();
+            let mut notes = self.notes.lock_or_recover();
             let Some(note) = notes.iter_mut().find(|n| n.id == id) else { return };
             f(note);
             if let Err(err) = self.save(note) {
@@ -447,7 +448,7 @@ pub fn start(app: &AppHandle) -> Result<String, String> {
 
 fn start_as(app: &AppHandle, idea: bool) -> Result<String, String> {
     let taker = get(app).ok_or("not ready")?;
-    if taker.recording.lock().unwrap().is_some() || taker.starting.swap(true, Ordering::Relaxed) {
+    if taker.recording.lock_or_recover().is_some() || taker.starting.swap(true, Ordering::Relaxed) {
         return Err("already recording".into());
     }
     let result = start_inner(app, &taker, idea);
@@ -463,7 +464,7 @@ fn idea_profile(app: &AppHandle) -> Option<DictationProfile> {
         return None;
     }
     let chosen = crate::flow::get(app)
-        .map(|flow| DictationProfile::from_pref(&flow.store.lock().unwrap().prefs.speech_model))?;
+        .map(|flow| DictationProfile::from_pref(&flow.store.lock_or_recover().prefs.speech_model))?;
     [chosen, DictationProfile::Whisper].into_iter().find(|p| speech::profile_ready(*p))
 }
 
@@ -509,10 +510,10 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
     let mic_channel = Arc::new(Mutex::new(Channel::new(&dir.join("mic.wav")).map_err(|e| e.to_string())?));
-    let mic_pref = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.mic.clone()).unwrap_or_default();
+    let mic_pref = crate::flow::get(app).map(|f| f.store.lock_or_recover().prefs.mic.clone()).unwrap_or_default();
     let sink = mic_channel.clone();
     let mic = audio::Capture::start(audio::Source::Mic(if mic_pref.is_empty() { None } else { Some(mic_pref) }), move |s| {
-        sink.lock().unwrap().push(s)
+        sink.lock_or_recover().push(s)
     })
     .map_err(|err| {
         crate::log::line(format!("notes: microphone: {err}"));
@@ -526,7 +527,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         Ok(channel) => {
             let channel = Arc::new(Mutex::new(channel));
             let sink = channel.clone();
-            match audio::Capture::start(audio::Source::System, move |s| sink.lock().unwrap().push(s)) {
+            match audio::Capture::start(audio::Source::System, move |s| sink.lock_or_recover().push(s)) {
                 Ok(capture) => (Some(capture), Some(channel)),
                 Err(err) => {
                     crate::log::line(format!("notes: system sound unavailable: {err}"));
@@ -545,8 +546,8 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         let _ = std::fs::remove_dir_all(&dir);
         return Err(format!("Não foi possível iniciar a gravação: a nota não pôde ser salva ({err})."));
     }
-    taker.notes.lock().unwrap().insert(0, note.clone());
-    *taker.recording.lock().unwrap() = Some(Recording {
+    taker.notes.lock_or_recover().insert(0, note.clone());
+    *taker.recording.lock_or_recover() = Some(Recording {
         id: id.clone(),
         mic,
         system,
@@ -602,7 +603,7 @@ fn spawn_live(
                 channels.push((s.clone(), "others"));
             }
             for (channel, speaker) in channels {
-                let chunk = channel.lock().unwrap().take_chunk();
+                let chunk = channel.lock_or_recover().take_chunk();
                 let Some((start, samples)) = chunk else { continue };
                 let Some(transcript) = transcribe_for(profile, &samples) else { continue };
                 let text = transcript.text.trim().to_string();
@@ -643,15 +644,15 @@ fn auto_stop(recording: Duration, since_words: Duration) -> Option<AutoStop> {
 
 pub fn stop(app: &AppHandle) {
     let Some(taker) = get(app) else { return };
-    let Some(mut rec) = taker.recording.lock().unwrap().take() else { return };
+    let Some(mut rec) = taker.recording.lock_or_recover().take() else { return };
     rec.stop_live.store(true, Ordering::Relaxed);
     rec.mic.stop();
     if let Some(s) = rec.system.as_mut() {
         s.stop();
     }
-    rec.mic_channel.lock().unwrap().close();
+    rec.mic_channel.lock_or_recover().close();
     if let Some(c) = &rec.system_channel {
-        c.lock().unwrap().close();
+        c.lock_or_recover().close();
     }
     taker.change_in_memory(app, &rec.id, |n| {
         n.end = Some(now_ms());
@@ -668,15 +669,15 @@ pub fn stop(app: &AppHandle) {
 /// transcript is written at the next launch.
 pub fn shutdown(app: &AppHandle) {
     let Some(taker) = get(app) else { return };
-    let Some(mut rec) = taker.recording.lock().unwrap().take() else { return };
+    let Some(mut rec) = taker.recording.lock_or_recover().take() else { return };
     rec.stop_live.store(true, Ordering::Relaxed);
     rec.mic.stop();
     if let Some(s) = rec.system.as_mut() {
         s.stop();
     }
-    rec.mic_channel.lock().unwrap().close();
+    rec.mic_channel.lock_or_recover().close();
     if let Some(c) = &rec.system_channel {
-        c.lock().unwrap().close();
+        c.lock_or_recover().close();
     }
     taker.change_in_memory(app, &rec.id, |n| {
         n.end = Some(now_ms());
@@ -697,7 +698,7 @@ fn words_in(path: &std::path::Path, profile: Option<DictationProfile>) -> Result
 fn process(app: &AppHandle, id: &str) {
     let Some(taker) = get(app) else { return };
     {
-        let mut working = taker.working.lock().unwrap();
+        let mut working = taker.working.lock_or_recover();
         if working.iter().any(|w| w == id) {
             return;
         }
@@ -712,7 +713,7 @@ fn process(app: &AppHandle, id: &str) {
             n.error = Some(err.clone());
         });
     }
-    taker.working.lock().unwrap().retain(|w| w != id);
+    taker.working.lock_or_recover().retain(|w| w != id);
     if result.is_ok() {
         // Captura rápida por voz concluída entra em Revisar (reuniões e legado não).
         taker.change(app, id, |n| {
@@ -721,7 +722,7 @@ fn process(app: &AppHandle, id: &str) {
             }
         });
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", id);
-        let engine = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.summary_engine).unwrap_or_default();
+        let engine = crate::flow::get(app).map(|f| f.store.lock_or_recover().prefs.summary_engine).unwrap_or_default();
         if engine != SummaryEngine::Off {
             summarize(app, id);
         }
@@ -748,7 +749,7 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
     }
     let me = t("Me");
     // An idea is one voice (its empty system.wav is created anyway): the note says which it is.
-    let idea = taker.notes.lock().unwrap().iter().any(|n| n.id == id && n.origin.as_deref() == Some("voice"));
+    let idea = taker.notes.lock_or_recover().iter().any(|n| n.id == id && n.origin.as_deref() == Some("voice"));
     let profile = if idea { idea_profile(app) } else { None };
     let (mine, mic_samples) = words_in(&mic_path, profile)?;
     let (theirs, system_samples) = if idea { (Vec::new(), Vec::new()) } else { words_in(&system_path, None)? };
@@ -803,10 +804,10 @@ fn summarize(app: &AppHandle, id: &str) {
     if note.lines.is_empty() {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock().unwrap().clone()) else {
+    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
         return;
     };
-    taker.working.lock().unwrap().push(id.to_string());
+    taker.working.lock_or_recover().push(id.to_string());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
     let mut transcript = plain_transcript(&note);
     if transcript.len() > 400_000 {
@@ -817,7 +818,7 @@ fn summarize(app: &AppHandle, id: &str) {
         transcript.truncate(cut);
     }
     let engine = crate::flow::get(app)
-        .map(|f| f.store.lock().unwrap().prefs.summary_engine)
+        .map(|f| f.store.lock_or_recover().prefs.summary_engine)
         .unwrap_or_default();
     let user = format!("<transcript>\n{transcript}\n</transcript>");
     let reply = tauri::async_runtime::block_on(async {
@@ -828,7 +829,7 @@ fn summarize(app: &AppHandle, id: &str) {
                 err
             })
     });
-    taker.working.lock().unwrap().retain(|w| w != id);
+    taker.working.lock_or_recover().retain(|w| w != id);
     let reply = match reply {
         Ok(reply) => reply,
         Err(err) => {
@@ -918,7 +919,7 @@ struct CommentRunGuard<'a> {
 
 impl<'a> CommentRunGuard<'a> {
     fn acquire(set: &'a Mutex<HashSet<String>>, id: &str) -> Option<Self> {
-        let mut guard = set.lock().unwrap();
+        let mut guard = set.lock_or_recover();
         if !guard.insert(id.to_string()) {
             return None;
         }
@@ -970,7 +971,7 @@ async fn complete_persona_llm(
 
 impl Drop for CommentRunGuard<'_> {
     fn drop(&mut self) {
-        self.set.lock().unwrap().remove(&self.id);
+        self.set.lock_or_recover().remove(&self.id);
     }
 }
 
@@ -1295,14 +1296,14 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
     if slots == 0 {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock().unwrap().clone()) else {
+    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
         return;
     };
     let summary_engine = crate::flow::get(app)
-        .map(|f| f.store.lock().unwrap().prefs.summary_engine)
+        .map(|f| f.store.lock_or_recover().prefs.summary_engine)
         .unwrap_or_default();
 
-    taker.working.lock().unwrap().push(id.to_string());
+    taker.working.lock_or_recover().push(id.to_string());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 
     let summary_text = note.summary.clone();
@@ -1398,7 +1399,7 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
         (wave1.len(), last_err)
     });
 
-    taker.working.lock().unwrap().retain(|w| w != id);
+    taker.working.lock_or_recover().retain(|w| w != id);
     if produced_count == 0 {
         if let Some(err) = last_error {
             taker.change(app, id, |n| {
@@ -1437,11 +1438,11 @@ fn handle_user_comment_replies(
     if remaining == 0 {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock().unwrap().clone()) else {
+    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
         return;
     };
     let summary_engine = crate::flow::get(app)
-        .map(|f| f.store.lock().unwrap().prefs.summary_engine)
+        .map(|f| f.store.lock_or_recover().prefs.summary_engine)
         .unwrap_or_default();
     let body = plain_transcript(&note);
     let summary_text = note.summary.clone();
@@ -1449,7 +1450,7 @@ fn handle_user_comment_replies(
     let mut existing = note.comments.clone();
     let personas_dir = personas::store_dir();
 
-    taker.working.lock().unwrap().push(note_id.to_string());
+    taker.working.lock_or_recover().push(note_id.to_string());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", note_id);
 
     let (produced_count, last_error) = tauri::async_runtime::block_on(async {
@@ -1532,7 +1533,7 @@ fn handle_user_comment_replies(
         (wave1.len(), last_err)
     });
 
-    taker.working.lock().unwrap().retain(|w| w != note_id);
+    taker.working.lock_or_recover().retain(|w| w != note_id);
     if produced_count == 0 {
         if let Some(err) = last_error {
             taker.change(app, note_id, |n| {
@@ -1557,9 +1558,9 @@ pub struct NotesState {
 #[tauri::command]
 pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
     NotesState {
-        notes: taker.notes.lock().unwrap().clone(),
-        recording: taker.recording.lock().unwrap().as_ref().map(|r| r.id.clone()),
-        working: taker.working.lock().unwrap().clone(),
+        notes: taker.notes.lock_or_recover().clone(),
+        recording: taker.recording.lock_or_recover().as_ref().map(|r| r.id.clone()),
+        working: taker.working.lock_or_recover().clone(),
     }
 }
 
@@ -1652,7 +1653,7 @@ fn virar_tarefa(
 pub fn notes_virar_tarefa(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, todo: String) -> Result<Note, String> {
     // Segura o lock das notas durante a criação: dois cliques seguidos não criam duas tarefas.
     let note = {
-        let mut notes = taker.notes.lock().unwrap();
+        let mut notes = taker.notes.lock_or_recover();
         virar_tarefa(&mut notes, &id, &todo, |text| crate::tasks::create_plain(&app, text).map(|item| item.id))?
     };
     taker
@@ -1716,7 +1717,7 @@ pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, t
         // Lock preso durante a criação: clique duplo não cria duas tarefas.
         // Ordem de locks: `notes` -> `tasks.local`. O módulo de tarefas nunca toca em `notes`
         // (nem os eventos que ele emite têm ouvinte em Rust), então não há inversão nem reentrada.
-        let mut notes = taker.notes.lock().unwrap();
+        let mut notes = taker.notes.lock_or_recover();
         note_to_task(
             &mut notes,
             &id,
@@ -1735,13 +1736,13 @@ const NOTE_TASK_ITEM: &str = "note";
 
 #[tauri::command]
 pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
-    if taker.recording.lock().unwrap().as_ref().is_some_and(|r| r.id == id) {
+    if taker.recording.lock_or_recover().as_ref().is_some_and(|r| r.id == id) {
         return Ok(());
     }
     // Primeiro o disco: se a pasta não puder ser removida, a nota continua na
     // lista (e no disco) e o erro aparece, em vez de reaparecer no próximo início.
     delete_note_dir(&note_dir(&id))?;
-    taker.notes.lock().unwrap().retain(|n| n.id != id);
+    taker.notes.lock_or_recover().retain(|n| n.id != id);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
 }
@@ -1794,7 +1795,7 @@ pub fn notes_create_text(
     taker
         .save(&note)
         .map_err(|e| format!("Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."))?;
-    taker.notes.lock().unwrap().insert(0, note.clone());
+    taker.notes.lock_or_recover().insert(0, note.clone());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", &id);
 
@@ -1802,7 +1803,7 @@ pub fn notes_create_text(
     let bg_id = id.clone();
     std::thread::spawn(move || {
         let engine = crate::flow::get(&bg_app)
-            .map(|f| f.store.lock().unwrap().prefs.summary_engine)
+            .map(|f| f.store.lock_or_recover().prefs.summary_engine)
             .unwrap_or_default();
         if engine != SummaryEngine::Off && trimmed.chars().count() >= 40 {
             summarize(&bg_app, &bg_id);
