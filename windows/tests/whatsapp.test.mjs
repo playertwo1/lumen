@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { emit, internals, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  DEFAULT_URLS, IDLE_WHATSAPP, WHATSAPP_ID, WhatsApp, canSend, duration, initials, installError, installFailure, installStepLabel,
-  keyAction, lastMessages, linkColor, linkLabel, preview, sendErrorLabel, showsLinkState, testResultLabel, timeAgo,
-  webhookLine,
+  DEFAULT_URLS, IDLE_WHATSAPP, SILENCE_FOREVER, SILENCE_OPTIONS, WHATSAPP_ID, WhatsApp, canSend, duration, initials,
+  installError, installFailure, installStepLabel, keyAction, lastMessages, linkColor, linkLabel, preview, sendErrorLabel,
+  showsLinkState, silenceLabel, silenceUntil, testResultLabel, timeAgo, webhookLine,
 } from "../src/core/whatsapp.ts";
 import { handlePillEvent, registerWhatsAppHandlers } from "../src/island/whatsapp.ts";
 import { buildWhatsAppCard } from "../src/views/whatsapp.ts";
@@ -375,4 +375,42 @@ test("the conversation closes when WhatsApp is turned off or the island folds", 
   WhatsApp.view = { ...IDLE_WHATSAPP };
   c.sync();
   assert.equal(sent("whatsapp_close").length, closes + 2);
+});
+
+// ── Silêncio do WhatsApp (Settings, cartão e painel) ──────────────────────────
+
+test("silenceUntil: an hour, eight hours, tomorrow at 08:00 local time, or until reactivated", () => {
+  const now = new Date(2026, 11, 11, 15, 30).getTime();
+  assert.equal(silenceUntil("1h", now), now + 3_600_000);
+  assert.equal(silenceUntil("8h", now), now + 8 * 3_600_000);
+  assert.equal(silenceUntil("amanha", now), new Date(2026, 11, 12, 8, 0).getTime());
+  assert.equal(silenceUntil("sempre", now), SILENCE_FOREVER);
+  // Late at night "tomorrow" is still the next morning, and across New Year it rolls the year.
+  const late = new Date(2026, 11, 11, 23, 50).getTime();
+  assert.equal(silenceUntil("amanha", late), new Date(2026, 11, 12, 8, 0).getTime());
+  const newYearsEve = new Date(2026, 11, 31, 22, 0).getTime();
+  assert.equal(silenceUntil("amanha", newYearsEve), new Date(2027, 0, 1, 8, 0).getTime());
+});
+
+test("silenceLabel: nothing once it is over, the clock today, tomorrow, a later day, or until reactivated", () => {
+  const now = new Date(2026, 11, 11, 15, 30).getTime();
+  assert.equal(silenceLabel(now, now), null, "ends exactly now: already over");
+  assert.equal(silenceLabel(now - 1, now), null);
+  assert.equal(silenceLabel(0, now), null, "0 is off");
+  assert.equal(silenceLabel(new Date(2026, 11, 11, 16, 45).getTime(), now), "Silenciado até 16:45");
+  assert.equal(silenceLabel(new Date(2026, 11, 11, 7, 5).getTime(), new Date(2026, 11, 11, 6, 0).getTime()), "Silenciado até 07:05", "two digits");
+  assert.equal(silenceLabel(new Date(2026, 11, 12, 8, 0).getTime(), now), "Silenciado até amanhã, 08:00");
+  assert.equal(silenceLabel(new Date(2026, 11, 14, 9, 5).getTime(), now), "Silenciado até 14/12, 09:05");
+  assert.equal(silenceLabel(SILENCE_FOREVER, now), "Silenciado até você reativar");
+});
+
+test("silenceLabel follows the day boundary: a silence chosen at night ends tomorrow", () => {
+  const late = new Date(2026, 11, 11, 23, 50).getTime();
+  assert.equal(silenceLabel(silenceUntil("amanha", late), late), "Silenciado até amanhã, 08:00");
+  assert.equal(silenceLabel(silenceUntil("1h", late), late), "Silenciado até amanhã, 00:50");
+});
+
+test("the four silence choices read as Settings and the card show them", () => {
+  assert.deepEqual(SILENCE_OPTIONS.map((o) => o.label), ["1 hora", "8 horas", "Até amanhã", "Até eu reativar"]);
+  assert.deepEqual(SILENCE_OPTIONS.map((o) => o.option), ["1h", "8h", "amanha", "sempre"]);
 });

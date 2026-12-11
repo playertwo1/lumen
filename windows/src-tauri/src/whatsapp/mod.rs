@@ -29,7 +29,7 @@ pub mod voz;
 pub mod webhook;
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -121,6 +121,8 @@ pub struct IslandView {
     pub send_error: Option<SendError>,
     /// The gateway failed twice in a row: a small red dot on the pill.
     pub down: bool,
+    /// WhatsApp silenced until this moment (ms Unix): 0 when it isn't.
+    pub silenced_until: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -152,7 +154,12 @@ pub struct SettingsView {
     pub gowa_dir: String,
     pub pill_active: bool,
     pub ignored: Vec<IgnoredChat>,
+    /// The latest conversations (up to `RECENT_CHATS`) that aren't ignored, to pick from by name.
+    pub recent: Vec<IgnoredChat>,
 }
+
+/// How many conversations Settings offers to silence by name.
+const RECENT_CHATS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "camelCase")]
@@ -249,7 +256,11 @@ impl Ctl {
     }
 
     fn filters(&self) -> Filters {
-        Filters { mute_groups: self.prefs.mute_groups, ignored: self.prefs.ignored.iter().cloned().collect() }
+        Filters {
+            mute_groups: self.prefs.mute_groups,
+            ignored: self.prefs.ignored.iter().cloned().collect(),
+            silenced: gateway::now_ms() < self.prefs.silenced_until,
+        }
     }
 
     fn effective_url(&self) -> String {
@@ -270,11 +281,20 @@ impl Ctl {
             sending: self.sending,
             send_error: self.send_error.clone(),
             down: self.down,
+            silenced_until: self.prefs.silenced_until,
         }
     }
 
     fn settings_view(&self) -> SettingsView {
         let path = self.prefs.gowa_path.trim();
+        let recent = self
+            .inbox
+            .sorted()
+            .into_iter()
+            .filter(|c| !self.prefs.ignored.contains(&c.id))
+            .take(RECENT_CHATS)
+            .map(|c| IgnoredChat { id: c.id.clone(), name: c.name.clone() })
+            .collect();
         SettingsView {
             prefs: self.prefs.clone(),
             url: self.url.clone(),
@@ -297,6 +317,7 @@ impl Ctl {
                     name: self.inbox.conversations.get(id).map(|c| c.name.clone()).unwrap_or_else(|| model::display_number(id)),
                 })
                 .collect(),
+            recent,
         }
     }
 }
@@ -318,6 +339,37 @@ fn pill(event: PillEvent) {
     if let Some(app) = APP.get() {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, PILL_EVENT, event);
     }
+}
+
+/// Bumped at each change of the silence: a timer armed before it does nothing when it wakes up.
+static SILENCE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// One timer for the end of the silence (no polling). When it fires, the pill comes back with the
+/// latest conversation still unread, if there is one.
+fn arm_silence_timer(until: i64) {
+    let gen = SILENCE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let now = gateway::now_ms();
+    if until <= now || until == prefs::SILENCE_FOREVER {
+        return;
+    }
+    // A second past the moment, so the silence is really over when the timer wakes up.
+    let wait = Duration::from_millis((until - now) as u64 + 1_000);
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        if SILENCE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        changed();
+        let name = {
+            let c = ctl();
+            let filters = c.filters();
+            let found = c.inbox.visible(&filters).into_iter().find(|conv| conv.unread > 0).map(|conv| conv.name.clone());
+            found
+        };
+        if let Some(name) = name {
+            pill(PillEvent::Message { name });
+        }
+    });
 }
 
 fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(f: F) {
@@ -358,13 +410,15 @@ pub fn start(app: &AppHandle, active_integrations: &[String]) {
     crate::chat_proprio::start(app);
     pessoal::start(app);
     let _ = APP.set(app.clone());
-    {
+    let silenced_until = {
         let mut c = ctl();
         c.prefs = prefs::load();
         c.url = crate::secrets::get_internal(URL_KEY).unwrap_or_default();
         c.has_credential = crate::secrets::get_internal(CREDENTIAL_KEY).is_some();
         c.pill_active = active_integrations.iter().any(|x| x == PILL_ID);
-    }
+        c.prefs.silenced_until
+    };
+    arm_silence_timer(silenced_until);
     update();
 }
 
@@ -1181,7 +1235,9 @@ pub fn whatsapp_ignore(window: WebviewWindow, chat: String) -> Result<(), String
 
 #[tauri::command]
 pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), String> {
-    only(&window, crate::HUB_LABEL)?;
+    if window.label() != crate::island::WINDOW_LABEL {
+        only(&window, crate::HUB_LABEL)?;
+    }
     {
         let mut c = ctl();
         c.prefs.ignored.retain(|x| x != &chat);
@@ -1195,6 +1251,29 @@ pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), Stri
 pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> {
     only(&window, crate::HUB_LABEL)?;
     Ok(ctl().settings_view())
+}
+
+/// The silence: until a moment (ms Unix), `SILENCE_FOREVER` for "until I turn it back on", 0 to
+/// turn it off. From the island's card and panel, or from Settings.
+#[tauri::command]
+pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), String> {
+    if window.label() != crate::island::WINDOW_LABEL {
+        only(&window, crate::HUB_LABEL)?;
+    }
+    let (silenced, until) = {
+        let mut c = ctl();
+        c.prefs.silenced_until = until;
+        c.prefs = c.prefs.clone().cleaned();
+        prefs::save(&c.prefs);
+        (gateway::now_ms() < c.prefs.silenced_until, c.prefs.silenced_until)
+    };
+    if silenced {
+        // What is unread goes out of sight with the pill.
+        pill(PillEvent::Read);
+    }
+    changed();
+    arm_silence_timer(until);
+    Ok(())
 }
 
 /// The switches: on/off, mute groups, read receipts on opening.
@@ -1610,6 +1689,26 @@ mod tests {
         let (fresh, _) = ingest(&mut c, vec![msg("5", "33612345678@s.whatsapp.net", "x")]);
         assert_eq!(fresh, None);
         assert!(c.island_view().conversations.is_empty());
+    }
+
+    #[test]
+    fn settings_recent_chats_leave_out_the_ignored_and_the_silence_hides_the_island_only() {
+        let mut c = fresh_ctl();
+        let mut batch: Vec<Message> = (0..55)
+            .map(|n| msg(&format!("r{n}"), &format!("5500000{n:05}@s.whatsapp.net"), &format!("t{n}")))
+            .collect();
+        batch.push(msg("x", "5500000000003@s.whatsapp.net", "hi"));
+        ingest(&mut c, batch);
+        c.prefs.ignored = vec!["5500000000003@s.whatsapp.net".into()];
+        let recent = c.settings_view().recent;
+        assert_eq!(recent.len(), RECENT_CHATS, "at most fifty");
+        assert!(recent.iter().all(|chat| chat.id != "5500000000003@s.whatsapp.net"), "ignored chats are not offered");
+
+        c.prefs.ignored.clear();
+        c.prefs.silenced_until = prefs::SILENCE_FOREVER;
+        assert!(c.island_view().conversations.is_empty(), "silenced: the island shows nothing");
+        assert_eq!(c.island_view().silenced_until, prefs::SILENCE_FOREVER);
+        assert_eq!(c.settings_view().recent.len(), RECENT_CHATS, "Settings still lists them");
     }
 
     #[test]

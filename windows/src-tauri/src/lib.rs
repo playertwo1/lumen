@@ -1548,6 +1548,7 @@ pub fn run() {
             whatsapp::whatsapp_unignore,
             whatsapp::whatsapp_settings,
             whatsapp::whatsapp_set_options,
+            whatsapp::whatsapp_set_silence,
             whatsapp::whatsapp_save_gateway,
             whatsapp::whatsapp_test,
             whatsapp::whatsapp_install,

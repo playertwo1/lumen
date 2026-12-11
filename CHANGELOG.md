@@ -1,5 +1,13 @@
 # Changelog
 
+## Windows 0.8.2 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Silenciar o WhatsApp (spec em `docs/superpowers/specs/2026-12-11-whatsapp-silenciar.md`).
+
+- **Silenciar o WhatsApp por um tempo:** 1 hora, 8 horas, até amanhã às 8h ou até reativar. Enquanto vale, a ilha não mostra pílula, som nem o Mochi reagindo; as mensagens ficam guardadas e a pílula volta sozinha quando o prazo acaba.
+- **Silenciar pessoas e grupos:** escolha pelo nome entre as conversas recentes e as mensagens delas somem. A lista "Silenciados" tem "Reativar" em cada uma.
+- **Na própria conversa:** "Silenciar conversa" e "Silenciar WhatsApp" no cartão da ilha e na conversa aberta no painel, além de Ajustes → WhatsApp.
+
 ## Windows 0.8.1 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Ditado PT-BR inspirado na Arara 0.7.0 (spec em `docs/superpowers/specs/2026-12-10-arara-070-ditado-pt-br.md`), mais as PRs #112 e #113.

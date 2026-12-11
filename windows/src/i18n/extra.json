@@ -7009,21 +7009,6 @@
       "ko": "끔: 답장할 때만 읽음으로 표시해요. 메시지가 도착했다고 읽음 처리하진 않아요.",
       "ja": "オフ：返信したときだけ既読になります。メッセージが届いただけでは既読になりません。"
     },
-    "Ignored chats": {
-      "zh-Hans": "已忽略的聊天",
-      "hi": "अनदेखी चैट",
-      "es": "Chats ignorados",
-      "ar": "الدردشات المتجاهَلة",
-      "fr": "Chats ignorés",
-      "bn": "উপেক্ষিত চ্যাট",
-      "pt-BR": "Conversas ignoradas",
-      "ru": "Игнорируемые чаты",
-      "id": "Chat yang diabaikan",
-      "de": "Ignorierte Chats",
-      "tr": "Yok sayılan sohbetler",
-      "ko": "무시하는 채팅",
-      "ja": "無視しているチャット"
-    },
     "WhatsApp (experimental)": {
       "zh-Hans": "WhatsApp（实验性）",
       "hi": "WhatsApp (प्रायोगिक)",

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PORT: u16 = 47823;
+/// "Until I turn it back on": a silence that never ends (year 9999, in ms Unix).
+pub const SILENCE_FOREVER: i64 = 253_402_300_799_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,6 +30,8 @@ pub struct Prefs {
     pub gowa_path: String,
     /// GOWA's version once installed by Coucou.
     pub gowa_version: Option<String>,
+    /// WhatsApp silenced until this moment (ms Unix): 0 is off, a past moment is off too.
+    pub silenced_until: i64,
 }
 
 impl Default for Prefs {
@@ -42,6 +46,7 @@ impl Default for Prefs {
             auto_start: false,
             gowa_path: String::new(),
             gowa_version: None,
+            silenced_until: 0,
         }
     }
 }
@@ -60,6 +65,9 @@ impl Prefs {
         self.ignored.dedup();
         self.ignored.truncate(500);
         self.gowa_path = self.gowa_path.trim().to_string();
+        if self.silenced_until < 0 {
+            self.silenced_until = 0;
+        }
         self
     }
 }
@@ -102,6 +110,18 @@ mod tests {
         assert_eq!(odd.gowa_path, "/x/gowa");
         let json = serde_json::to_string(&Prefs::default()).unwrap();
         assert!(json.contains("\"markReadOnOpen\":true") && json.contains("\"muteGroups\":true"));
+    }
+
+    #[test]
+    fn silence_is_off_by_default_and_a_negative_moment_is_off() {
+        let p: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.silenced_until, 0);
+        let odd: Prefs = serde_json::from_str(r#"{"silencedUntil":-5}"#).unwrap();
+        assert_eq!(odd.cleaned().silenced_until, 0);
+        let set: Prefs = serde_json::from_str(r#"{"silencedUntil":1781200000000}"#).unwrap();
+        assert_eq!(set.cleaned().silenced_until, 1_781_200_000_000);
+        let json = serde_json::to_string(&Prefs::default()).unwrap();
+        assert!(json.contains("\"silencedUntil\":0"));
     }
 
     #[test]
