@@ -135,6 +135,8 @@
   height: 100%;
   display: grid;
   grid-template-columns: minmax(250px, 32%) minmax(0, 1fr);
+  /* Uma linha do tamanho do corpo: a coluna que é maior rola dentro dela, em vez de esticar a linha. */
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -1092,25 +1094,31 @@
 
 /* ── Agentes sem sessão (Hoje nos agentes e as cotas) e a aba GitHub ── */
 
-/* A coluna da esquerda na aba Agentes: as sessões, e embaixo as cotas (só o que coube). */
+/* A coluna da esquerda na aba Agentes é uma área só que rola inteira: as sessões em cima e, embaixo, as
+   cotas. Sem alturas mínimas que cortem: em 1920 × 1080 a 1× as sessões ocupam o que sobra (como antes);
+   em tela baixa, a coluna rola e nenhuma linha fica pela metade. */
 .pn-col {
   min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-/* A lista de sessões guarda pelo menos 150 px (o cabeçalho e uma linha); as cotas encolhem e rolam se faltar altura. */
-.pn-col > .pn-list {
-  flex: 1 1 auto;
-  min-height: 150px;
+.pn-col > .pn-pane {
+  flex: none;
 }
 
-/* As cotas cabem quando há altura; em tela baixa, rolam em vez de cortar o agente de baixo. */
+.pn-col > .pn-list {
+  flex: 1 0 auto;
+}
+
+.pn-col > .pn-list .pn-rows {
+  overflow: visible;
+}
+
 .pn-cotas {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+  flex: none;
 }
 
 .pn-cotas .pn-pane-head {
@@ -1244,24 +1252,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A grade de contribuições: 24 semanas de quadradinhos, a mais antiga à esquerda. */
-.pn-grid {
+/* A grade de contribuições: um ano de semanas (uma coluna cada, a mais antiga à esquerda), esticada na
+   largura do painel. Os quadrados dividem a largura disponível e param em 14 px; os meses ficam numa
+   faixa em cima, alinhados às colunas. */
+.pn-grid-wrap {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.pn-grid,
+.pn-grid-months {
+  display: grid;
+  grid-template-columns: repeat(var(--weeks, 53), minmax(0, 1fr));
   gap: 3px;
-  overflow-x: auto;
-  padding-bottom: 4px;
+}
+
+.pn-grid-months {
+  font: 500 11px var(--font);
+  color: var(--dim-3);
+  white-space: nowrap;
 }
 
 .pn-grid-week {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 3px;
+  min-width: 0;
 }
 
 .pn-grid-cell {
   display: block;
-  width: 10px;
-  height: 10px;
+  width: 100%;
+  max-width: 14px;
+  aspect-ratio: 1;
   border-radius: 3px;
 }
 

@@ -1371,12 +1371,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return h("div", { class: `pn-mood ${row.mood}` }, h("span", { class: "pn-mood-dot" }), h("span", { text: MOOD_LABEL[row.mood] }));
   }
 
-  /** O cabeçalho de chips da sessão: a pasta do projeto, o estado escrito e há quanto tempo ela mexeu. */
+  /**
+   * O cabeçalho de chips da sessão: o estado escrito e há quanto tempo ela mexeu pela última vez (o
+   * fim do turno ou o último passo). A pasta do projeto já está no subtítulo, então não repete aqui.
+   */
   function agentMeta(row: AgentRow): HTMLElement {
     const status = sessionStatus(row);
     const last = row.endedAt ?? [...row.activityTimes].reverse().find((x): x is number => x !== null) ?? null;
     return h("div", { class: "pn-chips pn-meta" },
-      row.folder ? h("span", { class: "pn-chip", text: row.folder }) : null,
       h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }),
       last !== null ? h("span", { class: "pn-chip", text: ageLabel(last) }) : null,
     );

@@ -12,7 +12,6 @@ import type { Proposta } from "../core/ajudantes";
 import {
   CI_COLORS,
   GH_STRINGS,
-  GRID_WEEKS,
   activityHeader,
   contributionColor,
   contributionsLabel,
@@ -124,12 +123,31 @@ function sectionBlock(section: GhSection, selected: string | null, select: (key:
   return [head, ...section.items.map((item) => itemRow(item, item.key === selected, select))];
 }
 
-/** A grade de contribuições do último ano (as semanas da direita), com a data e a contagem no `title`. */
+/** Um ano de semanas: a grade ocupa a largura do painel (a API devolve no máximo esse tanto). */
+const YEAR_WEEKS = 53;
+
+/** O nome curto do mês de um dia "2026-01-05" (só no primeiro dia do mês, para o rótulo da coluna). */
+function monthLabel(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m || Number(m[3]) > 7) return "";
+  return new Date(Number(m[1]), Number(m[2]) - 1, 1).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+}
+
+/**
+ * A grade de contribuições do último ano, uma coluna por semana, esticada na largura do painel. Os
+ * quadrados dividem a largura disponível e param em 14 px; o mês aparece em cima da semana em que começa.
+ */
 function contributionGrid(activity: GitHubActivity): HTMLElement {
-  const grid = h("div", { class: "pn-grid" });
-  for (const week of lastWeeks(activity, GRID_WEEKS)) {
+  const weeks = lastWeeks(activity, YEAR_WEEKS);
+  const style = `--weeks:${weeks.length}`;
+  const months = h("div", { class: "pn-grid-months", style, "aria-hidden": "true" });
+  const grid = h("div", { class: "pn-grid", style });
+  for (const week of weeks) {
+    const days = weekColumn(week);
+    const first = days.find((d) => d !== null);
+    months.append(h("span", { text: first ? monthLabel(first.date) : "" }));
     const column = h("div", { class: "pn-grid-week" });
-    for (const day of weekColumn(week)) {
+    for (const day of days) {
       if (!day) {
         column.append(h("i", { class: "pn-grid-cell empty" }));
         continue;
@@ -142,7 +160,7 @@ function contributionGrid(activity: GitHubActivity): HTMLElement {
     }
     grid.append(column);
   }
-  return grid;
+  return h("div", { class: "pn-grid-wrap" }, months, grid);
 }
 
 /** O painel "Sua atividade": a grade, os números e o login com o link para o perfil. Sem item escolhido. */
