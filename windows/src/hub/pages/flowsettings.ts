@@ -60,21 +60,40 @@ function listenModels(ctx: HubContext, sub: { el: HTMLElement; seen: boolean; ha
   shared.subs.add(sub);
 }
 
+/** Copies the failed download's diagnostic text; the label says how it went. */
+function copyDiagnosticButton(text: string): HTMLButtonElement {
+  const copy: HTMLButtonElement = button("Copiar diagnóstico", () => {
+    navigator.clipboard?.writeText(text).then(
+      () => { copy.textContent = "Diagnóstico copiado"; },
+      () => { copy.textContent = "Não foi possível copiar"; },
+    );
+  }, "", true);
+  return copy;
+}
+
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(ctx: HubContext, onReady?: () => void, which: SpeechModelWeights = "parakeet"): HTMLElement {
   const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
   let confirming = false;
+  // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
+  let generation = 0;
   const draw = (models: ModelsStatus) => {
     clear(el);
+    const drawn = ++generation;
     const m = modelState(models, which);
     if (m.state === "missing") {
       el.append(button(t("Download"), () => void FlowBridge.download(which), "primary"));
     } else if (m.state === "downloading") {
       const bar = h("div", { class: "hub-progress" }, h("i", { style: `width:${Math.round(m.fraction * 100)}%` }));
       el.append(bar, h("span", { class: "hub-note", text: `${Math.round(m.fraction * 100)} %` }));
+      el.append(button("Cancelar download", () => void FlowBridge.cancelDownload(), "", true));
     } else if (m.state === "failed") {
       el.append(h("span", { class: "hub-note", text: m.error, title: m.error, style: "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }));
       el.append(button(t("Retry"), () => void FlowBridge.download(which)));
+      void FlowBridge.modelsDiagnostic().then((text) => {
+        if (!text || drawn !== generation) return;
+        el.append(copyDiagnosticButton(text));
+      });
     } else if (confirming) {
       el.append(
         button(t("Remove the models"), () => {

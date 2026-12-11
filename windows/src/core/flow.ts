@@ -357,6 +357,10 @@ export const FlowBridge = {
   checkCancelKey: (code: string) => call<string | null>("flow_check_cancel_key", { code }),
   download: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_download", { model }),
   removeModels: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_remove", { model }),
+  /** Stops the download under way; its partial file stays, to resume later. */
+  cancelDownload: () => call<void>("flow_models_cancel"),
+  /** Copyable text about the last failed download (no secrets, no paths); null when there is none. */
+  modelsDiagnostic: () => call<string | null>("flow_models_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),
