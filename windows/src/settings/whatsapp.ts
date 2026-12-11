@@ -5,8 +5,8 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  DEFAULT_PORT, DEFAULT_URLS, WHATSAPP_GREEN, installError, installStepLabel, isInstalling, linkColor,
-  linkLabel, showsLinkState, testResultLabel, webhookLine, type WaPrefs, type WaSettingsView,
+  DEFAULT_PORT, DEFAULT_URLS, SILENCE_OPTIONS, WHATSAPP_GREEN, installError, installStepLabel, isInstalling, linkColor,
+  linkLabel, showsLinkState, silenceLabel, silenceUntil, testResultLabel, webhookLine, type WaPrefs, type WaSettingsView,
 } from "../core/whatsapp";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
@@ -42,6 +42,29 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   const readSwitch = host.toggle(true, (on) => void setOptions({ markReadOnOpen: on }));
   const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
   const dynamic = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  // Silêncio do WhatsApp inteiro: quatro prazos, e a dica com "Reativar agora" enquanto vale.
+  const silenceRow = h("div", { class: "row" },
+    h("label", { text: "Silenciar o WhatsApp" }),
+    h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+      ...SILENCE_OPTIONS.map(({ option, label }) => h("button", {
+        text: label, onclick: () => void Bridge.whatsappSetSilence(silenceUntil(option, Date.now())),
+      })),
+    ),
+  );
+  const silenceNote = h("div", { class: "hint" });
+  const silenceResume = h("button", { text: "Reativar agora", onclick: () => void Bridge.whatsappSetSilence(0) });
+  const silenceNoteRow = h("div", { class: "row", style: "gap:8px" }, silenceNote, silenceResume);
+  // Silenciar uma pessoa ou grupo: escolhe-se pelo nome entre as conversas recentes.
+  const recentSelect = h("select", { style: "flex:1 1 auto;min-width:0" },
+    h("option", { value: "", text: "Escolha uma conversa" }),
+  ) as HTMLSelectElement;
+  const silenceChatBtn = h("button", {
+    text: "Silenciar",
+    onclick: () => {
+      const id = recentSelect.value;
+      if (id) void Bridge.whatsappIgnore(id);
+    },
+  });
   const ignoredList = h("div", { style: "display:flex;flex-direction:column;gap:4px" });
   const ignoreInput = h("input", {
     type: "text", placeholder: t("Phone number or chat id to ignore"), autocomplete: "off", spellcheck: "false",
@@ -269,6 +292,16 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     switchState(muteSwitch, v.prefs.muteGroups);
     switchState(readSwitch, v.prefs.markReadOnOpen);
     body.style.display = v.prefs.enabled ? "" : "none";
+    const silenced = silenceLabel(v.prefs.silencedUntil, Date.now());
+    silenceNote.textContent = silenced ?? "";
+    silenceNoteRow.style.display = silenced ? "" : "none";
+    // The picker keeps what was chosen while the list is redrawn.
+    const chosen = recentSelect.value;
+    recentSelect.replaceChildren(
+      h("option", { value: "", text: "Escolha uma conversa" }),
+      ...v.recent.map((c) => h("option", { value: c.id, text: c.name })),
+    );
+    recentSelect.value = v.recent.some((c) => c.id === chosen) ? chosen : "";
 
     const parts: HTMLElement[] = [];
     if (v.prefs.enabled && !host.pillActive()) {
@@ -282,7 +315,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     ignoredList.replaceChildren(...v.ignored.map((chat) => h("div", { class: "row", style: "gap:8px" },
       h("span", { style: "font-size:12.5px", text: chat.name }),
       h("span", { class: "spacer" }),
-      h("button", { text: t("Remove"), onclick: () => void Bridge.whatsappUnignore(chat.id) }),
+      h("button", { text: "Reativar", onclick: () => void Bridge.whatsappUnignore(chat.id) }),
     )));
     drawAdvanced();
   }
@@ -301,12 +334,16 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
 
   body.append(
     dynamic,
+    silenceRow,
+    silenceNoteRow,
     h("div", { class: "row" }, h("label", { text: t("Mute groups (unless I’m mentioned)") }), muteSwitch),
     h("div", { class: "row" }, h("label", { text: t("Mark as read when I open a conversation") }), readSwitch),
     h("div", { class: "hint", text: t("Off: marked read only when you reply. Never when a message just arrives.") }),
-    h("div", { class: "subhead", text: t("Ignored chats") }),
-    ignoredList,
+    h("div", { class: "subhead", text: "Silenciar pessoa ou grupo" }),
+    h("div", { class: "row" }, recentSelect, silenceChatBtn),
     h("div", { class: "row" }, ignoreInput, addBtn),
+    h("div", { class: "subhead", text: "Silenciados" }),
+    ignoredList,
     h("div", { class: "hint", text: t("Coucou only talks to the gateway on this computer. Messages stay in memory, are never logged or saved, and are forgotten when Coucou quits. No photo or media is ever downloaded.") }),
     h("div", { class: "row" }, advancedBtn),
     advanced,

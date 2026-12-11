@@ -1565,3 +1565,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+
+/* Silenciar na conversa aberta (painel.ts, liveSilenceView): a conversa e o WhatsApp por um tempo. */
+.pn-wa-silence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pn-wa-silence-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
