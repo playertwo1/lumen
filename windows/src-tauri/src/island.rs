@@ -45,11 +45,12 @@ pub struct BigSize {
     pub window_height: f64,
 }
 
-/// The grown island for a display of `monitor` physical px at `scale`: 70 % of its width and 63 % of
-/// its height, never past the display (margin included) and never below `BIG_MIN`.
-pub fn big_size(monitor: (u32, u32), scale: f64) -> BigSize {
+/// The grown island for a work area (the display without its taskbar) of `area` physical px at
+/// `scale`: 70 % of its width and 63 % of its height, never past the area (margin included) and
+/// never below `BIG_MIN`.
+pub fn big_size(area: (u32, u32), scale: f64) -> BigSize {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-    let (mw, mh) = (monitor.0 as f64 / scale, monitor.1 as f64 / scale);
+    let (mw, mh) = (area.0 as f64 / scale, area.1 as f64 / scale);
     let width = (mw * BIG_W_SHARE).max(BIG_MIN.0).min((mw - BIG_MARGIN.0).max(1.0));
     let height = (mh * BIG_H_SHARE).max(BIG_MIN.1).min((mh - BIG_MARGIN.1).max(1.0));
     BigSize {
@@ -74,8 +75,11 @@ pub fn is_big() -> bool {
 /// The grown island's size on the display the island lives on.
 pub fn big_size_for(app: &AppHandle, pref: &str) -> BigSize {
     match target_monitor(app, pref) {
-        Some(m) => big_size((m.size().width, m.size().height), m.scale_factor()),
-        None => big_size((1920, 1080), 1.0),
+        Some(m) => {
+            let wa = m.work_area();
+            big_size((wa.size.width, wa.size.height), m.scale_factor())
+        }
+        None => big_size((1920, 1032), 1.0),
     }
 }
 
@@ -496,16 +500,19 @@ mod zoom_tests {
     }
 
     #[test]
-    fn the_grown_island_is_70_by_63_percent_of_its_display_in_logical_px() {
-        let b = big_size((1920, 1080), 1.0);
-        assert_eq!((b.width, b.height), (1344.0, 680.0));
-        assert_eq!((b.window_width, b.window_height), (1344.0 + BIG_MARGIN.0, 680.0 + BIG_MARGIN.1));
-        // A 4K display at 150 %: the logical display is 2560x1440.
-        let b = big_size((3840, 2160), 1.5);
-        assert_eq!((b.width, b.height), (1792.0, 907.0));
-        // A laptop at 125 %: the logical display is 1536x864.
-        let b = big_size((1920, 1080), 1.25);
-        assert_eq!((b.width, b.height), (1075.0, 544.0));
+    fn the_grown_island_is_70_by_63_percent_of_the_work_area_in_logical_px() {
+        // 1920x1080 with a 48 px taskbar: the work area is 1920x1032.
+        let b = big_size((1920, 1032), 1.0);
+        assert_eq!((b.width, b.height), (1344.0, 650.0));
+        assert_eq!((b.window_width, b.window_height), (1344.0 + BIG_MARGIN.0, 650.0 + BIG_MARGIN.1));
+        // Within the 60-70 % x 55-65 % of the work area the owner asked for.
+        assert!((0.60..=0.70).contains(&(b.width / 1920.0)) && (0.55..=0.65).contains(&(b.height / 1032.0)));
+        // A 4K display at 150 % with a 72 px (48 logical) taskbar: the logical area is 2560x1408.
+        let b = big_size((3840, 2112), 1.5);
+        assert_eq!((b.width, b.height), (1792.0, 887.0));
+        // A laptop at 125 % with a 60 px (48 logical) taskbar: the logical area is 1536x816.
+        let b = big_size((1920, 1020), 1.25);
+        assert_eq!((b.width, b.height), (1075.0, 514.0));
     }
 
     #[test]
@@ -523,7 +530,7 @@ mod zoom_tests {
 
     #[test]
     fn the_grown_island_hangs_from_the_top_centre_of_its_display() {
-        let b = big_size((1920, 1080), 1.0);
+        let b = big_size((1920, 1032), 1.0);
         let win = (b.window_width as i32, b.window_height as i32);
         // Display at (1920, 0), a 48 px taskbar on top: under the taskbar, centred on this display.
         assert_eq!(corner_origin("top", (1920, 0, 1920), (1080, 48), win), (1920 + (1920 - win.0) / 2, 48));
@@ -682,7 +689,8 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     // The big panel is only ever the unfolded window; a folded island never keeps it.
     let big = is_big() && collapsed.is_none();
     let (lw, lh) = if big {
-        let b = big_size((ms.width, ms.height), scale);
+        let area = m.work_area().size;
+        let b = big_size((area.width, area.height), scale);
         (b.window_width, b.window_height)
     } else {
         collapsed.map(clamp_collapsed).unwrap_or((PANEL_W, PANEL_H))

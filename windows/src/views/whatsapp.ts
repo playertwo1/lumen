@@ -15,8 +15,8 @@ import { botaoCopiarCodigo } from "./copiar-codigo";
 import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import {
-  WHATSAPP_GREEN, WHATSAPP_ID, WhatsApp, canSend, initials, keyAction, lastMessages, linkColor, linkLabel,
-  preview, previewParts, sendErrorLabel, sendReply, timeAgo, type WaConversation, type WaMessage,
+  SILENCE_OPTIONS, WHATSAPP_GREEN, WHATSAPP_ID, WhatsApp, canSend, initials, keyAction, lastMessages, linkColor,
+  linkLabel, preview, previewParts, sendErrorLabel, sendReply, silenceUntil, timeAgo, type WaConversation, type WaMessage,
 } from "../core/whatsapp";
 import { language, t, tl } from "../i18n/i18n";
 
@@ -72,7 +72,20 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   const sendBtn = h("button", { class: "wa-send", title: tl("Send") }, svg(ICONS.arrowUp, 12, { fill: "#0B0C0E" }));
   const reply = h("div", { class: "wa-reply" }, field, sendBtn);
   const note = h("div", { class: "wa-note" });
-  const convoView = h("div", { class: "wa-convo" }, convoHead, messages, reply, note);
+  // Silenciar na própria conversa: a conversa (um segundo clique confirma) ou o WhatsApp por um tempo.
+  const silenceChatBtn = h("button", { class: "link-btn wa-silence-chat", text: "Silenciar conversa" });
+  const silenceAllBtn = h("button", { class: "link-btn wa-silence-all", text: "Silenciar WhatsApp" });
+  const silenceActions = h("div", { class: "int-actions wa-silence" }, silenceChatBtn, silenceAllBtn);
+  const silenceOptions = h("div", { class: "int-actions wa-silence-options", style: "display:none" },
+    ...SILENCE_OPTIONS.map(({ option, label }) => h("button", {
+      class: "link-btn", text: label,
+      onclick: () => {
+        silenceOptions.style.display = "none";
+        void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
+      },
+    })),
+  );
+  const convoView = h("div", { class: "wa-convo" }, convoHead, messages, reply, note, silenceActions, silenceOptions);
 
   const el = h("div", { class: "int-card wa-card" }, listView, convoView);
 
@@ -83,6 +96,28 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   let markingRead = false;
   let convoKey = "";
 
+  /** Silenciar conversa pede um segundo clique; a escolha de tempo fica fechada ao trocar de conversa. */
+  function resetSilence() {
+    silenceChatBtn.textContent = "Silenciar conversa";
+    silenceChatBtn.dataset.armed = "";
+    silenceOptions.style.display = "none";
+  }
+
+  silenceChatBtn.addEventListener("click", () => {
+    const id = openChat;
+    if (id == null) return;
+    if (silenceChatBtn.dataset.armed !== "yes") {
+      silenceChatBtn.dataset.armed = "yes";
+      silenceChatBtn.textContent = "Confirmar: silenciar";
+      return;
+    }
+    resetSilence();
+    void Bridge.whatsappIgnore(id);
+  });
+  silenceAllBtn.addEventListener("click", () => {
+    silenceOptions.style.display = silenceOptions.style.display === "none" ? "" : "none";
+  });
+
   const current = (): WaConversation | undefined =>
     openChat ? WhatsApp.view.conversations.find((c) => c.id === openChat) : undefined;
 
@@ -91,6 +126,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     ignoring = null;
     field.value = "";
     convoKey = "";
+    resetSilence();
     void Bridge.whatsappOpen(id);
     host.keyboard(true);
     window.setTimeout(() => { if (openChat === id) field.focus(); }, 120);
@@ -103,6 +139,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     void Bridge.whatsappClose(id);
     openChat = null;
     field.value = "";
+    resetSilence();
     host.holdOpen(false);
     host.keyboard(false);
     listKey = "";

@@ -81,11 +81,13 @@ pub struct Filters {
     pub mute_groups: bool,
     /// Chats never shown (JIDs).
     pub ignored: BTreeSet<String>,
+    /// WhatsApp silenced for now: messages are kept and counted, but nothing is announced or shown.
+    pub silenced: bool,
 }
 
 impl Default for Filters {
     fn default() -> Self {
-        Filters { mute_groups: true, ignored: BTreeSet::new() }
+        Filters { mute_groups: true, ignored: BTreeSet::new(), silenced: false }
     }
 }
 
@@ -251,7 +253,7 @@ impl Inbox {
             Outcome::Quiet
         } else {
             conversation.unread += 1;
-            if group && filters.mute_groups && !mentions {
+            if filters.silenced || (group && filters.mute_groups && !mentions) {
                 Outcome::Quiet
             } else {
                 Outcome::Notify
@@ -263,6 +265,9 @@ impl Inbox {
 
     /// The conversations the pill lists: muted groups without unread mentions stay out of it.
     pub fn visible(&self, filters: &Filters) -> Vec<&Conversation> {
+        if filters.silenced {
+            return Vec::new();
+        }
         self.sorted()
             .into_iter()
             .filter(|c| {
@@ -505,6 +510,23 @@ mod tests {
         assert_eq!(inbox.add(msg("i1", "33600000009@s.whatsapp.net", 0), &f, None, false), Outcome::Ignored);
         f.mute_groups = false;
         assert_eq!(inbox.add(msg("g3", group, 2), &f, None, false), Outcome::Notify);
+    }
+
+    #[test]
+    fn a_silenced_whatsapp_keeps_and_counts_but_announces_nothing() {
+        let mut inbox = Inbox::default();
+        let mut f = Filters { silenced: true, ..Filters::default() };
+        let chat = "33600000001@s.whatsapp.net";
+        assert_eq!(inbox.add(msg("1", chat, 0), &f, None, false), Outcome::Quiet);
+        assert_eq!(inbox.add(msg("2", chat, 1), &f, None, false), Outcome::Quiet);
+        assert_eq!(inbox.conversations[chat].unread, 2, "kept and counted as unread");
+        assert!(inbox.visible(&f).is_empty(), "the island shows nothing");
+        assert_eq!(inbox.visible_unread(&f), 0);
+        assert_eq!(inbox.sorted().len(), 1, "the inbox still has the conversation");
+        f.silenced = false;
+        assert_eq!(inbox.visible(&f).len(), 1, "back to normal once the silence ends");
+        assert_eq!(inbox.visible_unread(&f), 2);
+        assert_eq!(inbox.add(msg("3", chat, 2), &f, None, false), Outcome::Notify, "the same message, unsilenced, reaches you");
     }
 
     #[test]

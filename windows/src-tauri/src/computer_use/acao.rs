@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use super::adaptador::{self, AgentDesktop, ErroAdaptador, Gesto, Janela, Localizador, Processo};
+use super::adaptador::{self, AgentDesktop, Entrega, ErroAdaptador, Gesto, Janela, Localizador, Processo};
 use super::autorizacao::{self, Aprovacao, Config};
 use super::bloqueio::{self, Bloqueio, Cofre};
 use super::esc::{self, Vigia};
@@ -426,6 +426,10 @@ pub trait Tela {
     /// `data` de um snapshot. `tudo = false` só os controles interativos (com referência).
     fn ler(&self, app: &str, janela: Option<&str>, prazo_ms: u32, tudo: bool) -> Result<Value, ErroAdaptador>;
     fn agir(&self, ref_id: &str, gesto: &Gesto, fisico: bool) -> Result<Value, ErroAdaptador>;
+    /// Se `type` sem `--headed` digita sem tomar o foco (agent-desktop 1.4.1 em diante).
+    fn digita_sem_foco(&self) -> bool {
+        false
+    }
 }
 
 impl Tela for AgentDesktop<'_> {
@@ -437,6 +441,9 @@ impl Tela for AgentDesktop<'_> {
     }
     fn agir(&self, ref_id: &str, gesto: &Gesto, fisico: bool) -> Result<Value, ErroAdaptador> {
         AgentDesktop::agir(self, ref_id, gesto, fisico)
+    }
+    fn digita_sem_foco(&self) -> bool {
+        adaptador::digita_sem_foco(&self.versao)
     }
 }
 
@@ -576,16 +583,26 @@ enum Falha {
     NaoEncontrado,
     Timeout,
     Enviada(String),
+    /// A leitura da janela não deu certo por um motivo que não é o controle ter sumido.
+    Leitura(String),
 }
 
 fn classificar(e: &ErroAdaptador, lendo: bool) -> Falha {
     let nao_enviada = |m: &str| if lendo { Falha::NaoEncontrado } else { Falha::Enviada(m.into()) };
     match e {
-        ErroAdaptador::Recusou(c) => match c.as_str() {
+        ErroAdaptador::Recusou(c, entrega) => match c.as_str() {
             "PERM_DENIED" => Falha::Administrador,
+            // A 1.4 diz se o gesto recusado chegou ao aplicativo: se pode ter chegado, tentar de outro jeito
+            // poderia repetir o efeito (o texto duas vezes), então o passo para e pede para conferir a tela.
+            "ACTION_NOT_SUPPORTED" | "POLICY_DENIED" if !lendo && *entrega == Entrega::PodeTerChegado => {
+                Falha::Enviada("o gesto pode ter chegado ao aplicativo; confira a tela antes de repetir".into())
+            }
             "ACTION_NOT_SUPPORTED" | "POLICY_DENIED" if !lendo => Falha::SemGesto,
+            "TEXT_DROPPED" if !lendo => Falha::Enviada("parte do texto não chegou ao campo; confira o campo antes de repetir".into()),
+            "TREE_TOO_LARGE" => Falha::Leitura("a janela tem controles demais para ler de uma vez".into()),
             "STALE_REF" | "AMBIGUOUS_TARGET" | "ELEMENT_NOT_FOUND" | "WINDOW_NOT_FOUND" | "APP_NOT_FOUND" | "SNAPSHOT_NOT_FOUND" => Falha::NaoEncontrado,
             "TIMEOUT" | "APP_UNRESPONSIVE" => Falha::Timeout,
+            _ if !lendo && *entrega == Entrega::NaoEntregue => Falha::Enviada("o aplicativo recusou a ação e nada foi enviado".into()),
             _ => nao_enviada("o aplicativo recusou a ação; ela pode ter chegado, confira a tela antes de repetir"),
         },
         ErroAdaptador::Falha(m) if m.contains("prazo") => Falha::Timeout,
@@ -600,6 +617,7 @@ fn saida_de_falha(f: Falha, via: Via) -> SaidaPasso {
         Falha::NaoEncontrado => feito(via, Desfecho::ElementoNaoEncontrado, "a janela ou o controle mudou ou sumiu"),
         Falha::Timeout => feito(via, Desfecho::Timeout, "o aplicativo demorou demais para responder"),
         Falha::Enviada(m) => feito(via, Desfecho::AcaoEnviada, &m),
+        Falha::Leitura(m) => feito(via, Desfecho::ElementoNaoEncontrado, &m),
         Falha::SemGesto => feito(via, Desfecho::AcaoEnviada, "o controle não aceitou o gesto"),
     }
 }
@@ -628,6 +646,8 @@ fn ler_estavel(env: &Ambiente, app: &str, janela: Option<&str>, via: Via) -> Res
 
 struct Resolvido {
     janela: Option<String>,
+    /// O título da janela quando o controle foi achado: muda quando o aplicativo troca de aba ou documento.
+    titulo: String,
     em_foco: Option<bool>,
     elem: Elem,
     ref_id: String,
@@ -682,11 +702,14 @@ fn resolver(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> Result<Resolvido,
     let Some(ref_id) = elem.ref_id.clone() else {
         return Err(feito(via, Desfecho::ElementoNaoEncontrado, "não consigo ver este controle: ele não tem acessibilidade, e não adivinho a posição"));
     };
-    Ok(Resolvido { janela: id, em_foco: j.em_foco, elem, ref_id })
+    Ok(Resolvido { janela: id, titulo: j.titulo.clone(), em_foco: j.em_foco, elem, ref_id })
 }
 
-/// Lê a tela de novo e confirma o efeito (M5.4); o que não se confirma não é sucesso.
-fn confirmar(env: &Ambiente, pedido: &Pedido, passo: &Passo, r: &Resolvido, via: Via, antes: Option<&str>) -> SaidaPasso {
+/// Lê a tela de novo e confirma o efeito (M5.4); o que não se confirma não é sucesso. `lido` é o Agent
+/// Desktop (1.4.0 em diante) dizer que leu o efeito de volta (`delivered_verified`): ele só confirma o que
+/// a leitura do Lumen não consegue conferir (campo ilegível, clique sem mudança na árvore), nunca contradiz
+/// uma leitura que mostra outra coisa nem a espera que o pedido definiu.
+fn confirmar(env: &Ambiente, pedido: &Pedido, passo: &Passo, r: &Resolvido, via: Via, antes: Option<&str>, lido: bool) -> SaidaPasso {
     let elems = match ler_estavel(env, &pedido.app, r.janela.as_deref(), via) {
         Ok(e) => e,
         Err(s) => return s,
@@ -703,12 +726,15 @@ fn confirmar(env: &Ambiente, pedido: &Pedido, passo: &Passo, r: &Resolvido, via:
                 confirmado(via, "o texto está no campo")
             } else if elems.iter().any(|e| !e.protegido && e.valor.is_some()) {
                 feito(via, Desfecho::AcaoEnviada, "o texto foi enviado, mas não o vejo no campo")
+            } else if lido {
+                confirmado(via, "o Agent Desktop leu o texto de volta no campo")
             } else {
                 feito(via, Desfecho::AcaoEnviada, "o texto foi enviado, mas o campo não deixa ler o conteúdo para conferir")
             }
         }
         (Acao::Clicar, None) => match antes {
             Some(a) if a != assinatura(&elems) => confirmado(via, "a tela mudou depois do clique"),
+            _ if lido => confirmado(via, "o Agent Desktop viu o efeito do clique"),
             Some(_) => feito(via, Desfecho::AcaoEnviada, "o clique foi enviado, mas a tela não mudou"),
             None => feito(via, Desfecho::AcaoEnviada, "o clique foi enviado, mas não consegui conferir a tela antes"),
         },
@@ -733,7 +759,27 @@ fn gesto_fisico(passo: &Passo) -> Gesto {
     }
 }
 
-fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso {
+/// O título sem as marcas de "não salvo" (`*`, `●`, `•`) e espaços nas pontas, que mudam ao editar.
+fn titulo_base(t: &str) -> String {
+    t.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '●' | '•')).to_lowercase()
+}
+
+fn mesmo_titulo(a: &str, b: &str) -> bool {
+    titulo_base(a) == titulo_base(b)
+}
+
+/// O título de agora da janela do passo; `None` quando não dá para ler (a ação ou a leitura seguinte relata).
+fn titulo_atual(env: &Ambiente, app: &str, janela: Option<&str>) -> Option<String> {
+    let id = janela?;
+    env.tela.janelas(app).ok()?.into_iter().find(|j| j.id == id).map(|j| j.titulo)
+}
+
+const TROCOU_DE_ABA: &str =
+    "a janela trocou de aba ou de documento (o título mudou sem ser pela ação); parei antes de agir para não mexer no lugar errado. Confira a tela e peça de novo";
+
+/// Um passo. `titulo` entra com o título que o passo anterior deixou (para perceber uma troca de aba entre
+/// os passos) e sai com o título depois deste passo; a mudança causada pela própria ação é aceita.
+fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo, titulo: &mut Option<String>) -> SaidaPasso {
     // A chave e a lista valem de novo a cada passo: desligar vale na hora, no meio da sequência.
     if let Err(r) = (env.config)().autoriza(&pedido.app) {
         return SaidaPasso::Recusado(r.explicacao());
@@ -753,6 +799,9 @@ fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso 
         Ok(r) => r,
         Err(s) => return registrar(env, s),
     };
+    if titulo.as_deref().is_some_and(|t| !mesmo_titulo(t, &r.titulo)) {
+        return SaidaPasso::Recusado(TROCOU_DE_ABA.into());
+    }
     // Para conferir um clique sem condição, a tela de antes é lida do mesmo jeito que a de depois.
     let antes = if matches!(passo.acao, Acao::Clicar) && passo.esperar.is_none() {
         env.tela.ler(&pedido.app, r.janela.as_deref(), 3000, true).ok().filter(completa).map(|d| assinatura(&elementos(&d)))
@@ -763,30 +812,56 @@ fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso 
         Ok(g) => g,
         Err(s) => return s,
     };
+    // A referência vale para o controle da aba que foi lida: se a aba mudou desde a leitura, não age.
+    if titulo_atual(env, &pedido.app, r.janela.as_deref()).is_some_and(|t| !mesmo_titulo(&t, &r.titulo)) {
+        return SaidaPasso::Recusado(TROCOU_DE_ABA.into());
+    }
     let (via, resposta) = match env.tela.agir(&r.ref_id, &gesto, false) {
-        Ok(_) => (Via::Acessibilidade, Ok(())),
+        Ok(d) => (Via::Acessibilidade, Ok(d)),
         Err(e) => match classificar(&e, false) {
-            Falha::SemGesto => {
-                // A acessibilidade não oferece o gesto: só então o mouse e o teclado reais.
-                if r.em_foco == Some(false) {
-                    return SaidaPasso::Recusado("a janela perdeu o foco para outra; não uso o mouse nem o teclado reais enquanto você estiver em outra janela".into());
-                }
-                if env.falhas.bloqueada(Via::MouseTeclado, (env.agora)()) {
-                    return SaidaPasso::Recusado(aviso_de_falhas(Via::MouseTeclado));
-                }
-                match env.tela.agir(&r.ref_id, &gesto_fisico(passo), true) {
-                    Ok(_) => (Via::MouseTeclado, Ok(())),
-                    Err(e2) => (Via::MouseTeclado, Err(classificar(&e2, false))),
+            // 1.4.1: o campo que não aceita o valor ainda pode aceitar o texto digitado sem foco.
+            Falha::SemGesto if matches!(passo.acao, Acao::Digitar { .. }) && env.tela.digita_sem_foco() => {
+                match env.tela.agir(&r.ref_id, &gesto_fisico(passo), false) {
+                    Ok(d) => (Via::Acessibilidade, Ok(d)),
+                    Err(e2) => match classificar(&e2, false) {
+                        Falha::SemGesto => match usar_mouse_e_teclado(env, passo, &r) {
+                            Ok(x) => x,
+                            Err(s) => return s,
+                        },
+                        outra => (Via::Acessibilidade, Err(outra)),
+                    },
                 }
             }
+            Falha::SemGesto => match usar_mouse_e_teclado(env, passo, &r) {
+                Ok(x) => x,
+                Err(s) => return s,
+            },
             outra => (Via::Acessibilidade, Err(outra)),
         },
     };
     let saida = match resposta {
         Err(f) => saida_de_falha(f, via),
-        Ok(()) => confirmar(env, pedido, passo, &r, via, antes.as_deref()),
+        Ok(d) => confirmar(env, pedido, passo, &r, via, antes.as_deref(), adaptador::efeito_lido_pelo_programa(&d)),
     };
-    registrar(env, saida)
+    let saida = registrar(env, saida);
+    if matches!(&saida, SaidaPasso::Feito { resultado, .. } if resultado.sucesso()) {
+        *titulo = Some(titulo_atual(env, &pedido.app, r.janela.as_deref()).unwrap_or(r.titulo));
+    }
+    saida
+}
+
+/// A acessibilidade não oferece o gesto: só então o mouse e o teclado reais. `Err` é a recusa do passo.
+fn usar_mouse_e_teclado(env: &Ambiente, passo: &Passo, r: &Resolvido) -> Result<(Via, Result<Value, Falha>), SaidaPasso> {
+    if r.em_foco == Some(false) {
+        return Err(SaidaPasso::Recusado("a janela perdeu o foco para outra; não uso o mouse nem o teclado reais enquanto você estiver em outra janela".into()));
+    }
+    if env.falhas.bloqueada(Via::MouseTeclado, (env.agora)()) {
+        return Err(SaidaPasso::Recusado(aviso_de_falhas(Via::MouseTeclado)));
+    }
+    Ok(match env.tela.agir(&r.ref_id, &gesto_fisico(passo), true) {
+        Ok(d) => (Via::MouseTeclado, Ok(d)),
+        Err(e2) => (Via::MouseTeclado, Err(classificar(&e2, false))),
+    })
 }
 
 /// Conta a falha da via (um sucesso zera) antes de devolver o resultado.
@@ -917,6 +992,7 @@ fn nome_da_acao(p: &Passo) -> &'static str {
 pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
     let total = pedido.passos.len();
     let mut rel = Relatorio { total, linhas: Vec::new(), fim: Fim::Concluida, motivo_do_fim: None };
+    let mut titulo = None;
     for (i, passo) in pedido.passos.iter().enumerate() {
         if (env.cancelado)() {
             rel.fim = Fim::Interrompida;
@@ -928,7 +1004,7 @@ pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
             return rel;
         }
         (env.progresso)(i + 1, total);
-        let saida = executar_passo(env, pedido, passo);
+        let saida = executar_passo(env, pedido, passo, &mut titulo);
         let (publica, ok, recusa) = match saida {
             SaidaPasso::Recusado(m) => (SaidaPublica::Recusado(m), false, true),
             SaidaPasso::Feito { resultado, motivo } => {
@@ -1239,6 +1315,13 @@ mod tests {
         /// A tela muda sozinha a cada leitura completa (nunca se estabiliza).
         instavel: Cell<bool>,
         leituras: Cell<u32>,
+        /// Como a 1.4.1: `type` sem `--headed` digita sem foco.
+        sem_foco: Cell<bool>,
+        /// Como a 1.4.0: a ação responde `delivered_verified`.
+        lido: Cell<bool>,
+        /// A partir da chamada N de `janelas` (contando de 1), a janela passa a ter este título.
+        troca_titulo: RefCell<Option<(u32, String)>>,
+        janelas_lidas: Cell<u32>,
     }
 
     fn janela(id: &str) -> Janela {
@@ -1259,6 +1342,10 @@ mod tests {
                 chamadas: RefCell::new(vec![]),
                 instavel: Cell::new(false),
                 leituras: Cell::new(0),
+                sem_foco: Cell::new(false),
+                lido: Cell::new(false),
+                troca_titulo: RefCell::new(None),
+                janelas_lidas: Cell::new(0),
             }
         }
 
@@ -1283,7 +1370,14 @@ mod tests {
     impl Tela for TelaFalsa {
         fn janelas(&self, _app: &str) -> Result<Vec<Janela>, ErroAdaptador> {
             self.chamadas.borrow_mut().push("janelas".into());
-            Ok(self.janelas.clone())
+            self.janelas_lidas.set(self.janelas_lidas.get() + 1);
+            let mut js = self.janelas.clone();
+            if let Some((n, t)) = self.troca_titulo.borrow().as_ref() {
+                if self.janelas_lidas.get() >= *n {
+                    js.iter_mut().for_each(|j| j.titulo = t.clone());
+                }
+            }
+            Ok(js)
         }
         fn ler(&self, _app: &str, _j: Option<&str>, prazo_ms: u32, tudo: bool) -> Result<Value, ErroAdaptador> {
             self.chamadas.borrow_mut().push(format!("ler:{}:{prazo_ms}", if tudo { "tudo" } else { "i" }));
@@ -1310,7 +1404,10 @@ mod tests {
                     Gesto::Clicar => {}
                 }
             }
-            Ok(json!({}))
+            Ok(if self.lido.get() { json!({"disposition": {"delivery": "delivered_verified", "retry": "unsafe"}}) } else { json!({}) })
+        }
+        fn digita_sem_foco(&self) -> bool {
+            self.sem_foco.get()
         }
     }
 
@@ -1444,7 +1541,7 @@ mod tests {
         assert!(!t.chamadas.borrow().iter().any(|c| c.starts_with("agir")), "nada foi enviado");
         // Timeout do programa ao agir.
         let t = TelaFalsa::nova();
-        t.erros.borrow_mut().push(ErroAdaptador::Recusou("TIMEOUT".into()));
+        t.erros.borrow_mut().push(ErroAdaptador::recusou("TIMEOUT"));
         assert_eq!(so_um(&Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]))).1, Desfecho::Timeout);
         let t = TelaFalsa::nova();
         t.erros.borrow_mut().push(ErroAdaptador::Falha("o prazo acabou".into()));
@@ -1494,7 +1591,7 @@ mod tests {
     #[test]
     fn mouse_e_teclado_reais_so_quando_a_acessibilidade_nao_oferece_o_gesto() {
         let t = TelaFalsa::nova();
-        t.erros.borrow_mut().push(ErroAdaptador::Recusou("ACTION_NOT_SUPPORTED".into()));
+        t.erros.borrow_mut().push(ErroAdaptador::recusou("ACTION_NOT_SUPPORTED"));
         let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
         assert_eq!(so_um(&r).0, Via::MouseTeclado);
         assert!(r.sucesso());
@@ -1503,17 +1600,162 @@ mod tests {
         // Falha comum (STALE_REF, timeout, ação recusada) nunca vira mouse e teclado.
         for erro in ["STALE_REF", "TIMEOUT", "ACTION_FAILED", "INTERNAL"] {
             let t = TelaFalsa::nova();
-            t.erros.borrow_mut().push(ErroAdaptador::Recusou(erro.into()));
+            t.erros.borrow_mut().push(ErroAdaptador::recusou(erro));
             let _ = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
             assert!(!t.chamadas.borrow().iter().any(|c| c.contains("fisico")), "{erro}");
         }
         // Janela que perdeu o foco: nem o físico.
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
-        t.erros.borrow_mut().push(ErroAdaptador::Recusou("POLICY_DENIED".into()));
+        t.erros.borrow_mut().push(ErroAdaptador::recusou("POLICY_DENIED"));
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("perdeu o foco")));
         assert!(!t.chamadas.borrow().iter().any(|c| c.contains("fisico")));
+    }
+
+    // ── agent-desktop 1.4 ──
+
+    fn recusa(c: &str, e: Entrega) -> ErroAdaptador {
+        ErroAdaptador::Recusou(c.into(), e)
+    }
+
+    #[test]
+    fn na_1_4_1_digita_sem_foco_antes_do_teclado_real() {
+        let t = TelaFalsa::nova();
+        t.sem_foco.set(true);
+        t.erros.borrow_mut().push(recusa("ACTION_NOT_SUPPORTED", Entrega::NaoEntregue));
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        assert!(r.sucesso());
+        assert_eq!(so_um(&r).0, Via::Acessibilidade);
+        let c = t.chamadas.borrow();
+        assert!(c.iter().any(|x| x == "agir:Digitar(..):@s1:e2:a11y"), "{c:?}");
+        assert!(!c.iter().any(|x| x.contains("fisico")), "{c:?}");
+        // Sem foco também recusado sem entregar: aí sim o teclado real.
+        let t = TelaFalsa::nova();
+        t.sem_foco.set(true);
+        t.erros.borrow_mut().extend([recusa("ACTION_NOT_SUPPORTED", Entrega::NaoEntregue), recusa("POLICY_DENIED", Entrega::NaoEntregue)]);
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        assert_eq!(so_um(&r).0, Via::MouseTeclado);
+        assert!(t.chamadas.borrow().iter().any(|x| x == "agir:Digitar(..):@s1:e2:fisico"));
+        // Antes da 1.4.1 nada muda: do valor direto para o teclado real; e um clique nunca tenta digitar.
+        let t = TelaFalsa::nova();
+        t.erros.borrow_mut().push(recusa("ACTION_NOT_SUPPORTED", Entrega::Desconhecida));
+        let _ = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        assert!(!t.chamadas.borrow().iter().any(|x| x == "agir:Digitar(..):@s1:e2:a11y"));
+        let t = TelaFalsa::nova();
+        t.sem_foco.set(true);
+        t.erros.borrow_mut().push(recusa("POLICY_DENIED", Entrega::NaoEntregue));
+        let _ = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
+        assert!(!t.chamadas.borrow().iter().any(|x| x.contains("Digitar")));
+    }
+
+    #[test]
+    fn gesto_que_pode_ter_chegado_nao_tenta_de_outro_jeito() {
+        for c in ["ACTION_NOT_SUPPORTED", "POLICY_DENIED"] {
+            let t = TelaFalsa::nova();
+            t.sem_foco.set(true);
+            t.erros.borrow_mut().push(recusa(c, Entrega::PodeTerChegado));
+            let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+            let (via, desfecho, motivo) = so_um(&r);
+            assert_eq!((via, desfecho), (Via::Acessibilidade, Desfecho::AcaoEnviada), "{c}");
+            assert!(motivo.unwrap().contains("pode ter chegado"));
+            assert_eq!(t.chamadas.borrow().iter().filter(|x| x.starts_with("agir")).count(), 1, "{c}: uma tentativa só");
+        }
+    }
+
+    #[test]
+    fn texto_cortado_e_recusa_sem_entrega_tem_motivo_proprio() {
+        let t = TelaFalsa::nova();
+        t.sem_foco.set(true);
+        t.erros.borrow_mut().extend([recusa("ACTION_NOT_SUPPORTED", Entrega::NaoEntregue), recusa("TEXT_DROPPED", Entrega::PodeTerChegado)]);
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        let (_, desfecho, motivo) = so_um(&r);
+        assert_eq!(desfecho, Desfecho::AcaoEnviada);
+        assert!(motivo.unwrap().contains("parte do texto"));
+        assert!(!t.chamadas.borrow().iter().any(|x| x.contains("fisico")), "texto cortado nunca é redigitado");
+        let t = TelaFalsa::nova();
+        t.erros.borrow_mut().push(recusa("ACTION_FAILED", Entrega::NaoEntregue));
+        let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
+        assert!(so_um(&r).2.unwrap().contains("nada foi enviado"));
+    }
+
+    #[test]
+    fn efeito_lido_pelo_agent_desktop_confirma_o_que_o_lumen_nao_consegue_ler() {
+        // Clique que não muda a árvore, mas o programa viu o efeito.
+        let t = TelaFalsa::nova();
+        t.sem_efeito.set(true);
+        t.lido.set(true);
+        let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
+        assert_eq!(so_um(&r).1, Desfecho::EfeitoConfirmado);
+        assert!(so_um(&r).2.unwrap().contains("Agent Desktop viu"));
+        // Campo ilegível, mas o programa leu o texto de volta.
+        let t = TelaFalsa::nova();
+        t.sem_valor.set(true);
+        t.lido.set(true);
+        assert!(Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")])).sucesso());
+        // Campo legível que mostra outra coisa: o Lumen não confirma, mesmo com o programa dizendo que sim.
+        let t = TelaFalsa::nova();
+        t.sem_efeito.set(true);
+        t.lido.set(true);
+        assert_eq!(so_um(&Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]))).1, Desfecho::AcaoEnviada);
+        // Uma espera do pedido continua valendo.
+        let t = TelaFalsa::nova();
+        t.sem_efeito.set(true);
+        t.lido.set(true);
+        let p = Passo { esperar: Some(Espera::Aparece("Salvo".into())), ..clicar("Salvar") };
+        assert_eq!(so_um(&Banco::novo().rodar(&t, &pedido(vec![p]))).1, Desfecho::AcaoEnviada);
+    }
+
+    #[test]
+    fn arvore_grande_demais_diz_o_motivo() {
+        assert!(matches!(classificar(&ErroAdaptador::recusou("TREE_TOO_LARGE"), true), Falha::Leitura(m) if m.contains("controles demais")));
+    }
+
+    // ── Troca de aba ──
+
+    fn com_troca(n: u32, titulo: &str) -> TelaFalsa {
+        let t = TelaFalsa::nova();
+        *t.troca_titulo.borrow_mut() = Some((n, titulo.into()));
+        t
+    }
+
+    fn agiu(t: &TelaFalsa) -> usize {
+        t.chamadas.borrow().iter().filter(|c| c.starts_with("agir")).count()
+    }
+
+    #[test]
+    fn aba_trocada_entre_achar_o_controle_e_agir_nao_age() {
+        // Chamada 1 acha o controle; na 2 (logo antes de agir) a aba já é outra.
+        let t = com_troca(2, "Outro documento - Bloco de notas");
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        assert_eq!(r.fim, Fim::Recusada);
+        assert!(matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("trocou de aba")));
+        assert_eq!(agiu(&t), 0);
+        assert_eq!(*t.valor.borrow(), "", "nada foi escrito");
+    }
+
+    #[test]
+    fn aba_trocada_entre_os_passos_para_a_sequencia() {
+        // Passo 1 usa as chamadas 1 a 3; a aba muda antes do passo 2 (chamada 4).
+        let t = com_troca(4, "Outro documento - Bloco de notas");
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc"), digitar("Editor", "xyz")]));
+        assert_eq!(r.fim, Fim::Falhou);
+        assert_eq!(r.linhas.len(), 2);
+        assert!(matches!(&r.linhas[1].saida, SaidaPublica::Recusado(m) if m.contains("trocou de aba")));
+        assert_eq!(agiu(&t), 1, "só o primeiro passo agiu");
+        assert_eq!(*t.valor.borrow(), "abc");
+    }
+
+    #[test]
+    fn marca_de_nao_salvo_e_mudanca_causada_pela_acao_nao_param() {
+        // O Bloco de Notas põe "*" no título ao editar: não é troca de aba.
+        let t = com_troca(2, "* Sem título ");
+        assert!(Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc"), digitar("Editor", "xyz")])).sucesso());
+        // A própria ação mudou o título (chamada 3, depois de agir): o passo seguinte segue com o título novo.
+        let t = com_troca(3, "Documento salvo - Bloco de notas");
+        assert!(Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar"), clicar("Salvar")])).sucesso());
+        assert!(mesmo_titulo("● arquivo.txt - Editor", "arquivo.txt - Editor"));
+        assert!(!mesmo_titulo("a.txt - Bloco de notas", "b.txt - Bloco de notas"));
     }
 
     // ── M5.5 ──
@@ -1524,7 +1766,8 @@ mod tests {
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar"), clicar("Salvar"), clicar("Salvar")]));
         assert!(r.sucesso());
         let c = t.chamadas.borrow();
-        assert_eq!(c.iter().filter(|x| *x == "janelas").count(), 3);
+        // Por passo: achar o controle, conferir o título antes de agir e guardar o título depois.
+        assert_eq!(c.iter().filter(|x| *x == "janelas").count(), 9);
         assert_eq!(c.iter().filter(|x| *x == "ler:i:3000").count(), 3);
         // Cada passo age depois da sua própria leitura interativa.
         let mut ultima_leitura = None;
@@ -1925,7 +2168,7 @@ mod tests {
         assert!(!t.chamadas.iter_agir());
         // O programa não disse, mas a barreira de integridade do Windows recusou ao agir.
         let t = TelaFalsa::nova();
-        t.erros.borrow_mut().push(ErroAdaptador::Recusou("PERM_DENIED".into()));
+        t.erros.borrow_mut().push(ErroAdaptador::recusou("PERM_DENIED"));
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("administrador")));
         assert!(!t.chamadas.borrow().iter().any(|c| c.contains("fisico")), "nunca tenta de outro jeito");
@@ -1997,8 +2240,9 @@ mod tests {
             ))
         };
         let janelas = || ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Notepad","title":"Sem título"}]}}"#);
-        // version, list-windows, snapshot -i, set-value, snapshot x2 (estável).
-        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), acao_ok(), arvore(2), arvore(2)]);
+        // version, list-windows, snapshot -i, list-windows (título antes de agir), set-value, snapshot x2
+        // (estável) e list-windows (título depois do passo).
+        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), janelas(), acao_ok(), arvore(2), arvore(2), janelas()]);
         let agente = adaptador::conectar(&loc, &p).unwrap();
         let b = Banco::novo();
         let config = || b.cfg.clone();
@@ -2012,7 +2256,7 @@ mod tests {
         assert!(p.chamadas.borrow().iter().flatten().all(|a| !a.contains("TEXTO-SINTETICO-ARG")));
         assert_eq!(*p.entradas.borrow(), vec!["TEXTO-SINTETICO-ARG"]);
         let c = p.chamadas.borrow();
-        assert_eq!(c[3], vec!["set-value", "@s1:e1", "--stdin", "--timeout-ms", "8000"]);
+        assert_eq!(c[4], vec!["set-value", "@s1:e1", "--stdin", "--timeout-ms", "8000"]);
     }
 
     // ── controle livre: Todos os aplicativos e aprovação "Nunca" ──
@@ -2130,8 +2374,8 @@ mod tests {
                 if n >= 2 { texto } else { "" }
             ))
         };
-        let janelas = ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Firefox","title":"Sem título"}]}}"#);
-        let p = Fake::novo(vec![versao("1.3.1"), janelas, arvore(1), acao_ok(), arvore(2), arvore(2)]);
+        let janelas = || ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Firefox","title":"Sem título"}]}}"#);
+        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), janelas(), acao_ok(), arvore(2), arvore(2), janelas()]);
         let ped = Pedido { app: "Firefox".into(), janela: None, passos: vec![digitar("Editor", texto)] };
         rodar_com(&ped, &|| livre(), &exe(), &p, &sem_cofre(), &Trava::nova(), &Falhas::nova(), &|| false, livre_falso)
     }

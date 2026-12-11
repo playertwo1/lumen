@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.8.2",
+      "items": [
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Silenciar o WhatsApp" },
+          "detail": { "pt-BR": "Por 1 hora, 8 horas, até amanhã ou até reativar. A pílula volta sozinha no fim." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Silenciar pessoas e grupos" },
+          "detail": { "pt-BR": "Escolha pelo nome em Ajustes ou direto na conversa, na ilha ou no painel." }
+        }
+      ]
+    },
+    {
       "version": "0.8.1",
       "items": [
         {

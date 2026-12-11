@@ -16,6 +16,8 @@ export interface SessionTrack {
   title?: string | null;
   /** How the last turn ended: with a question to you, or plainly. Cleared when work starts again. */
   turnEnd?: "asked" | "done" | null;
+  /** When the island saw that turn end (ms); cleared with `turnEnd`. */
+  turnEndAt?: number | null;
   /** The tool a request for you is open on (permission, AskUserQuestion, ExitPlanMode). */
   needsTool?: string | null;
   /** The conversation is being compacted (PreCompact … PostCompact). */

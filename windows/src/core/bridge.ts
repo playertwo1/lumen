@@ -692,6 +692,8 @@ export const Bridge = {
   /** A chat id, or (Settings) a phone number. */
   whatsappIgnore: (chat: string) => call<void>("whatsapp_ignore", { chat }),
   whatsappUnignore: (chat: string) => call<void>("whatsapp_unignore", { chat }),
+  /** Silêncio do WhatsApp inteiro até `until` (ms Unix): 0 desliga; SILENCE_FOREVER é "até reativar". */
+  whatsappSetSilence: (until: number) => call<void>("whatsapp_set_silence", { until }),
   /** Settings only, from here down. */
   whatsappSettings: () => call<WaSettingsView>("whatsapp_settings"),
   whatsappSetOptions: (enabled: boolean, muteGroups: boolean, markReadOnOpen: boolean) =>
