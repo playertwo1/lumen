@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.8.3",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Controle do PC pronto" },
+          "detail": { "pt-BR": "O Lumen já traz o agent-desktop 1.4.1; não precisa instalar nada à parte." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Aba Meu dia na ilha" },
+          "detail": { "pt-BR": "Agenda, tarefas de hoje e Pergunte ao Lumen num lugar só." }
+        }
+      ]
+    },
+    {
       "version": "0.8.2",
       "items": [
         {
