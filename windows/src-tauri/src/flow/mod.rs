@@ -217,6 +217,8 @@ struct Listening {
     /// The model was asked for during this listen.
     preloaded: bool,
     profile: DictationProfile,
+    /// «Melhorar gravações baixas», como estava ao começar a gravação.
+    boost: bool,
     preview: Option<live_preview::Preview>,
 }
 
@@ -372,9 +374,9 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
-    let (profile, mic) = {
+    let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
-        (DictationProfile::from_pref(&store.prefs.speech_model), store.prefs.mic.clone())
+        (DictationProfile::from_pref(&store.prefs.speech_model), store.prefs.mic.clone(), store.prefs.boost_quiet)
     };
     if !speech::profile_ready(profile) {
         crate::log::line("flow: no voice model to listen with");
@@ -417,7 +419,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             };
             Some(Listening {
                 capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front, window: window_front,
-                preloaded: false, profile, preview: preview.then(|| live_preview::Preview::new(profile)),
+                preloaded: false, profile, boost, preview: preview.then(|| live_preview::Preview::new(profile, boost)),
             })
         }
         Err(err) => {
@@ -476,9 +478,10 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
+    let boost = l.boost;
     pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile);
+        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile, boost);
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
         }
@@ -498,8 +501,11 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
-fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile) -> Result<(), String> {
+fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile, boost: bool) -> Result<(), String> {
     let started = Instant::now();
+    // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
+    let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
+    let samples = boosted.as_deref().unwrap_or(samples);
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(app, "download", "#3B9EFF", "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento.".into(), None, 8);
         return Err("the voice model is not loaded".into());

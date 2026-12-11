@@ -232,6 +232,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         toggle(prefs.muteOthers, (on) => void ctx.setPrefs((p) => (p.muteOthers = on)))),
     );
   }
+  micCard.append(
+    divider(),
+    row("Melhorar gravações baixas",
+      "Eleva só a voz baixa do ditado, até 20 dB e sem estourar o som. Nada é salvo e gravações, reuniões e o medidor ficam como estão.",
+      toggle(prefs.boostQuiet ?? false, (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)))),
+  );
   page.append(anchor("flow.permission", micCard));
 
   // ── Recognition ──

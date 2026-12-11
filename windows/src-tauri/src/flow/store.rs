@@ -150,6 +150,8 @@ pub struct Prefs {
     /// Desktop dictation: "parakeet", "whisper" or "arara_pt_br" (local PT-BR profile).
     pub speech_model: String,
     pub live_preview: bool,
+    /// Melhorar gravações baixas: eleva só a voz baixa do ditado (prévia e transcrição final). Desligado por padrão.
+    pub boost_quiet: bool,
     pub pill_mascot: PillMascot,
     /// The pill's command buttons (mochi/buttons.rs), by id, in order. `None` shows them all; an empty list, none.
     pub command_buttons: Option<Vec<String>>,
@@ -179,6 +181,7 @@ impl Default for Prefs {
             one_tap_hands_free: false,
             speech_model: "parakeet".into(),
             live_preview: false,
+            boost_quiet: false,
             pill_mascot: PillMascot::None,
             command_buttons: None,
         }
@@ -458,6 +461,15 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boost_quiet_is_off_for_old_settings() {
+        let old: Prefs = serde_json::from_str(r#"{"livePreview":true}"#).unwrap();
+        assert!(!old.boost_quiet);
+        let on: Prefs = serde_json::from_str(r#"{"boostQuiet":true}"#).unwrap();
+        assert!(on.boost_quiet);
+        assert_eq!(serde_json::to_value(on).unwrap()["boostQuiet"], true);
+    }
 
     #[test]
     fn mascot_preference_round_trips_and_old_settings_default_to_none() {

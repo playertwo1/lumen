@@ -60,6 +60,8 @@ export interface FlowPrefs {
   /** The dictation model. */
   speechModel: SpeechModel;
   livePreview: boolean;
+  /** Melhorar gravações baixas: eleva só a voz baixa do ditado. Desligado por padrão. */
+  boostQuiet?: boolean;
   pillMascot?: import("../pill/mascot").PillMascot;
 }
 
