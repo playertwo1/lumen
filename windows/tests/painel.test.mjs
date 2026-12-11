@@ -298,6 +298,10 @@ const finish = (t) => t.after(() => {
 });
 
 const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+// A linha de um e-mail na lista (a escolha é do dono: nada vem escolhido sozinho).
+const mailRow = (page, text) => page.find(".pn-row").find((b) => b.textContent.includes(text));
+// Os chips de filtro da triagem (o lado direito), que não são os da lista de e-mails.
+const triageChip = (page, label) => page.find(".pn-chips").filter((c) => !c.classList.contains("pn-mail-filters")).flatMap((c) => c.find("button")).find((b) => b.textContent === label);
 
 test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um timer só; ao esconder desliga e esquece", async (t) => {
   finish(t);
@@ -414,6 +418,8 @@ test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula con
   assert.ok(!text.includes("responda pelo cartão do WhatsApp na ilha"), "agora responde pelo painel");
   painel.select("email");
   await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
+  await flush();
   text = page.textContent;
   assert.ok(!text.includes("Faça a triagem na página E-mail"), text);
   assert.match(text, /Davi Sintetico/);
@@ -433,6 +439,8 @@ test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excl
   const { painel, page } = mount();
   painel.setShown(true);
   painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
   await flush();
   const text = page.textContent;
   assert.match(text, /Orçamento sintético/);
@@ -475,6 +483,8 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   painel.setShown(true);
   painel.select("email");
   await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
 
   button(page, "Resumir caixa").fire("click");
   await flush();
@@ -492,9 +502,9 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   for (const part of ["Prazo neste sábado", "Confirmação pendente", "Importante", "Revisar", "Manter"]) assert.ok(text.includes(part), part);
   assert.equal(page.find("button").filter((b) => b.textContent === "Excluir").length, 3, "uma ação de excluir por mensagem");
   // Filtros.
-  button(page, "Importantes").fire("click");
+  triageChip(page, "Importantes").fire("click");
   assert.equal(page.find(".pn-triage-row").length, 1);
-  button(page, "Todas").fire("click");
+  triageChip(page, "Todas").fire("click");
   assert.equal(page.find(".pn-triage-row").length, 3);
 
   // A triagem só recomenda: nada foi excluído, aberto ou movido até agora.
@@ -897,6 +907,8 @@ test("um e-mail não lido da caixa tem Excluir em um clique com Restaurar e sai 
   painel.setShown(true);
   painel.select("email");
   await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
+  await flush();
   assert.match(page.textContent, /Davi Sintetico/);
   const del = button(page, "Excluir");
   assert.ok(del, "o e-mail da caixa tem Excluir");
@@ -935,6 +947,8 @@ test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com 
   const { painel, page } = mount();
   painel.setShown(true);
   painel.select("email");
+  await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
   await flush();
   assert.equal(button(page, "Reiniciar MailCraft com controle"), undefined, "sem erro, sem botão");
   button(page, "Excluir").fire("click");
@@ -977,6 +991,8 @@ test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) 
   const { painel, page } = mount();
   painel.setShown(true);
   painel.select("email");
+  await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
   await flush();
   button(page, "Excluir").fire("click");
   await flush();
@@ -1214,4 +1230,191 @@ test("a parte pura de Hoje nos agentes: cotas com a cor do nível, janela passad
   // Os tokens de hoje saem por agente, e sem contagem não há linhas.
   assert.deepEqual(hoje.tokensDeHoje(null), []);
   assert.deepEqual(hoje.tokensDeHoje(uso()).map((l) => l.name), ["Claude Code", "Codex"]);
+});
+
+// ── A ilha grande: a faixa Hoje, as conversas e os e-mails (dados sintéticos) ──
+
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+const { WhatsApp: WaState } = await import("../src/core/whatsapp.ts");
+
+/** Solta o que o teste da agenda deixou: os eventos, o clima e o timer do próximo limite do IlhaInfo. */
+const hojeFinish = (t) => t.after(() => {
+  IlhaInfo.events = [];
+  IlhaInfo.weatherOn = false;
+  IlhaInfo.weather = null;
+  IlhaInfo.schedule();
+});
+
+test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadores que levam à aba; zerado, apagado", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const beforeWa = WaState.view;
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { WaState.view = beforeWa; State.integrations["integration_mail"] = beforeMail; });
+  WaState.view = waView([]);
+  State.integrations["integration_mail"] = { data: { unread: 1, messages: [unreadMail()] } };
+  const now = Date.now();
+  const link = "https://meet.sintetico.test/reuniao";
+  IlhaInfo.events = [{ id: "ev1", source: "google", title: "Revisão sintética", startMs: now + 25 * 60e3, endMs: now + 55 * 60e3, allDay: false, tz: null, link }];
+  IlhaInfo.weatherOn = true;
+  IlhaInfo.weather = { city: "Sintética", unit: "c", temperature: 24, code: 1, isDay: true, label: "Nublado", icon: "nublado", rainAtMs: null, fetchedMs: now };
+  const sent = fakeRust({ board: { available: true, brain: "ok", cards: [card()] }, mail: "ok", messages: { messages: [], more: "" } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const text = page.textContent;
+  assert.match(text, /Revisão sintética/);
+  assert.match(text, /Em 2[45] min/);
+  assert.match(text, /24°/);
+  assert.ok(button(page, "Entrar"), "o compromisso com link tem Entrar");
+  // Três contadores: conversas esperando (o cartão aberto), e-mails não lidos e agentes (nenhum).
+  const counters = page.find(".pn-counter");
+  assert.equal(counters.length, 3);
+  assert.deepEqual(counters.map((c) => c.find("b")[0].textContent), ["1", "1", "0"]);
+  assert.ok(counters[2].classList.contains("off"), "zerado fica apagado, mas no lugar");
+  assert.ok(!counters[0].classList.contains("off"));
+  // Clicar no contador de e-mails leva à aba E-mails.
+  counters[1].fire("click");
+  assert.equal(painel.area(), "email");
+  // Entrar abre o link pelo caminho da agenda (nada é aberto sem o clique).
+  painel.select("whatsapp");
+  await flush();
+  button(page, "Entrar").fire("click");
+  await flush();
+  assert.ok(sent.some(([cmd, args]) => cmd === "agenda_join" && args?.url === link), "Entrar manda o link da reunião");
+  // A dica de fechar continua no topo, em uma linha só.
+  assert.match(page.textContent, /Esc ou clique no personagem para fechar/);
+  painel.setShown(false);
+});
+
+test("Conversas: Esperando você e Recentes, o Rascunho pronto e o cabeçalho com a última mensagem; a busca fica à vista", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeWa = WaState.view;
+  t.after(() => { WaState.view = beforeWa; });
+  WaState.view = waView([waConv(), waConv({ id: "lida", name: "Lida Sintetica", unread: 0 })]);
+  const day = 1_700_000_000_000;
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [card()] },
+    messages: { messages: [
+      { id: "m1", fromMe: false, from: "Ana Sintetica", text: "Pode mandar o contrato?", ts: day },
+      { id: "m2", fromMe: true, from: "", text: "Mando até sexta.", ts: day + 25 * 3_600e3 },
+    ], more: "" },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const text = page.textContent;
+  const waiting = text.indexOf("Esperando você");
+  const recents = text.indexOf("Recentes");
+  assert.ok(waiting >= 0 && recents > waiting, "Esperando você vem antes de Recentes");
+  assert.match(text, /Rascunho pronto/, "o cartão com resposta pronta traz a etiqueta");
+  assert.match(text, /Lida Sintetica/);
+  assert.match(text, /Última mensagem às \d{2}:\d{2}/, "o cabeçalho da conversa aberta leva a hora da última mensagem");
+  assert.ok(page.find(".pn-avatar").length >= 2, "cada conversa tem o avatar com as iniciais");
+  assert.equal(page.find(".pn-daysep").length, 2, "a conversa separa as mensagens por dia");
+  // A busca fica sempre à vista, mesmo com a lista do cartão só.
+  assert.ok(page.find(".pn-search").length === 1, "a busca do topo da lista");
+  painel.setShown(false);
+});
+
+test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada sem e-mail escolhido", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => { State.integrations["integration_mail"] = beforeMail; });
+  const now = Date.now();
+  const at = (days) => now - days * 864e5;
+  State.integrations["integration_mail"] = { data: { unread: 4, messages: [
+    unreadMail({ senderName: "Hoje Sintetico", subject: "De hoje", date: now - 3600e3 }),
+    unreadMail({ senderName: "Ontem Sintetico", subject: "De ontem", date: at(1) }),
+    unreadMail({ senderName: "Semana Sintetica", subject: "Desta semana", date: at(3) }),
+    unreadMail({ senderName: "Antigo Sintetico", subject: "Mais antigo", date: at(30) }),
+  ] } };
+  const draft = mailCard({ draft: "Respondo amanhã.", draftExpiresAt: now + 3600e3 });
+  fakeRust({ board: { available: true, brain: "ok", mailPersonal: true, cards: [draft] }, mail: "ok" });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  // Sem e-mail escolhido: a Caixa de entrada, com as não lidas e os dois botões.
+  let text = page.textContent;
+  assert.match(text, /Caixa de entrada/);
+  assert.match(text, /Não lidas: 4/);
+  assert.ok(button(page, "Resumir caixa") && button(page, "Fazer triagem"));
+  // Os grupos: Rascunhos prontos antes, depois Hoje, Ontem, Esta semana e Mais antigos.
+  const groups = page.find(".pn-group").map((g) => g.find("span")[0].textContent);
+  assert.deepEqual(groups, ["Rascunhos prontos", "Hoje", "Ontem", "Esta semana", "Mais antigos"]);
+  // O filtro Não lidas mostra só o que a caixa não leu (sem rascunhos, que são do quadro).
+  const chips = page.find(".pn-mail-filters")[0].find("button");
+  assert.deepEqual(chips.map((c) => c.textContent), ["Todas", "Não lidas"]);
+  chips[1].fire("click");
+  await flush();
+  text = page.textContent;
+  assert.ok(!text.includes("Rascunhos prontos"), "sem rascunhos quando só se veem as não lidas");
+  assert.equal(page.find(".pn-mail").length, 4);
+  // Escolher um e-mail troca a Caixa de entrada pelo e-mail.
+  mailRow(page, "Ontem Sintetico").fire("click");
+  await flush();
+  assert.match(page.textContent, /De ontem/);
+  assert.ok(!page.textContent.includes("Não lidas: 4"));
+  painel.setShown(false);
+});
+
+test("a parte pura das listas: grupos de e-mail por dia, filtros, contadores da faixa Hoje e rótulos", async () => {
+  setLanguage("pt-BR");
+  const now = new Date(2026, 11, 11, 10).getTime();
+  const ago = (days) => now - days * 864e5;
+  assert.equal(core.mailGroup(now, now), "hoje");
+  assert.equal(core.mailGroup(ago(1), now), "ontem");
+  assert.equal(core.mailGroup(ago(3), now), "semana");
+  assert.equal(core.mailGroup(ago(9), now), "antigas");
+  assert.deepEqual(core.groupMails([{ at: ago(9) }, { at: now }, { at: ago(1) }], (x) => x.at, now).map((g) => g.id), ["hoje", "ontem", "antigas"]);
+  assert.equal(core.mailGroupLabel("semana"), "Esta semana");
+  assert.equal(core.mailGroupLabel("antigas"), "Mais antigos");
+  assert.equal(core.keepMail("todas", false, null), true);
+  assert.equal(core.keepMail("naoLidas", false, null), false);
+  assert.equal(core.keepMail("importantes", true, "importante"), true);
+  assert.equal(core.keepMail("revisar", true, "importante"), false);
+  assert.deepEqual(core.hojeCounts(2, 1, 3, 0), { conversas: 3, emails: 3, agentes: 0 });
+  assert.deepEqual(core.groupByDayAt([{ t: ago(1) }, { t: now - 60e3 }, { t: now }], (x) => x.t, now).map((g) => g.items.length), [1, 2]);
+});
+
+test("a faixa Hoje, as conversas e os e-mails não ligam timer nenhum: continua 1 com o painel à mostra", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const beforeWa = WaState.view;
+  t.after(() => { WaState.view = beforeWa; });
+  WaState.view = waView([waConv()]);
+  IlhaInfo.events = [{ id: "ev2", source: "google", title: "Sem link", startMs: Date.now() + 40 * 60e3, endMs: Date.now() + 70 * 60e3, allDay: false, tz: null }];
+  fakeRust({ board: { available: true, brain: "ok", cards: [card()] }, mail: "ok", messages: { messages: [], more: "" } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.timers(), 1);
+  painel.select("email");
+  await flush();
+  painel.select("github");
+  painel.select("agentes");
+  assert.equal(painel.timers(), 1);
+  assert.ok(!button(page, "Entrar"), "sem link, sem Entrar");
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
+});
+
+test("sem WhatsApp e sem conversa, o lado direito diz o estado da ligação e leva aos ajustes", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeWa = WaState.view;
+  t.after(() => { WaState.view = beforeWa; });
+  WaState.view = waView([]);
+  fakeRust({ board: { available: false, brain: "ok", cards: [] } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.match(page.textContent, /Ligue “Ler meu WhatsApp pessoal”|Turn on|Ler meu WhatsApp/);
+  assert.ok(button(page, "Abrir ajustes do WhatsApp"), "o botão leva aos ajustes");
+  painel.setShown(false);
 });

@@ -84,6 +84,15 @@ import {
   mergeLive,
   mergeMessages,
   rowsFromView,
+  groupByDayAt,
+  groupMails,
+  hojeCounts,
+  keepMail,
+  mailGroupLabel,
+  mailKey,
+  tagsByMail,
+  MAIL_FILTERS,
+  type MailFilter,
   showsAuthor,
   sortChats,
   MAX_MEDIA_DOWNLOADS,
@@ -94,6 +103,7 @@ import {
 } from "../core/painel";
 import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
 import { githubConnection } from "../core/aba-github";
+import { IlhaBridge, IlhaInfo, countdown, eventTime, nextEvent, weatherLine } from "../core/ilha-info";
 import { cotasDosAgentes, delegatedSessions } from "../core/aba-agentes-hoje";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
@@ -131,6 +141,18 @@ const PATHS = {
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20",
 };
 
+/** Um e-mail na lista: o do quadro (com cartão) ou o não lido da caixa (sem cartão), com o que a linha precisa. */
+interface MailItem {
+  id: string;
+  card: KanbanCard | null;
+  message: MailMessage | null;
+  sender: string;
+  subject: string;
+  at: number;
+  unread: boolean;
+  tag: TriageTag | null;
+}
+
 /** O que o painel pede à ilha. */
 export interface PainelActions {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
@@ -165,6 +187,8 @@ interface PainelState {
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
   waReply: string;
   mailSelected: string | null;
+  /** O filtro da lista de e-mails (Todas, Não lidas e, depois da triagem, Importantes e Revisar). */
+  mailFilter: MailFilter;
   mailBody: MailBody | null;
   mailError: string | null;
   /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
@@ -239,6 +263,7 @@ function initialState(): PainelState {
     waDraft: "",
     waReply: "",
     mailSelected: null,
+    mailFilter: "todas",
     mailBody: null,
     mailError: null,
     mailFailed: null,
@@ -304,6 +329,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
+  /** A faixa Hoje: o próximo compromisso, o clima e os três contadores clicáveis (lidos de IlhaInfo e do estado da ilha). */
+  const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
   const body = h("div", { class: "pn-body" });
@@ -311,7 +338,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
       h("div", { class: "pn-top" },
         h("div", { class: "pn-bot" }),
-        h("div", { class: "pn-center" }, hint, tabs),
+        h("div", { class: "pn-center" }, today, tabs, hint),
         pills,
       ),
       flash,
@@ -331,8 +358,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.mailState = ms.ok ? ms.value : null;
     const first = !st.loadedOnce;
     st.loadedOnce = true;
-    if (first) void loadAgentsToday();
+    if (first) {
+      void loadAgentsToday();
+      // Uma leitura da agenda e do clima ao abrir (o IlhaInfo tem o próprio intervalo de 5 min).
+      void IlhaInfo.refresh();
+    }
     withRows(keepSelection);
+    drawToday();
     // Só redesenha se os dados mudaram; quem está digitando a resposta não perde o cursor com a leitura de fundo.
     const key = JSON.stringify([st.board, st.mailState, st.proposals]);
     const changed = first || key !== st.refreshKey;
@@ -366,7 +398,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (waOpened && LIVE_PREFIX + waOpened !== st.waSelected) markOpen(null);
     const mail = [...mailCards(st.board).map((c) => c.id), ...liveMail().map(mailLiveId)];
     if (!mail.some((id) => id === st.mailSelected)) {
-      st.mailSelected = mail[0] ?? null;
+      // Sem e-mail escolhido, o painel mostra a Caixa de entrada (nada é escolhido sozinho).
+      st.mailSelected = null;
       st.mailBody = null;
       st.mailError = null;
     }
@@ -656,6 +689,45 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
+  /** Um dos três contadores da faixa Hoje: leva à aba. Zerado, fica apagado (mas no lugar, para o layout não pular). */
+  function counter(n: number, label: string, to: PainelArea): HTMLElement {
+    return h("button", { type: "button", class: n > 0 ? "pn-counter" : "pn-counter off", title: label, onclick: () => select(to) },
+      h("b", { text: String(n) }),
+      h("span", { text: label }),
+    );
+  }
+
+  /**
+   * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, o clima e
+   * os três contadores. Lê o que já está em IlhaInfo e no estado da ilha; não liga timer nenhum.
+   */
+  function drawToday() {
+    clear(today);
+    if (!shown) return;
+    const now = Date.now();
+    const next = nextEvent(IlhaInfo.events, now);
+    // Primeira linha: o compromisso e o clima. Segunda: os contadores (quebram linha quando a coluna é estreita).
+    const line = h("div", { class: "pn-today-line" });
+    if (next) {
+      const link = next.link;
+      line.append(h("div", { class: "pn-today-event" },
+        h("span", { class: "pn-today-title", text: next.title }),
+        h("span", { class: "pn-today-when", text: `${eventTime(next)} · ${countdown(next.startMs, now)}` }),
+        link ? actionButton(t("Join"), () => void IlhaBridge.join(link)) : null,
+      ));
+    }
+    if (IlhaInfo.weatherOn && IlhaInfo.weather) line.append(h("span", { class: "pn-today-weather", text: weatherLine(IlhaInfo.weather, now) }));
+    if (line.childNodes.length > 0) today.append(line);
+    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
+    const unreadChats = liveRows().filter((r) => r.unread > 0).length;
+    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length);
+    today.append(h("div", { class: "pn-counters" },
+      counter(counts.conversas, t("Waiting conversations"), "whatsapp"),
+      counter(counts.emails, t("Unread e-mails"), "email"),
+      counter(counts.agentes, t("Agents waiting"), "agentes"),
+    ));
+  }
+
   function drawTabs() {
     clear(tabs);
     for (const a of AREAS) {
@@ -760,7 +832,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return list;
     }
     if (st.waMessages.more) list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
-    for (const m of st.waMessages.messages) {
+    for (const group of groupByDayAt(st.waMessages.messages, (m) => m.ts)) {
+      list.append(h("div", { class: "pn-daysep" }, h("span", { text: group.label })));
+      for (const m of group.items) {
       const who = m.fromMe ? t("You") : m.from || "?";
       const card = whatsappCards(st.board).find((c) => c.id === st.waSelected);
       const media = card && m.media ? mediaNode(`${card.id}/${m.id}`, m.media) : null;
@@ -770,6 +844,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         bubble,
         h("div", { class: "pn-time", text: messageTime(m.ts) }),
       ));
+      }
     }
     return list;
   }
@@ -994,40 +1069,88 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadLive();
   }
 
+  /** Um cabeçalho de seção da lista (o mesmo da aba GitHub): o título e a contagem. */
+  function sectionHead(title: string, count: number): HTMLElement {
+    return h("div", { class: "pn-group" }, h("span", { text: title }), h("span", { class: "pn-group-count", text: String(count) }));
+  }
+
+  /** O avatar de uma pessoa: as iniciais na cor de quem é (a mesma cor em toda a ilha). */
+  function avatarOf(name: string, key: string, group = false): HTMLElement {
+    const avatar = h("span", { class: group ? "pn-avatar group" : "pn-avatar", text: initials(name), "aria-hidden": "true" });
+    avatar.style.setProperty("--h", String(authorHue(key)));
+    return avatar;
+  }
+
+  /** O cabeçalho da conversa aberta: o avatar, o nome e a hora da última mensagem. */
+  function chatHead(name: string, key: string, last: number): HTMLElement {
+    return h("div", { class: "pn-chat-head" }, avatarOf(name, key),
+      h("div", { class: "pn-chat-head-text" },
+        h("div", { class: "pn-title", text: name }),
+        last ? h("div", { class: "pn-small", text: t("Last message at {time}", { time: clock(last) }) }) : null,
+      ),
+    );
+  }
+
+  /** Um cartão aberto do quadro na lista: avatar, nome, hora, o resumo e "Rascunho pronto" quando já há resposta. */
+  function cardRow(c: KanbanCard): HTMLElement {
+    const ready = shownDraft(c) !== null;
+    return h("button", { type: "button", class: c.id === st.waSelected ? "pn-row pn-chat on" : "pn-row pn-chat", onclick: () => pickCard(c) },
+      avatarOf(c.title, c.id),
+      h("div", { class: "pn-row-text" },
+        h("div", { class: "pn-chat-top" },
+          h("div", { class: "pn-row-title", text: c.title }),
+          h("span", { class: "pn-chat-time", text: chatTime(c.lastTs) }),
+        ),
+        h("div", { class: "pn-chat-bottom" },
+          h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
+          ready ? h("span", { class: "pn-tag rascunho", text: t("Draft ready") }) : null,
+        ),
+      ),
+    );
+  }
+
+  function pickCard(c: KanbanCard) {
+    st.waSelected = c.id;
+    st.waMessages = null;
+    st.waDraft = "";
+    st.waReply = "";
+    resetLive();
+    markOpen(null);
+    draw();
+    void loadMessages();
+  }
+
+  /** Sem conversa escolhida (ou sem WhatsApp): o estado da ligação em palavras, e o botão para os ajustes. */
+  function waState(): HTMLElement {
+    const note = whatsappNote(st.board) ?? whatsappLinkWarning(WhatsApp.view) ?? t("Choose a conversation.");
+    return h("div", { class: "pn-state" },
+      h("div", { class: "pn-state-text", text: note }),
+      h("div", { class: "pn-actions" }, actionButton(t("Open WhatsApp settings"), () => void Bridge.openSettingsWindow("integrations"), "primary")),
+    );
+  }
+
   function drawWhatsapp(): HTMLElement {
     const cards = whatsappCards(st.board);
     const live = liveRows();
-    const why = whatsappNote(st.board);
     if (!st.loadedOnce) return empty(t("Loading…"));
-    if (cards.length === 0 && live.length === 0) return empty(why ?? t("No conversation is waiting for you."));
-    const cardRows = cards.map((c) =>
-      listRow(c.id === st.waSelected, () => {
-        st.waSelected = c.id;
-        st.waMessages = null;
-        st.waDraft = "";
-        st.waReply = "";
-        resetLive();
-        markOpen(null);
-        draw();
-        void loadMessages();
-      },
-      h("div", { class: "pn-row-title", text: c.title }),
-      h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
-      ));
-    // A busca do topo filtra as conversas ao vivo pelo nome; os cartões do quadro ficam sempre.
-    const rows = h("div", { class: "pn-rows" }, ...cardRows);
-    const fillRows = () => {
-      for (const r of filterChats(live, st.chatQuery)) rows.append(chatRow(r));
-      if (st.chatQuery.trim() && !rows.querySelector(".pn-row")) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
-    };
-    fillRows();
+    // Sem conversa nenhuma, a lista diz que não há nada e o lado direito diz o estado da ligação (e leva aos ajustes).
+    if (cards.length === 0 && live.length === 0) return split(pane("WhatsApp", ICONS.bubbleRound, empty(t("No conversation is waiting for you."))), waState());
+    // A busca do topo fica sempre à vista e filtra as conversas da ligação pelo nome; os cartões do quadro ficam sempre.
     const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
     search.value = st.chatQuery;
+    const rows = h("div", { class: "pn-rows" });
+    // "Esperando você" são os cartões abertos do quadro; "Recentes" é o que a ligação mostra, na ordem dela.
+    const fill = () => {
+      clear(rows);
+      if (cards.length > 0) rows.append(sectionHead(t("Waiting for you"), cards.length), ...cards.map(cardRow));
+      const shown = filterChats(live, st.chatQuery);
+      if (shown.length > 0) rows.append(sectionHead(t("Recents"), shown.length), ...shown.map(chatRow));
+      if (st.chatQuery.trim() && shown.length === 0 && live.length > 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
+    };
+    fill();
     search.addEventListener("input", () => {
       st.chatQuery = search.value;
-      clear(rows);
-      for (const c of cardRows) rows.append(c);
-      fillRows();
+      fill();
     });
     search.addEventListener("blur", (e) => {
       const next = (e as FocusEvent).relatedTarget as Node | null;
@@ -1036,24 +1159,75 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const card = cards.find((c) => c.id === st.waSelected) ?? null;
     const conv = card ? null : liveConv();
     const warning = whatsappLinkWarning(WhatsApp.view);
-    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, live.length > 0 ? search : null, rows);
+    // A busca leva a lupa à esquerda (o ícone é decorativo: o campo tem o seu rótulo).
+    const searchBox = h("div", { class: "pn-search-wrap" }, svg(PATHS.search, 16, { stroke: 1.8 }), search);
+    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, searchBox, rows);
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
-      detail.append(h("div", { class: "pn-title", text: card.title }), messagesView());
+      detail.append(chatHead(card.title, card.id, card.lastTs), messagesView());
       if (card.receipt) detail.append(h("div", { class: "pn-small", text: receiptLine(card.receipt) }));
       const draft = draftView(card);
       if (draft) detail.append(draft);
     } else if (conv) {
-      detail.append(h("div", { class: "pn-title", text: conv.name }), liveMessagesView(conv), liveReplyView(conv));
+      detail.append(chatHead(conv.name, conv.id, conv.messages[conv.messages.length - 1]?.date ?? 0), liveMessagesView(conv), liveReplyView(conv));
     } else if (selectedLiveChat() !== null) {
       detail.append(empty(t("Loading…")));
     } else {
-      detail.append(empty(t("Choose a conversation.")));
+      detail.append(waState());
     }
     return split(list, detail);
   }
 
   // ── E-mails ──
+
+  /** Uma linha da lista de e-mails: o avatar do remetente, o nome, a data, o assunto, a etiqueta da triagem e a bolinha de não lido. */
+  function mailRow(x: MailItem): HTMLElement {
+    const on = x.id === st.mailSelected && st.mailMode === "message";
+    return h("button", { type: "button", class: on ? "pn-row pn-mail on" : "pn-row pn-mail", onclick: () => pickMail(x) },
+      h("span", { class: "pn-avatar sm", text: initials(x.sender), "aria-hidden": "true" }),
+      h("div", { class: "pn-row-text" },
+        h("div", { class: "pn-chat-top" },
+          h("div", { class: "pn-row-title", text: x.sender }),
+          h("span", { class: "pn-chat-time", text: mailDate(x.at) }),
+        ),
+        h("div", { class: "pn-chat-bottom" },
+          h("div", { class: "pn-row-sub", text: x.subject }),
+          x.tag ? h("span", { class: `pn-tag ${x.tag}`, text: TAG_NAMES[x.tag]() }) : null,
+          x.unread ? h("span", { class: "pn-unread", role: "img", "aria-label": t("Unread mail") }) : null,
+        ),
+      ),
+    );
+  }
+
+  function pickMail(x: MailItem) {
+    st.mailSelected = x.id;
+    st.mailBody = null;
+    st.mailError = null;
+    st.mailMode = "message";
+    draw();
+    void loadMailBody();
+  }
+
+  /** A "Caixa de entrada" sem e-mail escolhido: quantas não lidas, Resumir caixa e Fazer triagem, e o último resumo. */
+  function inboxView(unread: number): HTMLElement[] {
+    const out: HTMLElement[] = [
+      h("div", { class: "pn-title", text: t("Inbox") }),
+      h("div", { class: "pn-caixa-count", text: t("Unread: {n}", { n: String(unread) }) }),
+      h("div", { class: "pn-small", text: t("Choose an e-mail.") }),
+      h("div", { class: "pn-actions" },
+        actionButton(t("Summarize inbox"), () => void summarizeInbox(), "primary", PATHS.list, st.mailBusy !== null),
+        actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, st.mailBusy !== null),
+      ),
+    ];
+    if (st.summary) {
+      out.push(h("div", { class: "pn-small", text: `${t("Last summary")} · ${t("Messages analyzed: {n}", { n: String(st.summary.count) })}` }));
+      out.push(h("div", { class: "pn-actions" }, actionButton(t("See summary"), () => {
+        st.mailMode = "summary";
+        draw();
+      })));
+    }
+    return out;
+  }
 
   function drawMail(): HTMLElement {
     const cards = mailCards(st.board);
@@ -1061,46 +1235,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!st.loadedOnce) return empty(t("Loading…"));
     const why = mailAreaNote(st.mailState, st.board);
     if ((why !== null || cards.length === 0) && live.length === 0) return empty(why ?? t("No e-mail is waiting for you."));
-    const rows = cards.map((c) =>
-      listRow(c.id === st.mailSelected && st.mailMode === "message", () => {
-        st.mailSelected = c.id;
-        st.mailBody = null;
-        st.mailError = null;
-        st.mailMode = "message";
-        draw();
-        void loadMailBody();
-      },
-      h("div", { class: "pn-row-title", text: c.mail?.sender ?? c.title }),
-      h("div", { class: "pn-row-sub", text: c.mail?.subject || c.title }),
-      ));
-    for (const m of live) {
-      rows.push(listRow(mailLiveId(m) === st.mailSelected && st.mailMode === "message", () => {
-        st.mailSelected = mailLiveId(m);
-        st.mailBody = null;
-        st.mailError = null;
-        st.mailMode = "message";
-        draw();
-        void loadMailBody();
-      },
-      h("div", { class: "pn-row-title", text: senderName(m) }),
-      h("div", { class: "pn-row-sub", text: m.subject }),
-      ));
-    }
+    // A etiqueta da triagem, quando já houve triagem: a mesma linha de quem está na caixa ou no quadro.
+    const tags = st.triage ? tagsByMail(st.triage.items) : new Map<string, TriageTag>();
+    const items: MailItem[] = [
+      ...cards.map((c): MailItem => ({ id: c.id, card: c, message: null, sender: c.mail?.sender ?? c.title, subject: c.mail?.subject || c.title, at: c.lastTs, unread: false, tag: null })),
+      ...live.map((m): MailItem => ({ id: mailLiveId(m), card: null, message: m, sender: senderName(m), subject: m.subject, at: m.date, unread: true, tag: null })),
+    ].map((x) => ({ ...x, tag: tags.get(mailKey(x.sender, x.subject)) ?? null }));
+    // Os filtros de triagem só aparecem depois da triagem; um filtro que sumiu volta para Todas.
+    const choices = st.triage ? MAIL_FILTERS : (["todas", "naoLidas"] as MailFilter[]);
+    if (!choices.includes(st.mailFilter)) st.mailFilter = "todas";
+    const visible = items.filter((x) => keepMail(st.mailFilter, x.unread, x.tag));
+    const drafts = visible.filter((x) => x.card !== null && shownDraft(x.card) !== null);
+    const rest = visible.filter((x) => !drafts.includes(x));
     const summaryBtn = actionButton(t("Summarize inbox"), () => void summarizeInbox(), "plain", PATHS.list, st.mailBusy !== null);
     const triageBtn = actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, st.mailBusy !== null);
     summaryBtn.classList.toggle("on", st.mailMode === "summary");
     triageBtn.classList.toggle("on", st.mailMode === "triage");
     const tools = h("div", { class: "pn-tools" }, summaryBtn, triageBtn);
-    const list = pane(t("Inbox"), ICONS.envelope, tools, h("div", { class: "pn-rows" }, ...rows));
+    const chips = h("div", { class: "pn-chips pn-mail-filters" }, ...choices.map((f) =>
+      h("button", { type: "button", class: f === st.mailFilter ? "pn-chip on" : "pn-chip", "aria-pressed": f === st.mailFilter ? "true" : "false", text: MAIL_FILTER_NAMES[f](), onclick: () => { st.mailFilter = f; draw(); } })));
+    const rows = h("div", { class: "pn-rows" });
+    if (drafts.length > 0) rows.append(sectionHead(t("Drafts ready"), drafts.length), ...drafts.map(mailRow));
+    for (const g of groupMails(rest, (x) => x.at)) rows.append(sectionHead(mailGroupLabel(g.id), g.items.length), ...g.items.map(mailRow));
+    if (visible.length === 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No e-mail matches this filter.") }));
+    const list = pane(t("Inbox"), ICONS.envelope, tools, chips, rows);
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (st.mailMode === "summary") detail.append(...summaryView());
     else if (st.mailMode === "triage") detail.append(...triageView());
     else {
-      const card = cards.find((c) => c.id === st.mailSelected) ?? null;
-      const message = card ? null : live.find((m) => mailLiveId(m) === st.mailSelected) ?? null;
-      if (card) detail.append(...messageView(card));
-      else if (message) detail.append(...liveMailView(message));
-      else detail.append(empty(t("Choose an e-mail.")));
+      const picked = items.find((x) => x.id === st.mailSelected) ?? null;
+      if (picked?.card) detail.append(...messageView(picked.card));
+      else if (picked?.message) detail.append(...liveMailView(picked.message));
+      else detail.append(...inboxView(live.length));
     }
     return split(list, detail);
   }
@@ -1188,6 +1354,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     revisar: () => t("Review"),
     manter: () => t("Keep"),
     apagar: () => t("Delete"),
+  };
+  const MAIL_FILTER_NAMES: Record<MailFilter, () => string> = {
+    todas: () => t("All messages"),
+    naoLidas: () => t("Unread mail"),
+    importantes: () => t("Important ones"),
+    revisar: () => t("Review"),
   };
   const FILTER_NAMES: Record<TriageFilter, () => string> = {
     todas: () => t("All messages"),
@@ -1425,6 +1597,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.waDirty = false;
     const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
     drawTabs();
+    drawToday();
     drawPills();
     drawFlash();
     clear(body);
@@ -1682,6 +1855,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(body);
     clear(pills);
     clear(tabs);
+    clear(today);
     clear(flash);
   }
 
@@ -1696,6 +1870,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
   State.subscribe(() => {
     setShown(State.mode === "expanded" && State.view === "painel");
+  });
+
+  // A agenda e o clima que o IlhaInfo lê (pela ilha, com o relógio dela) atualizam a faixa Hoje.
+  IlhaInfo.onChange(() => {
+    if (shown) drawToday();
   });
 
   return {

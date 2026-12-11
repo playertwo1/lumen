@@ -329,6 +329,23 @@ mod tests {
         // Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so these phrases carry just
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
+            "This week",
+            "Older",
+            "Waiting for you",
+            "Recents",
+            "Draft ready",
+            "Drafts ready",
+            "Unread mail",
+            "Unread: {n}",
+            "Last summary",
+            "See summary",
+            "Last message at {time}",
+            "Open WhatsApp settings",
+            "Join",
+            "Waiting conversations",
+            "Unread e-mails",
+            "Agents waiting",
+            "No e-mail matches this filter.",
             "Session in progress",
             "Delegated session",
             "Session completed",

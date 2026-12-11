@@ -6,7 +6,7 @@
     <div id="root"></div>
     <script type="module">
       // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
-      // Abra com ?cenario=conversas|emails|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
+      // Abra com ?cenario=conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
       // (sem o parâmetro, abre a ilha compacta).
       const params = new URLSearchParams(location.search);
       const now = new Date(); now.setHours(9, 24, 0, 0);
@@ -50,6 +50,12 @@
         painel_tamanho: () => big(),
         painel_recolher: () => (window.__calls.push("painel_recolher"), null),
         painel_board: () => board,
+        agenda_island: (a) => ({ fromMs: a.fromMs, toMs: a.toMs, sources: [{ id: "google", label: "Agenda sintética", state: "ok" }], events: [
+          { id: "ev1", source: "google", title: "Revisão da oficina", startMs: Date.now() + 25 * 60e3, endMs: Date.now() + 55 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" },
+          { id: "ev2", source: "google", title: "Almoço com Bia", startMs: at(12, 30), endMs: at(13, 30), allDay: false, tz: null },
+        ] }),
+        clima_ler: () => ({ city: "Cidade sintética", unit: "c", temperature: 24, code: 1, isDay: true, label: "Nublado", icon: "nublado", rainAtMs: null, fetchedMs: Date.now() }),
+        agenda_join: (a) => (window.__calls.push("agenda_join:" + a.url), null),
         painel_messages: () => ({ messages: msgs, more: "" }),
         painel_approve: (a) => (window.__calls.push("painel_approve:" + a.id), board),
         painel_mail_state: () => "ok",
@@ -58,6 +64,7 @@
         painel_mail_open: (a) => (window.__calls.push("painel_mail_open:" + a.id), null),
         painel_mail_delete: (a) => (window.__calls.push("painel_mail_delete:" + a.id), null),
         painel_mail_desfazer: () => (window.__calls.push("painel_mail_desfazer"), null),
+        mail_detail: () => ({ text: "Separei as fotos da oficina de sábado.\n\nVou mandar o resto do material ainda hoje.", attachments: [] }),
         mail_act: (a) => (window.__calls.push("mail_act:" + a.kind), null),
         mail_open: (a) => (window.__calls.push("mail_open"), null),
         mail_classify: () => ({ items, note: null }),
@@ -89,6 +96,14 @@
       const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais.", stepTimes: [at(9, 19), at(9, 24)], track: { turnEnd: "done", turnEndAt: at(9, 24) } };
       S.tasks.push(gemini);
       if (params.get("sem-permissao") === null) S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+      const DAY = 864e5;
+      const mailMsg = (n, name, address, subject, date) => ({ entryId: n, storeId: "mailcraft", account: "conta@sintetico.test", senderName: name, address, subject, date, unread: true, flagged: false, local: "" });
+      S.integrations.integration_mail = { error: null, loaded: true, configured: true, data: { unread: 4, messages: [
+        mailMsg("n1", "Lia Valverde", "lia@sintetico.test", "Fotos da oficina", Date.now() - 40 * 60e3),
+        mailMsg("n2", "Caio Nogueira", "caio@sintetico.test", "Orçamento revisado", Date.now() - 26 * 3600e3),
+        mailMsg("n3", "Nina Prado", "nina@sintetico.test", "Pauta da semana", Date.now() - 4 * DAY),
+        mailMsg("n4", "Bia Martins", "bia@sintetico.test", "Contrato antigo", Date.now() - 30 * DAY),
+      ] } };
       const cen = params.get("cenario") ?? "";
       if (cen === "agentes-vazio") {
         // Sem sessão nenhuma: nenhum pill ativo, nenhuma permissão, nada rodando.
@@ -141,6 +156,7 @@
         }
         if (c === "triagem") { click("Fazer triagem"); }
         if (c === "resumo") { click("Resumir caixa"); }
+        if (c === "emails") document.querySelector(".pn-mail")?.click();
         if (c === "trabalhando") row("Claude Code");
         if (c === "concluido") row("Gemini");
       }

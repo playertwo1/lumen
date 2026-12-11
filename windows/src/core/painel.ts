@@ -574,6 +574,90 @@ export function agentsNote(rows: readonly AgentRow[]): string | null {
 
 // ── Ponte com o Rust ──
 
+// ── A ilha grande: a faixa Hoje, e as listas de conversas e e-mails ──
+
+/** Os grupos de data da caixa de entrada: hoje, ontem, esta semana (até 6 dias atrás) e o resto. */
+export type MailGroupId = "hoje" | "ontem" | "semana" | "antigas";
+const MAIL_GROUP_ORDER: MailGroupId[] = ["hoje", "ontem", "semana", "antigas"];
+
+export function mailGroup(ts: number, now: number = Date.now()): MailGroupId {
+  const ago = daysAgo(ts, now);
+  if (ago <= 0) return "hoje";
+  if (ago === 1) return "ontem";
+  return ago < 7 ? "semana" : "antigas";
+}
+
+/** O nome do grupo de e-mails na lista. */
+export function mailGroupLabel(id: MailGroupId): string {
+  switch (id) {
+    case "hoje": return t("Today");
+    case "ontem": return t("Yesterday");
+    case "semana": return t("This week");
+    case "antigas": return t("Older");
+  }
+}
+
+export interface MailGroup<T> {
+  id: MailGroupId;
+  items: T[];
+}
+
+/** Os itens do mais novo ao mais antigo, agrupados pelo grupo de data; só saem os grupos que têm algum item. */
+export function groupMails<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): MailGroup<T>[] {
+  const groups: MailGroup<T>[] = MAIL_GROUP_ORDER.map((id) => ({ id, items: [] }));
+  for (const item of [...items].sort((a, b) => at(b) - at(a))) {
+    groups[MAIL_GROUP_ORDER.indexOf(mailGroup(at(item), now))].items.push(item);
+  }
+  return groups.filter((g) => g.items.length > 0);
+}
+
+/** Os itens (na ordem dada) com o separador do dia de cada um: o mesmo corte de `groupByDay`, para qualquer item com hora. */
+export function groupByDayAt<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): { key: string; label: string; items: T[] }[] {
+  const groups: { key: string; label: string; items: T[] }[] = [];
+  for (const item of items) {
+    const key = dayKey(at(item));
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.items.push(item);
+    else groups.push({ key, label: dayLabel(at(item), now), items: [item] });
+  }
+  return groups;
+}
+
+/** O filtro da lista de e-mails: todos, só os não lidos, ou as etiquetas da triagem (importantes e revisar). */
+export type MailFilter = "todas" | "naoLidas" | "importantes" | "revisar";
+export const MAIL_FILTERS: MailFilter[] = ["todas", "naoLidas", "importantes", "revisar"];
+
+/** Se um e-mail passa pelo filtro: `unread` é a leitura da caixa, `tag` a etiqueta da triagem (ou null). */
+export function keepMail(filter: MailFilter, unread: boolean, tag: TriageTag | null): boolean {
+  switch (filter) {
+    case "todas": return true;
+    case "naoLidas": return unread;
+    case "importantes": return tag === "importante";
+    case "revisar": return tag === "revisar";
+  }
+}
+
+/** A chave que liga um e-mail do quadro ou da caixa à linha da triagem (remetente e assunto, sem maiúsculas). */
+export function mailKey(sender: string, subject: string): string {
+  return `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
+}
+
+/** A etiqueta da triagem de cada e-mail, pela chave de `mailKey`. */
+export function tagsByMail(items: readonly ClassifiedMail[]): Map<string, TriageTag> {
+  return new Map(items.map((item) => [mailKey(senderName(item.message), item.message.subject), triageTag(item)]));
+}
+
+/** Os três contadores da faixa Hoje: conversas esperando você (cartões que pedem resposta e não lidas da ligação), e-mails não lidos e agentes que precisam de você. */
+export interface HojeCounts {
+  conversas: number;
+  emails: number;
+  agentes: number;
+}
+
+export function hojeCounts(waiting: number, unreadChats: number, unreadMails: number, needing: number): HojeCounts {
+  return { conversas: waiting + unreadChats, emails: unreadMails, agentes: needing };
+}
+
 export type PainelResult<T> = AskResult<T>;
 
 export const PainelBridge = {
