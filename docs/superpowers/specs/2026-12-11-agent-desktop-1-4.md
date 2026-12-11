@@ -60,7 +60,7 @@ Agent Desktop atualizado na máquina de desenvolvimento de 1.3.1 para 1.4.1 (`np
 
 O teste do dono no app instalado (CP15 e a linha do grupo (c)) continua `NOT_RUN`.
 
-**Achado do teste:** o motor relê a janela antes de cada passo, mas não confere qual aba do aplicativo está ativa. Se a aba muda no meio da sequência, o passo seguinte age na aba nova. Isso vem de antes desta mudança e fica como pendência técnica: comparar o título da janela entre a resolução e a ação, e parar se ele mudar.
+**Achado do teste, corrigido nesta PR:** o motor relia a janela antes de cada passo, mas não percebia se o aplicativo tinha trocado de aba. Se a aba mudasse no meio da sequência, o passo seguinte agia na aba nova. Agora o `agir_na_tela` guarda o título da janela (sem as marcas de "não salvo", `*`, `●` e `•`) e para com "a janela trocou de aba ou de documento" em dois casos: quando o título muda entre achar o controle e agir, e quando muda entre um passo e o seguinte. A mudança que a própria ação causa é aceita. Isso custa dois `list-windows` a mais por passo. Teste real: duas abas sintéticas no Bloco de Notas, passo 1 em B, troca para A antes do passo 2. O passo 2 foi recusado e A ficou "Não modificado".
 
 ## Rollback
 

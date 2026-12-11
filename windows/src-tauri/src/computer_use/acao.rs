@@ -646,6 +646,8 @@ fn ler_estavel(env: &Ambiente, app: &str, janela: Option<&str>, via: Via) -> Res
 
 struct Resolvido {
     janela: Option<String>,
+    /// O título da janela quando o controle foi achado: muda quando o aplicativo troca de aba ou documento.
+    titulo: String,
     em_foco: Option<bool>,
     elem: Elem,
     ref_id: String,
@@ -700,7 +702,7 @@ fn resolver(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> Result<Resolvido,
     let Some(ref_id) = elem.ref_id.clone() else {
         return Err(feito(via, Desfecho::ElementoNaoEncontrado, "não consigo ver este controle: ele não tem acessibilidade, e não adivinho a posição"));
     };
-    Ok(Resolvido { janela: id, em_foco: j.em_foco, elem, ref_id })
+    Ok(Resolvido { janela: id, titulo: j.titulo.clone(), em_foco: j.em_foco, elem, ref_id })
 }
 
 /// Lê a tela de novo e confirma o efeito (M5.4); o que não se confirma não é sucesso. `lido` é o Agent
@@ -757,7 +759,27 @@ fn gesto_fisico(passo: &Passo) -> Gesto {
     }
 }
 
-fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso {
+/// O título sem as marcas de "não salvo" (`*`, `●`, `•`) e espaços nas pontas, que mudam ao editar.
+fn titulo_base(t: &str) -> String {
+    t.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '●' | '•')).to_lowercase()
+}
+
+fn mesmo_titulo(a: &str, b: &str) -> bool {
+    titulo_base(a) == titulo_base(b)
+}
+
+/// O título de agora da janela do passo; `None` quando não dá para ler (a ação ou a leitura seguinte relata).
+fn titulo_atual(env: &Ambiente, app: &str, janela: Option<&str>) -> Option<String> {
+    let id = janela?;
+    env.tela.janelas(app).ok()?.into_iter().find(|j| j.id == id).map(|j| j.titulo)
+}
+
+const TROCOU_DE_ABA: &str =
+    "a janela trocou de aba ou de documento (o título mudou sem ser pela ação); parei antes de agir para não mexer no lugar errado. Confira a tela e peça de novo";
+
+/// Um passo. `titulo` entra com o título que o passo anterior deixou (para perceber uma troca de aba entre
+/// os passos) e sai com o título depois deste passo; a mudança causada pela própria ação é aceita.
+fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo, titulo: &mut Option<String>) -> SaidaPasso {
     // A chave e a lista valem de novo a cada passo: desligar vale na hora, no meio da sequência.
     if let Err(r) = (env.config)().autoriza(&pedido.app) {
         return SaidaPasso::Recusado(r.explicacao());
@@ -777,6 +799,9 @@ fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso 
         Ok(r) => r,
         Err(s) => return registrar(env, s),
     };
+    if titulo.as_deref().is_some_and(|t| !mesmo_titulo(t, &r.titulo)) {
+        return SaidaPasso::Recusado(TROCOU_DE_ABA.into());
+    }
     // Para conferir um clique sem condição, a tela de antes é lida do mesmo jeito que a de depois.
     let antes = if matches!(passo.acao, Acao::Clicar) && passo.esperar.is_none() {
         env.tela.ler(&pedido.app, r.janela.as_deref(), 3000, true).ok().filter(completa).map(|d| assinatura(&elementos(&d)))
@@ -787,6 +812,10 @@ fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso 
         Ok(g) => g,
         Err(s) => return s,
     };
+    // A referência vale para o controle da aba que foi lida: se a aba mudou desde a leitura, não age.
+    if titulo_atual(env, &pedido.app, r.janela.as_deref()).is_some_and(|t| !mesmo_titulo(&t, &r.titulo)) {
+        return SaidaPasso::Recusado(TROCOU_DE_ABA.into());
+    }
     let (via, resposta) = match env.tela.agir(&r.ref_id, &gesto, false) {
         Ok(d) => (Via::Acessibilidade, Ok(d)),
         Err(e) => match classificar(&e, false) {
@@ -814,7 +843,11 @@ fn executar_passo(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> SaidaPasso 
         Err(f) => saida_de_falha(f, via),
         Ok(d) => confirmar(env, pedido, passo, &r, via, antes.as_deref(), adaptador::efeito_lido_pelo_programa(&d)),
     };
-    registrar(env, saida)
+    let saida = registrar(env, saida);
+    if matches!(&saida, SaidaPasso::Feito { resultado, .. } if resultado.sucesso()) {
+        *titulo = Some(titulo_atual(env, &pedido.app, r.janela.as_deref()).unwrap_or(r.titulo));
+    }
+    saida
 }
 
 /// A acessibilidade não oferece o gesto: só então o mouse e o teclado reais. `Err` é a recusa do passo.
@@ -959,6 +992,7 @@ fn nome_da_acao(p: &Passo) -> &'static str {
 pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
     let total = pedido.passos.len();
     let mut rel = Relatorio { total, linhas: Vec::new(), fim: Fim::Concluida, motivo_do_fim: None };
+    let mut titulo = None;
     for (i, passo) in pedido.passos.iter().enumerate() {
         if (env.cancelado)() {
             rel.fim = Fim::Interrompida;
@@ -970,7 +1004,7 @@ pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
             return rel;
         }
         (env.progresso)(i + 1, total);
-        let saida = executar_passo(env, pedido, passo);
+        let saida = executar_passo(env, pedido, passo, &mut titulo);
         let (publica, ok, recusa) = match saida {
             SaidaPasso::Recusado(m) => (SaidaPublica::Recusado(m), false, true),
             SaidaPasso::Feito { resultado, motivo } => {
@@ -1285,6 +1319,9 @@ mod tests {
         sem_foco: Cell<bool>,
         /// Como a 1.4.0: a ação responde `delivered_verified`.
         lido: Cell<bool>,
+        /// A partir da chamada N de `janelas` (contando de 1), a janela passa a ter este título.
+        troca_titulo: RefCell<Option<(u32, String)>>,
+        janelas_lidas: Cell<u32>,
     }
 
     fn janela(id: &str) -> Janela {
@@ -1307,6 +1344,8 @@ mod tests {
                 leituras: Cell::new(0),
                 sem_foco: Cell::new(false),
                 lido: Cell::new(false),
+                troca_titulo: RefCell::new(None),
+                janelas_lidas: Cell::new(0),
             }
         }
 
@@ -1331,7 +1370,14 @@ mod tests {
     impl Tela for TelaFalsa {
         fn janelas(&self, _app: &str) -> Result<Vec<Janela>, ErroAdaptador> {
             self.chamadas.borrow_mut().push("janelas".into());
-            Ok(self.janelas.clone())
+            self.janelas_lidas.set(self.janelas_lidas.get() + 1);
+            let mut js = self.janelas.clone();
+            if let Some((n, t)) = self.troca_titulo.borrow().as_ref() {
+                if self.janelas_lidas.get() >= *n {
+                    js.iter_mut().for_each(|j| j.titulo = t.clone());
+                }
+            }
+            Ok(js)
         }
         fn ler(&self, _app: &str, _j: Option<&str>, prazo_ms: u32, tudo: bool) -> Result<Value, ErroAdaptador> {
             self.chamadas.borrow_mut().push(format!("ler:{}:{prazo_ms}", if tudo { "tudo" } else { "i" }));
@@ -1665,6 +1711,53 @@ mod tests {
         assert!(matches!(classificar(&ErroAdaptador::recusou("TREE_TOO_LARGE"), true), Falha::Leitura(m) if m.contains("controles demais")));
     }
 
+    // ── Troca de aba ──
+
+    fn com_troca(n: u32, titulo: &str) -> TelaFalsa {
+        let t = TelaFalsa::nova();
+        *t.troca_titulo.borrow_mut() = Some((n, titulo.into()));
+        t
+    }
+
+    fn agiu(t: &TelaFalsa) -> usize {
+        t.chamadas.borrow().iter().filter(|c| c.starts_with("agir")).count()
+    }
+
+    #[test]
+    fn aba_trocada_entre_achar_o_controle_e_agir_nao_age() {
+        // Chamada 1 acha o controle; na 2 (logo antes de agir) a aba já é outra.
+        let t = com_troca(2, "Outro documento - Bloco de notas");
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
+        assert_eq!(r.fim, Fim::Recusada);
+        assert!(matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("trocou de aba")));
+        assert_eq!(agiu(&t), 0);
+        assert_eq!(*t.valor.borrow(), "", "nada foi escrito");
+    }
+
+    #[test]
+    fn aba_trocada_entre_os_passos_para_a_sequencia() {
+        // Passo 1 usa as chamadas 1 a 3; a aba muda antes do passo 2 (chamada 4).
+        let t = com_troca(4, "Outro documento - Bloco de notas");
+        let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc"), digitar("Editor", "xyz")]));
+        assert_eq!(r.fim, Fim::Falhou);
+        assert_eq!(r.linhas.len(), 2);
+        assert!(matches!(&r.linhas[1].saida, SaidaPublica::Recusado(m) if m.contains("trocou de aba")));
+        assert_eq!(agiu(&t), 1, "só o primeiro passo agiu");
+        assert_eq!(*t.valor.borrow(), "abc");
+    }
+
+    #[test]
+    fn marca_de_nao_salvo_e_mudanca_causada_pela_acao_nao_param() {
+        // O Bloco de Notas põe "*" no título ao editar: não é troca de aba.
+        let t = com_troca(2, "* Sem título ");
+        assert!(Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc"), digitar("Editor", "xyz")])).sucesso());
+        // A própria ação mudou o título (chamada 3, depois de agir): o passo seguinte segue com o título novo.
+        let t = com_troca(3, "Documento salvo - Bloco de notas");
+        assert!(Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar"), clicar("Salvar")])).sucesso());
+        assert!(mesmo_titulo("● arquivo.txt - Editor", "arquivo.txt - Editor"));
+        assert!(!mesmo_titulo("a.txt - Bloco de notas", "b.txt - Bloco de notas"));
+    }
+
     // ── M5.5 ──
 
     #[test]
@@ -1673,7 +1766,8 @@ mod tests {
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar"), clicar("Salvar"), clicar("Salvar")]));
         assert!(r.sucesso());
         let c = t.chamadas.borrow();
-        assert_eq!(c.iter().filter(|x| *x == "janelas").count(), 3);
+        // Por passo: achar o controle, conferir o título antes de agir e guardar o título depois.
+        assert_eq!(c.iter().filter(|x| *x == "janelas").count(), 9);
         assert_eq!(c.iter().filter(|x| *x == "ler:i:3000").count(), 3);
         // Cada passo age depois da sua própria leitura interativa.
         let mut ultima_leitura = None;
@@ -2146,8 +2240,9 @@ mod tests {
             ))
         };
         let janelas = || ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Notepad","title":"Sem título"}]}}"#);
-        // version, list-windows, snapshot -i, set-value, snapshot x2 (estável).
-        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), acao_ok(), arvore(2), arvore(2)]);
+        // version, list-windows, snapshot -i, list-windows (título antes de agir), set-value, snapshot x2
+        // (estável) e list-windows (título depois do passo).
+        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), janelas(), acao_ok(), arvore(2), arvore(2), janelas()]);
         let agente = adaptador::conectar(&loc, &p).unwrap();
         let b = Banco::novo();
         let config = || b.cfg.clone();
@@ -2161,7 +2256,7 @@ mod tests {
         assert!(p.chamadas.borrow().iter().flatten().all(|a| !a.contains("TEXTO-SINTETICO-ARG")));
         assert_eq!(*p.entradas.borrow(), vec!["TEXTO-SINTETICO-ARG"]);
         let c = p.chamadas.borrow();
-        assert_eq!(c[3], vec!["set-value", "@s1:e1", "--stdin", "--timeout-ms", "8000"]);
+        assert_eq!(c[4], vec!["set-value", "@s1:e1", "--stdin", "--timeout-ms", "8000"]);
     }
 
     // ── controle livre: Todos os aplicativos e aprovação "Nunca" ──
@@ -2279,8 +2374,8 @@ mod tests {
                 if n >= 2 { texto } else { "" }
             ))
         };
-        let janelas = ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Firefox","title":"Sem título"}]}}"#);
-        let p = Fake::novo(vec![versao("1.3.1"), janelas, arvore(1), acao_ok(), arvore(2), arvore(2)]);
+        let janelas = || ok(r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Firefox","title":"Sem título"}]}}"#);
+        let p = Fake::novo(vec![versao("1.3.1"), janelas(), arvore(1), janelas(), acao_ok(), arvore(2), arvore(2), janelas()]);
         let ped = Pedido { app: "Firefox".into(), janela: None, passos: vec![digitar("Editor", texto)] };
         rodar_com(&ped, &|| livre(), &exe(), &p, &sem_cofre(), &Trava::nova(), &Falhas::nova(), &|| false, livre_falso)
     }
