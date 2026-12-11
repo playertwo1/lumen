@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.8.1 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Ditado PT-BR inspirado na Arara 0.7.0 (spec em `docs/superpowers/specs/2026-12-10-arara-070-ditado-pt-br.md`), mais as PRs #112 e #113.
+
+- **Gravações baixas:** nova opção "Melhorar gravações baixas" em Ditado → Microfone, desligada por padrão. Eleva voz baixa até +20 dB sem saturar e sem mexer em silêncio.
+- **Frases-atalho exatas:** cada trecho pode disparar "Dentro do ditado" (como antes) ou "Só quando for a frase inteira". Colisões e gatilhos vazios são recusados sem perder a lista.
+- **Downloads de modelos que retomam:** um download interrompido continua de onde parou, confere o SHA-256 antes de valer, explica o erro em português e oferece cancelar e copiar o diagnóstico.
+- **Cancelar e área de transferência:** a tecla de cancelar o ditado pode ser outra além de Esc, nada é colado depois de cancelar, e a opção "Manter o texto ditado copiado" deixa o texto na área de transferência.
+- **Robustez:** um erro numa thread não derruba mais notas, ditado ou a área de trabalho (mutex envenenado, #112).
+
 ## Windows 0.8.0 — 10 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Restauração de backup:** se um arquivo falhar, os que já tinham sido trocados voltam ao que eram; sem cópia de segurança completa, a restauração nem começa.

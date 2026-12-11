@@ -7,7 +7,7 @@
 **Ilha flutuante inteligente para Windows que acompanha seus agentes de IA, permissões, ditado offline, anotações e integrações sem tirar você do foco.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.59"><img src="https://img.shields.io/badge/release-windows--v0.7.59-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.7.59"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.1"><img src="https://img.shields.io/badge/release-windows--v0.8.1-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.1"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.1`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.1) | 11 dez. 2026 | Ditado: gravações baixas, frases-atalho exatas, downloads que retomam e tecla de cancelar configurável |
 | [`windows-v0.8.0`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.0) | 10 dez. 2026 | Restauração de backup mais segura e correções no navegador e na ponte do Orbit |
 | [`windows-v0.7.63`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.63) | 10 dez. 2026 | Tarefas com o horário certo em todos os fusos do Brasil |
 | [`windows-v0.7.62`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.62) | 9 dez. 2026 | Ouvir áudios do WhatsApp no painel, barra lateral reorganizada em grupos e ponte do Orbit com a placa |
