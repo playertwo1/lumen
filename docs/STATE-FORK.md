@@ -15,7 +15,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 | J17 | Parte automatizável na `0.7.53`; CP17 é o último teste (grupo (e)) |
 | J8 | Não iniciada; é a conferência de toda a etapa J no fim da semana de teste da J0–J7. Não bloqueia nada |
 | J13 | Sem código; J13.1 aguarda as 10 perguntas do dono |
-| Integração Google, L6.5, Anotador A2 | Próximo trabalho novo, só depois da validação e das decisões |
+| Integração Google, L6.5, Anotador A2, ideias do LangBot (L-LB1, L-LB2, L-LB5) | Próximo trabalho novo, só depois da validação e das decisões |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
 ## Próxima ação
@@ -23,7 +23,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 1. **[Próxima release](ROADMAP-FORK.md#1-próxima-release)** (0.7.56) com a correção do painel (PR #91). `NOT_RUN` no uso real: na 0.7.55, a ilha trocar para o agente que começa a trabalhar (Antigravity pelo terminal, pelo T3 e pelo app) sem roubar o foco de outro agente ocupado; na 0.7.56, as conversas, a resposta pelo painel e o Excluir nos e-mails não lidos.
 2. **[Validação real](ROADMAP-FORK.md#2-validação-real), em ordem:** base em uso, J0–J7, J9 a J16, OpenBot 01 e CP17 por último.
 3. **[J8](ROADMAP-FORK.md#3-j8-conferência-de-utilidade)** ao fim da semana de teste da J0–J7; o resultado pode ajustar qualquer fase.
-4. **[Decisões do dono](ROADMAP-FORK.md#4-decisões-do-dono):** POST real da J12.0, J13.1, J14.5, visita fora da lista na J16 e o que seguir no Anotador.
+4. **[Decisões do dono](ROADMAP-FORK.md#4-decisões-do-dono):** POST real da J12.0, J13.1, J14.5, visita fora da lista na J16, o que seguir no Anotador e a rotina com instrução (L-LB3, esbarra na D10).
 
 As pendências técnicas conhecidas (L8.4, L8.5, README da M2, medição release da A0, upgrade sintético da 0.7.25) estão na [seção 5 do roadmap](ROADMAP-FORK.md#5-pendências-técnicas).
 
