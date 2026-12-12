@@ -521,9 +521,9 @@ export class Island {
 
   /** O cabeçalho, as views e a área do arrastar-e-soltar. */
   private buildContent(actions: ViewActions) {
-    this.header = buildHeader(actions);
-    this.views = buildViews(actions, () => this.animateGeometry(false));
     this.viewsEl = h("div", { id: "views" });
+    this.header = buildHeader(actions, this.viewsEl);
+    this.views = buildViews(actions, () => this.animateGeometry(false));
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
@@ -2359,8 +2359,11 @@ export class Island {
         const view = State.view;
         void Bridge.focusWindow(true);
         window.setTimeout(() => this.views.get(view)?.focus?.(), 120);
-      } else if (wasChat) {
-        void Bridge.focusWindow(false);
+      } else {
+        if (wasChat) void Bridge.focusWindow(false);
+        if (State.view === "whatsNew" || State.view === "approval") {
+          this.views.get(State.view)?.focus?.();
+        }
       }
     }
 

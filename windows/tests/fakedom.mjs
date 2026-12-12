@@ -80,10 +80,42 @@ class FakeElement {
   addEventListener(type, fn) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    this.listeners.set(type, list.filter((f) => f !== fn));
+  }
+  get open() {
+    return this.attributes.has("open");
+  }
+  showModal() {
+    this.setAttribute("open", "");
+  }
+  close() {
+    if (!this.open) return;
+    this.removeAttribute("open");
+    this.fire("close");
+  }
   /** Calls the listeners of `type` with a minimal event. */
-  fire(type) {
-    const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
-    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  fire(type, init = {}) {
+    let stopped = false;
+    const event = {
+      type,
+      target: this,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; },
+      ...init,
+    };
+    let cur = this;
+    while (cur) {
+      for (const fn of cur.listeners?.get(type) ?? []) {
+        fn(event);
+      }
+      if (!init.bubbles || stopped) break;
+      cur = cur.parentNode;
+    }
     return event;
   }
   append(...nodes) {

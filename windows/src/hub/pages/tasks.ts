@@ -4,6 +4,7 @@
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
 import { clear, h } from "../../views/dom";
+import { trapFocus } from "../../views/a11y";
 import {
   GoogleBridge,
   TasksBridge,
@@ -313,7 +314,11 @@ function createScheduleFields(
     timeChipsRow.append(noTimeBtn, addPresetBtn);
   }
 
+  let releasePopoverTrap: (() => void) | null = null;
+
   function closePopover(restoreFocus = false) {
+    releasePopoverTrap?.();
+    releasePopoverTrap = null;
     activePicker = null;
     clear(datePopoverSlot);
     clear(timePopoverSlot);
@@ -322,7 +327,7 @@ function createScheduleFields(
     calendarBtn.setAttribute("aria-expanded", "false");
     clockBtn.setAttribute("aria-expanded", "false");
     addPresetBtn.setAttribute("aria-expanded", "false");
-    if (restoreFocus && lastTriggerBtn && lastTriggerBtn.isConnected) {
+    if (restoreFocus && lastTriggerBtn && lastTriggerBtn.isConnected !== false) {
       lastTriggerBtn.focus();
     }
     lastTriggerBtn = null;
@@ -343,6 +348,7 @@ function createScheduleFields(
     datePopoverSlot.append(pop);
     setElementHidden(datePopoverSlot, false);
     calendarBtn.setAttribute("aria-expanded", "true");
+    releasePopoverTrap = trapFocus(pop, { onEscape: () => closePopover(true) });
     scrollSlotInsideInspector(datePopoverSlot);
   }
 
@@ -396,6 +402,7 @@ function createScheduleFields(
     setElementHidden(timePopoverSlot, false);
     if (mode === "time") clockBtn.setAttribute("aria-expanded", "true");
     else addPresetBtn.setAttribute("aria-expanded", "true");
+    releasePopoverTrap = trapFocus(pop, { onEscape: () => closePopover(true) });
     scrollSlotInsideInspector(timePopoverSlot);
   }
 
