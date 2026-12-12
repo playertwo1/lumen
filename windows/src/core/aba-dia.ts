@@ -68,9 +68,11 @@ export function contadorTarefas(items: TodoItem[] | null, todayIso: string): num
   return atrasadas.length + hoje.length;
 }
 
-/** Uma tarefa na lista: o texto, e o prazo e a prioridade numa linha (o que o editor da ilha já escreve). */
+/** Uma tarefa na lista: o texto, e o prazo e a prioridade numa linha (omite "Normal", que é o padrão). */
 export function linhaDaTarefa(item: TodoItem, now: number): { title: string; sub: string } {
-  return { title: item.text, sub: `${formatDueLabel(item, new Date(now))} · ${PRIORITY_LABELS[item.priority]}` };
+  const due = formatDueLabel(item, new Date(now));
+  const sub = item.priority === "normal" ? due : `${due} · ${PRIORITY_LABELS[item.priority]}`;
+  return { title: item.text, sub };
 }
 
 /** Uma proposta é ambígua quando a data ou a hora não ficou clara: nada é gravado; o cartão leva a Tarefas. */

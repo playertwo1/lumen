@@ -1500,7 +1500,9 @@ test("Meu dia, a parte pura: agenda de hoje com o destaque, pendências do quadr
   assert.deepEqual(grupos.hoje.map((x) => x.id), ["hoje"]);
   assert.equal(diaCore.contadorTarefas(items, today), 2);
   assert.equal(diaCore.contadorTarefas(null, today), 0);
-  assert.match(diaCore.linhaDaTarefa(items[1], now).sub, /Hoje · 14:00 · aviso 20m · Normal/);
+  assert.match(diaCore.linhaDaTarefa(items[1], now).sub, /Hoje · 14:00 · aviso 20m$/);
+  assert.doesNotMatch(diaCore.linhaDaTarefa(items[1], now).sub, /Normal/);
+  assert.match(diaCore.linhaDaTarefa({ ...items[1], priority: "high" }, now).sub, /Hoje · 14:00 · aviso 20m · Alta/);
 });
 
 test("Nova tarefa, a parte pura: a entrada leva só a data e a hora explícitas, e a ambígua não monta entrada com data", () => {
@@ -1820,7 +1822,7 @@ test("Copiar link põe o link do PR na área de transferência e avisa; Avisar q
   painel.setShown(false);
 });
 
-test("Meu dia, Part A: Nova tarefa primeiro, com o Pergunte ao Lumen e os atalhos dentro; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
+test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao Lumen do topo abre o chat; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
@@ -1837,8 +1839,8 @@ test("Meu dia, Part A: Nova tarefa primeiro, com o Pergunte ao Lumen e os atalho
   const nova = colunas[1].find(".pn-dia-nova")[0];
   assert.ok(nova, "a Nova tarefa é a primeira coisa da coluna da direita");
   assert.ok(colunas[1].find(".pn-pane")[0] === nova, "nenhum painel vem antes dela");
-  assert.ok(nova.find("button").some((b) => b.textContent === "Pergunte ao Lumen"), "Pergunte ao Lumen dentro da Nova tarefa");
-  assert.ok(nova.find("button").some((b) => b.textContent === "Resumo e vigias") && nova.find("button").some((b) => b.textContent === "Rotinas"));
+  assert.equal(nova.find(".pn-dia-acts-row").length, 0, "sem faixa de atalhos dentro da Nova tarefa");
+  assert.ok(!nova.find("button").some((b) => ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(b.textContent)));
   assert.equal(page.find(".pn-dia-foot").length, 0, "o cartão separado do Lumen deixou de existir");
   assert.equal(page.find(".pn-check").length, 1, "um círculo de concluir por tarefa");
   assert.ok(page.find(".pn-check")[0].getAttribute("aria-label") === "Concluir");
@@ -1848,9 +1850,10 @@ test("Meu dia, Part A: Nova tarefa primeiro, com o Pergunte ao Lumen e os atalho
   button(page, "Adiar 1 h").fire("click");
   await flush();
   assert.ok(sent.some(([c, a]) => c === "tasks_snooze" && a.id === "t1" && a.minutes === 60));
-  button(page, "Resumo e vigias").fire("click");
-  await flush();
-  assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "vigia"));
+  // O Pergunte ao Lumen do topo continua abrindo o chat dentro do painel.
+  page.find(".pn-ask")[0].fire("click");
+  assert.ok(page.find(".pn-chat-drawer")[0].classList.contains("on"), "o chat abre pelo botão do topo");
+  assert.equal(calls.chat, 0);
   // Limpar a caixa é da aba E-mails (sem e-mail escolhido): leva à página do quadro no Hub.
   const antes = State.integrations["integration_mail"];
   t.after(() => { State.integrations["integration_mail"] = antes; });
