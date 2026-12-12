@@ -124,27 +124,27 @@ function linhaConversas(waiting: KanbanCard[] | null, unreadMail: number | null,
 }
 
 /**
- * O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso.
- * `null` quando nenhuma fonte foi lida: não há o que dizer, e o dia fica por marcar.
+ * O bom dia: a agenda, as tarefas e quem espera, e por último o que não deu para ler (conta conectada sem
+ * resposta). Dia vazio diz isso, mas nunca junto de uma fonte que falhou: aí só aparece o que faltou.
+ * `null` quando nenhuma fonte foi lida e nenhuma conta ficou sem leitura: não há o que dizer, e o dia fica por marcar.
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
-  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null) return null;
+  const falta = linhaSemLeitura(e.semLeitura ?? []);
+  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null && !falta) return null;
+  // Todas as linhas ficam; a do que faltou entra no fim, sem tirar nenhuma.
   const lines = [
     e.events ? linhaAgenda(e.events, e.now) : null,
     e.tasks ? linhaTarefas(e.tasks, e.now) : null,
     linhaConversas(e.waiting, e.unreadMail, e.showNames),
   ].filter((l): l is string => l != null);
-  const falta = linhaSemLeitura(e.semLeitura ?? []);
+  if (falta) lines.push(falta);
   // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
   const actions: FalaAcao[] = ["verDia"];
   if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
   else if (falta) actions.push("reconectar");
   actions.push("depois");
   const fala: Fala = { kind: "bomDia", title: "Bom dia!", lines: lines.length > 0 ? lines : ["Nada marcado para hoje."], actions };
-  if (falta) {
-    fala.lines = [...fala.lines.slice(0, 2), falta];
-    fala.pagina = e.semLeitura?.[0]?.pagina;
-  }
+  if (falta) fala.pagina = e.semLeitura?.[0]?.pagina;
   return fala;
 }
 
