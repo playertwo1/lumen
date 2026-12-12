@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 0.8.5 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Lumen proativo:** a ilha fala sozinha em três momentos, sempre com a pausa e o perfil "só avisos importantes" respeitados. O **bom dia** (#147) abre uma vez por dia com o próximo compromisso, as tarefas e quem espera resposta; as **cutucadas** (#149) avisam um compromisso em 10 minutos ou uma conversa esperando, no máximo 3 por dia, com "Menos disso"; e **fechar o dia** (#150) oferece adiar as tarefas de hoje para amanhã, com Desfazer.
+- **Falas em voz alta:** a opção "Ler as falas em voz alta" (#151) diz o bom dia, as cutucadas e o fechar o dia pela voz escolhida, das 7h às 22h. Vem desligada.
+- **Checagens com IA:** você guarda até 5 instruções ("me avise só se houver algo de cliente ou do banco"), com hora e teto, e a assinatura só é usada no horário, com corte de cota (#152). O modelo recebe um retrato do dia só de leitura e nunca cria nem muda instruções. Ele só é chamado de novo quando o retrato mudou e a resposta vem em JSON (#162); uma falha é tentada de novo depois de 15 e 30 minutos (#163); e o bom dia ganha **Reconectar** quando uma conta não respondeu (#164).
+- **Chat:** o prompt leva dia da semana, hora local e fuso (#146), e as respostas saem curtas por padrão, em poucas linhas, salvo quando você pede mais (#165).
+- **E-mail nativo:** "Contas conectadas" no seletor de E-mail lê o **Outlook pessoal** pela Microsoft Graph (#155), com os filtros de não lidas, sinalizadas e hoje aplicados no servidor e o ID do aplicativo gravado só depois do login (#159), e o **Gmail** nas contas conectadas, com o login Google que já existe (#158). Nada é enviado: só leitura, marcar, mover e rascunho.
+- **Ilha grande:** o topo ficou mais compacto, com os contadores nas próprias abas (#153). O chat do Lumen e a aba Quadro agora ficam dentro dela (#156).
+- **Cinco melhorias na ilha grande (#160):** texto maior e selecionável; a pasta do agente abre na última escolhida; o calendário ficou mais legível; o não perturbe do WhatsApp ganhou uma barra sempre à vista e a lista de conversas silenciadas; e a aba Agentes mostra a nova sessão em tamanho grande.
+- **Correção:** o painel GitHub reconhece a conta conectada pelo GitHub CLI (#157).
+
 ## Windows 0.8.4 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Delegar ao Antigravity:** "corrige o bug X no projeto Y com o Antigravity" abre o `agy` na pasta certa com o pedido, depois do clique, como o Claude Code e o Codex. A sessão aparece no quadro e vai para Feito pelo hook do Antigravity. O "auto" continua escolhendo só entre Claude Code e Codex.

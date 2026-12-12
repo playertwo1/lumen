@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.8.5",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Lumen proativo" },
+          "detail": { "pt-BR": "Bom dia, cutucadas e fechar o dia aparecem sozinhos na ilha, com \"Menos disso\" para calar um tipo." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "E-mail do Outlook e do Gmail" },
+          "detail": { "pt-BR": "Conecte o Outlook pessoal ou o Gmail no Lumen. Só lê, marca, move e rascunha: nada é enviado." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Chat e Quadro na ilha grande" },
+          "detail": { "pt-BR": "Converse com o Lumen e veja o Quadro dentro da ilha grande, sem sair do painel." }
+        },
+        {
+          "icon": "bell",
+          "title": { "pt-BR": "Não perturbe no WhatsApp" },
+          "detail": { "pt-BR": "Uma barra à vista no painel silencia o WhatsApp por 1 h, 8 h ou até amanhã, com Desfazer." }
+        }
+      ]
+    },
+    {
       "version": "0.8.4",
       "items": [
         {
