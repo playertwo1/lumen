@@ -330,7 +330,7 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.ok(!sent.some(([cmd]) => /kanban_|send/.test(cmd)), "só comandos do painel");
   // Abre em Conversas, com as cinco abas na ordem pedida (Meu dia primeiro).
   assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Meu dia", "Conversas", "E-mails", "Agentes", "GitHub"]);
+  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.find("span")[0].textContent), ["Meu dia", "Conversas", "E-mails", "Agentes", "GitHub"]);
 
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
@@ -1281,15 +1281,14 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   assert.match(text, /Em 2[45] min/);
   assert.match(text, /24°/);
   assert.ok(button(page, "Entrar"), "o compromisso com link tem Entrar");
-  // Três contadores: conversas esperando (o cartão aberto), e-mails não lidos e agentes (nenhum).
-  const counters = page.find(".pn-counter");
-  assert.equal(counters.length, 4);
-  assert.deepEqual(counters.map((c) => c.find("b")[0].textContent), ["1", "1", "0", "0"]);
-  assert.ok(counters[2].classList.contains("off"), "zerado fica apagado, mas no lugar");
-  assert.ok(counters[3].classList.contains("off"), "tarefas de hoje zeradas também ficam apagadas");
-  assert.ok(!counters[0].classList.contains("off"));
-  // Clicar no contador de e-mails leva à aba E-mails.
-  counters[1].fire("click");
+  // Os contadores moram nas abas: conversas esperando (o cartão aberto) e e-mails não lidos; zerado, some.
+  const tabs = page.find(".pn-tab");
+  const badge = (i) => tabs[i].find(".pn-tab-badge")[0]?.textContent ?? null;
+  assert.deepEqual([0, 1, 2, 3, 4].map(badge), [null, "1", "1", null, null], "Meu dia, Conversas, E-mails, Agentes, GitHub");
+  assert.equal(page.find(".pn-counter").length, 0, "não há mais a fileira de contadores");
+  assert.match(tabs[1].getAttribute("aria-label"), /Conversas, 1 /, "o leitor de tela ouve o contador com a aba");
+  // Clicar na aba com o contador leva à aba E-mails.
+  tabs[2].fire("click");
   assert.equal(painel.area(), "email");
   // Entrar abre o link pelo caminho da agenda (nada é aberto sem o clique).
   painel.select("whatsapp");
@@ -1557,7 +1556,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   assert.match(text, /Ligar para a loja/);
   assert.doesNotMatch(text, /Futura/, "tarefa de outro dia fica de fora");
   assert.match(text, /Enviar a proposta/);
-  assert.equal(page.find(".pn-counter")[3].find("b")[0].textContent, "2", "o contador leva as atrasadas e as de hoje");
+  assert.equal(page.find(".pn-tab")[0].find(".pn-tab-badge")[0].textContent, "2", "o contador da aba Meu dia leva as atrasadas e as de hoje");
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page.find("button").filter((b) => b.getAttribute("aria-label") === "Concluir");
   assert.equal(concluir.length, 2);
