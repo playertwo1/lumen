@@ -1,34 +1,12 @@
+@import "../tokens.css";
 @import "../pill/mascot.css";
 
 /* The Coucou window: an OLED-black sidebar, a dark panel holding the pages,
    and on top of each page a coloured band where little Mochis walk. Same
    look as the Mac's Coucou window (FlowHub.swift). */
 
-:root {
-  color-scheme: dark;
-  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", "Nirmala UI",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
-    "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
-  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --hub-void: #000000;
-  --hub-panel: #0e0f11;
-  --hub-surface: #141518;
-  --hub-card: #18191c;
-  --hub-field: #1f2024;
-  --hub-line: rgba(243, 238, 230, 0.08);
-  --hub-line-strong: rgba(243, 238, 230, 0.14);
-  --hub-text: #F3EEE6;
-  --hub-body: #DED9D1;
-  --hub-secondary: #AAA6A0;
-  --hub-muted: #8C8881;
-  --hub-accent: #E99A3D;
-  --hub-accent-soft: rgba(233, 154, 61, 0.14);
-  --hub-on-accent: #160D02;
-  --hub-green: #34D399;
-  --hub-red: #FF5A4E;
-}
-
 body.hub-window {
+  --font: var(--hub-font);
   background: var(--hub-void);
   color: var(--hub-text);
   font: 400 13.5px/1.5 var(--font);
@@ -118,7 +96,7 @@ body.hub-window ::selection {
   margin: 0 4px 10px;
   background: var(--hub-card);
   border-radius: 10px;
-  border: 1px solid var(--hub-line);
+  border: 1px solid var(--control-border);
   box-sizing: border-box;
   transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
@@ -821,7 +799,7 @@ textarea.hub-textarea,
   font: 400 13.5px/1.4 var(--font);
   color: var(--hub-text);
   background: var(--hub-field);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   padding: 8px 12px;
   outline: none;
@@ -899,7 +877,7 @@ input.hub-input:disabled,
   height: 17px;
   flex: 0 0 17px;
   border-radius: 50%;
-  border: 1.5px solid #5a5f68;
+  border: 1.5px solid var(--control-border);
 }
 
 .hub-radio.on {
@@ -1690,7 +1668,7 @@ input.hub-input:disabled,
   height: 15px;
   margin: 3px 0 0;
   border-radius: 4px;
-  border: 1.5px solid rgba(243, 238, 230, 0.28);
+  border: 1.5px solid var(--control-border);
   background: transparent;
   cursor: pointer;
   flex: 0 0 15px;
@@ -4629,7 +4607,7 @@ button.hub-icon.tasks-cal-close {
   padding: 0;
   border: 0;
   border-radius: 10px;
-  background: rgba(243, 238, 230, 0.16);
+  background: var(--control-track-off);
 }
 
 .hub-page #settings-root button.switch.on {
@@ -4646,7 +4624,7 @@ button.hub-icon.tasks-cal-close {
 .hub-page #settings-root select {
   font: 400 13px/1.4 var(--font);
   background: var(--hub-field);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   color: var(--hub-text);
   padding: 7px 11px;
@@ -5702,7 +5680,7 @@ button.hub-icon.tasks-cal-close {
 .gw-title { font-weight: 600; margin-top: 6px; }
 .gw-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .gw-step { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.gw-error { color: var(--hub-danger, #c0392b); }
+.gw-error { color: var(--hub-danger); }
 .ag-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; margin-bottom: 16px; }
 .ag-day { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .ag-events { display: flex; flex-direction: column; gap: 6px; }
