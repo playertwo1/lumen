@@ -889,17 +889,17 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 96px minmax(0, 1fr) 260px;
+    grid-template-columns: 88px minmax(0, 1fr) 220px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
   .pn-tabs {
-    gap: 4px;
+    gap: 3px;
   }
 
   .pn-tab {
     gap: 5px;
-    padding: 7px 10px;
+    padding: 7px 8px;
     font-size: 13px;
   }
 
