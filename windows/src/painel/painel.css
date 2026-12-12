@@ -241,6 +241,38 @@
   color: var(--green-2);
 }
 
+.pn-launch-toggle {
+  all: unset;
+  box-sizing: border-box;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink-2);
+  font: 500 12.5px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pn-launch-toggle:hover,
+.pn-launch-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--ink);
+}
+
+.pn-launch-toggle.on {
+  background: rgba(129, 140, 248, 0.2);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #e0e7ff;
+}
+
 .pn-rows {
   min-height: 0;
   overflow-y: auto;
@@ -1224,15 +1256,14 @@
 
 /* ── Agentes sem sessão (Hoje nos agentes e as cotas) e a aba GitHub ── */
 
-/* A coluna da esquerda na aba Agentes é uma área só que rola inteira: as sessões em cima e, embaixo, as
-   cotas. Sem alturas mínimas que cortem: em 1920 × 1080 a 1× as sessões ocupam o que sobra (como antes);
-   em tela baixa, a coluna rola e nenhuma linha fica pela metade. */
+/* A coluna da esquerda na aba Agentes: as sessões ocupam o espaço disponível e rolam por dentro,
+   mantendo as cotas dos planos visíveis embaixo mesmo em 1280 × 800. */
 .pn-col {
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .pn-col > .pn-pane {
@@ -1240,15 +1271,29 @@
 }
 
 .pn-col > .pn-list {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 14px 14px;
+  gap: 8px;
 }
 
 .pn-col > .pn-list .pn-rows {
-  overflow: visible;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-col > .pn-list .pn-empty {
+  padding: 10px 10px;
 }
 
 .pn-cotas {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  max-height: 46%;
+  padding: 14px 14px;
+  gap: 8px;
 }
 
 .pn-cotas .pn-pane-head {
