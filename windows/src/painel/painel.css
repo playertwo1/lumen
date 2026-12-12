@@ -894,7 +894,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 220px;
+    grid-template-columns: 88px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -990,6 +990,24 @@
   .pn-mail-filters .pn-chip {
     padding: 5px 12px;
     font-size: 12.5px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .pn-tabs {
+    gap: 2px;
+  }
+
+  .pn-tab {
+    gap: 4px;
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+
+  .pn-tab-badge {
+    min-width: 15px;
+    padding: 0 4px;
+    font-size: 10.5px;
   }
 }
 
@@ -1171,6 +1189,13 @@ dialog.pn-zoom::backdrop {
 .pn-chat-bottom .pn-row-sub {
   flex: 1;
   min-width: 0;
+}
+
+.pn-chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .pn-chat-time {

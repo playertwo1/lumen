@@ -375,7 +375,7 @@ test("Aprovar manda o token do cartão e o texto, uma vez só; sem clique nada �
   approve.fire("click");
   await flush();
   assert.deepEqual(sent.filter(([cmd]) => cmd === "painel_approve").map(([, args]) => args), [{ id: "0123456789abcdef", token: "tok-1", text: "Mando até sexta, combinado!" }]);
-  assert.match(page.textContent, /Approval Gate aberto\. Aprove o envio por lá\./);
+  assert.match(page.textContent, /Janela de confirmação aberta\. Confirme o envio por lá\./);
   painel.setShown(false);
 });
 
@@ -1332,6 +1332,61 @@ test("Conversas: Esperando você e Recentes, o Rascunho pronto e o cabeçalho co
   assert.equal(page.find(".pn-daysep").length, 2, "a conversa separa as mensagens por dia");
   // A busca fica sempre à vista, mesmo com a lista do cartão só.
   assert.ok(page.find(".pn-search").length === 1, "a busca do topo da lista");
+  painel.setShown(false);
+});
+
+test("Conversas: contador da aba bate com Esperando você e separa afazer/esperando em Em andamento, com Rascunho pronto em linha própria", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({ id: "c1", column: "precisa", title: "Lia Sintetica", summary: "A sala já está reservada para hoje.", draft: "Posso levar os materiais." }),
+        card({ id: "c2", column: "precisa", title: "Caio Sintetico", summary: "Te envio o orçamento hoje.", draft: null }),
+        card({ id: "c3", column: "afazer", title: "Nina Sintetica", summary: "Conferir lista de convidados.", draft: null }),
+        card({ id: "c4", column: "esperando", title: "Grupo da oficina", group: true, summary: "Esperando confirmação do horário.", draft: null }),
+      ],
+    },
+    messages: { messages: [], more: "" },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const waTab = page.find("button").find((b) => b.getAttribute("role") === "tab" && b.textContent.includes("Conversas"));
+  const badgeText = waTab.find(".pn-tab-badge")[0].textContent;
+  const sections = page.find(".pn-group").map((s) => s.textContent);
+  assert.equal(badgeText, "2", "contador da aba conta só cartões em precisa");
+  assert.deepEqual(sections, ["Esperando você2", "Em andamento2"], "Esperando você bate com a aba e afazer/esperando ficam em Em andamento");
+  const rows = page.find(".pn-chat");
+  const liaRow = rows.find((r) => r.textContent.includes("Lia Sintetica"));
+  assert.equal(liaRow.find(".pn-chat-bottom")[0].find(".pn-tag").length, 0, "Rascunho pronto não divide a linha com o resumo");
+  assert.equal(liaRow.find(".pn-chat-meta")[0].find(".pn-tag").length, 1, "Rascunho pronto fica em .pn-chat-meta abaixo do resumo");
+  painel.setShown(false);
+});
+
+test("Conversas: sem cartões em precisa, oculta Esperando você e mostra só Em andamento", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({ id: "c3", column: "afazer", title: "Nina Sintetica", summary: "Conferir lista.", draft: null }),
+        card({ id: "c4", column: "esperando", title: "Grupo da oficina", group: true, summary: "Esperando confirmação.", draft: null }),
+      ],
+    },
+    messages: { messages: [], more: "" },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  const sections = page.find(".pn-group").map((s) => s.textContent);
+  assert.deepEqual(sections, ["Em andamento2"], "não desenha seção Esperando você vazia");
+  assert.match(page.textContent, /Nina Sintetica/);
+  assert.match(page.textContent, /Grupo da oficina/);
   painel.setShown(false);
 });
 
