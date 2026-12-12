@@ -122,7 +122,7 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   agenda: { height: 204, botX: 52, botY: null, botDiameter: 44, agentMode: "none" },
   // O painel grande: a ilha cresce (o tamanho vem do monitor, ver Island.painelSize) e o personagem
   // fica no canto de cima, à esquerda. A altura daqui só ordena "cresceu" de "encolheu".
-  painel: { height: 1000, botX: 84, botY: 78, botDiameter: 88, agentMode: "none" },
+  painel: { height: 1000, botX: 62, botY: 52, botDiameter: 56, agentMode: "none" },
 };
 
 // The upload views above are only the fallback geometry. Once a file is actually

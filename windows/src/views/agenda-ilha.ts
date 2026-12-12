@@ -6,8 +6,8 @@
 
 import { dayKey, monthDays } from "../core/calendar";
 import {
-  IlhaBridge, IlhaInfo, countdown, dayHeading, eventTime, eventsOnDay, nextEvent, nothingConnected, weatherLine,
-  type IslandEvent,
+  IlhaBridge, IlhaInfo, countdown, dayHeading, eventTime, eventsOnDay, longDayTitle, monthTitle, monthWeeks, nextEvent,
+  nothingConnected, weatherLine, weekdayLabels, type IslandEvent,
 } from "../core/ilha-info";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
@@ -36,9 +36,12 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
   const weekdays = h("div", { class: "cal-weekdays ag-weekdays" });
   const grid = h("div", { class: "cal-grid ag-grid" });
   const side = h("div", { class: "ag-side" }, monthHead, weekdays, grid);
-  const body = h("div", { class: "ag-body" }, list, side);
+  // A linha do próximo compromisso e do clima fica em cima da lista; o mês usa a altura toda (antes a
+  // última semana saía cortada).
+  const main = h("div", { class: "ag-main" }, top, list);
+  const body = h("div", { class: "ag-body" }, main, side);
   const empty = h("div", { class: "ag-empty" });
-  const card = h("div", { class: "card wash ag-card" }, h("div", { class: "stack ag-stack" }, top, body, empty));
+  const card = h("div", { class: "card wash ag-card" }, h("div", { class: "stack ag-stack" }, body, empty));
   card.style.setProperty("--wash", washRGBA("indigo"));
   const el = h("div", { class: "view" }, card);
 
@@ -49,7 +52,8 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
   let wasOn = false;
   let drawn = "";
 
-  for (let day = 0; day < 7; day++) weekdays.append(h("span", { text: new Date(2024, 0, 1 + day).toLocaleDateString("pt-BR", { weekday: "narrow" }) }));
+  // "Seg Ter Qua…" em vez de "S T Q Q S S D", que repetia letras.
+  for (const label of weekdayLabels()) weekdays.append(h("span", { text: label }));
 
   async function loadMonth() {
     const key = dayKey(month).slice(0, 7);
@@ -93,7 +97,8 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
       const join = joinButton(next);
       if (join) left.append(join);
     } else {
-      left.append(h("span", { class: "ag-next-title dim", text: IlhaInfo.loaded ? "Nada marcado nos próximos dias" : "Lendo as agendas…" }));
+      // Sem próximo compromisso, a linha diz que dia é hoje; o "nada marcado" fica só na lista.
+      left.append(h("span", { class: "ag-next-title dim", text: longDayTitle(new Date(now)) }));
     }
     top.append(left);
     if (IlhaInfo.weatherOn && IlhaInfo.weather) top.append(h("span", { class: "ag-weather", text: weatherLine(IlhaInfo.weather, now) }));
@@ -104,7 +109,7 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
     const today = new Date(now);
     if (selected) {
       const day = selected;
-      list.append(h("div", { class: "ag-day" }, h("span", { text: day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }) }),
+      list.append(h("div", { class: "ag-day" }, h("span", { text: longDayTitle(day) }),
         h("button", { class: "link-btn ag-clear", text: "Próximos dias", onclick: () => { selected = null; drawn = ""; State.notify(); } })));
       const source = dayKey(day).slice(0, 7) === dayKey(month).slice(0, 7) ? (monthEvents ?? IlhaInfo.events) : IlhaInfo.events;
       const items = eventsOnDay(source, day);
@@ -126,14 +131,29 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
   function drawMonth(now: number) {
     clear(monthHead);
     clear(grid);
+    const current = new Date(now);
+    const away = month.getFullYear() !== current.getFullYear() || month.getMonth() !== current.getMonth();
+    const title = h("b", { class: "ag-month-title", text: monthTitle(month) });
     monthHead.append(
-      h("button", { class: "link-btn ag-nav", text: "‹", "aria-label": "Mês anterior", onclick: () => shiftMonth(-1) }),
-      h("b", { text: month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }) }),
-      h("button", { class: "link-btn ag-nav", text: "›", "aria-label": "Próximo mês", onclick: () => shiftMonth(1) }),
+      h("button", { class: "link-btn ag-nav", text: "‹", "aria-label": "Mês anterior", title: "Mês anterior", onclick: () => shiftMonth(-1) }),
+      title,
+      h("button", { class: "link-btn ag-nav", text: "›", "aria-label": "Próximo mês", title: "Próximo mês", onclick: () => shiftMonth(1) }),
     );
-    const todayKey = dayKey(new Date(now));
+    // Fora do mês atual, um clique no título volta para hoje.
+    if (away) {
+      title.classList.add("away");
+      title.setAttribute("role", "button");
+      title.setAttribute("tabindex", "0");
+      title.setAttribute("title", "Voltar para hoje");
+      const back = () => shiftMonth((current.getFullYear() - month.getFullYear()) * 12 + current.getMonth() - month.getMonth());
+      title.addEventListener("click", back);
+      title.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") back(); });
+    }
+    const todayKey = dayKey(current);
     const source = monthEvents ?? IlhaInfo.events;
-    for (const date of monthDays(month)) {
+    const days = monthWeeks(monthDays(month), month);
+    grid.style.setProperty("--weeks", String(days.length / 7));
+    for (const date of days) {
       const key = dayKey(date);
       const count = eventsOnDay(source, date).length;
       const inMonth = date.getMonth() === month.getMonth();
@@ -142,8 +162,9 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
       if (selected && key === dayKey(selected)) classes.push("sel");
       if (count && inMonth) classes.push("has");
       const button = h("button", {
-        class: classes.join(" "), "data-day": key, "aria-label": `${date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${count} compromissos`,
-        text: String(date.getDate()), onclick: () => { selected = date; drawn = ""; State.notify(); },
+        class: classes.join(" "), "data-day": key, "aria-label": `${date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${count === 1 ? "1 compromisso" : `${count} compromissos`}`,
+        // Um segundo clique no dia escolhido volta aos próximos dias.
+        text: String(date.getDate()), onclick: () => { selected = selected && dayKey(selected) === key ? null : date; drawn = ""; State.notify(); },
       }) as HTMLButtonElement;
       if (!inMonth) button.classList.add("out");
       grid.append(button);
@@ -154,7 +175,6 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
     const now = Date.now();
     const none = IlhaInfo.loaded && nothingConnected(IlhaInfo.sources);
     body.style.display = none ? "none" : "";
-    top.style.display = none ? "none" : "";
     clear(empty);
     empty.style.display = none ? "" : "none";
     if (none) {

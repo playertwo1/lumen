@@ -11,6 +11,42 @@
         ],
         "createdAt": "2026-11-23T21:37:50.869Z",
         "reason": "Revisão do projeto: DESIGN.md define Inter para títulos e texto; a prancha segue a tipografia do Lumen."
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "design/prototype/notch-buddy.html"
+        ],
+        "createdAt": "2026-12-06T01:04:40.807Z",
+        "reason": "CLAUDE.md: design/prototype/notch-buddy.html is the original prototype and visual source of truth; never restyled"
+      },
+      {
+        "rule": "radial-halo",
+        "value": "*",
+        "files": [
+          "design/prototype/notch-buddy.html"
+        ],
+        "createdAt": "2026-12-06T01:04:41.153Z",
+        "reason": "CLAUDE.md: design/prototype/notch-buddy.html is the original prototype and visual source of truth; never restyled"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sf mono",
+        "files": [
+          "design/prototype/notch-buddy.html"
+        ],
+        "createdAt": "2026-12-06T01:04:41.733Z",
+        "reason": "CLAUDE.md: design/prototype/notch-buddy.html is the original prototype and visual source of truth; never restyled"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sf pro text",
+        "files": [
+          "design/prototype/notch-buddy.html"
+        ],
+        "createdAt": "2026-12-06T01:04:42.160Z",
+        "reason": "CLAUDE.md: design/prototype/notch-buddy.html is the original prototype and visual source of truth; never restyled"
       }
     ]
   }

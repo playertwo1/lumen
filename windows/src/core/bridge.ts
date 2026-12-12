@@ -281,8 +281,8 @@ export const Bridge = {
   /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
   falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
     call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", { id, contexto, dia, agora }),
-  /** Para a fala em voz alta (voice::voice_stop); a fala fechada ou a vista trocada usam isto. */
-  pararFala: () => call<boolean>("voice_stop"),
+  /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
+  pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
   captureBegin: () => call<void>("capture_begin"),
@@ -701,6 +701,8 @@ export const Bridge = {
   /** A chat id, or (Settings) a phone number. */
   whatsappIgnore: (chat: string) => call<void>("whatsapp_ignore", { chat }),
   whatsappUnignore: (chat: string) => call<void>("whatsapp_unignore", { chat }),
+  /** As conversas silenciadas, com o nome para mostrar (só id e nome). */
+  whatsappIgnored: () => call<{ id: string; name: string }[]>("whatsapp_ignored"),
   /** Silêncio do WhatsApp inteiro até `until` (ms Unix): 0 desliga; SILENCE_FOREVER é "até reativar". */
   whatsappSetSilence: (until: number) => call<void>("whatsapp_set_silence", { until }),
   /** Settings only, from here down. */

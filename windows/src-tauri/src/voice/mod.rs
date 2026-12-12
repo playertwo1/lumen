@@ -122,19 +122,34 @@ pub fn ativo() -> bool {
     command::busy() || via_chat::turno_em_andamento() || !falando().lock().unwrap().is_empty()
 }
 
-/// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
-/// o cartão em espera expira sem executar). Devolve se havia algo a parar.
-pub fn parar(app: &AppHandle) -> bool {
-    let ferramenta = app.try_state::<crate::mochi::MochiRuntime>().is_some_and(|r| r.cancel_execution(Some(app)));
+/// A parte de parar a leitura sem AppHandle: tira os ids das falas em curso e solta quem espera cada uma.
+/// Devolve os ids parados. Não toca na ferramenta do chat.
+fn soltar_falas() -> Vec<u64> {
     let ids: Vec<u64> = std::mem::take(&mut *falando().lock().unwrap());
     for id in &ids {
         voice_done(*id, None);
     }
-    if !ids.is_empty() {
-        let _ = app.emit_to(pill::LABEL, "voice-stop", ());
+    ids
+}
+
+/// Para a leitura em andamento e avisa a pílula (`voice-stop`). Não cancela a ferramenta do chat.
+/// Devolve se havia alguma fala para parar.
+fn parar_fala(app: &AppHandle) -> bool {
+    let ids = soltar_falas();
+    if ids.is_empty() {
+        return false;
     }
+    let _ = app.emit_to(pill::LABEL, "voice-stop", ());
+    true
+}
+
+/// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
+/// o cartão em espera expira sem executar). Devolve se havia algo a parar.
+pub fn parar(app: &AppHandle) -> bool {
+    let ferramenta = app.try_state::<crate::mochi::MochiRuntime>().is_some_and(|r| r.cancel_execution(Some(app)));
+    let fala = parar_fala(app);
     let escuta = command::parar_escuta();
-    let algo = ferramenta || !ids.is_empty() || escuta;
+    let algo = ferramenta || fala || escuta;
     if algo {
         crate::log::line("voice: stopped by the user");
         show(app, None);
@@ -146,6 +161,18 @@ pub fn parar(app: &AppHandle) -> bool {
 #[tauri::command]
 pub fn voice_stop(app: AppHandle) -> bool {
     parar(&app)
+}
+
+/// Fechar ou trocar a fala do Lumen: para só a leitura em andamento. Nunca cancela a ferramenta do chat
+/// (ao contrário de `voice_stop`). Devolve se havia leitura para parar.
+#[tauri::command]
+pub fn voice_stop_fala(app: AppHandle) -> bool {
+    let fala = parar_fala(&app);
+    if fala {
+        crate::log::line("voice: speech stopped by the user");
+        show(&app, None);
+    }
+    fala
 }
 
 enum Mode {
@@ -673,6 +700,25 @@ mod tests {
         assert_eq!(pick_voice(&voices, "male").as_deref(), Some("b"));
         assert_eq!(pick_voice(&voices, "female").as_deref(), Some("c"));
         assert_eq!(pick_voice(&[], "female"), None);
+    }
+
+    #[test]
+    fn parar_a_fala_solta_quem_espera_e_nao_mexe_em_mais_nada() {
+        // Ids altos, para não colidir com as falas reais de outros testes.
+        let (a, b) = (9_000_101_u64, 9_000_102_u64);
+        let (tx_a, rx_a) = mpsc::channel();
+        let (tx_b, rx_b) = mpsc::channel();
+        pending().lock().unwrap().insert(a, tx_a);
+        pending().lock().unwrap().insert(b, tx_b);
+        falando().lock().unwrap().extend([a, b]);
+
+        let paradas = soltar_falas();
+
+        assert_eq!(paradas, vec![a, b]);
+        assert!(falando().lock().unwrap().is_empty(), "nenhuma leitura continua em andamento");
+        assert_eq!(rx_a.try_recv().unwrap(), "", "quem esperava a fala é solto");
+        assert_eq!(rx_b.try_recv().unwrap(), "");
+        assert!(soltar_falas().is_empty(), "parar de novo não acha mais nada");
     }
 
     #[test]

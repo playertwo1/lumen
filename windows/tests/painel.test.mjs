@@ -330,7 +330,7 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.ok(!sent.some(([cmd]) => /kanban_|send/.test(cmd)), "só comandos do painel");
   // Abre em Conversas, com as cinco abas na ordem pedida (Meu dia primeiro).
   assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.textContent), ["Meu dia", "Conversas", "E-mails", "Agentes", "GitHub"]);
+  assert.deepEqual(page.find("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.find("span")[0].textContent), ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"]);
 
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
@@ -652,11 +652,11 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
   painel.focus();
   assert.equal(document.activeElement.textContent, "Conversas");
   const tabs = page.find("button").filter((b) => b.getAttribute("role") === "tab");
-  // Cinco abas: Meu dia (0), Conversas (1), E-mails (2)…
-  tabs[1].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  // Seis abas: Meu dia (0), Quadro (1), Conversas (2), E-mails (3)…
+  tabs[2].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
   assert.equal(painel.area(), "email");
   assert.equal(document.activeElement.textContent, "E-mails");
-  page.find("button").filter((b) => b.getAttribute("role") === "tab")[2].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
+  page.find("button").filter((b) => b.getAttribute("role") === "tab")[3].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
   assert.equal(painel.area(), "whatsapp");
   // As pílulas do canto (as mesmas da ilha) alcançam-se por Tab e levam à aba delas.
   const pills = page.find(".pill");
@@ -1158,7 +1158,7 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   painel.setShown(false);
 });
 
-test("as cinco abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Conversas", async (t) => {
+test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Conversas", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -1167,10 +1167,10 @@ test("as cinco abas: as setas passam pela GitHub, dão a volta até Meu dia e fe
   await flush();
   painel.select("agentes");
   const tabs = () => page.find("button").filter((b) => b.getAttribute("role") === "tab");
-  tabs()[3].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  tabs()[4].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
   assert.equal(painel.area(), "github");
   assert.equal(document.activeElement.textContent, "GitHub");
-  tabs()[4].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
+  tabs()[5].listeners.get("keydown")[0]({ key: "ArrowRight", preventDefault() {} });
   assert.equal(painel.area(), "dia", "a seta dá a volta e cai em Meu dia");
   tabs()[0].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
   assert.equal(painel.area(), "github");
@@ -1281,15 +1281,14 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   assert.match(text, /Em 2[45] min/);
   assert.match(text, /24°/);
   assert.ok(button(page, "Entrar"), "o compromisso com link tem Entrar");
-  // Três contadores: conversas esperando (o cartão aberto), e-mails não lidos e agentes (nenhum).
-  const counters = page.find(".pn-counter");
-  assert.equal(counters.length, 4);
-  assert.deepEqual(counters.map((c) => c.find("b")[0].textContent), ["1", "1", "0", "0"]);
-  assert.ok(counters[2].classList.contains("off"), "zerado fica apagado, mas no lugar");
-  assert.ok(counters[3].classList.contains("off"), "tarefas de hoje zeradas também ficam apagadas");
-  assert.ok(!counters[0].classList.contains("off"));
-  // Clicar no contador de e-mails leva à aba E-mails.
-  counters[1].fire("click");
+  // Os contadores moram nas abas: conversas esperando (o cartão aberto) e e-mails não lidos; zerado, some.
+  const tabs = page.find(".pn-tab");
+  const badge = (i) => tabs[i].find(".pn-tab-badge")[0]?.textContent ?? null;
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(badge), [null, null, "1", "1", null, null], "Meu dia, Quadro, Conversas, E-mails, Agentes, GitHub");
+  assert.equal(page.find(".pn-counter").length, 0, "não há mais a fileira de contadores");
+  assert.match(tabs[2].getAttribute("aria-label"), /Conversas, 1 /, "o leitor de tela ouve o contador com a aba");
+  // Clicar na aba com o contador leva à aba E-mails.
+  tabs[3].fire("click");
   assert.equal(painel.area(), "email");
   // Entrar abre o link pelo caminho da agenda (nada é aberto sem o clique).
   painel.select("whatsapp");
@@ -1557,7 +1556,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   assert.match(text, /Ligar para a loja/);
   assert.doesNotMatch(text, /Futura/, "tarefa de outro dia fica de fora");
   assert.match(text, /Enviar a proposta/);
-  assert.equal(page.find(".pn-counter")[3].find("b")[0].textContent, "2", "o contador leva as atrasadas e as de hoje");
+  assert.equal(page.find(".pn-tab")[0].find(".pn-tab-badge")[0].textContent, "2", "o contador da aba Meu dia leva as atrasadas e as de hoje");
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page.find("button").filter((b) => b.getAttribute("aria-label") === "Concluir");
   assert.equal(concluir.length, 2);
@@ -1574,9 +1573,10 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   page.find("button").filter((b) => b.textContent === "Adiar 1 h")[0].fire("click");
   await flush();
   assert.ok(sent.some(([c, a]) => c === "tasks_snooze" && a.id === "t-ontem" && a.minutes === 60), "Adiar 1 h chama snooze com 60 minutos");
-  // Pergunte ao Lumen: o botão chama o caminho do chat (a ilha encolhe o painel e abre o chat).
+  // Pergunte ao Lumen: o chat abre dentro do painel, sem encolher a ilha.
   button(page, "Pergunte ao Lumen").fire("click");
-  assert.equal(calls.chat, 1);
+  assert.equal(calls.chat, 0, "a ilha não encolhe");
+  assert.ok(page.find(".pn-chat-drawer")[0].classList.contains("on"), "o chat abre por cima do corpo");
   // Ver todas leva à página Tarefas do Hub.
   button(page, "Ver todas").fire("click");
   await flush();
@@ -1858,5 +1858,69 @@ test("Meu dia, Part A: Nova tarefa primeiro, com o Pergunte ao Lumen e os atalho
   await flush();
   assert.ok(sent.some(([c, a]) => c === "open_settings_window" && a?.page === "kanban"));
   assert.equal(calls.chat, 0);
+  painel.setShown(false);
+});
+
+test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba dele e Mover usa o token do quadro", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const board = {
+    available: true, brain: "ok", cards: [
+      card({ id: "c-ana" }),
+      card({ id: "t-tarefa", kind: "tarefa", column: "afazer", title: "Ligar para a loja", summary: "Sugestão do Lumen." }),
+      card({ id: "c-feito", column: "feito", title: "Bia Sintetica" }),
+    ],
+  };
+  const moved = { ...board, cards: board.cards.map((c) => (c.id === "c-ana" ? { ...c, column: "esperando", moveToken: "novo" } : c)) };
+  const sent = fakeRust({ board, messages: { messages: [], more: "" }, on: { painel_move: () => moved } });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  const cols = () => page.find(".pn-q-col").map((c) => c.getAttribute("data-column"));
+  assert.deepEqual(cols(), ["precisa", "afazer", "esperando"], "as colunas abertas");
+  assert.match(page.textContent, /Ana Sintetica/);
+  assert.match(page.textContent, /Ligar para a loja/);
+  assert.doesNotMatch(page.textContent, /Bia Sintetica/, "a concluída só com Mostrar concluídas");
+  page.find("button").find((b) => /Mostrar concluídas/.test(b.textContent)).fire("click");
+  assert.deepEqual(cols(), ["precisa", "afazer", "esperando", "feito"]);
+  assert.match(page.textContent, /Bia Sintetica/);
+  // Tarefa não tem aba no painel: o cartão só mostra (não é botão).
+  const abrem = () => page.find(".pn-q-open").filter((b) => b.getAttribute("type") === "button");
+  assert.equal(abrem().length, 2, "conversas abrem; a tarefa não");
+  // Mover para…: o mesmo token de uso único, pelo comando da ilha.
+  const select = page.find(".pn-q-col")[0].find("select")[0];
+  select.value = "esperando";
+  select.fire("change");
+  await flush();
+  assert.ok(sent.some(([c, a]) => c === "painel_move" && a.id === "c-ana" && a.token === board.cards[0].moveToken && a.to === "esperando"));
+  assert.equal(page.find(".pn-q-col")[2].find(".pn-q-count")[0].textContent, "1", "o quadro devolvido entra na tela");
+  // Clicar no cartão da conversa leva a Conversas, com ela selecionada.
+  abrem().find((b) => /Ana Sintetica/.test(b.textContent)).fire("click");
+  assert.equal(painel.area(), "whatsapp");
+  assert.ok(!sent.some(([c]) => /send|approve/.test(c)), "nada é enviado nem aprovado");
+  painel.setShown(false);
+});
+
+test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o chat e só depois o painel", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  const drawer = page.find(".pn-chat-drawer")[0];
+  assert.ok(!drawer.classList.contains("on"));
+  page.find(".pn-ask")[0].fire("click");
+  assert.ok(drawer.classList.contains("on"), "o chat abre por cima do corpo");
+  assert.equal(calls.chat, 0, "a ilha não encolhe");
+  assert.equal(drawer.find(".chat-input").length, 1, "o mesmo chat da ilha, com o campo");
+  const press = () => keyHandlers[0]({ key: "Escape", stopImmediatePropagation() {}, preventDefault() {} });
+  press();
+  assert.ok(!drawer.classList.contains("on"), "o primeiro Esc fecha o chat");
+  assert.equal(calls.close, 0, "e o painel continua aberto");
+  press();
+  assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
   painel.setShown(false);
 });

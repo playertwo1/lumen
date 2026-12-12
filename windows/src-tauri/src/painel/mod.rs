@@ -273,6 +273,14 @@ pub async fn painel_approve(window: WebviewWindow, runtime: tauri::State<'_, Moc
     Ok(kanban::board())
 }
 
+/// "Mover" na aba Quadro da ilha grande: o mesmo caminho do Hub (token de uso único), só da ilha.
+/// Devolve o quadro já com os tokens novos.
+#[tauri::command]
+pub fn painel_move(window: WebviewWindow, id: String, token: String, to: Column) -> Result<Board, String> {
+    only_island(&window)?;
+    kanban::move_any(&id, &token, to)
+}
+
 /// Só cartões de conversa e de e-mail têm tela no painel; o resto do quadro (tarefa, promessa) fica no Hub.
 pub fn is_shown_kind(kind: CardKind, column: Column) -> bool {
     matches!(kind, CardKind::Conversation | CardKind::Email) && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)
