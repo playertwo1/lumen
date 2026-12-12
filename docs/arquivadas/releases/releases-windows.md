@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.5 — Lumen proativo, e-mail nativo e ilha grande
+
+- [x] Pedido do dono em 2026-12-12: implementar e fechar todos os PRs abertos, publicar a release com o `.exe`, documentar as novidades no README e instalar no PC. Conteúdo: Lumen proativo (#147, #149 a #152, #162 a #164), chat (#146, #165), e-mail nativo Outlook e Gmail (#155, #158, #159), ilha grande (#153, #156, #160) e a correção do painel GitHub pelo `gh` (#157). Cada PR passou por revisão de subagente e auditoria antes do merge; as correções da revisão entraram nos próprios PRs. Release pelo PR #166 (merge `81375d42`); tag `windows-v0.8.5`.
+- [x] Validações locais: `tsc` limpo, 1236 testes JS, 2126 testes Rust (15 ignorados), `npm run build` e What's new.
+- [x] Preflight: [workflow `48967579009`](https://github.com/playertwo1/lumen/actions/runs/48967579009) verde; Defender (assinaturas `1.465.53.0`) sem ameaças nos três artefatos. Checks do PR verdes.
+- [x] [Workflow da tag `48970222729`](https://github.com/playertwo1/lumen/actions/runs/48970222729) verde. Release publicada em 2026-12-12T12:04:02Z; `windows-latest` atualizado. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.5-setup.exe` (23050471 bytes): `a23204b36872adc18baa81dc7f33ec530d97806a4cebb5bb91c9ef584ab98f9b`
+  - MSI `Lumen-Windows-0.8.5.msi` (27901952 bytes): `eabcda4680165cf22dbb2497d3675f5e1cb74a8a794b34568b82605e1c649e1e`
+- [x] Instalada no PC do dono por cima da 0.8.4 (NSIS silencioso, saída 0; `lumen.exe` 0.8.5 aberto depois).
+- [ ] **NOT_RUN:** bom dia, cutucadas, fechar o dia e voz no uso real; checagem com IA gastando a assinatura dentro do teto; login real do Outlook pessoal e do Gmail (o Gmail pede `gmail.modify`, que inclui envio; a trava no código impede enviar); chat e Quadro na ilha grande; não perturbe do WhatsApp; seletor de pasta do agente.
+
 ### Windows 0.8.4 — delegar ao Antigravity e margem das contas agy
 
 - [x] Pedido do dono em 2026-12-11: aproveitar só o Antigravity da branch `wip/j11-4-antigravity-delegar`, ler as 3 contas agy pelo OpenUsage e soltar a 0.8.4. Conteúdo: J11.7 (`delegar_codigo` abre o Antigravity quando pedido; quadro liga a sessão e leva a Feito pelo hook) e J11.8 (o cartão mostra a margem das 3 contas pela cota do OpenUsage; o `agy` abre na conta logada). Release pelo PR #148 (merge `4b159c96`); tag `windows-v0.8.4`.
