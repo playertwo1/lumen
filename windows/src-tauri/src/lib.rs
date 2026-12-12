@@ -1671,6 +1671,7 @@ pub fn run() {
             flow::pill_drag_end,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
             notes::notes_stop,

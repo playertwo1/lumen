@@ -13,6 +13,7 @@ import {
   speakerColor,
   type CommentSettings,
   type Note,
+  type NoteLine,
   type NotesView,
   type ReviewAction,
   type NotesState,
@@ -200,12 +201,125 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   notesContainer.dataset.anchor = "flow.notes";
   page.append(notesContainer);
 
-  const reload = async () => {
-    state = (await FlowBridge.notes()) ?? state;
-    personasState = (await FlowBridge.personasState()) ?? personasState;
-    if (selected && !state.notes.some((n) => n.id === selected)) selected = state.notes[0]?.id ?? null;
+  let fullReloadGen = 0;
+  let personasGen = 0;
+  const inFlightNotes = new Map<string, { pending: boolean }>();
+  const eventDetectCache = new Map<string, Map<string, { text: string; detected: boolean }>>();
+
+  interface LiveLineEntry {
+    el: HTMLElement;
+    tsEl: HTMLElement;
+    whoEl: HTMLElement;
+    saidEl: HTMLElement;
+    slot: HTMLElement;
+    text: string;
+    speakerKey: string;
+    start: number;
+  }
+
+  let liveDetail: {
+    noteId: string;
+    transcriptEl: HTMLElement;
+    emptyEl: HTMLElement | null;
+    emptyText: string;
+    lineNodes: Map<string, LiveLineEntry>;
+    speakersKey: string;
+    title: string;
+    titleEl: HTMLElement;
+  } | null = null;
+
+  function mergeNoteIntoState(id: string, note: Note | null): void {
+    if (note === null) {
+      state.notes = state.notes.filter((n) => n.id !== id);
+      eventDetectCache.delete(id);
+      return;
+    }
+    const idx = state.notes.findIndex((n) => n.id === note.id);
+    if (idx !== -1 && state.notes[idx].start === note.start) {
+      state.notes[idx] = note;
+      return;
+    }
+    if (idx !== -1) state.notes.splice(idx, 1);
+    const ins = state.notes.findIndex((n) => n.start < note.start);
+    if (ins === -1) state.notes.push(note);
+    else state.notes.splice(ins, 0, note);
+  }
+
+  const reloadAll = async () => {
+    const gen = ++fullReloadGen;
+    const next = await FlowBridge.notes();
+    if (left || gen !== fullReloadGen) return;
+    if (next) state = next;
+    const keepIds = new Set(state.notes.map((n) => n.id));
+    for (const cachedId of eventDetectCache.keys()) {
+      if (!keepIds.has(cachedId)) eventDetectCache.delete(cachedId);
+    }
+    if (selected && !state.notes.some((n) => n.id === selected)) {
+      selected = state.notes[0]?.id ?? null;
+    } else if (!selected && state.notes.length > 0) {
+      selected = state.recording ?? state.notes[0]?.id ?? null;
+    }
     drawList();
     drawDetail();
+  };
+
+  const reloadPersonas = async () => {
+    const gen = ++personasGen;
+    const next = await FlowBridge.personasState();
+    if (left || gen !== personasGen) return;
+    if (next) personasState = next;
+    syncSidebarControls();
+    drawDetail();
+  };
+
+  const reloadNote = async (id: string) => {
+    if (!id) return reloadAll();
+    const existing = inFlightNotes.get(id);
+    if (existing) {
+      existing.pending = true;
+      return;
+    }
+    const entry = { pending: false };
+    inFlightNotes.set(id, entry);
+    try {
+      while (true) {
+        entry.pending = false;
+        const startGen = fullReloadGen;
+        const snap = await FlowBridge.note(id);
+        if (left || startGen !== fullReloadGen) return;
+        if (!snap) {
+          const prevSel = selected;
+          if (selected && !state.notes.some((n) => n.id === selected)) {
+            selected = state.notes[0]?.id ?? null;
+          }
+          drawList();
+          if (selected !== prevSel) drawDetail();
+        } else {
+          const wasSelected = selected === id;
+          state.recording = snap.recording;
+          state.working = snap.working;
+          mergeNoteIntoState(id, snap.note);
+          let selectedChanged = false;
+          if (snap.note === null && wasSelected) {
+            selected = state.notes[0]?.id ?? null;
+            selectedChanged = true;
+          } else if (snap.note !== null && selected === null) {
+            selected = snap.note.id;
+            selectedChanged = true;
+          }
+          drawList(false, [id]);
+          if (!showPersonas && (selected === id || (wasSelected && snap.note === null) || selectedChanged)) {
+            const activeNote = state.notes.find((n) => n.id === selected) ?? null;
+            if (!(activeNote && patchLiveTranscript(activeNote))) {
+              drawDetail();
+            }
+          }
+        }
+        if (!entry.pending || left) break;
+      }
+    } finally {
+      if (inFlightNotes.get(id) === entry) inFlightNotes.delete(id);
+    }
   };
 
   async function saveQuickIdea() {
@@ -218,18 +332,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
     savingText = true;
     quickError = "";
+    syncSidebarControls();
     try {
       const created = await FlowBridge.createTextNote((quickTitle.value ?? "").trim() || null, text);
       quickTitle.value = "";
       quickText.value = "";
       if (created?.id) selected = created.id;
       showPersonas = false;
-      await reload();
+      await reloadNote(created?.id ?? "");
     } catch (err) {
       quickError = String(err).replace(/^Error:\s*/, "");
       drawList();
     } finally {
       savingText = false;
+      syncSidebarControls();
     }
   }
 
@@ -260,7 +376,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           (id) => {
             selected = id;
             showPersonas = false;
-            void reload();
+            void reloadNote(id);
           },
           (err) => {
             startError = String(err).replace(/^Error:\s*/, "");
@@ -275,79 +391,251 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return b;
   }
 
-  function drawList(typing = false) {
-    clear(listEl);
+  // Static sidebar controls stay mounted across updates so inputs keep focus and cursor state.
+  let currentRecordBtn = recordButton();
+  let renderedRecordState: string | null = state.recording;
+  const personasBtn = button(
+    "",
+    () => {
+      showPersonas = !showPersonas;
+      drawList();
+      drawDetail();
+    },
+    "",
+    true,
+  );
+  personasBtn.classList.add("notes-personas-nav");
+  const actionsRow = h("div", { class: "notes-rail-actions" }, currentRecordBtn, personasBtn);
 
-    const rb = recordButton();
+  const saveBtn = button("Salvar ideia em texto", () => void saveQuickIdea(), "", true);
+  saveBtn.classList.add("notes-save-btn");
+  let quickErrorEl: HTMLElement | null = null;
+  const composerEl = h(
+    "div",
+    { class: "notes-composer" },
+    h(
+      "div",
+      { class: "notes-composer-head" },
+      h("div", { class: "hub-group", text: "Nova nota rápida" }),
+      h("span", { class: "notes-kbd-hint", text: "Ctrl+Enter" }),
+    ),
+    quickTitle,
+    quickText,
+    saveBtn,
+  );
+
+  const viewOptions: NotesView[] = ["review", "all", "archived"];
+  const viewSeg = segmented<NotesView>(
+    [
+      ["review", `Revisar (${reviewCount(state.notes)})`],
+      ["all", "Todas"],
+      ["archived", "Arquivadas"],
+    ],
+    view,
+    (v) => {
+      view = v;
+      drawList();
+    },
+  );
+  const viewButtons = Array.from(viewSeg.children) as HTMLButtonElement[];
+  const viewSwitchEl = h(
+    "div",
+    { class: "notes-view-switch", role: "group", "aria-label": "Filtro de notas" },
+    viewSeg,
+  );
+  const searchWrapEl = h("div", { class: "notes-search-wrap" }, icon("search"), search);
+  let filterControlsMounted = false;
+  let startErrorEl: HTMLElement | null = null;
+  const itemsWrap = h("div", { class: "notes-items" });
+  const railFootEl = h("div", {
+    class: "notes-rail-foot",
+    text: "Tudo fica salvo localmente. Notas por voz usam apenas o microfone e seu provedor ativo.",
+  });
+  listEl.append(actionsRow, composerEl, itemsWrap, railFootEl);
+
+  function syncSidebarControls() {
+    if (state.recording !== renderedRecordState) {
+      const next = recordButton();
+      currentRecordBtn.replaceWith(next);
+      currentRecordBtn = next;
+      renderedRecordState = state.recording;
+    }
+
     const activePersonasCount = personasState.personas.filter((p) => p.enabled).length;
-    const personasBtn = button(
-      showPersonas
-        ? "← Voltar às notas"
-        : `Personas (${activePersonasCount} ativa${activePersonasCount === 1 ? "" : "s"})`,
-      () => {
-        showPersonas = !showPersonas;
-        drawList();
-        drawDetail();
-      },
-      "",
-      true,
-    );
-    personasBtn.classList.add("notes-personas-nav");
-    if (showPersonas) personasBtn.classList.add("on");
+    personasBtn.textContent = showPersonas
+      ? "← Voltar às notas"
+      : `Personas (${activePersonasCount} ativa${activePersonasCount === 1 ? "" : "s"})`;
+    personasBtn.classList.toggle("on", showPersonas);
     personasBtn.setAttribute("aria-pressed", String(showPersonas));
 
-    listEl.append(h("div", { class: "notes-rail-actions" }, rb, personasBtn));
+    saveBtn.textContent = savingText ? "Salvando…" : "Salvar ideia em texto";
 
-    const saveBtn = button(
-      savingText ? "Salvando…" : "Salvar ideia em texto",
-      () => void saveQuickIdea(),
-      "",
-      true,
-    );
-    saveBtn.classList.add("notes-save-btn");
-
-    listEl.append(
-      h(
-        "div",
-        { class: "notes-composer" },
-        h(
-          "div",
-          { class: "notes-composer-head" },
-          h("div", { class: "hub-group", text: "Nova nota rápida" }),
-          h("span", { class: "notes-kbd-hint", text: "Ctrl+Enter" }),
-        ),
-        quickTitle,
-        quickText,
-        quickError ? h("div", { class: "hub-warn", role: "alert", text: quickError }) : null,
-        saveBtn,
-      ),
-    );
-
-    if (state.notes.length > 0) {
-      listEl.append(
-        h(
-          "div",
-          { class: "notes-view-switch", role: "group", "aria-label": "Filtro de notas" },
-          segmented<NotesView>(
-            [
-              ["review", `Revisar (${reviewCount(state.notes)})`],
-              ["all", "Todas"],
-              ["archived", "Arquivadas"],
-            ],
-            view,
-            (v) => {
-              view = v;
-              drawList();
-            },
-          ),
-        ),
-      );
-      listEl.append(h("div", { class: "notes-search-wrap" }, icon("search"), search));
+    if (quickError) {
+      if (!quickErrorEl) {
+        quickErrorEl = h("div", { class: "hub-warn", role: "alert", text: quickError });
+        composerEl.insertBefore(quickErrorEl, saveBtn);
+      } else if (quickErrorEl.textContent !== quickError) {
+        quickErrorEl.textContent = quickError;
+      }
+    } else if (quickErrorEl) {
+      quickErrorEl.remove();
+      quickErrorEl = null;
     }
-    if (typing) search.focus();
-    if (startError) listEl.append(h("div", { class: "hub-warn", role: "alert", text: startError }));
 
-    const itemsWrap = scrollableRegion(h("div", { class: "notes-items" }), "Lista de notas");
+    const wantFilters = state.notes.length > 0;
+    if (wantFilters && !filterControlsMounted) {
+      const anchorNode = startErrorEl ?? itemsWrap;
+      listEl.insertBefore(viewSwitchEl, anchorNode);
+      listEl.insertBefore(searchWrapEl, anchorNode);
+      filterControlsMounted = true;
+    } else if (!wantFilters && filterControlsMounted) {
+      viewSwitchEl.remove();
+      searchWrapEl.remove();
+      filterControlsMounted = false;
+    }
+
+    if (wantFilters) {
+      const reviewLabel = `Revisar (${reviewCount(state.notes)})`;
+      if (viewButtons[0] && viewButtons[0].textContent !== reviewLabel) {
+        viewButtons[0].textContent = reviewLabel;
+      }
+      viewOptions.forEach((opt, i) => {
+        const b = viewButtons[i];
+        if (!b) return;
+        const active = opt === view;
+        b.classList.toggle("on", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    if (startError) {
+      if (!startErrorEl) {
+        startErrorEl = h("div", { class: "hub-warn", role: "alert", text: startError });
+        listEl.insertBefore(startErrorEl, itemsWrap);
+      } else if (startErrorEl.textContent !== startError) {
+        startErrorEl.textContent = startError;
+      }
+    } else if (startErrorEl) {
+      startErrorEl.remove();
+      startErrorEl = null;
+    }
+  }
+
+  let renderedItemIds: string[] = [];
+  let renderedItemDays: string[] = [];
+  const renderedItemNodes = new Map<string, HTMLButtonElement>();
+  let renderedSelectedId: string | null = null;
+  let renderedWorking = new Set<string>(state.working);
+  let renderedRecordingForItems: string | null = state.recording;
+
+  function noteItemMeta(n: Note): string {
+    const commentCount = n.comments?.length ?? 0;
+    const meta =
+      n.status === "recording"
+        ? t("Recording…")
+        : state.working.includes(n.id) || n.status === "processing"
+          ? t("writing…")
+          : n.status === "failed"
+            ? t("failed")
+            : `${new Date(n.start).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" })} · ${commentCount} coment.`;
+    const reviewText = n.review === "pending" ? "Para revisar · " : n.review === "archived" ? "Arquivada · " : "";
+    return reviewText + meta;
+  }
+
+  function updateNoteItem(item: HTMLButtonElement, n: Note): void {
+    const isCurrent = n.id === selected && !showPersonas;
+    item.className = isCurrent ? "hub-note-item on" : "hub-note-item";
+    if (isCurrent) item.setAttribute("aria-current", "true");
+    else item.removeAttribute("aria-current");
+    const labelEl = item.querySelector(".t-label");
+    if (labelEl && labelEl.textContent !== n.title) labelEl.textContent = n.title;
+    const metaEl = item.querySelector(".m");
+    if (metaEl) {
+      const metaText = noteItemMeta(n);
+      if (n.status === "recording") {
+        metaEl.replaceChildren(h("span", { class: "hub-rec inline" }), metaText);
+      } else {
+        metaEl.textContent = metaText;
+      }
+    }
+  }
+
+  function createNoteItem(n: Note): HTMLButtonElement {
+    const noteId = n.id;
+    const item = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-note-item",
+        onclick: () => {
+          selected = noteId;
+          showPersonas = false;
+          replyToId = null;
+          commentError = "";
+          drawList();
+          drawDetail();
+        },
+      },
+      h("span", { class: "t" }, h("span", { class: "t-label", text: n.title })),
+      h("span", { class: "m" }),
+    ) as HTMLButtonElement;
+    updateNoteItem(item, n);
+    return item;
+  }
+
+  function drawList(typing = false, changedIds?: Iterable<string>) {
+    syncSidebarControls();
+    if (typing) search.focus();
+
+    const inView = state.notes.length > 0 ? notesForView(state.notes, view) : [];
+    const filtered = inView.filter((x) => noteMatches(x, query));
+    const nextIds = filtered.map((n) => n.id);
+    const nextDays = filtered.map((n) => new Date(n.start).toDateString());
+    const nextSelectedId = showPersonas ? null : selected;
+
+    const sameStructure =
+      nextIds.length > 0 &&
+      nextIds.length === renderedItemIds.length &&
+      nextIds.every((id, i) => id === renderedItemIds[i] && nextDays[i] === renderedItemDays[i]);
+
+    if (sameStructure) {
+      const toPatch = new Set<string>();
+      if (changedIds) {
+        for (const id of changedIds) toPatch.add(id);
+        if (renderedSelectedId !== nextSelectedId) {
+          if (renderedSelectedId) toPatch.add(renderedSelectedId);
+          if (nextSelectedId) toPatch.add(nextSelectedId);
+        }
+        const nextWorking = new Set(state.working);
+        for (const id of renderedWorking) if (!nextWorking.has(id)) toPatch.add(id);
+        for (const id of nextWorking) if (!renderedWorking.has(id)) toPatch.add(id);
+        if (renderedRecordingForItems !== state.recording) {
+          if (renderedRecordingForItems) toPatch.add(renderedRecordingForItems);
+          if (state.recording) toPatch.add(state.recording);
+        }
+      } else {
+        for (const id of nextIds) toPatch.add(id);
+      }
+
+      if (toPatch.size > 0) {
+        const byId = new Map(filtered.map((n) => [n.id, n]));
+        for (const id of toPatch) {
+          const node = renderedItemNodes.get(id);
+          const note = byId.get(id);
+          if (node && note) updateNoteItem(node, note);
+        }
+      }
+      renderedSelectedId = nextSelectedId;
+      renderedWorking = new Set(state.working);
+      renderedRecordingForItems = state.recording;
+      return;
+    }
+
+    clear(itemsWrap);
+    renderedItemNodes.clear();
+    renderedItemIds = [];
+    renderedItemDays = [];
+
     if (state.notes.length === 0) {
       itemsWrap.append(
         h("div", {
@@ -355,20 +643,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           text: "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
         }),
       );
+    } else if (filtered.length === 0) {
+      const empty = query.trim()
+        ? "Nenhuma anotação corresponde à busca."
+        : view === "review"
+          ? "Nada para revisar. Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas."
+          : view === "archived"
+            ? "Nenhuma nota arquivada."
+            : "Nenhuma anotação.";
+      itemsWrap.append(h("div", { class: "hub-note", text: empty }));
     } else {
       let day = "";
-      const inView = notesForView(state.notes, view);
-      const filtered = inView.filter((x) => noteMatches(x, query));
-      if (filtered.length === 0) {
-        const empty = query.trim()
-          ? "Nenhuma anotação corresponde à busca."
-          : view === "review"
-            ? "Nada para revisar. Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas."
-            : view === "archived"
-              ? "Nenhuma nota arquivada."
-              : "Nenhuma anotação.";
-        itemsWrap.append(h("div", { class: "hub-note", text: empty }));
-      }
       for (const n of filtered) {
         const d = new Date(n.start).toDateString();
         if (d !== day) {
@@ -381,47 +666,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             }),
           );
         }
-        const commentCount = n.comments?.length ?? 0;
-        const meta =
-          n.status === "recording"
-            ? t("Recording…")
-            : state.working.includes(n.id) || n.status === "processing"
-              ? t("writing…")
-              : n.status === "failed"
-                ? t("failed")
-                : `${new Date(n.start).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" })} · ${commentCount} coment.`;
-        const reviewText = n.review === "pending" ? "Para revisar · " : n.review === "archived" ? "Arquivada · " : "";
-        const isCurrent = n.id === selected && !showPersonas;
-        const item = h(
-          "button",
-          {
-            type: "button",
-            class: isCurrent ? "hub-note-item on" : "hub-note-item",
-            "aria-current": isCurrent ? "true" : undefined,
-            onclick: () => {
-              selected = n.id;
-              showPersonas = false;
-              replyToId = null;
-              commentError = "";
-              drawList();
-              drawDetail();
-            },
-          },
-          h("span", { class: "t" }, h("span", { class: "t-label", text: n.title })),
-          h("span", { class: "m", text: reviewText + meta }),
-        );
-        if (n.status === "recording") item.querySelector(".m")!.prepend(h("span", { class: "hub-rec inline" }));
+        const item = createNoteItem(n);
+        renderedItemNodes.set(n.id, item);
         itemsWrap.append(item);
       }
+      renderedItemIds = nextIds;
+      renderedItemDays = nextDays;
     }
-    listEl.append(itemsWrap);
 
-    listEl.append(
-      h("div", {
-        class: "notes-rail-foot",
-        text: "Tudo fica salvo localmente. Notas por voz usam apenas o microfone e seu provedor ativo.",
-      }),
-    );
+    renderedSelectedId = nextSelectedId;
+    renderedWorking = new Set(state.working);
+    renderedRecordingForItems = state.recording;
   }
 
   function renderPersonasManager() {
@@ -748,7 +1003,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             commentError = "";
             try {
               await FlowBridge.generateNoteComments(note.id);
-              await reload();
+              await reloadNote(note.id);
             } catch (err) {
               commentError = String(err).replace(/^Error:\s*/, "");
               drawDetail();
@@ -854,7 +1109,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         await FlowBridge.addNoteComment(note.id, content, replyToId);
         replyInput.value = "";
         replyToId = null;
-        await reload();
+        await reloadNote(note.id);
       } catch (err) {
         commentError = String(err).replace(/^Error:\s*/, "");
         drawDetail();
@@ -889,6 +1144,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawDetail() {
+    liveDetail = null;
     if (showPersonas) {
       renderPersonasManager();
       return;
@@ -1130,7 +1386,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (note.status === "recording") {
       docSheet.append(h("div", { class: "notes-recording-banner" }, h("span", { class: "hub-rec" }), h("b", { text: t("Live") })));
-      docSheet.append(transcript(note, t("The words show up here as people speak.")));
+      const emptyText = t("The words show up here as people speak.");
+      const built = buildTranscript(note, emptyText);
+      docSheet.append(built.el);
+      liveDetail = {
+        noteId: note.id,
+        transcriptEl: built.el,
+        emptyEl: built.emptyEl,
+        emptyText,
+        lineNodes: built.lineNodes,
+        speakersKey: speakersKey(note),
+        title: note.title,
+        titleEl: title,
+      };
       return;
     }
     if (note.status === "processing" || (state.working.includes(note.id) && note.lines.length === 0)) {
@@ -1278,73 +1546,200 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return el;
   }
 
+  function lineKey(line: NoteLine, index: number): string {
+    return line.id || `idx:${index}`;
+  }
+
+  function speakersKey(note: Note): string {
+    return note.speakers.map((s) => `${s.id}:${s.name}:${s.color}`).join("|");
+  }
+
+  function resolveSpeaker(note: Note, speakerId: string): { name: string; color: string; key: string } {
+    const s = note.speakers.find((x) => x.id === speakerId);
+    const name = s?.name ?? (speakerId === "me" ? t("Me") : t("Others"));
+    const color = s ? speakerColor(s.color) : speakerId === "me" ? speakerColor(0) : speakerColor(1);
+    return { name, color, key: `${name}|${color}` };
+  }
+
+  function isSlotConnected(slot: HTMLElement): boolean {
+    return (slot as { isConnected?: boolean }).isConnected ?? detail.contains(slot);
+  }
+
+  function attachEventButton(slot: HTMLElement, lineText: string): void {
+    if (slot.childNodes.length > 0) return;
+    const open = button(
+      "Virar evento",
+      async () => {
+        open.disabled = true;
+        const p = await AgendaBridge.proposeText(lineText);
+        open.disabled = false;
+        if (left) return;
+        if (!p.ok) {
+          slot.append(h("div", { class: "hub-warn", role: "alert", text: p.error }));
+          return;
+        }
+        clear(slot);
+        slot.append(proposalCard(p.value, () => clear(slot)));
+      },
+      "",
+      true,
+    );
+    slot.append(open);
+  }
+
   /**
    * J4.6: a frase com data ou hora ganha "Virar evento", que abre o mesmo cartão da agenda já
    * preenchido. O que for ambíguo fica vazio para o dono. Nada é criado sem o clique do cartão.
    */
-  function markEventLines(note: Note, slots: HTMLElement[]): void {
+  function markEventLines(note: Note, entries: { key: string; line: NoteLine; slot: HTMLElement }[]): void {
     if (note.lines.length === 0 || note.lines.length > 300) return;
-    void AgendaBridge.detect(note.lines.map((l) => l.text.slice(0, 600))).then((r) => {
+    let noteCache = eventDetectCache.get(note.id);
+    if (!noteCache) {
+      noteCache = new Map();
+      eventDetectCache.set(note.id, noteCache);
+    }
+    const pending: { key: string; line: NoteLine; clipped: string; slot: HTMLElement }[] = [];
+    for (const entry of entries) {
+      const clipped = entry.line.text.slice(0, 600);
+      const cached = noteCache.get(entry.key);
+      if (cached && cached.text === clipped) {
+        if (cached.detected && isSlotConnected(entry.slot)) {
+          attachEventButton(entry.slot, entry.line.text);
+        }
+      } else {
+        pending.push({ key: entry.key, line: entry.line, clipped, slot: entry.slot });
+      }
+    }
+    if (pending.length === 0) return;
+    const targetCache = noteCache;
+    void AgendaBridge.detect(pending.map((p) => p.clipped)).then((r) => {
       if (left || !r.ok) return;
-      note.lines.forEach((line, i) => {
-        if (!r.value[i] || !slots[i]?.isConnected) return;
-        const slot = slots[i];
-        const open = button("Virar evento", async () => {
-          open.disabled = true;
-          const p = await AgendaBridge.proposeText(line.text);
-          open.disabled = false;
-          if (left) return;
-          if (!p.ok) {
-            slot.append(h("div", { class: "hub-warn", role: "alert", text: p.error }));
-            return;
-          }
-          clear(slot);
-          slot.append(proposalCard(p.value, () => clear(slot)));
-        }, "", true);
-        slot.append(open);
+      pending.forEach((p, i) => {
+        const detected = Boolean(r.value[i]);
+        targetCache.set(p.key, { text: p.clipped, detected });
+        if (!detected || !isSlotConnected(p.slot)) return;
+        attachEventButton(p.slot, p.line.text);
       });
     });
   }
 
-  function transcript(note: Note, empty: string): HTMLElement {
+  function buildLineEntry(note: Note, line: NoteLine): LiveLineEntry {
+    const sp = resolveSpeaker(note, line.speaker);
+    const tsEl = h("span", { class: "ts", text: clock(line.start) });
+    const whoEl = h("div", { class: "who", style: `color:${sp.color}`, text: sp.name });
+    const saidEl = h("div", { class: "said", text: line.text });
+    const slot = h("div", { class: "notes-event-slot" });
+    const el = h("div", { class: "hub-line" }, tsEl, h("div", {}, whoEl, saidEl, slot));
+    return { el, tsEl, whoEl, saidEl, slot, text: line.text, speakerKey: sp.key, start: line.start };
+  }
+
+  function buildTranscript(note: Note, empty: string): {
+    el: HTMLElement;
+    emptyEl: HTMLElement | null;
+    lineNodes: Map<string, LiveLineEntry>;
+  } {
     const el = h("div", { class: "notes-transcript" });
-    if (note.lines.length === 0 && empty) el.append(h("div", { class: "hub-note", text: empty }));
-    const eventSlots: HTMLElement[] = [];
-    for (const line of note.lines) {
-      const s = note.speakers.find((x) => x.id === line.speaker);
-      const name = s?.name ?? (line.speaker === "me" ? t("Me") : t("Others"));
-      const color = s ? speakerColor(s.color) : line.speaker === "me" ? speakerColor(0) : speakerColor(1);
-      const slot = h("div", { class: "notes-event-slot" });
-      eventSlots.push(slot);
-      el.append(
-        h(
-          "div",
-          { class: "hub-line" },
-          h("span", { class: "ts", text: clock(line.start) }),
-          h(
-            "div",
-            {},
-            h("div", { class: "who", style: `color:${color}`, text: name }),
-            h("div", { class: "said", text: line.text }),
-            slot,
-          ),
-        ),
-      );
+    let emptyEl: HTMLElement | null = null;
+    if (note.lines.length === 0 && empty) {
+      emptyEl = h("div", { class: "hub-note", text: empty });
+      el.append(emptyEl);
     }
-    markEventLines(note, eventSlots);
-    return el;
+    const lineNodes = new Map<string, LiveLineEntry>();
+    const detectEntries: { key: string; line: NoteLine; slot: HTMLElement }[] = [];
+    note.lines.forEach((line, i) => {
+      const key = lineKey(line, i);
+      const entry = buildLineEntry(note, line);
+      lineNodes.set(key, entry);
+      detectEntries.push({ key, line, slot: entry.slot });
+      el.append(entry.el);
+    });
+    markEventLines(note, detectEntries);
+    return { el, emptyEl, lineNodes };
+  }
+
+  function transcript(note: Note, empty: string): HTMLElement {
+    return buildTranscript(note, empty).el;
+  }
+
+  function patchLiveTranscript(note: Note): boolean {
+    if (!liveDetail || liveDetail.noteId !== note.id || note.status !== "recording") return false;
+    if (speakersKey(note) !== liveDetail.speakersKey) return false;
+
+    if (note.title !== liveDetail.title) {
+      if (detail.contains(liveDetail.titleEl)) liveDetail.titleEl.textContent = note.title;
+      liveDetail.title = note.title;
+    }
+
+    const { transcriptEl, lineNodes } = liveDetail;
+    const nextKeys = new Set<string>();
+    note.lines.forEach((line, i) => nextKeys.add(lineKey(line, i)));
+
+    for (const [key, entry] of lineNodes) {
+      if (!nextKeys.has(key)) {
+        entry.el.remove();
+        lineNodes.delete(key);
+      }
+    }
+
+    if (note.lines.length > 0 && liveDetail.emptyEl) {
+      liveDetail.emptyEl.remove();
+      liveDetail.emptyEl = null;
+    } else if (note.lines.length === 0 && !liveDetail.emptyEl && liveDetail.emptyText) {
+      liveDetail.emptyEl = h("div", { class: "hub-note", text: liveDetail.emptyText });
+      transcriptEl.append(liveDetail.emptyEl);
+    }
+
+    const detectEntries: { key: string; line: NoteLine; slot: HTMLElement }[] = [];
+    note.lines.forEach((line, i) => {
+      const key = lineKey(line, i);
+      let entry = lineNodes.get(key);
+      if (!entry) {
+        entry = buildLineEntry(note, line);
+        lineNodes.set(key, entry);
+      } else {
+        if (entry.start !== line.start) {
+          entry.tsEl.textContent = clock(line.start);
+          entry.start = line.start;
+        }
+        const sp = resolveSpeaker(note, line.speaker);
+        if (entry.speakerKey !== sp.key) {
+          entry.whoEl.setAttribute("style", `color:${sp.color}`);
+          entry.whoEl.textContent = sp.name;
+          entry.speakerKey = sp.key;
+        }
+        if (entry.text !== line.text) {
+          entry.saidEl.textContent = line.text;
+          entry.text = line.text;
+          clear(entry.slot);
+        }
+      }
+
+      const currentChild = transcriptEl.children[i];
+      if (currentChild !== entry.el) {
+        if (currentChild) transcriptEl.insertBefore(entry.el, currentChild);
+        else transcriptEl.append(entry.el);
+      }
+
+      detectEntries.push({ key, line, slot: entry.slot });
+    });
+
+    markEventLines(note, detectEntries);
+    return true;
   }
 
   drawList();
   drawDetail();
-  const unlistenNotes = await onEvent<string>("notes-changed", () => void reload());
-  const unlistenPersonas = await onEvent<unknown>("personas-changed", () => void reload());
+  const unlistenNotes = await onEvent<string>("notes-changed", (id) => {
+    void reloadNote(typeof id === "string" ? id : "");
+  });
+  const unlistenPersonas = await onEvent<unknown>("personas-changed", () => {
+    void reloadPersonas();
+  });
   const timer = window.setInterval(() => {
     if (!state.recording) return;
-    const b = listEl.querySelector<HTMLElement>("[data-ticking]");
-    if (!b) return;
     const next = recordButton();
-    b.replaceWith(next);
+    currentRecordBtn.replaceWith(next);
+    currentRecordBtn = next;
   }, 1000);
   ctx.onLeave = () => {
     left = true;
