@@ -5,8 +5,6 @@
 //! execução sob timeout + cancelamento cooperativo (`tokio::select!`), verificação
 //! obrigatória pós-execução (`verify`) e resumo para auditoria.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub mod approval_bridge;
 pub mod audit;
 pub mod buttons;
@@ -138,11 +136,9 @@ impl MochiRuntime {
     }
 
     /// Cria o runtime usando `ToolRegistry` e `PermissionEngine` explícitos.
+    #[cfg(test)]
     pub fn new(registry: Arc<ToolRegistry>, permissions: Arc<PermissionEngine>) -> Self {
-        #[cfg(test)]
         let audit = Arc::new(AuditLog::new_in_memory());
-        #[cfg(not(test))]
-        let audit = Arc::new(AuditLog::new_default());
         Self::new_with_parts(registry, permissions, audit)
     }
 
@@ -194,24 +190,23 @@ impl MochiRuntime {
     }
 
     /// Cria o runtime usando um `ToolRegistry` explícito e o `PermissionEngine` padrão.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new_with_registry(registry: Arc<ToolRegistry>) -> Self {
         Self::new(registry, Arc::new(PermissionEngine::new_default()))
     }
 
     /// Retorna referência ao registro de ferramentas.
-    #[allow(dead_code)]
     pub fn registry(&self) -> &Arc<ToolRegistry> {
         &self.registry
     }
 
     /// Retorna referência ao motor de permissões fail-closed.
+    #[cfg(test)]
     pub fn permissions(&self) -> &Arc<PermissionEngine> {
         &self.permissions
     }
 
     /// Retorna referência ao registro local redigido de auditoria.
-    #[allow(dead_code)]
     pub fn audit(&self) -> &Arc<AuditLog> {
         &self.audit
     }
@@ -547,7 +542,6 @@ impl MochiRuntime {
     }
 
     /// Executa a ferramenta usando `TauriApprovalRequester` conectado ao `AppHandle` para confirmações.
-    #[allow(dead_code)]
     pub async fn invoke_tool_with_app(
         &self,
         app: &tauri::AppHandle,
@@ -593,7 +587,6 @@ impl MochiRuntime {
 }
 
 /// Cria um solicitante de aprovação conectado à ilha e às notificações do `AppHandle`.
-#[allow(dead_code)]
 pub fn approval_requester(app: &tauri::AppHandle) -> TauriApprovalRequester {
     TauriApprovalRequester::new(app.clone())
 }

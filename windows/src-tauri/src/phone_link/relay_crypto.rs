@@ -145,7 +145,6 @@ pub fn k_join(k: &PairingKey) -> Secret32 {
 }
 
 /// `K_mailbox`: seals and opens messages in the persistent mailbox (`coucou-mailbox/v1`); one-way from K.
-#[allow(dead_code)] // Consumed in L6.3 by the mailbox cipher.
 pub fn k_mailbox(k: &PairingKey) -> Secret32 {
     derive32(k, &[], "mailbox")
 }
@@ -454,24 +453,18 @@ pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
 
 // ── persistent mailbox (`coucou-mailbox/v1`) ────────────────────────────────────
 
-#[allow(dead_code)]
 pub const MAILBOX_VERSION: u8 = 1;
-#[allow(dead_code)]
 pub const MAILBOX_BLOCK_SIZE: usize = 128;
-#[allow(dead_code)]
 pub const MAILBOX_MAX_JSON: usize = 65_536;
-#[allow(dead_code)]
 pub const MAILBOX_MIN_BODY: usize = 1 + 12 + 128 + 16;
 const MAILBOX_LABEL: &[u8; 17] = b"coucou-mailbox/v1";
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxRole {
     Pc = 1,
     Phone = 2,
 }
 
-#[allow(dead_code)]
 impl MailboxRole {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -480,6 +473,7 @@ impl MailboxRole {
         }
     }
 
+    #[cfg(test)]
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "pc" => Some(Self::Pc),
@@ -489,7 +483,6 @@ impl MailboxRole {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxError {
     TooShort,
@@ -501,7 +494,6 @@ pub enum MailboxError {
     InvalidRoom,
 }
 
-#[allow(dead_code)]
 impl MailboxError {
     pub fn code(self) -> &'static str {
         match self {
@@ -525,7 +517,6 @@ impl std::fmt::Display for MailboxError {
 impl std::error::Error for MailboxError {}
 
 /// Builds the 41-byte AAD: `"coucou-mailbox/v1"` (17 B) || `room` (22 B) || `[to, ver]`.
-#[allow(dead_code)]
 pub fn mailbox_aad(room: &str, to: MailboxRole, ver: u8) -> Result<[u8; 41], MailboxError> {
     if room.len() != 22 || !base64url_decode(room).is_some_and(|b| b.len() == 16) {
         return Err(MailboxError::InvalidRoom);
@@ -539,7 +530,6 @@ pub fn mailbox_aad(room: &str, to: MailboxRole, ver: u8) -> Result<[u8; 41], Mai
 }
 
 /// Pads UTF-8 JSON as `u32_be(len) || utf8 || 0x00*` to a multiple of 128 bytes.
-#[allow(dead_code)]
 pub fn pad_mailbox_plaintext(utf8: &[u8]) -> Result<Vec<u8>, MailboxError> {
     if utf8.len() > MAILBOX_MAX_JSON {
         return Err(MailboxError::BadLength);
@@ -553,7 +543,6 @@ pub fn pad_mailbox_plaintext(utf8: &[u8]) -> Result<Vec<u8>, MailboxError> {
 }
 
 /// Unpads a decrypted mailbox block, enforces strict zero padding, and validates UTF-8 JSON.
-#[allow(dead_code)]
 pub fn unpad_mailbox_plaintext(padded: &[u8]) -> Result<String, MailboxError> {
     if padded.len() < MAILBOX_BLOCK_SIZE || padded.len() % MAILBOX_BLOCK_SIZE != 0 {
         return Err(MailboxError::TooShort);
@@ -571,7 +560,6 @@ pub fn unpad_mailbox_plaintext(padded: &[u8]) -> Result<String, MailboxError> {
 }
 
 /// Seals a mailbox JSON envelope with an explicit 12-byte nonce (`ver || nonce || ciphertext || tag`).
-#[allow(dead_code)]
 pub fn seal_mailbox_with_nonce(
     k_mailbox: &Secret32,
     room: &str,
@@ -603,7 +591,6 @@ pub fn seal_mailbox_with_nonce(
 }
 
 /// Seals a mailbox JSON envelope with a fresh CSPRNG 12-byte nonce.
-#[allow(dead_code)]
 pub fn seal_mailbox(
     k_mailbox: &Secret32,
     room: &str,
@@ -619,7 +606,6 @@ pub fn seal_mailbox(
 }
 
 /// Verifies and decrypts a mailbox envelope (`ver || nonce || ciphertext || tag`).
-#[allow(dead_code)]
 pub fn open_mailbox(
     k_mailbox: &Secret32,
     room: &str,

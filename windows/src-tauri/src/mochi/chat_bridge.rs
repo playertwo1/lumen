@@ -348,6 +348,7 @@ pub fn format_tool_result_xml(
 
 /// Dados entregues ao cérebro em cada passo do loop de ferramentas.
 pub struct ModelTurnRequest<'a> {
+    #[cfg(test)]
     pub step: usize,
     pub system_appendix: &'a str,
     /// As mesmas ferramentas do apêndice, para provedores com chamada de função nativa.
@@ -376,6 +377,7 @@ impl Drop for ActiveRunGuard<'_> {
 
 /// Executa o loop `Cérebro <-> Ferramentas Mochi` até `MAX_TOOL_STEPS`, com
 /// cancelamento cooperativo via `MochiRuntime` e emissão de estados.
+#[cfg(test)]
 pub async fn run_tool_loop_with_model<M: ToolLoopModel>(
     runtime: &MochiRuntime,
     tool_ctx: &ToolContext,
@@ -519,6 +521,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
 
         let mut model_cancel_rx = cancel_rx.clone();
         let req = ModelTurnRequest {
+            #[cfg(test)]
             step,
             system_appendix: &system_appendix,
             tools: &descriptors,

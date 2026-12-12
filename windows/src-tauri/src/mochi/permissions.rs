@@ -14,6 +14,7 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
@@ -207,6 +208,7 @@ impl PermissionEngine {
     ///
     /// Sempre recarrega e valida o arquivo antes e depois de eventuais prompts para
     /// detectar corrupção ou remoção em tempo de execução sem segurar mutex durante `.await`.
+    #[cfg(test)]
     pub async fn authorize(
         &self,
         tool_id: &str,
@@ -364,6 +366,7 @@ impl PermissionEngine {
     }
 
     /// Concede `"Sempre permitir"` manualmente para uma ferramenta (recusa `RiskLevel::High`).
+    #[cfg(test)]
     pub fn grant_always_allow(&self, tool_id: &str, risk: RiskLevel) -> Result<(), String> {
         if !is_valid_tool_id(tool_id) {
             return Err(format!("identificador de ferramenta inválido: '{tool_id}'"));
