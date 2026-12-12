@@ -269,7 +269,8 @@ pub async fn poll(app: &AppHandle) {
     }
     let _busy_guard = BusyGuard(&BUSY);
     let per_inbox = { rt().shown.max(if auto { 30 } else { 0 }) };
-    let result = outlook::run(outlook::list_script(per_inbox), TIMEOUT).await;
+    let (source, input) = outlook::list_script(per_inbox);
+    let result = outlook::run(source, input, TIMEOUT).await;
     drop(_busy_guard);
     match result {
         Ok(v) => {
@@ -329,7 +330,8 @@ async fn triage(app: &AppHandle, list: &[Message]) {
 
 /// Applies `action` to a message in Outlook, writes it in the journal and updates the card.
 async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), String> {
-    let v = outlook::run(outlook::apply_script(&m.entry_id, &m.store_id, action), TIMEOUT)
+    let (source, input) = outlook::apply_script(&m.entry_id, &m.store_id, action);
+    let v = outlook::run(source, input, TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
     let after = v.get("entryId").and_then(Value::as_str).unwrap_or(&m.entry_id).to_string();
@@ -370,7 +372,8 @@ pub struct Detail {
 }
 
 async fn detail(m: &Message, limit: usize) -> Option<Detail> {
-    let v = outlook::run(outlook::detail_script(&m.entry_id, &m.store_id, limit), TIMEOUT).await.ok()?;
+    let (source, input) = outlook::detail_script(&m.entry_id, &m.store_id, limit);
+    let v = outlook::run(source, input, TIMEOUT).await.ok()?;
     serde_json::from_value(v).ok()
 }
 
@@ -404,7 +407,8 @@ pub async fn mail_search(query: String, filter: Filter) -> Result<Vec<Message>, 
         return mailcraft::search_inbox(&backend, &query, filter, MAX_SHOWN).await;
     }
     let Some(dasl) = outlook::dasl(&Query::parse(&query), filter) else { return Ok(rt().last.clone()) };
-    let v = outlook::run(outlook::search_script(&dasl, MAX_SHOWN), TIMEOUT).await.map_err(|e| e.to_string())?;
+    let (source, input) = outlook::search_script(&dasl, MAX_SHOWN);
+    let v = outlook::run(source, input, TIMEOUT).await.map_err(|e| e.to_string())?;
     let mut list = serde_json::from_value::<outlook::Listing>(v).unwrap_or_default().messages;
     list.sort_by(|a, b| b.date.cmp(&a.date));
     list.truncate(MAX_SHOWN);
@@ -454,7 +458,8 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
         return Ok(());
     }
     let body = reply.then_some("");
-    outlook::run(outlook::open_script(&message.entry_id, &message.store_id, body), TIMEOUT)
+    let (source, input) = outlook::open_script(&message.entry_id, &message.store_id, body);
+    outlook::run(source, input, TIMEOUT)
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -471,7 +476,8 @@ pub async fn mail_draft(path: String) -> Result<(), String> {
         .ok_or_else(|| crate::i18n::t("Only files dropped on the island can be added."))?
         .to_string_lossy();
     let path = outlook::plain_path(&file.to_string_lossy());
-    outlook::run(outlook::draft_script(&path, &subject), TIMEOUT)
+    let (source, input) = outlook::draft_script(&path, &subject);
+    outlook::run(source, input, TIMEOUT)
         .await
         .map(|_| ())
         .map_err(|e| {
@@ -564,7 +570,8 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
         "read" => perform(&Action::MarkRead, &message, Reason::Manual).await?,
         "flag" => perform(&Action::Important, &message, Reason::Manual).await?,
         "unflag" => {
-            outlook::run(outlook::unflag_script(&message.entry_id, &message.store_id), TIMEOUT)
+            let (source, input) = outlook::unflag_script(&message.entry_id, &message.store_id);
+            outlook::run(source, input, TIMEOUT)
                 .await
                 .map_err(|e| e.to_string())?;
             rt().last.iter_mut().filter(|x| x.id() == message.id()).for_each(|x| x.flagged = false);
@@ -777,7 +784,8 @@ pub async fn mail_summarize_inbox(app: AppHandle, limit: Option<usize>) -> Resul
         if !cfg!(windows) || !outlook_open() {
             return Err("Outlook clássico não está aberto no Windows.".to_string());
         }
-        let v = outlook::run(outlook::list_script(max_items), TIMEOUT)
+        let (source, input) = outlook::list_script(max_items);
+        let v = outlook::run(source, input, TIMEOUT)
             .await
             .map_err(|e| e.to_string())?;
         let listing: outlook::Listing = serde_json::from_value(v).unwrap_or_default();
@@ -973,7 +981,8 @@ pub async fn mail_prepare_draft(
             .find(|m| m.entry_id == id || m.id() == id)
             .cloned()
             .ok_or_else(|| "Mensagem não encontrada na lista atual do Outlook.".to_string())?;
-        outlook::run(outlook::open_script(&msg.entry_id, &msg.store_id, Some(&body)), TIMEOUT)
+        let (source, input) = outlook::open_script(&msg.entry_id, &msg.store_id, Some(&body));
+        outlook::run(source, input, TIMEOUT)
             .await
             .map_err(|e| e.to_string())?;
     } else {
@@ -981,7 +990,8 @@ pub async fn mail_prepare_draft(
         let placeholder = dir.join("rascunho.txt");
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(&placeholder, body.as_bytes());
-        outlook::run(outlook::draft_script(&outlook::plain_path(&placeholder.to_string_lossy()), &subject), TIMEOUT)
+        let (source, input) = outlook::draft_script(&outlook::plain_path(&placeholder.to_string_lossy()), &subject);
+        outlook::run(source, input, TIMEOUT)
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -1067,7 +1077,8 @@ pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
         emit_card(&app, true);
         return saved;
     }
-    outlook::run(outlook::undo_script(&entry.entry_id, &entry.store_id, &entry.action), TIMEOUT)
+    let (source, input) = outlook::undo_script(&entry.entry_id, &entry.store_id, &entry.action);
+    outlook::run(source, input, TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
     rt().store.mark_undone(&id);
@@ -1128,7 +1139,8 @@ pub async fn decorate(query: &str) -> String {
     if !outlook_open() {
         return format!("{query}\n\n<mail>Outlook is closed: ask the user to open the classic Outlook, then to ask again.</mail>");
     }
-    if let Ok(v) = outlook::run(outlook::accounts_script(), TIMEOUT).await {
+    let (source, input) = outlook::accounts_script();
+    if let Ok(v) = outlook::run(source, input, TIMEOUT).await {
         let accounts: Vec<(String, String)> = v["accounts"]
             .as_array()
             .map(|a| {
@@ -1139,7 +1151,8 @@ pub async fn decorate(query: &str) -> String {
             .unwrap_or_default();
         rt().accounts = accounts;
     }
-    let mut list = match outlook::run(outlook::list_script(20), TIMEOUT).await {
+    let (source, input) = outlook::list_script(20);
+    let mut list = match outlook::run(source, input, TIMEOUT).await {
         Ok(v) => serde_json::from_value::<outlook::Listing>(v).unwrap_or_default().messages,
         Err(e) => return format!("{query}\n\n<mail>Coucou could not read Outlook ({e}).</mail>"),
     };
@@ -1297,7 +1310,8 @@ pub async fn mail_plan_show(app: AppHandle, id: String, text: String) -> Result<
 async fn save_attachments(m: &Message, only: Option<&str>) -> Vec<String> {
     let dir = work_dir().join(new_id());
     let folder = dir.to_string_lossy().to_string();
-    match outlook::run(outlook::save_attachments_script(&m.entry_id, &m.store_id, &folder, only), TIMEOUT).await {
+    let (source, input) = outlook::save_attachments_script(&m.entry_id, &m.store_id, &folder, only);
+    match outlook::run(source, input, TIMEOUT).await {
         Ok(v) => v["saved"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_str).map(|n| dir.join(n).to_string_lossy().to_string()).collect())
@@ -1456,8 +1470,9 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
         let first = run.mails.iter().find(|m| m.problem.is_none()).cloned().ok_or("no mail")?;
         (first, run.my_address.clone().ok_or("no address")?)
     };
-    let script = outlook::send_script(&[me.clone()], &[], &format!("[Test] {}", first.subject), &first.body, &first.attachments);
-    outlook::run(script, TIMEOUT).await.map_err(|e| e.to_string())?;
+    let (source, input) =
+        outlook::send_script(&[me.clone()], &[], &format!("[Test] {}", first.subject), &first.body, &first.attachments);
+    outlook::run(source, input, TIMEOUT).await.map_err(|e| e.to_string())?;
     if let Some(run) = rt().plans.get_mut(&id) {
         run.test_sent_to = Some(me);
     }
@@ -1524,11 +1539,13 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         }
     }
     for (m, body) in &run.replies {
-        let r = outlook::run(outlook::open_script(&m.entry_id, &m.store_id, Some(body)), TIMEOUT).await;
+        let (source, input) = outlook::open_script(&m.entry_id, &m.store_id, Some(body));
+        let r = outlook::run(source, input, TIMEOUT).await;
         step(r.is_ok(), &mut ok, &mut failed);
     }
     for (m, folder) in &run.saves {
-        let r = outlook::run(outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None), TIMEOUT).await;
+        let (source, input) = outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None);
+        let r = outlook::run(source, input, TIMEOUT).await;
         step(r.is_ok(), &mut ok, &mut failed);
     }
     let mails: Vec<&PreparedMail> = run.mails.iter().filter(|m| m.problem.is_none()).collect();
@@ -1536,8 +1553,8 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         if stopped() || active_backend().is_mailcraft() {
             break;
         }
-        let script = outlook::send_script(&mail.to, &mail.cc, &mail.subject, &mail.body, &mail.attachments);
-        let sent = outlook::run(script, TIMEOUT).await.is_ok();
+        let (source, input) = outlook::send_script(&mail.to, &mail.cc, &mail.subject, &mail.body, &mail.attachments);
+        let sent = outlook::run(source, input, TIMEOUT).await.is_ok();
         if sent {
             rt().store.record_sent(SentEntry {
                 id: new_id(),

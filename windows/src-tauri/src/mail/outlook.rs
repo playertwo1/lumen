@@ -6,10 +6,12 @@
 // sign-in, no app registration, no admin consent: it is the user's Outlook, on the user's PC.
 // The new Outlook for Windows has no COM objects, so it is not reached this way.
 //
-// The script builders are pure and tested; `run` (Windows only) writes the script to a
-// temporary .ps1 and runs Windows PowerShell on it, without a console window.
+// The script builders are pure and tested; `run` (Windows only) writes the static script to a
+// temporary .ps1 and runs Windows PowerShell on it without a console window, passing dynamic
+// parameters as UTF-8 JSON on stdin so untrusted data is never interpolated into script code.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::triage::{Action, Filter, Query};
 
@@ -54,15 +56,15 @@ pub struct Listing {
     pub messages: Vec<Message>,
 }
 
-/// A string inside PowerShell single quotes (nothing is expanded there; ' is doubled).
-pub fn ps(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
-
 /// Attaches to the running Outlook, or prints {"error":"notRunning"} and stops. JSON goes
-/// out as UTF-8 so names and subjects keep their accents.
+/// out as UTF-8 so names and subjects keep their accents, and structured inputs are read
+/// from UTF-8 stdin into `$inputData` so untrusted text is never parsed as PowerShell code.
 const PRELUDE: &str = r#"$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$__sr = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+$__raw = $__sr.ReadToEnd()
+$__sr.Dispose()
+$inputData = if ($__raw) { $__raw | ConvertFrom-Json } else { $null }
 try { $ol = [System.Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') }
 catch {
   # Office joins the running-object table only once it first loses focus: an Outlook just
@@ -105,21 +107,25 @@ fn script(body: &str) -> String {
 }
 
 /// The unread count and the newest `per_inbox` messages of every account's inbox.
-pub fn list_script(per_inbox: usize) -> String {
-    script(&format!(
-        r#"$rows = @(); $unread = 0
-foreach ($b in (Coucou-Inboxes)) {{
-  try {{ $unread += $b.inbox.UnReadItemCount }} catch {{}}
+pub fn list_script(per_inbox: usize) -> (String, Value) {
+    (
+        script(
+            r#"$rows = @(); $unread = 0
+$limit = [int]$inputData.perInbox
+foreach ($b in (Coucou-Inboxes)) {
+  try { $unread += $b.inbox.UnReadItemCount } catch {}
   $items = $b.inbox.Items
   $items.Sort('[ReceivedTime]', $true)
   $n = 0; $i = $items.GetFirst()
-  while ($i -ne $null -and $n -lt {per_inbox}) {{
-    if ($i.Class -eq 43) {{ $rows += (Coucou-Row $i $b.store); $n++ }}
+  while ($i -ne $null -and $n -lt $limit) {
+    if ($i.Class -eq 43) { $rows += (Coucou-Row $i $b.store); $n++ }
     $i = $items.GetNext()
-  }}
-}}
-[pscustomobject]@{{ unread = $unread; messages = @($rows) }} | ConvertTo-Json -Depth 4 -Compress"#
-    ))
+  }
+}
+[pscustomobject]@{ unread = $unread; messages = @($rows) } | ConvertTo-Json -Depth 4 -Compress"#,
+        ),
+        json!({ "perInbox": per_inbox }),
+    )
 }
 
 /// A DASL text test: `field LIKE '%value%'` (' doubled, % removed from the value).
@@ -154,107 +160,127 @@ pub fn dasl(q: &Query, filter: Filter) -> Option<String> {
 }
 
 /// Messages of every inbox matching a `dasl` filter, newest first, `limit` per inbox.
-pub fn search_script(filter: &str, limit: usize) -> String {
-    script(&format!(
-        r#"$rows = @()
-foreach ($b in (Coucou-Inboxes)) {{
-  try {{
-    $found = $b.inbox.Items.Restrict({filter})
+pub fn search_script(filter: &str, limit: usize) -> (String, Value) {
+    (
+        script(
+            r#"$rows = @()
+$filter = [string]$inputData.filter
+$limit = [int]$inputData.limit
+foreach ($b in (Coucou-Inboxes)) {
+  try {
+    $found = $b.inbox.Items.Restrict($filter)
     $found.Sort('[ReceivedTime]', $true)
     $n = 0; $i = $found.GetFirst()
-    while ($i -ne $null -and $n -lt {limit}) {{
-      if ($i.Class -eq 43) {{ $rows += (Coucou-Row $i $b.store); $n++ }}
+    while ($i -ne $null -and $n -lt $limit) {
+      if ($i.Class -eq 43) { $rows += (Coucou-Row $i $b.store); $n++ }
       $i = $found.GetNext()
-    }}
-  }} catch {{}}
-}}
-[pscustomobject]@{{ unread = 0; messages = @($rows) }} | ConvertTo-Json -Depth 4 -Compress"#,
-        filter = ps(filter)
-    ))
-}
-
-/// What the action does to `$i` in its store `$st`. Moving returns the message's new
-/// EntryID (Outlook gives a moved message a new one), which the journal keeps for Undo.
-fn apply(action: &Action) -> String {
-    match action {
-        Action::Junk => "$m = $i.Move($st.GetDefaultFolder(23)); $new = $m.EntryID".into(),
-        Action::Important => "$i.MarkAsTask(4); $i.Save(); $new = $i.EntryID".into(),
-        Action::MarkRead => "$i.UnRead = $false; $i.Save(); $new = $i.EntryID".into(),
-        Action::Move(name) => format!(
-            r#"$inbox = $st.GetDefaultFolder(6); $dest = $null
-try {{ $dest = $inbox.Folders.Item({n}) }} catch {{}}
-if (-not $dest) {{ try {{ $dest = $st.GetRootFolder().Folders.Item({n}) }} catch {{}} }}
-if (-not $dest) {{ $dest = $inbox.Folders.Add({n}) }}
-$m = $i.Move($dest); $new = $m.EntryID"#,
-            n = ps(name)
-        ),
     }
+  } catch {}
+}
+[pscustomobject]@{ unread = 0; messages = @($rows) } | ConvertTo-Json -Depth 4 -Compress"#,
+        ),
+        json!({ "filter": filter, "limit": limit }),
+    )
 }
 
-/// Sorts one message; prints {"entryId": its id afterwards}.
-pub fn apply_script(entry_id: &str, store_id: &str, action: &Action) -> String {
-    script(&format!(
-        r#"$i = Coucou-Item {e} {s}
-$st = $ns.GetStoreFromID({s})
-{body}
-[pscustomobject]@{{ entryId = $new }} | ConvertTo-Json -Compress"#,
-        e = ps(entry_id),
-        s = ps(store_id),
-        body = apply(action)
-    ))
+/// Sorts one message; prints {"entryId": its id afterwards}. Moving returns the message's new
+/// EntryID (Outlook gives a moved message a new one), which the journal keeps for Undo.
+pub fn apply_script(entry_id: &str, store_id: &str, action: &Action) -> (String, Value) {
+    let payload = match action {
+        Action::Junk => json!({ "entryId": entry_id, "storeId": store_id, "action": "junk" }),
+        Action::Important => json!({ "entryId": entry_id, "storeId": store_id, "action": "important" }),
+        Action::MarkRead => json!({ "entryId": entry_id, "storeId": store_id, "action": "markRead" }),
+        Action::Move(name) => json!({ "entryId": entry_id, "storeId": store_id, "action": "move", "folder": name }),
+    };
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+$st = $ns.GetStoreFromID([string]$inputData.storeId)
+switch ([string]$inputData.action) {
+  'junk' { $m = $i.Move($st.GetDefaultFolder(23)); $new = $m.EntryID }
+  'important' { $i.MarkAsTask(4); $i.Save(); $new = $i.EntryID }
+  'markRead' { $i.UnRead = $false; $i.Save(); $new = $i.EntryID }
+  'move' {
+    $folder = [string]$inputData.folder
+    $inbox = $st.GetDefaultFolder(6); $dest = $null
+    try { $dest = $inbox.Folders.Item($folder) } catch {}
+    if (-not $dest) { try { $dest = $st.GetRootFolder().Folders.Item($folder) } catch {} }
+    if (-not $dest) { $dest = $inbox.Folders.Add($folder) }
+    $m = $i.Move($dest); $new = $m.EntryID
+  }
+}
+[pscustomobject]@{ entryId = $new } | ConvertTo-Json -Compress"#,
+        ),
+        payload,
+    )
 }
 
 /// Puts back a message the journal shows as sorted (by the EntryID it had afterwards).
-pub fn undo_script(entry_id: &str, store_id: &str, action: &Action) -> String {
-    let body = match action {
-        Action::Junk | Action::Move(_) => "$null = $i.Move($st.GetDefaultFolder(6))",
-        Action::Important => "$i.ClearTaskFlag(); $i.Save()",
-        Action::MarkRead => "$i.UnRead = $true; $i.Save()",
+pub fn undo_script(entry_id: &str, store_id: &str, action: &Action) -> (String, Value) {
+    let kind = match action {
+        Action::Junk | Action::Move(_) => "moveBack",
+        Action::Important => "clearFlag",
+        Action::MarkRead => "markUnread",
     };
-    script(&format!(
-        r#"$i = Coucou-Item {e} {s}
-$st = $ns.GetStoreFromID({s})
-{body}
-Write-Output '{{"ok":true}}'"#,
-        e = ps(entry_id),
-        s = ps(store_id)
-    ))
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+$st = $ns.GetStoreFromID([string]$inputData.storeId)
+switch ([string]$inputData.action) {
+  'moveBack' { $null = $i.Move($st.GetDefaultFolder(6)) }
+  'clearFlag' { $i.ClearTaskFlag(); $i.Save() }
+  'markUnread' { $i.UnRead = $true; $i.Save() }
+}
+Write-Output '{"ok":true}'"#,
+        ),
+        json!({ "entryId": entry_id, "storeId": store_id, "action": kind }),
+    )
 }
 
-pub fn unflag_script(entry_id: &str, store_id: &str) -> String {
-    script(&format!(
-        "$i = Coucou-Item {} {}\n$i.ClearTaskFlag(); $i.Save()\nWrite-Output '{{\"ok\":true}}'",
-        ps(entry_id),
-        ps(store_id)
-    ))
+pub fn unflag_script(entry_id: &str, store_id: &str) -> (String, Value) {
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+$i.ClearTaskFlag(); $i.Save()
+Write-Output '{"ok":true}'"#,
+        ),
+        json!({ "entryId": entry_id, "storeId": store_id }),
+    )
 }
 
 /// The message's text (`limit` characters) and its attachments' names.
-pub fn detail_script(entry_id: &str, store_id: &str, limit: usize) -> String {
-    script(&format!(
-        r#"$i = Coucou-Item {e} {s}
+pub fn detail_script(entry_id: &str, store_id: &str, limit: usize) -> (String, Value) {
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+$limit = [int]$inputData.limit
 $body = [string]$i.Body
-if ($body.Length -gt {limit}) {{ $body = $body.Substring(0, {limit}) }}
-$names = @(); foreach ($a in $i.Attachments) {{ $names += [string]$a.FileName }}
-[pscustomobject]@{{ text = $body; attachments = @($names) }} | ConvertTo-Json -Depth 3 -Compress"#,
-        e = ps(entry_id),
-        s = ps(store_id)
-    ))
+if ($body.Length -gt $limit) { $body = $body.Substring(0, $limit) }
+$names = @(); foreach ($a in $i.Attachments) { $names += [string]$a.FileName }
+[pscustomobject]@{ text = $body; attachments = @($names) } | ConvertTo-Json -Depth 3 -Compress"#,
+        ),
+        json!({ "entryId": entry_id, "storeId": store_id, "limit": limit }),
+    )
 }
 
 /// Opens the message, or a reply to it with `body` on top, in Outlook's own window. Nothing
 /// is sent: the user sends from Outlook.
-pub fn open_script(entry_id: &str, store_id: &str, reply_body: Option<&str>) -> String {
-    let body = match reply_body {
-        None => "$i.Display()".to_string(),
-        Some("") => "$r = $i.Reply(); $r.Display()".to_string(),
-        Some(text) => format!("$r = $i.Reply(); $r.Body = {} + \"`r`n`r`n\" + $r.Body; $r.Display()", ps(text)),
-    };
-    script(&format!(
-        "$i = Coucou-Item {} {}\n{body}\nWrite-Output '{{\"ok\":true}}'",
-        ps(entry_id),
-        ps(store_id)
-    ))
+pub fn open_script(entry_id: &str, store_id: &str, reply_body: Option<&str>) -> (String, Value) {
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+if ($null -eq $inputData.replyBody) {
+  $i.Display()
+} else {
+  $r = $i.Reply()
+  $replyText = [string]$inputData.replyBody
+  if ($replyText.Length -gt 0) { $r.Body = $replyText + "`r`n`r`n" + $r.Body }
+  $r.Display()
+}
+Write-Output '{"ok":true}'"#,
+        ),
+        json!({ "entryId": entry_id, "storeId": store_id, "replyBody": reply_body }),
+    )
 }
 
 /// A canonical Windows path without its verbatim prefix (`\\?\C:\x` → `C:\x`,
@@ -268,53 +294,73 @@ pub fn plain_path(path: &str) -> String {
 }
 
 /// Opens a new draft with one attachment (`path` already through `plain_path`). Nothing is sent.
-pub fn draft_script(path: &str, subject: &str) -> String {
-    script(&format!(
-        "$m = $ol.CreateItem(0)\n$m.Subject = {}\n$null = $m.Attachments.Add({})\n$m.Display()\nWrite-Output '{{\"ok\":true}}'",
-        ps(subject),
-        ps(path)
-    ))
+pub fn draft_script(path: &str, subject: &str) -> (String, Value) {
+    (
+        script(
+            r#"$m = $ol.CreateItem(0)
+$m.Subject = [string]$inputData.subject
+$null = $m.Attachments.Add([string]$inputData.path)
+$m.Display()
+Write-Output '{"ok":true}'"#,
+        ),
+        json!({ "path": path, "subject": subject }),
+    )
 }
 
 /// Saves a message's attachments (only `only` when given) in `folder`; prints their names.
-pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, only: Option<&str>) -> String {
-    let test = only.map_or("$true".to_string(), |n| format!("$a.FileName -eq {}", ps(n)));
-    script(&format!(
-        r#"$i = Coucou-Item {e} {s}
-$dir = {d}
+pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, only: Option<&str>) -> (String, Value) {
+    (
+        script(
+            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
+$dir = [string]$inputData.folder
 $null = New-Item -ItemType Directory -Force -Path $dir
 $saved = @()
-foreach ($a in $i.Attachments) {{
-  if ({test}) {{ $a.SaveAsFile((Join-Path $dir $a.FileName)); $saved += [string]$a.FileName }}
-}}
-[pscustomobject]@{{ saved = @($saved) }} | ConvertTo-Json -Depth 3 -Compress"#,
-        e = ps(entry_id),
-        s = ps(store_id),
-        d = ps(folder)
-    ))
+foreach ($a in $i.Attachments) {
+  if ($null -eq $inputData.only -or $a.FileName -eq [string]$inputData.only) {
+    $a.SaveAsFile((Join-Path $dir $a.FileName))
+    $saved += [string]$a.FileName
+  }
+}
+[pscustomobject]@{ saved = @($saved) } | ConvertTo-Json -Depth 3 -Compress"#,
+        ),
+        json!({ "entryId": entry_id, "storeId": store_id, "folder": folder, "only": only }),
+    )
 }
 
 /// Sends one message from Outlook (the default account), attachments as file paths.
-pub fn send_script(to: &[String], cc: &[String], subject: &str, body: &str, attachments: &[String]) -> String {
-    let mut s = String::from("$m = $ol.CreateItem(0)\n");
-    s += &format!("$m.To = {}\n", ps(&to.join("; ")));
-    if !cc.is_empty() {
-        s += &format!("$m.CC = {}\n", ps(&cc.join("; ")));
-    }
-    s += &format!("$m.Subject = {}\n$m.Body = {}\n", ps(subject), ps(body));
-    for a in attachments {
-        s += &format!("$null = $m.Attachments.Add({})\n", ps(a));
-    }
-    s += "$m.Send()\nWrite-Output '{\"ok\":true}'";
-    script(&s)
+pub fn send_script(to: &[String], cc: &[String], subject: &str, body: &str, attachments: &[String]) -> (String, Value) {
+    (
+        script(
+            r#"$m = $ol.CreateItem(0)
+$m.To = [string]$inputData.to
+if ($inputData.cc) { $m.CC = [string]$inputData.cc }
+$m.Subject = [string]$inputData.subject
+$m.Body = [string]$inputData.body
+foreach ($a in @($inputData.attachments)) {
+  if ($a) { $null = $m.Attachments.Add([string]$a) }
+}
+$m.Send()
+Write-Output '{"ok":true}'"#,
+        ),
+        json!({
+            "to": to.join("; "),
+            "cc": cc.join("; "),
+            "subject": subject,
+            "body": body,
+            "attachments": attachments,
+        }),
+    )
 }
 
 /// Every account: its name and address.
-pub fn accounts_script() -> String {
-    script(
-        r#"$rows = @()
+pub fn accounts_script() -> (String, Value) {
+    (
+        script(
+            r#"$rows = @()
 foreach ($a in $ns.Accounts) { $rows += [pscustomobject]@{ name = [string]$a.DisplayName; address = [string]$a.SmtpAddress } }
 [pscustomobject]@{ accounts = @($rows) } | ConvertTo-Json -Depth 3 -Compress"#,
+        ),
+        json!({}),
     )
 }
 
@@ -380,12 +426,14 @@ impl Drop for TempScript {
     }
 }
 
-/// Runs a script with Windows PowerShell, `timeout` at most.
+/// Runs a static script with Windows PowerShell, passing `input` as UTF-8 JSON on stdin,
+/// `timeout` at most.
 #[cfg(windows)]
-pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_json::Value, RunError> {
+pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> Result<Value, RunError> {
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         use std::process::{Command, Stdio};
+        let payload = serde_json::to_vec(&input).map_err(|e| RunError::Failed(e.to_string()))?;
         let path = unique_script_path();
         let _guard = TempScript(path.clone());
         let mut file = std::fs::File::create(&path).map_err(|e| RunError::Failed(e.to_string()))?;
@@ -397,12 +445,22 @@ pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_j
         let mut cmd = Command::new("powershell.exe");
         cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&path)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         crate::platform::no_console(&mut cmd);
-        let child = cmd.spawn().map_err(|e| RunError::Failed(e.to_string()))?;
-        let out = wait(child, timeout)?;
+        let mut child = cmd.spawn().map_err(|e| RunError::Failed(e.to_string()))?;
+        let stdin_writer = child.stdin.take().map(|mut stdin| {
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&payload);
+                let _ = stdin.flush();
+            })
+        });
+        let out = wait(child, timeout);
+        if let Some(handle) = stdin_writer {
+            let _ = handle.join();
+        }
+        let out = out?;
         drop(_guard);
         parse_output(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr), out.status.success())
     })
@@ -447,7 +505,7 @@ fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<
 }
 
 #[cfg(not(windows))]
-pub async fn run(_source: String, _timeout: std::time::Duration) -> Result<serde_json::Value, RunError> {
+pub async fn run(_source: String, _input: Value, _timeout: std::time::Duration) -> Result<Value, RunError> {
     Err(RunError::Unsupported)
 }
 
@@ -456,19 +514,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quotes_never_break_out() {
-        assert_eq!(ps("it's"), "'it''s'");
-        assert_eq!(ps("$env:x `n"), "'$env:x `n'", "single quotes expand nothing");
-    }
-
-    #[test]
     fn the_list_attaches_and_never_starts_outlook() {
-        let s = list_script(12);
+        let (s, payload) = list_script(12);
+        assert!(s.contains("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8"));
+        assert!(s.contains("OpenStandardInput()"));
+        assert!(s.contains("ConvertFrom-Json"));
         assert!(s.contains("GetActiveObject('Outlook.Application')"));
         let gate = s.find("Get-Process -Name OUTLOOK").expect("checks Outlook is open");
         let attach = s.find("New-Object -ComObject").expect("attaches to a just-opened Outlook");
         assert!(gate < attach && s.contains("if (-not $open) { throw"), "never starts Outlook");
-        assert!(s.contains("$n -lt 12") && s.contains("GetDefaultFolder(6)") && s.contains("ConvertTo-Json"));
+        assert!(s.contains("$inputData.perInbox") && s.contains("GetDefaultFolder(6)") && s.contains("ConvertTo-Json"));
+        assert_eq!(payload["perInbox"], 12);
     }
 
     #[test]
@@ -484,45 +540,136 @@ mod tests {
         assert!(dasl(&Query::default(), Filter::Today).unwrap().contains("%today("));
         let tricky = dasl(&Query::parse("l'été"), Filter::All).unwrap();
         assert!(tricky.contains("'%l''été%'"));
-        // The filter goes into the script as a PowerShell string: quotes doubled again.
-        assert!(search_script(&tricky, 30).contains("Restrict('@SQL="));
-        assert!(search_script(&tricky, 30).contains("l''''été"));
+        let (s, payload) = search_script(&tricky, 30);
+        assert!(s.contains("Restrict($filter)"));
+        assert!(!s.contains("l'été") && !s.contains("l''été"), "filter must not be interpolated into script");
+        assert_eq!(payload["filter"], tricky);
+        assert_eq!(payload["limit"], 30);
     }
 
     #[test]
     fn actions_move_flag_and_never_delete() {
-        let junk = apply_script("E1", "S1", &Action::Junk);
-        assert!(junk.contains("GetItemFromID($entryId, $storeId)") || junk.contains("Coucou-Item 'E1' 'S1'"));
-        assert!(junk.contains("GetDefaultFolder(23)") && junk.contains("$new = $m.EntryID"));
-        assert!(apply_script("E", "S", &Action::Important).contains("MarkAsTask(4)"));
-        let mv = apply_script("E", "S", &Action::Move("Compta".into()));
-        assert!(mv.contains("Folders.Item('Compta')") && mv.contains("Folders.Add('Compta')"));
+        let (junk_s, junk_p) = apply_script("E1", "S1", &Action::Junk);
+        assert!(junk_s.contains("Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)"));
+        assert!(junk_s.contains("GetDefaultFolder(23)") && junk_s.contains("$new = $m.EntryID"));
+        assert_eq!(junk_p, json!({ "entryId": "E1", "storeId": "S1", "action": "junk" }));
+
+        let (imp_s, imp_p) = apply_script("E", "S", &Action::Important);
+        assert!(imp_s.contains("MarkAsTask(4)"));
+        assert_eq!(imp_p["action"], "important");
+
+        let (mv_s, mv_p) = apply_script("E", "S", &Action::Move("Compta".into()));
+        assert!(mv_s.contains("Folders.Item($folder)") && mv_s.contains("Folders.Add($folder)"));
+        assert!(!mv_s.contains("Compta"), "folder name must not be interpolated into script");
+        assert_eq!(mv_p, json!({ "entryId": "E", "storeId": "S", "action": "move", "folder": "Compta" }));
+
         for a in [Action::Junk, Action::Important, Action::MarkRead, Action::Move("X".into())] {
-            let s = apply_script("E", "S", &a) + &undo_script("E", "S", &a);
-            assert!(!s.contains(".Delete("), "Coucou never deletes a message");
+            let (asrc, _) = apply_script("E", "S", &a);
+            let (usrc, _) = undo_script("E", "S", &a);
+            let combined = asrc + &usrc;
+            assert!(!combined.contains(".Delete("), "Coucou never deletes a message");
         }
-        assert!(undo_script("E", "S", &Action::Junk).contains("Move($st.GetDefaultFolder(6))"));
-        assert!(undo_script("E", "S", &Action::Important).contains("ClearTaskFlag()"));
+        let (u_junk_s, u_junk_p) = undo_script("E", "S", &Action::Junk);
+        assert!(u_junk_s.contains("Move($st.GetDefaultFolder(6))"));
+        assert_eq!(u_junk_p["action"], "moveBack");
+        let (u_imp_s, u_imp_p) = undo_script("E", "S", &Action::Important);
+        assert!(u_imp_s.contains("ClearTaskFlag()"));
+        assert_eq!(u_imp_p["action"], "clearFlag");
     }
 
     #[test]
     fn sending_and_drafts() {
-        let s = send_script(&["a@x.fr".into(), "b@x.fr".into()], &[], "Plan 'Lyon'", "Bonjour", &["C:\\p 1.pdf".into()]);
-        assert!(s.contains("$m.To = 'a@x.fr; b@x.fr'"));
-        assert!(s.contains("$m.Subject = 'Plan ''Lyon'''"));
-        assert!(s.contains("$m.Attachments.Add('C:\\p 1.pdf')") && s.contains("$m.Send()"));
+        let (s, payload) = send_script(
+            &["a@x.fr".into(), "b@x.fr".into()],
+            &[],
+            "Plan 'Lyon'",
+            "Bonjour",
+            &["C:\\p 1.pdf".into()],
+        );
+        assert!(s.contains("$m.To = [string]$inputData.to"));
+        assert!(s.contains("$m.Subject = [string]$inputData.subject"));
+        assert!(s.contains("$m.Attachments.Add([string]$a)") && s.contains("$m.Send()"));
+        assert!(!s.contains("Plan 'Lyon'") && !s.contains("a@x.fr"));
+        assert_eq!(payload["to"], "a@x.fr; b@x.fr");
+        assert_eq!(payload["cc"], "");
+        assert_eq!(payload["subject"], "Plan 'Lyon'");
+        assert_eq!(payload["body"], "Bonjour");
+        assert_eq!(payload["attachments"], json!(["C:\\p 1.pdf"]));
+
         assert_eq!(plain_path(r"\\?\C:\Coucou\inbox\a.pdf"), r"C:\Coucou\inbox\a.pdf");
         assert_eq!(plain_path(r"\\?\UNC\server\share\a.pdf"), r"\\server\share\a.pdf");
         assert_eq!(plain_path(r"C:\a.pdf"), r"C:\a.pdf");
         assert_eq!(plain_path(r"\\server\share\a.pdf"), r"\\server\share\a.pdf");
-        let draft = draft_script(&plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"), "note d'été 漢字.pdf");
-        assert!(!draft.contains(r"\\?\"), "Outlook never gets a verbatim path");
-        assert!(draft.contains("$m.Subject = 'note d''été 漢字.pdf'"));
-        assert!(draft.contains("$m.Attachments.Add('C:\\Coucou\\inbox\\note d''été 漢字.pdf')"));
-        assert!(draft.contains("$m.Display()") && !draft.contains(".Send()") && !draft.contains("$m.To"));
-        let r = open_script("E", "S", Some("Merci"));
-        assert!(r.contains("$i.Reply()") && r.contains("Display()") && !r.contains("Send()"));
-        assert!(save_attachments_script("E", "S", "C:\\t", Some("plans.pdf")).contains("$a.FileName -eq 'plans.pdf'"));
+
+        let (draft_s, draft_p) =
+            draft_script(&plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"), "note d'été 漢字.pdf");
+        assert!(!draft_p["path"].as_str().unwrap().contains(r"\\?\"), "Outlook never gets a verbatim path");
+        assert_eq!(draft_p["subject"], "note d'été 漢字.pdf");
+        assert_eq!(draft_p["path"], r"C:\Coucou\inbox\note d'été 漢字.pdf");
+        assert!(draft_s.contains("$m.Subject = [string]$inputData.subject"));
+        assert!(draft_s.contains("$m.Attachments.Add([string]$inputData.path)"));
+        assert!(draft_s.contains("$m.Display()") && !draft_s.contains(".Send()") && !draft_s.contains("$m.To"));
+
+        let (r_s, r_p) = open_script("E", "S", Some("Merci"));
+        assert!(r_s.contains("$i.Reply()") && r_s.contains("Display()") && !r_s.contains("Send()"));
+        assert_eq!(r_p["replyBody"], "Merci");
+        let (_, r_none_p) = open_script("E", "S", None);
+        assert!(r_none_p["replyBody"].is_null());
+
+        let (save_s, save_p) = save_attachments_script("E", "S", "C:\\t", Some("plans.pdf"));
+        assert!(save_s.contains("$a.FileName -eq [string]$inputData.only"));
+        assert_eq!(save_p["folder"], "C:\\t");
+        assert_eq!(save_p["only"], "plans.pdf");
+    }
+
+    #[test]
+    fn untrusted_quotes_and_metacharacters_never_enter_script_source() {
+        // Contains ASCII apostrophe, all four Unicode single quotes that Windows PowerShell 5.1
+        // treats as string delimiters (U+2018, U+2019, U+201A, U+201B), newlines, and PS syntax.
+        let evil = "a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f; $(calc.exe)\r\n`n$env:USERNAME";
+        let evil_vec = vec![evil.to_string()];
+
+        let cases: Vec<(&str, (String, Value))> = vec![
+            ("search", search_script(evil, 10)),
+            ("apply_move", apply_script(evil, evil, &Action::Move(evil.into()))),
+            ("undo", undo_script(evil, evil, &Action::Junk)),
+            ("unflag", unflag_script(evil, evil)),
+            ("detail", detail_script(evil, evil, 500)),
+            ("open", open_script(evil, evil, Some(evil))),
+            ("draft", draft_script(evil, evil)),
+            ("save_attachments", save_attachments_script(evil, evil, evil, Some(evil))),
+            ("send", send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec)),
+        ];
+
+        for (name, (src, payload)) in cases {
+            assert!(!src.contains("calc.exe"), "{name}: payload leaked into script");
+            assert!(!src.contains('\u{2018}'), "{name}: U+2018 leaked into script");
+            assert!(!src.contains('\u{2019}'), "{name}: U+2019 leaked into script");
+            assert!(!src.contains('\u{201A}'), "{name}: U+201A leaked into script");
+            assert!(!src.contains('\u{201B}'), "{name}: U+201B leaked into script");
+            assert!(!src.contains("$env:USERNAME"), "{name}: env var leaked into script");
+            assert!(!src.contains("-AsHashtable"), "{name}: must stay compatible with PowerShell 5.1");
+            // Confirm the untrusted value is preserved verbatim in the serialized JSON payload.
+            let serialized = serde_json::to_string(&payload).expect("valid JSON");
+            let roundtrip: Value = serde_json::from_str(&serialized).expect("roundtrip JSON");
+            assert_eq!(roundtrip, payload, "{name}: JSON roundtrip mismatch");
+            assert!(
+                serialized.contains("calc.exe"),
+                "{name}: payload should carry the literal input data"
+            );
+        }
+
+        // Script bodies must be strictly identical regardless of input values.
+        assert_eq!(draft_script("C:\\a.pdf", "hello").0, draft_script(evil, evil).0);
+        assert_eq!(search_script("safe", 1).0, search_script(evil, 99).0);
+        assert_eq!(
+            apply_script("E1", "S1", &Action::Junk).0,
+            apply_script(evil, evil, &Action::Move(evil.into())).0
+        );
+        assert_eq!(
+            send_script(&["a@b.c".into()], &[], "s", "b", &[]).0,
+            send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec).0
+        );
     }
 
     #[test]
