@@ -43,14 +43,13 @@ import {
   claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen,
   refreshAgyPlanUsage, refreshCodexPlanUsage,
 } from "../views/usage";
-import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
+import { buildHeader, buildViews, type ViewActions, type ViewHost, type ViewRegistry } from "../views/views";
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
 import { IslandStateMachine } from "./fsm";
-import type { TaskReminderPayload, TodoItem } from "../core/tasks";
-import { setActiveTaskReminder } from "../views/tasks";
+import { setActiveTaskReminder, type TaskReminderPayload, type TodoItem } from "../core/tasks";
 import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
@@ -168,7 +167,10 @@ export class Island {
   private wakeStrip!: HTMLElement;
 
   private header!: ViewHost;
-  private views!: Map<IslandViewName, ViewHost>;
+  private views!: ViewRegistry;
+  private mountedViews = new WeakSet<ViewHost>();
+  private viewRequestToken = 0;
+  private pendingView: IslandViewName | null = null;
   private uploadCanvas!: UploadCanvas;
   /** The sessions listed on the drop card while a file is over it. */
   private sessionDrop!: SessionDropList;
@@ -524,7 +526,6 @@ export class Island {
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry(false));
     this.viewsEl = h("div", { id: "views" });
-    for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
     // The drop sequence draws the card, the bar and its own Mochi. It sits under
@@ -1449,7 +1450,9 @@ export class Island {
   async openPainelAt(area: PainelArea) {
     await this.openPainel();
     if (State.view !== "painel") return;
-    (this.views.get("painel") as unknown as PainelHandle | undefined)?.select(area);
+    const painel = await this.views.ensure("painel");
+    if (State.view !== "painel") return;
+    (painel as unknown as PainelHandle | undefined)?.select(area);
   }
 
   /** Esc or a click on the character: back to the island it grew from, then the window follows. */
@@ -2323,6 +2326,73 @@ export class Island {
 
   // ── DOM sync ────────────────────────────────────────────────────────────────
 
+  private mountView(view: ViewHost) {
+    if (this.mountedViews.has(view)) return;
+    this.mountedViews.add(view);
+    this.viewsEl.append(view.el);
+  }
+
+  private showMountedView(target: IslandViewName, view: ViewHost) {
+    this.mountView(view);
+    // Sync before toggling `.on` so the newly mounted view has up-to-date DOM with zero flicker.
+    view.sync();
+    for (const [name, v] of this.views.mounted()) {
+      v.el.classList.toggle("on", name === target);
+    }
+  }
+
+  private scheduleTypingFocus(target: IslandViewName) {
+    if (!TYPING_VIEWS.has(target)) return;
+    window.setTimeout(() => {
+      if (State.view === target) this.views.get(target)?.focus?.();
+    }, 120);
+  }
+
+  private syncActiveView() {
+    const target = State.view;
+    const viewChanged = this.lastSyncedView !== target;
+    if (viewChanged) {
+      const wasChat = this.lastSyncedView != null && TYPING_VIEWS.has(this.lastSyncedView);
+      this.lastSyncedView = target;
+      if (TYPING_VIEWS.has(target)) {
+        void Bridge.focusWindow(true);
+      } else if (wasChat) {
+        void Bridge.focusWindow(false);
+      }
+    }
+
+    if (target === "greeting") {
+      this.viewRequestToken++;
+      this.pendingView = null;
+      for (const [, v] of this.views.mounted()) v.el.classList.toggle("on", false);
+      return;
+    }
+
+    const existing = this.views.get(target);
+    if (existing) {
+      this.viewRequestToken++;
+      this.pendingView = null;
+      this.showMountedView(target, existing);
+      if (viewChanged) this.scheduleTypingFocus(target);
+      return;
+    }
+
+    if (this.pendingView === target) return;
+    const token = ++this.viewRequestToken;
+    this.pendingView = target;
+    void this.views.ensure(target).then((loaded) => {
+      if (token !== this.viewRequestToken || State.view !== target) return;
+      this.pendingView = null;
+      if (!loaded) return;
+      this.showMountedView(target, loaded);
+      this.scheduleTypingFocus(target);
+      this.ensureRunning();
+    }).catch((err) => {
+      if (token === this.viewRequestToken) this.pendingView = null;
+      void Bridge.log(`view load failed (${target}): ${String(err)}`);
+    });
+  }
+
   private syncDom() {
     const expanded = State.mode === "expanded";
     // A fala lida em voz alta para quando a vista fala sai (fechada, trocada ou a ilha recolhida).
@@ -2344,25 +2414,7 @@ export class Island {
     if (State.wardrobePreview && !(expanded && State.view === "wardrobe")) State.wardrobePreview = null;
 
     this.header.sync();
-    for (const [name, view] of this.views) {
-      const on = name === State.view;
-      view.el.classList.toggle("on", on);
-      if (on) view.sync();
-    }
-
-    // The chat and the launch card are the views with a text field, so they
-    // are the only time the island is allowed to take keyboard focus.
-    if (this.lastSyncedView !== State.view) {
-      const wasChat = this.lastSyncedView != null && TYPING_VIEWS.has(this.lastSyncedView);
-      this.lastSyncedView = State.view;
-      if (TYPING_VIEWS.has(State.view)) {
-        const view = State.view;
-        void Bridge.focusWindow(true);
-        window.setTimeout(() => this.views.get(view)?.focus?.(), 120);
-      } else if (wasChat) {
-        void Bridge.focusWindow(false);
-      }
-    }
+    this.syncActiveView();
 
     // Compact mini grid
     const showGrid = State.mode === "compact";
