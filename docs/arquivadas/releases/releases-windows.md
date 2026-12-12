@@ -2,6 +2,18 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.4 — delegar ao Antigravity e margem das contas agy
+
+- [x] Pedido do dono em 2026-12-11: aproveitar só o Antigravity da branch `wip/j11-4-antigravity-delegar`, ler as 3 contas agy pelo OpenUsage e soltar a 0.8.4. Conteúdo: J11.7 (`delegar_codigo` abre o Antigravity quando pedido; quadro liga a sessão e leva a Feito pelo hook) e J11.8 (o cartão mostra a margem das 3 contas pela cota do OpenUsage; o `agy` abre na conta logada). Release pelo PR #148 (merge `4b159c96`); tag `windows-v0.8.4`.
+- [x] Teste real na investigação: `agy usage` com `GEMINI_HOME` ou `HOME` apontando para as pastas de cada conta no T3 sempre devolve a conta logada; por isso o Lumen não promete abrir em outra conta.
+- [x] Validações locais: `tsc` limpo, 1172 testes JS, 2068 testes Rust (15 ignorados) e What's new. Dois testes do painel dependiam do fuso (o CI roda em UTC) e foram corrigidos no PR.
+- [x] Preflight: [workflow `48911129962`](https://github.com/playertwo1/lumen/actions/runs/48911129962) verde; Defender sem ameaças. Checks do PR verdes.
+- [x] [Workflow da tag `48913599034`](https://github.com/playertwo1/lumen/actions/runs/48913599034) verde. Release publicada em 2026-12-12T02:00:38Z. SHA-256 dos finais baixados igual aos digests do GitHub; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.4-setup.exe` (22978523 bytes): `c6d0156067c9d51ffc2867d07a5ff93ba9c2c00d98a0eb5117d1569fe05e5763`
+  - MSI `Lumen-Windows-0.8.4.msi` (27803648 bytes): `b067b1060d5be6788e8d0dcc8c84a9f94589b14c2cef4071e1f35be7693c1432`
+- [x] Instalada no PC do dono por cima da 0.8.3 (NSIS silencioso, saída 0).
+- [ ] **NOT_RUN:** delegar ao Antigravity pelo chat do Lumen (cartão com as 3 margens iguais às do app do OpenUsage, `agy` abrindo na pasta certa com o pedido idêntico, cartão indo a Feito).
+
 ### Windows 0.8.3 — agent-desktop 1.4.1 embutido e ilha como assistente
 
 - [x] Pedido do dono em 2026-12-11: levar a versão mais nova do agent-desktop junto com o Lumen, testar de verdade, instalar no PC e publicar. Conteúdo: agent-desktop 1.4.1 (Apache-2.0) no instalador, baixado por `windows/scripts/fetch-agent-desktop.ps1` com SHA-256 fixado, e o Controle do PC usando primeiro a cópia ao lado do Lumen; PR #142 (ilha como assistente). Release pelo PR #143 (merge `477a4a2f`); tag `windows-v0.8.3`.

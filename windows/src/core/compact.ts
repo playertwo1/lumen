@@ -113,7 +113,7 @@ export function focusTargetLabel(
 ): string {
   switch (taskId) {
     case "integration_mail":
-      return mailBackend === "outlook" ? "Abrir Outlook" : "Abrir MailCraft";
+      return mailBackend === "outlook" ? "Abrir Outlook" : mailBackend === "nativo" ? "Abrir e-mail no navegador" : "Abrir MailCraft";
     case "agent_codex":
       return "Abrir Codex";
     case "agent_antigravity":
