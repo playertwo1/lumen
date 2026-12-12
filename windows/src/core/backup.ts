@@ -43,7 +43,6 @@ export const BackupBridge = {
   abrir: (): Promise<AskResult<BackupPreview | null>> => ask<BackupPreview | null>("backup_abrir"),
   cancelar: (): Promise<AskResult<void>> => ask<void>("backup_cancelar"),
   restaurar: (): Promise<AskResult<BackupRestored>> => ask<BackupRestored>("backup_restaurar"),
-  reiniciar: (): Promise<AskResult<void>> => ask<void>("backup_reiniciar"),
 };
 
 /** "Configurações gerais: 3 ajustes mudam", "Pasta do Orbit: ainda não existe aqui…", "…: sem mudança". */

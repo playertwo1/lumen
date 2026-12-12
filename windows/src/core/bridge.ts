@@ -17,7 +17,7 @@ import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
-  ConfirmProposalInput, CreateTaskInput, TasksSnapshot, TodoItem, TodoProposal,
+  ConfirmProposalInput, TasksSnapshot, TodoItem, TodoProposal,
   TodoShortcutSettings, ToggleDoneOutcome, UpdateTaskInput,
 } from "./tasks";
 import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
@@ -400,8 +400,6 @@ export const Bridge = {
   openFocusTarget: (pillId: string, sessionId: string | null, path: string | null) =>
     call<boolean>("open_focus_target", { pillId, sessionId, path }),
 
-  quit: () => call<void>("quit_app"),
-
   openSettingsWindow: (page?: string) =>
     call<void>("open_settings_window", page ? { page } : undefined),
 
@@ -768,8 +766,6 @@ export const TasksBridge = {
   voiceCancel: () => call<void>("tasks_voice_cancel"),
   confirmProposal: (input: ConfirmProposalInput) =>
     callOrThrow<TodoItem>("tasks_confirm_proposal", { input }),
-  create: (input: CreateTaskInput) =>
-    callOrThrow<TodoItem>("tasks_create", { input }),
   update: (input: UpdateTaskInput) =>
     callOrThrow<TodoItem>("tasks_update", { input }),
   toggleDone: (id: string, done?: boolean) =>
@@ -1146,12 +1142,6 @@ export const GoogleBridge = {
     callOrThrow<GoogleStatus>("google_set_weekly_backup", { enabled }),
   backupNow: () => callOrThrow<GoogleBackupStatus>("google_backup_now"),
   restoreBackup: () => callOrThrow<GoogleRestoreSummary>("google_restore_backup"),
-  listCalendarEvents: (opts?: { timeMin?: string; timeMax?: string; maxResults?: number }) =>
-    callOrThrow<GoogleCalendarEvent[]>("google_calendar_list_events", {
-      timeMin: opts?.timeMin ?? null,
-      timeMax: opts?.timeMax ?? null,
-      maxResults: opts?.maxResults ?? null,
-    }),
   agendaSnapshot: (opts?: { timeMin?: string; timeMax?: string }) =>
     callOrThrow<GoogleAgendaSnapshot>("google_agenda_snapshot", {
       timeMin: opts?.timeMin ?? null,
