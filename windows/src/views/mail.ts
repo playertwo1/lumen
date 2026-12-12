@@ -192,7 +192,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
   function syncList() {
     const d = data();
-    const isMailCraft = (d.backend ?? "mailcraft") === "mailcraft";
+    // As contas conectadas (`nativo`) têm as mesmas ações do MailCraft.
+    const isMailCraft = (d.backend ?? "mailcraft") !== "outlook";
+    const isNativo = d.backend === "nativo";
     const badgeUnread = effectiveMailUnread(d.unread, State.mailUnreadDismissedAt);
     const list = displayed();
     const key = [
@@ -209,7 +211,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
     clear(head);
     clear(toolbar);
     tools.hidden = searchOpen;
-    head.append(dot(MAIL_BLUE, 7), h("b", { text: isMailCraft ? "MailCraft" : "Outlook (secundário)" }));
+    head.append(dot(MAIL_BLUE, 7), h("b", { text: isNativo ? "Caixa de entrada" : isMailCraft ? "MailCraft" : "Outlook (secundário)" }));
     if (searchOpen) {
       head.append(field);
       if (searching) head.append(h("span", { class: "mail-spinner" }));
@@ -330,7 +332,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
       return;
     }
     if (!d.running) {
-      const msg = isMailCraft
+      const msg = isNativo
+        ? (d.error?.trim() || "Conecte sua conta em Central → E-mail → Contas conectadas.")
+        : isMailCraft
         ? (d.error?.trim() || "Conecte o MailCraft (--control 7991 ou MCP local) em Central → E-mail.")
         : t("Open Outlook (the classic one) to see your mail here.");
       listBody.append(h("div", { class: "mail-empty", text: msg }));
@@ -372,13 +376,13 @@ export function buildMailCard(host: MailCardHost): MailCard {
     const text = preview === null ? t("Loading…")
       : preview === undefined ? "Não foi possível carregar o e-mail."
       : preview.text.trim() || " ";
-    const isMc = m.storeId === "mailcraft";
+    const isMc = m.storeId === "mailcraft" || m.storeId === "nativo";
     const actions = h("div", { class: "mail-actions" });
     const openError = h("span", { class: "mail-empty", role: "status" });
     actions.append(h("button", {
       id: "mail-detail-open",
       class: "link-btn accent",
-      text: isMc ? "Abrir no MailCraft" : t("Open in Outlook"),
+      text: m.storeId === "nativo" ? "Abrir no navegador" : isMc ? "Abrir no MailCraft" : t("Open in Outlook"),
       onclick: () => {
         openError.remove();
         void MailBridge.openChecked(m).catch(() => {
