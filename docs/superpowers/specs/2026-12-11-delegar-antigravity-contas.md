@@ -1,6 +1,6 @@
 # Delegar ao Antigravity na conta com mais margem (OpenUsage)
 
-**Estado:** spec para implementação (2026-12-11). Complementa a J11.7 (o `delegar_codigo` abre o Antigravity quando o pedido nomeia `agente: "antigravity"`).
+**Estado:** implementada na J11.8 (2026-12-11; código e testes sintéticos, teste real pendente). Complementa a J11.7 (o `delegar_codigo` abre o Antigravity quando o pedido nomeia `agente: "antigravity"`).
 
 ## Problema
 
@@ -48,3 +48,14 @@ O dono tem 3 contas do Antigravity (agy-fael, agy-shiny, agy-tayne). O T3 já as
 - **Teste real:**
   - o cartão mostra as 3 contas com as margens que o app do OpenUsage mostra;
   - abrir na conta recomendada usa aquela conta, conferido no `agy`.
+
+## Feito (J11.8)
+
+- [x] Consulta ao `suggest` pelo `OpenUsage.QuotaRouter.exe` em `windows/src-tauri/src/delegar_contas.rs`, sem shell, prazo de 5 s e saída de até 256 KB; código de saída diferente de 0 vale se o JSON vier.
+- [x] Pasta da conta por SHA-256 (crate `ring`, como em `agy_t3.rs`) e validação por `antigravity-cli`.
+- [x] `launch.rs`: `launch_session_com_ambiente` leva `GEMINI_HOME` e `AGY_ACP_FORCE_FILE_STORAGE=1` até o `Command`, só na conta escolhida.
+- [x] `delegar.rs`: consulta no planejamento, cartões das situações, conta nomeada (`conta`) vence a cota, execução com o ambiente da conta e registro com o alias.
+- [x] Campo `modelo` opcional (padrão `gemini-3-flash`), validado; a spec pede que o pedido possa nomear o modelo.
+- [x] Testes sintéticos: parser, pasta da conta, cartões, prazo, env no `Command` sem shell.
+- [ ] Um botão por conta no cartão: não feito, o cartão de clique só tem texto. A escolha de outra conta é pelo pedido (`conta`).
+- [ ] Teste real (cartão com as 3 margens do OpenUsage e abertura na conta recomendada, conferida no `agy`): pendente.
