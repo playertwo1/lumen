@@ -1425,6 +1425,7 @@ mod tests {
         ] {
             assert!(codigo.contains(rota), "{rota}");
         }
-        assert_eq!(codigo.matches("escrever_um(g,").count(), 5);
+        let sem_espacos: String = codigo.chars().filter(|c| !c.is_whitespace()).collect();
+        assert_eq!(sem_espacos.matches("escrever_um(g,").count(), 5);
     }
 }

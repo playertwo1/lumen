@@ -640,7 +640,8 @@ mod tests {
 
     /// Os corpos dos comandos de cada arquivo, a partir do `#[tauri::command]`, sem os testes.
     fn command_bodies(source: &str) -> Vec<String> {
-        let code = source.split("#[cfg(test)]").next().unwrap();
+        let normalized = source.replace("\r\n", "\n");
+        let code = normalized.split("#[cfg(test)]").next().unwrap();
         code.split("#[tauri::command]")
             .skip(1)
             .map(|part| part.split("\n}\n").next().unwrap_or(part).to_string())
@@ -657,7 +658,8 @@ mod tests {
         for (name, source) in files {
             for body in command_bodies(source) {
                 seen += 1;
-                let head: String = body.lines().take(8).collect::<Vec<_>>().join("\n");
+                let after_sig = body.split_once('{').map(|(_, rest)| rest).unwrap_or(&body);
+                let head: String = after_sig.lines().take(8).collect::<Vec<_>>().join("\n");
                 assert!(
                     head.contains("only_island(&window)?"),
                     "{name}: um comando sem a conferência da janela:\n{head}"

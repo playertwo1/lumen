@@ -783,6 +783,7 @@ pub(super) mod tests {
         ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
-        assert!(code.contains("\"-protocol_whitelist\", \"file\""));
+        let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("\"-protocol_whitelist\",\"file\""));
     }
 }
