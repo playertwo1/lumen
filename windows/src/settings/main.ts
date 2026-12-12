@@ -26,7 +26,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
-import { horaDoBomDia } from "../core/falas";
+import { horaDoBomDia, horaDoFecharDia } from "../core/falas";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -2053,6 +2053,32 @@ function falasRows(): HTMLElement[] {
     ),
     h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." }),
     caladasRow(),
+    ...fecharDiaRows(),
+  ];
+}
+
+/** Fechar o dia (fala 3): ligar e a hora, de 15:00 a 21:00. */
+function fecharDiaRows(): HTMLElement[] {
+  const hora = h("select", {}) as HTMLSelectElement;
+  for (let hh = 15; hh <= 21; hh++) hora.append(h("option", { value: String(hh), text: `${hh}:00` }));
+  hora.value = String(horaDoFecharDia(settings.falaFecharDiaHora));
+  hora.disabled = !(settings.falaFecharDia ?? true);
+  hora.addEventListener("change", () => {
+    settings.falaFecharDiaHora = horaDoFecharDia(Number(hora.value));
+    void save();
+  });
+  return [
+    h("div", { class: "row" },
+      h("label", { text: "Fechar o dia" }),
+      toggle(settings.falaFecharDia ?? true, (v) => {
+        settings.falaFecharDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      h("span", { class: "hint", text: "a partir de" }),
+      hora,
+    ),
+    h("div", { class: "hint", text: "Em dia útil, se ficou tarefa de hoje ou atrasada, o Lumen pergunta se você quer adiar tudo para amanhã (com Desfazer). Tarefas que se repetem ficam como estão." }),
   ];
 }
 

@@ -213,7 +213,10 @@ async function main() {
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () => void WhatsNew.launch(island);
   // Bom dia (falas do Lumen): os mesmos momentos do resumo de segunda, sem timer próprio.
-  const checkBomDia = () => void Falas.checkBomDia(island);
+  const checkBomDia = () => {
+    void Falas.checkBomDia(island);
+    void Falas.checkFecharDia(island);
+  };
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();

@@ -19,11 +19,11 @@ export const BOM_DIA_ATE = 12;
 /** O horário padrão a partir do qual o bom dia sai (o mesmo do resumo do dia, J9.1). */
 export const BOM_DIA_HORA_PADRAO = 8;
 
-export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso";
+export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso" | "adiarTudo" | "desfazer";
 
 /** Os tipos de cutucada (fala 2): cada um pode ser calado por 7 dias com "Menos disso". */
 export type Cutucada = "compromisso" | "conversa";
-export type FalaKind = "bomDia" | Cutucada;
+export type FalaKind = "bomDia" | "fecharDia" | "adiadas" | Cutucada;
 
 /** O que a vista "fala" mostra. */
 export interface Fala {
@@ -123,7 +123,84 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   entrar: "Entrar",
   verAgenda: "Ver agenda",
   menosDisso: "Menos disso",
+  adiarTudo: "Adiar tudo para amanhã",
+  desfazer: "Desfazer",
 };
+
+// ── Fechar o dia (fala 3) ──
+
+/** O horário padrão do fechar o dia, e a janela em que ele pode sair (antes do silêncio da noite). */
+export const FECHAR_DIA_HORA_PADRAO = 18;
+export const FECHAR_DIA_ATE = 22;
+
+/** Uma hora válida de 15 a 21; qualquer outra volta ao padrão. */
+export function horaDoFecharDia(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 15 && raw < FECHAR_DIA_ATE ? raw : FECHAR_DIA_HORA_PADRAO;
+}
+
+/** Só em dia útil, uma vez por dia, do horário escolhido até as 22h. */
+export function fecharDiaDevido(now: Date, ultimoDia: string, hora: number): boolean {
+  const dow = now.getDay();
+  const h = now.getHours();
+  return dow >= 1 && dow <= 5 && ultimoDia !== dayKey(now) && h >= horaDoFecharDia(hora) && h < FECHAR_DIA_ATE;
+}
+
+/** Uma tarefa adiada: o prazo de antes (para o Desfazer) e o de depois. */
+export interface Adiamento {
+  id: string;
+  antes: { due_date: string | null; due_time: string | null };
+  depois: { due_date: string; due_time: string | null };
+}
+
+function amanha(now: Date): string {
+  return dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+}
+
+/**
+ * O que "Adiar tudo para amanhã" mexe: as tarefas abertas de hoje e as atrasadas, que vão para amanhã com a
+ * mesma hora. As recorrentes ficam de fora (adiar uma mexeria na série).
+ */
+export function planoDeAdiar(tasks: TodoItem[], now: Date): Adiamento[] {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  return [...atrasadas, ...hoje]
+    .filter((t) => !t.done && !t.recurrence)
+    .map((t) => ({ id: t.id, antes: { due_date: t.due_date, due_time: t.due_time }, depois: { due_date: amanha(now), due_time: t.due_time } }));
+}
+
+/** O fechar o dia, ou `null` quando não ficou nada de hoje (aí ele nem aparece). */
+export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  const a = atrasadas.filter((t) => !t.done).length;
+  const d = hoje.filter((t) => !t.done).length;
+  if (a + d === 0) return null;
+  const partes: string[] = [];
+  if (d > 0) partes.push(d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`);
+  if (a > 0) partes.push(d > 0 ? `${plural(a, "atrasada", "atrasadas")}` : a === 1 ? "Ficou 1 tarefa atrasada" : `Ficaram ${a} tarefas atrasadas`);
+  const actions: FalaAcao[] = planoDeAdiar(tasks, now).length > 0 ? ["adiarTudo", "verDia", "depois"] : ["verDia", "depois"];
+  return { kind: "fecharDia", title: "Fechando o dia", lines: [`${partes.join(" e ")}.`], actions };
+}
+
+/**
+ * As recorrentes abertas de hoje e as atrasadas. "Adiar tudo" não mexe nelas (adiar uma mexeria na série),
+ * então ficam em hoje: a fala de resultado conta quantas.
+ */
+export function recorrentesDeHoje(tasks: TodoItem[], now: Date): number {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  return [...atrasadas, ...hoje].filter((t) => !t.done && t.recurrence).length;
+}
+
+/** Depois de adiar: quantas foram, quantas recorrentes ficaram em hoje, com Desfazer enquanto a fala estiver aberta. */
+export function adiadas(n: number, falhas: number, recorrentes = 0): Fala {
+  const lines = [n === 1 ? "1 tarefa foi para amanhã." : `${n} tarefas foram para amanhã.`];
+  if (falhas > 0) lines.push(falhas === 1 ? "1 não deu para adiar; veja em Meu dia." : `${falhas} não deram para adiar; veja em Meu dia.`);
+  if (recorrentes > 0) lines.push(recorrentes === 1 ? "1 recorrente ficou em hoje." : `${recorrentes} recorrentes ficaram em hoje.`);
+  return { kind: "adiadas", title: "Até amanhã!", lines, actions: n > 0 ? ["desfazer", "depois"] : ["verDia", "depois"] };
+}
+
+/** "Adiar tudo" sem conseguir ler as tarefas: diz isso, em vez de "0 tarefas foram para amanhã". */
+export function semLeituraDeTarefas(): Fala {
+  return { kind: "adiadas", title: "Não deu para adiar", lines: ["Não deu para ler as tarefas agora; nada foi adiado."], actions: ["verDia", "depois"] };
+}
 
 // ── Cutucadas (fala 2) ──
 

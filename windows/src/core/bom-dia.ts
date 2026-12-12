@@ -10,7 +10,11 @@ import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
-import { bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, podeCutucar, type ContagemDoDia, type Cutucada, type Fala } from "./falas";
+import {
+  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar,
+  recorrentesDeHoje, semLeituraDeTarefas,
+  type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
+} from "./falas";
 import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
 
@@ -19,25 +23,26 @@ export interface FalaHost {
 }
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
+const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 const COUNT_KEY = "lumen.falas.cutucadas";
 /** As vistas que a fala pode substituir; qualquer outra é o dono ocupado com algo. */
 const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "settings", "greeting"]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
 const SHOW_DELAY_MS = 1500;
 
-function lastDay(): string {
+function lastDay(key = LAST_KEY): string {
   try {
-    return localStorage.getItem(LAST_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-function markDay(day: string) {
+function markDay(day: string, key = LAST_KEY) {
   try {
-    localStorage.setItem(LAST_KEY, day);
+    localStorage.setItem(key, day);
   } catch {
-    // Sem armazenamento: o pior caso é repetir o bom dia na próxima volta.
+    // Sem armazenamento: o pior caso é repetir a fala na próxima volta.
   }
 }
 
@@ -99,6 +104,77 @@ class FalasController {
     }
   }
 
+  /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */
+  private undo: Adiamento[] = [];
+  private busy = false;
+
+  /** Fechar o dia (fala 3): dia útil, do horário escolhido até as 22h, só com tarefa de hoje aberta. */
+  async checkFecharDia(host: FalaHost, now = new Date()) {
+    const s = State.settings;
+    if (this.checking || !IS_TAURI || !(s.falaFecharDia ?? true) || !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) || !this.quiet()) return;
+    this.checking = true;
+    try {
+      const snap = await TasksBridge.state();
+      if (!snap) return;
+      const day = dayKey(now);
+      // Sem nada de hoje aberto não há o que fechar: nada aparece e o dia não é marcado, então uma tarefa
+      // criada depois ainda pode fechar o dia. O dia só é marcado quando a fala aparece.
+      const fala = fecharDia(snap.items ?? [], now);
+      if (!fala) return;
+      window.setTimeout(() => {
+        if (!this.quiet() || lastDay(LAST_CLOSE_KEY) === day) return;
+        markDay(day, LAST_CLOSE_KEY);
+        this.show(host, fala);
+      }, SHOW_DELAY_MS);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** "Adiar tudo para amanhã": cada tarefa aberta de hoje e atrasada vai para amanhã, com a mesma hora. */
+  async adiarTudo(host: FalaHost, now = new Date()) {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const snap = await TasksBridge.state();
+      // Sem leitura, não dá para saber o que adiar: não mostra "0 tarefas foram para amanhã".
+      if (!snap) return this.show(host, semLeituraDeTarefas());
+      const plano = planoDeAdiar(snap.items ?? [], now);
+      const feitos: Adiamento[] = [];
+      for (const a of plano) {
+        try {
+          await TasksBridge.update({ id: a.id, due_date: a.depois.due_date, due_time: a.depois.due_time, clear_snooze: true });
+          feitos.push(a);
+        } catch {
+          // Uma tarefa que não aceitou (apagada no meio-tempo, por exemplo) fica como estava e é contada.
+        }
+      }
+      this.undo = feitos;
+      this.show(host, adiadas(feitos.length, plano.length - feitos.length, recorrentesDeHoje(snap.items ?? [], now)));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** "Desfazer": cada tarefa volta ao prazo de antes. */
+  async desfazer() {
+    if (this.busy) return;
+    this.busy = true;
+    const voltar = this.undo;
+    this.undo = [];
+    try {
+      for (const a of voltar) {
+        try {
+          await TasksBridge.update({ id: a.id, due_date: a.antes.due_date, due_time: a.antes.due_time });
+        } catch {
+          // Se uma não voltar, ela continua amanhã: nada se perde.
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
   /**
    * Uma cutucada (fala 2): abre a fala se as cutucadas estão ligadas, o tipo não foi calado, o teto de 3 por
    * dia não foi atingido e o dono não está ocupado. Devolve `false` para quem chamou mostrar o aviso curto
@@ -128,13 +204,14 @@ class FalasController {
   /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
     const kind = this.current?.kind;
-    if (!kind || kind === "bomDia") return;
+    if (kind !== "compromisso" && kind !== "conversa") return;
     State.settings.falaCaladas = calar(State.settings.falaCaladas, kind, Date.now());
     void Bridge.saveSettings(State.settings);
   }
 
   /** Abre a vista com esta fala (também usada pela prévia). */
   show(host: FalaHost, fala: Fala) {
+    if (fala.kind !== "adiadas") this.undo = [];
     this.current = fala;
     this.version++;
     host.alert("fala");
