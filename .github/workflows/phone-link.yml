@@ -151,6 +151,9 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: actions/setup-node@v7
         with: { node-version: '22' }
+      - name: Install Windows source-parity test dependencies
+        working-directory: windows
+        run: npm ci
       - uses: gradle/actions/setup-gradle@v5
       - name: English strings are up to date
         run: node scripts/gen-strings.mjs --check
