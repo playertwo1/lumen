@@ -4,25 +4,10 @@
 
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import ts from "typescript";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
 installFakeDom();
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith("/src/hub/hero.ts")) return loaded;
-    return {
-      ...loaded,
-      format: "module",
-      source: ts.transpileModule(String(loaded.source), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      }).outputText,
-    };
-  },
-});
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
 document.documentElement = { lang: "pt-BR" };

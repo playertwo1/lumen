@@ -343,6 +343,7 @@ export function randomCastAgents(count: number, rng = Math.random): string[] {
 const EMOTES: BotEmoteName[] = ["love", "happy", "wink", "proud", "surprised"];
 
 class Walker {
+  spec: MochiSpec;
   engine = new BotEngine();
   x = 0;
   target = 0;
@@ -353,7 +354,8 @@ class Walker {
   nextEvent = 2 + Math.random() * 4;
   waving = 0;
 
-  constructor(public spec: MochiSpec) {
+  constructor(spec: MochiSpec) {
+    this.spec = spec;
     const setAgent = (this.engine as { setAgent?: (id: string | null) => void }).setAgent;
     if (spec.agent && typeof setAgent === "function") {
       setAgent.call(this.engine, spec.agent);
