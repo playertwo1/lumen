@@ -12,7 +12,7 @@ import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
   adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas, planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar, recorrentesDeHoje, semLeituraDeTarefas,
-  type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
+  depoisDaTentativa, type Adiamento, type ContagemDoDia, type Cutucada, type Fala, type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
@@ -26,6 +26,7 @@ const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
 const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
+const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
 
 /** O dia em que cada checagem rodou pela última vez (id → aaaa-mm-dd). */
 function ultimasInstrucoes(): Record<string, string> {
@@ -34,6 +35,35 @@ function ultimasInstrucoes(): Record<string, string> {
     return raw && typeof raw === "object" ? raw : {};
   } catch {
     return {};
+  }
+}
+
+/** Tentativas que o armazenamento não aceitou: valem nesta sessão, para o mesmo disparo não chamar de novo. */
+const tentativasSemArmazenamento: Record<string, TentativaInstrucao> = {};
+
+/** As tentativas de hoje que esperam a vez (id → tentativa): as gravadas e as que só valem nesta sessão. */
+function tentativasInstrucoes(): Record<string, TentativaInstrucao> {
+  let gravadas: Record<string, TentativaInstrucao> = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(TENTATIVAS_KEY) ?? "{}");
+    gravadas = raw && typeof raw === "object" ? raw : {};
+  } catch {
+    // Sem armazenamento: só valem as desta sessão.
+  }
+  return { ...gravadas, ...tentativasSemArmazenamento };
+}
+
+function guardarTentativa(id: string, t: TentativaInstrucao | null) {
+  try {
+    const todas = tentativasInstrucoes();
+    if (t) todas[id] = t;
+    else delete todas[id];
+    localStorage.setItem(TENTATIVAS_KEY, JSON.stringify(todas));
+    delete tentativasSemArmazenamento[id];
+  } catch {
+    // Sem armazenamento: a tentativa vale nesta sessão, como se estivesse gravada; o disparo não chama de novo.
+    if (t) tentativasSemArmazenamento[id] = t;
+    else delete tentativasSemArmazenamento[id];
   }
 }
 
@@ -140,15 +170,24 @@ class FalasController {
       }
       return;
     }
-    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes())[0];
+    const tentativas = tentativasInstrucoes();
+    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes(), tentativas)[0];
     if (this.checking || !IS_TAURI || !devida) return;
     this.checking = true;
     try {
-      // Marca antes de chamar: uma volta seguinte no mesmo minuto não repete a chamada.
-      marcarInstrucao(devida.id, dayKey(now));
-      const dia = await this.lerDia();
-      const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
-      const r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+      // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
+      // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
+      let r: { fim: string; texto: string | null } | null = null;
+      try {
+        const dia = await this.lerDia();
+        const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
+        r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+      } catch {
+        // Uma leitura que quebrou conta como falha: espera e tenta de novo.
+      }
+      const proxima = depoisDaTentativa(r?.fim, tentativas[devida.id], now);
+      guardarTentativa(devida.id, proxima);
+      if (!proxima) marcarInstrucao(devida.id, dayKey(now));
       if (r?.fim !== "avisou" || !r.texto) return;
       const fala = falaDaInstrucao(r.texto);
       if (this.quiet()) this.show(host, fala);

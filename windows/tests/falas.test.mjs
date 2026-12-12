@@ -4,7 +4,7 @@ import {
   bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
   cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
   adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO, podeFalar, textoParaFalar,
-  agoraEmPalavras, falaDaInstrucao, instrucoesDevidas, retratoDoDia,
+  agoraEmPalavras, falaDaInstrucao, instrucoesDevidas, retratoDoDia, depoisDaTentativa, ESPERAS_INSTRUCAO_MIN,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
@@ -235,4 +235,30 @@ test("a fala da checagem leva o texto do modelo", () => {
   assert.equal(f.kind, "instrucao");
   assert.deepEqual(f.lines, ["O banco mandou o boleto que vence hoje."]);
   assert.deepEqual(f.actions, ["verDia", "depois"]);
+});
+
+test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o fim que encerra marca o dia (L-MB3)", () => {
+  const i = { id: "i1", texto: "Me avise do banco", hora: 8, minuto: 0, diasUteis: true, ligada: true };
+  const t0 = new Date(2026, 11, 10, 8, 0);
+  assert.deepEqual(ESPERAS_INSTRUCAO_MIN, [15, 30]);
+  // "pausada" e "sem_registro" não são falha temporária: encerram o dia, sem novas tentativas.
+  for (const fim of ["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota", "pausada", "sem_registro"]) {
+    assert.equal(depoisDaTentativa(fim, undefined, t0), null, fim);
+  }
+  for (const fim of ["falhou", "ocupado", null]) {
+    assert.notEqual(depoisDaTentativa(fim, undefined, t0), null, `${fim} tenta de novo`);
+  }
+  const t1 = depoisDaTentativa("falhou", undefined, t0);
+  assert.deepEqual(t1, { dia: "2026-12-10", n: 1, depoisMs: t0.getTime() + 15 * MIN });
+  assert.deepEqual(instrucoesDevidas([i], new Date(2026, 11, 10, 8, 14), {}, { i1: t1 }), [], "ainda na espera");
+  assert.equal(instrucoesDevidas([i], new Date(2026, 11, 10, 8, 15), {}, { i1: t1 }).length, 1);
+  const t15 = new Date(2026, 11, 10, 8, 15);
+  const t2 = depoisDaTentativa(null, t1, t15);
+  assert.deepEqual(t2, { dia: "2026-12-10", n: 2, depoisMs: t15.getTime() + 30 * MIN });
+  assert.equal(depoisDaTentativa("ocupado", t2, new Date(2026, 11, 10, 8, 45)), null, "a terceira tentativa encerra o dia");
+  // A janela de 1 h vale mesmo com uma tentativa pendente.
+  assert.deepEqual(instrucoesDevidas([i], new Date(2026, 11, 10, 9, 0), {}, { i1: { dia: "2026-12-10", n: 1, depoisMs: 0 } }), []);
+  // Uma tentativa de ontem não segura hoje.
+  assert.equal(instrucoesDevidas([i], new Date(2026, 11, 11, 8, 5), {}, { i1: { dia: "2026-12-10", n: 2, depoisMs: Date.now() * 2 } }).length, 1);
+  assert.deepEqual(depoisDaTentativa("sem_cerebro", { dia: "2026-12-09", n: 2, depoisMs: 0 }, t0)?.n, 1, "o dia novo começa do zero");
 });
