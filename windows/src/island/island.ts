@@ -233,7 +233,7 @@ export class Island {
   private islandPress: { x: number; y: number } | null = null;
   private islandDragging = false;
 
-  /** The next reveal from hidden makes no peek (music starting, as on macOS). */
+  /** The next reveal from hidden makes no sound: no peek (music starting, as on macOS) nor open. */
   private silentReveal = false;
 
   /** Drop sequence bookkeeping: last tick played, and whether the ✓ has fired. */
@@ -629,7 +629,7 @@ export class Island {
     const prev = State.mode;
     if (mode === prev) return;
     State.mode = mode;
-    if (mode === "expanded") Sound.play("open");
+    if (mode === "expanded" && !this.silentReveal) Sound.play("open");
     if (prev === "expanded") {
       Sound.play("close");
       // A folded card is still waiting: it keeps the island pinned.
@@ -939,8 +939,16 @@ export class Island {
    */
   eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
-    // Cutucada (falas do Lumen): abre a fala com Entrar; passado o teto do dia ou calada, o aviso de sempre.
-    if (Falas.cutucar(this, cutucadaCompromisso(event, Date.now()))) return;
+    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso);
+    // passado o teto do dia ou calada, o aviso de sempre.
+    this.silentReveal = true;
+    let abriu = false;
+    try {
+      abriu = Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
+    } finally {
+      this.silentReveal = false;
+    }
+    if (abriu) return;
     const minutes = Math.max(1, Math.ceil((event.startMs - Date.now()) / 60_000));
     if (State.mode === "hidden") this.revealSilently();
     this.pushCompactNotice(`Em ${minutes} min · ${event.title}`, "#F5A524", { kind: "view", view: "agenda" }, 12_000);
