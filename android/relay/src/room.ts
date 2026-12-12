@@ -46,6 +46,10 @@ export class Room extends DurableObject<Env> {
       const proof = parseMailboxJoinHeader(request.headers.get("X-Lumen-Join"));
       if (!action || !proof) return new Response(null, { status: 400 });
       const verifier = await joinVerifier(proof);
+      const live = this.live();
+      if (live.length > 0 && attachmentOf(live[0]).verifier !== verifier) {
+        return new Response(null, { status: 403 });
+      }
       const mailboxStore = new SqliteMailboxStorage(this.ctx.storage.sql);
       return handleMailboxHttp(request, action, verifier, mailboxStore, () => {
         for (const ws of this.ctx.getWebSockets()) {

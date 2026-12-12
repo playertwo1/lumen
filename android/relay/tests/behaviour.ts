@@ -320,6 +320,58 @@ export function behaviour(name: string, make: () => Promise<Harness>) {
         const wsAfter = await open(h, room, "phone", { proof: P1 });
         expect(await wsAfter.next()).toEqual({ kind: "close", code: 1008, reason: "revoked" });
       });
+
+      it("rejects mailbox HTTP requests with 403 when a live WebSocket holds a different join proof", async () => {
+        const wrongProof = proofOf(2);
+
+        // Scenario 1: revoke and all mailbox endpoints on a live room without mailbox_meta must return 403 and keep the live socket open.
+        const roomRevoke = randomRoom();
+        const pc1 = await open(h, roomRevoke, "pc", { proof: P1 });
+
+        expect((await h.http(`/v1/mailbox/${roomRevoke}/revoke`, "POST", { headers: hdrs(wrongProof) })).status).toBe(403);
+        expect(
+          (
+            await h.http(`/v1/mailbox/${roomRevoke}/messages?to=phone`, "POST", {
+              headers: hdrs(wrongProof),
+              body: new Uint8Array([1, 2, 3]),
+            })
+          ).status,
+        ).toBe(403);
+        expect((await h.http(`/v1/mailbox/${roomRevoke}/messages?for=phone&after=0`, "GET", { headers: hdrs(wrongProof) })).status).toBe(403);
+        expect(
+          (
+            await h.http(`/v1/mailbox/${roomRevoke}/ack?for=phone`, "POST", {
+              headers: hdrs(wrongProof),
+              body: JSON.stringify({ uptoSeq: 1 }),
+            })
+          ).status,
+        ).toBe(403);
+        expect((await h.http(`/v1/mailbox/${roomRevoke}/stats`, "GET", { headers: hdrs(wrongProof) })).status).toBe(403);
+
+        expect(await pc1.quiet(150)).toBe(true);
+
+        // Scenario 2: mismatched POST /messages cannot pin a rogue join_verifier; legitimate peer with P1 still connects and uses the room.
+        const roomHijack = randomRoom();
+        const pc2 = await open(h, roomHijack, "pc", { proof: P1 });
+        expect(
+          (
+            await h.http(`/v1/mailbox/${roomHijack}/messages?to=phone`, "POST", {
+              headers: hdrs(wrongProof),
+              body: new TextEncoder().encode("inert-marker"),
+            })
+          ).status,
+        ).toBe(403);
+        expect(await pc2.quiet(150)).toBe(true);
+
+        const phone2 = await open(h, roomHijack, "phone", { proof: P1 });
+        expect(await pc2.next()).toEqual({ kind: "text", data: '{"peer":"online"}' });
+        expect(await phone2.next()).toEqual({ kind: "text", data: '{"peer":"online"}' });
+        pc2.send(new Uint8Array([42]));
+        expect(await phone2.next()).toEqual({ kind: "binary", data: new Uint8Array([42]) });
+
+        // Legitimate peer with matching proof still has full mailbox access.
+        expect((await h.http(`/v1/mailbox/${roomHijack}/stats`, "GET", { headers: hdrs(P1) })).status).toBe(200);
+      });
     });
   });
 }
