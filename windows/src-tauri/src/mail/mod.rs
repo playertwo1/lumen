@@ -17,6 +17,7 @@ pub mod cartoes;
 pub mod classify;
 pub mod limpeza;
 pub mod mailcraft;
+pub mod nativo;
 pub mod outlook;
 pub mod painel;
 pub mod pdf;
@@ -413,7 +414,7 @@ pub async fn mail_search(query: String, filter: Filter) -> Result<Vec<Message>, 
 /// A message's text (1,200 characters) and attachments, for the card.
 #[tauri::command]
 pub async fn mail_detail(message: Message) -> Result<Detail, String> {
-    if message.store_id == "mailcraft" {
+    if mailcraft::via_api(&message.store_id) {
         let backend = active_backend();
         let d = mailcraft::message_detail(&backend, &message.entry_id, 1200).await?;
         return Ok(Detail { text: d.text, attachments: d.attachments });
@@ -424,11 +425,13 @@ pub async fn mail_detail(message: Message) -> Result<Detail, String> {
 /// Opens the message (or prepares a reply draft without sending).
 #[tauri::command]
 pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
-    if message.store_id == "mailcraft" {
+    if mailcraft::via_api(&message.store_id) {
         if !reply {
             // Mostra a mensagem no MailCraft e traz a janela dele para a frente (o usuário clicou em Abrir).
             mailcraft::reveal(&active_backend(), &message.entry_id).await?;
-            let _ = tokio::task::spawn_blocking(|| crate::platform::focus_app("mailcraft.exe")).await;
+            if !nativo::e_nativo(&message.entry_id) {
+                let _ = tokio::task::spawn_blocking(|| crate::platform::focus_app("mailcraft.exe")).await;
+            }
             return Ok(());
         }
         let backend = active_backend();
@@ -483,7 +486,7 @@ pub async fn mail_draft(path: String) -> Result<(), String> {
 /// An action on a message, from the user's click in the card.
 #[tauri::command]
 pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<(), String> {
-    if message.store_id == "mailcraft" {
+    if mailcraft::via_api(&message.store_id) {
         let backend = active_backend();
         match kind.as_str() {
             "read" => {
@@ -612,6 +615,11 @@ pub async fn mail_test_connection(config: Option<mailcraft::BackendConfig>) -> m
 pub fn open_mail_client_sync(backend: &str, port: u16) -> bool {
     if backend == "outlook" {
         return crate::platform::open_outlook_app();
+    }
+    if backend == "nativo" {
+        // Contas conectadas: não há programa para abrir; o Outlook na web.
+        crate::platform::open_url("https://outlook.live.com/mail/");
+        return true;
     }
     if crate::platform::focus_app("mailcraft.exe") {
         return true;
@@ -1042,7 +1050,7 @@ pub fn mail_journal_clear() {
 pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
     let _operation = quadro::CLEANUP_LOCK.try_lock().map_err(|_| "Aguarde a operação de limpeza em andamento.".to_string())?;
     let entry = rt().store.journal.iter().find(|e| e.id == id && !e.undone).cloned().ok_or("not found")?;
-    if entry.store_id == "mailcraft" {
+    if mailcraft::via_api(&entry.store_id) {
         // Uma mensagem arquivada pelo MailCraft (J3.3): volta para a Entrada da conta dela.
         let backend = active_backend();
         if entry.batch.is_some() {
