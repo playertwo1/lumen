@@ -547,3 +547,20 @@ export function splitReceipt(markdown: string): { text: string; lines: ReceiptLi
   }).replace(/```lumen-recibo[\s\S]*$/, "").replace(/\n{3,}/g, "\n\n").trim();
   return { text, lines };
 }
+
+let activeTaskReminder: TaskReminderPayload | null = null;
+const taskReminderListeners = new Set<() => void>();
+
+export function setActiveTaskReminder(payload: TaskReminderPayload) {
+  activeTaskReminder = payload;
+  taskReminderListeners.forEach((fn) => fn());
+}
+
+export function getActiveTaskReminder(): TaskReminderPayload | null {
+  return activeTaskReminder;
+}
+
+export function onActiveTaskReminder(fn: () => void): () => void {
+  taskReminderListeners.add(fn);
+  return () => taskReminderListeners.delete(fn);
+}
