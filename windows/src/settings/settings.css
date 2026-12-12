@@ -1,3 +1,5 @@
+@import "../focus-tokens.css";
+
 /* Settings window — same palette as the island, laid out as a normal window. */
 
 :root {
@@ -211,9 +213,10 @@ input::placeholder {
   color: var(--dim-2);
 }
 
-input:focus,
+input[type="number"]:focus,
+input[type="text"]:focus,
+input[type="password"]:focus,
 select:focus {
-  outline: none;
   border-color: rgba(255, 255, 255, 0.28);
 }
 
@@ -299,11 +302,6 @@ select option {
    itself is unchanged. */
 .color-dot {
   cursor: pointer;
-}
-
-.color-dot:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 2px;
 }
 
 .palette {
