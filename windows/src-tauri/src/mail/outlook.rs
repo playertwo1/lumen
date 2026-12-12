@@ -314,12 +314,33 @@ pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, onl
             r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
 $dir = [string]$inputData.folder
 $null = New-Item -ItemType Directory -Force -Path $dir
+$fullDir = [System.IO.Path]::GetFullPath($dir)
+$fullDirWithSep = if ($fullDir.EndsWith('\')) { $fullDir } else { $fullDir + '\' }
+$used = @{}
 $saved = @()
 foreach ($a in $i.Attachments) {
-  if ($null -eq $inputData.only -or $a.FileName -eq [string]$inputData.only) {
-    $a.SaveAsFile((Join-Path $dir $a.FileName))
-    $saved += [string]$a.FileName
+  if ($null -ne $inputData.only -and $a.FileName -ne [string]$inputData.only) { continue }
+  try { $leaf = [System.IO.Path]::GetFileName([string]$a.FileName) } catch { continue }
+  if ([string]::IsNullOrWhiteSpace($leaf)) { continue }
+  $leaf = $leaf.TrimEnd(' ', '.')
+  if ([string]::IsNullOrWhiteSpace($leaf) -or $leaf -eq '.' -or $leaf -eq '..') { continue }
+  if ($leaf -match '[\\/:\x00-\x1F\x7F]') { continue }
+  $baseName = ($leaf -split '\.', 2)[0].TrimEnd(' ')
+  if ($baseName -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { continue }
+  $stem = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+  $ext = [System.IO.Path]::GetExtension($leaf)
+  $candidate = $leaf
+  $idx = 2
+  while ($used.ContainsKey($candidate)) {
+    $candidate = if ([string]::IsNullOrEmpty($stem)) { "$ext ($idx)" } else { "$stem ($idx)$ext" }
+    $idx++
   }
+  $leaf = $candidate
+  $dest = [System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))
+  if (-not $dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+  $a.SaveAsFile($dest)
+  $used[$leaf] = $true
+  $saved += $leaf
 }
 [pscustomobject]@{ saved = @($saved) } | ConvertTo-Json -Depth 3 -Compress"#,
         ),
@@ -617,7 +638,7 @@ mod tests {
         assert!(r_none_p["replyBody"].is_null());
 
         let (save_s, save_p) = save_attachments_script("E", "S", "C:\\t", Some("plans.pdf"));
-        assert!(save_s.contains("$a.FileName -eq [string]$inputData.only"));
+        assert!(save_s.contains("$a.FileName -ne [string]$inputData.only"));
         assert_eq!(save_p["folder"], "C:\\t");
         assert_eq!(save_p["only"], "plans.pdf");
     }
@@ -670,6 +691,28 @@ mod tests {
             send_script(&["a@b.c".into()], &[], "s", "b", &[]).0,
             send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec).0
         );
+    }
+
+    #[test]
+    fn save_attachments_script_sanitizes_filenames_and_checks_containment() {
+        let (s, _) = save_attachments_script("E", "S", "C:\\t", None);
+        assert!(s.contains("[System.IO.Path]::GetFullPath($dir)"));
+        assert!(s.contains("[System.IO.Path]::GetFileName([string]$a.FileName)"));
+        assert!(s.contains("$leaf -eq '.' -or $leaf -eq '..'"));
+        assert!(s.contains(r"$leaf -match '[\\/:\x00-\x1F\x7F]'"));
+        assert!(s.contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"));
+        assert!(s.contains("[System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))"));
+        assert!(s.contains("$dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)"));
+        assert!(s.contains("$a.SaveAsFile($dest)"));
+        assert!(s.contains("$saved += $leaf"));
+        assert!(!s.contains("Join-Path $dir $a.FileName"));
+        assert!(!s.contains("$saved += [string]$a.FileName"));
+        assert!(s.contains("while ($used.ContainsKey($candidate))"));
+        assert!(s.contains("$a.FileName -ne [string]$inputData.only"));
+
+        let (only_s, only_p) = save_attachments_script("E", "S", "C:\\t", Some("plan 'été'.pdf"));
+        assert!(!only_s.contains("plan"));
+        assert_eq!(only_p["only"], "plan 'été'.pdf");
     }
 
     #[test]
