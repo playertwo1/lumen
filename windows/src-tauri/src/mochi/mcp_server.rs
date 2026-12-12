@@ -71,6 +71,7 @@ impl Drop for McpActiveRunGuard<'_> {
 /// Handle de ciclo de vida do servidor MCP local.
 #[derive(Debug)]
 pub struct McpServerHandle {
+    #[cfg(test)]
     port: u16,
     endpoint_path: PathBuf,
     shutdown_tx: watch::Sender<bool>,
@@ -93,6 +94,7 @@ impl McpServerHandle {
     }
 
     /// Inicia o servidor com um `ApprovalRequester` explícito (isolando testes unitários da UI Tauri).
+    #[cfg(test)]
     pub async fn start_with_requester(
         runtime: MochiRuntime,
         requester: Arc<dyn ApprovalRequester>,
@@ -148,6 +150,7 @@ impl McpServerHandle {
         ));
 
         Ok(Self {
+            #[cfg(test)]
             port,
             endpoint_path,
             shutdown_tx,
@@ -156,6 +159,7 @@ impl McpServerHandle {
         })
     }
 
+    #[cfg(test)]
     pub fn port(&self) -> u16 {
         self.port
     }

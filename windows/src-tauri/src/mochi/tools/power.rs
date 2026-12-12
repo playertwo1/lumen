@@ -11,6 +11,7 @@ use crate::mochi::registry::{Availability, RiskLevel, ToolContext, ToolDefinitio
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// `ERROR_NOT_SUPPORTED`: código devolvido fora do Windows e nos testes, onde nada é chamado.
+#[cfg(not(all(windows, not(test))))]
 const SEM_BACKEND: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

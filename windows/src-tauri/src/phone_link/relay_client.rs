@@ -241,50 +241,30 @@ pub async fn revoke_mailbox(target: &Target, creds: &Credentials) -> Result<u16,
 
 const MAILBOX_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailboxPostOutcome {
-    pub seq: u64,
-    pub id: String,
-    pub duplicate: bool,
-}
+pub struct MailboxPostOutcome;
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailboxEnvelopeItem {
     pub seq: u64,
-    pub id: String,
-    pub created_at: u64,
-    pub size_bytes: usize,
     pub payload: Vec<u8>,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailboxListResponse {
     pub messages: Vec<MailboxEnvelopeItem>,
-    pub latest_seq: u64,
     pub pending_count: u64,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailboxAckResponse {
-    pub acked_upto: u64,
-    pub deleted: u64,
-    pub remaining: u64,
-}
+pub struct MailboxAckResponse;
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailboxStatsResponse {
-    pub pending_pc: u64,
     pub pending_phone: u64,
-    pub stored_bytes: u64,
     pub revoked: bool,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MailboxHttpError {
     Unauthorized,
@@ -316,21 +296,24 @@ impl std::error::Error for MailboxHttpError {}
 
 #[derive(Deserialize)]
 struct RawPostOutcome {
-    seq: u64,
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    duplicate: Option<bool>,
+    #[serde(rename = "seq")]
+    _seq: u64,
+    #[serde(default, rename = "id")]
+    _id: Option<String>,
+    #[serde(default, rename = "duplicate")]
+    _duplicate: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawEnvelopeItem {
     seq: u64,
-    #[serde(default)]
-    id: Option<String>,
-    created_at: u64,
-    size_bytes: usize,
+    #[serde(default, rename = "id")]
+    _id: Option<String>,
+    #[serde(rename = "createdAt")]
+    _created_at: u64,
+    #[serde(rename = "sizeBytes")]
+    _size_bytes: usize,
     payload_b64: String,
 }
 
@@ -338,7 +321,8 @@ struct RawEnvelopeItem {
 #[serde(rename_all = "camelCase")]
 struct RawListResponse {
     messages: Vec<RawEnvelopeItem>,
-    latest_seq: u64,
+    #[serde(rename = "latestSeq")]
+    _latest_seq: u64,
     pending_count: u64,
 }
 
@@ -351,17 +335,22 @@ struct AckRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawAckResponse {
-    acked_upto: u64,
-    deleted: u64,
-    remaining: u64,
+    #[serde(rename = "ackedUpto")]
+    _acked_upto: u64,
+    #[serde(rename = "deleted")]
+    _deleted: u64,
+    #[serde(rename = "remaining")]
+    _remaining: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawStatsResponse {
-    pending_pc: u64,
+    #[serde(rename = "pendingPc")]
+    _pending_pc: u64,
     pending_phone: u64,
-    stored_bytes: u64,
+    #[serde(rename = "storedBytes")]
+    _stored_bytes: u64,
     revoked: bool,
 }
 
@@ -445,7 +434,6 @@ fn block_on_mailbox<T: Send>(
 }
 
 /// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`), async variant.
-#[allow(dead_code)]
 pub async fn mailbox_post_async(
     target: &Target,
     creds: &Credentials,
@@ -464,17 +452,11 @@ pub async fn mailbox_post_async(
         .header("X-Lumen-Msg-Id", msg_id)
         .body(body.to_vec());
     let resp = send_mailbox_request(req).await?;
-    let status = resp.status().as_u16();
-    let raw: RawPostOutcome = read_mailbox_json(resp).await?;
-    Ok(MailboxPostOutcome {
-        seq: raw.seq,
-        id: raw.id.unwrap_or_default(),
-        duplicate: raw.duplicate.unwrap_or(status == 200),
-    })
+    let _: RawPostOutcome = read_mailbox_json(resp).await?;
+    Ok(MailboxPostOutcome)
 }
 
 /// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`).
-#[allow(dead_code)]
 pub fn mailbox_post(
     target: &Target,
     creds: &Credentials,
@@ -486,7 +468,6 @@ pub fn mailbox_post(
 }
 
 /// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`), async variant.
-#[allow(dead_code)]
 pub async fn mailbox_list_async(
     target: &Target,
     creds: &Credentials,
@@ -512,21 +493,16 @@ pub async fn mailbox_list_async(
             .map_err(|_| MailboxHttpError::Transport("invalid mailbox payload".to_string()))?;
         messages.push(MailboxEnvelopeItem {
             seq: item.seq,
-            id: item.id.unwrap_or_default(),
-            created_at: item.created_at,
-            size_bytes: item.size_bytes,
             payload,
         });
     }
     Ok(MailboxListResponse {
         messages,
-        latest_seq: raw.latest_seq,
         pending_count: raw.pending_count,
     })
 }
 
 /// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`).
-#[allow(dead_code)]
 pub fn mailbox_list(
     target: &Target,
     creds: &Credentials,
@@ -540,7 +516,6 @@ pub fn mailbox_list(
 }
 
 /// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`), async variant.
-#[allow(dead_code)]
 pub async fn mailbox_ack_async(
     target: &Target,
     creds: &Credentials,
@@ -556,16 +531,11 @@ pub async fn mailbox_ack_async(
     let req =
         apply_mailbox_auth(mailbox_client()?.post(&url), creds).json(&AckRequest { upto_seq });
     let resp = send_mailbox_request(req).await?;
-    let raw: RawAckResponse = read_mailbox_json(resp).await?;
-    Ok(MailboxAckResponse {
-        acked_upto: raw.acked_upto,
-        deleted: raw.deleted,
-        remaining: raw.remaining,
-    })
+    let _: RawAckResponse = read_mailbox_json(resp).await?;
+    Ok(MailboxAckResponse)
 }
 
 /// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`).
-#[allow(dead_code)]
 pub fn mailbox_ack(
     target: &Target,
     creds: &Credentials,
@@ -576,7 +546,6 @@ pub fn mailbox_ack(
 }
 
 /// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`), async variant.
-#[allow(dead_code)]
 pub async fn mailbox_stats_async(
     target: &Target,
     creds: &Credentials,
@@ -586,15 +555,12 @@ pub async fn mailbox_stats_async(
     let resp = send_mailbox_request(req).await?;
     let raw: RawStatsResponse = read_mailbox_json(resp).await?;
     Ok(MailboxStatsResponse {
-        pending_pc: raw.pending_pc,
         pending_phone: raw.pending_phone,
-        stored_bytes: raw.stored_bytes,
         revoked: raw.revoked,
     })
 }
 
 /// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`).
-#[allow(dead_code)]
 pub fn mailbox_stats(
     target: &Target,
     creds: &Credentials,
@@ -1907,27 +1873,11 @@ mod tests {
             ),
         ]);
 
-        let first =
-            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
-        assert_eq!(
-            first,
-            MailboxPostOutcome {
-                seq: 1,
-                id: "msg-0001".into(),
-                duplicate: false
-            }
-        );
+        let first = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        assert_eq!(first, MailboxPostOutcome);
 
-        let second =
-            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
-        assert_eq!(
-            second,
-            MailboxPostOutcome {
-                seq: 1,
-                id: "msg-0001".into(),
-                duplicate: true
-            }
-        );
+        let second = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        assert_eq!(second, MailboxPostOutcome);
 
         server.join().unwrap();
         for cap in [rx.recv().unwrap(), rx.recv().unwrap()] {
@@ -1995,20 +1945,13 @@ mod tests {
                 messages: vec![
                     MailboxEnvelopeItem {
                         seq: 8,
-                        id: "msg-0008".into(),
-                        created_at: 1700000001000,
-                        size_bytes: raw_a.len(),
                         payload: raw_a,
                     },
                     MailboxEnvelopeItem {
                         seq: 9,
-                        id: String::new(),
-                        created_at: 1700000002000,
-                        size_bytes: raw_b.len(),
                         payload: raw_b,
                     },
                 ],
-                latest_seq: 9,
                 pending_count: 2,
             }
         );
@@ -2052,25 +1995,10 @@ mod tests {
         ]);
 
         let ack = mailbox_ack(&target, &creds, MailboxRole::Pc, 12).unwrap();
-        assert_eq!(
-            ack,
-            MailboxAckResponse {
-                acked_upto: 12,
-                deleted: 3,
-                remaining: 1
-            }
-        );
+        assert_eq!(ack, MailboxAckResponse);
 
         let stats = mailbox_stats(&target, &creds).unwrap();
-        assert_eq!(
-            stats,
-            MailboxStatsResponse {
-                pending_pc: 1,
-                pending_phone: 4,
-                stored_bytes: 4096,
-                revoked: false
-            }
-        );
+        assert_eq!(stats, MailboxStatsResponse { pending_phone: 4, revoked: false });
 
         server.join().unwrap();
         let ack_cap = rx.recv().unwrap();
@@ -2188,12 +2116,9 @@ mod tests {
         ]);
 
         block_on(async {
-            let posted =
-                mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
-            assert_eq!(posted.seq, 1);
-            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50)
-                .await
-                .unwrap();
+            let posted = mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
+            assert_eq!(posted, MailboxPostOutcome);
+            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50).await.unwrap();
             assert_eq!(listed.messages.len(), 1);
             let opened = crypto::open_mailbox(
                 &km,

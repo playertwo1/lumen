@@ -139,8 +139,10 @@ fn run_os(op: Op) -> Result<Value, ToolError> {
 }
 
 /// Fora do Windows e nos testes: não há endpoint, e nada é tocado.
+#[cfg(not(all(windows, not(test))))]
 struct SemDispositivo;
 
+#[cfg(not(all(windows, not(test))))]
 impl AudioBackend for SemDispositivo {
     fn read(&self) -> Result<Option<Reading>, String> {
         Ok(None)

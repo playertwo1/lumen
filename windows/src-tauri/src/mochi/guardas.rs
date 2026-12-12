@@ -173,11 +173,6 @@ impl Guardas {
         self.rodadas += 1;
         (self.rodadas > teto).then_some(Parada::Rodadas)
     }
-
-    #[allow(dead_code)]
-    pub fn rodadas(&self) -> usize {
-        self.rodadas
-    }
 }
 
 /// O que o modelo lê no lugar da segunda execução: o texto do resultado, sem as tags e sem `<`.
@@ -217,11 +212,6 @@ impl Prazo {
                 pausado: Duration::ZERO,
             }),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn total(&self) -> Duration {
-        self.total
     }
 
     pub fn pausar(&self) {

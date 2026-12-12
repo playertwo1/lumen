@@ -18,13 +18,11 @@ use super::MochiRuntime;
 
 /// Solicitante de aprovação humana conectado ao canal da ilha (`crate::pipe`).
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct TauriApprovalRequester {
     pub app: AppHandle,
     run_binding: Option<(MochiRuntime, u64)>,
 }
 
-#[allow(dead_code)]
 impl TauriApprovalRequester {
     pub fn new(app: AppHandle) -> Self {
         Self {
@@ -114,7 +112,6 @@ pub(crate) async fn await_pipe_reply(
     }
 }
 
-#[allow(dead_code)]
 struct PendingCleanupGuard {
     app: AppHandle,
     request_id: String,
@@ -122,7 +119,6 @@ struct PendingCleanupGuard {
     armed: bool,
 }
 
-#[allow(dead_code)]
 impl PendingCleanupGuard {
     fn new(app: AppHandle, request_id: String, run_binding: Option<(MochiRuntime, u64)>) -> Self {
         Self {
@@ -150,7 +146,6 @@ impl Drop for PendingCleanupGuard {
 }
 
 /// Solicita aprovação humana pela ilha e aguarda resposta sem bloquear se o pedido for cancelado.
-#[allow(dead_code)]
 pub async fn request_mochi_approval(
     app: &AppHandle,
     prompt: ApprovalPromptRequest,
@@ -158,7 +153,6 @@ pub async fn request_mochi_approval(
     request_mochi_approval_for_run(app, prompt, None).await
 }
 
-#[allow(dead_code)]
 async fn request_mochi_approval_for_run(
     app: &AppHandle,
     prompt: ApprovalPromptRequest,
