@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
   cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
-  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO,
+  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO, podeFalar, textoParaFalar,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
@@ -179,4 +179,14 @@ test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
   assert.deepEqual(adiadas(3, 0), { kind: "adiadas", title: "Até amanhã!", lines: ["3 tarefas foram para amanhã."], actions: ["desfazer", "depois"] });
   assert.deepEqual(adiadas(1, 1).lines, ["1 tarefa foi para amanhã.", "1 não deu para adiar; veja em Meu dia."]);
   assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
+});
+
+test("ler em voz alta: só ligado, das 7h às 22h, e nunca o Até amanhã", () => {
+  const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)] });
+  assert.equal(textoParaFalar(f), "Bom dia! Às 10:00, Revisão.");
+  assert.equal(podeFalar(false, f, NOW), false);
+  assert.equal(podeFalar(true, f, NOW), true);
+  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 6, 59)), false);
+  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 22, 0)), false);
+  assert.equal(podeFalar(true, adiadas(2, 0), NOW), false);
 });

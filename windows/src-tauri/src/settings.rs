@@ -161,6 +161,8 @@ pub struct Settings {
     pub fala_fechar_dia: bool,
     /// A hora (15 a 21) a partir da qual o fechar o dia sai; a ilha trata qualquer outra como 18.
     pub fala_fechar_dia_hora: u8,
+    /// Ler as falas em voz alta (voice::voice_say_fala). Desligado por padrão.
+    pub fala_voz: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -250,6 +252,7 @@ impl Default for Settings {
             fala_caladas: BTreeMap::new(),
             fala_fechar_dia: true,
             fala_fechar_dia_hora: 18,
+            fala_voz: false,
         }
     }
 }
@@ -580,7 +583,8 @@ mod tests {
   "falaCutucadas": false,
   "falaCaladas": { "conversa": 1765000000000 },
   "falaFecharDia": false,
-  "falaFecharDiaHora": 17
+  "falaFecharDiaHora": 17,
+  "falaVoz": true
 }"##;
 
     fn custom() -> Value {
@@ -1134,6 +1138,7 @@ mod tests {
                 "falaCaladas",
                 "falaFecharDia",
                 "falaFecharDiaHora",
+                "falaVoz",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
