@@ -38,6 +38,27 @@ body.hub-window {
   overflow: hidden;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+:where(body.hub-window button) {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+:where(body.hub-window button:disabled) {
+  cursor: default;
+}
+
+:where(body.hub-window select option) {
+  background-color: var(--hub-field);
+  color: var(--hub-text);
+}
+
 body.hub-window ::selection {
   background: rgba(233, 154, 61, 0.28);
   color: var(--hub-text);
@@ -150,18 +171,11 @@ body.hub-window ::selection {
   padding: 0;
 }
 
-/* The window's text fields (settings.css, input[type="text"]) weigh more than
-   one class and drew a second box inside this one: the field is the box. */
-.hub-search .hub-search-input,
-.hub-search .hub-search-input:focus {
+.hub-search-input:focus {
   border: 0;
   background: transparent;
   box-shadow: none;
   outline: none;
-  height: auto;
-  padding: 0;
-  margin: 0;
-  border-radius: 0;
 }
 
 .hub-search-input::placeholder {
@@ -4571,8 +4585,8 @@ button.hub-icon.tasks-cal-close {
   font: 500 13px/1.4 var(--font);
 }
 
-.hub-page #settings-root [hidden] {
-  display: none !important;
+.hub-page #settings-root .row > label:not(:empty) {
+  margin-inline-end: auto;
 }
 
 .hub-page #settings-root button {
@@ -4633,7 +4647,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-page #settings-root button.switch.on {
-  background: var(--hub-green);
+  background: var(--hub-accent);
 }
 
 .hub-page #settings-root button.switch:active:not(:disabled) {
