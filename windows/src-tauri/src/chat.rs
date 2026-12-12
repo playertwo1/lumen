@@ -119,16 +119,17 @@ impl Chat {
 
 /// Mochi's instructions. Greets the user by their first name when the account
 /// has one worth using (identity.rs), and only claims web search where the
-/// provider runs it (Claude). Adds today's date, and the user's location when
+/// provider runs it (Claude). Adds the local date, weekday, time and UTC offset
+/// (so "in 2 hours" and "on Friday" land right), and the user's location when
 /// they have saved one in Settings → Chat.
 pub fn system_prompt(web_search: bool) -> String {
-    let today = crate::platform::local_time();
+    let now = crate::platform::local_time();
+    let offset = utc_offset_minutes(&now, unix_now_secs());
     let location = location_line(&crate::settings::load().chat_location);
     let base = with_date_and_location(
         system_prompt_for(crate::identity::first_name(), web_search),
-        today.year,
-        today.month,
-        today.day,
+        &now,
+        offset,
         location.as_deref(),
     );
     // The chat's Mail switch is on for this turn: how to write a mail plan.
@@ -150,8 +151,53 @@ pub(crate) fn system_prompt_with_appendix(web_search: bool, appendix: Option<&st
     base
 }
 
-fn with_date_and_location(base: String, year: u32, month: u32, day: u32, location: Option<&str>) -> String {
-    let mut prompt = format!("{base} Today's date: {year:04}-{month:02}-{day:02}.");
+const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/// Days since 1970-01-01 of a calendar date (proleptic Gregorian).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    crate::tasks::model::days_from_civil(year, month, day)
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The offset of the OS local time from UTC, rounded to a quarter hour (the
+/// two clocks are read a moment apart). None when it makes no sense (±14 h).
+fn utc_offset_minutes(local: &crate::platform::LocalTime, utc_secs: i64) -> Option<i64> {
+    let local_secs = days_from_civil(local.year.into(), local.month.into(), local.day.into()) * 86_400
+        + i64::from(local.hour) * 3600
+        + i64::from(local.minute) * 60
+        + i64::from(local.second);
+    let minutes = ((local_secs - utc_secs) as f64 / 900.0).round() as i64 * 15;
+    (minutes.abs() <= 14 * 60).then_some(minutes)
+}
+
+fn with_date_and_location(
+    base: String,
+    now: &crate::platform::LocalTime,
+    offset_minutes: Option<i64>,
+    location: Option<&str>,
+) -> String {
+    let days = days_from_civil(now.year.into(), now.month.into(), now.day.into());
+    // 1970-01-01 was a Thursday.
+    let weekday = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
+    let zone = match offset_minutes {
+        Some(m) => {
+            let sign = if m < 0 { '-' } else { '+' };
+            format!(" (UTC{sign}{:02}:{:02})", m.abs() / 60, m.abs() % 60)
+        }
+        None => String::new(),
+    };
+    let mut prompt = format!(
+        "{base} Right now it is {weekday}, {:04}-{:02}-{:02} {:02}:{:02}{zone}, the user's local time: \
+use it for relative dates and times (\"in 2 hours\", \"on Friday\", \"tomorrow\"). \
+Never say you created a task, reminder or event unless a tool confirmed it.",
+        now.year, now.month, now.day, now.hour, now.minute
+    );
     if let Some(location) = location {
         prompt.push_str(&format!(" The user's location: {location}."));
     }
@@ -716,13 +762,43 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_carries_today_and_the_location_only_when_there_is_one() {
+    fn the_prompt_carries_the_local_time_and_the_location_only_when_there_is_one() {
         let base = system_prompt_for(None, true);
+        let at = |year, month, day, hour, minute| crate::platform::LocalTime { year, month, day, hour, minute, second: 0 };
+        let rule = "the user's local time: use it for relative dates and times (\"in 2 hours\", \"on Friday\", \"tomorrow\"). \
+Never say you created a task, reminder or event unless a tool confirmed it.";
         assert_eq!(
-            with_date_and_location(base.clone(), 2026, 1, 2, Some("Cidade Exemplo, EX")),
-            format!("{base} Today's date: 2026-01-02. The user's location: Cidade Exemplo, EX.")
+            with_date_and_location(base.clone(), &at(2026, 1, 2, 9, 5), Some(-180), Some("Cidade Exemplo, EX")),
+            format!("{base} Right now it is Friday, 2026-01-02 09:05 (UTC-03:00), {rule} The user's location: Cidade Exemplo, EX.")
         );
-        assert_eq!(with_date_and_location(base.clone(), 2026, 11, 14, None), format!("{base} Today's date: 2026-11-14."));
+        // Thursday night: "Friday" is tomorrow, and the weekday says so.
+        assert_eq!(
+            with_date_and_location(base.clone(), &at(2026, 12, 10, 23, 59), Some(-180), None),
+            format!("{base} Right now it is Thursday, 2026-12-10 23:59 (UTC-03:00), {rule}")
+        );
+        // Past midnight the date and the weekday turn together.
+        assert_eq!(
+            with_date_and_location(base.clone(), &at(2026, 12, 11, 0, 0), Some(330), None),
+            format!("{base} Right now it is Friday, 2026-12-11 00:00 (UTC+05:30), {rule}")
+        );
+        assert_eq!(
+            with_date_and_location(base.clone(), &at(2026, 11, 14, 12, 0), None, None),
+            format!("{base} Right now it is Saturday, 2026-11-14 12:00, {rule}")
+        );
+    }
+
+    #[test]
+    fn the_offset_comes_from_the_two_clocks() {
+        let at = |year, month, day, hour, minute, second| crate::platform::LocalTime { year, month, day, hour, minute, second };
+        // 2026-12-11 03:00:00 UTC.
+        let utc = days_from_civil(2026, 12, 11) * 86_400 + 3 * 3600;
+        // São Paulo at midnight, with the local clock read a moment after or before.
+        assert_eq!(utc_offset_minutes(&at(2026, 12, 11, 0, 0, 2), utc), Some(-180));
+        assert_eq!(utc_offset_minutes(&at(2026, 12, 10, 23, 59, 58), utc), Some(-180));
+        assert_eq!(utc_offset_minutes(&at(2026, 12, 11, 8, 30, 0), utc), Some(330));
+        assert_eq!(utc_offset_minutes(&at(2026, 12, 11, 3, 0, 0), utc), Some(0));
+        // A clock gone wild gives no offset rather than a wrong one.
+        assert_eq!(utc_offset_minutes(&at(2027, 1, 1, 0, 0, 0), utc), None);
     }
 
     #[test]

@@ -1114,7 +1114,10 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as del
     on: { usage_today: uso, agent_usage_read: () => historico() },
   });
   const now = Date.now();
-  State.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 }, sevenDay: { usedPct: 71, resetsAt: now + 3 * 86_400_000 } };
+  // A semana renova na próxima segunda (o rótulo semanal é o dia da semana), qualquer que seja o dia do teste.
+  let weekReset = now + 86_400_000;
+  while (new Date(weekReset).getDay() !== 1) weekReset += 86_400_000;
+  State.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 }, sevenDay: { usedPct: 71, resetsAt: weekReset } };
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
