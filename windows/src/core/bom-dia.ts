@@ -3,7 +3,7 @@
 // momentos: a saudação de abertura acabar ou a ilha acordar do escondido. Nada aqui roda num timer.
 // O dia em que ele saiu fica no armazenamento da janela da ilha; perdê-lo só repete o bom dia uma vez.
 
-import { IS_TAURI, TasksBridge } from "./bridge";
+import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
@@ -11,6 +11,8 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import { bomDia, bomDiaDevido, type Fala } from "./falas";
+import { popAllowed } from "./music";
+import { LUMEN_WINDOWS } from "../i18n/i18n";
 
 export interface FalaHost {
   alert(view: IslandViewName): void;
@@ -46,10 +48,13 @@ class FalasController {
 
   async checkBomDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
-    // O relógio primeiro: no resto do dia é só isto que roda.
-    if (this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
+    // O relógio primeiro: no resto do dia é só isto que roda. O bom dia é do Lumen (o Coucou não tem).
+    if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
     this.checking = true;
     try {
+      // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
+      // Quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
+      if ((await Bridge.proativoEmSilencio()) !== false) return;
       if (!IlhaInfo.loaded) await IlhaInfo.refresh();
       const [snap, board] = await Promise.all([TasksBridge.state(), PainelBridge.board()]);
       const cards = board.ok ? board.value : null;
@@ -62,6 +67,8 @@ class FalasController {
         unreadMail: mail ? unreadMails(mail, mailCards(cards)).length : null,
         showNames: s.falaNomes ?? false,
       });
+      // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
+      if (!fala) return;
       const day = dayKey(now);
       window.setTimeout(() => {
         // O dono pode ter começado algo nesse meio-tempo, ou outra volta já ter mostrado.
@@ -83,6 +90,8 @@ class FalasController {
 
   private quiet(): boolean {
     if (State.paused || State.pendingApproval) return false;
+    // "Só avisos importantes" segura a fala (ela é automática): o dia só conta quando ela aparece.
+    if (!popAllowed(State.quietApp, "fala")) return false;
     return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
   }
 }

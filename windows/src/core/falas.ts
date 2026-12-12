@@ -87,8 +87,12 @@ function linhaConversas(waiting: KanbanCard[] | null, unreadMail: number | null,
   return parts.length > 0 ? `${parts.join(", ")}.` : null;
 }
 
-/** O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso. */
-export function bomDia(e: BomDiaEntrada): Fala {
+/**
+ * O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso.
+ * `null` quando nenhuma fonte foi lida: não há o que dizer, e o dia fica por marcar.
+ */
+export function bomDia(e: BomDiaEntrada): Fala | null {
+  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null) return null;
   const lines = [
     e.events ? linhaAgenda(e.events, e.now) : null,
     e.tasks ? linhaTarefas(e.tasks, e.now) : null,

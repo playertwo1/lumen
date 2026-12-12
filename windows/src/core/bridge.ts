@@ -664,6 +664,8 @@ export const Bridge = {
   avisosWindowsCopy: (text: string) => call<boolean>("avisos_windows_copy", { text }),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
+  /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
+  proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
   // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),

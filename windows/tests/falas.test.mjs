@@ -62,8 +62,12 @@ test("quem espera: sem nomes por padrão, com nomes só com a opção", () => {
   assert.deepEqual(bomDia({ ...base, waiting: [conversa("Lia")], showNames: true, unreadMail: 1 }).lines, ["Lia espera resposta, 1 e-mail não lido."]);
 });
 
+test("sem nenhuma fonte lida não há bom dia: null, para o dia não ser marcado", () => {
+  assert.equal(bomDia({ ...base, events: null, tasks: null, waiting: null, unreadMail: null }), null);
+});
+
 test("fonte sem leitura some da fala, nunca vira zero", () => {
-  const f = bomDia({ ...base, events: null, tasks: null, waiting: null, unreadMail: null });
+  const f = bomDia({ ...base, events: null, tasks: [], waiting: null, unreadMail: null });
   assert.deepEqual(f.lines, ["Nada marcado para hoje."]);
   assert.deepEqual(f.actions, ["verDia", "depois"]);
 });
