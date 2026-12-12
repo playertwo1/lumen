@@ -7888,6 +7888,12 @@
     "New agent session": {
       "zh-Hans": "新建代理会话", "hi": "नया एजेंट सत्र", "es": "Nueva sesión de agente", "ar": "جلسة وكيل جديدة", "fr": "Nouvelle session d’agent", "bn": "নতুন এজেন্ট সেশন", "pt-BR": "Nova sessão de agente", "ru": "Новый сеанс агента", "id": "Sesi agen baru", "de": "Neue Agentensitzung", "tr": "Yeni ajan oturumu", "ko": "새 에이전트 세션", "ja": "新しいエージェントセッション"
     },
+    "New session": {
+      "zh-Hans": "新会话", "hi": "नया सत्र", "es": "Nueva sesión", "ar": "جلسة جديدة", "fr": "Nouvelle session", "bn": "নতুন সেশন", "pt-BR": "Nova sessão", "ru": "Новый сеанс", "id": "Sesi baru", "de": "Neue Sitzung", "tr": "Yeni oturum", "ko": "새 세션", "ja": "新しいセッション"
+    },
+    "Configure agents": {
+      "zh-Hans": "配置代理", "hi": "एजेंट कॉन्फ़िगर करें", "es": "Configurar agentes", "ar": "إعداد الوكلاء", "fr": "Configurer les agents", "bn": "এজেন্ট কনফিগার করুন", "pt-BR": "Configurar agentes", "ru": "Настроить агентов", "id": "Konfigurasi agen", "de": "Agenten konfigurieren", "tr": "Ajanları yapılandır", "ko": "에이전트 설정", "ja": "エージェントを設定"
+    },
     "Select an agent": {
       "zh-Hans": "选择代理", "hi": "एजेंट चुनें", "es": "Elegir un agente", "ar": "اختر وكيلاً", "fr": "Choisir un agent", "bn": "এজেন্ট বেছে নিন", "pt-BR": "Escolher um agente", "ru": "Выберите агента", "id": "Pilih agen", "de": "Agent auswählen", "tr": "Bir ajan seçin", "ko": "에이전트 선택", "ja": "エージェントを選択"
     },

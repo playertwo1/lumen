@@ -335,19 +335,31 @@ test("every agent remains visible and a synthetic launch never starts a process"
   }
 });
 
-test("an absent CLI disables starting a session", async () => {
+test("an absent CLI disables starting a session and offers Configure agents recovery", async () => {
   Launch.folder = "/srv/site";
   answers.launch_agents = [];
   const { view, did, $ } = await card();
   assert.equal($(".launch-agent").disabled, true);
   assert.equal($(".launch-send").disabled, true);
   assert.equal($(".launch-hint").textContent, "No supported agent CLI is installed.");
+  const configure = $(".launch-configure");
+  assert.ok(configure, "Configure agents button is rendered");
+  assert.equal(configure.hidden, false, "Configure agents button is visible when no CLI is available");
+  configure.fire("click");
+  await flush();
+  assert.deepEqual(sent("open_settings_window"), [{ page: "agents" }]);
   $(".launch-send").fire("click");
   await flush();
   assert.deepEqual(sent("launch_session"), []);
   assert.equal(did.launched, 0);
   assert.ok(!$(".launch-body").classList.contains("choosing"));
   void view;
+});
+
+test("Configure agents button stays hidden when an agent CLI is available", async () => {
+  Launch.folder = "/srv/site";
+  const { $ } = await card();
+  assert.equal($(".launch-configure").hidden, true);
 });
 
 test("cancelling the agent menu closes it without launching", async () => {
