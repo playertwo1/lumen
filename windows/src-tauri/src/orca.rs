@@ -4,10 +4,9 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 /// Per CLI call, so a hung Orca cannot hang Settings.
 const TIMEOUT: Duration = Duration::from_secs(4);
@@ -59,32 +58,23 @@ fn reply_result(text: &str) -> Option<Value> {
 /// Runs the CLI with --json, without a console window and with a time limit.
 fn run(args: &[&str]) -> Option<Value> {
     let mut cmd = Command::new(locate()?);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    crate::platform::no_console(&mut cmd);
-    let mut child = cmd.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    // Read on another thread, so a full pipe never stalls the child.
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
-    });
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(30)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let text = reader.join().ok()?;
-    if !status.success() {
+    cmd.args(args);
+    let out = crate::platform::subprocess::run(
+        cmd,
+        crate::platform::subprocess::RunOptions {
+            timeout: TIMEOUT,
+            poll_interval: Duration::from_millis(30),
+            stdin: None,
+            capture_stderr: false,
+            max_output_bytes: None,
+            adopt_job: false,
+        },
+    )
+    .ok()?;
+    if !out.status.success() {
         return None;
     }
+    let text = String::from_utf8_lossy(&out.stdout);
     reply_result(&text)
 }
 

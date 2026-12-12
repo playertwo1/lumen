@@ -384,8 +384,9 @@ impl Drop for TempScript {
 #[cfg(windows)]
 pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_json::Value, RunError> {
     tauri::async_runtime::spawn_blocking(move || {
+        use crate::platform::subprocess::{run as run_subprocess, RunOptions, SubprocessError};
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::Command;
         let path = unique_script_path();
         let _guard = TempScript(path.clone());
         let mut file = std::fs::File::create(&path).map_err(|e| RunError::Failed(e.to_string()))?;
@@ -396,54 +397,27 @@ pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_j
         drop(file);
         let mut cmd = Command::new("powershell.exe");
         cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        crate::platform::no_console(&mut cmd);
-        let child = cmd.spawn().map_err(|e| RunError::Failed(e.to_string()))?;
-        let out = wait(child, timeout)?;
+            .arg(&path);
+        let out = run_subprocess(
+            cmd,
+            RunOptions {
+                timeout,
+                poll_interval: std::time::Duration::from_millis(50),
+                stdin: None,
+                capture_stderr: true,
+                max_output_bytes: None,
+                adopt_job: false,
+            },
+        )
+        .map_err(|e| match e {
+            SubprocessError::Timeout => RunError::Failed("Outlook did not answer in time".into()),
+            SubprocessError::Spawn(err) | SubprocessError::Wait(err) => RunError::Failed(err.to_string()),
+        })?;
         drop(_guard);
         parse_output(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr), out.status.success())
     })
     .await
     .unwrap_or_else(|e| Err(RunError::Failed(e.to_string())))
-}
-
-#[cfg(windows)]
-fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<std::process::Output, RunError> {
-    use std::io::Read;
-    // Both pipes are drained on their own threads: a long listing would
-    // otherwise fill the pipe and stall PowerShell until the time limit.
-    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    }
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(RunError::Failed("Outlook did not answer in time".into()));
-            }
-            Err(e) => return Err(RunError::Failed(e.to_string())),
-        }
-    };
-    Ok(std::process::Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
 }
 
 #[cfg(not(windows))]

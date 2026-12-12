@@ -2,10 +2,9 @@
 // "usar o gh" (um arquivo de preferência, sem segredo). O token vem de `gh auth token` NA HORA de cada
 // uso e nunca é gravado em disco, no Credential Manager nem no registro. O token colado à mão
 // (`github-pr-token`, `github-token`) continua valendo como opção avançada.
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, WebviewWindow};
@@ -40,54 +39,35 @@ pub trait Executor: Sync {
 
 pub struct Real;
 
-fn ler_tudo<R: Read + Send + 'static>(s: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = s {
-            let _ = s.take(64 * 1024).read_to_end(&mut buf);
-        }
-        buf
-    })
-}
-
 impl Executor for Real {
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
+        use crate::platform::subprocess::{RunOptions, SubprocessError};
+
         let mut cmd = Command::new(exe);
         cmd.args(args)
             .env("NO_COLOR", "1")
             .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut filho = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound { ErroExec::NaoEncontrado } else { ErroExec::Falha }
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        let out = crate::platform::subprocess::run(
+            cmd,
+            RunOptions {
+                timeout: prazo,
+                poll_interval: Duration::from_millis(25),
+                stdin: None,
+                capture_stderr: true,
+                max_output_bytes: Some(64 * 1024),
+                adopt_job: false,
+            },
+        )
+        .map_err(|e| match e {
+            SubprocessError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => ErroExec::NaoEncontrado,
+            SubprocessError::Timeout => ErroExec::Prazo,
+            SubprocessError::Spawn(_) | SubprocessError::Wait(_) => ErroExec::Falha,
         })?;
-        // Lê as duas saídas em threads: um pipe cheio não trava o processo antes do prazo.
-        let saida = ler_tudo(filho.stdout.take());
-        let erro = ler_tudo(filho.stderr.take());
-        let inicio = Instant::now();
-        let status = loop {
-            match filho.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if inicio.elapsed() >= prazo => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err(ErroExec::Prazo);
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-                Err(_) => return Err(ErroExec::Falha),
-            }
-        };
-        let mut texto = String::from_utf8_lossy(&saida.join().unwrap_or_default()).into_owned();
+        let mut texto = String::from_utf8_lossy(&out.stdout).into_owned();
         texto.push('\n');
-        texto.push_str(&String::from_utf8_lossy(&erro.join().unwrap_or_default()));
-        Ok(Saida { ok: status.success(), texto })
+        texto.push_str(&String::from_utf8_lossy(&out.stderr));
+        Ok(Saida { ok: out.status.success(), texto })
     }
 }
 
@@ -456,7 +436,7 @@ mod tests {
     #[test]
     fn o_gh_roda_sem_janela_e_sem_registrar_o_token() {
         let fonte = include_str!("github_conta.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(fonte.contains("0x0800_0000"));
+        assert!(fonte.contains("platform::subprocess::run"));
         assert!(!fonte.contains("log::line"));
         assert!(!fonte.contains("println!") && !fonte.contains("eprintln!"));
         assert!(!fonte.contains("set_password") && !fonte.contains("secrets::set"));

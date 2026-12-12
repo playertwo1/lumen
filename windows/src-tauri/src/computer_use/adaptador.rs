@@ -364,51 +364,31 @@ impl Processo for ProcessoReal {
 }
 
 fn executar(exe: &Path, args: &[String], entrada: Option<Vec<u8>>, prazo: Duration) -> Result<Saida, String> {
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use crate::platform::subprocess::{run, RunOptions, SubprocessError};
+    use std::process::Command;
 
     let mut cmd = Command::new(exe);
-    cmd.args(args).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
-    crate::platform::no_console(&mut cmd);
-    let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
-    crate::platform::job::adopt_std(&filho);
-    // O texto entra por uma linha própria e a entrada fecha ao terminar, para o programa ver o fim.
-    let escritor = entrada.and_then(|bytes| {
-        let mut pipe = filho.stdin.take()?;
-        Some(std::thread::spawn(move || {
-            let _ = pipe.write_all(&bytes);
-        }))
-    });
-    let mut saida = filho.stdout.take();
-    let leitor = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = saida.as_mut() {
-            let _ = s.take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
-        }
-        buf
-    });
-    let inicio = Instant::now();
-    let codigo = loop {
-        match filho.try_wait() {
-            Ok(Some(st)) => break st.code(),
-            Ok(None) if inicio.elapsed() >= prazo => {
-                let _ = filho.kill();
-                let _ = filho.wait();
-                return Err("o prazo acabou".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
-        }
-    };
-    if let Some(e) = escritor {
-        let _ = e.join();
-    }
-    let bytes = leitor.join().unwrap_or_default();
-    if bytes.len() > MAX_SAIDA {
+    cmd.args(args);
+    let out = run(
+        cmd,
+        RunOptions {
+            timeout: prazo,
+            poll_interval: Duration::from_millis(25),
+            stdin: entrada,
+            capture_stderr: false,
+            max_output_bytes: Some(MAX_SAIDA),
+            adopt_job: true,
+        },
+    )
+    .map_err(|e| match e {
+        SubprocessError::Spawn(_) => "não abriu".to_string(),
+        SubprocessError::Timeout => "o prazo acabou".into(),
+        SubprocessError::Wait(err) => err.to_string(),
+    })?;
+    if out.stdout_truncated {
         return Err("a resposta é grande demais".into());
     }
-    Ok(Saida { codigo, texto: String::from_utf8_lossy(&bytes).into_owned() })
+    Ok(Saida { codigo: out.status.code(), texto: String::from_utf8_lossy(&out.stdout).into_owned() })
 }
 
 #[cfg(test)]
