@@ -18,7 +18,8 @@ import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
 
 export interface FalaHost {
-  alert(view: IslandViewName): void;
+  /** Abre a vista; `false` quando o perfil "só avisos importantes" barrou a abertura. */
+  alert(view: IslandViewName): boolean;
 }
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
@@ -306,9 +307,31 @@ class FalasController {
     if (fala.kind !== "adiadas") this.undo = [];
     this.current = fala;
     this.version++;
-    host.alert("fala");
-    // Ler em voz alta (fala 4): só se a vista abriu de fato (o perfil "só avisos importantes" pode barrar).
-    if (State.view === "fala" && podeFalar(State.settings.falaVoz ?? false, fala, new Date())) void Bridge.sayFala(textoParaFalar(fala));
+    const abriu = host.alert("fala");
+    // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
+    if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, new Date())) void this.dizer(fala);
+  }
+
+  /** A fala está sendo lida agora (a voz do app ainda não terminou). */
+  private falando = false;
+
+  private async dizer(fala: Fala) {
+    this.falando = true;
+    try {
+      await Bridge.sayFala(textoParaFalar(fala));
+    } finally {
+      this.falando = false;
+    }
+  }
+
+  /**
+   * Fechar a fala ou trocar de vista para a voz: para a leitura. Só chama o comando quando há leitura em
+   * andamento (o `voice_stop` também cancela a ferramenta do chat em execução).
+   */
+  pararVoz() {
+    if (!this.falando) return;
+    this.falando = false;
+    void Bridge.pararFala();
   }
 
   private quiet(): boolean {
