@@ -269,13 +269,44 @@ export const MAX_TEXTO_INSTRUCAO = 300;
 /** Uma checagem roda do horário até esta janela depois; perdida, fica para o dia seguinte. */
 export const JANELA_INSTRUCAO_MIN = 60;
 
-/** As checagens que devem rodar agora: ligadas, no dia certo, dentro da janela e ainda não rodadas hoje. */
-export function instrucoesDevidas(lista: InstrucaoDoDono[] | null | undefined, now: Date, ultimas: Record<string, string>): InstrucaoDoDono[] {
+/**
+ * Uma checagem que não terminou (o cérebro falhou, não respondeu ou estava ocupado) tenta de novo, sempre
+ * dentro da janela (L-MB3, estudo do OpenMausBot): 15 min depois, depois 30 min, no máximo 3 tentativas no dia.
+ */
+export interface TentativaInstrucao {
+  dia: string;
+  n: number;
+  /** Antes disto não tenta de novo (ms). */
+  depoisMs: number;
+}
+export const ESPERAS_INSTRUCAO_MIN = [15, 30];
+/** Os fins do Rust que encerram o dia da checagem; os outros ("falhou", "sem_cerebro", "ocupado", sem resposta) tentam de novo. */
+const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set(["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota"]);
+
+/** Depois de uma tentativa: `null` encerra o dia (marcar como rodada); senão, a próxima tentativa. */
+export function depoisDaTentativa(fim: string | null | undefined, anterior: TentativaInstrucao | undefined, now: Date): TentativaInstrucao | null {
+  if (fim && FINS_QUE_ENCERRAM.has(fim)) return null;
+  const hoje = dayKey(now);
+  const feitas = anterior?.dia === hoje ? anterior.n : 0;
+  const espera = ESPERAS_INSTRUCAO_MIN[feitas];
+  if (espera === undefined) return null;
+  return { dia: hoje, n: feitas + 1, depoisMs: now.getTime() + espera * 60_000 };
+}
+
+/** As checagens que devem rodar agora: ligadas, no dia certo, dentro da janela, ainda não rodadas hoje e fora da espera de uma tentativa. */
+export function instrucoesDevidas(
+  lista: InstrucaoDoDono[] | null | undefined,
+  now: Date,
+  ultimas: Record<string, string>,
+  tentativas: Record<string, TentativaInstrucao> = {},
+): InstrucaoDoDono[] {
   const hoje = dayKey(now);
   const dow = now.getDay();
   const agoraMin = now.getHours() * 60 + now.getMinutes();
   return (lista ?? []).filter((i) => {
     if (!i.ligada || !i.texto.trim() || ultimas[i.id] === hoje) return false;
+    const t = tentativas[i.id];
+    if (t && t.dia === hoje && now.getTime() < t.depoisMs) return false;
     if (i.diasUteis && (dow === 0 || dow === 6)) return false;
     const inicio = i.hora * 60 + i.minuto;
     return agoraMin >= inicio && agoraMin < inicio + JANELA_INSTRUCAO_MIN;

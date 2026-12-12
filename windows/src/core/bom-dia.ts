@@ -13,7 +13,7 @@ import { dayKey } from "./calendar";
 import {
   adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas,
   planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar,
-  type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
+  depoisDaTentativa, type Adiamento, type ContagemDoDia, type Cutucada, type Fala, type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
@@ -26,6 +26,7 @@ const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
 const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
+const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
 
 /** O dia em que cada checagem rodou pela última vez (id → aaaa-mm-dd). */
 function ultimasInstrucoes(): Record<string, string> {
@@ -34,6 +35,27 @@ function ultimasInstrucoes(): Record<string, string> {
     return raw && typeof raw === "object" ? raw : {};
   } catch {
     return {};
+  }
+}
+
+/** As tentativas de hoje que esperam a vez (id → tentativa). */
+function tentativasInstrucoes(): Record<string, TentativaInstrucao> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TENTATIVAS_KEY) ?? "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function guardarTentativa(id: string, t: TentativaInstrucao | null) {
+  try {
+    const todas = tentativasInstrucoes();
+    if (t) todas[id] = t;
+    else delete todas[id];
+    localStorage.setItem(TENTATIVAS_KEY, JSON.stringify(todas));
+  } catch {
+    // Sem armazenamento: a próxima volta tenta de novo, ainda dentro do teto do Rust.
   }
 }
 
@@ -134,15 +156,24 @@ class FalasController {
       this.show(host, fala);
       return;
     }
-    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes())[0];
+    const tentativas = tentativasInstrucoes();
+    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes(), tentativas)[0];
     if (this.checking || !IS_TAURI || !devida) return;
     this.checking = true;
     try {
-      // Marca antes de chamar: uma volta seguinte no mesmo minuto não repete a chamada.
-      marcarInstrucao(devida.id, dayKey(now));
-      const dia = await this.lerDia();
-      const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
-      const r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+      // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
+      // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
+      let r: { fim: string; texto: string | null } | null = null;
+      try {
+        const dia = await this.lerDia();
+        const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
+        r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+      } catch {
+        // Uma leitura que quebrou conta como falha: espera e tenta de novo.
+      }
+      const proxima = depoisDaTentativa(r?.fim, tentativas[devida.id], now);
+      guardarTentativa(devida.id, proxima);
+      if (!proxima) marcarInstrucao(devida.id, dayKey(now));
       if (r?.fim !== "avisou" || !r.texto) return;
       const fala = falaDaInstrucao(r.texto);
       if (this.quiet()) this.show(host, fala);
