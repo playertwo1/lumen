@@ -5,8 +5,13 @@
 ### Windows 0.8.6 — integração das PRs #167–#217
 
 - [x] Pedido do dono em 2026-12-12: auditar e integrar as PRs abertas de `playertwo1/lumen`, gerar o `.exe` e publicar a release. Plano único: [spec e ordem da integração UI](../../superpowers/specs/2026-12-12-integracao-ui-acessibilidade-painel.md) e [plano de execução](../../superpowers/plans/2026-12-12-integracao-ui-acessibilidade-painel.md). Notas completas por PR: [windows-v0.8.6-notes.md](windows-v0.8.6-notes.md). Versão assumida pelo padrão: `windows-v0.8.6`.
-- [ ] Validações, preflight Windows, Defender, merge na `main`, workflow da tag, hashes, attestation e URL da release serão registrados após concluir cada etapa.
-- [ ] **NOT_RUN:** validação real das mudanças no computador do dono; testes do app Android original não fazem parte do Lumen Windows e ficam relatados à parte.
+- [x] Integração pelo PR #218 (merge `fa0f3917`), que leva os commits das 50 PRs; todas ficaram como mescladas e não restou PR aberta. Tag `windows-v0.8.6`. Cada lote passou por auditoria antes do merge (CI, UI e Rust); as correções da auditoria entraram no PR de integração.
+- [x] Validações locais: `tsc` limpo, 1345 testes JS, 2180 testes Rust (15 ignorados) e 58 do `coucou-hook`, `cargo fmt --check`, `cargo clippy -D warnings`, builds Windows e sintético, relays e pre-commit.
+- [x] Checks do PR #218 verdes no escopo: Windows CI, Phone link (`windows`, `interop`, `relay-e2e`), relays e build Mac. Única falha: `PillsTest` do app Android, fora do Lumen Windows e já vermelho na `main` antes da integração.
+- [x] [Workflow da tag `49027255250`](https://github.com/playertwo1/lumen/actions/runs/49027255250) verde (build e publish). Release publicada em 2026-12-12T21:46:34Z; `windows-latest` atualizado com `SHA256SUMS`. Hashes dos baixados conferem com o `SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender (assinaturas `1.465.60.0`) sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.6-setup.exe` (23150041 bytes): `2911295ca8e8418e7c4d8364df58104043dce1eb639bdc3587962dc3065a7043`
+  - MSI `Lumen-Windows-0.8.6.msi` (28016640 bytes): `a80b75e474a69950d0e16e9865e9b82a78cdcd15415dcca7fd55095f22bb68ad`
+- [ ] **NOT_RUN:** validação real das mudanças no computador do dono e instalação no PC; testes do app Android original não fazem parte do Lumen Windows e ficam relatados à parte.
 
 ### Windows 0.8.5 — Lumen proativo, e-mail nativo e ilha grande
 
