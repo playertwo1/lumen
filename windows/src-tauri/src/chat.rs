@@ -557,6 +557,27 @@ pub async fn complete_summary(
     Err(last_err.unwrap_or_else(|| missing_summary_backend_error(engine)))
 }
 
+/// Limite de lotes concorrentes para chamadas oneshot (ex.: triagem de e-mails) conforme o provedor ativo.
+/// APIs remotas permitem até 4 lotes em paralelo; assinaturas CLI e servidores locais ficam limitados
+/// para evitar excesso de processos ou sobrecarga local.
+pub fn oneshot_batch_concurrency(settings: &Settings) -> usize {
+    let provider = settings.chat_provider.as_str();
+    if cli_relay::uses_subscription(settings, provider) {
+        return 2;
+    }
+    if provider == "chatgpt"
+        || provider == ANTHROPIC
+        || provider.is_empty()
+        || openai_compat::provider(provider).is_some()
+    {
+        return 4;
+    }
+    if local_chat::server(settings, provider).is_some() {
+        return 1;
+    }
+    1
+}
+
 /// Executa um prompt único no provedor de chat configurado atualmente (incluindo ChatGPT OAuth).
 pub async fn complete_oneshot(
     settings: &Settings,
