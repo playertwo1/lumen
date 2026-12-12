@@ -5,3 +5,4 @@ android/gradlew text eol=lf
 android/**/*.sh text eol=lf
 android/**/*.mjs text eol=lf
 android/relay/test-vectors*.json text eol=lf
+.githooks/* text eol=lf
