@@ -226,9 +226,9 @@ export const MailBridge = {
     await invoke<void>("mail_act", { message, kind });
   },
   /** Mostra a mensagem no MailCraft (ou no Outlook) e traz a janela para a frente; o erro chega à tela. */
-  openChecked: async (message: MailMessage): Promise<void> => {
+  openChecked: async (message: MailMessage, reply = false): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
-    await invoke<void>("mail_open", { message, reply: false });
+    await invoke<void>("mail_open", { message, reply });
   },
   contas: () => call<MailContasEstado>("mail_contas"),
   /** Abre o login da Microsoft no navegador; o erro chega à tela. `clientId` vazio usa o já salvo. */

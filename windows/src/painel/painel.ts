@@ -221,7 +221,9 @@ interface PainelState {
   /** O que o painel de e-mail mostra à direita: a mensagem, o resumo da caixa ou a triagem. */
   mailMode: "message" | "summary" | "triage";
   summary: InboxSummaryResult | null;
+  summaryError: string;
   triage: ClassifyResult | null;
+  triageError: string;
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
   agentSelected: string | null;
@@ -314,7 +316,9 @@ function initialState(): PainelState {
     deletedLive: new Set<string>(),
     mailMode: "message",
     summary: null,
+    summaryError: "",
     triage: null,
+    triageError: "",
     triageFilter: "todas",
     mailBusy: null,
     agentSelected: null,
@@ -1490,6 +1494,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailSelected = null;
       st.mailBody = null;
       st.mailError = null;
+      st.summaryError = "";
+      st.triageError = "";
       draw();
     }));
   }
@@ -1606,11 +1612,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function summaryView(): HTMLElement[] {
-    if (st.mailBusy === "summary") return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarizing the inbox…"))];
-    if (!st.summary) return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarize inbox"))];
+    const head = h("div", { class: "pn-title", text: t("Inbox summary") });
+    if (st.mailBusy === "summary") return [head, empty(t("Summarizing the inbox…"))];
+    if (st.summaryError) {
+      return [
+        head,
+        h("div", { class: "pn-error", role: "alert", text: st.summaryError }),
+        h("div", { class: "pn-actions" }, actionButton(t("Retry"), () => void summarizeInbox(), "primary")),
+      ];
+    }
+    if (!st.summary) return [head, empty(t("Summarize inbox"))];
     const icons = [PATHS.flag, ICONS.taskCheck, PATHS.bell];
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: t("Inbox summary") }),
+      head,
       h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.summary.count) }) }),
     ];
     const sections = h("div", { class: "pn-sections" });
@@ -1650,6 +1664,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function triageView(): HTMLElement[] {
     const head = h("div", { class: "pn-title", text: t("MailCraft triage") });
     if (st.mailBusy === "triage") return [head, empty(t("Running the triage…"))];
+    if (st.triageError) {
+      return [
+        head,
+        h("div", { class: "pn-error", role: "alert", text: st.triageError }),
+        h("div", { class: "pn-actions" }, actionButton(t("Retry"), () => void runTriage(), "primary")),
+      ];
+    }
     if (!st.triage) return [head, empty(t("Run triage"))];
     const out: HTMLElement[] = [head, h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.triage.items.length) }) })];
     if (st.triage.note) out.push(h("div", { class: "pn-small", text: st.triage.note }));
@@ -1661,11 +1682,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const m = item.message;
       list.append(h("div", { class: "pn-triage-row" },
         h("span", { class: "pn-avatar sm", text: initials(senderName(m)) }),
-        h("div", { class: "pn-triage-who" }, h("span", { class: "pn-from-name", text: senderName(m) }), h("span", { class: "pn-small", text: m.subject })),
-        h("span", { class: `pn-tag ${tag}`, text: TAG_NAMES[tag]() }),
-        h("span", { class: "pn-triage-why pn-small", text: item.reason, title: item.reason }),
-        actionButton(t("Open"), () => void openTriage(item), "plain"),
-        deleteButton(() => void deleteTriage(item)),
+        h("div", { class: "pn-triage-who" },
+          h("span", { class: "pn-from-name", text: senderName(m) }),
+          h("span", { class: "pn-triage-subject pn-small", text: m.subject }),
+        ),
+        h("div", { class: "pn-triage-actions" },
+          h("span", { class: `pn-tag ${tag}`, text: TAG_NAMES[tag]() }),
+          actionButton(t("Open"), () => void openTriage(item), "plain"),
+          deleteButton(() => void deleteTriage(item)),
+        ),
+        h("div", { class: "pn-triage-why pn-small", text: item.reason }),
       ));
     }
     out.push(list);
@@ -2055,8 +2081,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function replyLiveMail(m: MailMessage) {
-    await MailBridge.open(m, true);
-    if (shown) setFlash(t("Reply draft opened. Nothing was sent."));
+    try {
+      await MailBridge.openChecked(m, true);
+      if (shown) setFlash(t("Reply draft opened. Nothing was sent."));
+    } catch (err) {
+      if (shown) setFlash(String(err instanceof Error ? err.message : err));
+    }
   }
 
   async function deleteMail(card: KanbanCard) {
@@ -2111,6 +2141,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.mailBusy) return;
     st.mailMode = "summary";
     st.mailBusy = "summary";
+    st.summaryError = "";
     setFlash("");
     draw();
     let result: InboxSummaryResult | null = null;
@@ -2124,6 +2155,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
     if (!shown) return;
     st.summary = result;
+    st.summaryError = failure;
     if (failure) setFlash(failure);
     draw();
   }
@@ -2132,6 +2164,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.mailBusy) return;
     st.mailMode = "triage";
     st.mailBusy = "triage";
+    st.triageError = "";
     setFlash("");
     draw();
     let result: ClassifyResult | null = null;
@@ -2144,6 +2177,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.mailBusy = null;
     if (!shown) return;
     st.triage = result;
+    st.triageError = failure;
     if (failure) setFlash(failure);
     draw();
   }
