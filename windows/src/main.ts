@@ -3,6 +3,7 @@
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
 import { Falas } from "./core/bom-dia";
+import { cutucadaConversa } from "./core/falas";
 import { Sound } from "./core/sound";
 import { State, type MochiRunStatePayload, type Settings } from "./core/state";
 import { Island } from "./island/island";
@@ -254,6 +255,8 @@ async function main() {
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
   await onEvent<IslandNotice>("proativo-aviso", (notice) => {
     if (State.paused) return;
+    // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
+    if (notice.waiting > 0 && notice.others === 0 && Falas.cutucar(island, cutucadaConversa(notice.waiting))) return;
     island.pushCompactNotice(islandText(notice), "#38BDF8", null, 9000, notice.waiting > 0);
   });
 

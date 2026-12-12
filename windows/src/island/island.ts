@@ -57,6 +57,8 @@ import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
 import { PainelBridge, bigShape, type PainelArea } from "../core/painel";
 import type { PainelHandle } from "../painel/painel";
+import { Falas } from "../core/bom-dia";
+import { cutucadaCompromisso } from "../core/falas";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 import { reducedMotion } from "../core/motion";
 
@@ -937,6 +939,8 @@ export class Island {
    */
   eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
+    // Cutucada (falas do Lumen): abre a fala com Entrar; passado o teto do dia ou calada, o aviso de sempre.
+    if (Falas.cutucar(this, cutucadaCompromisso(event, Date.now()))) return;
     const minutes = Math.max(1, Math.ceil((event.startMs - Date.now()) / 60_000));
     if (State.mode === "hidden") this.revealSilently();
     this.pushCompactNotice(`Em ${minutes} min · ${event.title}`, "#F5A524", { kind: "view", view: "agenda" }, 12_000);

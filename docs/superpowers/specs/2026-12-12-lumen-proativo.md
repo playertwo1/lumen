@@ -36,8 +36,9 @@ Falas de um motivo só, no momento certo:
 
 - **Teto de 3 cutucadas por dia.** Passado o teto, o motivo continua como hoje (aviso curto e contagem), sem abrir fala.
 - Cada cutucada tem **Menos disso**: aquele tipo fica calado por 7 dias (o Hub mostra e deixa reativar).
-- Uma cutucada nunca interrompe uma aprovação de agente nem o chat aberto; espera a ilha ficar livre (até 10 min, depois vira aviso curto).
+- Uma cutucada nunca interrompe uma aprovação de agente nem o que o dono estiver fazendo na ilha: nesse caso sai o aviso curto de sempre, na hora.
 - **Ligado por padrão.**
+- **Feito na primeira entrega:** compromisso em 10 min (o aviso gentil da ilha vira fala, com Entrar quando há link) e conversa esperando (o aviso urgente da J6 vira fala, só com a contagem). Tarefa com hora já tem o lembrete acionável da L4 e promessa vence hoje sai no grupo da J6; ficam como estão. Ajustes em Ilha → Geral: "Cutucadas" e a lista dos tipos calados com "Reativar". O teto do dia fica no armazenamento da janela da ilha; os calados, no `settings.json` (`falaCutucadas`, `falaCaladas`).
 
 ## 3. Fechar o dia
 

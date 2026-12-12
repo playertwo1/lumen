@@ -6,6 +6,7 @@ import { clear, h } from "./dom";
 import { washRGBA } from "../core/layout";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
+import { IlhaBridge } from "../core/ilha-info";
 import type { ViewActions, ViewHost } from "./views";
 
 export function buildFalaView(actions: ViewActions): ViewHost {
@@ -17,9 +18,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   let shown = -1;
 
   function run(acao: FalaAcao) {
-    if (acao === "verDia") actions.openPainelAt("dia");
-    else if (acao === "responder") actions.openPainelAt("whatsapp");
-    else actions.collapse();
+    const fala = Falas.current;
+    if (acao === "verDia") return actions.openPainelAt("dia");
+    if (acao === "responder") return actions.openPainelAt("whatsapp");
+    if (acao === "verAgenda") return actions.setView("agenda");
+    if (acao === "entrar" && fala?.link) void IlhaBridge.join(fala.link);
+    if (acao === "menosDisso") Falas.menosDisso();
+    actions.collapse();
   }
 
   function sync() {

@@ -153,6 +153,10 @@ pub struct Settings {
     pub fala_bom_dia_hora: u8,
     /// As falas dizem o nome de quem espera resposta. Desligado por padrão: a ilha pode estar numa tela compartilhada.
     pub fala_nomes: bool,
+    /// Cutucadas (compromisso em 10 min, conversa esperando) abrem uma fala, até 3 por dia. Ligado por padrão.
+    pub fala_cutucadas: bool,
+    /// "Menos disso": até quando (ms) cada tipo de cutucada está calado, por tipo ("compromisso", "conversa").
+    pub fala_caladas: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -238,6 +242,8 @@ impl Default for Settings {
             fala_bom_dia: true,
             fala_bom_dia_hora: 8,
             fala_nomes: false,
+            fala_cutucadas: true,
+            fala_caladas: BTreeMap::new(),
         }
     }
 }
@@ -564,7 +570,9 @@ mod tests {
   "clickThroughHold": true,
   "falaBomDia": false,
   "falaBomDiaHora": 7,
-  "falaNomes": true
+  "falaNomes": true,
+  "falaCutucadas": false,
+  "falaCaladas": { "conversa": 1765000000000 }
 }"##;
 
     fn custom() -> Value {
@@ -1114,6 +1122,8 @@ mod tests {
                 "falaBomDia",
                 "falaBomDiaHora",
                 "falaNomes",
+                "falaCutucadas",
+                "falaCaladas",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

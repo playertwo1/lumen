@@ -3,20 +3,21 @@
 // momentos: a saudação de abertura acabar ou a ilha acordar do escondido. Nada aqui roda num timer.
 // O dia em que ele saiu fica no armazenamento da janela da ilha; perdê-lo só repete o bom dia uma vez.
 
-import { IS_TAURI, TasksBridge } from "./bridge";
+import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
-import { bomDia, bomDiaDevido, type Fala } from "./falas";
+import { bomDia, bomDiaDevido, calar, contarCutucada, podeCutucar, type ContagemDoDia, type Cutucada, type Fala } from "./falas";
 
 export interface FalaHost {
   alert(view: IslandViewName): void;
 }
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
+const COUNT_KEY = "lumen.falas.cutucadas";
 /** As vistas que a fala pode substituir; qualquer outra é o dono ocupado com algo. */
 const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "settings", "greeting"]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
@@ -35,6 +36,23 @@ function markDay(day: string) {
     localStorage.setItem(LAST_KEY, day);
   } catch {
     // Sem armazenamento: o pior caso é repetir o bom dia na próxima volta.
+  }
+}
+
+function readCount(): ContagemDoDia | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COUNT_KEY) ?? "null");
+    return raw && typeof raw.day === "string" && typeof raw.n === "number" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCount(c: ContagemDoDia) {
+  try {
+    localStorage.setItem(COUNT_KEY, JSON.stringify(c));
+  } catch {
+    // Sem armazenamento: o teto do dia só deixa de valer até a próxima abertura.
   }
 }
 
@@ -72,6 +90,28 @@ class FalasController {
     } finally {
       this.checking = false;
     }
+  }
+
+  /**
+   * Uma cutucada (fala 2): abre a fala se as cutucadas estão ligadas, o tipo não foi calado, o teto de 3 por
+   * dia não foi atingido e o dono não está ocupado. Devolve `false` para quem chamou mostrar o aviso curto
+   * de sempre.
+   */
+  cutucar(host: FalaHost, fala: Fala & { kind: Cutucada }, now = new Date()): boolean {
+    const s = State.settings;
+    const count = readCount();
+    if (!podeCutucar(s.falaCutucadas ?? true, s.falaCaladas, fala.kind, count, now) || !this.quiet()) return false;
+    writeCount(contarCutucada(count, now));
+    this.show(host, fala);
+    return true;
+  }
+
+  /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
+  menosDisso() {
+    const kind = this.current?.kind;
+    if (!kind || kind === "bomDia") return;
+    State.settings.falaCaladas = calar(State.settings.falaCaladas, kind, Date.now());
+    void Bridge.saveSettings(State.settings);
   }
 
   /** Abre a vista com esta fala (também usada pela prévia). */

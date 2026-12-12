@@ -19,15 +19,26 @@ export const BOM_DIA_ATE = 12;
 /** O horário padrão a partir do qual o bom dia sai (o mesmo do resumo do dia, J9.1). */
 export const BOM_DIA_HORA_PADRAO = 8;
 
-export type FalaAcao = "verDia" | "responder" | "depois";
+export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso";
+
+/** Os tipos de cutucada (fala 2): cada um pode ser calado por 7 dias com "Menos disso". */
+export type Cutucada = "compromisso" | "conversa";
+export type FalaKind = "bomDia" | Cutucada;
 
 /** O que a vista "fala" mostra. */
 export interface Fala {
-  kind: "bomDia";
+  kind: FalaKind;
   title: string;
   lines: string[];
   actions: FalaAcao[];
+  /** O link de "Entrar" (compromisso com videochamada). */
+  link?: string;
 }
+
+/** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
+export const CUTUCADAS_POR_DIA = 3;
+/** "Menos disso" cala o tipo por este tempo. */
+export const CALAR_MS = 7 * 86_400_000;
 
 /** Uma hora válida de 0 a 11 (o bom dia não começa depois do meio-dia); qualquer outra volta ao padrão. */
 export function horaDoBomDia(raw: unknown): number {
@@ -105,4 +116,58 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   verDia: "Ver meu dia",
   responder: "Responder",
   depois: "Depois",
+  entrar: "Entrar",
+  verAgenda: "Ver agenda",
+  menosDisso: "Menos disso",
 };
+
+// ── Cutucadas (fala 2) ──
+
+/** A contagem de cutucadas do dia, como fica guardada. Outro dia recomeça do zero. */
+export interface ContagemDoDia {
+  day: string;
+  n: number;
+}
+
+export function cutucadasHoje(c: ContagemDoDia | null, now: Date): number {
+  return c && c.day === dayKey(now) ? c.n : 0;
+}
+
+export function contarCutucada(c: ContagemDoDia | null, now: Date): ContagemDoDia {
+  return { day: dayKey(now), n: cutucadasHoje(c, now) + 1 };
+}
+
+/** Até quando cada tipo está calado (ms). Um prazo vencido é como não estar calado. */
+export type Caladas = Record<string, number>;
+
+export function calada(caladas: Caladas | null | undefined, kind: Cutucada, nowMs: number): boolean {
+  const ate = caladas?.[kind];
+  return typeof ate === "number" && ate > nowMs;
+}
+
+/** "Menos disso": cala o tipo por 7 dias e tira os prazos que já venceram. */
+export function calar(caladas: Caladas | null | undefined, kind: Cutucada, nowMs: number): Caladas {
+  const out: Caladas = {};
+  for (const [k, ate] of Object.entries(caladas ?? {})) if (typeof ate === "number" && ate > nowMs) out[k] = ate;
+  out[kind] = nowMs + CALAR_MS;
+  return out;
+}
+
+/** A cutucada pode abrir a fala: ligadas, o tipo não está calado e o teto do dia não foi atingido. */
+export function podeCutucar(ligadas: boolean, caladas: Caladas | null | undefined, kind: Cutucada, contagem: ContagemDoDia | null, now: Date): boolean {
+  return ligadas && !calada(caladas, kind, now.getTime()) && cutucadasHoje(contagem, now) < CUTUCADAS_POR_DIA;
+}
+
+/** Compromisso daqui a pouco (o mesmo aviso de 10 min da ilha, agora como fala). */
+export function cutucadaCompromisso(event: IslandEvent, nowMs: number): Fala & { kind: "compromisso" } {
+  const minutes = Math.max(1, Math.ceil((event.startMs - nowMs) / 60_000));
+  const titulo = event.title.trim() || "Compromisso";
+  const actions: FalaAcao[] = event.link ? ["entrar", "verAgenda", "menosDisso"] : ["verAgenda", "depois", "menosDisso"];
+  return { kind: "compromisso", title: `Em ${minutes} min`, lines: [`${titulo}, às ${eventTime(event)}.`], actions, link: event.link };
+}
+
+/** Conversa esperando resposta além do limite (J6.1). O aviso só traz a contagem, nunca o nome. */
+export function cutucadaConversa(waiting: number): Fala & { kind: "conversa" } {
+  const line = waiting === 1 ? "Uma conversa espera a sua resposta faz um tempo." : `${waiting} conversas esperam a sua resposta faz um tempo.`;
+  return { kind: "conversa", title: "Alguém espera você", lines: [line], actions: ["responder", "depois", "menosDisso"] };
+}

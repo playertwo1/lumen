@@ -149,7 +149,7 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 
 - [ ] **Lumen proativo** (pedido e decisão do dono em 2026-12-12, inclusive voz e L-LB3; [spec](superpowers/specs/2026-12-12-lumen-proativo.md)). Um PR por item:
   - [ ] **1. Bom dia na ilha** (código na branch `claude/project-thread-gj3sdr-bom-dia`; falta o teste real).
-  - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso").
+  - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso"; código na branch `claude/project-thread-gj3sdr-cutucadas`, falta o teste real).
   - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã").
   - [ ] **4. Ler as falas em voz alta.**
   - [ ] **5. L-LB3, rotina com instrução** (teto de 6 chamadas por dia, corte abaixo de 10 %).
