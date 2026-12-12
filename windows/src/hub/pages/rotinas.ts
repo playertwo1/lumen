@@ -47,7 +47,7 @@ import {
 } from "../../core/rotinas-construtor";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, icon, segmented, select, toggle } from "../ui";
+import { button, errorState, icon, loadingState, segmented, select, toggle } from "../ui";
 
 export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -61,20 +61,39 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const report = h("div", { class: "hub-note", role: "status" });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const proposalsBox = h("div", { class: "av-list" });
   const listBox = h("div", { class: "av-list" });
   const formBox = h("div", { class: "av-settings" });
-  page.append(message, report, proposalsBox, listBox, formBox);
+  page.append(message, report, stateBox, proposalsBox, listBox, formBox);
 
   let view: RotinasView | null = null;
   let left = false;
 
   function show(result: RotinasResult<RotinasView>) {
+    if (left) return;
     message.textContent = "";
-    if (!result.ok) {
-      message.textContent = result.error;
+    const valid = result.ok && result.value != null && Array.isArray(result.value.rotinas) && Array.isArray(result.value.propostas);
+    if (!valid) {
+      if (!view) {
+        clear(proposalsBox);
+        clear(listBox);
+        clear(formBox);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            t("Could not load routines"),
+            t("Could not load your routines right now. Try again in a moment."),
+            () => reload(),
+            t("Retry"),
+          ),
+        );
+      } else {
+        message.textContent = result.ok ? t("Could not load routines") : result.error;
+      }
       return;
     }
+    clear(stateBox);
     view = result.value;
     draw();
   }
@@ -426,7 +445,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const reload = () => {
-    if (!left) void RotinasBridge.view().then(show);
+    if (left) return;
+    if (!view) {
+      clear(stateBox);
+      stateBox.append(loadingState(t("Loading routines…")));
+    }
+    void RotinasBridge.view().then(show);
   };
   const unlisten = await onEvent("rotinas-changed", reload);
   reload();

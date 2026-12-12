@@ -598,3 +598,50 @@ test("o cartão de sessão delegada mostra agente, projeto e o estado, e só se 
   assert.match(text, /Sessão concluída/);
   assert.equal(page.find("textarea").length, 0, "sessão não tem rascunho nem Aprovar");
 });
+
+test("quadro vazio mostra cartão guiado de boas-vindas com navegação para E-mail, Integrações e recarga", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("en");
+  let boardCalls = 0;
+  let sendCard = false;
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      boardCalls += 1;
+      return { available: true, brain: "ok", cards: sendCard ? [card()] : [] };
+    }
+    if (cmd === "orbit_board") return { connected: false, cards: [] };
+    return undefined;
+  };
+  const navigated = [];
+  const ctx = { ...makeCtx(), navigate: (pageId) => navigated.push(pageId) };
+  const page = root();
+  await kanbanPage(page, ctx);
+  await flush();
+
+  // Empty board renders a single onboarding card and zero empty columns.
+  assert.equal(page.find(".kb-column").length, 0, "empty board does not render 5 empty columns");
+  const emptyCard = page.find(".hub-state-empty")[0];
+  assert.ok(emptyCard, "empty board renders guided onboarding card");
+  assert.match(emptyCard.textContent, /No conversations yet/);
+
+  const buttons = emptyCard.find("button");
+  const emailBtn = buttons.find((b) => b.textContent === "Connect E-mail");
+  const integrationsBtn = buttons.find((b) => b.textContent === "Open Integrations");
+  const retryBtn = buttons.find((b) => b.textContent === "Check again");
+  assert.ok(emailBtn && integrationsBtn && retryBtn, "onboarding card has Connect E-mail, Open Integrations, and Check again buttons");
+
+  emailBtn.fire("click");
+  integrationsBtn.fire("click");
+  assert.deepEqual(navigated, ["mailOverview", "integrations"]);
+
+  // Clicking Check again reloads and switches to the 5-column board when cards arrive.
+  sendCard = true;
+  const before = boardCalls;
+  retryBtn.fire("click");
+  await flush();
+  assert.ok(boardCalls > before, "Check again re-fetches kanban_board");
+  assert.equal(page.find(".hub-state-empty").length, 0);
+  assert.equal(page.find(".kb-column").length, 5, "populated board renders all 5 columns");
+});
