@@ -1,3 +1,5 @@
+@import "../core/targets.css";
+
 /* Settings window — same palette as the island, laid out as a normal window. */
 
 :root {
@@ -181,18 +183,31 @@ code,
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
+  height: var(--target-min);
+  background: transparent;
+  width: 140px;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.2);
-  width: 140px;
 }
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 13px;
   height: 13px;
+  margin-top: -4.5px;
   border-radius: 50%;
   background: #fff;
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 input[type="number"],
@@ -297,7 +312,9 @@ select option {
 
 /* The dot of a pill's row opens the colour palette (see ./colors.ts). The dot
    itself is unchanged. */
+.dot.color-dot,
 .color-dot {
+  position: relative;
   cursor: pointer;
 }
 
@@ -320,10 +337,31 @@ select option {
 }
 
 .palette .swatch {
+  position: relative;
   width: 18px;
   height: 18px;
   padding: 0;
   border-radius: 50%;
+}
+
+.dot.color-dot::before,
+.switch::before,
+.palette .swatch::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
+}
+
+.switch:focus-visible,
+.palette .swatch:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 2px;
 }
 
 .palette .swatch.on {
