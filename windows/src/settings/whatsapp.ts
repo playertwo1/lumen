@@ -9,6 +9,7 @@ import {
   linkLabel, showsLinkState, silenceLabel, silenceUntil, testResultLabel, webhookLine, type WaPrefs, type WaSettingsView,
 } from "../core/whatsapp";
 import { h } from "../views/dom";
+import { alertBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 
 type Gateway = WaPrefs["gateway"];
@@ -170,7 +171,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       credentialInput.value = "";
       return true;
     } catch (err) {
-      saveNote.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      saveNote.append(alertBanner({ class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
       return false;
     }
   }
@@ -254,7 +255,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       );
     }
     const failed = installError(v.install);
-    if (failed) out.push(h("div", { class: "notice err", text: failed }));
+    if (failed) out.push(alertBanner({ class: "notice err", text: failed }));
     return out;
   }
 

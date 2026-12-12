@@ -4,6 +4,7 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { googleWizard } from "../hub/conectar";
 import {
   Bridge,
@@ -155,7 +156,7 @@ async function reviewChange(
     // treated as empty and written over.
     clear(body);
     body.append(
-      h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
+      alertBanner({ class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
       h("div", { class: "row" }, h("button", { text: t("Back"), onclick: back })),
     );
     return;
@@ -183,11 +184,11 @@ async function reviewChange(
     try {
       const backup = await change.apply(install, preview.fingerprint);
       clear(body);
-      body.append(h("div", { class: "notice ok", text: change.done(backup ?? "") }));
+      body.append(statusBanner({ class: "notice ok", text: change.done(backup ?? "") }));
       window.setTimeout(applied, 2600);
     } catch (err) {
       confirm.disabled = false;
-      body.append(h("div", { class: "notice err", text: t("Could not write: {error}", { error: String(err) }) }));
+      body.append(alertBanner({ class: "notice err", text: t("Could not write: {error}", { error: String(err) }) }));
     }
   });
   body.append(h("div", { class: "row" }, confirm, h("button", { text: t("Cancel"), onclick: back })));
@@ -237,13 +238,13 @@ function claudeSection(status: HookStatus): HTMLElement {
     );
 
     if (!status.hookReady) {
-      body.append(h("div", {
+      body.append(statusBanner({
         class: "notice warn",
         text: t("coucou-hook.exe is not in place yet. Restart Coucou; if it still fails, build it with `cargo build -p coucou-hook`."),
       }));
     }
     if (status.relayError) {
-      body.append(h("div", {
+      body.append(statusBanner({
         class: "notice warn",
         text: t("The hook relay could not start ({error}). Hooks will not reach Coucou.", { error: status.relayError }),
       }));
@@ -484,7 +485,7 @@ function subscriptionsSection(): HTMLElement {
                       await back();
                     } catch (err) {
                       confirm.disabled = false;
-                      box.append(h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }));
+                      box.append(alertBanner({ class: "notice err", text: String(err).replace(/^Error:\s*/, "") }));
                     }
                   });
                   box.append(
@@ -498,7 +499,7 @@ function subscriptionsSection(): HTMLElement {
                 } catch (err) {
                   // An unreadable settings.json stops here; it is never treated as empty.
                   box.append(
-                    h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
+                    alertBanner({ class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
                     h("div", { class: "row" }, h("button", { text: t("Cancel"), onclick: () => void back() })),
                   );
                 }
@@ -587,10 +588,10 @@ function apiSection(hasKey: boolean, relay: boolean): HTMLElement {
     try {
       await Bridge.secretSet("anthropic-api-key", value);
       field.value = "";
-      feedback.append(h("div", { class: "notice ok", text: t("Saved. It never touches disk.") }));
+      feedback.append(statusBanner({ class: "notice ok", text: t("Saved. It never touches disk.") }));
       await refresh();
     } catch (err) {
-      feedback.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      feedback.append(alertBanner({ class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
     }
   });
 
@@ -598,10 +599,10 @@ function apiSection(hasKey: boolean, relay: boolean): HTMLElement {
     clear(feedback);
     try {
       await Bridge.secretClear("anthropic-api-key");
-      feedback.append(h("div", { class: "notice ok", text: t("Key removed.") }));
+      feedback.append(statusBanner({ class: "notice ok", text: t("Key removed.") }));
       await refresh();
     } catch (err) {
-      feedback.append(h("div", { class: "notice err", text: t("Could not remove: {error}", { error: String(err) }) }));
+      feedback.append(alertBanner({ class: "notice err", text: t("Could not remove: {error}", { error: String(err) }) }));
     }
   });
 
@@ -720,7 +721,7 @@ function chatLocationSection(): HTMLElement {
   input.value = settings.chatLocation;
   const saveBtn = h("button", { class: "primary", text: "Salvar" });
   const clearBtn = h("button", { text: "Apagar" }) as HTMLButtonElement;
-  const note = h("div", { class: "hint" });
+  const note = statusBanner({ class: "hint" });
   const refresh = () => {
     clearBtn.disabled = !settings.chatLocation;
   };
@@ -729,10 +730,17 @@ function chatLocationSection(): HTMLElement {
       settings.chatLocation = value;
       await save();
       note.className = "hint";
+      note.setAttribute("role", "status");
+      note.setAttribute("aria-live", "polite");
       note.textContent = done;
+      announce(done, { politeness: "polite" });
     } catch (err) {
+      const msg = String(err).replace(/^Error:\s*/, "");
       note.className = "notice err";
-      note.textContent = String(err).replace(/^Error:\s*/, "");
+      note.setAttribute("role", "alert");
+      note.setAttribute("aria-live", "assertive");
+      note.textContent = msg;
+      announce(msg, { politeness: "assertive" });
     }
     refresh();
   }
@@ -883,10 +891,10 @@ function exposureNotice(url: string, withKey: boolean): HTMLElement | null {
       return h("div", { class: "hint", text: CHAT_STRINGS.remote });
     case "remote-http":
       return withKey
-        ? h("div", { class: "notice warn", text: CHAT_STRINGS.keyOverHttp })
+        ? statusBanner({ class: "notice warn", text: CHAT_STRINGS.keyOverHttp })
         : h("div", { class: "hint", text: CHAT_STRINGS.remoteHttp });
     case "invalid":
-      return url.trim() ? h("div", { class: "notice err", text: CHAT_STRINGS.invalid }) : null;
+      return url.trim() ? alertBanner({ class: "notice err", text: CHAT_STRINGS.invalid }) : null;
   }
 }
 
@@ -985,7 +993,7 @@ function localSection(customKey: boolean): HTMLElement {
         const server = await Bridge.localConnect(id, input.value);
         if (!server.models.length) {
           clear(status);
-          status.append(h("div", { class: "notice err", text: CHAT_STRINGS.noModels(t(def.name)) }));
+          status.append(alertBanner({ class: "notice err", text: CHAT_STRINGS.noModels(t(def.name)) }));
         } else {
           settings[field] = server.url;
           if (!server.models.includes(settings.chatModels[id] ?? "")) {
@@ -997,7 +1005,7 @@ function localSection(customKey: boolean): HTMLElement {
         }
       } catch (err) {
         clear(status);
-        status.append(h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }));
+        status.append(alertBanner({ class: "notice err", text: String(err).replace(/^Error:\s*/, "") }));
       }
       connect.disabled = false;
     });
@@ -1143,7 +1151,7 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
         status = await GoogleBridge.status();
       }));
       body.append(retry);
-      if (error) body.append(h("div", { class: "notice err", text: error }));
+      if (error) body.append(alertBanner({ class: "notice err", text: error }));
       return;
     }
 
@@ -1275,7 +1283,7 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
     );
 
     if (status.lastBackupError) {
-      driveBox.append(h("div", { class: "notice err", text: `Último erro de backup: ${status.lastBackupError}` }));
+      driveBox.append(alertBanner({ class: "notice err", text: `Último erro de backup: ${status.lastBackupError}` }));
     }
 
     if (status.connected) {
@@ -1313,15 +1321,15 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
           draw();
         });
         driveBox.append(
-          h("div", { class: "notice warn", text: "Atenção: isso substituirá tarefas, notas (.json), personas e preferências pelos dados do Drive (um backup local de segurança será gravado antes)." }),
+          statusBanner({ class: "notice warn", text: "Atenção: isso substituirá tarefas, notas (.json), personas e preferências pelos dados do Drive (um backup local de segurança será gravado antes)." }),
           h("div", { class: "row" }, confirmBtn, cancelBtn),
         );
       }
     }
 
     body.append(driveBox);
-    if (error) body.append(h("div", { class: "notice err", text: error }));
-    if (notice) body.append(h("div", { class: "hint", text: notice }));
+    if (error) body.append(alertBanner({ class: "notice err", text: error }));
+    if (notice) body.append(statusBanner({ class: "hint", text: notice }));
   };
 
   draw();
@@ -1808,16 +1816,16 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
           return;
         case "typesCharacter":
           finish();
-          feedback.append(h("div", {
+          feedback.append(statusBanner({
             class: "notice warn",
             text: SHORTCUTS_UI.typesNote(displayKeys(result.keys), result.typed),
           }));
           return;
         case "needsModifier":
-          feedback.replaceChildren(h("div", { class: "notice warn", text: SHORTCUTS_UI.needsModifier }));
+          feedback.replaceChildren(statusBanner({ class: "notice warn", text: SHORTCUTS_UI.needsModifier }));
           return;
         case "unsupported":
-          feedback.replaceChildren(h("div", { class: "notice warn", text: SHORTCUTS_UI.unsupportedKey }));
+          feedback.replaceChildren(statusBanner({ class: "notice warn", text: SHORTCUTS_UI.unsupportedKey }));
           return;
         case "cancel":
           finish();
@@ -1874,7 +1882,7 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       // stay as a way around a shortcut the desktop didn't take.
       const active = report.portal === "active";
       blockedNote.append(
-        h("div", {
+        statusBanner({
           class: active ? "notice ok" : "notice",
           text: active ? SHORTCUTS_UI.portalActive : SHORTCUTS_UI.portalPending,
         }),
@@ -1882,9 +1890,9 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
         commands(report.command),
       );
     } else if (report?.blocked === "wayland") {
-      blockedNote.append(h("div", { class: "notice warn", text: SHORTCUTS_UI.wayland }), commands(report.command));
+      blockedNote.append(statusBanner({ class: "notice warn", text: SHORTCUTS_UI.wayland }), commands(report.command));
     } else if (report?.blocked) {
-      blockedNote.append(h("div", { class: "notice warn", text: SHORTCUTS_UI.noDisplay }));
+      blockedNote.append(statusBanner({ class: "notice warn", text: SHORTCUTS_UI.noDisplay }));
     }
   }
 
@@ -2255,7 +2263,10 @@ export function mochiAuditRows(): HTMLElement[] {
         clearedActive = true;
         setCount([]);
         feedback.className = "hint";
+        feedback.setAttribute("role", "status");
+        feedback.setAttribute("aria-live", "polite");
         feedback.textContent = T.cleared;
+        announce(T.cleared, { politeness: "polite" });
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
@@ -2264,10 +2275,14 @@ export function mochiAuditRows(): HTMLElement[] {
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
-        feedback.className = "notice err";
-        feedback.textContent = t("Could not clear tool log: {error}", {
+        const msg = t("Could not clear tool log: {error}", {
           error: String(err).replace(/^Error:\s*/, ""),
         });
+        feedback.className = "notice err";
+        feedback.setAttribute("role", "alert");
+        feedback.setAttribute("aria-live", "assertive");
+        feedback.textContent = msg;
+        announce(msg, { politeness: "assertive" });
       }
     },
   }) as HTMLButtonElement;
@@ -2299,13 +2314,15 @@ export function mochiPermissionsRows(): HTMLElement[] {
     revoke: t("Revoke"),
   };
   const box = h("div", { class: "mochi-permissions" });
-  const errorBox = h("div", { class: "notice err", style: "display:none" });
+  const errorBox = alertBanner({ class: "notice err", style: "display:none" });
 
   const showError = (err: unknown) => {
-    errorBox.textContent = t("Could not update tool permissions: {error}", {
+    const msg = t("Could not update tool permissions: {error}", {
       error: String(err).replace(/^Error:\s*/, ""),
     });
+    errorBox.textContent = msg;
     errorBox.style.display = "block";
+    announce(msg, { politeness: "assertive" });
   };
 
   const render = (status: Awaited<ReturnType<typeof MochiBridge.permissionsStatus>>) => {
@@ -2342,7 +2359,7 @@ export function mochiPermissionsRows(): HTMLElement[] {
       box.append(
         h("div", { class: "row" },
           h("label", { text: T.label }),
-          h("div", {
+          alertBanner({
             class: "notice err",
             style: "flex:1 1 0;min-width:0",
             text: t("Permissions locked (fail-closed): {reason}", { reason }),

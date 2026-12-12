@@ -3,6 +3,7 @@
 // identically.
 
 import { h, svg, clear, dot } from "./dom";
+import { announce } from "../core/live-region";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
@@ -719,6 +720,7 @@ function buildApproval(actions: ViewActions): ViewHost {
   // moments after a new request appears are ignored.
   let shownFor: string | null = null;
   let shownAt = 0;
+  let lastAnnounced = "";
   const guarded = (d: "allow" | "deny" | "always") => () => {
     const pending = State.pendingApproval;
     const currentReq = pending?.requestId ?? null;
@@ -769,12 +771,25 @@ function buildApproval(actions: ViewActions): ViewHost {
           ),
         );
         code.textContent = pending.mochiSummary || pending.command || pending.tool || "…";
+        const msg = `Lumen ${pending.tool} · ${t(riskKey)}: ${code.textContent}`;
+        const announceKey = `${req ?? ""}|${msg}`;
+        if (announceKey !== lastAnnounced) {
+          lastAnnounced = announceKey;
+          announce(msg, { politeness: "assertive" });
+        }
       } else {
         who.append(agentWho(State.focusTask, t("needs permission")));
         // The whole point of approving here rather than in the terminal: this line
         // is the command, the file path or the URL being authorised, not just the
         // name of the tool asking.
         code.textContent = pending?.command || pending?.tool || "…";
+        const actor = State.focusTask?.name ? `${State.focusTask.name} ` : "";
+        const msg = `${actor}${t("needs permission")}: ${code.textContent}`;
+        const announceKey = `${req ?? ""}|${msg}`;
+        if (announceKey !== lastAnnounced) {
+          lastAnnounced = announceKey;
+          announce(msg, { politeness: "assertive" });
+        }
       }
       // Two buttons, built once per kind of card. Rebuilding them between a
       // mouse-down and a mouse-up would swallow the click. "Always" is gone until
@@ -817,6 +832,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
   // The buttons are only rebuilt when what they show changes: rebuilding them
   // between a mouse-down and a mouse-up would swallow the click.
   let rowKey = "";
+  let lastAnnounced = "";
 
   const next = (question: string, answer: string | string[], total: number) => {
     answers[question] = answer;
@@ -839,6 +855,13 @@ function buildQuestion(actions: ViewActions): ViewHost {
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
         title.textContent = (task && lastTextStep(task.steps)) ?? t("Claude needs an answer.");
+        const actor = task?.name ? `${task.name} ` : "";
+        const msg = `${actor}${t("is asking a question")}: ${title.textContent}`;
+        const announceKey = `notif|${task?.id ?? ""}|${msg}`;
+        if (announceKey !== lastAnnounced) {
+          lastAnnounced = announceKey;
+          announce(msg, { politeness: "assertive" });
+        }
         if (rowKey !== "terminal") {
           rowKey = "terminal";
           clear(row);
@@ -860,6 +883,13 @@ function buildQuestion(actions: ViewActions): ViewHost {
       who.append(agentWho(State.focusTask, asking));
       title.textContent = q.question;
       title.title = q.question;
+      const actor = State.focusTask?.name ? `${State.focusTask.name} ` : "";
+      const msg = `${actor}${asking}: ${q.question}`;
+      const announceKey = `${requestId}|${index}|${msg}`;
+      if (announceKey !== lastAnnounced) {
+        lastAnnounced = announceKey;
+        announce(msg, { politeness: "assertive" });
+      }
 
       const key = `${requestId}:${index}:${[...picked].join("|")}`;
       if (rowKey === key) return;
@@ -909,6 +939,7 @@ function buildError(actions: ViewActions): ViewHost {
     btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
   );
   const el = h("div", { class: "view" }, card("red", stack(116, 16, who, title, detail, row)));
+  let lastAnnounced = "";
   return {
     el,
     sync() {
@@ -919,6 +950,13 @@ function buildError(actions: ViewActions): ViewHost {
       who.append(agentWho(task, whoLabel));
       title.textContent = task?.source === "n8n" ? t("Workflow stopped.") : t("Session stopped on an error.");
       detail.textContent = (task && lastTextStep(task.steps)) ?? t("No detail available.");
+      const actor = task?.name ? `${task.name} ` : "";
+      const msg = `${actor}${whoLabel}: ${title.textContent} ${detail.textContent}`.trim();
+      const announceKey = `${task?.id ?? ""}|${msg}`;
+      if (announceKey !== lastAnnounced) {
+        lastAnnounced = announceKey;
+        announce(msg, { politeness: "assertive" });
+      }
     },
   };
 }
@@ -934,19 +972,28 @@ function buildFinished(actions: ViewActions): ViewHost {
     btn(tl("OK"), "secondary", () => actions.collapse()),
   );
   const el = h("div", { class: "view" }, card("green", stack(116, 16, who, title, row)));
+  let lastAnnounced = "";
   return {
     el,
     sync() {
       clear(who);
       const agent = State.focusTask?.source === "agent";
-      who.append(agentWho(State.focusTask, agent ? t("finished") : t("Claude Code finished")));
+      const statusLabel = agent ? t("finished") : t("Claude Code finished");
+      who.append(agentWho(State.focusTask, statusLabel));
       // The final message, else the last step that is not a diff (FinishedView).
       const task = State.focusTask;
       title.textContent = task?.finalLine || (task && lastTextStep(task.steps)) || t("Session finished");
+      const actor = task?.name ? `${task.name} ` : "";
+      const msg = `${actor}${statusLabel}: ${title.textContent}`.trim();
+      const announceKey = `${task?.id ?? ""}|${msg}`;
+      if (announceKey !== lastAnnounced) {
+        lastAnnounced = announceKey;
+        announce(msg, { politeness: "polite" });
+      }
       // Sessions from the Claude desktop app live there, not in a terminal.
       const label = task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
-      const span = open.firstElementChild as HTMLElement;
-      if (span.textContent !== label) span.textContent = label;
+      const span = open.firstElementChild as HTMLElement | null;
+      if (span && span.textContent !== label) span.textContent = label;
     },
   };
 }
@@ -1030,10 +1077,18 @@ function buildCapture(actions: ViewActions): ViewHost {
 function buildNote(): ViewHost {
   const title = h("div", { class: "title" });
   const el = h("div", { class: "view" }, card(null, h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title)));
+  let lastAnnounced = "";
   return {
     el,
     sync() {
+      const msg = (State.noteMessage ?? "").trim();
       title.textContent = State.noteMessage ?? "";
+      if (msg && msg !== lastAnnounced) {
+        lastAnnounced = msg;
+        announce(msg, { politeness: "polite" });
+      } else if (!msg) {
+        lastAnnounced = "";
+      }
     },
   };
 }
