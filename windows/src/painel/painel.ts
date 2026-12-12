@@ -363,7 +363,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
-  /** A faixa Hoje: o próximo compromisso, o clima e os três contadores clicáveis (lidos de IlhaInfo e do estado da ilha). */
+  /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
@@ -728,24 +728,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
-  /** Um dos três contadores da faixa Hoje: leva à aba. Zerado, fica apagado (mas no lugar, para o layout não pular). */
-  function counter(n: number, label: string, to: PainelArea): HTMLElement {
-    return h("button", { type: "button", class: n > 0 ? "pn-counter" : "pn-counter off", title: label, onclick: () => select(to) },
-      h("b", { text: String(n) }),
-      h("span", { text: label }),
-    );
+  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando, tarefas de hoje). */
+  function tabCounts(): Partial<Record<PainelArea, { n: number; label: string }>> {
+    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
+    const unreadChats = liveRows().filter((r) => r.unread > 0).length;
+    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
+    return {
+      whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
+      email: { n: counts.emails, label: t("Unread e-mails") },
+      agentes: { n: counts.agentes, label: t("Agents waiting") },
+      dia: { n: counts.tarefas, label: t("Tasks today") },
+    };
   }
 
   /**
-   * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, o clima e
-   * os três contadores. Lê o que já está em IlhaInfo e no estado da ilha; não liga timer nenhum.
+   * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, e o clima,
+   * numa linha só. Lê o que já está em IlhaInfo; não liga timer nenhum.
    */
   function drawToday() {
     clear(today);
     if (!shown) return;
     const now = Date.now();
     const next = nextEvent(IlhaInfo.events, now);
-    // Primeira linha: o compromisso e o clima. Segunda: os contadores (quebram linha quando a coluna é estreita).
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
@@ -757,29 +762,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (IlhaInfo.weatherOn && IlhaInfo.weather) line.append(h("span", { class: "pn-today-weather", text: weatherLine(IlhaInfo.weather, now) }));
     if (line.childNodes.length > 0) today.append(line);
-    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
-    const unreadChats = liveRows().filter((r) => r.unread > 0).length;
-    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
-    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
-    today.append(h("div", { class: "pn-counters" },
-      counter(counts.conversas, t("Waiting conversations"), "whatsapp"),
-      counter(counts.emails, t("Unread e-mails"), "email"),
-      counter(counts.agentes, t("Agents waiting"), "agentes"),
-      counter(counts.tarefas, t("Tasks today"), "dia"),
-    ));
   }
 
   function drawTabs() {
     clear(tabs);
+    const counts = shown ? tabCounts() : {};
     for (const a of AREAS) {
+      const count = counts[a];
+      const name = AREA_NAMES[a]();
+      // O contador mora na própria aba (antes era uma fileira à parte): zerado, some.
+      const badge = count && count.n > 0 ? h("span", { class: "pn-tab-badge", text: String(count.n) }) : null;
       const tab = h("button", {
         type: "button",
         role: "tab",
         class: a === area ? "pn-tab on" : "pn-tab",
         "aria-selected": a === area ? "true" : "false",
-        text: AREA_NAMES[a](),
+        "aria-label": badge && count ? `${name}, ${count.n} ${count.label}` : name,
+        title: badge && count ? `${count.n} ${count.label}` : undefined,
         onclick: () => select(a),
-      });
+      }, h("span", { text: name }), badge);
       // Setas trocam de aba (o padrão de uma lista de abas); o foco acompanha.
       tab.addEventListener("keydown", (e) => {
         const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;

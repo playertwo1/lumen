@@ -33,9 +33,9 @@
 
 .pn-top {
   flex: none;
-  height: 146px;
+  height: 96px;
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr) 340px;
+  grid-template-columns: 120px minmax(0, 1fr) 320px;
   align-items: start;
 }
 
@@ -56,7 +56,7 @@
 
 .pn-tabs {
   display: flex;
-  gap: 14px;
+  gap: 8px;
   padding-bottom: 2px;
 }
 
@@ -64,7 +64,10 @@
   all: unset;
   box-sizing: border-box;
   cursor: default;
-  padding: 9px 26px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 18px;
   border-radius: 999px;
   background: #17191d;
   color: var(--ink-2);
@@ -80,6 +83,23 @@
 .pn-tab.on {
   background: var(--ink);
   color: #0b0c0e;
+}
+
+/* O contador da aba (conversas esperando, e-mails não lidos, agentes, tarefas de hoje): zerado, some. */
+.pn-tab-badge {
+  min-width: 18px;
+  padding: 1px 6px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--green-2);
+  font: 700 12px var(--font);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pn-tab.on .pn-tab-badge {
+  background: #0b0c0e;
 }
 
 .pn-pills {
@@ -834,18 +854,25 @@
   }
 
   .pn-top {
-    height: 134px;
-    grid-template-columns: 140px minmax(0, 1fr) 300px;
+    height: 96px;
+    grid-template-columns: 96px minmax(0, 1fr) 260px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
   .pn-tabs {
-    gap: 6px;
+    gap: 4px;
   }
 
   .pn-tab {
-    padding: 8px 12px;
+    gap: 5px;
+    padding: 7px 10px;
     font-size: 13px;
+  }
+
+  .pn-tab-badge {
+    min-width: 16px;
+    padding: 0 5px;
+    font-size: 11px;
   }
 
   .pn-flash {
@@ -881,7 +908,7 @@
      (o corpo encolhe e rola), em vez de empurrar a dica e as abas para dentro da lista. */
   .pn-top {
     height: auto;
-    min-height: 134px;
+    min-height: 96px;
   }
 
   .pn-center {
@@ -902,20 +929,6 @@
 
   .pn-today-title {
     max-width: 170px;
-  }
-
-  .pn-counters {
-    gap: 6px;
-  }
-
-  .pn-counter {
-    gap: 5px;
-    padding: 2px 9px;
-    font-size: 12px;
-  }
-
-  .pn-counter b {
-    font-size: 13px;
   }
 
   .pn-hint {
@@ -1458,13 +1471,6 @@
   white-space: nowrap;
 }
 
-.pn-counters {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  max-width: 100%;
-}
 
 /* O botão Entrar da faixa Hoje é mais baixo que os de ação, para a linha não crescer. */
 .pn-today .pn-btn {
@@ -1472,41 +1478,10 @@
   font-size: 12.5px;
 }
 
-.pn-counter {
-  all: unset;
-  box-sizing: border-box;
-  cursor: default;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 13px;
-  border-radius: 999px;
-  background: #17191d;
-  color: var(--ink-2);
-  font: 500 13px var(--font);
-  white-space: nowrap;
-  transition: background 0.15s;
-}
 
-.pn-counter:hover,
-.pn-counter:focus-visible {
-  background: #22252a;
-}
 
-.pn-counter b {
-  font: 700 14px var(--font);
-  color: var(--green-2);
-  font-variant-numeric: tabular-nums;
-}
 
-/* Um contador zerado fica apagado, mas no lugar. */
-.pn-counter.off {
-  opacity: 0.45;
-}
 
-.pn-counter.off b {
-  color: var(--dim);
-}
 
 /* ── Conversas: o cabeçalho da conversa, o estado da ligação e o "Rascunho pronto" ── */
 

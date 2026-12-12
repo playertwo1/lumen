@@ -178,7 +178,8 @@
         await new Promise((r) => setTimeout(r, 300));
         await I.openPainel();
         await new Promise((r) => setTimeout(r, 900));
-        const click = (txt) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === txt)?.click();
+        // A aba leva o contador ao lado do nome ("Conversas 6"): compara só o nome.
+        const click = (txt) => [...document.querySelectorAll("button")].find((b) => (b.getAttribute("role") === "tab" ? b.querySelector("span")?.textContent : b.textContent.trim()) === txt)?.click();
         const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
         if (c !== "conversas") {
           if (c === "dia") click("Meu dia");
