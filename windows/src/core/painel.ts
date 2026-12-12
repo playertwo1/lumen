@@ -111,8 +111,6 @@ export interface PanelConversation {
 
 /** A conversa ao vivo aberta é lida de novo neste intervalo, só com o painel à mostra nela (ms). */
 export const LIVE_CHAT_MS = 5_000;
-/** A lista de conversas é lida de novo neste intervalo, só com o painel à mostra (ms). */
-export const CHAT_LIST_MS = 15_000;
 /** Quantas mensagens da conversa aberta aparecem. */
 export const LIVE_MESSAGES = 50;
 

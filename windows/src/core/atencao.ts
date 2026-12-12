@@ -144,13 +144,3 @@ export const NOMES_FONTE: Record<FonteAtencao, string> = {
   whatsapp: "WhatsApp",
   mail: "E-mail",
 };
-
-export function motivoSilencio(s: Silencio): string {
-  switch (s) {
-    case "bloqueada": return "Tela bloqueada";
-    case "tela-cheia": return "App em tela cheia";
-    case "apresentacao": return "Apresentação";
-    case "nao-perturbe": return "Não perturbe do Windows";
-    default: return "";
-  }
-}

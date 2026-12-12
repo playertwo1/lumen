@@ -153,7 +153,3 @@ export function lerPassos(texto: string): { ok: true; passos: Entrada["passos"] 
   }
   return { ok: true, passos };
 }
-
-export function passosTexto(passos: PassoView[]): string {
-  return passos.map((p) => `${p.ferramenta} ${argumentosTexto(p.argumentos)}`).join("\n");
-}
