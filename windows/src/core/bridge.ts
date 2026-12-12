@@ -278,6 +278,8 @@ export interface OcrResult {
 export const Bridge = {
   /** Falas do Lumen: lê a fala em voz alta pela voz do app (voice::voice_say_fala). Devolve se falou. */
   sayFala: (text: string) => call<boolean>("voice_say_fala", { text }),
+  /** Para a fala em voz alta (voice::voice_stop); a fala fechada ou a vista trocada usam isto. */
+  pararFala: () => call<boolean>("voice_stop"),
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
   captureBegin: () => call<void>("capture_begin"),

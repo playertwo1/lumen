@@ -760,9 +760,9 @@ export class Island {
   }
 
   /** Alert from the hook server: open on this view. Pinned alerts never auto-close. */
-  alert(view: IslandViewName) {
+  alert(view: IslandViewName): boolean {
     // "Só avisos importantes" (Perfis por app): permissões e perguntas passam; o resto do que é automático espera.
-    if (!popAllowed(State.quietApp, view)) return;
+    if (!popAllowed(State.quietApp, view)) return false;
     this.fsm.pinned = State.isPinned;
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
@@ -773,6 +773,7 @@ export class Island {
       this.alertView = null;
     }
     this.expand(view);
+    return true;
   }
 
   /** A new Coucou waits and Mochi has nothing else to say (he is blue). */
@@ -2324,6 +2325,8 @@ export class Island {
 
   private syncDom() {
     const expanded = State.mode === "expanded";
+    // A fala lida em voz alta para quando a vista fala sai (fechada, trocada ou a ilha recolhida).
+    if (!expanded || State.view !== "fala") Falas.pararVoz();
     const greetingActive = expanded && State.view === "greeting";
 
     const live = expanded && !greetingActive;
