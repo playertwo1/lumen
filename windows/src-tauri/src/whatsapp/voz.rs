@@ -100,7 +100,11 @@ impl Queue {
         if !self.seen.insert((job.chat.clone(), job.id.clone())) {
             return false;
         }
-        if job.is_short() { self.short.push_back(job) } else { self.long.push_back(job) }
+        if job.is_short() {
+            self.short.push_back(job)
+        } else {
+            self.long.push_back(job)
+        }
         true
     }
 
@@ -130,7 +134,11 @@ pub fn jobs_from(messages: &[Message]) -> Vec<Job> {
         .iter()
         .filter(|m| m.text.trim().is_empty())
         .filter_map(|m| match m.media {
-            Media::Audio { seconds } | Media::Voice { seconds } => Some(Job { chat: m.chat.clone(), id: m.id.clone(), seconds }),
+            Media::Audio { seconds } | Media::Voice { seconds } => Some(Job {
+                chat: m.chat.clone(),
+                id: m.id.clone(),
+                seconds,
+            }),
             _ => None,
         })
         .collect()
@@ -149,8 +157,12 @@ pub type Transcriber = Arc<dyn Fn(&[f32]) -> Option<String> + Send + Sync>;
 /// O modelo do ditado: o que o usuário escolheu ou, não estando instalado, o Whisper (a mesma regra
 /// do Anotador, `notes::idea_profile`). Sem nenhum instalado, nada: o áudio fica "[áudio]".
 pub fn dictation_transcriber(chosen: DictationProfile) -> Option<Transcriber> {
-    let profile = [chosen, DictationProfile::Whisper].into_iter().find(|p| speech::profile_ready(*p))?;
-    Some(Arc::new(move |samples: &[f32]| speech::transcribe_profile_exact(profile, samples).map(|t| t.text)))
+    let profile = [chosen, DictationProfile::Whisper]
+        .into_iter()
+        .find(|p| speech::profile_ready(*p))?;
+    Some(Arc::new(move |samples: &[f32]| {
+        speech::transcribe_profile_exact(profile, samples).map(|t| t.text)
+    }))
 }
 
 // ── Decodificar ───────────────────────────────────────────────────────────────
@@ -177,7 +189,12 @@ pub fn decode_wav(bytes: &[u8]) -> Option<Vec<f32>> {
         let end = body.saturating_add(len).min(bytes.len());
         match id {
             b"fmt " => {
-                let (tag, ch, sr, bits) = (le_u16(bytes, body)?, le_u16(bytes, body + 2)?, le_u32(bytes, body + 4)?, le_u16(bytes, body + 14)?);
+                let (tag, ch, sr, bits) = (
+                    le_u16(bytes, body)?,
+                    le_u16(bytes, body + 2)?,
+                    le_u32(bytes, body + 4)?,
+                    le_u16(bytes, body + 14)?,
+                );
                 // 1 = PCM; 0xFFFE = extensível (o SAPI do Windows e outros gravam PCM assim).
                 if !(tag == 1 || tag == 0xFFFE) || bits != 16 || !(1..=2).contains(&ch) || sr == 0 {
                     return None;
@@ -198,9 +215,16 @@ pub fn decode_wav(bytes: &[u8]) -> Option<Vec<f32>> {
     }
     let mono: Vec<f32> = data
         .chunks_exact(2 * channels as usize)
-        .map(|frame| frame.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).sum::<f32>() / channels as f32)
+        .map(|frame| {
+            frame
+                .chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+                .sum::<f32>()
+                / channels as f32
+        })
         .collect();
-    let mut out = Vec::with_capacity(mono.len() * speech::SAMPLE_RATE as usize / rate as usize + 64);
+    let mut out =
+        Vec::with_capacity(mono.len() * speech::SAMPLE_RATE as usize / rate as usize + 64);
     speech::audio::Resampler::new(rate).process(&mono, &mut out);
     Some(out)
 }
@@ -214,7 +238,11 @@ impl TempAudio {
     /// O nome não leva id de conversa nem de mensagem: só o processo e um contador.
     pub fn write(dir: &Path, bytes: &[u8]) -> std::io::Result<TempAudio> {
         crate::platform::ensure_private_dir(dir)?;
-        let path = dir.join(format!("a-{}-{}.bin", std::process::id(), TEMP_SEQ.fetch_add(1, Ordering::Relaxed)));
+        let path = dir.join(format!(
+            "a-{}-{}.bin",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         let guard = TempAudio(path);
         std::fs::write(&guard.0, bytes)?;
         Ok(guard)
@@ -234,9 +262,31 @@ impl Drop for TempAudio {
 /// Os argumentos do `ffmpeg`: o arquivo para 16 kHz mono de 16 bits na saída padrão. Só o protocolo
 /// `file` é permitido, então ele nunca abre uma conexão de rede (D2, "sem rede"), e `-t` limita o tamanho.
 pub fn ffmpeg_args(input: &Path) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-i"].iter().map(Into::into).collect();
+    let mut args: Vec<std::ffi::OsString> = [
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ]
+    .iter()
+    .map(Into::into)
+    .collect();
     args.push(input.as_os_str().to_os_string());
-    for a in ["-vn", "-t", &MAX_SECS.to_string(), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"] {
+    for a in [
+        "-vn",
+        "-t",
+        &MAX_SECS.to_string(),
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-f",
+        "s16le",
+        "-",
+    ] {
         args.push(a.into());
     }
     args
@@ -245,14 +295,27 @@ pub fn ffmpeg_args(input: &Path) -> Vec<std::ffi::OsString> {
 fn decode_with_ffmpeg(ffmpeg: &Path, tmp_dir: &Path, bytes: &[u8]) -> Result<Vec<f32>, Code> {
     let temp = TempAudio::write(tmp_dir, bytes).map_err(|_| Code::Decode)?;
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(ffmpeg_args(temp.path())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(ffmpeg_args(temp.path()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     crate::platform::no_console(&mut cmd);
-    let output = cmd.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { Code::NoDecoder } else { Code::Decode })?;
+    let output = cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Code::NoDecoder
+        } else {
+            Code::Decode
+        }
+    })?;
     drop(temp);
     if !output.status.success() || output.stdout.len() < 2 {
         return Err(Code::Decode);
     }
-    Ok(output.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+    Ok(output
+        .stdout
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .collect())
 }
 
 /// Bytes de um áudio → amostras de 16 kHz mono.
@@ -276,7 +339,13 @@ pub struct Env {
 fn code_of(error: &WaError) -> Code {
     match error {
         WaError::Refused(why) if why.contains("exceeds max_bytes") => Code::TooBig,
-        WaError::Refused(why) if why.contains("not found") || why.contains("not available") || why.contains("not downloadable") => Code::NotAvailable,
+        WaError::Refused(why)
+            if why.contains("not found")
+                || why.contains("not available")
+                || why.contains("not downloadable") =>
+        {
+            Code::NotAvailable
+        }
         _ => Code::Download,
     }
 }
@@ -286,9 +355,14 @@ pub async fn process(provider: &Provider, job: &Job, env: &Env) -> Result<String
     if job.seconds.is_some_and(|s| s > MAX_SECS) {
         return Err(Code::TooLong);
     }
-    let bytes = provider.bridge_media(&job.chat, &job.id, MAX_BYTES).await.map_err(|e| code_of(&e))?;
+    let bytes = provider
+        .bridge_media(&job.chat, &job.id, MAX_BYTES)
+        .await
+        .map_err(|e| code_of(&e))?;
     let env = env.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_bytes(&bytes, &env)).await.map_err(|_| Code::Decode)?
+    tauri::async_runtime::spawn_blocking(move || transcribe_bytes(&bytes, &env))
+        .await
+        .map_err(|_| Code::Decode)?
 }
 
 /// A parte sem rede: bytes de áudio → texto, com o modelo e o `ffmpeg` do PC.
@@ -298,7 +372,11 @@ pub fn transcribe_bytes(bytes: &[u8], env: &Env) -> Result<String, Code> {
         return Err(Code::TooLong);
     }
     let text = (env.transcribe)(&samples).unwrap_or_default();
-    if text.trim().is_empty() { Err(Code::Empty) } else { Ok(text.trim().to_string()) }
+    if text.trim().is_empty() {
+        Err(Code::Empty)
+    } else {
+        Ok(text.trim().to_string())
+    }
 }
 
 #[cfg(test)]
@@ -306,7 +384,13 @@ pub(super) mod tests {
     use super::*;
 
     fn voice(id: &str, seconds: Option<u32>) -> Message {
-        let mut m = Message::new(id, "5500000000001@s.whatsapp.net", "5500000000001@s.whatsapp.net", "", 10);
+        let mut m = Message::new(
+            id,
+            "5500000000001@s.whatsapp.net",
+            "5500000000001@s.whatsapp.net",
+            "",
+            10,
+        );
         m.media = Media::Voice { seconds };
         m
     }
@@ -316,7 +400,8 @@ pub(super) mod tests {
         let frames = (rate as f64 * seconds) as usize;
         let mut pcm = Vec::new();
         for i in 0..frames {
-            let s = ((2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin() * 8000.0) as i16;
+            let s = ((2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin() * 8000.0)
+                as i16;
             for _ in 0..channels {
                 pcm.extend_from_slice(&s.to_le_bytes());
             }
@@ -359,13 +444,29 @@ pub(super) mod tests {
         let mut captioned = voice("7", Some(5));
         captioned.text = "legenda".into();
         let text = Message::new("8", "c", "c", "oi", 10);
-        let jobs = jobs_from(&[voice("1", Some(12)), image, video, document, sticker, audio, captioned, text]);
-        assert_eq!(jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["1", "6"]);
+        let jobs = jobs_from(&[
+            voice("1", Some(12)),
+            image,
+            video,
+            document,
+            sticker,
+            audio,
+            captioned,
+            text,
+        ]);
+        assert_eq!(
+            jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(),
+            ["1", "6"]
+        );
     }
 
     #[test]
     fn up_to_five_minutes_goes_first_and_longer_waits_one_at_a_time() {
-        let job = |id: &str, seconds: Option<u32>| Job { chat: "c".into(), id: id.into(), seconds };
+        let job = |id: &str, seconds: Option<u32>| Job {
+            chat: "c".into(),
+            id: id.into(),
+            seconds,
+        };
         let mut q = Queue::default();
         assert!(q.push(job("longo", Some(SHORT_SECS + 1))));
         assert!(q.push(job("sem-duracao", None)));
@@ -377,7 +478,10 @@ pub(super) mod tests {
         let order: Vec<String> = std::iter::from_fn(|| q.pop()).map(|j| j.id).collect();
         assert_eq!(order, ["curto1", "curto2", "longo", "sem-duracao"]);
         assert!(q.is_empty());
-        assert!(!q.push(job("longo", Some(SHORT_SECS + 1))), "já tentado nesta sessão");
+        assert!(
+            !q.push(job("longo", Some(SHORT_SECS + 1))),
+            "já tentado nesta sessão"
+        );
         q.clear();
         assert!(q.push(job("longo", Some(SHORT_SECS + 1))));
     }
@@ -387,8 +491,15 @@ pub(super) mod tests {
         let mono16 = decode_wav(&tone_wav(16_000, 1, 1.0)).unwrap();
         assert_eq!(mono16.len(), 16_000);
         let stereo22 = decode_wav(&tone_wav(22_050, 2, 1.0)).unwrap();
-        assert!((stereo22.len() as i64 - 16_000).abs() < 64, "{}", stereo22.len());
-        assert!(stereo22.iter().any(|s| s.abs() > 0.1), "o tom sobrevive à reamostragem");
+        assert!(
+            (stereo22.len() as i64 - 16_000).abs() < 64,
+            "{}",
+            stereo22.len()
+        );
+        assert!(
+            stereo22.iter().any(|s| s.abs() > 0.1),
+            "o tom sobrevive à reamostragem"
+        );
         // Não é WAV PCM de 16 bits: quem decodifica é o ffmpeg.
         assert!(decode_wav(b"OggS\0\x02").is_none());
         assert!(decode_wav(&[]).is_none());
@@ -403,7 +514,10 @@ pub(super) mod tests {
 
     #[test]
     fn the_ffmpeg_call_can_only_read_a_local_file() {
-        let args: Vec<String> = ffmpeg_args(Path::new("C:/tmp/a.bin")).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = ffmpeg_args(Path::new("C:/tmp/a.bin"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         assert_eq!(args[at("-protocol_whitelist") + 1], "file");
         assert_eq!(args[at("-i") + 1], "C:/tmp/a.bin");
@@ -412,7 +526,10 @@ pub(super) mod tests {
         assert!(args.contains(&"-nostdin".to_string()));
         assert_eq!(args.last().unwrap(), "-");
         for netlike in ["http", "tcp", "udp", "rtp", "tls", "ftp", "rtsp"] {
-            assert!(!args.iter().any(|a| a.starts_with(&format!("{netlike}:"))), "{netlike}");
+            assert!(
+                !args.iter().any(|a| a.starts_with(&format!("{netlike}:"))),
+                "{netlike}"
+            );
         }
     }
 
@@ -420,9 +537,21 @@ pub(super) mod tests {
     fn the_temporary_file_is_deleted_after_success_failure_and_without_ffmpeg() {
         let dir = temp_dir("tmp");
         // Sem ffmpeg: o formato de um recado de voz (Ogg) não decodifica, e o temporário some.
-        let env = Env { tmp_dir: dir.clone(), ffmpeg: PathBuf::from("ffmpeg-que-nao-existe-aqui"), transcribe: Arc::new(|_| Some("x".into())) };
-        assert_eq!(transcribe_bytes(b"OggS...nao e wav", &env), Err(Code::NoDecoder));
-        assert!(std::fs::read_dir(&dir).map(|mut d| d.next().is_none()).unwrap_or(true), "sobrou arquivo temporário");
+        let env = Env {
+            tmp_dir: dir.clone(),
+            ffmpeg: PathBuf::from("ffmpeg-que-nao-existe-aqui"),
+            transcribe: Arc::new(|_| Some("x".into())),
+        };
+        assert_eq!(
+            transcribe_bytes(b"OggS...nao e wav", &env),
+            Err(Code::NoDecoder)
+        );
+        assert!(
+            std::fs::read_dir(&dir)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(true),
+            "sobrou arquivo temporário"
+        );
         // O guarda apaga também quando algo falha logo depois de gravar.
         let kept;
         {
@@ -432,13 +561,31 @@ pub(super) mod tests {
         }
         assert!(!kept.exists());
         // WAV: nem chega a tocar o disco.
-        let ok = Env { transcribe: Arc::new(|samples: &[f32]| Some(format!("{} amostras", samples.len()))), ..env.clone() };
-        assert_eq!(transcribe_bytes(&tone_wav(16_000, 1, 2.0), &ok).unwrap(), "32000 amostras");
+        let ok = Env {
+            transcribe: Arc::new(|samples: &[f32]| Some(format!("{} amostras", samples.len()))),
+            ..env.clone()
+        };
+        assert_eq!(
+            transcribe_bytes(&tone_wav(16_000, 1, 2.0), &ok).unwrap(),
+            "32000 amostras"
+        );
         // O modelo não ouviu fala.
-        let silent = Env { transcribe: Arc::new(|_| Some("  ".into())), ..env.clone() };
-        assert_eq!(transcribe_bytes(&tone_wav(16_000, 1, 1.0), &silent), Err(Code::Empty));
-        let none = Env { transcribe: Arc::new(|_| None), ..env };
-        assert_eq!(transcribe_bytes(&tone_wav(16_000, 1, 1.0), &none), Err(Code::Empty));
+        let silent = Env {
+            transcribe: Arc::new(|_| Some("  ".into())),
+            ..env.clone()
+        };
+        assert_eq!(
+            transcribe_bytes(&tone_wav(16_000, 1, 1.0), &silent),
+            Err(Code::Empty)
+        );
+        let none = Env {
+            transcribe: Arc::new(|_| None),
+            ..env
+        };
+        assert_eq!(
+            transcribe_bytes(&tone_wav(16_000, 1, 1.0), &none),
+            Err(Code::Empty)
+        );
     }
 
     #[test]
@@ -448,19 +595,53 @@ pub(super) mod tests {
 
     #[test]
     fn bridge_errors_become_fixed_codes() {
-        assert_eq!(code_of(&WaError::Refused("media exceeds max_bytes limit".into())), Code::TooBig);
-        assert_eq!(code_of(&WaError::Refused("media key not available for message X".into())), Code::NotAvailable);
-        assert_eq!(code_of(&WaError::Refused("message not found in chat".into())), Code::NotAvailable);
+        assert_eq!(
+            code_of(&WaError::Refused("media exceeds max_bytes limit".into())),
+            Code::TooBig
+        );
+        assert_eq!(
+            code_of(&WaError::Refused(
+                "media key not available for message X".into()
+            )),
+            Code::NotAvailable
+        );
+        assert_eq!(
+            code_of(&WaError::Refused("message not found in chat".into())),
+            Code::NotAvailable
+        );
         assert_eq!(code_of(&WaError::Unreachable), Code::Download);
-        assert_eq!(code_of(&WaError::Refused("HTTP 500".into())), Code::Download);
-        let words: HashSet<&str> = [Code::NoModel, Code::NotAvailable, Code::TooLong, Code::TooBig, Code::Download, Code::NoDecoder, Code::Decode, Code::Empty].iter().map(|c| c.audit_word()).collect();
+        assert_eq!(
+            code_of(&WaError::Refused("HTTP 500".into())),
+            Code::Download
+        );
+        let words: HashSet<&str> = [
+            Code::NoModel,
+            Code::NotAvailable,
+            Code::TooLong,
+            Code::TooBig,
+            Code::Download,
+            Code::NoDecoder,
+            Code::Decode,
+            Code::Empty,
+        ]
+        .iter()
+        .map(|c| c.audit_word())
+        .collect();
         assert_eq!(words.len(), 8);
-        assert!(words.iter().all(|w| w.starts_with("audio-") && w.is_ascii()));
+        assert!(words
+            .iter()
+            .all(|w| w.starts_with("audio-") && w.is_ascii()));
     }
 
     /// O `ffmpeg` do PC, se houver (o teste se dispensa sem ele).
     fn ffmpeg_available() -> bool {
-        Command::new("ffmpeg").arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        Command::new("ffmpeg")
+            .arg("-version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     /// Um recado de voz do WhatsApp é Ogg/Opus: o `ffmpeg` o decodifica e o temporário some.
@@ -475,15 +656,31 @@ pub(super) mod tests {
         let wav = dir.join("tom.wav");
         let ogg = dir.join("tom.ogg");
         std::fs::write(&wav, tone_wav(48_000, 1, 2.0)).unwrap();
-        let made = Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-i"]).arg(&wav).args(["-c:a", "libopus", "-b:a", "24k"]).arg(&ogg).status().unwrap();
-        assert!(made.success(), "o ffmpeg do PC não tem o codificador libopus");
+        let made = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "libopus", "-b:a", "24k"])
+            .arg(&ogg)
+            .status()
+            .unwrap();
+        assert!(
+            made.success(),
+            "o ffmpeg do PC não tem o codificador libopus"
+        );
         let bytes = std::fs::read(&ogg).unwrap();
         assert_eq!(&bytes[0..4], b"OggS");
         let work = dir.join("voz-tmp");
         let samples = decode(&bytes, Path::new("ffmpeg"), &work).unwrap();
-        assert!((samples.len() as i64 - 32_000).abs() < 2_000, "{}", samples.len());
+        assert!(
+            (samples.len() as i64 - 32_000).abs() < 2_000,
+            "{}",
+            samples.len()
+        );
         assert!(samples.iter().any(|s| s.abs() > 0.05));
-        assert!(std::fs::read_dir(&work).unwrap().next().is_none(), "sobrou arquivo temporário");
+        assert!(
+            std::fs::read_dir(&work).unwrap().next().is_none(),
+            "sobrou arquivo temporário"
+        );
     }
 
     /// Aceite da J1.6 (real, com o modelo de ditado instalado): 30 s de fala sintética viram texto,
@@ -506,25 +703,55 @@ pub(super) mod tests {
         let wav = dir.join("fala.wav");
         let script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
             $s.SelectVoice('Microsoft Maria Desktop'); $s.SetOutputToWaveFile($env:LUMEN_TEST_WAV); $s.Speak($env:LUMEN_TEST_TEXT); $s.Dispose()";
-        let made = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).env("LUMEN_TEST_WAV", &wav).env("LUMEN_TEST_TEXT", SPEECH).status().unwrap();
+        let made = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("LUMEN_TEST_WAV", &wav)
+            .env("LUMEN_TEST_TEXT", SPEECH)
+            .status()
+            .unwrap();
         assert!(made.success() && wav.exists(), "o SAPI não gerou o WAV");
         let bytes = std::fs::read(&wav).unwrap();
-        let seconds = decode_wav(&bytes).expect("WAV do SAPI").len() as f64 / speech::SAMPLE_RATE as f64;
-        assert!((25.0..=45.0).contains(&seconds), "a fala sintética tem {seconds:.1} s");
+        let seconds =
+            decode_wav(&bytes).expect("WAV do SAPI").len() as f64 / speech::SAMPLE_RATE as f64;
+        assert!(
+            (25.0..=45.0).contains(&seconds),
+            "a fala sintética tem {seconds:.1} s"
+        );
 
         let transcribe = [DictationProfile::Parakeet, DictationProfile::Whisper]
             .into_iter()
             .find_map(dictation_transcriber)
             .expect("nenhum modelo de ditado instalado (Lumen → Ajustes → Reconhecimento)");
-        let env = Env { tmp_dir: dir.join("voz-tmp"), ffmpeg: PathBuf::from("ffmpeg-que-nao-existe-aqui"), transcribe };
+        let env = Env {
+            tmp_dir: dir.join("voz-tmp"),
+            ffmpeg: PathBuf::from("ffmpeg-que-nao-existe-aqui"),
+            transcribe,
+        };
         let started = std::time::Instant::now();
         let text = transcribe_bytes(&bytes, &env).expect("transcrição");
-        eprintln!("{seconds:.1} s de fala transcritos em {:?}: {} palavras", started.elapsed(), text.split_whitespace().count());
-        let words = |s: &str| -> HashSet<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3).map(str::to_string).collect() };
+        eprintln!(
+            "{seconds:.1} s de fala transcritos em {:?}: {} palavras",
+            started.elapsed(),
+            text.split_whitespace().count()
+        );
+        let words = |s: &str| -> HashSet<String> {
+            s.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 3)
+                .map(str::to_string)
+                .collect()
+        };
         let (expected, heard) = (words(SPEECH), words(&text));
         let hit = expected.iter().filter(|w| heard.contains(*w)).count();
-        eprintln!("palavras esperadas encontradas: {hit} de {}", expected.len());
-        assert!(hit * 100 >= expected.len() * 70, "só {hit} de {} palavras: {text}", expected.len());
+        eprintln!(
+            "palavras esperadas encontradas: {hit} de {}",
+            expected.len()
+        );
+        assert!(
+            hit * 100 >= expected.len() * 70,
+            "só {hit} de {} palavras: {text}",
+            expected.len()
+        );
         assert!(!dir.join("voz-tmp").exists(), "um WAV nunca toca o disco");
     }
 
@@ -532,8 +759,24 @@ pub(super) mod tests {
     /// é do `provider.rs`; o resto é o modelo local e o `ffmpeg` com só o protocolo `file`.
     #[test]
     fn this_file_has_no_network_and_no_log() {
-        let code = include_str!("voz.rs").split("#[cfg(test)]").next().unwrap().to_string();
-        for forbidden in ["reqwest", "TcpStream", "UdpSocket", "hyper", "ureq", "http://", "https://", "log::", "println!", "eprintln!", "dbg!"] {
+        let code = include_str!("voz.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for forbidden in [
+            "reqwest",
+            "TcpStream",
+            "UdpSocket",
+            "hyper",
+            "ureq",
+            "http://",
+            "https://",
+            "log::",
+            "println!",
+            "eprintln!",
+            "dbg!",
+        ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
         assert!(code.contains("\"-protocol_whitelist\", \"file\""));

@@ -100,7 +100,11 @@ pub fn versao_da_saida(texto: &str) -> Option<String> {
     texto
         .split_whitespace()
         .rev()
-        .find(|p| p.split('.').count() == 3 && p.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
+        .find(|p| {
+            p.split('.').count() == 3
+                && p.split('.')
+                    .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
         .map(str::to_string)
 }
 
@@ -119,11 +123,38 @@ fn classificar_erro(texto: &str) -> ErroNavegador {
         ErroNavegador::SemPorta
     } else if tem(&["timeout", "timed out", "err_timed_out"]) {
         ErroNavegador::Lento
-    } else if tem(&["err_name_not_resolved", "err_connection", "err_internet", "err_address", "err_ssl", "err_cert", "dns", "unreachable"]) {
+    } else if tem(&[
+        "err_name_not_resolved",
+        "err_connection",
+        "err_internet",
+        "err_address",
+        "err_ssl",
+        "err_cert",
+        "dns",
+        "unreachable",
+    ]) {
         ErroNavegador::SiteForaDoAr
-    } else if tem(&["executable doesn't exist", "browser not found", "chrome not found", "no browser", "agent-browser install", "failed to launch"]) {
+    } else if tem(&[
+        "executable doesn't exist",
+        "browser not found",
+        "chrome not found",
+        "no browser",
+        "agent-browser install",
+        "failed to launch",
+    ]) {
         ErroNavegador::SemNavegador
-    } else if tem(&["target closed", "browser has been closed", "browser closed", "disconnected", "connection closed", "tab_gone", "daemon", "no active", "not running", "no page"]) {
+    } else if tem(&[
+        "target closed",
+        "browser has been closed",
+        "browser closed",
+        "disconnected",
+        "connection closed",
+        "tab_gone",
+        "daemon",
+        "no active",
+        "not running",
+        "no page",
+    ]) {
         ErroNavegador::Fechou
     } else {
         ErroNavegador::Falha("recusou".into())
@@ -133,18 +164,28 @@ fn classificar_erro(texto: &str) -> ErroNavegador {
 /// O `data` de um envelope bem-sucedido. Código de saída diferente de zero, `success:false` ou texto que
 /// não é o envelope viram erro classificado.
 pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroNavegador> {
-    let parsed: Option<Value> = serde_json::from_str::<Value>(saida.texto.trim()).ok().filter(Value::is_object);
+    let parsed: Option<Value> = serde_json::from_str::<Value>(saida.texto.trim())
+        .ok()
+        .filter(Value::is_object);
     let erro_texto = |p: &Option<Value>| -> String {
         p.as_ref()
             .and_then(|v| v.get("error"))
-            .map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()))
+            .map(|e| {
+                e.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| e.to_string())
+            })
             .unwrap_or_else(|| saida.texto.chars().take(400).collect())
     };
     if saida.codigo != Some(0) {
         return Err(classificar_erro(&erro_texto(&parsed)));
     }
     let p = parsed.ok_or(ErroNavegador::SaidaInvalida)?;
-    let ok = p.get("success").or_else(|| p.get("ok")).and_then(Value::as_bool).ok_or(ErroNavegador::SaidaInvalida)?;
+    let ok = p
+        .get("success")
+        .or_else(|| p.get("ok"))
+        .and_then(Value::as_bool)
+        .ok_or(ErroNavegador::SaidaInvalida)?;
     if !ok {
         return Err(classificar_erro(&erro_texto(&Some(p))));
     }
@@ -155,19 +196,27 @@ pub fn ler_envelope(saida: &Saida) -> Result<Value, ErroNavegador> {
 
 fn erro_de_execucao(m: String) -> ErroNavegador {
     // O prazo estourado vira "lento"; o resto, falha de execução.
-    if m.contains("prazo") { ErroNavegador::Lento } else { ErroNavegador::Falha(m) }
+    if m.contains("prazo") {
+        ErroNavegador::Lento
+    } else {
+        ErroNavegador::Falha(m)
+    }
 }
 
 /// Referência de elemento do snapshot (`@e12`). Só ela vai ao navegador como seletor: nunca texto da
 /// página nem do pedido, que poderia ser lido como opção.
 pub fn ref_valida(r: &str) -> bool {
-    r.strip_prefix("@e").is_some_and(|n| !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit()))
+    r.strip_prefix("@e")
+        .is_some_and(|n| !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn texto_do_dado(d: &Value) -> Option<String> {
     match d {
         Value::String(s) => Some(s.clone()),
-        Value::Object(o) => ["value", "text", "attr", "result", "content"].iter().find_map(|k| o.get(*k).and_then(Value::as_str)).map(str::to_string),
+        Value::Object(o) => ["value", "text", "attr", "result", "content"]
+            .iter()
+            .find_map(|k| o.get(*k).and_then(Value::as_str))
+            .map(str::to_string),
         _ => None,
     }
 }
@@ -185,13 +234,20 @@ fn ler_lote(saida: &Saida) -> Result<(), ErroNavegador> {
         _ => None,
     };
     if saida.codigo != Some(0) {
-        let texto = parsed.as_ref().map(Value::to_string).unwrap_or_else(|| saida.texto.chars().take(400).collect());
+        let texto = parsed
+            .as_ref()
+            .map(Value::to_string)
+            .unwrap_or_else(|| saida.texto.chars().take(400).collect());
         return Err(classificar_erro(&texto));
     }
     let Some(itens) = itens else {
         // Um objeto de erro (`success:false`) ou outro formato.
         return match parsed {
-            Some(v @ Value::Object(_)) => ler_envelope(&Saida { codigo: Some(0), texto: v.to_string() }).map(|_| ()),
+            Some(v @ Value::Object(_)) => ler_envelope(&Saida {
+                codigo: Some(0),
+                texto: v.to_string(),
+            })
+            .map(|_| ()),
             _ => Err(ErroNavegador::SaidaInvalida),
         };
     };
@@ -199,9 +255,20 @@ fn ler_lote(saida: &Saida) -> Result<(), ErroNavegador> {
         return Err(ErroNavegador::SaidaInvalida);
     }
     for i in itens {
-        let ok = i.get("success").or_else(|| i.get("ok")).and_then(Value::as_bool).ok_or(ErroNavegador::SaidaInvalida)?;
+        let ok = i
+            .get("success")
+            .or_else(|| i.get("ok"))
+            .and_then(Value::as_bool)
+            .ok_or(ErroNavegador::SaidaInvalida)?;
         if !ok {
-            let e = i.get("error").map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string())).unwrap_or_default();
+            let e = i
+                .get("error")
+                .map(|e| {
+                    e.as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| e.to_string())
+                })
+                .unwrap_or_default();
             return Err(classificar_erro(&e));
         }
     }
@@ -215,17 +282,33 @@ pub struct AgentBrowser<'a> {
 }
 
 /// Localiza, roda `--version` e confere a série. Ausente ou incompatível: nada mais é tentado.
-pub fn conectar<'a>(loc: &dyn Localizador, processo: &'a dyn Processo, _perfil: &Path) -> Result<AgentBrowser<'a>, ErroNavegador> {
+pub fn conectar<'a>(
+    loc: &dyn Localizador,
+    processo: &'a dyn Processo,
+    _perfil: &Path,
+) -> Result<AgentBrowser<'a>, ErroNavegador> {
     let exe = loc.executavel().ok_or(ErroNavegador::Ausente)?;
-    let saida = processo.rodar(&exe, &["--version".to_string()], PRAZO_VERSAO).map_err(ErroNavegador::Falha)?;
+    let saida = processo
+        .rodar(&exe, &["--version".to_string()], PRAZO_VERSAO)
+        .map_err(ErroNavegador::Falha)?;
     if saida.codigo != Some(0) {
         return Err(ErroNavegador::Falha("a versão não foi lida".into()));
     }
     let versao = versao_da_saida(&saida.texto).ok_or(ErroNavegador::SaidaInvalida)?;
     if !versao_compativel(&versao) {
-        return Err(ErroNavegador::Incompativel(versao.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').take(20).collect()));
+        return Err(ErroNavegador::Incompativel(
+            versao
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+                .take(20)
+                .collect(),
+        ));
     }
-    Ok(AgentBrowser { exe, processo, versao })
+    Ok(AgentBrowser {
+        exe,
+        processo,
+        versao,
+    })
 }
 
 pub fn diagnostico(loc: &dyn Localizador, processo: &dyn Processo) -> Estado {
@@ -251,17 +334,29 @@ impl<'a> AgentBrowser<'a> {
     }
 
     fn rodar(&self, args: Vec<String>, prazo: Duration) -> Result<Saida, ErroNavegador> {
-        self.processo.rodar(&self.exe, &args, prazo).map_err(erro_de_execucao)
+        self.processo
+            .rodar(&self.exe, &args, prazo)
+            .map_err(erro_de_execucao)
     }
 
     /// Como `rodar`, com o texto pela entrada padrão do processo (M6.4): o que o dono manda digitar nunca
     /// vai em argumento, que qualquer outro programa do computador consegue ler.
-    fn rodar_com_entrada(&self, args: Vec<String>, entrada: &str, prazo: Duration) -> Result<Saida, ErroNavegador> {
-        self.processo.rodar_com_entrada(&self.exe, &args, entrada, prazo).map_err(erro_de_execucao)
+    fn rodar_com_entrada(
+        &self,
+        args: Vec<String>,
+        entrada: &str,
+        prazo: Duration,
+    ) -> Result<Saida, ErroNavegador> {
+        self.processo
+            .rodar_com_entrada(&self.exe, &args, entrada, prazo)
+            .map_err(erro_de_execucao)
     }
 
     pub fn sessao(&self) -> Sessao<'a, '_> {
-        Sessao { nav: self, aberta: false }
+        Sessao {
+            nav: self,
+            aberta: false,
+        }
     }
 }
 
@@ -271,9 +366,22 @@ impl Sessao<'_, '_> {
         let n = self.nav;
         let porta = PORTA_DEPURACAO.to_string();
         let max = MAX_PAGINA.to_string();
-        let args = n.args(&["--cdp", &porta, "--idle-timeout", "2m", "--max-output", &max, "--json", "tab", "new", url]);
+        let args = n.args(&[
+            "--cdp",
+            &porta,
+            "--idle-timeout",
+            "2m",
+            "--max-output",
+            &max,
+            "--json",
+            "tab",
+            "new",
+            url,
+        ]);
         self.aberta = true;
-        let aberta = n.rodar(args, PRAZO_ABRIR).and_then(|saida| ler_envelope(&saida).map(|_| ()));
+        let aberta = n
+            .rodar(args, PRAZO_ABRIR)
+            .and_then(|saida| ler_envelope(&saida).map(|_| ()));
         // Sem a porta do dono não há aba a fechar: um `tab close` agora faria o Agent Browser abrir um
         // Chrome dele, que ficaria até o prazo ocioso.
         if aberta == Err(ErroNavegador::SemPorta) {
@@ -287,7 +395,11 @@ impl Sessao<'_, '_> {
         let n = self.nav;
         let saida = n.rodar(n.args(&["--json", "get", "url"]), PRAZO_CURTO)?;
         let data = ler_envelope(&saida)?;
-        let url = data.get("url").and_then(Value::as_str).or_else(|| data.as_str()).ok_or(ErroNavegador::SaidaInvalida)?;
+        let url = data
+            .get("url")
+            .and_then(Value::as_str)
+            .or_else(|| data.as_str())
+            .ok_or(ErroNavegador::SaidaInvalida)?;
         if url.is_empty() {
             return Err(ErroNavegador::SaidaInvalida);
         }
@@ -299,8 +411,17 @@ impl Sessao<'_, '_> {
     pub fn esperar_conteudo(&self) -> bool {
         let n = self.nav;
         let ms = ESPERA_CONTEUDO_MS.to_string();
-        let args = n.args(&["--json", "wait", "--fn", CONDICAO_CONTEUDO, "--timeout", &ms]);
-        n.rodar(args, PRAZO_ESPERA).and_then(|s| ler_envelope(&s)).is_ok()
+        let args = n.args(&[
+            "--json",
+            "wait",
+            "--fn",
+            CONDICAO_CONTEUDO,
+            "--timeout",
+            &ms,
+        ]);
+        n.rodar(args, PRAZO_ESPERA)
+            .and_then(|s| ler_envelope(&s))
+            .is_ok()
     }
 
     /// A árvore de acessibilidade em texto, com os endereços dos links.
@@ -317,7 +438,13 @@ impl Sessao<'_, '_> {
     }
 
     fn ref_ou_erro(r: &str) -> Result<(), ErroNavegador> {
-        if ref_valida(r) { Ok(()) } else { Err(ErroNavegador::Falha("referência de elemento inválida".into())) }
+        if ref_valida(r) {
+            Ok(())
+        } else {
+            Err(ErroNavegador::Falha(
+                "referência de elemento inválida".into(),
+            ))
+        }
     }
 
     /// Um atributo do elemento (`type`, `autocomplete`, `name`, `id`...). `None` quando ele não tem.
@@ -348,8 +475,13 @@ impl Sessao<'_, '_> {
     pub fn preencher(&self, ref_id: &str, texto: &str) -> Result<(), ErroNavegador> {
         Self::ref_ou_erro(ref_id)?;
         let n = self.nav;
-        let entrada = serde_json::to_string(&[["fill", ref_id, texto]]).map_err(|_| ErroNavegador::SaidaInvalida)?;
-        let saida = n.rodar_com_entrada(n.args(&["--json", "batch", "--bail", "--omit-command"]), &entrada, PRAZO_ACAO)?;
+        let entrada = serde_json::to_string(&[["fill", ref_id, texto]])
+            .map_err(|_| ErroNavegador::SaidaInvalida)?;
+        let saida = n.rodar_com_entrada(
+            n.args(&["--json", "batch", "--bail", "--omit-command"]),
+            &entrada,
+            PRAZO_ACAO,
+        )?;
         ler_lote(&saida)
     }
 
@@ -384,19 +516,34 @@ impl Drop for Sessao<'_, '_> {
 pub struct LocalizadorReal;
 
 fn nome_exe() -> &'static str {
-    if cfg!(windows) { "agent-browser.exe" } else { "agent-browser" }
+    if cfg!(windows) {
+        "agent-browser.exe"
+    } else {
+        "agent-browser"
+    }
 }
 
 fn nome_exe_npm() -> &'static str {
-    if cfg!(target_arch = "aarch64") { "agent-browser-win32-arm64.exe" } else { "agent-browser-win32-x64.exe" }
+    if cfg!(target_arch = "aarch64") {
+        "agent-browser-win32-arm64.exe"
+    } else {
+        "agent-browser-win32-x64.exe"
+    }
 }
 
 /// PATH primeiro; depois o executável que o pacote npm global guarda em `node_modules`.
 pub fn localizar_em(path_var: Option<&std::ffi::OsStr>, appdata: Option<&Path>) -> Option<PathBuf> {
-    let no_path = path_var.into_iter().flat_map(std::env::split_paths).map(|d| d.join(nome_exe()));
-    let npm = appdata
-        .filter(|_| cfg!(windows))
-        .map(|d| d.join("npm").join("node_modules").join("agent-browser").join("bin").join(nome_exe_npm()));
+    let no_path = path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|d| d.join(nome_exe()));
+    let npm = appdata.filter(|_| cfg!(windows)).map(|d| {
+        d.join("npm")
+            .join("node_modules")
+            .join("agent-browser")
+            .join("bin")
+            .join(nome_exe_npm())
+    });
     no_path.chain(npm).find(|p| p.is_file())
 }
 
@@ -409,8 +556,8 @@ impl Localizador for LocalizadorReal {
 
 #[cfg(test)]
 pub mod falsos {
-    pub use crate::computer_use::adaptador::falsos::{ok, Fake, Loc};
     use super::*;
+    pub use crate::computer_use::adaptador::falsos::{ok, Fake, Loc};
 
     pub fn exe() -> Loc {
         Loc(Some(PathBuf::from("C:\\sint\\agent-browser.exe")))
@@ -429,7 +576,10 @@ pub mod falsos {
     }
 
     pub fn falha(codigo: i32, msg: &str) -> Result<Saida, String> {
-        Ok(Saida { codigo: Some(codigo), texto: format!(r#"{{"success":false,"data":null,"error":"{msg}"}}"#) })
+        Ok(Saida {
+            codigo: Some(codigo),
+            texto: format!(r#"{{"success":false,"data":null,"error":"{msg}"}}"#),
+        })
     }
 }
 
@@ -443,45 +593,105 @@ mod tests {
         let p = Fake::novo(vec![]);
         assert_eq!(diagnostico(&Loc(None), &p), Estado::Ausente);
         assert!(p.chamadas.borrow().is_empty());
-        assert_eq!(conectar(&Loc(None), &p, &perfil()).err(), Some(ErroNavegador::Ausente));
+        assert_eq!(
+            conectar(&Loc(None), &p, &perfil()).err(),
+            Some(ErroNavegador::Ausente)
+        );
     }
 
     #[test]
     fn versao_pronta_e_incompativel() {
-        assert_eq!(diagnostico(&exe(), &Fake::novo(vec![versao("0.42.0")])), Estado::Pronto("0.42.0".into()));
-        assert_eq!(diagnostico(&exe(), &Fake::novo(vec![versao("0.50.3")])), Estado::Pronto("0.50.3".into()));
-        assert_eq!(diagnostico(&exe(), &Fake::novo(vec![versao("1.0.0")])), Estado::Incompativel("1.0.0".into()));
-        assert_eq!(diagnostico(&exe(), &Fake::novo(vec![versao("0.41.9")])), Estado::Incompativel("0.41.9".into()));
-        assert!(!versao_compativel("abc") && !versao_compativel("0.42") && versao_compativel("0.100.0"));
-        assert_eq!(versao_da_saida("agent-browser 0.42.0\n"), Some("0.42.0".into()));
+        assert_eq!(
+            diagnostico(&exe(), &Fake::novo(vec![versao("0.42.0")])),
+            Estado::Pronto("0.42.0".into())
+        );
+        assert_eq!(
+            diagnostico(&exe(), &Fake::novo(vec![versao("0.50.3")])),
+            Estado::Pronto("0.50.3".into())
+        );
+        assert_eq!(
+            diagnostico(&exe(), &Fake::novo(vec![versao("1.0.0")])),
+            Estado::Incompativel("1.0.0".into())
+        );
+        assert_eq!(
+            diagnostico(&exe(), &Fake::novo(vec![versao("0.41.9")])),
+            Estado::Incompativel("0.41.9".into())
+        );
+        assert!(
+            !versao_compativel("abc") && !versao_compativel("0.42") && versao_compativel("0.100.0")
+        );
+        assert_eq!(
+            versao_da_saida("agent-browser 0.42.0\n"),
+            Some("0.42.0".into())
+        );
         assert_eq!(versao_da_saida("sem versão"), None);
     }
 
     #[test]
     fn saida_invalida_na_versao_e_codigo_diferente_de_zero() {
-        assert!(matches!(diagnostico(&exe(), &Fake::novo(vec![ok("isto não é uma versão")])), Estado::Falhou(_)));
-        let falha = Ok(Saida { codigo: Some(1), texto: "lixo".into() });
-        assert!(matches!(conectar(&exe(), &Fake::novo(vec![falha]), &perfil()).err(), Some(ErroNavegador::Falha(_))));
-        assert!(matches!(diagnostico(&exe(), &Fake::novo(vec![Err("o prazo acabou".into())])), Estado::Falhou(m) if m.contains("não respondeu")));
+        assert!(matches!(
+            diagnostico(&exe(), &Fake::novo(vec![ok("isto não é uma versão")])),
+            Estado::Falhou(_)
+        ));
+        let falha = Ok(Saida {
+            codigo: Some(1),
+            texto: "lixo".into(),
+        });
+        assert!(matches!(
+            conectar(&exe(), &Fake::novo(vec![falha]), &perfil()).err(),
+            Some(ErroNavegador::Falha(_))
+        ));
+        assert!(
+            matches!(diagnostico(&exe(), &Fake::novo(vec![Err("o prazo acabou".into())])), Estado::Falhou(m) if m.contains("não respondeu"))
+        );
     }
 
     #[test]
     fn o_envelope_valido_o_invalido_e_o_erro_classificado() {
-        assert_eq!(ler_envelope(&envelope(r#"{"url":"https://exemplo.com"}"#).unwrap()).unwrap()["url"], "https://exemplo.com");
-        assert_eq!(ler_envelope(&ok("<html>não é envelope</html>").unwrap()), Err(ErroNavegador::SaidaInvalida));
-        assert_eq!(ler_envelope(&ok("[1,2]").unwrap()), Err(ErroNavegador::SaidaInvalida));
-        assert_eq!(ler_envelope(&ok(r#"{"data":{}}"#).unwrap()), Err(ErroNavegador::SaidaInvalida));
+        assert_eq!(
+            ler_envelope(&envelope(r#"{"url":"https://exemplo.com"}"#).unwrap()).unwrap()["url"],
+            "https://exemplo.com"
+        );
+        assert_eq!(
+            ler_envelope(&ok("<html>não é envelope</html>").unwrap()),
+            Err(ErroNavegador::SaidaInvalida)
+        );
+        assert_eq!(
+            ler_envelope(&ok("[1,2]").unwrap()),
+            Err(ErroNavegador::SaidaInvalida)
+        );
+        assert_eq!(
+            ler_envelope(&ok(r#"{"data":{}}"#).unwrap()),
+            Err(ErroNavegador::SaidaInvalida)
+        );
         for (msg, esperado) in [
-            ("net::ERR_NAME_NOT_RESOLVED at https://x", ErroNavegador::SiteForaDoAr),
+            (
+                "net::ERR_NAME_NOT_RESOLVED at https://x",
+                ErroNavegador::SiteForaDoAr,
+            ),
             ("net::ERR_CONNECTION_REFUSED", ErroNavegador::SiteForaDoAr),
-            ("Navigation timeout of 30000 ms exceeded", ErroNavegador::Lento),
+            (
+                "Navigation timeout of 30000 ms exceeded",
+                ErroNavegador::Lento,
+            ),
             ("Target closed", ErroNavegador::Fechou),
             ("Browser has been closed", ErroNavegador::Fechou),
-            ("Executable doesn't exist at /x", ErroNavegador::SemNavegador),
+            (
+                "Executable doesn't exist at /x",
+                ErroNavegador::SemNavegador,
+            ),
         ] {
-            assert_eq!(ler_envelope(&falha(1, msg).unwrap()), Err(esperado.clone()), "{msg}");
+            assert_eq!(
+                ler_envelope(&falha(1, msg).unwrap()),
+                Err(esperado.clone()),
+                "{msg}"
+            );
             // Também com código 0 e success:false.
-            assert_eq!(ler_envelope(&falha(0, msg).unwrap()), Err(esperado), "{msg}");
+            assert_eq!(
+                ler_envelope(&falha(0, msg).unwrap()),
+                Err(esperado),
+                "{msg}"
+            );
         }
         // Erro desconhecido nunca devolve o texto do programa.
         let e = ler_envelope(&falha(1, "SEGREDO-SINTETICO").unwrap()).unwrap_err();
@@ -491,7 +701,14 @@ mod tests {
     #[test]
     fn os_argumentos_vao_separados_sem_shell_e_conectam_so_na_porta_do_dono() {
         let url = "https://exemplo.com/a?b=1&c=2; calc & dir";
-        let p = Fake::novo(vec![versao("0.42.0"), envelope("{}"), envelope(r#"{"url":"https://exemplo.com/"}"#), envelope("{}"), ok("Page: x\n"), envelope("{}")]);
+        let p = Fake::novo(vec![
+            versao("0.42.0"),
+            envelope("{}"),
+            envelope(r#"{"url":"https://exemplo.com/"}"#),
+            envelope("{}"),
+            ok("Page: x\n"),
+            envelope("{}"),
+        ]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
         {
             let mut s = a.sessao();
@@ -506,23 +723,57 @@ mod tests {
         // O endereço é um único argumento, inteiro, sem interpretação.
         assert_eq!(
             c[1],
-            vec!["--session", SESSAO, "--cdp", porta.as_str(), "--idle-timeout", "2m", "--max-output", "400000", "--json", "tab", "new", url]
+            vec![
+                "--session",
+                SESSAO,
+                "--cdp",
+                porta.as_str(),
+                "--idle-timeout",
+                "2m",
+                "--max-output",
+                "400000",
+                "--json",
+                "tab",
+                "new",
+                url
+            ]
         );
         assert_eq!(c[2], vec!["--session", SESSAO, "--json", "get", "url"]);
         assert_eq!(c[3][..5], ["--session", SESSAO, "--json", "wait", "--fn"]);
-        assert_eq!(c[4], vec!["--session", SESSAO, "snapshot", "--compact", "--urls"]);
+        assert_eq!(
+            c[4],
+            vec!["--session", SESSAO, "snapshot", "--compact", "--urls"]
+        );
         // A sessão fecha o navegador ao ser largada, mesmo sem ninguém pedir.
         assert_eq!(c[5], vec!["--session", SESSAO, "tab", "close"]);
         assert_eq!(c.len(), 6);
         // Nenhuma opção que mexa em cookie, login salvo ou estado do navegador do dono.
-        for proibido in ["--auto-connect", "--profile", "--state", "--restore", "--session-name", "auth", "cookies", "storage", "--headed", "eval", "--allow-file-access", "--extension"] {
+        for proibido in [
+            "--auto-connect",
+            "--profile",
+            "--state",
+            "--restore",
+            "--session-name",
+            "auth",
+            "cookies",
+            "storage",
+            "--headed",
+            "eval",
+            "--allow-file-access",
+            "--extension",
+        ] {
             assert!(!c.iter().flatten().any(|x| x == proibido), "{proibido}");
         }
     }
 
     #[test]
     fn navegador_fechado_no_meio_vira_erro_claro_e_o_close_ainda_roda() {
-        let p = Fake::novo(vec![versao("0.42.0"), envelope("{}"), falha(1, "Target closed"), envelope("{}")]);
+        let p = Fake::novo(vec![
+            versao("0.42.0"),
+            envelope("{}"),
+            falha(1, "Target closed"),
+            envelope("{}"),
+        ]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
         {
             let mut s = a.sessao();
@@ -530,7 +781,15 @@ mod tests {
             assert_eq!(s.url_atual(), Err(ErroNavegador::Fechou));
         }
         let c = p.chamadas.borrow();
-        assert_eq!(c.last().unwrap(), &vec!["--session".to_string(), SESSAO.into(), "tab".into(), "close".into()]);
+        assert_eq!(
+            c.last().unwrap(),
+            &vec![
+                "--session".to_string(),
+                SESSAO.into(),
+                "tab".into(),
+                "close".into()
+            ]
+        );
     }
 
     #[test]
@@ -538,22 +797,49 @@ mod tests {
         let texto = "CDP connection failed: All CDP discovery methods failed for 127.0.0.1:9222: /json/version: Timeout connecting to CDP at 127.0.0.1:9222";
         let p = Fake::novo(vec![versao("0.42.0"), falha(1, texto)]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
-        assert_eq!(a.sessao().abrir("https://exemplo.com/"), Err(ErroNavegador::SemPorta));
+        assert_eq!(
+            a.sessao().abrir("https://exemplo.com/"),
+            Err(ErroNavegador::SemPorta)
+        );
         assert!(ErroNavegador::SemPorta.explicacao().contains("9222"));
-        assert_eq!(p.chamadas.borrow().len(), 2, "só --version e o tab new: nada de tab close");
+        assert_eq!(
+            p.chamadas.borrow().len(),
+            2,
+            "só --version e o tab new: nada de tab close"
+        );
     }
 
     #[test]
     fn site_fora_do_ar_e_prazo_estourado() {
-        let p = Fake::novo(vec![versao("0.42.0"), falha(1, "net::ERR_CONNECTION_REFUSED"), envelope("{}"), Err("o prazo acabou".into()), envelope("{}")]);
+        let p = Fake::novo(vec![
+            versao("0.42.0"),
+            falha(1, "net::ERR_CONNECTION_REFUSED"),
+            envelope("{}"),
+            Err("o prazo acabou".into()),
+            envelope("{}"),
+        ]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
-        assert_eq!(a.sessao().abrir("https://exemplo.com/"), Err(ErroNavegador::SiteForaDoAr));
-        assert_eq!(a.sessao().abrir("https://exemplo.com/"), Err(ErroNavegador::Lento));
+        assert_eq!(
+            a.sessao().abrir("https://exemplo.com/"),
+            Err(ErroNavegador::SiteForaDoAr)
+        );
+        assert_eq!(
+            a.sessao().abrir("https://exemplo.com/"),
+            Err(ErroNavegador::Lento)
+        );
     }
 
     #[test]
     fn conteudo_que_nao_aparece_nao_trava_e_snapshot_vazio_ou_invalido_e_recusado() {
-        let p = Fake::novo(vec![versao("0.42.0"), falha(1, "Timeout 5000ms exceeded"), ok("   \n"), Ok(Saida { codigo: Some(1), texto: "boom".into() })]);
+        let p = Fake::novo(vec![
+            versao("0.42.0"),
+            falha(1, "Timeout 5000ms exceeded"),
+            ok("   \n"),
+            Ok(Saida {
+                codigo: Some(1),
+                texto: "boom".into(),
+            }),
+        ]);
         let a = conectar(&exe(), &p, &perfil()).unwrap();
         let s = a.sessao();
         assert!(!s.esperar_conteudo());
@@ -575,17 +861,30 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(localizar_em(Some(dir.as_os_str()), None), None);
         std::fs::write(dir.join(nome_exe()), b"").unwrap();
-        assert_eq!(localizar_em(Some(dir.as_os_str()), None), Some(dir.join(nome_exe())));
+        assert_eq!(
+            localizar_em(Some(dir.as_os_str()), None),
+            Some(dir.join(nome_exe()))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!nome_exe().ends_with(".cmd") && !nome_exe_npm().ends_with(".cmd"));
     }
 
     #[test]
     fn o_adaptador_nao_escreve_no_registro_nem_chama_shell() {
-        let fora = include_str!("adaptador.rs").split("#[cfg(test)]").next().unwrap().to_string();
+        let fora = include_str!("adaptador.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
         let log = ["log", "::", "line"].concat();
         assert!(!fora.contains(&log));
-        for shell in ["cmd.exe", "powershell", "\"/c\"", "sh -c", "Command::new(\"cmd"] {
+        for shell in [
+            "cmd.exe",
+            "powershell",
+            "\"/c\"",
+            "sh -c",
+            "Command::new(\"cmd",
+        ] {
             assert!(!fora.contains(shell), "{shell}");
         }
     }

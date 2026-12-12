@@ -49,7 +49,8 @@ Formato exato:\n\
 }
 
 pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposal, String> {
-    let json_slice = extract_json_object(raw).ok_or_else(|| "Resposta sem JSON de proposta.".to_string())?;
+    let json_slice =
+        extract_json_object(raw).ok_or_else(|| "Resposta sem JSON de proposta.".to_string())?;
     let parsed: RawProposalJson =
         serde_json::from_str(json_slice).map_err(|e| format!("JSON inválido na proposta: {e}"))?;
     let title = {
@@ -75,7 +76,9 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    if date_state != TodoProposalDateState::Explicit || !due_date.as_deref().is_some_and(is_valid_date) {
+    if date_state != TodoProposalDateState::Explicit
+        || !due_date.as_deref().is_some_and(is_valid_date)
+    {
         if due_date.is_some() && date_state == TodoProposalDateState::Explicit {
             date_state = TodoProposalDateState::Ambiguous;
         }
@@ -97,7 +100,9 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
         || date_state == TodoProposalDateState::Unspecified
         || !due_time.as_deref().is_some_and(is_valid_time)
     {
-        if time_state == TodoProposalTimeState::Explicit && due_time.as_deref().is_some_and(is_valid_time) {
+        if time_state == TodoProposalTimeState::Explicit
+            && due_time.as_deref().is_some_and(is_valid_time)
+        {
             time_state = TodoProposalTimeState::Ambiguous;
         } else if time_state == TodoProposalTimeState::Explicit {
             time_state = TodoProposalTimeState::Unspecified;
@@ -129,7 +134,11 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
 
 /// Fallback determinístico em pt-BR: só fixa `explicit` quando "hoje", "amanhã" ou "HH:mm"
 /// são inequívocos; palavras vagas ("sexta", "de manhã") ficam em `ambiguous`.
-pub fn fallback_proposal(input: &str, now_ms: i64, time_zone: &str) -> Result<TodoProposal, String> {
+pub fn fallback_proposal(
+    input: &str,
+    now_ms: i64,
+    time_zone: &str,
+) -> Result<TodoProposal, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Descreva a tarefa antes de continuar.".into());
@@ -140,27 +149,45 @@ pub fn fallback_proposal(input: &str, now_ms: i64, time_zone: &str) -> Result<To
 
     let (date_state, due_date, date_phrase) = if contains_word(&folded, "hoje") {
         let (ny, nm, nd) = civil_from_days(today_days);
-        (TodoProposalDateState::Explicit, Some(format!("{ny:04}-{nm:02}-{nd:02}")), Some("hoje".into()))
+        (
+            TodoProposalDateState::Explicit,
+            Some(format!("{ny:04}-{nm:02}-{nd:02}")),
+            Some("hoje".into()),
+        )
     } else if contains_word(&folded, "amanha") {
         let (ny, nm, nd) = civil_from_days(today_days + 1);
-        (TodoProposalDateState::Explicit, Some(format!("{ny:04}-{nm:02}-{nd:02}")), Some("amanhã".into()))
+        (
+            TodoProposalDateState::Explicit,
+            Some(format!("{ny:04}-{nm:02}-{nd:02}")),
+            Some("amanhã".into()),
+        )
     } else if let Some(amb) = find_ambiguous_date(&folded) {
-        (TodoProposalDateState::Ambiguous, None, Some(amb.to_string()))
+        (
+            TodoProposalDateState::Ambiguous,
+            None,
+            Some(amb.to_string()),
+        )
     } else {
         (TodoProposalDateState::Unspecified, None, None)
     };
 
     let explicit_time = find_explicit_time(&folded);
     let (time_state, due_time, time_phrase) = match (explicit_time, date_state) {
-        (Some(hhmm), TodoProposalDateState::Explicit | TodoProposalDateState::Ambiguous) => {
-            (TodoProposalTimeState::Explicit, Some(hhmm.clone()), Some(hhmm))
-        }
+        (Some(hhmm), TodoProposalDateState::Explicit | TodoProposalDateState::Ambiguous) => (
+            TodoProposalTimeState::Explicit,
+            Some(hhmm.clone()),
+            Some(hhmm),
+        ),
         (Some(hhmm), TodoProposalDateState::Unspecified) => {
             (TodoProposalTimeState::Ambiguous, None, Some(hhmm))
         }
         (None, _) => {
             if let Some(amb) = find_ambiguous_time(&folded) {
-                (TodoProposalTimeState::Ambiguous, None, Some(amb.to_string()))
+                (
+                    TodoProposalTimeState::Ambiguous,
+                    None,
+                    Some(amb.to_string()),
+                )
             } else {
                 (TodoProposalTimeState::Unspecified, None, None)
             }
@@ -202,7 +229,11 @@ where
     if trimmed.is_empty() {
         return Err("Descreva a tarefa antes de continuar.".into());
     }
-    let zone = if time_zone.trim().is_empty() { TODO_TIME_ZONE } else { time_zone };
+    let zone = if time_zone.trim().is_empty() {
+        TODO_TIME_ZONE
+    } else {
+        time_zone
+    };
     let (sys, usr) = build_proposal_prompt(trimmed, now_ms, zone);
     if let Ok(raw) = call_llm(sys, usr).await {
         if let Ok(prop) = parse_llm_proposal(&raw, trimmed) {
@@ -242,7 +273,9 @@ fn find_ambiguous_date(folded: &str) -> Option<&'static str> {
             return Some(phrase);
         }
     }
-    for day in ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"] {
+    for day in [
+        "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo",
+    ] {
         if contains_word(folded, day) {
             return Some(day);
         }
@@ -251,7 +284,16 @@ fn find_ambiguous_date(folded: &str) -> Option<&'static str> {
 }
 
 fn find_ambiguous_time(folded: &str) -> Option<&'static str> {
-    for phrase in ["de manha", "pela manha", "a tarde", "de tarde", "a noite", "de noite", "mais tarde", "logo"] {
+    for phrase in [
+        "de manha",
+        "pela manha",
+        "a tarde",
+        "de tarde",
+        "a noite",
+        "de noite",
+        "mais tarde",
+        "logo",
+    ] {
         if folded.contains(phrase) {
             return Some(phrase);
         }
@@ -288,7 +330,8 @@ mod tests {
     #[test]
     fn fallback_never_guesses_ambiguous_weekday_or_morning() {
         let now = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
-        let prop = fallback_proposal("Ligar para o dentista sexta de manhã", now, TODO_TIME_ZONE).unwrap();
+        let prop =
+            fallback_proposal("Ligar para o dentista sexta de manhã", now, TODO_TIME_ZONE).unwrap();
         assert_eq!(prop.date_state, TodoProposalDateState::Ambiguous);
         assert_eq!(prop.due_date, None);
         assert_eq!(prop.date_phrase.as_deref(), Some("sexta"));

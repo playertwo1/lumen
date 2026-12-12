@@ -203,7 +203,11 @@ pub struct Words {
 /// Apps that get a style from the start: mails polished, chats natural, code
 /// and AI chats as said.
 pub fn default_app_styles() -> Vec<AppStyle> {
-    let s = |id: &str, name: &str, style| AppStyle { id: id.into(), name: name.into(), style };
+    let s = |id: &str, name: &str, style| AppStyle {
+        id: id.into(),
+        name: name.into(),
+        style,
+    };
     vec![
         s("outlook", "Outlook", Style::Polished),
         s("olk", "Outlook (new)", Style::Polished),
@@ -247,10 +251,13 @@ const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
 
 /// The history, plain (older versions) or sealed. True when it was read as plain and can be sealed now.
 fn load_history(folder: &std::path::Path) -> (Vec<Entry>, bool) {
-    let Ok(bytes) = std::fs::read(folder.join("history.json")) else { return (Vec::new(), false) };
+    let Ok(bytes) = std::fs::read(folder.join("history.json")) else {
+        return (Vec::new(), false);
+    };
     match bytes.strip_prefix(SEALED) {
         Some(sealed) => {
-            let list = crate::platform::unprotect_for_user(sealed).and_then(|plain| serde_json::from_slice(&plain).ok());
+            let list = crate::platform::unprotect_for_user(sealed)
+                .and_then(|plain| serde_json::from_slice(&plain).ok());
             (list.unwrap_or_default(), false)
         }
         None => match serde_json::from_slice::<Vec<Entry>>(&bytes) {
@@ -278,7 +285,11 @@ pub fn now_ms() -> u64 {
 
 pub fn today() -> Day {
     let t = crate::platform::local_time();
-    Day { year: t.year as i32, month: t.month, day: t.day }
+    Day {
+        year: t.year as i32,
+        month: t.month,
+        day: t.day,
+    }
 }
 
 impl Store {
@@ -336,18 +347,21 @@ impl Store {
         self.save(&self.prefs, "prefs.json");
     }
     pub fn set_words(&mut self, words: Words) -> Result<(), String> {
-        self.write(&words, "words.json").map_err(|e| format!("Could not save dictionary: {e}"))?;
+        self.write(&words, "words.json")
+            .map_err(|e| format!("Could not save dictionary: {e}"))?;
         self.words = words;
         Ok(())
     }
     pub fn set_snippets(&mut self, snippets: Vec<Snippet>) -> Result<(), String> {
         text::validate_snippets(&snippets)?;
-        self.write(&snippets, "snippets.json").map_err(|e| format!("Could not save snippets: {e}"))?;
+        self.write(&snippets, "snippets.json")
+            .map_err(|e| format!("Could not save snippets: {e}"))?;
         self.snippets = snippets;
         Ok(())
     }
     pub fn set_styles(&mut self, styles: Vec<AppStyle>) -> Result<(), String> {
-        self.write(&styles, "styles.json").map_err(|e| format!("Could not save app styles: {e}"))?;
+        self.write(&styles, "styles.json")
+            .map_err(|e| format!("Could not save app styles: {e}"))?;
         self.app_styles = styles;
         Ok(())
     }
@@ -362,7 +376,12 @@ impl Store {
 
     /// The words with the replacements and the dictionary's spelling, snippets set aside.
     pub fn prepare(&self, raw: &str) -> text::Prepared {
-        text::prepare(raw, &self.words.words, &self.words.replacements, &self.snippets)
+        text::prepare(
+            raw,
+            &self.words.words,
+            &self.words.replacements,
+            &self.snippets,
+        )
     }
 
     pub fn style_for(&self, app: Option<&str>) -> Style {
@@ -373,10 +392,20 @@ impl Store {
 
     /// The last thing dictated, for "paste again".
     pub fn last_text(&self) -> Option<String> {
-        self.history.first().map(|e| e.text.clone()).or_else(|| self.last_unkept.clone())
+        self.history
+            .first()
+            .map(|e| e.text.clone())
+            .or_else(|| self.last_unkept.clone())
     }
 
-    pub fn record(&mut self, text: &str, app: Option<&str>, seconds: f64, day: Day, now: u64) -> Option<Entry> {
+    pub fn record(
+        &mut self,
+        text: &str,
+        app: Option<&str>,
+        seconds: f64,
+        day: Day,
+        now: u64,
+    ) -> Option<Entry> {
         let count = text::word_count(text) as u64;
         if count == 0 {
             return None;
@@ -393,7 +422,14 @@ impl Store {
             self.last_unkept = Some(text.to_string());
             return None;
         }
-        let entry = Entry { id: new_id(), date: now, text: text.to_string(), app: app.map(String::from), words: count, seconds };
+        let entry = Entry {
+            id: new_id(),
+            date: now,
+            text: text.to_string(),
+            app: app.map(String::from),
+            words: count,
+            seconds,
+        };
         self.history.insert(0, entry.clone());
         // One write for the history, whatever the prune did.
         self.prune_quiet(now);
@@ -402,13 +438,20 @@ impl Store {
     }
 
     fn set_history(&mut self, history: Vec<Entry>) -> Result<(), String> {
-        self.write_history(&history).map_err(|e| format!("Could not update dictation history: {e}"))?;
+        self.write_history(&history)
+            .map_err(|e| format!("Could not update dictation history: {e}"))?;
         self.history = history;
         Ok(())
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        self.set_history(self.history.iter().filter(|e| e.id != id).cloned().collect())
+        self.set_history(
+            self.history
+                .iter()
+                .filter(|e| e.id != id)
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Empties the history; the numbers stay.
@@ -422,7 +465,8 @@ impl Store {
     pub fn clear_everything(&mut self) -> Result<(), String> {
         self.clear_history()?;
         let stats = Stats::default();
-        self.write(&stats, "stats.json").map_err(|e| format!("History erased; could not erase statistics: {e}"))?;
+        self.write(&stats, "stats.json")
+            .map_err(|e| format!("History erased; could not erase statistics: {e}"))?;
         self.stats = stats;
         Ok(())
     }
@@ -446,7 +490,13 @@ impl Store {
     }
 
     pub fn streak(&self, today: Day) -> u32 {
-        let days: HashSet<String> = self.stats.days.iter().filter(|(_, d)| d.words > 0).map(|(k, _)| k.clone()).collect();
+        let days: HashSet<String> = self
+            .stats
+            .days
+            .iter()
+            .filter(|(_, d)| d.words > 0)
+            .map(|(k, _)| k.clone())
+            .collect();
         text::streak(&days, today)
     }
 
@@ -482,16 +532,20 @@ mod tests {
     fn mascot_preference_round_trips_and_old_settings_default_to_none() {
         let old: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(old.pill_mascot, PillMascot::None);
-        let prefs: Prefs = serde_json::from_str(r#"{"pillMascot":"de_lear","livePreview":false}"#).unwrap();
+        let prefs: Prefs =
+            serde_json::from_str(r#"{"pillMascot":"de_lear","livePreview":false}"#).unwrap();
         assert_eq!(prefs.pill_mascot, PillMascot::DeLear);
-        assert_eq!(serde_json::to_value(prefs).unwrap()["pillMascot"], "de_lear");
+        assert_eq!(
+            serde_json::to_value(prefs).unwrap()["pillMascot"],
+            "de_lear"
+        );
         let unknown: Prefs = serde_json::from_str(r#"{"pillMascot":"unknown"}"#).unwrap();
         assert_eq!(unknown.pill_mascot, PillMascot::None);
     }
 
-
     fn temp_store() -> (Store, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
+        let dir =
+            std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
         (Store::load_from(dir.clone()), dir)
     }
 
@@ -499,14 +553,27 @@ mod tests {
     #[test]
     fn the_history_is_sealed_on_disk_and_read_back() {
         let (mut store, path) = temp_store();
-        store.record("segredo do cliente zeta", Some("app.exe"), 1.0, today(), now_ms()).unwrap();
+        store
+            .record(
+                "segredo do cliente zeta",
+                Some("app.exe"),
+                1.0,
+                today(),
+                now_ms(),
+            )
+            .unwrap();
         let bytes = std::fs::read(path.join("history.json")).unwrap();
         assert!(bytes.starts_with(SEALED));
-        assert!(!String::from_utf8_lossy(&bytes).contains("zeta"), "no plain text on disk");
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("zeta"),
+            "no plain text on disk"
+        );
         let again = Store::load_from(path.clone());
         assert_eq!(again.history.len(), 1);
         assert_eq!(again.history[0].text, "segredo do cliente zeta");
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
@@ -514,14 +581,27 @@ mod tests {
     #[test]
     fn an_older_plain_history_is_read_and_sealed_on_first_load() {
         let (mut store, path) = temp_store();
-        let entry = store.record("texto antigo", None, 1.0, today(), now_ms()).unwrap();
+        let entry = store
+            .record("texto antigo", None, 1.0, today(), now_ms())
+            .unwrap();
         // The file as older versions wrote it: plain JSON.
-        std::fs::write(path.join("history.json"), serde_json::to_vec(&vec![entry]).unwrap()).unwrap();
+        std::fs::write(
+            path.join("history.json"),
+            serde_json::to_vec(&vec![entry]).unwrap(),
+        )
+        .unwrap();
         let again = Store::load_from(path.clone());
         assert_eq!(again.history.len(), 1);
         assert_eq!(again.history[0].text, "texto antigo");
-        assert!(std::fs::read(path.join("history.json")).unwrap().starts_with(SEALED), "migrated");
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        assert!(
+            std::fs::read(path.join("history.json"))
+                .unwrap()
+                .starts_with(SEALED),
+            "migrated"
+        );
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
@@ -530,20 +610,36 @@ mod tests {
         let (mut store, path) = temp_store();
         store.prefs.keep_days = 1;
         let now = now_ms();
-        store.history.push(Entry { id: "old".into(), date: now - 5 * 86_400_000, text: "velho".into(), app: None, words: 1, seconds: 1.0 });
-        store.record("novo ditado", None, 1.0, today(), now).unwrap();
+        store.history.push(Entry {
+            id: "old".into(),
+            date: now - 5 * 86_400_000,
+            text: "velho".into(),
+            app: None,
+            words: 1,
+            seconds: 1.0,
+        });
+        store
+            .record("novo ditado", None, 1.0, today(), now)
+            .unwrap();
         assert_eq!(store.history.len(), 1, "the old one went");
         assert_eq!(Store::load_from(path.clone()).history.len(), 1);
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
     fn dictionary_edits_are_durable_and_failed_writes_keep_the_live_and_saved_words() {
         let (mut store, path) = temp_store();
-        let words = Words { words: vec!["Coucou".into()], replacements: vec![
-            Replacement { id: "one".into(), from: "cloud code".into(), to: "Claude Code".into() },
-        ] };
+        let words = Words {
+            words: vec!["Coucou".into()],
+            replacements: vec![Replacement {
+                id: "one".into(),
+                from: "cloud code".into(),
+                to: "Claude Code".into(),
+            }],
+        };
         store.set_words(words.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).words, words);
         let before = std::fs::read(path.join("words.json")).unwrap();
@@ -551,7 +647,10 @@ mod tests {
         assert!(store.set_words(Words::default()).is_err());
         assert_eq!(store.words, words);
         assert_eq!(std::fs::read(path.join("words.json")).unwrap(), before);
-        assert_eq!(store.prepare("coucou cloud code").text, "Coucou Claude Code");
+        assert_eq!(
+            store.prepare("coucou cloud code").text,
+            "Coucou Claude Code"
+        );
         std::fs::remove_dir(path.join("words.json.tmp")).unwrap();
         store.set_words(Words::default()).unwrap();
         assert_eq!(Store::load_from(path.clone()).words, Words::default());
@@ -564,21 +663,54 @@ mod tests {
         use super::text::SnippetMode;
         let (mut store, path) = temp_store();
         std::fs::create_dir_all(&path).unwrap();
-        std::fs::write(path.join("snippets.json"), r#"[{"id":"old","trigger":"ma signature","text":"Louis"}]"#).unwrap();
+        std::fs::write(
+            path.join("snippets.json"),
+            r#"[{"id":"old","trigger":"ma signature","text":"Louis"}]"#,
+        )
+        .unwrap();
         let legacy = Store::load_from(path.clone());
         assert_eq!(legacy.snippets[0].mode, SnippetMode::Inside);
         let good = vec![
-            Snippet { id: "a".into(), trigger: "prompt revisão".into(), text: "Linha 1\n\nLinha ã ç".into(), mode: SnippetMode::Exact },
-            Snippet { id: "b".into(), trigger: "assinatura".into(), text: "Louis".into(), mode: SnippetMode::Inside },
+            Snippet {
+                id: "a".into(),
+                trigger: "prompt revisão".into(),
+                text: "Linha 1\n\nLinha ã ç".into(),
+                mode: SnippetMode::Exact,
+            },
+            Snippet {
+                id: "b".into(),
+                trigger: "assinatura".into(),
+                text: "Louis".into(),
+                mode: SnippetMode::Inside,
+            },
         ];
         store.set_snippets(good.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).snippets, good);
-        let bad = vec![good[1].clone(), good[0].clone(), Snippet { id: "c".into(), trigger: "Prompt, revisão!".into(), text: "x".into(), mode: SnippetMode::Exact }];
+        let bad = vec![
+            good[1].clone(),
+            good[0].clone(),
+            Snippet {
+                id: "c".into(),
+                trigger: "Prompt, revisão!".into(),
+                text: "x".into(),
+                mode: SnippetMode::Exact,
+            },
+        ];
         let err = store.set_snippets(bad).unwrap_err();
         assert!(err.contains("Nada foi salvo"));
-        assert_eq!(store.snippets, good, "os outros trechos continuam como estavam");
+        assert_eq!(
+            store.snippets, good,
+            "os outros trechos continuam como estavam"
+        );
         assert_eq!(Store::load_from(path.clone()).snippets, good);
-        assert!(store.set_snippets(vec![Snippet { id: "d".into(), trigger: " ".into(), text: "x".into(), mode: SnippetMode::Inside }]).is_err());
+        assert!(store
+            .set_snippets(vec![Snippet {
+                id: "d".into(),
+                trigger: " ".into(),
+                text: "x".into(),
+                mode: SnippetMode::Inside
+            }])
+            .is_err());
         assert_eq!(store.snippets, good);
         let p = store.prepare("Prompt revisão!");
         assert!(p.exact);
@@ -590,7 +722,12 @@ mod tests {
     #[test]
     fn snippet_edits_are_durable_and_failed_writes_keep_the_live_and_saved_snippets() {
         let (mut store, path) = temp_store();
-        let snippets = vec![Snippet { id: "one".into(), trigger: "signature".into(), text: "Hello world".into(), mode: Default::default() }];
+        let snippets = vec![Snippet {
+            id: "one".into(),
+            trigger: "signature".into(),
+            text: "Hello world".into(),
+            mode: Default::default(),
+        }];
         store.set_snippets(snippets.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).snippets, snippets);
         let before = std::fs::read(path.join("snippets.json")).unwrap();
@@ -598,7 +735,10 @@ mod tests {
         assert!(store.set_snippets(vec![]).is_err());
         assert_eq!(store.snippets, snippets);
         assert_eq!(std::fs::read(path.join("snippets.json")).unwrap(), before);
-        assert_eq!(store.prepare("signature").snippets.values().next().unwrap(), "Hello world");
+        assert_eq!(
+            store.prepare("signature").snippets.values().next().unwrap(),
+            "Hello world"
+        );
         std::fs::remove_dir(path.join("snippets.json.tmp")).unwrap();
         store.set_snippets(vec![]).unwrap();
         assert!(Store::load_from(path.clone()).snippets.is_empty());
@@ -609,7 +749,11 @@ mod tests {
     #[test]
     fn style_edits_are_durable_and_failed_writes_keep_the_live_and_saved_styles() {
         let (mut store, path) = temp_store();
-        let styles = vec![AppStyle { id: "mail".into(), name: "Mail".into(), style: Style::Polished }];
+        let styles = vec![AppStyle {
+            id: "mail".into(),
+            name: "Mail".into(),
+            style: Style::Polished,
+        }];
         store.set_styles(styles.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).app_styles, styles);
         let before = std::fs::read(path.join("styles.json")).unwrap();
@@ -633,11 +777,30 @@ mod tests {
         store.set_words(Words::default()).unwrap();
         store.set_snippets(vec![]).unwrap();
         store.set_styles(vec![]).unwrap();
-        let locks: Vec<_> = ["words", "snippets", "styles"].iter().map(|name|
-            std::fs::OpenOptions::new().read(true).share_mode(0).open(path.join(format!("{name}.json"))).unwrap()
-        ).collect();
-        assert!(store.set_words(Words { words: vec!["unsaved".into()], replacements: vec![] }).is_err());
-        assert!(store.set_snippets(vec![Snippet { id: "one".into(), trigger: "unsaved".into(), text: "unsaved".into(), mode: Default::default() }]).is_err());
+        let locks: Vec<_> = ["words", "snippets", "styles"]
+            .iter()
+            .map(|name| {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(path.join(format!("{name}.json")))
+                    .unwrap()
+            })
+            .collect();
+        assert!(store
+            .set_words(Words {
+                words: vec!["unsaved".into()],
+                replacements: vec![]
+            })
+            .is_err());
+        assert!(store
+            .set_snippets(vec![Snippet {
+                id: "one".into(),
+                trigger: "unsaved".into(),
+                text: "unsaved".into(),
+                mode: Default::default()
+            }])
+            .is_err());
         assert!(store.set_styles(default_app_styles()).is_err());
         assert!(store.words.words.is_empty());
         assert!(store.snippets.is_empty());
@@ -657,7 +820,9 @@ mod tests {
     #[test]
     fn failed_history_deletion_keeps_live_and_saved_entries_until_retry() {
         let (mut store, path) = temp_store();
-        let entry = store.record("saved dictation", None, 1.0, today(), now_ms()).unwrap();
+        let entry = store
+            .record("saved dictation", None, 1.0, today(), now_ms())
+            .unwrap();
         let before = std::fs::read(path.join("history.json")).unwrap();
         std::fs::create_dir(path.join("history.json.tmp")).unwrap();
         assert!(store.delete(&entry.id).is_err());
@@ -669,14 +834,18 @@ mod tests {
         assert!(store.history.is_empty());
         assert!(Store::load_from(path.clone()).history.is_empty());
         assert_eq!(store.totals(None).0, 2);
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
     fn failed_history_clear_keeps_the_last_dictation_and_statistics() {
         let (mut store, path) = temp_store();
-        store.record("saved dictation", None, 1.0, today(), now_ms()).unwrap();
+        store
+            .record("saved dictation", None, 1.0, today(), now_ms())
+            .unwrap();
         store.last_unkept = Some("memory dictation".into());
         std::fs::create_dir(path.join("history.json.tmp")).unwrap();
         assert!(store.clear_everything().is_err());
@@ -691,16 +860,23 @@ mod tests {
         assert!(store.history.is_empty());
         assert!(store.last_unkept.is_none());
         assert_eq!(store.totals(None).0, 2);
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
     fn a_failed_statistics_erase_keeps_live_and_saved_counts_and_can_be_retried() {
         let (mut store, path) = temp_store();
-        store.record("saved dictation", None, 1.0, today(), now_ms()).unwrap();
+        store
+            .record("saved dictation", None, 1.0, today(), now_ms())
+            .unwrap();
         std::fs::create_dir(path.join("stats.json.tmp")).unwrap();
-        assert!(store.clear_everything().unwrap_err().contains("History erased; could not erase statistics"));
+        assert!(store
+            .clear_everything()
+            .unwrap_err()
+            .contains("History erased; could not erase statistics"));
         // History is already durably erased; the statistics remain until their write succeeds.
         assert!(store.history.is_empty());
         assert_eq!(store.totals(None).0, 2);
@@ -711,7 +887,9 @@ mod tests {
         store.clear_everything().unwrap();
         assert_eq!(store.totals(None).0, 0);
         assert_eq!(Store::load_from(path.clone()).totals(None).0, 0);
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
@@ -720,8 +898,14 @@ mod tests {
     fn locked_history_and_statistics_files_report_failed_replacements() {
         use std::os::windows::fs::OpenOptionsExt;
         let (mut store, path) = temp_store();
-        let entry = store.record("saved dictation", None, 1.0, today(), now_ms()).unwrap();
-        let history_lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(path.join("history.json")).unwrap();
+        let entry = store
+            .record("saved dictation", None, 1.0, today(), now_ms())
+            .unwrap();
+        let history_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path.join("history.json"))
+            .unwrap();
         assert!(store.delete(&entry.id).is_err());
         assert!(store.clear_everything().is_err());
         assert_eq!(store.history.len(), 1);
@@ -729,8 +913,15 @@ mod tests {
         drop(history_lock);
         assert_eq!(Store::load_from(path.clone()).history.len(), 1);
 
-        let stats_lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(path.join("stats.json")).unwrap();
-        assert!(store.clear_everything().unwrap_err().contains("History erased; could not erase statistics"));
+        let stats_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path.join("stats.json"))
+            .unwrap();
+        assert!(store
+            .clear_everything()
+            .unwrap_err()
+            .contains("History erased; could not erase statistics"));
         assert!(store.history.is_empty());
         assert_eq!(store.totals(None).0, 2);
         drop(stats_lock);
@@ -739,16 +930,23 @@ mod tests {
         let again = Store::load_from(path.clone());
         assert!(again.history.is_empty());
         assert_eq!(again.totals(None).0, 0);
-        for name in ["history.json", "stats.json"] { std::fs::remove_file(path.join(name)).unwrap(); }
+        for name in ["history.json", "stats.json"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
         std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
     fn a_dictation_counts_and_is_kept_for_the_chosen_days() {
         let (mut s, dir) = temp_store();
-        let day = Day { year: 2026, month: 10, day: 14 };
+        let day = Day {
+            year: 2026,
+            month: 10,
+            day: 14,
+        };
         let now = 1_800_000_000_000;
-        s.record("bonjour à tous", Some("slack"), 2.0, day, now).unwrap();
+        s.record("bonjour à tous", Some("slack"), 2.0, day, now)
+            .unwrap();
         s.record("?", None, 1.0, day, now);
         assert_eq!(s.history.len(), 1);
         assert_eq!(s.stats.days["2026-10-14"].words, 3);
@@ -827,9 +1025,21 @@ mod tests {
             assert_eq!(serde_json::to_string(&engine).unwrap(), wire);
             assert_eq!(serde_json::from_str::<SummaryEngine>(wire).unwrap(), engine);
         }
-        assert_eq!(serde_json::from_str::<SummaryEngine>("\"openai\"").unwrap(), SummaryEngine::ChatGpt);
-        assert_eq!(serde_json::from_str::<SummaryEngine>("\"codex\"").unwrap(), SummaryEngine::ChatGpt);
-        assert_eq!(serde_json::from_str::<SummaryEngine>("\"google\"").unwrap(), SummaryEngine::Gemini);
-        assert_eq!(serde_json::from_str::<SummaryEngine>("\"antigravity\"").unwrap(), SummaryEngine::Gemini);
+        assert_eq!(
+            serde_json::from_str::<SummaryEngine>("\"openai\"").unwrap(),
+            SummaryEngine::ChatGpt
+        );
+        assert_eq!(
+            serde_json::from_str::<SummaryEngine>("\"codex\"").unwrap(),
+            SummaryEngine::ChatGpt
+        );
+        assert_eq!(
+            serde_json::from_str::<SummaryEngine>("\"google\"").unwrap(),
+            SummaryEngine::Gemini
+        );
+        assert_eq!(
+            serde_json::from_str::<SummaryEngine>("\"antigravity\"").unwrap(),
+            SummaryEngine::Gemini
+        );
     }
 }

@@ -11,7 +11,16 @@ use super::mailcraft::{frame_untrusted_xml, DetailData};
 use super::outlook::Message;
 use super::triage::{self, Action, Facts, Reason, Settings};
 
-pub const CATEGORIES: &[&str] = &["conta", "assinatura", "importante", "compra", "notificacao", "outros", "promocao", "spam"];
+pub const CATEGORIES: &[&str] = &[
+    "conta",
+    "assinatura",
+    "importante",
+    "compra",
+    "notificacao",
+    "outros",
+    "promocao",
+    "spam",
+];
 const ACTIONS: &[&str] = &["manter", "ler", "apagar"];
 
 #[derive(Serialize, Clone, Debug)]
@@ -48,17 +57,64 @@ pub fn by_settings(f: &Facts, s: &Settings) -> Option<Verdict> {
 
 /// Palpite por palavras-chave, quando a IA não responde ou pula uma mensagem.
 pub fn guess(f: &Facts) -> Verdict {
-    let hay = format!("{} {} {}", f.sender(), f.subject, f.text.as_deref().unwrap_or(""));
+    let hay = format!(
+        "{} {} {}",
+        f.sender(),
+        f.subject,
+        f.text.as_deref().unwrap_or("")
+    );
     let any = |words: &[&str]| words.iter().any(|w| triage::contains_word(&hay, w));
-    if any(&["fatura", "boleto", "conta de luz", "conta de água", "segunda via", "vencimento", "pagamento pendente", "invoice"]) {
+    if any(&[
+        "fatura",
+        "boleto",
+        "conta de luz",
+        "conta de água",
+        "segunda via",
+        "vencimento",
+        "pagamento pendente",
+        "invoice",
+    ]) {
         verdict("conta", "manter", "Parece uma conta ou cobrança")
-    } else if any(&["renovação", "renovar", "será renovada", "sua assinatura", "renewal", "subscription"]) {
+    } else if any(&[
+        "renovação",
+        "renovar",
+        "será renovada",
+        "sua assinatura",
+        "renewal",
+        "subscription",
+    ]) {
         verdict("assinatura", "ler", "Parece renovação de assinatura")
-    } else if any(&["seu pedido", "pedido enviado", "pedido entregue", "rastreamento", "saiu para entrega", "comprovante de compra", "order shipped", "your order"]) {
+    } else if any(&[
+        "seu pedido",
+        "pedido enviado",
+        "pedido entregue",
+        "rastreamento",
+        "saiu para entrega",
+        "comprovante de compra",
+        "order shipped",
+        "your order",
+    ]) {
         verdict("compra", "manter", "Parece pedido ou entrega")
-    } else if any(&["no-reply", "noreply", "notifications", "[bot]", "task update", "release v"]) {
+    } else if any(&[
+        "no-reply",
+        "noreply",
+        "notifications",
+        "[bot]",
+        "task update",
+        "release v",
+    ]) {
         verdict("notificacao", "ler", "Parece notificação automática")
-    } else if any(&["promoção", "oferta", "desconto", "cupom", "liquidação", "black friday", "frete grátis", "descadastrar", "unsubscribe"]) {
+    } else if any(&[
+        "promoção",
+        "oferta",
+        "desconto",
+        "cupom",
+        "liquidação",
+        "black friday",
+        "frete grátis",
+        "descadastrar",
+        "unsubscribe",
+    ]) {
         verdict("promocao", "apagar", "Parece propaganda")
     } else {
         verdict("outros", "ler", "Sem sinal claro")
@@ -77,8 +133,17 @@ algo que pede ação), compra (pedido, entrega, rastreio, recibo de compra), not
 4. Responda SÓ com um array JSON, um objeto por mensagem: {\"n\": número, \"categoria\": \"...\", \"acao\": \"...\", \"motivo\": \"até 12 palavras\"}.";
     let mut body = String::from("Classifique estas mensagens:\n\n");
     for (i, (m, d)) in items.iter().enumerate() {
-        let sender = if m.sender_name.is_empty() { m.address.clone() } else { format!("{} <{}>", m.sender_name, m.address) };
-        body.push_str(&format!("#{}\nDe: {}\nAssunto: {}\n", i + 1, frame_untrusted_xml(&sender), frame_untrusted_xml(&m.subject)));
+        let sender = if m.sender_name.is_empty() {
+            m.address.clone()
+        } else {
+            format!("{} <{}>", m.sender_name, m.address)
+        };
+        body.push_str(&format!(
+            "#{}\nDe: {}\nAssunto: {}\n",
+            i + 1,
+            frame_untrusted_xml(&sender),
+            frame_untrusted_xml(&m.subject)
+        ));
         if let Some(d) = d {
             if !d.warnings.is_empty() {
                 body.push_str(&format!("Avisos do MailCraft: {}\n", d.warnings.join(", ")));
@@ -95,9 +160,10 @@ algo que pede ação), compra (pedido, entrega, rastreio, recibo de compra), not
 }
 
 fn parse_verdict_object(o: &Value) -> Option<(usize, Verdict)> {
-    let n = o
-        .get("n")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok())))? as usize;
+    let n = o.get("n").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    })? as usize;
     let cat = triage::normalize(o.get("categoria")?.as_str()?);
     if !CATEGORIES.contains(&cat.as_str()) {
         return None;
@@ -107,10 +173,22 @@ fn parse_verdict_object(o: &Value) -> Option<(usize, Verdict)> {
         rec = "ler".to_string();
     }
     // Nunca recomenda apagar uma conta, uma renovação ou algo importante.
-    if rec == "apagar" && matches!(cat.as_str(), "conta" | "assinatura" | "importante" | "compra") {
+    if rec == "apagar"
+        && matches!(
+            cat.as_str(),
+            "conta" | "assinatura" | "importante" | "compra"
+        )
+    {
         rec = "manter".to_string();
     }
-    let why: String = o.get("motivo").and_then(Value::as_str).unwrap_or("").trim().chars().take(120).collect();
+    let why: String = o
+        .get("motivo")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(120)
+        .collect();
     Some((n, (cat, rec, why)))
 }
 
@@ -160,7 +238,9 @@ fn salvage_partial_objects(slice: &str) -> Vec<Value> {
 /// Lê o array JSON da IA: número da mensagem → (categoria, ação, motivo). Ignora o que não reconhece
 /// e recupera objetos completos caso a resposta da IA seja truncada antes do `]` final.
 pub fn parse(reply: &str) -> HashMap<usize, Verdict> {
-    let Some(a) = reply.find('[') else { return HashMap::new() };
+    let Some(a) = reply.find('[') else {
+        return HashMap::new();
+    };
     if let Some(b) = reply.rfind(']') {
         if a < b {
             if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&reply[a..=b]) {
@@ -179,17 +259,28 @@ mod tests {
     use super::*;
 
     fn facts(subject: &str) -> Facts {
-        Facts { sender_name: "Loja".into(), address: "x@loja.exemplo".into(), subject: subject.into(), ..Default::default() }
+        Facts {
+            sender_name: "Loja".into(),
+            address: "x@loja.exemplo".into(),
+            subject: subject.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn guess_finds_bills_renewals_and_promos() {
         assert_eq!(guess(&facts("Sua fatura de novembro chegou")).0, "conta");
-        assert_eq!(guess(&facts("Sua assinatura será renovada em 3 dias")).0, "assinatura");
+        assert_eq!(
+            guess(&facts("Sua assinatura será renovada em 3 dias")).0,
+            "assinatura"
+        );
         let promo = guess(&facts("Só hoje: 50% de desconto"));
         assert_eq!((promo.0.as_str(), promo.1.as_str()), ("promocao", "apagar"));
         assert_eq!(guess(&facts("Seu pedido saiu para entrega")).0, "compra");
-        assert_eq!(guess(&facts("[Task Update] Resumo diário")).0, "notificacao");
+        assert_eq!(
+            guess(&facts("[Task Update] Resumo diário")).0,
+            "notificacao"
+        );
         assert_eq!(guess(&facts("Oi, tudo bem?")).0, "outros");
     }
 
@@ -199,7 +290,10 @@ mod tests {
 {\"n\":2,\"categoria\":\"conta\",\"acao\":\"apagar\",\"motivo\":\"luz\"},\
 {\"n\":3,\"categoria\":\"inventada\",\"acao\":\"ler\"},{\"n\":4,\"categoria\":\"Notificação\",\"acao\":\"ler\"},{\"n\":5,\"categoria\":\"compra\",\"acao\":\"apagar\"}]";
         let map = parse(reply);
-        assert_eq!(map[&1], ("promocao".into(), "apagar".into(), "oferta".into()));
+        assert_eq!(
+            map[&1],
+            ("promocao".into(), "apagar".into(), "oferta".into())
+        );
         assert_eq!(map[&2].1, "manter");
         assert!(!map.contains_key(&3));
         assert_eq!(map[&4].0, "notificacao");
@@ -209,10 +303,22 @@ mod tests {
 
     #[test]
     fn settings_come_first() {
-        let s = Settings { vip: vec!["@loja.exemplo".into()], ..Default::default() };
-        assert_eq!(by_settings(&facts("50% de desconto"), &s).unwrap().0, "importante");
-        let s = Settings { banned: vec!["desconto".into()], ..Default::default() };
-        assert_eq!(by_settings(&facts("50% de desconto"), &s).unwrap().1, "apagar");
+        let s = Settings {
+            vip: vec!["@loja.exemplo".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            by_settings(&facts("50% de desconto"), &s).unwrap().0,
+            "importante"
+        );
+        let s = Settings {
+            banned: vec!["desconto".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            by_settings(&facts("50% de desconto"), &s).unwrap().1,
+            "apagar"
+        );
     }
 
     #[test]
@@ -242,7 +348,13 @@ mod tests {
 {\"n\":3,\"categoria\":\"spam\",\"motivo\":\"corta aqui";
         let map = parse(truncated);
         assert_eq!(map.len(), 2);
-        assert_eq!(map[&1], ("conta".into(), "manter".into(), "boleto [luz]".into()));
-        assert_eq!(map[&2], ("promocao".into(), "apagar".into(), "cupom \"hoje\"".into()));
+        assert_eq!(
+            map[&1],
+            ("conta".into(), "manter".into(), "boleto [luz]".into())
+        );
+        assert_eq!(
+            map[&2],
+            ("promocao".into(), "apagar".into(), "cupom \"hoje\"".into())
+        );
     }
 }

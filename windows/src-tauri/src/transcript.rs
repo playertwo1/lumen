@@ -85,8 +85,12 @@ pub fn input_matches(forwarded: &Value, recorded: &Value) -> bool {
         (Value::String(a), Value::String(b)) => {
             a == b || a.strip_suffix('…').is_some_and(|head| b.starts_with(head))
         }
-        (Value::Object(a), Value::Object(b)) => a.iter().all(|(k, v)| b.get(k).is_some_and(|w| input_matches(v, w))),
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| input_matches(x, y)),
+        (Value::Object(a), Value::Object(b)) => a
+            .iter()
+            .all(|(k, v)| b.get(k).is_some_and(|w| input_matches(v, w))),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| input_matches(x, y))
+        }
         (a, b) => a == b,
     }
 }
@@ -110,7 +114,11 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(tool: &str, input: &Value) -> Self {
-        Self { tool: tool.to_string(), input: input.clone(), open: HashSet::new() }
+        Self {
+            tool: tool.to_string(),
+            input: input.clone(),
+            open: HashSet::new(),
+        }
     }
 
     /// One line. `live` is false while reading what was already there (calls are
@@ -119,8 +127,12 @@ impl Follower {
     pub fn feed(&mut self, line: &str, live: bool) -> Option<Outcome> {
         let rec = record(line)?;
         for part in parts(&rec, "assistant") {
-            if word(part, "type") == Some("tool_use") && word(part, "name") == Some(self.tool.as_str()) {
-                let same = part.get("input").is_some_and(|i| input_matches(&self.input, i));
+            if word(part, "type") == Some("tool_use")
+                && word(part, "name") == Some(self.tool.as_str())
+            {
+                let same = part
+                    .get("input")
+                    .is_some_and(|i| input_matches(&self.input, i));
                 if let (true, Some(id)) = (same, word(part, "id").filter(|id| !id.is_empty())) {
                     self.open.insert(id.to_string());
                 }
@@ -130,12 +142,17 @@ impl Follower {
             if word(part, "type") != Some("tool_result") {
                 continue;
             }
-            let Some(id) = word(part, "tool_use_id") else { continue };
+            let Some(id) = word(part, "tool_use_id") else {
+                continue;
+            };
             if !self.open.contains(id) {
                 continue;
             }
             if live {
-                let error = part.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                let error = part
+                    .get("is_error")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 return Some(Outcome::Result { error });
             }
             self.open.remove(id);
@@ -146,7 +163,10 @@ impl Follower {
 
 /// The file's length, None when it is not there or cannot be read.
 fn length(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
 }
 
 /// The bytes between two places of the file, the file shared with the tool that keeps writing it.
@@ -154,7 +174,9 @@ fn read_range(path: &Path, from: u64, to: u64) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(path).ok()?;
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
-    file.take(to.saturating_sub(from)).read_to_end(&mut bytes).ok()?;
+    file.take(to.saturating_sub(from))
+        .read_to_end(&mut bytes)
+        .ok()?;
     Some(bytes)
 }
 
@@ -170,7 +192,9 @@ fn utf8_lines(bytes: &[u8], drop_first: bool) -> Vec<String> {
 /// the window is left out.
 fn tail_lines(path: &Path, to: u64) -> Vec<String> {
     let from = to.saturating_sub(TAIL_WINDOW);
-    read_range(path, from, to).map(|b| utf8_lines(&b, from > 0)).unwrap_or_default()
+    read_range(path, from, to)
+        .map(|b| utf8_lines(&b, from > 0))
+        .unwrap_or_default()
 }
 
 /// What is added to a file, from a place in it: the whole lines added since the last read.
@@ -183,11 +207,17 @@ pub struct Tail {
 
 impl Tail {
     pub fn new(path: PathBuf, from: u64) -> Self {
-        Self { path, position: from, skipping: false }
+        Self {
+            path,
+            position: from,
+            skipping: false,
+        }
     }
 
     pub fn read(&mut self) -> Vec<String> {
-        let Some(len) = length(&self.path) else { return Vec::new() };
+        let Some(len) = length(&self.path) else {
+            return Vec::new();
+        };
         // A file that became shorter was written anew: start over from its end.
         if len < self.position {
             self.position = len;
@@ -198,7 +228,9 @@ impl Tail {
             return Vec::new();
         }
         let to = len.min(self.position + CHUNK as u64);
-        let Some(bytes) = read_range(&self.path, self.position, to) else { return Vec::new() };
+        let Some(bytes) = read_range(&self.path, self.position, to) else {
+            return Vec::new();
+        };
         let mut lines = Vec::new();
         let mut start = 0;
         for (i, b) in bytes.iter().enumerate() {
@@ -208,7 +240,11 @@ impl Tail {
             if self.skipping {
                 self.skipping = false;
             } else {
-                lines.push(String::from_utf8_lossy(&bytes[start..i]).trim_end_matches('\r').to_string());
+                lines.push(
+                    String::from_utf8_lossy(&bytes[start..i])
+                        .trim_end_matches('\r')
+                        .to_string(),
+                );
             }
             start = i + 1;
         }
@@ -235,7 +271,9 @@ pub fn trusted(path: &Path, claude_dir: &Path) -> bool {
 /// Resolves when the call the card asks about has been answered in the terminal.
 /// Never resolves for a transcript that cannot be read: the card then lives on its own clock.
 pub async fn settled_in_terminal(path: PathBuf, tool: String, input: Value) -> Outcome {
-    let Some(len) = length(&path) else { return std::future::pending().await };
+    let Some(len) = length(&path) else {
+        return std::future::pending().await;
+    };
     let mut follower = Follower::new(&tool, &input);
     for line in tail_lines(&path, len) {
         follower.feed(&line, false);
@@ -326,8 +364,14 @@ mod tests {
     #[test]
     fn a_refusal_in_the_terminal_settles_the_card() {
         let mut f = Follower::new("Bash", &bash("rm -rf build"));
-        assert_eq!(f.feed(&call("t1", "Bash", bash("rm -rf build")), true), None);
-        assert_eq!(f.feed(&result("t1", true), true), Some(Outcome::Result { error: true }));
+        assert_eq!(
+            f.feed(&call("t1", "Bash", bash("rm -rf build")), true),
+            None
+        );
+        assert_eq!(
+            f.feed(&result("t1", true), true),
+            Some(Outcome::Result { error: true })
+        );
     }
 
     #[test]
@@ -346,10 +390,19 @@ mod tests {
         // A parallel call of the same tool with another command, and another tool.
         assert_eq!(f.feed(&call("b", "Bash", bash("git status")), true), None);
         assert_eq!(f.feed(&result("b", true), true), None);
-        assert_eq!(f.feed(&call("c", "Read", serde_json::json!({"file_path":"x"})), true), None);
+        assert_eq!(
+            f.feed(
+                &call("c", "Read", serde_json::json!({"file_path":"x"})),
+                true
+            ),
+            None
+        );
         assert_eq!(f.feed(&result("c", false), true), None);
         assert_eq!(f.feed("not json", true), None);
-        assert_eq!(f.feed(&result("a", false), true), Some(Outcome::Result { error: false }));
+        assert_eq!(
+            f.feed(&result("a", false), true),
+            Some(Outcome::Result { error: false })
+        );
     }
 
     #[test]
@@ -362,14 +415,27 @@ mod tests {
         assert_eq!(f.feed(&result("old", false), true), None);
         // The call the card is about shows up after the card, then is refused.
         f.feed(&call("new", "Bash", bash("ls")), true);
-        assert_eq!(f.feed(&result("new", true), true), Some(Outcome::Result { error: true }));
+        assert_eq!(
+            f.feed(&result("new", true), true),
+            Some(Outcome::Result { error: true })
+        );
     }
 
     #[test]
     fn a_call_written_before_the_card_is_found_in_what_was_already_there() {
         let mut f = Follower::new("Write", &serde_json::json!({"file_path":"a.txt"}));
-        f.feed(&call("w", "Write", serde_json::json!({"file_path":"a.txt","content":"hello"})), false);
-        assert_eq!(f.feed(&result("w", true), true), Some(Outcome::Result { error: true }));
+        f.feed(
+            &call(
+                "w",
+                "Write",
+                serde_json::json!({"file_path":"a.txt","content":"hello"}),
+            ),
+            false,
+        );
+        assert_eq!(
+            f.feed(&result("w", true), true),
+            Some(Outcome::Result { error: true })
+        );
     }
 
     #[test]
@@ -381,7 +447,10 @@ mod tests {
         assert!(!input_matches(&bash("ls"), &bash("ls -la")));
         let mut f = Follower::new("Bash", &bash(&cut));
         f.feed(&call("t", "Bash", bash(&long)), false);
-        assert_eq!(f.feed(&result("t", true), true), Some(Outcome::Result { error: true }));
+        assert_eq!(
+            f.feed(&result("t", true), true),
+            Some(Outcome::Result { error: true })
+        );
     }
 
     #[test]
@@ -401,7 +470,15 @@ mod tests {
         assert_eq!(title_of([sum]).as_deref(), Some("Resumo antigo"));
         assert_eq!(title_of([sum, ai1, ai2]).as_deref(), Some("Ajustar a ilha"));
         assert_eq!(title_of([ai1, own, ai2]).as_deref(), Some("Meu nome"));
-        assert_eq!(title_of(["", "garbage", r#"{"type":"user"}"#, r#"{"type":"ai-title","aiTitle":"   "}"#]), None);
+        assert_eq!(
+            title_of([
+                "",
+                "garbage",
+                r#"{"type":"user"}"#,
+                r#"{"type":"ai-title","aiTitle":"   "}"#
+            ]),
+            None
+        );
         let long = format!(r#"{{"type":"ai-title","aiTitle":"{}"}}"#, "ç".repeat(200));
         let cut = title_of([long.as_str()]).unwrap();
         assert_eq!(cut.chars().count(), TITLE_MAX + 1);
@@ -411,17 +488,33 @@ mod tests {
     #[test]
     fn only_transcripts_inside_claude_codes_folder_are_read() {
         let base = Path::new("C:/Users/me/.claude");
-        assert!(trusted(Path::new("C:/Users/me/.claude/projects/x/abc.jsonl"), base));
-        assert!(trusted(Path::new(r"C:\Users\ME\.claude\projects\x\abc.jsonl"), base));
-        assert!(!trusted(Path::new("C:/Users/me/.claude/projects/x/abc.txt"), base));
+        assert!(trusted(
+            Path::new("C:/Users/me/.claude/projects/x/abc.jsonl"),
+            base
+        ));
+        assert!(trusted(
+            Path::new(r"C:\Users\ME\.claude\projects\x\abc.jsonl"),
+            base
+        ));
+        assert!(!trusted(
+            Path::new("C:/Users/me/.claude/projects/x/abc.txt"),
+            base
+        ));
         assert!(!trusted(Path::new("C:/Users/me/secrets.jsonl"), base));
-        assert!(!trusted(Path::new("C:/Users/me/.claude/projects/../../secrets.jsonl"), base));
-        assert!(!trusted(Path::new("C:/Users/me/.claude/projects-evil/a.jsonl"), base));
+        assert!(!trusted(
+            Path::new("C:/Users/me/.claude/projects/../../secrets.jsonl"),
+            base
+        ));
+        assert!(!trusted(
+            Path::new("C:/Users/me/.claude/projects-evil/a.jsonl"),
+            base
+        ));
         assert!(!trusted(Path::new("projects/a.jsonl"), base));
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lumen-transcript-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lumen-transcript-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -435,7 +528,10 @@ mod tests {
         std::fs::write(&file, "old\n").unwrap();
         let mut tail = Tail::new(file.clone(), length(&file).unwrap());
         assert!(tail.read().is_empty());
-        let mut f = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
         f.write_all(b"one\ntwo\r\nthr").unwrap();
         assert_eq!(tail.read(), ["one", "two"]);
         f.write_all(b"ee\n").unwrap();
@@ -452,11 +548,21 @@ mod tests {
         let dir = scratch("settle");
         let file = dir.join("s.jsonl");
         std::fs::write(&file, format!("{}\n", call("t9", "Bash", bash("make")))).unwrap();
-        let waiting = tokio::spawn(settled_in_terminal(file.clone(), "Bash".into(), bash("make")));
+        let waiting = tokio::spawn(settled_in_terminal(
+            file.clone(),
+            "Bash".into(),
+            bash("make"),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut f = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
         writeln!(f, "{}", result("t9", true)).unwrap();
-        let outcome = tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(outcome, Outcome::Result { error: true });
         let _ = std::fs::remove_dir_all(&dir);
     }

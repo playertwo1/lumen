@@ -39,7 +39,11 @@ impl Mode {
 
 /// `C:\Programas\Jogo.EXE` ou `Jogo.exe` → `jogo.exe`: só o nome do arquivo, em minúsculas.
 pub fn normalise_exe(name: &str) -> String {
-    name.trim().rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+    name.trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
 }
 
 /// O modo do programa que está na frente, se a pessoa deu um perfil a ele.
@@ -48,7 +52,10 @@ pub fn mode_for(profiles: &BTreeMap<String, String>, exe: &str) -> Option<Mode> 
     if exe.is_empty() {
         return None;
     }
-    profiles.iter().find(|(k, _)| normalise_exe(k) == exe).and_then(|(_, v)| Mode::parse(v))
+    profiles
+        .iter()
+        .find(|(k, _)| normalise_exe(k) == exe)
+        .and_then(|(_, v)| Mode::parse(v))
 }
 
 /// Os apps recentes: o último na frente, sem repetir, no máximo `max`.
@@ -140,9 +147,9 @@ mod real {
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, EnumWindows, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW,
-        GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW, TranslateMessage,
-        EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-        WM_QUIT, WS_EX_TOOLWINDOW,
+        GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
+        TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, MSG,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT, WS_EX_TOOLWINDOW,
     };
 
     use super::*;
@@ -160,8 +167,13 @@ mod real {
         last: Option<Option<Mode>>,
     }
 
-    static INNER: Mutex<Inner> =
-        Mutex::new(Inner { app: None, profiles: BTreeMap::new(), recent: Vec::new(), thread: None, last: None });
+    static INNER: Mutex<Inner> = Mutex::new(Inner {
+        app: None,
+        profiles: BTreeMap::new(),
+        recent: Vec::new(),
+        thread: None,
+        last: None,
+    });
 
     /// O nome do programa dono da janela, em minúsculas.
     fn exe_of(hwnd: HWND) -> Option<String> {
@@ -177,11 +189,17 @@ mod real {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
             let mut buf = [0u16; 1024];
             let mut len = buf.len() as u32;
-            let named =
-                QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+            let named = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            );
             let _ = CloseHandle(process);
             named.ok()?;
-            Some(normalise_exe(&String::from_utf16_lossy(&buf[..len as usize])))
+            Some(normalise_exe(&String::from_utf16_lossy(
+                &buf[..len as usize],
+            )))
         }
     }
 
@@ -203,9 +221,17 @@ mod real {
             return;
         }
         if let Some(control) = app.try_state::<FullscreenControl>() {
-            control.profile_hide.store(mode == Some(Mode::Hide), Ordering::Relaxed);
+            control
+                .profile_hide
+                .store(mode == Some(Mode::Hide), Ordering::Relaxed);
         }
-        let _ = app.emit_to(crate::island::WINDOW_LABEL, "app-profile", ProfilePayload { mode: mode.map(Mode::as_str) });
+        let _ = app.emit_to(
+            crate::island::WINDOW_LABEL,
+            "app-profile",
+            ProfilePayload {
+                mode: mode.map(Mode::as_str),
+            },
+        );
     }
 
     unsafe extern "system" fn foreground_changed(
@@ -283,14 +309,20 @@ mod real {
             if let Some(control) = app.try_state::<FullscreenControl>() {
                 control.profile_hide.store(false, Ordering::Relaxed);
             }
-            let _ = app.emit_to(crate::island::WINDOW_LABEL, "app-profile", ProfilePayload { mode: None });
+            let _ = app.emit_to(
+                crate::island::WINDOW_LABEL,
+                "app-profile",
+                ProfilePayload { mode: None },
+            );
             return;
         }
         if start {
             match start_thread() {
                 Some(thread) => INNER.lock().unwrap().thread = Some(thread),
                 None => {
-                    crate::log::line("perfis por app: o gancho de janela da frente não ligou".to_string());
+                    crate::log::line(
+                        "perfis por app: o gancho de janela da frente não ligou".to_string(),
+                    );
                     return;
                 }
             }
@@ -325,7 +357,10 @@ mod real {
     pub fn candidates() -> Vec<AppChoice> {
         let mut running: Vec<String> = Vec::new();
         unsafe {
-            let _ = EnumWindows(Some(collect), LPARAM(&mut running as *mut Vec<String> as isize));
+            let _ = EnumWindows(
+                Some(collect),
+                LPARAM(&mut running as *mut Vec<String> as isize),
+            );
         }
         let recent = INNER.lock().unwrap().recent.clone();
         let mut seen: Vec<String> = Vec::new();
@@ -334,7 +369,12 @@ mod real {
                 seen.push(exe);
             }
         }
-        seen.into_iter().map(|exe| AppChoice { name: display_name(&exe), exe }).collect()
+        seen.into_iter()
+            .map(|exe| AppChoice {
+                name: display_name(&exe),
+                exe,
+            })
+            .collect()
     }
 }
 

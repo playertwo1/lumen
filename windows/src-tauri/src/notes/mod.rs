@@ -13,11 +13,11 @@ pub mod default_personas;
 mod export;
 pub mod personas;
 
+use crate::sync_ext::LockExt;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use crate::sync_ext::LockExt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -148,7 +148,12 @@ struct Channel {
 
 impl Channel {
     fn new(path: &std::path::Path) -> std::io::Result<Channel> {
-        Ok(Channel { writer: Some(audio::WavWriter::create(path)?), live: Vec::new(), live_start: 0, total: 0 })
+        Ok(Channel {
+            writer: Some(audio::WavWriter::create(path)?),
+            live: Vec::new(),
+            live_start: 0,
+            total: 0,
+        })
     }
 
     fn push(&mut self, samples: &[f32]) {
@@ -216,7 +221,9 @@ fn note_dir(id: &str) -> PathBuf {
 
 /// J10.8: as notas mais recentes que podem ir anexadas ao chat (id, título, tamanho do texto).
 pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, usize)> {
-    let Some(taker) = get(app) else { return Vec::new() };
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
     let mut notas = taker.notes.lock_or_recover().clone();
     notas.sort_by(|a, b| b.start.cmp(&a.start));
     notas
@@ -231,7 +238,10 @@ pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, us
 pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
     let taker = get(app)?;
     let notas = taker.notes.lock_or_recover();
-    notas.iter().find(|n| n.id == id).map(|n| (n.title.clone(), markdown(n)))
+    notas
+        .iter()
+        .find(|n| n.id == id)
+        .map(|n| (n.title.clone(), markdown(n)))
 }
 
 fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
@@ -247,10 +257,15 @@ pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     };
     if taker.recording.lock_or_recover().is_some() {
-        return Err("Não é possível restaurar notas enquanto uma gravação está em andamento.".into());
+        return Err(
+            "Não é possível restaurar notas enquanto uma gravação está em andamento.".into(),
+        );
     }
     if !taker.working.lock_or_recover().is_empty() {
-        return Err("Não é possível restaurar notas enquanto uma transcrição ou resumo está em andamento.".into());
+        return Err(
+            "Não é possível restaurar notas enquanto uma transcrição ou resumo está em andamento."
+                .into(),
+        );
     }
     Ok(())
 }
@@ -282,7 +297,10 @@ fn now_ms() -> u64 {
 
 fn local_stamp() -> String {
     let t = crate::platform::local_time();
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute
+    )
 }
 
 fn person_name(n: usize) -> String {
@@ -305,7 +323,10 @@ fn apply_change(
     f: impl FnOnce(&mut Note),
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
-    let slot = notes.iter_mut().find(|n| n.id == id).ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let slot = notes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .ok_or_else(|| "Nota não encontrada.".to_string())?;
     let mut draft = slot.clone();
     f(&mut draft);
     save(&draft)?;
@@ -321,7 +342,9 @@ fn discard_audio_if_saved(
 ) -> Result<(), String> {
     saved.map_err(|e| {
         crate::log::line(format!("notes: transcript not saved, recording kept: {e}"));
-        format!("Não foi possível salvar a transcrição ({e}). A gravação foi mantida: tente de novo.")
+        format!(
+            "Não foi possível salvar a transcrição ({e}). A gravação foi mantida: tente de novo."
+        )
     })?;
     let _ = std::fs::remove_file(mic);
     let _ = std::fs::remove_file(system);
@@ -334,7 +357,11 @@ impl NoteTaker {
     }
 
     fn note(&self, id: &str) -> Option<Note> {
-        self.notes.lock_or_recover().iter().find(|n| n.id == id).cloned()
+        self.notes
+            .lock_or_recover()
+            .iter()
+            .find(|n| n.id == id)
+            .cloned()
     }
 
     /// Writes a change onto the note as it is now (it may have been renamed meanwhile).
@@ -344,7 +371,12 @@ impl NoteTaker {
     /// disco continuam na versão anterior e o erro é devolvido. O lock das notas
     /// fica preso durante a gravação, então duas alterações da mesma nota nunca
     /// competem (nem pelo mesmo temporário).
-    fn try_change(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) -> Result<Note, String> {
+    fn try_change(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        f: impl FnOnce(&mut Note),
+    ) -> Result<Note, String> {
         let updated = {
             let mut notes = self.notes.lock_or_recover();
             apply_change(&mut notes, id, f, |n| self.save(n))?
@@ -372,7 +404,9 @@ impl NoteTaker {
     fn change_in_memory(&self, app: &AppHandle, id: &str, f: impl FnOnce(&mut Note)) {
         let updated = {
             let mut notes = self.notes.lock_or_recover();
-            let Some(note) = notes.iter_mut().find(|n| n.id == id) else { return };
+            let Some(note) = notes.iter_mut().find(|n| n.id == id) else {
+                return;
+            };
             f(note);
             if let Err(err) = self.save(note) {
                 crate::log::line(format!("notes: could not save a change: {err}"));
@@ -434,7 +468,10 @@ fn toggle_as(app: &AppHandle, idea: bool) {
         stop(app);
     } else if let Err(err) = start_as(app, idea) {
         let (text, action) = if err == "models" {
-            (t("Download the voice model first, in Coucou → Settings → Recognition."), Some((t("Open Settings"), "openSettings")))
+            (
+                t("Download the voice model first, in Coucou → Settings → Recognition."),
+                Some((t("Open Settings"), "openSettings")),
+            )
         } else {
             (err, None)
         };
@@ -463,12 +500,18 @@ fn idea_profile(app: &AppHandle) -> Option<DictationProfile> {
     if !cfg!(windows) {
         return None;
     }
-    let chosen = crate::flow::get(app)
-        .map(|flow| DictationProfile::from_pref(&flow.store.lock_or_recover().prefs.speech_model))?;
-    [chosen, DictationProfile::Whisper].into_iter().find(|p| speech::profile_ready(*p))
+    let chosen = crate::flow::get(app).map(|flow| {
+        DictationProfile::from_pref(&flow.store.lock_or_recover().prefs.speech_model)
+    })?;
+    [chosen, DictationProfile::Whisper]
+        .into_iter()
+        .find(|p| speech::profile_ready(*p))
 }
 
-fn transcribe_for(profile: Option<DictationProfile>, samples: &[f32]) -> Option<speech::Transcript> {
+fn transcribe_for(
+    profile: Option<DictationProfile>,
+    samples: &[f32],
+) -> Option<speech::Transcript> {
     match profile {
         Some(p) => speech::transcribe_profile_exact(p, samples),
         None => speech::transcribe(samples),
@@ -487,12 +530,18 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         id: id.clone(),
         title: {
             let when = [("0", stamp.get(5..).unwrap_or(&stamp))];
-            if idea { tf("Idea · {0}", &when) } else { tf("Call · {0}", &when) }
+            if idea {
+                tf("Idea · {0}", &when)
+            } else {
+                tf("Call · {0}", &when)
+            }
         },
         title_edited: false,
         start: now,
         end: None,
-        app: crate::flow::os::foreground_app().filter(|(id, _)| !crate::flow::is_shell(id)).map(|(_, name)| name),
+        app: crate::flow::os::foreground_app()
+            .filter(|(id, _)| !crate::flow::is_shell(id))
+            .map(|(_, name)| name),
         status: Status::Recording,
         speakers: Vec::new(),
         lines: Vec::new(),
@@ -509,12 +558,21 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
     };
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
-    let mic_channel = Arc::new(Mutex::new(Channel::new(&dir.join("mic.wav")).map_err(|e| e.to_string())?));
-    let mic_pref = crate::flow::get(app).map(|f| f.store.lock_or_recover().prefs.mic.clone()).unwrap_or_default();
+    let mic_channel = Arc::new(Mutex::new(
+        Channel::new(&dir.join("mic.wav")).map_err(|e| e.to_string())?,
+    ));
+    let mic_pref = crate::flow::get(app)
+        .map(|f| f.store.lock_or_recover().prefs.mic.clone())
+        .unwrap_or_default();
     let sink = mic_channel.clone();
-    let mic = audio::Capture::start(audio::Source::Mic(if mic_pref.is_empty() { None } else { Some(mic_pref) }), move |s| {
-        sink.lock_or_recover().push(s)
-    })
+    let mic = audio::Capture::start(
+        audio::Source::Mic(if mic_pref.is_empty() {
+            None
+        } else {
+            Some(mic_pref)
+        }),
+        move |s| sink.lock_or_recover().push(s),
+    )
     .map_err(|err| {
         crate::log::line(format!("notes: microphone: {err}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -527,7 +585,9 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         Ok(channel) => {
             let channel = Arc::new(Mutex::new(channel));
             let sink = channel.clone();
-            match audio::Capture::start(audio::Source::System, move |s| sink.lock_or_recover().push(s)) {
+            match audio::Capture::start(audio::Source::System, move |s| {
+                sink.lock_or_recover().push(s)
+            }) {
                 Ok(capture) => (Some(capture), Some(channel)),
                 Err(err) => {
                     crate::log::line(format!("notes: system sound unavailable: {err}"));
@@ -544,7 +604,9 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         crate::log::line(format!("notes: could not create the note: {err}"));
         drop((mic, system));
         let _ = std::fs::remove_dir_all(&dir);
-        return Err(format!("Não foi possível iniciar a gravação: a nota não pôde ser salva ({err})."));
+        return Err(format!(
+            "Não foi possível iniciar a gravação: a nota não pôde ser salva ({err})."
+        ));
     }
     taker.notes.lock_or_recover().insert(0, note.clone());
     *taker.recording.lock_or_recover() = Some(Recording {
@@ -559,7 +621,15 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         Some(p) => speech::preload_profile(p),
         None => speech::preload(),
     }
-    spawn_live(app.clone(), taker.clone(), id.clone(), mic_channel, system_channel, stop_live, profile);
+    spawn_live(
+        app.clone(),
+        taker.clone(),
+        id.clone(),
+        mic_channel,
+        system_channel,
+        stop_live,
+        profile,
+    );
     pill::update(app, |s| s.note_started_at = Some(note.start));
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "meeting", true);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
@@ -592,8 +662,12 @@ fn spawn_live(
                 // `stop` here is the live loop's flag: the module's function.
                 crate::notes::stop(&app);
                 let text = match why {
-                    AutoStop::Silence => t("Nobody has spoken for 15 minutes: Coucou stopped recording the call."),
-                    AutoStop::Length => t("The call has been recorded for 4 hours: Coucou stopped recording it."),
+                    AutoStop::Silence => {
+                        t("Nobody has spoken for 15 minutes: Coucou stopped recording the call.")
+                    }
+                    AutoStop::Length => {
+                        t("The call has been recorded for 4 hours: Coucou stopped recording it.")
+                    }
                 };
                 pill::announce(&app, "mic", "#F7B32B", text, None, 30);
                 break;
@@ -604,8 +678,12 @@ fn spawn_live(
             }
             for (channel, speaker) in channels {
                 let chunk = channel.lock_or_recover().take_chunk();
-                let Some((start, samples)) = chunk else { continue };
-                let Some(transcript) = transcribe_for(profile, &samples) else { continue };
+                let Some((start, samples)) = chunk else {
+                    continue;
+                };
+                let Some(transcript) = transcribe_for(profile, &samples) else {
+                    continue;
+                };
                 let text = transcript.text.trim().to_string();
                 if text.is_empty() || stop.load(Ordering::Relaxed) {
                     continue;
@@ -613,8 +691,18 @@ fn spawn_live(
                 last_words = std::time::Instant::now();
                 let end = start + samples.len() as f64 / speech::SAMPLE_RATE as f64;
                 taker.change(&app, &id, |n| {
-                    n.lines.push(Line { id: crate::flow::text::new_id(), speaker: speaker.into(), start, end, text });
-                    n.lines.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+                    n.lines.push(Line {
+                        id: crate::flow::text::new_id(),
+                        speaker: speaker.into(),
+                        start,
+                        end,
+                        text,
+                    });
+                    n.lines.sort_by(|a, b| {
+                        a.start
+                            .partial_cmp(&b.start)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
                 });
             }
         }
@@ -644,7 +732,9 @@ fn auto_stop(recording: Duration, since_words: Duration) -> Option<AutoStop> {
 
 pub fn stop(app: &AppHandle) {
     let Some(taker) = get(app) else { return };
-    let Some(mut rec) = taker.recording.lock_or_recover().take() else { return };
+    let Some(mut rec) = taker.recording.lock_or_recover().take() else {
+        return;
+    };
     rec.stop_live.store(true, Ordering::Relaxed);
     rec.mic.stop();
     if let Some(s) = rec.system.as_mut() {
@@ -669,7 +759,9 @@ pub fn stop(app: &AppHandle) {
 /// transcript is written at the next launch.
 pub fn shutdown(app: &AppHandle) {
     let Some(taker) = get(app) else { return };
-    let Some(mut rec) = taker.recording.lock_or_recover().take() else { return };
+    let Some(mut rec) = taker.recording.lock_or_recover().take() else {
+        return;
+    };
     rec.stop_live.store(true, Ordering::Relaxed);
     rec.mic.stop();
     if let Some(s) = rec.system.as_mut() {
@@ -685,12 +777,16 @@ pub fn shutdown(app: &AppHandle) {
     });
 }
 
-fn words_in(path: &std::path::Path, profile: Option<DictationProfile>) -> Result<(Vec<TimedWord>, Vec<f32>), String> {
+fn words_in(
+    path: &std::path::Path,
+    profile: Option<DictationProfile>,
+) -> Result<(Vec<TimedWord>, Vec<f32>), String> {
     if !path.exists() {
         return Ok((Vec::new(), Vec::new()));
     }
     let samples = audio::read_wav(path).map_err(|e| e.to_string())?;
-    let transcript = transcribe_for(profile, &samples).ok_or_else(|| t("Download the voice model first, in Coucou → Settings → Recognition."))?;
+    let transcript = transcribe_for(profile, &samples)
+        .ok_or_else(|| t("Download the voice model first, in Coucou → Settings → Recognition."))?;
     Ok((transcript.words, samples))
 }
 
@@ -722,7 +818,9 @@ fn process(app: &AppHandle, id: &str) {
             }
         });
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", id);
-        let engine = crate::flow::get(app).map(|f| f.store.lock_or_recover().prefs.summary_engine).unwrap_or_default();
+        let engine = crate::flow::get(app)
+            .map(|f| f.store.lock_or_recover().prefs.summary_engine)
+            .unwrap_or_default();
         if engine != SummaryEngine::Off {
             summarize(app, id);
         }
@@ -749,10 +847,18 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
     }
     let me = t("Me");
     // An idea is one voice (its empty system.wav is created anyway): the note says which it is.
-    let idea = taker.notes.lock_or_recover().iter().any(|n| n.id == id && n.origin.as_deref() == Some("voice"));
+    let idea = taker
+        .notes
+        .lock_or_recover()
+        .iter()
+        .any(|n| n.id == id && n.origin.as_deref() == Some("voice"));
     let profile = if idea { idea_profile(app) } else { None };
     let (mine, mic_samples) = words_in(&mic_path, profile)?;
-    let (theirs, system_samples) = if idea { (Vec::new(), Vec::new()) } else { words_in(&system_path, None)? };
+    let (theirs, system_samples) = if idea {
+        (Vec::new(), Vec::new())
+    } else {
+        words_in(&system_path, None)?
+    };
     let built = if idea || !system_path.exists() {
         // Anotador por voz: apenas a fala do usuário no microfone.
         builder::build(&mine, &[], &[], &me, person_name)
@@ -763,7 +869,8 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
     } else if mine.len() >= 20 {
         // People around the computer: one recording, the voices told apart.
         let turns = speech::diarize(&mic_samples);
-        let voices: std::collections::HashSet<&str> = turns.iter().map(|t| t.speaker.as_str()).collect();
+        let voices: std::collections::HashSet<&str> =
+            turns.iter().map(|t| t.speaker.as_str()).collect();
         if voices.len() > 1 {
             builder::build_room(&mine, &turns, person_name)
         } else {
@@ -790,7 +897,12 @@ fn plain_transcript(note: &Note) -> String {
     note.lines
         .iter()
         .map(|l| {
-            let name = note.speakers.iter().find(|s| s.id == l.speaker).map(|s| s.name.clone()).unwrap_or_else(|| l.speaker.clone());
+            let name = note
+                .speakers
+                .iter()
+                .find(|s| s.id == l.speaker)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| l.speaker.clone());
             format!("{name}: {}", l.text)
         })
         .collect::<Vec<_>>()
@@ -804,7 +916,10 @@ fn summarize(app: &AppHandle, id: &str) {
     if note.lines.is_empty() {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
+    let Some(settings) = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock_or_recover().clone())
+    else {
         return;
     };
     taker.working.lock_or_recover().push(id.to_string());
@@ -822,12 +937,19 @@ fn summarize(app: &AppHandle, id: &str) {
         .unwrap_or_default();
     let user = format!("<transcript>\n{transcript}\n</transcript>");
     let reply = tauri::async_runtime::block_on(async {
-        crate::chat::complete_summary(&settings, engine, builder::SUMMARY_INSTRUCTIONS, &user, 2048, Duration::from_secs(120))
-            .await
-            .map_err(|err| {
-                crate::log::line(format!("notes: summarize: {err}"));
-                err
-            })
+        crate::chat::complete_summary(
+            &settings,
+            engine,
+            builder::SUMMARY_INSTRUCTIONS,
+            &user,
+            2048,
+            Duration::from_secs(120),
+        )
+        .await
+        .map_err(|err| {
+            crate::log::line(format!("notes: summarize: {err}"));
+            err
+        })
     });
     taker.working.lock_or_recover().retain(|w| w != id);
     let reply = match reply {
@@ -859,10 +981,19 @@ fn summarize(app: &AppHandle, id: &str) {
 /// The note as Markdown: title, date, summary, key points, to-dos, then the transcript.
 pub fn markdown(note: &Note) -> String {
     let mut out = format!("# {}\n\n", note.title);
-    let minutes = (((note.end.unwrap_or(note.start).saturating_sub(note.start)) as f64 / 60_000.0).round() as u64).max(1);
+    let minutes = (((note.end.unwrap_or(note.start).saturating_sub(note.start)) as f64 / 60_000.0)
+        .round() as u64)
+        .max(1);
     out += &format!("_{} · {} min_", note.start_local, minutes);
     if !note.speakers.is_empty() {
-        out += &format!("  \n_{}_", note.speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "));
+        out += &format!(
+            "  \n_{}_",
+            note.speakers
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     out += "\n\n";
     if let Some(summary) = note.summary.as_ref().filter(|s| !s.is_empty()) {
@@ -870,7 +1001,12 @@ pub fn markdown(note: &Note) -> String {
     }
     if !note.key_points.is_empty() {
         out += &format!("## {}\n\n", t("Key points"));
-        out += &note.key_points.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n");
+        out += &note
+            .key_points
+            .iter()
+            .map(|p| format!("- {p}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         out += "\n\n";
     }
     if !note.todos.is_empty() {
@@ -880,7 +1016,11 @@ pub fn markdown(note: &Note) -> String {
             .iter()
             .map(|todo| {
                 let mut line = format!("- [{}] {}", if todo.done { "x" } else { " " }, todo.text);
-                let extra: Vec<&str> = [todo.owner.as_deref(), todo.due.as_deref()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+                let extra: Vec<&str> = [todo.owner.as_deref(), todo.due.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 if !extra.is_empty() {
                     line += &format!(" ({})", extra.join(", "));
                 }
@@ -896,7 +1036,12 @@ pub fn markdown(note: &Note) -> String {
             .lines
             .iter()
             .map(|l| {
-                let name = note.speakers.iter().find(|s| s.id == l.speaker).map(|s| s.name.as_str()).unwrap_or(&l.speaker);
+                let name = note
+                    .speakers
+                    .iter()
+                    .find(|s| s.id == l.speaker)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or(&l.speaker);
                 format!("**{name}** ({}) : {}", builder::clock(l.start), l.text)
             })
             .collect();
@@ -906,7 +1051,11 @@ pub fn markdown(note: &Note) -> String {
     if !note.comments.is_empty() {
         out += &format!("\n## Comentários das personas\n\n");
         for comment in &note.comments {
-            out += &format!("- **{}**: {}\n", comment.character_name, comment.content.trim());
+            out += &format!(
+                "- **{}**: {}\n",
+                comment.character_name,
+                comment.content.trim()
+            );
         }
     }
     out
@@ -923,7 +1072,10 @@ impl<'a> CommentRunGuard<'a> {
         if !guard.insert(id.to_string()) {
             return None;
         }
-        Some(Self { set, id: id.to_string() })
+        Some(Self {
+            set,
+            id: id.to_string(),
+        })
     }
 
     fn acquire_wait(set: &'a Mutex<HashSet<String>>, id: &str, max_wait: Duration) -> Option<Self> {
@@ -955,7 +1107,16 @@ async fn complete_persona_llm(
                 crate::log::line(format!(
                     "notes: persona chat failed ({chat_err}), falling back to summary engine"
                 ));
-                match crate::chat::complete_summary(settings, summary_engine, system, user, max_tokens, timeout).await {
+                match crate::chat::complete_summary(
+                    settings,
+                    summary_engine,
+                    system,
+                    user,
+                    max_tokens,
+                    timeout,
+                )
+                .await
+                {
                     Ok(text) => return Ok(text),
                     Err(summary_err) => {
                         crate::log::line(format!("notes: persona fallback failed: {summary_err}"));
@@ -979,7 +1140,11 @@ fn derive_note_title(explicit: Option<&str>, text: &str, stamp: &str) -> (String
     if let Some(t_str) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         return (t_str.to_string(), true);
     }
-    let first_line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let first_line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let chars: Vec<char> = first_line.chars().collect();
     if !chars.is_empty() {
         let snippet: String = if chars.len() > 56 {
@@ -1125,7 +1290,9 @@ async fn invoke_persona_subagent(
     )
     .await?;
 
-    let Some(parsed) = personas::parse_group_comment_output(&raw, ctx.existing, ctx.active, force_reply) else {
+    let Some(parsed) =
+        personas::parse_group_comment_output(&raw, ctx.existing, ctx.active, force_reply)
+    else {
         return Ok(None);
     };
     if let Some(mem) = parsed.memory_note.as_deref() {
@@ -1269,7 +1436,8 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
         return;
     }
     let state = personas::load_state();
-    let active: Vec<&personas::PersonaProfile> = state.personas.iter().filter(|p| p.enabled).collect();
+    let active: Vec<&personas::PersonaProfile> =
+        state.personas.iter().filter(|p| p.enabled).collect();
     if active.is_empty() {
         return;
     }
@@ -1296,7 +1464,10 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
     if slots == 0 {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
+    let Some(settings) = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock_or_recover().clone())
+    else {
         return;
     };
     let summary_engine = crate::flow::get(app)
@@ -1311,7 +1482,11 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
     let title = note.title.clone();
     let personas_dir = personas::store_dir();
     let comment_settings = personas::CommentSettings {
-        enable_character_comment: if force_refresh { true } else { state.settings.enable_character_comment },
+        enable_character_comment: if force_refresh {
+            true
+        } else {
+            state.settings.enable_character_comment
+        },
         max_comment_characters: slots,
     };
 
@@ -1326,7 +1501,15 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
             |sys, usr| {
                 let cfg = settings.clone();
                 async move {
-                    complete_persona_llm(&cfg, summary_engine, &sys, &usr, 256, Duration::from_secs(45)).await
+                    complete_persona_llm(
+                        &cfg,
+                        summary_engine,
+                        &sys,
+                        &usr,
+                        256,
+                        Duration::from_secs(45),
+                    )
+                    .await
                 }
             },
         )
@@ -1383,13 +1566,9 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
             .saturating_sub(wave1.len())
             .min(personas::MAX_CROSS_TALK_REPLIES_PER_WAVE);
         let mut spoken_followup = HashSet::new();
-        if let Some(err) = run_cross_persona_followup_wave(
-            &mut ctx,
-            &wave1,
-            &mut spoken_followup,
-            cross_budget,
-        )
-        .await
+        if let Some(err) =
+            run_cross_persona_followup_wave(&mut ctx, &wave1, &mut spoken_followup, cross_budget)
+                .await
         {
             if wave1.is_empty() {
                 last_err = Some(err);
@@ -1419,26 +1598,38 @@ fn handle_user_comment_replies(
     parent_reply_to: Option<&str>,
 ) {
     let Some(taker) = get(app) else { return };
-    let Some(_guard) = CommentRunGuard::acquire_wait(&taker.commenting, note_id, Duration::from_secs(30)) else {
+    let Some(_guard) =
+        CommentRunGuard::acquire_wait(&taker.commenting, note_id, Duration::from_secs(30))
+    else {
         return;
     };
-    let Some(note) = taker.note(note_id) else { return };
+    let Some(note) = taker.note(note_id) else {
+        return;
+    };
     let state = personas::load_state();
-    let active: Vec<&personas::PersonaProfile> = state.personas.iter().filter(|p| p.enabled).collect();
+    let active: Vec<&personas::PersonaProfile> =
+        state.personas.iter().filter(|p| p.enabled).collect();
     if active.is_empty() {
         return;
     }
     let has_direct_target = !personas::extract_all_mentions(user_text, &active).is_empty()
-        || personas::resolve_reply_target_character(&note.comments, parent_reply_to, &active).is_some();
+        || personas::resolve_reply_target_character(&note.comments, parent_reply_to, &active)
+            .is_some();
     let has_persona_history = note.comments.iter().any(|c| c.author_kind != "user");
     if !has_direct_target && !state.settings.enable_character_comment && !has_persona_history {
         return;
     }
-    let remaining = personas::remaining_persona_turns(&note.comments, personas::MAX_PERSONA_TURNS_PER_USER_MESSAGE);
+    let remaining = personas::remaining_persona_turns(
+        &note.comments,
+        personas::MAX_PERSONA_TURNS_PER_USER_MESSAGE,
+    );
     if remaining == 0 {
         return;
     }
-    let Some(settings) = app.try_state::<crate::Shared>().map(|s| s.settings.lock_or_recover().clone()) else {
+    let Some(settings) = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock_or_recover().clone())
+    else {
         return;
     };
     let summary_engine = crate::flow::get(app)
@@ -1472,7 +1663,15 @@ fn handle_user_comment_replies(
             |sys, usr| {
                 let cfg = settings.clone();
                 async move {
-                    complete_persona_llm(&cfg, summary_engine, &sys, &usr, 256, Duration::from_secs(45)).await
+                    complete_persona_llm(
+                        &cfg,
+                        summary_engine,
+                        &sys,
+                        &usr,
+                        256,
+                        Duration::from_secs(45),
+                    )
+                    .await
                 }
             },
         )
@@ -1559,7 +1758,11 @@ pub struct NotesState {
 pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
     NotesState {
         notes: taker.notes.lock_or_recover().clone(),
-        recording: taker.recording.lock_or_recover().as_ref().map(|r| r.id.clone()),
+        recording: taker
+            .recording
+            .lock_or_recover()
+            .as_ref()
+            .map(|r| r.id.clone()),
         working: taker.working.lock_or_recover().clone(),
     }
 }
@@ -1573,7 +1776,13 @@ pub async fn notes_idea(app: AppHandle) {
 #[tauri::command]
 pub async fn notes_start(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        start(&app).map_err(|e| if e == "models" { t("Download the voice model first, in Coucou → Settings → Recognition.") } else { e })
+        start(&app).map_err(|e| {
+            if e == "models" {
+                t("Download the voice model first, in Coucou → Settings → Recognition.")
+            } else {
+                e
+            }
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1585,7 +1794,12 @@ pub fn notes_stop(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn notes_rename(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, title: String) -> Result<(), String> {
+pub fn notes_rename(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    title: String,
+) -> Result<(), String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Ok(());
@@ -1600,7 +1814,13 @@ pub fn notes_rename(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, ti
 }
 
 #[tauri::command]
-pub fn notes_rename_speaker(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, speaker: String, name: String) {
+pub fn notes_rename_speaker(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    speaker: String,
+    name: String,
+) {
     let name = name.trim().to_string();
     if name.is_empty() {
         return;
@@ -1641,8 +1861,15 @@ fn virar_tarefa(
     todo_id: &str,
     create: impl FnOnce(String) -> Result<String, String>,
 ) -> Result<Note, String> {
-    let note = notes.iter_mut().find(|n| n.id == id).ok_or("Nota não encontrada.")?;
-    let item = note.todos.iter_mut().find(|t| t.id == todo_id).ok_or("Item não encontrado.")?;
+    let note = notes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .ok_or("Nota não encontrada.")?;
+    let item = note
+        .todos
+        .iter_mut()
+        .find(|t| t.id == todo_id)
+        .ok_or("Item não encontrado.")?;
     if item.task_id.is_none() {
         item.task_id = Some(create(item.text.clone())?);
     }
@@ -1650,15 +1877,22 @@ fn virar_tarefa(
 }
 
 #[tauri::command]
-pub fn notes_virar_tarefa(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, todo: String) -> Result<Note, String> {
+pub fn notes_virar_tarefa(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    todo: String,
+) -> Result<Note, String> {
     // Segura o lock das notas durante a criação: dois cliques seguidos não criam duas tarefas.
     let note = {
         let mut notes = taker.notes.lock_or_recover();
-        virar_tarefa(&mut notes, &id, &todo, |text| crate::tasks::create_plain(&app, text).map(|item| item.id))?
+        virar_tarefa(&mut notes, &id, &todo, |text| {
+            crate::tasks::create_plain(&app, text).map(|item| item.id)
+        })?
     };
-    taker
-        .save(&note)
-        .map_err(|e| format!("A tarefa foi criada, mas a nota não pôde ser salva ({e}). Tente de novo."))?;
+    taker.save(&note).map_err(|e| {
+        format!("A tarefa foi criada, mas a nota não pôde ser salva ({e}). Tente de novo.")
+    })?;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &note.id);
     Ok(note)
 }
@@ -1666,7 +1900,12 @@ pub fn notes_virar_tarefa(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Stri
 /// Manter / Arquivar / Restaurar / Enviar para revisão. Grava antes de publicar:
 /// se o disco falhar, o estado anterior continua e o erro volta para a tela.
 #[tauri::command]
-pub fn notes_set_review(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, action: String) -> Result<Note, String> {
+pub fn notes_set_review(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    action: String,
+) -> Result<Note, String> {
     let action = ReviewAction::parse(&action)?;
     let mut result = Ok(());
     let note = taker.try_change(&app, &id, |n| result = apply_review(n, action))?;
@@ -1691,7 +1930,10 @@ fn note_to_task(
     if title.chars().count() > 200 {
         return Err("O título da tarefa passa de 200 caracteres.".into());
     }
-    let slot = notes.iter_mut().find(|n| n.id == id).ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let slot = notes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .ok_or_else(|| "Nota não encontrada.".to_string())?;
     if matches!(slot.status, Status::Recording | Status::Processing) {
         return Err("Espere a nota terminar de ser gravada e transcrita.".into());
     }
@@ -1711,7 +1953,12 @@ fn note_to_task(
 }
 
 #[tauri::command]
-pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, title: String) -> Result<Note, String> {
+pub fn notes_to_task(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    title: String,
+) -> Result<Note, String> {
     let excerpt = taker.note(&id).map(|n| n.title).unwrap_or_default();
     let note = {
         // Lock preso durante a criação: clique duplo não cria duas tarefas.
@@ -1723,7 +1970,10 @@ pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, t
             &id,
             &title,
             || crate::tasks::find_by_source(&app, &id, NOTE_TASK_ITEM),
-            |text| crate::tasks::create_from_note(&app, text, &id, NOTE_TASK_ITEM, &excerpt).map(|i| i.id),
+            |text| {
+                crate::tasks::create_from_note(&app, text, &id, NOTE_TASK_ITEM, &excerpt)
+                    .map(|i| i.id)
+            },
             |n| taker.save(n),
         )?
     };
@@ -1735,8 +1985,17 @@ pub fn notes_to_task(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, t
 const NOTE_TASK_ITEM: &str = "note";
 
 #[tauri::command]
-pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
-    if taker.recording.lock_or_recover().as_ref().is_some_and(|r| r.id == id) {
+pub fn notes_delete(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+) -> Result<(), String> {
+    if taker
+        .recording
+        .lock_or_recover()
+        .as_ref()
+        .is_some_and(|r| r.id == id)
+    {
         return Ok(());
     }
     // Primeiro o disco: se a pasta não puder ser removida, a nota continua na
@@ -1792,9 +2051,11 @@ pub fn notes_create_text(
         app_name,
     );
     // Só confirma a nota (lista, evento, resumo) depois de gravada no disco.
-    taker
-        .save(&note)
-        .map_err(|e| format!("Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."))?;
+    taker.save(&note).map_err(|e| {
+        format!(
+            "Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."
+        )
+    })?;
     taker.notes.lock_or_recover().insert(0, note.clone());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", &id);
@@ -1878,9 +2139,16 @@ pub fn personas_import(app: AppHandle, raw: String) -> Result<personas::Personas
 }
 
 #[tauri::command]
-pub fn personas_toggle(app: AppHandle, id: String, enabled: bool) -> Result<personas::PersonasState, String> {
+pub fn personas_toggle(
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<personas::PersonasState, String> {
     let mut all = personas::load_personas();
-    let target = all.iter_mut().find(|p| p.id == id).ok_or_else(|| "Persona não encontrada.".to_string())?;
+    let target = all
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "Persona não encontrada.".to_string())?;
     target.enabled = enabled;
     personas::save_personas(&all)?;
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
@@ -1933,9 +2201,10 @@ pub fn personas_reset_defaults(app: AppHandle) -> Result<personas::PersonasState
 
 #[tauri::command]
 pub async fn personas_sync_adb(app: AppHandle) -> Result<personas::PersonasState, String> {
-    let state = tauri::async_runtime::spawn_blocking(|| personas::sync_from_adb_in(&personas::store_dir()))
-        .await
-        .map_err(|e| format!("Falha ao sincronizar via ADB: {e}"))??;
+    let state =
+        tauri::async_runtime::spawn_blocking(|| personas::sync_from_adb_in(&personas::store_dir()))
+            .await
+            .map_err(|e| format!("Falha ao sincronizar via ADB: {e}"))??;
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(state)
 }
@@ -1947,30 +2216,50 @@ pub fn notes_markdown(taker: State<Arc<NoteTaker>>, id: String) -> Option<String
 
 /// Windows asks where to save; cancelling the native dialog writes nothing.
 #[tauri::command]
-pub async fn notes_export(window: tauri::WebviewWindow, taker: State<'_, Arc<NoteTaker>>, id: String) -> Result<Option<String>, String> {
-    if window.label() != crate::HUB_LABEL { return Err("Open the note in Coucou to export it.".into()); }
+pub async fn notes_export(
+    window: tauri::WebviewWindow,
+    taker: State<'_, Arc<NoteTaker>>,
+    id: String,
+) -> Result<Option<String>, String> {
+    if window.label() != crate::HUB_LABEL {
+        return Err("Open the note in Coucou to export it.".into());
+    }
     let note = taker.note(&id).ok_or("no such note")?;
     let safe: String = note
         .title
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let name = if safe.is_empty() { "Coucou notes" } else { &safe };
+    let name = if safe.is_empty() {
+        "Coucou notes"
+    } else {
+        &safe
+    };
     #[cfg(windows)]
     {
         let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
         let selected = export::choose_path(owner, format!("{name}.md")).await?;
         let content = markdown(&note);
         tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
-            .await.map_err(|error| error.to_string())?
+            .await
+            .map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
     {
         let home = crate::platform::home_dir();
-        let dir = [home.join("Documents"), home.clone()].into_iter().find(|d| d.is_dir()).unwrap_or(home);
+        let dir = [home.join("Documents"), home.clone()]
+            .into_iter()
+            .find(|d| d.is_dir())
+            .unwrap_or(home);
         let mut path = dir.join(format!("{name}.md"));
         let mut n = 2;
         while path.exists() {
@@ -2019,7 +2308,10 @@ mod auto_stop_tests {
             "Eu".into(),
             None,
         );
-        assert_eq!(note.title, "Ideia sobre arquitetura offline-first para desktop.");
+        assert_eq!(
+            note.title,
+            "Ideia sobre arquitetura offline-first para desktop."
+        );
         assert!(!note.title_edited);
         assert_eq!(note.status, Status::Ready);
 
@@ -2033,7 +2325,10 @@ mod auto_stop_tests {
             reply_to_id: None,
             created_at: 2100,
         };
-        assert_eq!(apply_auto_comments_dedup(&mut note, &hash, vec![first.clone()]), 1);
+        assert_eq!(
+            apply_auto_comments_dedup(&mut note, &hash, vec![first.clone()]),
+            1
+        );
         assert_eq!(note.comments.len(), 1);
         assert_eq!(note.comment_hash.as_deref(), Some(hash.as_str()));
 
@@ -2065,7 +2360,10 @@ mod virar_tarefa_tests {
 
     #[test]
     fn one_click_makes_one_task_and_a_second_click_does_not_duplicate() {
-        let mut notes = vec![note("n1", serde_json::json!([todo("a", "Enviar proposta"), todo("b", "Marcar reunião")]))];
+        let mut notes = vec![note(
+            "n1",
+            serde_json::json!([todo("a", "Enviar proposta"), todo("b", "Marcar reunião")]),
+        )];
         let mut created: Vec<String> = Vec::new();
         let mut create = |text: String| {
             created.push(text);
@@ -2085,7 +2383,9 @@ mod virar_tarefa_tests {
     #[test]
     fn failed_creation_leaves_the_item_unmarked_and_unknown_ids_are_errors() {
         let mut notes = vec![note("n1", serde_json::json!([todo("a", "Pagar boleto")]))];
-        let failed = virar_tarefa(&mut notes, "n1", "a", |_| Err("Escreva o título da tarefa antes de salvar.".into()));
+        let failed = virar_tarefa(&mut notes, "n1", "a", |_| {
+            Err("Escreva o título da tarefa antes de salvar.".into())
+        });
         assert!(failed.is_err());
         assert_eq!(notes[0].todos[0].task_id, None);
         assert!(virar_tarefa(&mut notes, "n1", "zz", |_| Ok("x".into())).is_err());
@@ -2106,8 +2406,15 @@ mod virar_tarefa_tests {
         ]))
         .unwrap();
         let carried = carry_task_links(&old, fresh);
-        assert_eq!(carried[0].task_id.as_deref(), Some("task-1"), "mesmo texto, sem acento nem caixa");
-        assert_eq!(carried[1].task_id, None, "item que não tinha tarefa continua livre");
+        assert_eq!(
+            carried[0].task_id.as_deref(),
+            Some("task-1"),
+            "mesmo texto, sem acento nem caixa"
+        );
+        assert_eq!(
+            carried[1].task_id, None,
+            "item que não tinha tarefa continua livre"
+        );
         assert_eq!(carried[2].task_id, None);
     }
 }
@@ -2117,7 +2424,11 @@ mod persistence_failure_tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lumen-notes-test-{name}-{}-{}", std::process::id(), now_ms()));
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-notes-test-{name}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -2141,7 +2452,11 @@ mod persistence_failure_tests {
         persist_note(&dir, &note("n1", "v1")).unwrap();
         persist_note(&dir, &note("n1", "v2")).unwrap();
         assert_eq!(read_title(&dir), "v2");
-        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
         assert_eq!(names.len(), 1, "só note.json: {names:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2149,8 +2464,13 @@ mod persistence_failure_tests {
     #[test]
     fn failed_save_keeps_memory_unchanged_and_reports_the_error() {
         let mut notes = vec![note("n1", "antes")];
-        let err = apply_change(&mut notes, "n1", |n| n.title = "depois".into(), |_| Err("disco cheio".into()))
-            .unwrap_err();
+        let err = apply_change(
+            &mut notes,
+            "n1",
+            |n| n.title = "depois".into(),
+            |_| Err("disco cheio".into()),
+        )
+        .unwrap_err();
         assert_eq!(err, "disco cheio");
         assert_eq!(notes[0].title, "antes");
         // Tentativa posterior conclui uma vez.
@@ -2167,15 +2487,28 @@ mod persistence_failure_tests {
         std::fs::write(&sys, b"RIFF-sys").unwrap();
         let mut notes = vec![note("n1", "call")];
 
-        let failed = apply_change(&mut notes, "n1", |n| n.status = Status::Ready, |_| Err("negado".into()));
+        let failed = apply_change(
+            &mut notes,
+            "n1",
+            |n| n.status = Status::Ready,
+            |_| Err("negado".into()),
+        );
         let err = discard_audio_if_saved(failed, &mic, &sys).unwrap_err();
         assert!(err.contains("negado") && err.contains("mantida"));
         assert!(mic.exists() && sys.exists(), "WAVs preservados");
         assert_eq!(notes[0].status, Status::Processing);
 
-        let saved = apply_change(&mut notes, "n1", |n| n.status = Status::Ready, |n| persist_note(&dir, n));
+        let saved = apply_change(
+            &mut notes,
+            "n1",
+            |n| n.status = Status::Ready,
+            |n| persist_note(&dir, n),
+        );
         discard_audio_if_saved(saved, &mic, &sys).unwrap();
-        assert!(!mic.exists() && !sys.exists(), "política atual: descarta após confirmar");
+        assert!(
+            !mic.exists() && !sys.exists(),
+            "política atual: descarta após confirmar"
+        );
         assert_eq!(notes[0].status, Status::Ready);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2192,7 +2525,11 @@ mod persistence_failure_tests {
 
         assert!(persist_note(&dir, &note("n1", "novo")).is_err());
         assert_eq!(read_title(&dir), "anterior");
-        let temps = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".tmp.")).count();
+        let temps = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
         assert_eq!(temps, 0);
 
         let mut perms = std::fs::metadata(&path).unwrap().permissions();
@@ -2238,7 +2575,9 @@ mod review_tests {
 
     fn note(id: &str, status: &str, extra: serde_json::Value) -> Note {
         let mut v = serde_json::json!({ "id": id, "title": "Ideia fictícia", "start": 1000, "status": status });
-        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         serde_json::from_value(v).unwrap()
     }
 
@@ -2254,7 +2593,15 @@ mod review_tests {
 
     #[test]
     fn new_text_note_enters_review_and_survives_a_json_round_trip() {
-        let n = create_text_note_record("x".into(), None, "comprar pilhas", 5, "2026-12-04 10:00".into(), "Eu".into(), None);
+        let n = create_text_note_record(
+            "x".into(),
+            None,
+            "comprar pilhas",
+            5,
+            "2026-12-04 10:00".into(),
+            "Eu".into(),
+            None,
+        );
         assert_eq!(n.review, Review::Pending);
         let back: Note = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
         assert_eq!(back.review, Review::Pending);
@@ -2272,7 +2619,11 @@ mod review_tests {
         assert_eq!(n.review, Review::Kept);
         let mut old = note("b", "ready", serde_json::json!({}));
         apply_review(&mut old, ReviewAction::Restore).unwrap();
-        assert_eq!(old.review, Review::None, "restaurar não promove nota antiga");
+        assert_eq!(
+            old.review,
+            Review::None,
+            "restaurar não promove nota antiga"
+        );
         apply_review(&mut old, ReviewAction::Send).unwrap();
         assert_eq!(old.review, Review::Pending);
         assert!(ReviewAction::parse("apagar").is_err());
@@ -2289,44 +2640,82 @@ mod review_tests {
 
     #[test]
     fn pending_review_survives_a_restart_without_expiring() {
-        let dir = std::env::temp_dir().join(format!("lumen-review-test-{}-{}", std::process::id(), now_ms()));
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-review-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let mut n = note("a", "ready", serde_json::json!({ "start": 1 }));
         apply_review(&mut n, ReviewAction::Send).unwrap();
         persist_note(&dir, &n).unwrap();
-        let back: Note = serde_json::from_str(&std::fs::read_to_string(dir.join("note.json")).unwrap()).unwrap();
+        let back: Note =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("note.json")).unwrap()).unwrap();
         assert_eq!(back.review, Review::Pending);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn archive_save_error_leaves_the_note_untouched() {
-        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
-        let r = apply_change(&mut notes, "a", |n| n.review = Review::Archived, |_| Err("disco cheio".into()));
+        let mut notes = vec![note(
+            "a",
+            "ready",
+            serde_json::json!({ "review": "pending" }),
+        )];
+        let r = apply_change(
+            &mut notes,
+            "a",
+            |n| n.review = Review::Archived,
+            |_| Err("disco cheio".into()),
+        );
         assert!(r.is_err());
         assert_eq!(notes[0].review, Review::Pending);
     }
 
     #[test]
     fn confirming_makes_one_task_and_a_second_call_does_not_duplicate() {
-        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
+        let mut notes = vec![note(
+            "a",
+            "ready",
+            serde_json::json!({ "review": "pending" }),
+        )];
         let created = Cell::new(0);
         let make = |_: String| {
             created.set(created.get() + 1);
             Ok(format!("t{}", created.get()))
         };
-        let n = note_to_task(&mut notes, "a", "  Comprar pilhas ", || None, make, |_| Ok(())).unwrap();
+        let n = note_to_task(
+            &mut notes,
+            "a",
+            "  Comprar pilhas ",
+            || None,
+            make,
+            |_| Ok(()),
+        )
+        .unwrap();
         assert_eq!(n.task_id.as_deref(), Some("t1"));
         assert_eq!(n.review, Review::Kept);
-        let again = note_to_task(&mut notes, "a", "Comprar pilhas", || None, make, |_| Ok(())).unwrap();
+        let again =
+            note_to_task(&mut notes, "a", "Comprar pilhas", || None, make, |_| Ok(())).unwrap();
         assert_eq!(again.task_id.as_deref(), Some("t1"));
         assert_eq!(created.get(), 1);
     }
 
     #[test]
     fn failed_task_creation_keeps_the_note_pending() {
-        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
-        let r = note_to_task(&mut notes, "a", "Tarefa", || None, |_| Err("indisponível".into()), |_| Ok(()));
+        let mut notes = vec![note(
+            "a",
+            "ready",
+            serde_json::json!({ "review": "pending" }),
+        )];
+        let r = note_to_task(
+            &mut notes,
+            "a",
+            "Tarefa",
+            || None,
+            |_| Err("indisponível".into()),
+            |_| Ok(()),
+        );
         assert!(r.is_err());
         assert_eq!(notes[0].review, Review::Pending);
         assert!(notes[0].task_id.is_none());
@@ -2334,8 +2723,19 @@ mod review_tests {
 
     #[test]
     fn failed_note_save_after_creating_reconciles_on_retry_without_a_second_task() {
-        let mut notes = vec![note("a", "ready", serde_json::json!({ "review": "pending" }))];
-        let r = note_to_task(&mut notes, "a", "Tarefa", || None, |_| Ok("t1".into()), |_| Err("disco".into()));
+        let mut notes = vec![note(
+            "a",
+            "ready",
+            serde_json::json!({ "review": "pending" }),
+        )];
+        let r = note_to_task(
+            &mut notes,
+            "a",
+            "Tarefa",
+            || None,
+            |_| Ok("t1".into()),
+            |_| Err("disco".into()),
+        );
         assert!(r.unwrap_err().contains("não será duplicada"));
         assert!(notes[0].task_id.is_none());
         assert_eq!(notes[0].review, Review::Pending);
@@ -2394,14 +2794,17 @@ mod baseline_tests {
 
     fn pct(v: &mut [f64], p: f64) -> f64 {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        v[((v.len() as f64 * p).ceil() as usize).saturating_sub(1).min(v.len() - 1)]
+        v[((v.len() as f64 * p).ceil() as usize)
+            .saturating_sub(1)
+            .min(v.len() - 1)]
     }
 
     #[test]
     #[ignore]
     fn baseline_100_1000_5000() {
         for n in [100usize, 1000, 5000] {
-            let root = std::env::temp_dir().join(format!("lumen-notes-baseline-{n}-{}", std::process::id()));
+            let root = std::env::temp_dir()
+                .join(format!("lumen-notes-baseline-{n}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
             let t = Instant::now();
@@ -2435,7 +2838,13 @@ mod baseline_tests {
             }
 
             // Varredura textual ingênua (referência para a busca da A2), 50 consultas após aquecimento.
-            let queries = ["projeto exemplo", "café", "número 777", "resumo fictício da nota 42", "inexistente"];
+            let queries = [
+                "projeto exemplo",
+                "café",
+                "número 777",
+                "resumo fictício da nota 42",
+                "inexistente",
+            ];
             let mut scan = Vec::new();
             for round in 0..60 {
                 let q = queries[round % queries.len()].to_lowercase();
@@ -2444,7 +2853,11 @@ mod baseline_tests {
                     .iter()
                     .filter(|n| {
                         n.title.to_lowercase().contains(&q)
-                            || n.summary.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                            || n.summary
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_lowercase()
+                                .contains(&q)
                             || n.lines.iter().any(|l| l.text.to_lowercase().contains(&q))
                     })
                     .count();
@@ -2477,4 +2890,3 @@ mod baseline_tests {
         }
     }
 }
-

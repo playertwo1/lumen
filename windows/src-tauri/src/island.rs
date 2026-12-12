@@ -49,10 +49,18 @@ pub struct BigSize {
 /// `scale`: 70 % of its width and 63 % of its height, never past the area (margin included) and
 /// never below `BIG_MIN`.
 pub fn big_size(area: (u32, u32), scale: f64) -> BigSize {
-    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     let (mw, mh) = (area.0 as f64 / scale, area.1 as f64 / scale);
-    let width = (mw * BIG_W_SHARE).max(BIG_MIN.0).min((mw - BIG_MARGIN.0).max(1.0));
-    let height = (mh * BIG_H_SHARE).max(BIG_MIN.1).min((mh - BIG_MARGIN.1).max(1.0));
+    let width = (mw * BIG_W_SHARE)
+        .max(BIG_MIN.0)
+        .min((mw - BIG_MARGIN.0).max(1.0));
+    let height = (mh * BIG_H_SHARE)
+        .max(BIG_MIN.1)
+        .min((mh - BIG_MARGIN.1).max(1.0));
     BigSize {
         width: width.round(),
         height: height.round(),
@@ -217,7 +225,10 @@ fn monitor_contains(m: &Monitor, x: f64, y: f64) -> bool {
 fn logical_origin(m: &Monitor) -> (i32, i32) {
     let scale = m.scale_factor();
     let p = m.position();
-    ((p.x as f64 / scale).round() as i32, (p.y as f64 / scale).round() as i32)
+    (
+        (p.x as f64 / scale).round() as i32,
+        (p.y as f64 / scale).round() as i32,
+    )
 }
 
 /// One entry of the "Island lives on" list in Settings.
@@ -228,7 +239,9 @@ pub struct MonitorChoice {
 }
 
 pub fn monitor_choices(app: &AppHandle) -> Vec<MonitorChoice> {
-    let Ok(monitors) = app.available_monitors() else { return Vec::new() };
+    let Ok(monitors) = app.available_monitors() else {
+        return Vec::new();
+    };
     monitors
         .iter()
         .map(|m| {
@@ -266,7 +279,14 @@ struct DisplayId {
 impl DisplayId {
     /// `at:<x>,<y>` stays first, so a preference saved before still matches.
     fn key(&self) -> String {
-        format!("at:{},{}|{}|{}x{}", self.x, self.y, self.name.replace('|', " "), self.w, self.h)
+        format!(
+            "at:{},{}|{}|{}x{}",
+            self.x,
+            self.y,
+            self.name.replace('|', " "),
+            self.w,
+            self.h
+        )
     }
 }
 
@@ -303,7 +323,10 @@ fn pick_display(pref: &str, displays: &[DisplayId]) -> Option<usize> {
             return Some(i);
         }
         if let Some((w, h)) = size {
-            if let Some(i) = displays.iter().position(|d| d.name == name && d.w == w && d.h == h) {
+            if let Some(i) = displays
+                .iter()
+                .position(|d| d.name == name && d.w == w && d.h == h)
+            {
                 return Some(i);
             }
         }
@@ -341,7 +364,13 @@ mod display_tests {
     use super::*;
 
     fn d(name: &str, x: i32, y: i32, w: i32, h: i32) -> DisplayId {
-        DisplayId { name: name.into(), x, y, w, h }
+        DisplayId {
+            name: name.into(),
+            x,
+            y,
+            w,
+            h,
+        }
     }
 
     #[test]
@@ -351,7 +380,10 @@ mod display_tests {
         let key = dell.key();
         assert_eq!(pick_display(&key, &[lap.clone(), dell.clone()]), Some(1));
         // Rearranged: the Dell moved to the left of the laptop.
-        let moved = [d("eDP-1", 2560, 0, 1920, 1200), d("DELL U2720Q", 0, 0, 2560, 1440)];
+        let moved = [
+            d("eDP-1", 2560, 0, 1920, 1200),
+            d("DELL U2720Q", 0, 0, 2560, 1440),
+        ];
         assert_eq!(pick_display(&key, &moved), Some(1));
         // Resolution changed, still the only Dell.
         let rescaled = [lap.clone(), d("DELL U2720Q", 1920, 0, 1920, 1080)];
@@ -372,7 +404,10 @@ mod display_tests {
     fn preferences_saved_before_still_match() {
         let lap = d("eDP-1", 0, 0, 1920, 1200);
         let ext = d("HDMI-1", 1920, 0, 1920, 1080);
-        assert_eq!(pick_display("at:1920,0", &[lap.clone(), ext.clone()]), Some(1));
+        assert_eq!(
+            pick_display("at:1920,0", &[lap.clone(), ext.clone()]),
+            Some(1)
+        );
         assert_eq!(pick_display("primary", &[lap, ext]), None);
         assert_eq!(pick_display("at:nonsense", &[]), None);
     }
@@ -421,7 +456,10 @@ mod parked_tests {
         gate.set_active(true);
         let (active, waited) = waiter.join().unwrap();
         assert!(active, "woken by the gate");
-        assert!(waited >= Duration::from_millis(100), "no timeout wake-ups while unfolded");
+        assert!(
+            waited >= Duration::from_millis(100),
+            "no timeout wake-ups while unfolded"
+        );
     }
 }
 
@@ -504,9 +542,15 @@ mod zoom_tests {
         // 1920x1080 with a 48 px taskbar: the work area is 1920x1032.
         let b = big_size((1920, 1032), 1.0);
         assert_eq!((b.width, b.height), (1344.0, 650.0));
-        assert_eq!((b.window_width, b.window_height), (1344.0 + BIG_MARGIN.0, 650.0 + BIG_MARGIN.1));
+        assert_eq!(
+            (b.window_width, b.window_height),
+            (1344.0 + BIG_MARGIN.0, 650.0 + BIG_MARGIN.1)
+        );
         // Within the 60-70 % x 55-65 % of the work area the owner asked for.
-        assert!((0.60..=0.70).contains(&(b.width / 1920.0)) && (0.55..=0.65).contains(&(b.height / 1032.0)));
+        assert!(
+            (0.60..=0.70).contains(&(b.width / 1920.0))
+                && (0.55..=0.65).contains(&(b.height / 1032.0))
+        );
         // A 4K display at 150 % with a 72 px (48 logical) taskbar: the logical area is 2560x1408.
         let b = big_size((3840, 2112), 1.5);
         assert_eq!((b.width, b.height), (1792.0, 887.0));
@@ -525,7 +569,10 @@ mod zoom_tests {
         assert_eq!((b.width, b.height), (420.0, 260.0));
         // A scale the system reports wrongly counts as 1.
         assert_eq!(big_size((1920, 1080), 0.0), big_size((1920, 1080), 1.0));
-        assert_eq!(big_size((1920, 1080), f64::NAN), big_size((1920, 1080), 1.0));
+        assert_eq!(
+            big_size((1920, 1080), f64::NAN),
+            big_size((1920, 1080), 1.0)
+        );
     }
 
     #[test]
@@ -533,9 +580,15 @@ mod zoom_tests {
         let b = big_size((1920, 1032), 1.0);
         let win = (b.window_width as i32, b.window_height as i32);
         // Display at (1920, 0), a 48 px taskbar on top: under the taskbar, centred on this display.
-        assert_eq!(corner_origin("top", (1920, 0, 1920), (1080, 48), win), (1920 + (1920 - win.0) / 2, 48));
+        assert_eq!(
+            corner_origin("top", (1920, 0, 1920), (1080, 48), win),
+            (1920 + (1920 - win.0) / 2, 48)
+        );
         // The display left of the main one has a negative origin.
-        assert_eq!(corner_origin("top", (-1920, 0, 1920), (1040, 0), win), (-1920 + (1920 - win.0) / 2, 0));
+        assert_eq!(
+            corner_origin("top", (-1920, 0, 1920), (1040, 0), win),
+            (-1920 + (1920 - win.0) / 2, 0)
+        );
     }
 
     #[test]
@@ -558,7 +611,6 @@ mod zoom_tests {
     }
 }
 
-
 pub fn screen_info(app: &AppHandle, pref: &str) -> ScreenInfo {
     match target_monitor(app, pref) {
         Some(m) => {
@@ -573,7 +625,13 @@ pub fn screen_info(app: &AppHandle, pref: &str) -> ScreenInfo {
                 scale,
             }
         }
-        None => ScreenInfo { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0, scale: 1.0 },
+        None => ScreenInfo {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            scale: 1.0,
+        },
     }
 }
 
@@ -593,14 +651,23 @@ fn top_inset(m: &tauri::Monitor) -> i32 {
 
 fn top_inset_from(monitor_y: i32, work_y: i32) -> i32 {
     let inset = work_y - monitor_y;
-    if (0..200).contains(&inset) { inset } else { 0 }
+    if (0..200).contains(&inset) {
+        inset
+    } else {
+        0
+    }
 }
 
 /// Where the window goes: centred at the top (the notch), or against one of the
 /// screen's corners ("topLeft", "topRight", "bottomLeft", "bottomRight"; the
 /// bottom ones sit on the work area, above the taskbar). `monitor` is (x, y,
 /// width), `edges` is (work-area bottom, top inset), `win` is (w, h), all physical.
-fn corner_origin(corner: &str, monitor: (i32, i32, i32), edges: (i32, i32), win: (i32, i32)) -> (i32, i32) {
+fn corner_origin(
+    corner: &str,
+    monitor: (i32, i32, i32),
+    edges: (i32, i32),
+    win: (i32, i32),
+) -> (i32, i32) {
     let (mx, my, mw) = monitor;
     let left = mx;
     let right = mx + mw - win.0;
@@ -622,9 +689,14 @@ fn corner_origin(corner: &str, monitor: (i32, i32, i32), edges: (i32, i32), win:
 /// `wa` is the work area (x, y, w, h), `win` the window (w, h), all physical.
 fn dragged_origin(spec: &str, wa: (i32, i32, i32, i32), win: (i32, i32)) -> Option<(i32, i32)> {
     let (edge, offset) = spec.split_once('@')?;
-    let offset = offset.parse::<f64>().ok().filter(|o| o.is_finite())?.clamp(0.0, 1.0);
+    let offset = offset
+        .parse::<f64>()
+        .ok()
+        .filter(|o| o.is_finite())?
+        .clamp(0.0, 1.0);
     let (ax, ay, aw, ah) = wa;
-    let x = (ax + (offset * aw as f64).round() as i32 - win.0 / 2).clamp(ax, (ax + aw - win.0).max(ax));
+    let x =
+        (ax + (offset * aw as f64).round() as i32 - win.0 / 2).clamp(ax, (ax + aw - win.0).max(ax));
     let y = (ay + (offset * ah as f64).round() as i32).clamp(ay, (ay + ah - win.1).max(ay));
     match edge {
         "top" => Some((x, ay)),
@@ -648,7 +720,10 @@ pub fn drag_start(app: &AppHandle, grab_x: f64, grab_y: f64) {
         while DRAGGING.load(Ordering::Acquire) {
             if let (Some(win), Some((cx, cy))) = (window(&app), cursor_physical()) {
                 let scale = win.scale_factor().unwrap_or(1.0);
-                let _ = win.set_position(PhysicalPosition::new((cx - grab_x * scale) as i32, (cy - grab_y * scale) as i32));
+                let _ = win.set_position(PhysicalPosition::new(
+                    (cx - grab_x * scale) as i32,
+                    (cy - grab_y * scale) as i32,
+                ));
             }
             std::thread::sleep(Duration::from_millis(12));
         }
@@ -663,14 +738,29 @@ pub fn drag_end(app: &AppHandle, pref: &str) -> Option<String> {
     let m = target_monitor(app, pref)?;
     let (cx, cy) = cursor_physical()?;
     let wa = m.work_area();
-    let (ax, ay, aw, ah) = (wa.position.x as f64, wa.position.y as f64, wa.size.width as f64, wa.size.height as f64);
+    let (ax, ay, aw, ah) = (
+        wa.position.x as f64,
+        wa.position.y as f64,
+        wa.size.width as f64,
+        wa.size.height as f64,
+    );
     let (edge, along) = crate::flow::pill::snap(cx, cy, ax, ay, aw, ah);
     let spec = match edge {
         crate::flow::store::Edge::Left | crate::flow::store::Edge::Right => {
             // Sides: keep the island's top where it was let go.
-            let top = window(app).and_then(|w| w.outer_position().ok()).map(|p| p.y as f64).unwrap_or(cy);
+            let top = window(app)
+                .and_then(|w| w.outer_position().ok())
+                .map(|p| p.y as f64)
+                .unwrap_or(cy);
             let offset = ((top - ay) / ah.max(1.0)).clamp(0.0, 1.0);
-            format!("{}@{offset:.4}", if edge == crate::flow::store::Edge::Left { "left" } else { "right" })
+            format!(
+                "{}@{offset:.4}",
+                if edge == crate::flow::store::Edge::Left {
+                    "left"
+                } else {
+                    "right"
+                }
+            )
         }
         crate::flow::store::Edge::Top => format!("top@{along:.4}"),
         _ => format!("bottom@{along:.4}"),
@@ -680,7 +770,9 @@ pub fn drag_end(app: &AppHandle, pref: &str) -> Option<String> {
 
 pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>) {
     let Some(win) = window(app) else { return };
-    let Some(m) = target_monitor(app, pref) else { return };
+    let Some(m) = target_monitor(app, pref) else {
+        return;
+    };
 
     let scale = m.scale_factor();
     let mp = *m.position();
@@ -713,7 +805,12 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     let wa = m.work_area();
     let (x, y) = dragged_origin(
         &corner,
-        (wa.position.x, wa.position.y, wa.size.width as i32, wa.size.height as i32),
+        (
+            wa.position.x,
+            wa.position.y,
+            wa.size.width as i32,
+            wa.size.height as i32,
+        ),
         (pw as i32, ph as i32),
     )
     .unwrap_or_else(|| {
@@ -757,7 +854,13 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
 /// A closed island never grows past the panel, and never shrinks below one
 /// pixel (a zero-sized window can't be placed).
 pub fn clamp_collapsed((w, h): (f64, f64)) -> (f64, f64) {
-    let ok = |v: f64, max: f64| if v.is_finite() { v.clamp(1.0, max) } else { max };
+    let ok = |v: f64, max: f64| {
+        if v.is_finite() {
+            v.clamp(1.0, max)
+        } else {
+            max
+        }
+    };
     (ok(w, PANEL_W), ok(h, PANEL_H))
 }
 
@@ -771,7 +874,13 @@ fn current_screen_key(app: &AppHandle) -> Option<(i32, i32, u32, u32, u64)> {
     let m = target_monitor(app, &pref)?;
     let p = m.position();
     let size = m.size();
-    Some((p.x, p.y + top_inset(&m), size.width, size.height, m.scale_factor().to_bits()))
+    Some((
+        p.x,
+        p.y + top_inset(&m),
+        size.width,
+        size.height,
+        m.scale_factor().to_bits(),
+    ))
 }
 
 /// Emits `cursor` (window-logical coordinates) at ~60 Hz while the island is
@@ -785,7 +894,11 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         // Without a cursor to read (Linux) the loop only watches the display
         // layout, and twice a second is plenty for that: waking at 60 Hz just to
         // find no cursor costs CPU for nothing.
-        let (period, screen_every) = if platform::CURSOR_POLL { (16, 30) } else { (500, 1) };
+        let (period, screen_every) = if platform::CURSOR_POLL {
+            (16, 30)
+        } else {
+            (500, 1)
+        };
         loop {
             // Parked. Folded on Windows, a glance at the cursor four times a
             // second: on the closed island, it is told to wake up, whether or
@@ -803,7 +916,11 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             // The cursor was far at the last tick, and the page has been told.
             let mut far = false;
             while gate.is_active() {
-                std::thread::sleep(Duration::from_millis(if far { FAR_PERIOD_MS } else { period }));
+                std::thread::sleep(Duration::from_millis(if far {
+                    FAR_PERIOD_MS
+                } else {
+                    period
+                }));
                 if !gate.is_active() {
                     break;
                 }
@@ -826,9 +943,13 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 }
 
                 let Some(win) = window(&app) else { continue };
-                let Ok(origin) = win.outer_position() else { continue };
+                let Ok(origin) = win.outer_position() else {
+                    continue;
+                };
                 let scale = win.scale_factor().unwrap_or(1.0);
-                let Some((cx, cy)) = cursor_physical() else { continue };
+                let Some((cx, cy)) = cursor_physical() else {
+                    continue;
+                };
                 let x = (cx - origin.x as f64) / scale;
                 let y = (cy - origin.y as f64) / scale;
                 let size = match win.inner_size() {
@@ -862,17 +983,15 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 let down = left_button_down();
                 if down && !was_down {
                     let handle = app.clone();
-                    let _ = app.run_on_main_thread(move || platform::unblock_webview_drops(&handle));
+                    let _ =
+                        app.run_on_main_thread(move || platform::unblock_webview_drops(&handle));
                 }
                 was_down = down;
 
-                let dragging = down
-                    && x >= 0.0
-                    && x <= size.0
-                    && y >= 0.0
-                    && y <= size.1;
+                let dragging = down && x >= 0.0 && x <= size.0 && y >= 0.0 && y <= size.1;
 
-                let accept = (on_island || dragging) && !gate.click_through_hold.load(Ordering::Relaxed);
+                let accept =
+                    (on_island || dragging) && !gate.click_through_hold.load(Ordering::Relaxed);
                 if gate.ignoring.load(Ordering::Relaxed) == accept {
                     // Under the gate's lock, and only while it is open: a tick
                     // still running as the island folds must not make the
@@ -905,7 +1024,11 @@ fn wake_if_hovered(app: &AppHandle, gate: &PollGate) {
         return;
     }
     let Some(win) = window(app) else { return };
-    let (Ok(origin), Ok(size), Some((cx, cy))) = (win.outer_position(), win.inner_size(), cursor_physical()) else { return };
+    let (Ok(origin), Ok(size), Some((cx, cy))) =
+        (win.outer_position(), win.inner_size(), cursor_physical())
+    else {
+        return;
+    };
     let x = cx - origin.x as f64;
     let y = cy - origin.y as f64;
     if x >= 0.0 && y >= 0.0 && x <= size.width as f64 && y <= size.height as f64 + 2.0 {

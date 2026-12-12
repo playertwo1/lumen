@@ -31,7 +31,9 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::agenda::fontes::{AgendaEvent, AgendaSource, SourceReport, SOURCE_ORBIT};
-use crate::mochi::registry::{Availability, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture};
+use crate::mochi::registry::{
+    Availability, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
+};
 use crate::mochi::MochiRuntime;
 use crate::tasks::model::{format_date, local_parts_at, now_utc_ms, TODO_TIME_ZONE};
 
@@ -51,7 +53,11 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::defaul
 static TEST_TRANSPORT: Mutex<Option<Arc<dyn Transport>>> = Mutex::new(None);
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 fn config() -> Option<Config> {
@@ -61,7 +67,11 @@ fn config() -> Option<Config> {
 /// O transporte de agora: o Orbit configurado, ou `None` quando não há configuração.
 fn transport() -> Option<Arc<dyn Transport>> {
     #[cfg(test)]
-    if let Some(t) = TEST_TRANSPORT.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+    if let Some(t) = TEST_TRANSPORT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+    {
         return Some(t);
     }
     let cfg = config()?;
@@ -80,11 +90,23 @@ fn today() -> String {
 pub struct OrbitSource;
 
 impl AgendaSource for OrbitSource {
-    fn read<'a>(&'a self, _from_ms: i64, _to_ms: i64) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+    fn read<'a>(
+        &'a self,
+        _from_ms: i64,
+        _to_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
         Box::pin(async move {
             let t = transport();
             match estado::read(t.as_deref(), &STATE, now_utc_ms()).await {
-                Ok(items) => SourceReport { id: SOURCE_ORBIT, label: "Orbit", state: "ok", events: items.iter().filter_map(dados::agenda_event).collect::<Vec<AgendaEvent>>() },
+                Ok(items) => SourceReport {
+                    id: SOURCE_ORBIT,
+                    label: "Orbit",
+                    state: "ok",
+                    events: items
+                        .iter()
+                        .filter_map(dados::agenda_event)
+                        .collect::<Vec<AgendaEvent>>(),
+                },
                 Err(_) => SourceReport::not_connected(SOURCE_ORBIT, "Orbit"),
             }
         })
@@ -118,9 +140,16 @@ pub async fn orbit_board(window: WebviewWindow) -> Result<Board, String> {
 pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Result<Board, String> {
     only_hub(&window)?;
     estado::save_config(&estado::config_path(), root.as_deref())?;
-    STATE.lock().unwrap_or_else(PoisonError::into_inner).invalidate();
+    STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .invalidate();
     let on = root.as_deref().is_some_and(|r| !r.trim().is_empty());
-    let what = if on { "orbit: pasta configurada" } else { "orbit: desligado" };
+    let what = if on {
+        "orbit: pasta configurada"
+    } else {
+        "orbit: desligado"
+    };
     crate::log::line(what);
     Ok(current_board().await)
 }
@@ -143,8 +172,12 @@ pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, Strin
 #[tauri::command]
 pub async fn orbit_clients(window: WebviewWindow, query: String) -> Result<Vec<ClientHit>, String> {
     only_hub(&window)?;
-    let Some(t) = transport() else { return Err(mcp::OrbitError::NotConfigured.to_string()) };
-    estado::search_clients(t.as_ref(), &query).await.map_err(|e| e.to_string())
+    let Some(t) = transport() else {
+        return Err(mcp::OrbitError::NotConfigured.to_string());
+    };
+    estado::search_clients(t.as_ref(), &query)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// "Responder cliente PJ" (J5.5): abre o painel do Orbit no navegador. Nada é enviado daqui.
@@ -173,10 +206,18 @@ pub struct ActionResult {
 
 /// A porta de aprovação desta ferramenta é a da própria M1: o clique de primeira vez, com "sempre
 /// permitir", vem do `TauriApprovalRequester` (a ilha e a notificação).
-async fn invoke(app: &AppHandle, runtime: &MochiRuntime, tool: &str, input: Value) -> Result<Value, String> {
+async fn invoke(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    tool: &str,
+    input: Value,
+) -> Result<Value, String> {
     let ctx = ToolContext::new().with_capability(CLICK_CAPABILITY);
     let (_keep_alive, cancel_rx) = tokio::sync::watch::channel(false);
-    match runtime.invoke_tool_with_app(app, tool, input, &ctx, cancel_rx).await {
+    match runtime
+        .invoke_tool_with_app(app, tool, input, &ctx, cancel_rx)
+        .await
+    {
         Ok(out) => Ok(out.output),
         Err(ToolError::ExecutionFailed(why)) => Err(why),
         Err(other) => Err(other.to_string()),
@@ -190,18 +231,42 @@ fn result_of(board: Board, output: &Value, created: bool) -> ActionResult {
         .and_then(Value::as_i64)
         .filter(|_| conflict)
         .and_then(|id| board.cards.iter().find(|c| c.orbit_id == id).cloned());
-    let duplicates = if created { output.get("duplicates").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
-    ActionResult { board, conflict, current, duplicates }
+    let duplicates = if created {
+        output
+            .get("duplicates")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize
+    } else {
+        0
+    };
+    ActionResult {
+        board,
+        conflict,
+        current,
+        duplicates,
+    }
 }
 
 /// Conclui a pendência do cartão no Orbit. Risco médio: o clique de aprovação da M1 vem antes.
 #[tauri::command]
-pub async fn orbit_complete(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String, token: String) -> Result<ActionResult, String> {
+pub async fn orbit_complete(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+    token: String,
+) -> Result<ActionResult, String> {
     only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
-    let output = invoke(&app, runtime.inner(), TOOL_COMPLETE, json!({ "card": id, "token": token })).await?;
+    let output = invoke(
+        &app,
+        runtime.inner(),
+        TOOL_COMPLETE,
+        json!({ "card": id, "token": token }),
+    )
+    .await?;
     Ok(result_of(current_board().await, &output, false))
 }
 
@@ -238,14 +303,19 @@ fn arg<'a>(input: &'a Value, key: &str) -> &'a str {
 }
 
 fn opt<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
-    input.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
 }
 
 fn need_click(ctx: &ToolContext) -> Availability {
     if ctx.has_capability(CLICK_CAPABILITY) {
         Availability::Available
     } else {
-        Availability::Unavailable { reason: "só pelo botão do cartão do Orbit no quadro".to_string() }
+        Availability::Unavailable {
+            reason: "só pelo botão do cartão do Orbit no quadro".to_string(),
+        }
     }
 }
 
@@ -280,7 +350,9 @@ fn verified(_: &Value, output: &Value) -> Result<(), ToolError> {
     if output.get("verified").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {
-        Err(ToolError::VerificationFailed("a releitura do Orbit não confirmou o resultado".to_string()))
+        Err(ToolError::VerificationFailed(
+            "a releitura do Orbit não confirmou o resultado".to_string(),
+        ))
     }
 }
 
@@ -337,9 +409,21 @@ fn failed(e: &WriteError) -> ToolError {
 
 async fn run_complete(input: Value) -> Result<Value, ToolError> {
     let card = arg(&input, "card").to_string();
-    let Some(t) = transport() else { return Err(ToolError::ExecutionFailed(mcp::OrbitError::NotConfigured.to_string())) };
+    let Some(t) = transport() else {
+        return Err(ToolError::ExecutionFailed(
+            mcp::OrbitError::NotConfigured.to_string(),
+        ));
+    };
     let id = dados::orbit_id(&card).unwrap_or(0);
-    match estado::complete(t.as_ref(), &STATE, &card, arg(&input, "token"), now_utc_ms()).await {
+    match estado::complete(
+        t.as_ref(),
+        &STATE,
+        &card,
+        arg(&input, "token"),
+        now_utc_ms(),
+    )
+    .await
+    {
         Ok(Outcome::Done) => {
             crate::log::line("orbit: pendência concluída");
             Ok(json!({ "outcome": "done", "verified": true, "orbitId": id }))
@@ -353,7 +437,11 @@ async fn run_complete(input: Value) -> Result<Value, ToolError> {
 }
 
 async fn run_create(input: Value) -> Result<Value, ToolError> {
-    let Some(t) = transport() else { return Err(ToolError::ExecutionFailed(mcp::OrbitError::NotConfigured.to_string())) };
+    let Some(t) = transport() else {
+        return Err(ToolError::ExecutionFailed(
+            mcp::OrbitError::NotConfigured.to_string(),
+        ));
+    };
     let new = NewItem {
         client_id: arg(&input, "clientId").to_string(),
         action: arg(&input, "action").to_string(),
@@ -363,7 +451,9 @@ async fn run_create(input: Value) -> Result<Value, ToolError> {
     match estado::create(t.as_ref(), &STATE, arg(&input, "token"), &new, now_utc_ms()).await {
         Ok(made) => {
             crate::log::line("orbit: pendência criada");
-            Ok(json!({ "outcome": "created", "verified": true, "orbitId": made.id, "duplicates": made.duplicates }))
+            Ok(
+                json!({ "outcome": "created", "verified": true, "orbitId": made.id, "duplicates": made.duplicates }),
+            )
         }
         Err(e) => Err(failed(&e)),
     }
@@ -371,8 +461,12 @@ async fn run_create(input: Value) -> Result<Value, ToolError> {
 
 /// Registra as duas ferramentas no registro padrão da M1 (`ToolRegistry::with_default_tools`).
 pub fn register(registry: &mut crate::mochi::registry::ToolRegistry) {
-    registry.register_and_enable(complete_tool()).expect("definição de concluir pendência do Orbit deve ser válida");
-    registry.register_and_enable(create_tool()).expect("definição de criar pendência do Orbit deve ser válida");
+    registry
+        .register_and_enable(complete_tool())
+        .expect("definição de concluir pendência do Orbit deve ser válida");
+    registry
+        .register_and_enable(create_tool())
+        .expect("definição de criar pendência do Orbit deve ser válida");
 }
 
 #[cfg(test)]
@@ -382,9 +476,12 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionEngine, UserApprovalReply};
-    use crate::mochi::registry::ToolRegistry;
     use crate::mochi::audit::AuditLog;
+    use crate::mochi::permissions::{
+        ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionEngine,
+        UserApprovalReply,
+    };
+    use crate::mochi::registry::ToolRegistry;
     use mcp::fake::FakeOrbit;
 
     /// A porta de aprovação dos testes: responde sempre o mesmo e conta os pedidos.
@@ -409,44 +506,81 @@ mod tests {
     }
 
     fn use_fake(fake: Arc<FakeOrbit>) {
-        *TEST_TRANSPORT.lock().unwrap_or_else(PoisonError::into_inner) = Some(fake);
+        *TEST_TRANSPORT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(fake);
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = State::default();
     }
 
     fn release() {
-        *TEST_TRANSPORT.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *TEST_TRANSPORT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn runtime(tag: &str) -> (std::path::PathBuf, MochiRuntime) {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("lumen-orbit-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-orbit-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let perms = dir.join("perms.json");
         std::fs::write(&perms, "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
-        let rt = MochiRuntime::new_with_parts(Arc::new(ToolRegistry::with_default_tools()), Arc::new(PermissionEngine::load_from(perms)), Arc::new(AuditLog::load_from(dir.join("audit.json"))));
+        let rt = MochiRuntime::new_with_parts(
+            Arc::new(ToolRegistry::with_default_tools()),
+            Arc::new(PermissionEngine::load_from(perms)),
+            Arc::new(AuditLog::load_from(dir.join("audit.json"))),
+        );
         (dir, rt)
     }
 
     fn fake_with_items() -> Arc<FakeOrbit> {
-        Arc::new(FakeOrbit::with(vec![dados::testing::item(1, 3, "Enviar proposta", Some("2026-12-08")), dados::testing::item(2, 1, "Ligar", Some("2026-12-09"))]))
+        Arc::new(FakeOrbit::with(vec![
+            dados::testing::item(1, 3, "Enviar proposta", Some("2026-12-08")),
+            dados::testing::item(2, 1, "Ligar", Some("2026-12-09")),
+        ]))
     }
 
     fn token_for(card: &str) -> String {
         let mut s = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-        estado::board_of(&mut s, "ok", "2026-12-05").cards.into_iter().find(|c| c.id == card).unwrap().move_token
+        estado::board_of(&mut s, "ok", "2026-12-05")
+            .cards
+            .into_iter()
+            .find(|c| c.id == card)
+            .unwrap()
+            .move_token
     }
 
     #[test]
     fn both_tools_are_medium_risk_fixed_in_the_registry_and_need_the_card_click() {
         for def in [complete_tool(), create_tool()] {
             assert_eq!(def.risk, RiskLevel::Medium, "{}", def.id);
-            assert!(matches!((def.check_availability)(&ToolContext::new()), Availability::Unavailable { .. }), "o modelo não vê {}", def.id);
-            assert_eq!((def.check_availability)(&ToolContext::new().with_capability(CLICK_CAPABILITY)), Availability::Available);
+            assert!(
+                matches!(
+                    (def.check_availability)(&ToolContext::new()),
+                    Availability::Unavailable { .. }
+                ),
+                "o modelo não vê {}",
+                def.id
+            );
+            assert_eq!(
+                (def.check_availability)(&ToolContext::new().with_capability(CLICK_CAPABILITY)),
+                Availability::Available
+            );
         }
         let registry = ToolRegistry::with_default_tools();
         assert!(registry.is_enabled(TOOL_COMPLETE) && registry.is_enabled(TOOL_CREATE));
-        let listed: Vec<String> = registry.list_available(&ToolContext::new()).into_iter().map(|d| d.id).collect();
-        assert!(!listed.iter().any(|id| id.starts_with("orbit_")), "sem o clique do cartão nenhuma ferramenta do Orbit é oferecida ao modelo");
+        let listed: Vec<String> = registry
+            .list_available(&ToolContext::new())
+            .into_iter()
+            .map(|d| d.id)
+            .collect();
+        assert!(
+            !listed.iter().any(|id| id.starts_with("orbit_")),
+            "sem o clique do cartão nenhuma ferramenta do Orbit é oferecida ao modelo"
+        );
     }
 
     #[tokio::test]
@@ -460,17 +594,41 @@ mod tests {
 
         // Sem clique (nenhuma resposta), nada é gravado.
         let (_tx, rx) = watch::channel(false);
-        let deny = CountingRequester { reply: UserApprovalReply::NoResponse, asked: AtomicUsize::new(0) };
+        let deny = CountingRequester {
+            reply: UserApprovalReply::NoResponse,
+            asked: AtomicUsize::new(0),
+        };
         let t1 = token_for("orbit-1");
-        let err = rt.invoke_tool(TOOL_COMPLETE, json!({ "card": "orbit-1", "token": t1 }), &ctx, &deny, rx).await.unwrap_err();
+        let err = rt
+            .invoke_tool(
+                TOOL_COMPLETE,
+                json!({ "card": "orbit-1", "token": t1 }),
+                &ctx,
+                &deny,
+                rx,
+            )
+            .await
+            .unwrap_err();
         assert!(matches!(err, ToolError::PermissionDenied(_)));
         assert_eq!(deny.asked.load(Ordering::SeqCst), 1);
         assert!(fake.calls().iter().all(|(t, _)| t != "complete_follow_up"));
 
         // "Sempre permitir": executa e verifica.
         let (_tx, rx) = watch::channel(false);
-        let always = CountingRequester { reply: UserApprovalReply::AllowAlways, asked: AtomicUsize::new(0) };
-        let out = rt.invoke_tool(TOOL_COMPLETE, json!({ "card": "orbit-1", "token": t1 }), &ctx, &always, rx).await.unwrap();
+        let always = CountingRequester {
+            reply: UserApprovalReply::AllowAlways,
+            asked: AtomicUsize::new(0),
+        };
+        let out = rt
+            .invoke_tool(
+                TOOL_COMPLETE,
+                json!({ "card": "orbit-1", "token": t1 }),
+                &ctx,
+                &always,
+                rx,
+            )
+            .await
+            .unwrap();
         assert_eq!(out.risk, RiskLevel::Medium);
         assert_eq!(out.output["outcome"], "done");
         assert_eq!(fake.item(1).unwrap().status, "done");
@@ -479,17 +637,41 @@ mod tests {
         estado::board(Some(fake.as_ref()), &STATE, now_utc_ms(), "2026-12-05").await;
         let t2 = token_for("orbit-2");
         let (_tx, rx) = watch::channel(false);
-        let none = CountingRequester { reply: UserApprovalReply::NoResponse, asked: AtomicUsize::new(0) };
-        let out = rt.invoke_tool(TOOL_COMPLETE, json!({ "card": "orbit-2", "token": t2 }), &ctx, &none, rx).await.unwrap();
+        let none = CountingRequester {
+            reply: UserApprovalReply::NoResponse,
+            asked: AtomicUsize::new(0),
+        };
+        let out = rt
+            .invoke_tool(
+                TOOL_COMPLETE,
+                json!({ "card": "orbit-2", "token": t2 }),
+                &ctx,
+                &none,
+                rx,
+            )
+            .await
+            .unwrap();
         assert_eq!(out.output["outcome"], "done");
         assert_eq!(none.asked.load(Ordering::SeqCst), 0);
         let (_tx, rx) = watch::channel(false);
-        let form = STATE.lock().unwrap_or_else(PoisonError::into_inner).create_token_for_tests();
+        let form = STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .create_token_for_tests();
         let err = rt
-            .invoke_tool(TOOL_CREATE, json!({ "token": form, "clientId": "cli-1", "action": "Nova pendência" }), &ctx, &none, rx)
+            .invoke_tool(
+                TOOL_CREATE,
+                json!({ "token": form, "clientId": "cli-1", "action": "Nova pendência" }),
+                &ctx,
+                &none,
+                rx,
+            )
             .await
             .unwrap_err();
-        assert!(matches!(err, ToolError::PermissionDenied(_)), "criar continua pedindo o clique da primeira vez");
+        assert!(
+            matches!(err, ToolError::PermissionDenied(_)),
+            "criar continua pedindo o clique da primeira vez"
+        );
         assert!(fake.calls().iter().all(|(t, _)| t != "add_follow_up"));
         release();
         let _ = std::fs::remove_dir_all(dir);
@@ -504,7 +686,10 @@ mod tests {
         let ctx = ToolContext::new().with_capability(CLICK_CAPABILITY);
         let b = estado::board(Some(fake.as_ref()), &STATE, now_utc_ms(), "2026-12-05").await;
         let (_tx, rx) = watch::channel(false);
-        let once = CountingRequester { reply: UserApprovalReply::AllowOnce, asked: AtomicUsize::new(0) };
+        let once = CountingRequester {
+            reply: UserApprovalReply::AllowOnce,
+            asked: AtomicUsize::new(0),
+        };
         let out = rt
             .invoke_tool(TOOL_CREATE, json!({ "token": b.create_token, "clientId": "cli-1", "action": "Mandar o contrato", "dueOn": "2026-12-12" }), &ctx, &once, rx)
             .await
@@ -513,7 +698,9 @@ mod tests {
         let id = out.output["orbitId"].as_i64().unwrap();
         assert_eq!(fake.item(id).unwrap().action, "Mandar o contrato");
         // O resumo de auditoria da M1 não carrega nada do conteúdo.
-        assert!(!out.audit_summary.contains("contrato") && !out.dry_run_summary.contains("contrato"));
+        assert!(
+            !out.audit_summary.contains("contrato") && !out.dry_run_summary.contains("contrato")
+        );
         release();
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -543,31 +730,69 @@ mod tests {
 
     /// O código do módulo (sem comentários e sem os testes), para as varreduras.
     fn production_code(file: &str) -> String {
-        let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("orbit").join(file)).unwrap();
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("orbit")
+                .join(file),
+        )
+        .unwrap();
         let src = src.replace("\r\n", "\n");
-        let markers = ["#[cfg(test)]\nmod tests {", "#[cfg(test)]\npub mod fake", "#[cfg(test)]\npub mod testing"];
-        let end = markers.iter().filter_map(|m| src.find(m)).min().unwrap_or(src.len());
+        let markers = [
+            "#[cfg(test)]\nmod tests {",
+            "#[cfg(test)]\npub mod fake",
+            "#[cfg(test)]\npub mod testing",
+        ];
+        let end = markers
+            .iter()
+            .filter_map(|m| src.find(m))
+            .min()
+            .unwrap_or(src.len());
         let body = src[..end].to_string();
-        body.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+        body.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
     fn the_module_has_no_database_access_and_no_other_orbit_write_path() {
         for file in ["mod.rs", "mcp.rs", "estado.rs", "dados.rs"] {
             let code = production_code(file).to_lowercase();
-            for banned in ["rusqlite", "sqlite", "orbit.db", ".db\"", "connection::open", "execute_batch", "insert into", "update follow", "delete from"] {
-                assert!(!code.contains(banned), "{file} não pode conter `{banned}`: o Orbit só é escrito pelo MCP dele");
+            for banned in [
+                "rusqlite",
+                "sqlite",
+                "orbit.db",
+                ".db\"",
+                "connection::open",
+                "execute_batch",
+                "insert into",
+                "update follow",
+                "delete from",
+            ] {
+                assert!(
+                    !code.contains(banned),
+                    "{file} não pode conter `{banned}`: o Orbit só é escrito pelo MCP dele"
+                );
             }
         }
         // Só `mcp.rs` abre um processo; nenhum outro arquivo do módulo fala com o Orbit por fora.
         for file in ["mod.rs", "estado.rs", "dados.rs"] {
             let code = production_code(file);
-            assert!(!code.contains("Command::new") && !code.contains("reqwest") && !code.contains("TcpStream"), "{file} não fala com o Orbit por fora do MCP");
+            assert!(
+                !code.contains("Command::new")
+                    && !code.contains("reqwest")
+                    && !code.contains("TcpStream"),
+                "{file} não fala com o Orbit por fora do MCP"
+            );
         }
         // As escritas do MCP são só estas duas, e só `estado.rs` as chama.
         for file in ["mod.rs", "dados.rs"] {
             let code = production_code(file);
-            assert!(!code.contains("add_follow_up") && !code.contains("complete_follow_up"), "{file}");
+            assert!(
+                !code.contains("add_follow_up") && !code.contains("complete_follow_up"),
+                "{file}"
+            );
         }
         assert_eq!(mcp::WRITE_TOOLS, ["add_follow_up", "complete_follow_up"]);
     }
@@ -576,11 +801,20 @@ mod tests {
     fn nothing_pj_goes_through_the_personal_bridge_and_no_log_carries_text() {
         for file in ["mod.rs", "mcp.rs", "estado.rs", "dados.rs"] {
             let code = production_code(file);
-            for banned in ["pessoal::", "whatsapp::", "send_message", "/api/sends", "Provider"] {
+            for banned in [
+                "pessoal::",
+                "whatsapp::",
+                "send_message",
+                "/api/sends",
+                "Provider",
+            ] {
                 assert!(!code.contains(banned), "{file} não pode tocar a ponte do WhatsApp (`{banned}`): o envio PJ é só do Approval Gate do Orbit");
             }
             for line in code.lines().filter(|l| l.contains("log::line")) {
-                assert!(!line.contains("format!") && !line.contains('{'), "{file}: o log leva só frases fixas: {line}");
+                assert!(
+                    !line.contains("format!") && !line.contains('{'),
+                    "{file}: o log leva só frases fixas: {line}"
+                );
             }
         }
     }

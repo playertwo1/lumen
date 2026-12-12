@@ -81,7 +81,11 @@ pub fn parse_base(raw: &str) -> Option<Url> {
 pub fn endpoint(base: &Url, path: &str, query: &[(&str, String)]) -> Option<Url> {
     let mut url = base.clone();
     let prefix = base.path().trim_matches('/');
-    let full = if prefix.is_empty() { path.to_string() } else { format!("/{prefix}{path}") };
+    let full = if prefix.is_empty() {
+        path.to_string()
+    } else {
+        format!("/{prefix}{path}")
+    };
     url.set_path(&full);
     url.set_query(None);
     url.set_fragment(None);
@@ -91,7 +95,9 @@ pub fn endpoint(base: &Url, path: &str, query: &[(&str, String)]) -> Option<Url>
             pairs.append_pair(k, v);
         }
     }
-    (url.host_str() == base.host_str() && url.port_or_known_default() == base.port_or_known_default()).then_some(url)
+    (url.host_str() == base.host_str()
+        && url.port_or_known_default() == base.port_or_known_default())
+    .then_some(url)
 }
 
 /// HTTP to the gateway: never a redirect, never a proxy, nothing kept between calls.
@@ -112,7 +118,12 @@ impl Http {
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| WaError::Unreachable)?;
-        Ok(Http { base, headers, client, read_only: false })
+        Ok(Http {
+            base,
+            headers,
+            client,
+            read_only: false,
+        })
     }
 
     /// Só GET: o que a ponte pessoal usa (J1, "nenhum envio").
@@ -127,38 +138,67 @@ impl Http {
     fn allows(&self, method: &Method, path: &str, query: &[(&str, String)]) -> bool {
         !self.read_only
             || *method == Method::GET
-            || (*method == Method::POST && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH || path == SELF_SEND_PATH) && query.is_empty())
+            || (*method == Method::POST
+                && (path == MEDIA_CONTENT_PATH || path == SENDS_PATH || path == SELF_SEND_PATH)
+                && query.is_empty())
     }
 
-    pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration) -> Result<(Vec<u8>, u16), WaError> {
-        self.call_capped(method, path, query, body, timeout, MAX_ANSWER).await
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<(Vec<u8>, u16), WaError> {
+        self.call_capped(method, path, query, body, timeout, MAX_ANSWER)
+            .await
     }
 
     /// Como `call`, com outro teto para a resposta (a mídia é maior que uma página de mensagens).
-    async fn call_capped(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>, timeout: Duration, cap: usize) -> Result<(Vec<u8>, u16), WaError> {
+    async fn call_capped(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+        timeout: Duration,
+        cap: usize,
+    ) -> Result<(Vec<u8>, u16), WaError> {
         if !self.allows(&method, path, query) {
             return Err(WaError::Refused("A ponte pessoal só lê.".into()));
         }
         let url = endpoint(&self.base, path, query).ok_or(WaError::Unreachable)?;
-        let mut req = self.client.request(method, url.clone()).timeout(timeout).header("Accept", "application/json");
+        let mut req = self
+            .client
+            .request(method, url.clone())
+            .timeout(timeout)
+            .header("Accept", "application/json");
         for (k, v) in &self.headers {
             req = req.header(*k, v);
         }
         if let Some(body) = body {
-            req = req.header("Content-Type", "application/json").body(body.to_string());
+            req = req
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
         }
         let response = req.send().await.map_err(|_| WaError::Unreachable)?;
         // Second lock: an answer from anywhere but the gateway is not one.
-        if response.url().host_str() != url.host_str() || response.url().port_or_known_default() != url.port_or_known_default() {
+        if response.url().host_str() != url.host_str()
+            || response.url().port_or_known_default() != url.port_or_known_default()
+        {
             return Err(WaError::Unreachable);
         }
         let code = response.status().as_u16();
-        let data = crate::net::read_capped(response, cap).await.map_err(|_| WaError::Unreachable)?;
+        let data = crate::net::read_capped(response, cap)
+            .await
+            .map_err(|_| WaError::Unreachable)?;
         Ok((data, code))
     }
 
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<(Vec<u8>, u16), WaError> {
-        self.call(Method::GET, path, query, None, Duration::from_secs(10)).await
+        self.call(Method::GET, path, query, None, Duration::from_secs(10))
+            .await
     }
 }
 
@@ -168,8 +208,14 @@ fn basic_auth(credential: &str) -> String {
 
 /// Either gateway, or the Orbit bridge, behind one face.
 pub enum Provider {
-    Gowa { http: Http, device: tokio::sync::Mutex<Option<String>> },
-    Openwa { http: Http, session: tokio::sync::Mutex<Option<String>> },
+    Gowa {
+        http: Http,
+        device: tokio::sync::Mutex<Option<String>>,
+    },
+    Openwa {
+        http: Http,
+        session: tokio::sync::Mutex<Option<String>>,
+    },
     /// Read-only: no token (the bridge has none), no QR, no webhook, no send, no receipt.
     Orbit { http: Http },
     /// A ponte pessoal: as mesmas rotas de leitura do Orbit, em outra instância, e com um `Http`
@@ -188,16 +234,31 @@ impl Provider {
         let credential = credential.filter(|c| !c.is_empty());
         Ok(match kind {
             Kind::Gowa => {
-                let headers = credential.filter(|c| c.contains(':')).map(|c| vec![("Authorization", basic_auth(&c))]).unwrap_or_default();
-                Provider::Gowa { http: Http::new(base, headers)?, device: Default::default() }
+                let headers = credential
+                    .filter(|c| c.contains(':'))
+                    .map(|c| vec![("Authorization", basic_auth(&c))])
+                    .unwrap_or_default();
+                Provider::Gowa {
+                    http: Http::new(base, headers)?,
+                    device: Default::default(),
+                }
             }
             Kind::Openwa => {
-                let headers = credential.map(|c| vec![("X-API-Key", c)]).unwrap_or_default();
-                Provider::Openwa { http: Http::new(base, headers)?, session: Default::default() }
+                let headers = credential
+                    .map(|c| vec![("X-API-Key", c)])
+                    .unwrap_or_default();
+                Provider::Openwa {
+                    http: Http::new(base, headers)?,
+                    session: Default::default(),
+                }
             }
             // The bridge takes no credential: a stored one is not sent anywhere.
-            Kind::Orbit => Provider::Orbit { http: Http::new(base, vec![])? },
-            Kind::Pessoal => Provider::Pessoal { http: Http::read_only(base)? },
+            Kind::Orbit => Provider::Orbit {
+                http: Http::new(base, vec![])?,
+            },
+            Kind::Pessoal => Provider::Pessoal {
+                http: Http::read_only(base)?,
+            },
         })
     }
 
@@ -208,8 +269,12 @@ impl Provider {
             return Ok(());
         }
         // Its `error` text only ("query failed"…), never a message's content.
-        let why = serde_json::from_slice::<Value>(data).ok().and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
-        Err(WaError::Refused(why.unwrap_or_else(|| format!("HTTP {code}"))))
+        let why = serde_json::from_slice::<Value>(data)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
+        Err(WaError::Refused(
+            why.unwrap_or_else(|| format!("HTTP {code}")),
+        ))
     }
 
     // ── GOWA ──
@@ -222,36 +287,67 @@ impl Provider {
             return Err(WaError::NotLoggedIn);
         }
         if !(200..300).contains(&code) {
-            return Err(WaError::Refused(gowa::error_code(data).unwrap_or_else(|| format!("HTTP {code}"))));
+            return Err(WaError::Refused(
+                gowa::error_code(data).unwrap_or_else(|| format!("HTTP {code}")),
+            ));
         }
         Ok(())
     }
 
-    async fn gowa_device(http: &Http, slot: &tokio::sync::Mutex<Option<String>>) -> Result<(String, Status), WaError> {
+    async fn gowa_device(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+    ) -> Result<(String, Status), WaError> {
         let (data, code) = http.get("/devices", &[]).await?;
         Self::gowa_check(&data, code)?;
         if let Some((id, status)) = gowa::device(&data) {
             *slot.lock().await = Some(id.clone());
             return Ok((id, status));
         }
-        let (made, made_code) = http.call(Method::POST, "/devices", &[], Some(json!({"device_id": "coucou"})), Duration::from_secs(10)).await?;
+        let (made, made_code) = http
+            .call(
+                Method::POST,
+                "/devices",
+                &[],
+                Some(json!({"device_id": "coucou"})),
+                Duration::from_secs(10),
+            )
+            .await?;
         Self::gowa_check(&made, made_code)?;
         *slot.lock().await = Some("coucou".into());
-        Ok(("coucou".into(), Status { link: Link::NeedsQr, me: None }))
+        Ok((
+            "coucou".into(),
+            Status {
+                link: Link::NeedsQr,
+                me: None,
+            },
+        ))
     }
 
-    async fn gowa_id(http: &Http, slot: &tokio::sync::Mutex<Option<String>>) -> Result<String, WaError> {
+    async fn gowa_id(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+    ) -> Result<String, WaError> {
         if let Some(id) = slot.lock().await.clone() {
             return Ok(id);
         }
         Ok(Self::gowa_device(http, slot).await?.0)
     }
 
-    async fn gowa_scoped(http: &Http, slot: &tokio::sync::Mutex<Option<String>>, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Result<Vec<u8>, WaError> {
+    async fn gowa_scoped(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> Result<Vec<u8>, WaError> {
         let id = Self::gowa_id(http, slot).await?;
         let mut q: Vec<(&str, String)> = query.to_vec();
         q.push(("device_id", id));
-        let (data, code) = http.call(method, path, &q, body, Duration::from_secs(10)).await?;
+        let (data, code) = http
+            .call(method, path, &q, body, Duration::from_secs(10))
+            .await?;
         Self::gowa_check(&data, code)?;
         Ok(data)
     }
@@ -263,18 +359,39 @@ impl Provider {
             return Err(WaError::Unauthorized);
         }
         if !(200..300).contains(&code) {
-            return Err(WaError::Refused(openwa::error_message(data).unwrap_or_else(|| format!("HTTP {code}"))));
+            return Err(WaError::Refused(
+                openwa::error_message(data).unwrap_or_else(|| format!("HTTP {code}")),
+            ));
         }
         Ok(())
     }
 
-    async fn openwa_start(http: &Http, id: &str, fallback: openwa::Session) -> Result<openwa::Session, WaError> {
-        let (started, code) = http.call(Method::POST, &format!("/api/sessions/{}/start", path_component(id)), &[], None, Duration::from_secs(10)).await?;
+    async fn openwa_start(
+        http: &Http,
+        id: &str,
+        fallback: openwa::Session,
+    ) -> Result<openwa::Session, WaError> {
+        let (started, code) = http
+            .call(
+                Method::POST,
+                &format!("/api/sessions/{}/start", path_component(id)),
+                &[],
+                None,
+                Duration::from_secs(10),
+            )
+            .await?;
         Self::openwa_check(&started, code)?;
-        Ok(serde_json::from_slice::<Value>(&started).ok().as_ref().and_then(openwa::session).unwrap_or(fallback))
+        Ok(serde_json::from_slice::<Value>(&started)
+            .ok()
+            .as_ref()
+            .and_then(openwa::session)
+            .unwrap_or(fallback))
     }
 
-    async fn openwa_session(http: &Http, slot: &tokio::sync::Mutex<Option<String>>) -> Result<openwa::Session, WaError> {
+    async fn openwa_session(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+    ) -> Result<openwa::Session, WaError> {
         let (data, code) = http.get("/api/sessions", &[]).await?;
         Self::openwa_check(&data, code)?;
         let all = openwa::sessions(&data);
@@ -293,7 +410,15 @@ impl Provider {
             }
             return Ok(s);
         }
-        let (made, made_code) = http.call(Method::POST, "/api/sessions", &[], Some(json!({"name": "coucou"})), Duration::from_secs(10)).await?;
+        let (made, made_code) = http
+            .call(
+                Method::POST,
+                "/api/sessions",
+                &[],
+                Some(json!({"name": "coucou"})),
+                Duration::from_secs(10),
+            )
+            .await?;
         Self::openwa_check(&made, made_code)?;
         let s = serde_json::from_slice::<Value>(&made)
             .ok()
@@ -304,16 +429,34 @@ impl Provider {
         Self::openwa_start(http, &s.id.clone(), s).await
     }
 
-    async fn openwa_id(http: &Http, slot: &tokio::sync::Mutex<Option<String>>) -> Result<String, WaError> {
+    async fn openwa_id(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+    ) -> Result<String, WaError> {
         if let Some(id) = slot.lock().await.clone() {
             return Ok(id);
         }
         Ok(Self::openwa_session(http, slot).await?.id)
     }
 
-    async fn openwa_scoped(http: &Http, slot: &tokio::sync::Mutex<Option<String>>, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Result<Vec<u8>, WaError> {
+    async fn openwa_scoped(
+        http: &Http,
+        slot: &tokio::sync::Mutex<Option<String>>,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> Result<Vec<u8>, WaError> {
         let id = Self::openwa_id(http, slot).await?;
-        let (data, code) = http.call(method, &format!("/api/sessions/{}{path}", path_component(&id)), query, body, Duration::from_secs(10)).await?;
+        let (data, code) = http
+            .call(
+                method,
+                &format!("/api/sessions/{}{path}", path_component(&id)),
+                query,
+                body,
+                Duration::from_secs(10),
+            )
+            .await?;
         Self::openwa_check(&data, code)?;
         Ok(data)
     }
@@ -324,7 +467,9 @@ impl Provider {
     pub async fn status(&self) -> Result<Status, WaError> {
         match self {
             Provider::Gowa { http, device } => Ok(Self::gowa_device(http, device).await?.1),
-            Provider::Openwa { http, session } => Ok(openwa::status(&Self::openwa_session(http, session).await?)),
+            Provider::Openwa { http, session } => {
+                Ok(openwa::status(&Self::openwa_session(http, session).await?))
+            }
             Provider::Orbit { http } | Provider::Pessoal { http } => {
                 let (data, code) = http.get("/api/status", &[]).await?;
                 Self::orbit_check(&data, code)?;
@@ -339,12 +484,22 @@ impl Provider {
             Provider::Gowa { http, device } => {
                 let id = Self::gowa_id(http, device).await?;
                 // GOWA answers once WhatsApp has handed it the first code: a few seconds.
-                let (data, code) = http.call(Method::GET, &format!("/devices/{}/login", path_component(&id)), &[], None, Duration::from_secs(45)).await?;
+                let (data, code) = http
+                    .call(
+                        Method::GET,
+                        &format!("/devices/{}/login", path_component(&id)),
+                        &[],
+                        None,
+                        Duration::from_secs(45),
+                    )
+                    .await?;
                 if gowa::error_code(&data).as_deref() == Some("ALREADY_LOGGED_IN") {
                     return Ok(None);
                 }
                 Self::gowa_check(&data, code)?;
-                let Some((path, seconds)) = gowa::qr_path(&data) else { return Ok(None) };
+                let Some((path, seconds)) = gowa::qr_path(&data) else {
+                    return Ok(None);
+                };
                 // The PNG is served by the gateway itself: fetched from the configured URL,
                 // whatever host the link names.
                 let (png, png_code) = http.get(&path, &[]).await?;
@@ -352,16 +507,24 @@ impl Provider {
                     return Ok(None);
                 }
                 // qr_duration is half the code's life: asking again sooner restarts the pairing.
-                Ok(Some(Qr { data_url: gateway::png_data_url(&png), seconds: (seconds * 2).saturating_sub(5).max(20) }))
+                Ok(Some(Qr {
+                    data_url: gateway::png_data_url(&png),
+                    seconds: (seconds * 2).saturating_sub(5).max(20),
+                }))
             }
             Provider::Openwa { http, session } => {
                 let id = Self::openwa_id(http, session).await?;
-                let (data, code) = http.get(&format!("/api/sessions/{}/qr", path_component(&id)), &[]).await?;
+                let (data, code) = http
+                    .get(&format!("/api/sessions/{}/qr", path_component(&id)), &[])
+                    .await?;
                 if code == 400 {
                     return Ok(None); // not started, already linked, or not ready yet
                 }
                 Self::openwa_check(&data, code)?;
-                Ok(openwa::qr_data_url(&data).map(|data_url| Qr { data_url, seconds: 15 }))
+                Ok(openwa::qr_data_url(&data).map(|data_url| Qr {
+                    data_url,
+                    seconds: 15,
+                }))
             }
             // Linked in Orbit, not here: nothing to show.
             Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(None),
@@ -372,7 +535,9 @@ impl Provider {
     /// (epoch ms, when the bridge says). Only the personal bridge is asked: Orbit's is never read
     /// for it. None when there is no code to show (already linked, not ready yet, other answer).
     pub async fn bridge_qr(&self) -> Result<Option<(String, Option<i64>)>, WaError> {
-        let Provider::Pessoal { http } = self else { return Ok(None) };
+        let Provider::Pessoal { http } = self else {
+            return Ok(None);
+        };
         let (data, code) = http.get("/api/auth/qr", &[]).await?;
         if code == 404 || code == 409 || code == 400 {
             return Ok(None);
@@ -387,19 +552,51 @@ impl Provider {
             Provider::Gowa { http, device } => {
                 let id = Self::gowa_id(http, device).await?;
                 let body = json!({"webhook_url": url, "webhook_secret": secret, "webhook_events": "message"});
-                let (data, code) = http.call(Method::PATCH, &format!("/devices/{}/webhook", path_component(&id)), &[], Some(body), Duration::from_secs(10)).await?;
+                let (data, code) = http
+                    .call(
+                        Method::PATCH,
+                        &format!("/devices/{}/webhook", path_component(&id)),
+                        &[],
+                        Some(body),
+                        Duration::from_secs(10),
+                    )
+                    .await?;
                 Self::gowa_check(&data, code)
             }
             Provider::Openwa { http, session } => {
                 let id = path_component(&Self::openwa_id(http, session).await?);
                 let body = json!({"url": url, "events": ["message.received", "message.sent"], "secret": secret});
-                let (list, list_code) = http.get(&format!("/api/sessions/{id}/webhooks"), &[]).await?;
+                let (list, list_code) = http
+                    .get(&format!("/api/sessions/{id}/webhooks"), &[])
+                    .await?;
                 Self::openwa_check(&list, list_code)?;
                 let hooks: Vec<Value> = serde_json::from_slice(&list).unwrap_or_default();
-                let mine = hooks.iter().find(|h| h.get("url").and_then(Value::as_str) == Some(url)).and_then(|h| h.get("id")).and_then(Value::as_str);
+                let mine = hooks
+                    .iter()
+                    .find(|h| h.get("url").and_then(Value::as_str) == Some(url))
+                    .and_then(|h| h.get("id"))
+                    .and_then(Value::as_str);
                 let (data, code) = match mine {
-                    Some(hook) => http.call(Method::PUT, &format!("/api/sessions/{id}/webhooks/{}", path_component(hook)), &[], Some(body), Duration::from_secs(10)).await?,
-                    None => http.call(Method::POST, &format!("/api/sessions/{id}/webhooks"), &[], Some(body), Duration::from_secs(10)).await?,
+                    Some(hook) => {
+                        http.call(
+                            Method::PUT,
+                            &format!("/api/sessions/{id}/webhooks/{}", path_component(hook)),
+                            &[],
+                            Some(body),
+                            Duration::from_secs(10),
+                        )
+                        .await?
+                    }
+                    None => {
+                        http.call(
+                            Method::POST,
+                            &format!("/api/sessions/{id}/webhooks"),
+                            &[],
+                            Some(body),
+                            Duration::from_secs(10),
+                        )
+                        .await?
+                    }
                 };
                 Self::openwa_check(&data, code)
             }
@@ -409,15 +606,40 @@ impl Provider {
     }
 
     /// Messages of every chat since `since_ms` (the polling fallback), oldest first.
-    pub async fn recent_messages(&self, since_ms: i64, me: Option<&str>) -> Result<Vec<Message>, WaError> {
+    pub async fn recent_messages(
+        &self,
+        since_ms: i64,
+        me: Option<&str>,
+    ) -> Result<Vec<Message>, WaError> {
         let mut out = match self {
             Provider::Gowa { http, device } => {
-                let chats = gowa::chats(&Self::gowa_scoped(http, device, Method::GET, "/chats", &[("limit", "20".into())], None).await?);
+                let chats = gowa::chats(
+                    &Self::gowa_scoped(
+                        http,
+                        device,
+                        Method::GET,
+                        "/chats",
+                        &[("limit", "20".into())],
+                        None,
+                    )
+                    .await?,
+                );
                 let mut out = Vec::new();
                 // Only the chats that moved since then (newest first from the gateway).
                 for (jid, name, _) in chats.into_iter().take(8).filter(|c| c.2 > since_ms) {
                     let path = format!("/chat/{}/messages", path_component(&jid));
-                    let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("limit", "10".into()), ("start_time", gateway::iso_utc(since_ms))], None).await?;
+                    let data = Self::gowa_scoped(
+                        http,
+                        device,
+                        Method::GET,
+                        &path,
+                        &[
+                            ("limit", "10".into()),
+                            ("start_time", gateway::iso_utc(since_ms)),
+                        ],
+                        None,
+                    )
+                    .await?;
                     out.extend(gowa::messages(&data, me).into_iter().map(|mut m| {
                         if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
                             m.chat_name = Some(name.clone());
@@ -428,24 +650,46 @@ impl Provider {
                 out
             }
             Provider::Openwa { http, session } => {
-                let q = [("since", since_ms.to_string()), ("limit", "50".into()), ("inlineMedia", "false".into())];
-                openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
+                let q = [
+                    ("since", since_ms.to_string()),
+                    ("limit", "50".into()),
+                    ("inlineMedia", "false".into()),
+                ];
+                openwa::messages(
+                    &Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?,
+                    me,
+                )
             }
             Provider::Orbit { http } | Provider::Pessoal { http } => {
                 // The bridge reads one chat at a time, and `since` is in seconds.
                 let (data, code) = http.get("/api/chats", &[("limit", "20".into())]).await?;
                 Self::orbit_check(&data, code)?;
                 let mut out = Vec::new();
-                for (jid, name, _) in gateway::orbit::chats(&data).into_iter().take(8).filter(|c| c.2 > since_ms) {
-                    let q = [("chat_jid", jid.clone()), ("limit", "10".into()), ("since", (since_ms / 1000).to_string())];
+                for (jid, name, _) in gateway::orbit::chats(&data)
+                    .into_iter()
+                    .take(8)
+                    .filter(|c| c.2 > since_ms)
+                {
+                    let q = [
+                        ("chat_jid", jid.clone()),
+                        ("limit", "10".into()),
+                        ("since", (since_ms / 1000).to_string()),
+                    ];
                     let (data, code) = http.get("/api/messages", &q).await?;
                     Self::orbit_check(&data, code)?;
-                    out.extend(gateway::orbit::messages(&data, me).into_iter().map(|mut m| {
-                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
-                            m.chat_name = Some(name.clone());
-                        }
-                        m
-                    }));
+                    out.extend(
+                        gateway::orbit::messages(&data, me)
+                            .into_iter()
+                            .map(|mut m| {
+                                if m.chat_name.is_none()
+                                    && !name.is_empty()
+                                    && model::is_group(&jid)
+                                {
+                                    m.chat_name = Some(name.clone());
+                                }
+                                m
+                            }),
+                    );
                 }
                 out
             }
@@ -455,18 +699,46 @@ impl Provider {
     }
 
     /// The latest `limit` messages of one chat, oldest first.
-    pub async fn messages(&self, chat: &str, limit: usize, me: Option<&str>) -> Result<Vec<Message>, WaError> {
+    pub async fn messages(
+        &self,
+        chat: &str,
+        limit: usize,
+        me: Option<&str>,
+    ) -> Result<Vec<Message>, WaError> {
         let mut out = match self {
             Provider::Gowa { http, device } => {
                 let path = format!("/chat/{}/messages", path_component(chat));
-                gowa::messages(&Self::gowa_scoped(http, device, Method::GET, &path, &[("limit", limit.to_string())], None).await?, me)
+                gowa::messages(
+                    &Self::gowa_scoped(
+                        http,
+                        device,
+                        Method::GET,
+                        &path,
+                        &[("limit", limit.to_string())],
+                        None,
+                    )
+                    .await?,
+                    me,
+                )
             }
             Provider::Openwa { http, session } => {
-                let q = [("chatId", openwa::chat_id(chat)), ("limit", limit.to_string()), ("inlineMedia", "false".into())];
-                openwa::messages(&Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?, me)
+                let q = [
+                    ("chatId", openwa::chat_id(chat)),
+                    ("limit", limit.to_string()),
+                    ("inlineMedia", "false".into()),
+                ];
+                openwa::messages(
+                    &Self::openwa_scoped(http, session, Method::GET, "/messages", &q, None).await?,
+                    me,
+                )
             }
             Provider::Orbit { http } | Provider::Pessoal { http } => {
-                let (data, code) = http.get("/api/messages", &[("chat_jid", chat.to_string()), ("limit", limit.to_string())]).await?;
+                let (data, code) = http
+                    .get(
+                        "/api/messages",
+                        &[("chat_jid", chat.to_string()), ("limit", limit.to_string())],
+                    )
+                    .await?;
                 Self::orbit_check(&data, code)?;
                 gateway::orbit::messages(&data, me)
             }
@@ -480,7 +752,9 @@ impl Provider {
     pub async fn bridge_chats(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
         match self {
             Provider::Orbit { http } | Provider::Pessoal { http } => {
-                let (data, code) = http.get("/api/chats", &[("limit", limit.min(200).to_string())]).await?;
+                let (data, code) = http
+                    .get("/api/chats", &[("limit", limit.min(200).to_string())])
+                    .await?;
                 Self::orbit_check(&data, code)?;
                 Ok(gateway::orbit::chats(&data))
             }
@@ -489,10 +763,19 @@ impl Provider {
     }
 
     /// The latest `limit` messages of one chat of the bridge, newer than `since_ms` when given.
-    pub async fn bridge_messages(&self, chat: &str, limit: usize, since_ms: Option<i64>, me: Option<&str>) -> Result<Vec<Message>, WaError> {
+    pub async fn bridge_messages(
+        &self,
+        chat: &str,
+        limit: usize,
+        since_ms: Option<i64>,
+        me: Option<&str>,
+    ) -> Result<Vec<Message>, WaError> {
         match self {
             Provider::Orbit { http } | Provider::Pessoal { http } => {
-                let mut q = vec![("chat_jid", chat.to_string()), ("limit", limit.min(500).to_string())];
+                let mut q = vec![
+                    ("chat_jid", chat.to_string()),
+                    ("limit", limit.min(500).to_string()),
+                ];
                 if let Some(ms) = since_ms.filter(|ms| *ms > 0) {
                     q.push(("since", (ms / 1000).to_string()));
                 }
@@ -509,12 +792,27 @@ impl Provider {
     /// Os bytes do anexo de uma mensagem já recebida (J1.6), até `max_bytes` (a ponte aceita no
     /// máximo 25 MiB). É a única chamada não-GET da ponte pessoal e só lê: a ponte baixa o anexo do
     /// WhatsApp e devolve o conteúdo; nada é enviado a ninguém.
-    pub async fn bridge_media(&self, chat: &str, message_id: &str, max_bytes: u64) -> Result<Vec<u8>, WaError> {
+    pub async fn bridge_media(
+        &self,
+        chat: &str,
+        message_id: &str,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, WaError> {
         match self {
             Provider::Pessoal { http } => {
-                let body = json!({"chat_jid": chat, "message_id": message_id, "max_bytes": max_bytes});
+                let body =
+                    json!({"chat_jid": chat, "message_id": message_id, "max_bytes": max_bytes});
                 let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
-                let (data, code) = http.call_capped(Method::POST, MEDIA_CONTENT_PATH, &[], Some(body), Duration::from_secs(70), cap).await?;
+                let (data, code) = http
+                    .call_capped(
+                        Method::POST,
+                        MEDIA_CONTENT_PATH,
+                        &[],
+                        Some(body),
+                        Duration::from_secs(70),
+                        cap,
+                    )
+                    .await?;
                 Self::orbit_check(&data, code)?;
                 Ok(data)
             }
@@ -527,15 +825,31 @@ impl Provider {
     /// `statics` dele, não para o disco do Lumen) e dizer onde; o arquivo é então lido do próprio
     /// gateway, em `/statics/…`. A ponte pessoal usa a rota de leitura de mídia dela. Orbit e
     /// OpenWA recusam. Só leitura: nada é enviado a ninguém.
-    pub async fn media(&self, chat: &str, message_id: &str, max_bytes: u64) -> Result<Vec<u8>, WaError> {
+    pub async fn media(
+        &self,
+        chat: &str,
+        message_id: &str,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, WaError> {
         match self {
             Provider::Pessoal { .. } => self.bridge_media(chat, message_id, max_bytes).await,
             Provider::Gowa { http, device } => {
                 let path = format!("/message/{}/download", path_component(message_id));
-                let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("phone", chat.to_string())], None).await?;
-                let file = gowa::media_path(&data).ok_or_else(|| WaError::Refused("sem arquivo de mídia".into()))?;
+                let data = Self::gowa_scoped(
+                    http,
+                    device,
+                    Method::GET,
+                    &path,
+                    &[("phone", chat.to_string())],
+                    None,
+                )
+                .await?;
+                let file = gowa::media_path(&data)
+                    .ok_or_else(|| WaError::Refused("sem arquivo de mídia".into()))?;
                 let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
-                let (bytes, code) = http.call_capped(Method::GET, &file, &[], None, Duration::from_secs(60), cap).await?;
+                let (bytes, code) = http
+                    .call_capped(Method::GET, &file, &[], None, Duration::from_secs(60), cap)
+                    .await?;
                 if code != 200 {
                     return Err(WaError::Refused(format!("HTTP {code}")));
                 }
@@ -550,7 +864,15 @@ impl Provider {
     pub async fn chat_list(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
         match self {
             Provider::Gowa { http, device } => {
-                let data = Self::gowa_scoped(http, device, Method::GET, "/chats", &[("limit", limit.clamp(1, 100).to_string())], None).await?;
+                let data = Self::gowa_scoped(
+                    http,
+                    device,
+                    Method::GET,
+                    "/chats",
+                    &[("limit", limit.clamp(1, 100).to_string())],
+                    None,
+                )
+                .await?;
                 Ok(gowa::chats(&data))
             }
             Provider::Orbit { .. } | Provider::Pessoal { .. } => self.bridge_chats(limit).await,
@@ -561,19 +883,46 @@ impl Provider {
     /// Cria na ponte pessoal o **rascunho** de uma mensagem de texto (J2.4): `POST /api/sends`. Não
     /// envia nada: a ponte guarda o rascunho por 1 h e o Approval Gate manda só depois que o dono
     /// aprova lá. `rationale` é um texto fixo do Lumen, nunca conteúdo de conversa.
-    pub async fn create_send_draft(&self, recipient_jid: &str, text: &str, rationale: &str) -> Result<BridgeDraft, WaError> {
+    pub async fn create_send_draft(
+        &self,
+        recipient_jid: &str,
+        text: &str,
+        rationale: &str,
+    ) -> Result<BridgeDraft, WaError> {
         match self {
             Provider::Pessoal { http } => {
                 let body = json!({"send_type": "text", "recipient_jid": recipient_jid, "text": text, "rationale": rationale});
-                let (data, code) = http.call(Method::POST, SENDS_PATH, &[], Some(body), Duration::from_secs(15)).await?;
+                let (data, code) = http
+                    .call(
+                        Method::POST,
+                        SENDS_PATH,
+                        &[],
+                        Some(body),
+                        Duration::from_secs(15),
+                    )
+                    .await?;
                 Self::orbit_check(&data, code)?;
-                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
-                let draft_id = value.get("draft_id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value: Value = serde_json::from_slice(&data)
+                    .map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let draft_id = value
+                    .get("draft_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if draft_id.is_empty() {
-                    return Err(WaError::Refused("a ponte não devolveu o id do rascunho".into()));
+                    return Err(WaError::Refused(
+                        "a ponte não devolveu o id do rascunho".into(),
+                    ));
                 }
-                let approval_url = value.get("approval_url").and_then(Value::as_str).unwrap_or("").to_string();
-                Ok(BridgeDraft { draft_id, approval_url })
+                let approval_url = value
+                    .get("approval_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                Ok(BridgeDraft {
+                    draft_id,
+                    approval_url,
+                })
             }
             _ => Err(WaError::Refused("rascunho só pela ponte pessoal".into())),
         }
@@ -587,12 +936,27 @@ impl Provider {
         match self {
             Provider::Pessoal { http } => {
                 let body = json!({"recipient_jid": me, "text": text});
-                let (data, code) = http.call(Method::POST, SELF_SEND_PATH, &[], Some(body), Duration::from_secs(35)).await?;
+                let (data, code) = http
+                    .call(
+                        Method::POST,
+                        SELF_SEND_PATH,
+                        &[],
+                        Some(body),
+                        Duration::from_secs(35),
+                    )
+                    .await?;
                 Self::orbit_check(&data, code)?;
-                let value: Value = serde_json::from_slice(&data).map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
-                let id = value.get("message_id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value: Value = serde_json::from_slice(&data)
+                    .map_err(|_| WaError::Refused("resposta inesperada da ponte".into()))?;
+                let id = value
+                    .get("message_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if id.is_empty() {
-                    return Err(WaError::Refused("a ponte não devolveu o id da mensagem".into()));
+                    return Err(WaError::Refused(
+                        "a ponte não devolveu o id da mensagem".into(),
+                    ));
                 }
                 Ok(id)
             }
@@ -604,16 +968,40 @@ impl Provider {
     pub async fn send(&self, text: &str, chat: &str) -> Result<Option<String>, WaError> {
         match self {
             Provider::Gowa { http, device } => {
-                let data = Self::gowa_scoped(http, device, Method::POST, "/send/message", &[], Some(json!({"phone": chat, "message": text}))).await?;
+                let data = Self::gowa_scoped(
+                    http,
+                    device,
+                    Method::POST,
+                    "/send/message",
+                    &[],
+                    Some(json!({"phone": chat, "message": text})),
+                )
+                .await?;
                 Ok(gowa::sent_id(&data))
             }
             Provider::Openwa { http, session } => {
-                let data = Self::openwa_scoped(http, session, Method::POST, "/messages/send-text", &[], Some(json!({"chatId": openwa::chat_id(chat), "text": text}))).await?;
-                Ok(serde_json::from_slice::<Value>(&data).ok().and_then(|v| v.get("messageId").and_then(Value::as_str).map(str::to_string)))
+                let data = Self::openwa_scoped(
+                    http,
+                    session,
+                    Method::POST,
+                    "/messages/send-text",
+                    &[],
+                    Some(json!({"chatId": openwa::chat_id(chat), "text": text})),
+                )
+                .await?;
+                Ok(serde_json::from_slice::<Value>(&data).ok().and_then(|v| {
+                    v.get("messageId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }))
             }
             // Never from here: the bridge only takes drafts a person approves in Orbit.
-            Provider::Orbit { .. } => Err(WaError::Refused("A ponte do Orbit só lê aqui. Responda pelo Orbit.".into())),
-            Provider::Pessoal { .. } => Err(WaError::Refused("A ponte pessoal só lê nesta etapa.".into())),
+            Provider::Orbit { .. } => Err(WaError::Refused(
+                "A ponte do Orbit só lê aqui. Responda pelo Orbit.".into(),
+            )),
+            Provider::Pessoal { .. } => Err(WaError::Refused(
+                "A ponte pessoal só lê nesta etapa.".into(),
+            )),
         }
     }
 
@@ -621,13 +1009,31 @@ impl Provider {
     pub async fn mark_read(&self, chat: &str, last_incoming: Option<&str>) -> Result<(), WaError> {
         match self {
             Provider::Gowa { http, device } => {
-                let Some(id) = last_incoming else { return Ok(()) };
+                let Some(id) = last_incoming else {
+                    return Ok(());
+                };
                 let path = format!("/message/{}/read", path_component(id));
-                Self::gowa_scoped(http, device, Method::POST, &path, &[], Some(json!({"phone": chat}))).await.map(|_| ())
+                Self::gowa_scoped(
+                    http,
+                    device,
+                    Method::POST,
+                    &path,
+                    &[],
+                    Some(json!({"phone": chat})),
+                )
+                .await
+                .map(|_| ())
             }
-            Provider::Openwa { http, session } => {
-                Self::openwa_scoped(http, session, Method::POST, "/chats/read", &[], Some(json!({"chatId": openwa::chat_id(chat)}))).await.map(|_| ())
-            }
+            Provider::Openwa { http, session } => Self::openwa_scoped(
+                http,
+                session,
+                Method::POST,
+                "/chats/read",
+                &[],
+                Some(json!({"chatId": openwa::chat_id(chat)})),
+            )
+            .await
+            .map(|_| ()),
             // The bridge has no receipt route, and Coucou never writes to WhatsApp from here.
             Provider::Orbit { .. } | Provider::Pessoal { .. } => Ok(()),
         }
@@ -640,13 +1046,34 @@ impl Provider {
         }
         match self {
             Provider::Gowa { http, device } => {
-                let data = Self::gowa_scoped(http, device, Method::GET, "/group/info", &[("group_id", chat.to_string())], None).await.ok()?;
+                let data = Self::gowa_scoped(
+                    http,
+                    device,
+                    Method::GET,
+                    "/group/info",
+                    &[("group_id", chat.to_string())],
+                    None,
+                )
+                .await
+                .ok()?;
                 gowa::group_name(&data)
             }
             Provider::Openwa { http, session } => {
-                let data = Self::openwa_scoped(http, session, Method::GET, &format!("/groups/{}", path_component(chat)), &[], None).await.ok()?;
+                let data = Self::openwa_scoped(
+                    http,
+                    session,
+                    Method::GET,
+                    &format!("/groups/{}", path_component(chat)),
+                    &[],
+                    None,
+                )
+                .await
+                .ok()?;
                 let v: Value = serde_json::from_slice(&data).ok()?;
-                v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+                v.get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
             }
             // The names come with the chat list in the polling and with each conversation's messages.
             Provider::Orbit { .. } | Provider::Pessoal { .. } => None,
@@ -670,11 +1097,25 @@ mod tests {
         assert_eq!(path_component("a/b?c#d e"), "a%2Fb%3Fc%23d%20e");
         assert_eq!(path_component("../x"), "..%2Fx");
         let base = parse_base("http://127.0.0.1:3000").unwrap();
-        assert_eq!(endpoint(&base, "/devices", &[]).unwrap().as_str(), "http://127.0.0.1:3000/devices");
-        let q = endpoint(&base, "/chats", &[("limit", "20".into()), ("device_id", "a&b=c".into())]).unwrap();
-        assert_eq!(q.as_str(), "http://127.0.0.1:3000/chats?limit=20&device_id=a%26b%3Dc");
+        assert_eq!(
+            endpoint(&base, "/devices", &[]).unwrap().as_str(),
+            "http://127.0.0.1:3000/devices"
+        );
+        let q = endpoint(
+            &base,
+            "/chats",
+            &[("limit", "20".into()), ("device_id", "a&b=c".into())],
+        )
+        .unwrap();
+        assert_eq!(
+            q.as_str(),
+            "http://127.0.0.1:3000/chats?limit=20&device_id=a%26b%3Dc"
+        );
         let prefixed = parse_base("http://127.0.0.1:3000/gowa/").unwrap();
-        assert_eq!(endpoint(&prefixed, "/devices", &[]).unwrap().as_str(), "http://127.0.0.1:3000/gowa/devices");
+        assert_eq!(
+            endpoint(&prefixed, "/devices", &[]).unwrap().as_str(),
+            "http://127.0.0.1:3000/gowa/devices"
+        );
         assert!(parse_base("ftp://127.0.0.1").is_none());
         assert!(parse_base("http://user:pass@127.0.0.1:3000").is_none());
         assert!(parse_base("not a url").is_none());
@@ -684,29 +1125,62 @@ mod tests {
     #[test]
     fn credentials_go_where_each_gateway_wants_them() {
         let base = parse_base("http://127.0.0.1:3000").unwrap();
-        let Provider::Gowa { http, .. } = Provider::new(Kind::Gowa, base.clone(), Some("admin:secret".into())).unwrap() else { panic!() };
-        assert_eq!(http.headers, vec![("Authorization", "Basic YWRtaW46c2VjcmV0".to_string())]);
+        let Provider::Gowa { http, .. } =
+            Provider::new(Kind::Gowa, base.clone(), Some("admin:secret".into())).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            http.headers,
+            vec![("Authorization", "Basic YWRtaW46c2VjcmV0".to_string())]
+        );
         // A GOWA credential without "user:" is not basic auth: nothing is sent.
-        let Provider::Gowa { http, .. } = Provider::new(Kind::Gowa, base.clone(), Some("justakey".into())).unwrap() else { panic!() };
+        let Provider::Gowa { http, .. } =
+            Provider::new(Kind::Gowa, base.clone(), Some("justakey".into())).unwrap()
+        else {
+            panic!()
+        };
         assert!(http.headers.is_empty());
-        let Provider::Openwa { http, .. } = Provider::new(Kind::Openwa, base, Some("k-123".into())).unwrap() else { panic!() };
+        let Provider::Openwa { http, .. } =
+            Provider::new(Kind::Openwa, base, Some("k-123".into())).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(http.headers, vec![("X-API-Key", "k-123".to_string())]);
     }
 
     #[test]
     fn errors_are_read_like_the_mac() {
-        assert_eq!(Provider::gowa_check(br#"{"code":"x"}"#, 401), Err(WaError::Unauthorized));
-        assert_eq!(Provider::gowa_check(br#"{"code":"AUTHENTICATION_ERROR"}"#, 401), Err(WaError::NotLoggedIn));
-        assert_eq!(Provider::gowa_check(br#"{"code":"INVALID_JID"}"#, 400), Err(WaError::Refused("INVALID_JID".into())));
-        assert_eq!(Provider::gowa_check(b"", 500), Err(WaError::Refused("HTTP 500".into())));
+        assert_eq!(
+            Provider::gowa_check(br#"{"code":"x"}"#, 401),
+            Err(WaError::Unauthorized)
+        );
+        assert_eq!(
+            Provider::gowa_check(br#"{"code":"AUTHENTICATION_ERROR"}"#, 401),
+            Err(WaError::NotLoggedIn)
+        );
+        assert_eq!(
+            Provider::gowa_check(br#"{"code":"INVALID_JID"}"#, 400),
+            Err(WaError::Refused("INVALID_JID".into()))
+        );
+        assert_eq!(
+            Provider::gowa_check(b"", 500),
+            Err(WaError::Refused("HTTP 500".into()))
+        );
         assert_eq!(Provider::gowa_check(b"", 200), Ok(()));
         assert_eq!(Provider::openwa_check(b"", 403), Err(WaError::Unauthorized));
-        assert_eq!(Provider::openwa_check(br#"{"message":"Session not found"}"#, 404), Err(WaError::Refused("Session not found".into())));
+        assert_eq!(
+            Provider::openwa_check(br#"{"message":"Session not found"}"#, 404),
+            Err(WaError::Refused("Session not found".into()))
+        );
     }
 
     /// A fake bridge on loopback: answers the first `count` requests by path (`routes`: path, status,
     /// JSON body) and reports each request target (path and query) on the returned channel.
-    fn fake_bridge(routes: Vec<(&'static str, &'static str, &'static str)>, count: usize) -> (Url, std::sync::mpsc::Receiver<String>) {
+    fn fake_bridge(
+        routes: Vec<(&'static str, &'static str, &'static str)>,
+        count: usize,
+    ) -> (Url, std::sync::mpsc::Receiver<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -715,10 +1189,18 @@ mod tests {
             for mut conn in listener.incoming().flatten().take(count) {
                 let mut buf = [0u8; 4096];
                 let n = conn.read(&mut buf).unwrap_or(0);
-                let target = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let target = String::from_utf8_lossy(&buf[..n])
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string();
                 let _ = seen.send(target.clone());
                 let path = target.split('?').next().unwrap_or("");
-                let (status, body) = routes.iter().find(|r| r.0 == path).map(|r| (r.1, r.2)).unwrap_or(("404 Not Found", r#"{"error":"not found"}"#));
+                let (status, body) = routes
+                    .iter()
+                    .find(|r| r.0 == path)
+                    .map(|r| (r.1, r.2))
+                    .unwrap_or(("404 Not Found", r#"{"error":"not found"}"#));
                 let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = conn.write_all(head.as_bytes());
                 let _ = conn.write_all(body.as_bytes());
@@ -733,39 +1215,82 @@ mod tests {
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     #[test]
     fn orbit_reads_status_chats_and_messages_and_the_polling_asks_in_seconds() {
         let (base, seen) = fake_bridge(
             vec![
-                ("/api/status", "200 OK", r#"{"connected":true,"authenticated":true,"device_jid":"5500000000002@s.whatsapp.net"}"#),
-                ("/api/chats", "200 OK", r#"{"chats":[{"jid":"5500000000001@s.whatsapp.net","name":"Contato Teste","last_message_time":1700000500}],"count":1}"#),
-                ("/api/messages", "200 OK", r#"{"messages":[{"id":"M1","chat_jid":"5500000000001@s.whatsapp.net","sender_jid":"5500000000001@s.whatsapp.net","timestamp":1700000500,"type":"text","content_text":"oi","is_from_me":false}],"count":1}"#),
+                (
+                    "/api/status",
+                    "200 OK",
+                    r#"{"connected":true,"authenticated":true,"device_jid":"5500000000002@s.whatsapp.net"}"#,
+                ),
+                (
+                    "/api/chats",
+                    "200 OK",
+                    r#"{"chats":[{"jid":"5500000000001@s.whatsapp.net","name":"Contato Teste","last_message_time":1700000500}],"count":1}"#,
+                ),
+                (
+                    "/api/messages",
+                    "200 OK",
+                    r#"{"messages":[{"id":"M1","chat_jid":"5500000000001@s.whatsapp.net","sender_jid":"5500000000001@s.whatsapp.net","timestamp":1700000500,"type":"text","content_text":"oi","is_from_me":false}],"count":1}"#,
+                ),
             ],
             3,
         );
         let provider = Provider::new(Kind::Orbit, base, None).unwrap();
         let status = block_on(provider.status()).unwrap();
-        assert_eq!(status, Status { link: Link::Connected, me: Some("5500000000002@s.whatsapp.net".into()) });
+        assert_eq!(
+            status,
+            Status {
+                link: Link::Connected,
+                me: Some("5500000000002@s.whatsapp.net".into())
+            }
+        );
         let msgs = block_on(provider.recent_messages(1_700_000_000_000, None)).unwrap();
         assert_eq!(msgs.len(), 1);
-        assert_eq!((msgs[0].id.as_str(), msgs[0].date), ("M1", 1_700_000_500_000));
+        assert_eq!(
+            (msgs[0].id.as_str(), msgs[0].date),
+            ("M1", 1_700_000_500_000)
+        );
         // The polling asks for the chat's messages since that time, in seconds, one chat at a time.
         let targets: Vec<String> = seen.try_iter().collect();
         assert_eq!(targets[0], "/api/status");
         assert_eq!(targets[1], "/api/chats?limit=20");
-        assert!(targets[2].starts_with("/api/messages?chat_jid=5500000000001%40s.whatsapp.net&limit=10&since=1700000000"), "{}", targets[2]);
+        assert!(
+            targets[2].starts_with(
+                "/api/messages?chat_jid=5500000000001%40s.whatsapp.net&limit=10&since=1700000000"
+            ),
+            "{}",
+            targets[2]
+        );
     }
 
     #[test]
     fn orbit_says_no_when_it_cannot_send_and_never_calls_the_bridge_for_it() {
-        let provider = Provider::new(Kind::Orbit, closed_port(), Some("ignored-token".into())).unwrap();
+        let provider =
+            Provider::new(Kind::Orbit, closed_port(), Some("ignored-token".into())).unwrap();
         // Any network call would be Unreachable: these answers come without one.
-        assert_eq!(block_on(provider.send("oi", "5500000000001@s.whatsapp.net")), Err(WaError::Refused("A ponte do Orbit só lê aqui. Responda pelo Orbit.".into())));
-        assert_eq!(block_on(provider.mark_read("5500000000001@s.whatsapp.net", Some("M1"))), Ok(()));
-        assert_eq!(block_on(provider.register_webhook("http://127.0.0.1:47823/whatsapp", "s")), Ok(()));
+        assert_eq!(
+            block_on(provider.send("oi", "5500000000001@s.whatsapp.net")),
+            Err(WaError::Refused(
+                "A ponte do Orbit só lê aqui. Responda pelo Orbit.".into()
+            ))
+        );
+        assert_eq!(
+            block_on(provider.mark_read("5500000000001@s.whatsapp.net", Some("M1"))),
+            Ok(())
+        );
+        assert_eq!(
+            block_on(provider.register_webhook("http://127.0.0.1:47823/whatsapp", "s")),
+            Ok(())
+        );
         assert!(block_on(provider.qr()).unwrap().is_none());
         assert!(block_on(provider.group_name("120363000000000001@g.us")).is_none());
         // The bridge is down: that is what the status says.
@@ -775,65 +1300,191 @@ mod tests {
     #[test]
     fn the_personal_bridge_only_ever_gets_a_get() {
         // Nada ouve nesta porta: um GET falharia como Unreachable, e um POST nem chega à rede.
-        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap()
+        else {
+            panic!()
+        };
         // PUT, PATCH e DELETE nunca passam, nem nas duas rotas liberadas ao POST.
         for method in [Method::PUT, Method::PATCH, Method::DELETE] {
-            let answer = block_on(http.call(method, "/api/sends", &[], Some(json!({"text": "x"})), Duration::from_secs(1)));
-            assert_eq!(answer.unwrap_err(), WaError::Refused("A ponte pessoal só lê.".into()));
+            let answer = block_on(http.call(
+                method,
+                "/api/sends",
+                &[],
+                Some(json!({"text": "x"})),
+                Duration::from_secs(1),
+            ));
+            assert_eq!(
+                answer.unwrap_err(),
+                WaError::Refused("A ponte pessoal só lê.".into())
+            );
         }
-        assert_eq!(block_on(http.call(Method::GET, "/api/status", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+        assert_eq!(
+            block_on(http.call(
+                Method::GET,
+                "/api/status",
+                &[],
+                None,
+                Duration::from_secs(1)
+            ))
+            .unwrap_err(),
+            WaError::Unreachable
+        );
         // A exceção da J1.6 é só o POST da rota exata de leitura de mídia: ele chega à rede
         // (porta fechada: Unreachable); nenhuma outra rota, variante do caminho ou outro método.
-        let media = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        let media = block_on(http.call(
+            Method::POST,
+            MEDIA_CONTENT_PATH,
+            &[],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(media.unwrap_err(), WaError::Unreachable);
         let refused = WaError::Refused("A ponte pessoal só lê.".into());
-        for path in ["/api/media/download", "/api/media/content/", "/api/media/content/x", "/api/media", "/api/sends/", "/api/sends/file", "/api/sends/abc/confirm", "/api/send", "/API/sends", "//api/sends", "/api/sends%2f", "/api/sends?x=1", "/api/auth/reconnect", "/api/admin/request-history", "/API/media/content", "//api/media/content"] {
-            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+        for path in [
+            "/api/media/download",
+            "/api/media/content/",
+            "/api/media/content/x",
+            "/api/media",
+            "/api/sends/",
+            "/api/sends/file",
+            "/api/sends/abc/confirm",
+            "/api/send",
+            "/API/sends",
+            "//api/sends",
+            "/api/sends%2f",
+            "/api/sends?x=1",
+            "/api/auth/reconnect",
+            "/api/admin/request-history",
+            "/API/media/content",
+            "//api/media/content",
+        ] {
+            let answer = block_on(http.call(
+                Method::POST,
+                path,
+                &[],
+                Some(json!({})),
+                Duration::from_secs(1),
+            ));
             assert_eq!(answer.unwrap_err(), refused, "{path}");
         }
-        let with_query = block_on(http.call(Method::POST, MEDIA_CONTENT_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        let with_query = block_on(http.call(
+            Method::POST,
+            MEDIA_CONTENT_PATH,
+            &[("x", "1".into())],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(with_query.unwrap_err(), refused);
         // POST /api/sends exato chega à rede (porta fechada: Unreachable); com query, não.
-        let sends = block_on(http.call(Method::POST, SENDS_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        let sends = block_on(http.call(
+            Method::POST,
+            SENDS_PATH,
+            &[],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(sends.unwrap_err(), WaError::Unreachable);
-        let sends_query = block_on(http.call(Method::POST, SENDS_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        let sends_query = block_on(http.call(
+            Method::POST,
+            SENDS_PATH,
+            &[("x", "1".into())],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(sends_query.unwrap_err(), refused);
         // Rascunho de envio só existe na ponte pessoal.
         let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
-        assert!(matches!(block_on(orbit.create_send_draft("5500000000001@s.whatsapp.net", "oi", "r")), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(orbit.create_send_draft("5500000000001@s.whatsapp.net", "oi", "r")),
+            Err(WaError::Refused(_))
+        ));
         for method in [Method::PUT, Method::PATCH, Method::DELETE] {
-            let answer = block_on(http.call(method, MEDIA_CONTENT_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            let answer = block_on(http.call(
+                method,
+                MEDIA_CONTENT_PATH,
+                &[],
+                Some(json!({})),
+                Duration::from_secs(1),
+            ));
             assert_eq!(answer.unwrap_err(), refused);
         }
         // O Orbit continua como era: o mesmo POST chegaria à rede (aqui, porta fechada).
-        let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap() else { panic!() };
-        assert_eq!(block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(), WaError::Unreachable);
+        let Provider::Orbit { http } = Provider::new(Kind::Orbit, closed_port(), None).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            block_on(http.call(Method::POST, "/x", &[], None, Duration::from_secs(1))).unwrap_err(),
+            WaError::Unreachable
+        );
     }
 
     #[test]
     fn the_self_send_route_is_the_third_post_and_only_that_exact_path() {
-        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap() else { panic!() };
+        let Provider::Pessoal { http } = Provider::new(Kind::Pessoal, closed_port(), None).unwrap()
+        else {
+            panic!()
+        };
         // Exata e sem query: chega à rede (porta fechada: Unreachable).
-        let exact = block_on(http.call(Method::POST, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+        let exact = block_on(http.call(
+            Method::POST,
+            SELF_SEND_PATH,
+            &[],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(exact.unwrap_err(), WaError::Unreachable);
         let refused = WaError::Refused("A ponte pessoal só lê.".into());
-        let with_query = block_on(http.call(Method::POST, SELF_SEND_PATH, &[("x", "1".into())], Some(json!({})), Duration::from_secs(1)));
+        let with_query = block_on(http.call(
+            Method::POST,
+            SELF_SEND_PATH,
+            &[("x", "1".into())],
+            Some(json!({})),
+            Duration::from_secs(1),
+        ));
         assert_eq!(with_query.unwrap_err(), refused);
-        for path in ["/api/self-send/", "/api/self-send/x", "/api/self_send", "/API/self-send", "//api/self-send", "/api/self-send%2f", "/api/self-sends", "/api/self-send/file"] {
-            let answer = block_on(http.call(Method::POST, path, &[], Some(json!({})), Duration::from_secs(1)));
+        for path in [
+            "/api/self-send/",
+            "/api/self-send/x",
+            "/api/self_send",
+            "/API/self-send",
+            "//api/self-send",
+            "/api/self-send%2f",
+            "/api/self-sends",
+            "/api/self-send/file",
+        ] {
+            let answer = block_on(http.call(
+                Method::POST,
+                path,
+                &[],
+                Some(json!({})),
+                Duration::from_secs(1),
+            ));
             assert_eq!(answer.unwrap_err(), refused, "{path}");
         }
         for method in [Method::PUT, Method::PATCH, Method::DELETE] {
-            let answer = block_on(http.call(method, SELF_SEND_PATH, &[], Some(json!({})), Duration::from_secs(1)));
+            let answer = block_on(http.call(
+                method,
+                SELF_SEND_PATH,
+                &[],
+                Some(json!({})),
+                Duration::from_secs(1),
+            ));
             assert_eq!(answer.unwrap_err(), refused);
         }
         // Só a ponte pessoal envia a si; as outras recusam sem tocar a rede.
         let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
-        assert!(matches!(block_on(orbit.send_to_self("5500000000099@s.whatsapp.net", "oi")), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(orbit.send_to_self("5500000000099@s.whatsapp.net", "oi")),
+            Err(WaError::Refused(_))
+        ));
     }
 
     /// Uma ponte falsa que guarda o pedido inteiro (linha, cabeçalho e corpo) e responde um JSON.
-    fn capturing_bridge(status: &'static str, body: &'static str) -> (Url, std::sync::mpsc::Receiver<String>) {
+    fn capturing_bridge(
+        status: &'static str,
+        body: &'static str,
+    ) -> (Url, std::sync::mpsc::Receiver<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -855,21 +1506,41 @@ mod tests {
     fn send_to_self_posts_the_owner_number_and_returns_the_message_id() {
         let (base, rx) = capturing_bridge("200 OK", r#"{"message_id":"WA-1"}"#);
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
-        let id = block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "◆ Lumen: teste sintético")).unwrap();
+        let id = block_on(
+            provider.send_to_self("5500000000099@s.whatsapp.net", "◆ Lumen: teste sintético"),
+        )
+        .unwrap();
         assert_eq!(id, "WA-1");
         let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(request.starts_with("POST /api/self-send HTTP/1.1"), "{request}");
-        assert!(request.contains(r#""recipient_jid":"5500000000099@s.whatsapp.net""#), "{request}");
+        assert!(
+            request.starts_with("POST /api/self-send HTTP/1.1"),
+            "{request}"
+        );
+        assert!(
+            request.contains(r#""recipient_jid":"5500000000099@s.whatsapp.net""#),
+            "{request}"
+        );
     }
 
     #[test]
     fn send_to_self_reports_a_bridge_that_refuses_or_has_no_route() {
-        let (base, _rx) = capturing_bridge("403 Forbidden", r#"{"error":"recipient is not the account owner"}"#);
+        let (base, _rx) = capturing_bridge(
+            "403 Forbidden",
+            r#"{"error":"recipient is not the account owner"}"#,
+        );
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
-        assert_eq!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused("recipient is not the account owner".into())));
+        assert_eq!(
+            block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")),
+            Err(WaError::Refused(
+                "recipient is not the account owner".into()
+            ))
+        );
         let (base, _rx) = capturing_bridge("200 OK", "{}");
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
-        assert!(matches!(block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(provider.send_to_self("5500000000099@s.whatsapp.net", "x")),
+            Err(WaError::Refused(_))
+        ));
     }
 
     const GOWA_DEVICES: &str = r#"{"code":"SUCCESS","results":[{"id":"d1","state":"logged_in","jid":"5500000000002:1@s.whatsapp.net"}]}"#;
@@ -881,7 +1552,11 @@ mod tests {
         let (base, seen) = fake_bridge(
             vec![
                 ("/devices", "200 OK", GOWA_DEVICES),
-                ("/message/M1/download", "200 OK", r#"{"code":"SUCCESS","results":{"media_type":"audio","file_url":"http://outro-host.example:9/statics/media/x/a.ogg","file_size":8}}"#),
+                (
+                    "/message/M1/download",
+                    "200 OK",
+                    r#"{"code":"SUCCESS","results":{"media_type":"audio","file_url":"http://outro-host.example:9/statics/media/x/a.ogg","file_size":8}}"#,
+                ),
                 ("/statics/media/x/a.ogg", "200 OK", "OggS-bytes"),
             ],
             3,
@@ -891,7 +1566,10 @@ mod tests {
         assert_eq!(bytes, b"OggS-bytes");
         let targets: Vec<String> = seen.try_iter().collect();
         assert_eq!(targets[0], "/devices");
-        assert_eq!(targets[1], "/message/M1/download?phone=5500000000001%40s.whatsapp.net&device_id=d1");
+        assert_eq!(
+            targets[1],
+            "/message/M1/download?phone=5500000000001%40s.whatsapp.net&device_id=d1"
+        );
         assert_eq!(targets[2], "/statics/media/x/a.ogg");
     }
 
@@ -900,19 +1578,39 @@ mod tests {
         let (base, _seen) = fake_bridge(
             vec![
                 ("/devices", "200 OK", GOWA_DEVICES),
-                ("/message/M2/download", "200 OK", r#"{"code":"SUCCESS","results":{"file_path":"../../etc/passwd"}}"#),
-                ("/message/M3/download", "404 Not Found", r#"{"code":"NOT_FOUND"}"#),
+                (
+                    "/message/M2/download",
+                    "200 OK",
+                    r#"{"code":"SUCCESS","results":{"file_path":"../../etc/passwd"}}"#,
+                ),
+                (
+                    "/message/M3/download",
+                    "404 Not Found",
+                    r#"{"code":"NOT_FOUND"}"#,
+                ),
             ],
             3,
         );
         let provider = Provider::new(Kind::Gowa, base, None).unwrap();
-        assert!(matches!(block_on(provider.media(CHAT, "M2", 1024)), Err(WaError::Refused(_))));
-        assert_eq!(block_on(provider.media(CHAT, "M3", 1024)), Err(WaError::Refused("NOT_FOUND".into())));
+        assert!(matches!(
+            block_on(provider.media(CHAT, "M2", 1024)),
+            Err(WaError::Refused(_))
+        ));
+        assert_eq!(
+            block_on(provider.media(CHAT, "M3", 1024)),
+            Err(WaError::Refused("NOT_FOUND".into()))
+        );
         // Orbit e OpenWA não leem mídia.
         let orbit = Provider::new(Kind::Orbit, closed_port(), None).unwrap();
-        assert!(matches!(block_on(orbit.media(CHAT, "M1", 1024)), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(orbit.media(CHAT, "M1", 1024)),
+            Err(WaError::Refused(_))
+        ));
         let openwa = Provider::new(Kind::Openwa, closed_port(), None).unwrap();
-        assert!(matches!(block_on(openwa.media(CHAT, "M1", 1024)), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(openwa.media(CHAT, "M1", 1024)),
+            Err(WaError::Refused(_))
+        ));
     }
 
     #[test]
@@ -920,7 +1618,11 @@ mod tests {
         let (base, seen) = fake_bridge(
             vec![
                 ("/devices", "200 OK", GOWA_DEVICES),
-                ("/chats", "200 OK", r#"{"code":"SUCCESS","results":{"data":[{"jid":"5500000000001@s.whatsapp.net","name":"Contato Teste","last_message_time":"2020-01-01T10:00:00Z"},{"jid":"120363000000000001@g.us","name":"Grupo Teste","last_message_time":"2019-01-01T10:00:00Z"}]}}"#),
+                (
+                    "/chats",
+                    "200 OK",
+                    r#"{"code":"SUCCESS","results":{"data":[{"jid":"5500000000001@s.whatsapp.net","name":"Contato Teste","last_message_time":"2020-01-01T10:00:00Z"},{"jid":"120363000000000001@g.us","name":"Grupo Teste","last_message_time":"2019-01-01T10:00:00Z"}]}}"#,
+                ),
             ],
             2,
         );
@@ -929,15 +1631,31 @@ mod tests {
         assert_eq!(chats.len(), 2, "conversas de 2019 e 2020 também entram");
         assert_eq!(chats[0].1, "Contato Teste");
         let targets: Vec<String> = seen.try_iter().collect();
-        assert_eq!(targets[1], "/chats?limit=100&device_id=d1", "o teto do GOWA é 100");
+        assert_eq!(
+            targets[1], "/chats?limit=100&device_id=d1",
+            "o teto do GOWA é 100"
+        );
         let openwa = Provider::new(Kind::Openwa, closed_port(), None).unwrap();
-        assert!(matches!(block_on(openwa.chat_list(100)), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(openwa.chat_list(100)),
+            Err(WaError::Refused(_))
+        ));
     }
 
     #[test]
     fn orbit_errors_show_its_error_text_only() {
-        let (base, _seen) = fake_bridge(vec![("/api/messages", "500 Internal Server Error", r#"{"error":"query failed","details":"x"}"#)], 1);
+        let (base, _seen) = fake_bridge(
+            vec![(
+                "/api/messages",
+                "500 Internal Server Error",
+                r#"{"error":"query failed","details":"x"}"#,
+            )],
+            1,
+        );
         let provider = Provider::new(Kind::Orbit, base, None).unwrap();
-        assert_eq!(block_on(provider.messages("5500000000001@s.whatsapp.net", 10, None)), Err(WaError::Refused("query failed".into())));
+        assert_eq!(
+            block_on(provider.messages("5500000000001@s.whatsapp.net", 10, None)),
+            Err(WaError::Refused("query failed".into()))
+        );
     }
 }

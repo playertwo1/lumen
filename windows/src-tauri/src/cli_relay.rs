@@ -94,7 +94,9 @@ impl Cli {
 
     /// The tool, when it is installed.
     pub fn exe(self) -> Option<PathBuf> {
-        self.binaries().iter().find_map(|name| platform::cli_candidates(name).into_iter().next())
+        self.binaries()
+            .iter()
+            .find_map(|name| platform::cli_candidates(name).into_iter().next())
     }
 }
 
@@ -129,7 +131,9 @@ fn key_for(provider: &str) -> Option<&'static str> {
 
 /// The installed tool that answers for `provider`, if any.
 pub fn installed(provider: &str) -> Option<(Cli, PathBuf)> {
-    clis_for(provider).iter().find_map(|cli| cli.exe().map(|path| (*cli, path)))
+    clis_for(provider)
+        .iter()
+        .find_map(|cli| cli.exe().map(|path| (*cli, path)))
 }
 
 /// Whether the chat with `provider` goes through the user's subscription.
@@ -172,7 +176,11 @@ pub fn auth_info(cli: Cli) -> (bool, Option<String>) {
             let path = home.join(".claude.json");
             if let Ok(bytes) = std::fs::read(&path) {
                 if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
-                    if let Some(email) = json.get("oauthAccount").and_then(|a| a.get("emailAddress")).and_then(Value::as_str) {
+                    if let Some(email) = json
+                        .get("oauthAccount")
+                        .and_then(|a| a.get("emailAddress"))
+                        .and_then(Value::as_str)
+                    {
                         return (true, Some(email.to_string()));
                     }
                     if json.get("oauthAccount").is_some() {
@@ -212,14 +220,24 @@ pub fn auth_info(cli: Cli) -> (bool, Option<String>) {
 /// which is not read here; read it if agy users see "Not connected" wrongly.
 fn gemini_auth_info(home: &Path) -> (bool, Option<String>) {
     let dir = home.join(".gemini");
-    let read = |name: &str| std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let selected_type = read("settings.json")
-        .and_then(|j| j.pointer("/security/auth/selectedType").and_then(Value::as_str).map(String::from));
+    let read = |name: &str| {
+        std::fs::read(dir.join(name))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    };
+    let selected_type = read("settings.json").and_then(|j| {
+        j.pointer("/security/auth/selectedType")
+            .and_then(Value::as_str)
+            .map(String::from)
+    });
     let active_email = read("google_accounts.json")
         .and_then(|j| j.get("active").and_then(Value::as_str).map(String::from));
     let signed_in = active_email.is_some() || dir.join("oauth_creds.json").is_file();
     match selected_type.as_deref() {
-        Some("oauth-personal") => (signed_in, Some(active_email.unwrap_or_else(|| "Google (OAuth)".to_string()))),
+        Some("oauth-personal") => (
+            signed_in,
+            Some(active_email.unwrap_or_else(|| "Google (OAuth)".to_string())),
+        ),
         Some("gemini-api-key") => (false, Some("API Key".to_string())),
         _ => (active_email.is_some(), active_email),
     }
@@ -230,7 +248,11 @@ fn gemini_auth_info(home: &Path) -> (bool, Option<String>) {
 /// ~/.gemini/settings.json. It goes through config_file like every other edit
 /// of an agent's config: diff shown, dated backup, written after a click.
 fn gemini_auth_edits(home: &Path, oauth: bool) -> Vec<config_file::FileEdit<'static>> {
-    let target = if oauth { "oauth-personal" } else { "gemini-api-key" };
+    let target = if oauth {
+        "oauth-personal"
+    } else {
+        "gemini-api-key"
+    };
     vec![config_file::FileEdit {
         path: home.join(".gemini").join("settings.json"),
         edit: config_file::json_edit("settings.json".into(), move |current| {
@@ -252,8 +274,15 @@ pub fn gemini_auth_preview(oauth: bool) -> Result<config_file::Plan, String> {
 
 /// Only ever called from an explicit click, with the preview's fingerprint.
 pub fn gemini_auth_apply(oauth: bool, fingerprint: &str) -> Result<String, String> {
-    let backups = config_file::apply(&gemini_auth_edits(&platform::home_dir(), oauth), fingerprint)?;
-    Ok(backups.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"))
+    let backups = config_file::apply(
+        &gemini_auth_edits(&platform::home_dir(), oauth),
+        fingerprint,
+    )?;
+    Ok(backups
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// Open a terminal to sign in with the provider's CLI (e.g. `codex login`, `agy`, `claude login`).
@@ -273,11 +302,15 @@ pub fn launch_sign_in(provider: &str) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        let shell = if platform::find_on_path("pwsh").is_some() { "pwsh.exe" } else { "powershell.exe" };
+        let shell = if platform::find_on_path("pwsh").is_some() {
+            "pwsh.exe"
+        } else {
+            "powershell.exe"
+        };
         if let Some(wt) = platform::windows_terminal() {
             let mut c = std::process::Command::new(wt);
             c.args(["-d", &folder, shell, "-NoExit", "-Command", cmd])
-             .current_dir(&folder);
+                .current_dir(&folder);
             platform::no_console(&mut c);
             if c.spawn().is_ok() {
                 return Ok(());
@@ -285,8 +318,8 @@ pub fn launch_sign_in(provider: &str) -> Result<(), String> {
         }
         let mut c = std::process::Command::new(shell);
         c.args(["-NoExit", "-Command", cmd])
-         .current_dir(&folder)
-         .creation_flags(CREATE_NEW_CONSOLE);
+            .current_dir(&folder)
+            .creation_flags(CREATE_NEW_CONSOLE);
         c.spawn().map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -296,7 +329,7 @@ pub fn launch_sign_in(provider: &str) -> Result<(), String> {
         let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "x-terminal-emulator".into());
         let mut c = std::process::Command::new(terminal);
         c.args(["-e", &shell, "-c", &format!("{cmd}; exec {shell}")])
-         .current_dir(&folder);
+            .current_dir(&folder);
         platform::no_console(&mut c);
         c.spawn().map(|_| ()).map_err(|e| e.to_string())
     }
@@ -340,8 +373,13 @@ pub fn models(provider: &str) -> Vec<ModelInfo> {
     if provider == "anthropic" {
         return claude_code::models();
     }
-    let tool = installed(provider).map(|(cli, _)| cli).unwrap_or(clis_for(provider)[0]);
-    vec![ModelInfo { id: String::new(), label: tf("The model chosen in {tool}", &[("tool", tool.name())]) }]
+    let tool = installed(provider)
+        .map(|(cli, _)| cli)
+        .unwrap_or(clis_for(provider)[0]);
+    vec![ModelInfo {
+        id: String::new(),
+        label: tf("The model chosen in {tool}", &[("tool", tool.name())]),
+    }]
 }
 
 // ── One run ───────────────────────────────────────────────────────────────────
@@ -357,7 +395,10 @@ pub struct Request<'a> {
 
 /// The prompt as the tool receives it: the system prompt on top.
 fn full_prompt(r: &Request<'_>) -> String {
-    format!("<instructions>\n{}\n</instructions>\n\n{}", r.system, r.prompt)
+    format!(
+        "<instructions>\n{}\n</instructions>\n\n{}",
+        r.system, r.prompt
+    )
 }
 
 /// The command line of one run (everything but Claude Code, see claude_code.rs).
@@ -375,9 +416,18 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
                 out.extend(["-p".into(), prompt]);
             }
             out.extend(
-                ["--output-format", "json", "--approval-mode", "plan", "--skip-trust", "--extensions", "none",
-                 "--allowed-mcp-server-names", "coucou-none"]
-                    .map(String::from),
+                [
+                    "--output-format",
+                    "json",
+                    "--approval-mode",
+                    "plan",
+                    "--skip-trust",
+                    "--extensions",
+                    "none",
+                    "--allowed-mcp-server-names",
+                    "coucou-none",
+                ]
+                .map(String::from),
             );
             if let (false, Some(policy)) = (r.web, r.no_web_policy) {
                 out.extend(["--policy".into(), policy.to_string_lossy().into_owned()]);
@@ -385,7 +435,16 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
         }
         Cli::Antigravity => {
             out.extend(["-p".into(), prompt]);
-            out.extend(["--output-format", "json", "--mode", "plan", "--disable-slash-commands"].map(String::from));
+            out.extend(
+                [
+                    "--output-format",
+                    "json",
+                    "--mode",
+                    "plan",
+                    "--disable-slash-commands",
+                ]
+                .map(String::from),
+            );
         }
         Cli::Codex => {
             // Read-only sandbox and no shell at all; it searches only for the chat.
@@ -393,9 +452,19 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
                 out.push("--search".into());
             }
             out.extend(
-                ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-                 "--sandbox", "read-only", "--color", "never"]
-                    .map(String::from),
+                [
+                    "exec",
+                    "--json",
+                    "--skip-git-repo-check",
+                    "--ephemeral",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--sandbox",
+                    "read-only",
+                    "--color",
+                    "never",
+                ]
+                .map(String::from),
             );
             for feature in ["shell_tool", "unified_exec", "apps", "plugins", "hooks"] {
                 out.extend(["--disable".into(), feature.into()]);
@@ -414,12 +483,20 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
                 out.extend(["-p".into(), prompt]);
             }
             out.extend(
-                ["--silent", "--no-custom-instructions", "--disable-builtin-mcps", "--no-ask-user", "--no-auto-update",
-                 "--no-color"]
-                    .map(String::from),
+                [
+                    "--silent",
+                    "--no-custom-instructions",
+                    "--disable-builtin-mcps",
+                    "--no-ask-user",
+                    "--no-auto-update",
+                    "--no-color",
+                ]
+                .map(String::from),
             );
             if r.web {
-                out.extend(["--available-tools", "web_fetch", "--allow-all-urls"].map(String::from));
+                out.extend(
+                    ["--available-tools", "web_fetch", "--allow-all-urls"].map(String::from),
+                );
             } else {
                 out.extend(["--available-tools", "view"].map(String::from));
             }
@@ -476,7 +553,8 @@ async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
     let workdir = settings::local_dir().join("relay");
     std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
     let stdin_prompt = prompt_on_stdin(cli, exe);
-    let clamped_prompt = (!stdin_prompt && cfg!(windows)).then(|| clamp_prompt_for_arg(r.system, r.prompt));
+    let clamped_prompt =
+        (!stdin_prompt && cfg!(windows)).then(|| clamp_prompt_for_arg(r.system, r.prompt));
     let bounded = Request {
         prompt: clamped_prompt.as_deref().unwrap_or(r.prompt),
         ..*r
@@ -503,13 +581,19 @@ async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
     }
     platform::no_console(cmd.as_std_mut());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| tf("Could not start {tool}: {error}", &[("tool", cli.name()), ("error", &e.to_string())]))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        tf(
+            "Could not start {tool}: {error}",
+            &[("tool", cli.name()), ("error", &e.to_string())],
+        )
+    })?;
     crate::platform::job::adopt_tokio(&child);
     if let Some(mut stdin) = child.stdin.take() {
         if stdin_prompt {
-            stdin.write_all(full_prompt(r).as_bytes()).await.map_err(|e| e.to_string())?;
+            stdin
+                .write_all(full_prompt(r).as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
         }
         drop(stdin);
     }
@@ -531,7 +615,11 @@ fn parse(cli: Cli, stdout: &[u8], stderr: &[u8], success: bool) -> Result<String
         Cli::Codex => parse_codex_events(cli, stdout),
         Cli::Copilot => {
             let text = String::from_utf8_lossy(stdout).trim().to_string();
-            if success && !text.is_empty() { Ok(text) } else { Err(Failure::NoAnswer) }
+            if success && !text.is_empty() {
+                Ok(text)
+            } else {
+                Err(Failure::NoAnswer)
+            }
         }
     };
     match result {
@@ -549,8 +637,13 @@ fn parse(cli: Cli, stdout: &[u8], stderr: &[u8], success: bool) -> Result<String
             }
             match failure {
                 Failure::Said(why) => Err(why),
-                Failure::NoAnswer if detail.is_empty() => Err(tf("{tool} gave no answer.", &[("tool", cli.name())])),
-                Failure::NoAnswer => Err(format!("{} ({detail})", tf("{tool} gave no answer.", &[("tool", cli.name())]))),
+                Failure::NoAnswer if detail.is_empty() => {
+                    Err(tf("{tool} gave no answer.", &[("tool", cli.name())]))
+                }
+                Failure::NoAnswer => Err(format!(
+                    "{} ({detail})",
+                    tf("{tool} gave no answer.", &[("tool", cli.name())])
+                )),
             }
         }
     }
@@ -564,28 +657,48 @@ enum Failure {
 /// Claude Code and Cursor: `{"result": …, "is_error": …}`.
 fn parse_result_object(cli: Cli, stdout: &[u8]) -> Result<String, Failure> {
     let json = last_json_object(stdout).ok_or(Failure::NoAnswer)?;
-    let text = json.get("result").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if json.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
+    let text = json
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if json
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return Err(Failure::Said(if text.is_empty() {
             tf("{tool} could not answer.", &[("tool", cli.name())])
         } else {
             text
         }));
     }
-    if text.is_empty() { Err(Failure::NoAnswer) } else { Ok(text) }
+    if text.is_empty() {
+        Err(Failure::NoAnswer)
+    } else {
+        Ok(text)
+    }
 }
 
 /// Gemini CLI and Antigravity CLI: `{"response": …, "error": {…}}`, the error on stderr too.
 fn parse_response_object(_cli: Cli, stdout: &[u8], stderr: &[u8]) -> Result<String, Failure> {
     let out = last_json_object(stdout);
-    if let Some(text) = out.as_ref().and_then(|j| j.get("response")).and_then(Value::as_str) {
+    if let Some(text) = out
+        .as_ref()
+        .and_then(|j| j.get("response"))
+        .and_then(Value::as_str)
+    {
         if !text.trim().is_empty() {
             return Ok(text.trim().to_string());
         }
     }
     for json in [out, last_json_object(stderr)].into_iter().flatten() {
         let error = &json["error"];
-        let message = error["message"].as_str().or_else(|| error.as_str()).unwrap_or("");
+        let message = error["message"]
+            .as_str()
+            .or_else(|| error.as_str())
+            .unwrap_or("");
         if !message.is_empty() {
             return Err(Failure::Said(message.to_string()));
         }
@@ -598,7 +711,9 @@ fn parse_codex_events(_cli: Cli, stdout: &[u8]) -> Result<String, Failure> {
     let mut answer = None;
     let mut failure = None;
     for line in String::from_utf8_lossy(stdout).lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         match event["type"].as_str() {
             Some("item.completed") if event["item"]["type"] == "agent_message" => {
                 if let Some(text) = event["item"]["text"].as_str().filter(|t| !t.is_empty()) {
@@ -647,21 +762,42 @@ fn last_line(bytes: &[u8]) -> String {
             clean.push(c);
         }
     }
-    clean.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").to_string()
+    clean
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .last()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn needs_sign_in(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["log in", "login", "logged in", "authenticat", "unauthorized", "401", "sign in", "signed in", "auth method",
-     "invalid api key"]
-        .iter()
-        .any(|needle| t.contains(needle))
+    [
+        "log in",
+        "login",
+        "logged in",
+        "authenticat",
+        "unauthorized",
+        "401",
+        "sign in",
+        "signed in",
+        "auth method",
+        "invalid api key",
+    ]
+    .iter()
+    .any(|needle| t.contains(needle))
 }
 
 // ── The chat ──────────────────────────────────────────────────────────────────
 
 /// Executa um prompt único na CLI específica, sem registrar no histórico de chat.
-pub async fn complete_cli(cli: Cli, model: &str, system: &str, prompt: &str) -> Result<String, String> {
+pub async fn complete_cli(
+    cli: Cli,
+    model: &str,
+    system: &str,
+    prompt: &str,
+) -> Result<String, String> {
     let Some(exe) = cli.exe() else {
         return Err(tf(
             "{tool} is not installed. Install it from Settings → Chat, sign in once in a terminal, then ask again.",
@@ -691,9 +827,17 @@ pub async fn complete_cli(cli: Cli, model: &str, system: &str, prompt: &str) -> 
 }
 
 /// Executa um prompt único na assinatura CLI ativa sem registrar no histórico de chat.
-pub async fn complete(provider: &str, model: &str, system: &str, prompt: &str) -> Result<String, String> {
+pub async fn complete(
+    provider: &str,
+    model: &str,
+    system: &str,
+    prompt: &str,
+) -> Result<String, String> {
     let Some((cli, _)) = installed(provider) else {
-        let tool = clis_for(provider).first().map(|c| c.name()).unwrap_or(provider);
+        let tool = clis_for(provider)
+            .first()
+            .map(|c| c.name())
+            .unwrap_or(provider);
         return Err(tf(
             "{tool} is not installed. Install it from Settings → Chat, sign in once in a terminal, then ask again.",
             &[("tool", tool)],
@@ -723,18 +867,33 @@ pub(crate) async fn step(
     query: &str,
 ) -> Result<String, String> {
     let Some((cli, exe)) = installed(provider) else {
-        let tool = clis_for(provider).first().map(|c| c.name()).unwrap_or(provider);
+        let tool = clis_for(provider)
+            .first()
+            .map(|c| c.name())
+            .unwrap_or(provider);
         return Err(tf(
             "{tool} is not installed. Install it from Settings → Chat, sign in once in a terminal, then ask again.",
             &[("tool", tool)],
         ));
     };
-    let claude_dir = if cli == Cli::Claude { claude_read_dir(first, context) } else { None };
-    let reads_file = if cli == Cli::Claude { claude_dir.is_some() } else { first && matches!(context, Some(ChatContext::File { .. })) };
+    let claude_dir = if cli == Cli::Claude {
+        claude_read_dir(first, context)
+    } else {
+        None
+    };
+    let reads_file = if cli == Cli::Claude {
+        claude_dir.is_some()
+    } else {
+        first && matches!(context, Some(ChatContext::File { .. }))
+    };
     let system = chat::system_prompt_with_appendix(!reads_file, system_appendix);
     if cli == Cli::Claude {
         // Reading a dropped file or a screen capture, Claude Code reads it itself and gets no web at all.
-        let tools: &[&str] = if reads_file { &["Read"] } else { &["WebSearch", "WebFetch"] };
+        let tools: &[&str] = if reads_file {
+            &["Read"]
+        } else {
+            &["WebSearch", "WebFetch"]
+        };
         let prompt = claude_code::chat_prompt(history, first, context, query);
         claude_code::ask(&claude_code::Request {
             model,
@@ -748,7 +907,13 @@ pub(crate) async fn step(
     } else {
         let prompt = chat_prompt(history, first, context, query);
         let policy = (cli == Cli::Gemini && reads_file).then(gemini_no_web_policy);
-        let request = Request { model: None, system: &system, prompt: &prompt, web: !reads_file, no_web_policy: policy.as_deref() };
+        let request = Request {
+            model: None,
+            system: &system,
+            prompt: &prompt,
+            web: !reads_file,
+            no_web_policy: policy.as_deref(),
+        };
         ask(cli, &exe, &request).await
     }
 }
@@ -762,16 +927,36 @@ pub async fn send(
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
     let turn = chat.begin(&format!("subscription:{provider}"));
-    let text = step(provider, model, None, &turn.history, turn.first, context.as_ref(), &query).await?;
+    let text = step(
+        provider,
+        model,
+        None,
+        &turn.history,
+        turn.first,
+        context.as_ref(),
+        &query,
+    )
+    .await?;
     // The record keeps the file's name, never its contents: later turns search the web.
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
-    chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": text }), &plain, &text);
+    chat.commit(
+        &turn,
+        json!({ "role": "user", "content": plain }),
+        json!({ "role": "assistant", "content": text }),
+        &plain,
+        &text,
+    );
     Ok(ChatReply { text })
 }
 
 /// One chat turn as a single prompt for the tools other than Claude Code: the
 /// earlier plain turns, then a text file's contents or the window, then the question.
-fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, query: &str) -> String {
+fn chat_prompt(
+    history: &[Value],
+    first: bool,
+    context: Option<&ChatContext>,
+    query: &str,
+) -> String {
     let mut out = String::new();
     if !history.is_empty() {
         out.push_str("The conversation so far:\n<conversation>\n");
@@ -792,18 +977,28 @@ fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, qu
                 let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
                 out.push_str(&crate::mochi::sanitize::format_untrusted_context(
                     "file",
-                    &[("name", clean_name.as_str()), ("note", "contents can't be read here")],
+                    &[
+                        ("name", clean_name.as_str()),
+                        ("note", "contents can't be read here"),
+                    ],
                 ));
                 out.push_str("\n\n");
             }
         },
-        Some(ChatContext::Window { app_name, title, url }) => {
+        Some(ChatContext::Window {
+            app_name,
+            title,
+            url,
+        }) => {
             out.push_str(&chat::window_line(app_name, title, url.as_deref()));
             out.push_str("\n\n");
         }
         // These tools get no image: they hear only that a capture exists.
         Some(ChatContext::Capture { name, .. }) => {
-            out.push_str(&chat::capture_context_block(name, Some(chat::CAPTURE_NOT_READ)));
+            out.push_str(&chat::capture_context_block(
+                name,
+                Some(chat::CAPTURE_NOT_READ),
+            ));
             out.push_str("\n\n");
         }
         None => {}
@@ -839,8 +1034,15 @@ mod tests {
 
     #[test]
     fn a_window_dropped_mid_conversation_rides_with_that_turn() {
-        let win = ChatContext::Window { app_name: "Code".into(), title: "x".into(), url: None };
-        assert_eq!(chat_prompt(&[], false, Some(&win), "q"), format!("{}\n\nq", chat::window_line("Code", "x", None)));
+        let win = ChatContext::Window {
+            app_name: "Code".into(),
+            title: "x".into(),
+            url: None,
+        };
+        assert_eq!(
+            chat_prompt(&[], false, Some(&win), "q"),
+            format!("{}\n\nq", chat::window_line("Code", "x", None))
+        );
     }
 
     #[test]
@@ -850,17 +1052,35 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(gemini_auth_info(&home), (false, None));
 
-        std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
-        std::fs::write(dir.join("google_accounts.json"), r#"{"active":null,"old":["a@b.c"]}"#).unwrap();
-        assert_eq!(gemini_auth_info(&home), (false, Some("Google (OAuth)".into())));
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("google_accounts.json"),
+            r#"{"active":null,"old":["a@b.c"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            gemini_auth_info(&home),
+            (false, Some("Google (OAuth)".into()))
+        );
 
         std::fs::write(dir.join("oauth_creds.json"), "{}").unwrap();
-        assert_eq!(gemini_auth_info(&home), (true, Some("Google (OAuth)".into())));
+        assert_eq!(
+            gemini_auth_info(&home),
+            (true, Some("Google (OAuth)".into()))
+        );
 
         std::fs::write(dir.join("google_accounts.json"), r#"{"active":"a@b.c"}"#).unwrap();
         assert_eq!(gemini_auth_info(&home), (true, Some("a@b.c".into())));
 
-        std::fs::write(dir.join("settings.json"), r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#,
+        )
+        .unwrap();
         assert_eq!(gemini_auth_info(&home), (false, Some("API Key".into())));
     }
 
@@ -869,7 +1089,8 @@ mod tests {
         let home = config_file::tests::scratch("gemini-auth");
         let path = home.join(".gemini").join("settings.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let original = br#"{"theme":"dark","security":{"auth":{"selectedType":"gemini-api-key","x":1}}}"#;
+        let original =
+            br#"{"theme":"dark","security":{"auth":{"selectedType":"gemini-api-key","x":1}}}"#;
         std::fs::write(&path, original).unwrap();
 
         let plan = config_file::preview(&gemini_auth_edits(&home, true)).unwrap();
@@ -877,10 +1098,14 @@ mod tests {
         // Nothing is written by the preview.
         assert_eq!(std::fs::read(&path).unwrap(), original);
 
-        let backups = config_file::apply(&gemini_auth_edits(&home, true), &plan.fingerprint).unwrap();
+        let backups =
+            config_file::apply(&gemini_auth_edits(&home, true), &plan.fingerprint).unwrap();
         assert_eq!(std::fs::read(&backups[0]).unwrap(), original);
         let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(after, json!({"theme":"dark","security":{"auth":{"selectedType":"oauth-personal","x":1}}}));
+        assert_eq!(
+            after,
+            json!({"theme":"dark","security":{"auth":{"selectedType":"oauth-personal","x":1}}})
+        );
 
         // A stale fingerprint writes nothing.
         assert!(config_file::apply(&gemini_auth_edits(&home, false), &plan.fingerprint).is_err());
@@ -894,26 +1119,44 @@ mod tests {
     }
 
     fn strings(args: &[OsString]) -> Vec<String> {
-        args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
     }
 
     fn after(args: &[String], flag: &str) -> Option<String> {
-        args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1).cloned())
     }
 
     fn request(web: bool) -> Request<'static> {
-        Request { model: None, system: "SYS", prompt: "Hello?", web, no_web_policy: None }
+        Request {
+            model: None,
+            system: "SYS",
+            prompt: "Hello?",
+            web,
+            no_web_policy: None,
+        }
     }
 
     #[test]
     fn each_tool_only_answers() {
         let gemini = strings(&args(Cli::Gemini, &request(true), true));
-        assert!(after(&gemini, "-p").unwrap().starts_with("<instructions>\nSYS\n</instructions>"));
+        assert!(after(&gemini, "-p")
+            .unwrap()
+            .starts_with("<instructions>\nSYS\n</instructions>"));
         assert_eq!(after(&gemini, "--approval-mode").as_deref(), Some("plan"));
         assert_eq!(after(&gemini, "--extensions").as_deref(), Some("none"));
         let policy = PathBuf::from("/tmp/no-web.toml");
-        let file = Request { no_web_policy: Some(&policy), ..request(false) };
-        assert_eq!(after(&strings(&args(Cli::Gemini, &file, true)), "--policy").as_deref(), Some("/tmp/no-web.toml"));
+        let file = Request {
+            no_web_policy: Some(&policy),
+            ..request(false)
+        };
+        assert_eq!(
+            after(&strings(&args(Cli::Gemini, &file, true)), "--policy").as_deref(),
+            Some("/tmp/no-web.toml")
+        );
         // Through npm's .cmd shim the prompt goes on stdin.
         assert!(!strings(&args(Cli::Gemini, &request(true), false)).contains(&"-p".to_string()));
 
@@ -924,23 +1167,44 @@ mod tests {
         assert_eq!(&codex[..2], ["--search", "exec"]);
         assert_eq!(codex.last().map(String::as_str), Some("-"));
         assert_eq!(after(&codex, "--sandbox").as_deref(), Some("read-only"));
-        assert!(codex.contains(&"shell_tool".to_string()) && codex.contains(&"--ephemeral".to_string()));
-        assert!(!strings(&args(Cli::Codex, &request(false), false)).contains(&"--search".to_string()));
+        assert!(
+            codex.contains(&"shell_tool".to_string()) && codex.contains(&"--ephemeral".to_string())
+        );
+        assert!(
+            !strings(&args(Cli::Codex, &request(false), false)).contains(&"--search".to_string())
+        );
 
         let cursor = strings(&args(Cli::Cursor, &request(true), true));
         assert_eq!(after(&cursor, "--mode").as_deref(), Some("ask"));
-        assert!(!cursor.contains(&"--force".to_string()) && !cursor.contains(&"--yolo".to_string()));
+        assert!(
+            !cursor.contains(&"--force".to_string()) && !cursor.contains(&"--yolo".to_string())
+        );
 
         let copilot = strings(&args(Cli::Copilot, &request(true), true));
-        assert_eq!(after(&copilot, "--available-tools").as_deref(), Some("web_fetch"));
+        assert_eq!(
+            after(&copilot, "--available-tools").as_deref(),
+            Some("web_fetch")
+        );
         assert!(!copilot.contains(&"--allow-all-tools".to_string()));
         let copilot_file = strings(&args(Cli::Copilot, &request(false), true));
-        assert_eq!(after(&copilot_file, "--available-tools").as_deref(), Some("view"));
+        assert_eq!(
+            after(&copilot_file, "--available-tools").as_deref(),
+            Some("view")
+        );
         assert!(!copilot_file.contains(&"--allow-all-urls".to_string()));
 
-        let model = Request { model: Some("m1"), ..request(true) };
-        assert_eq!(after(&strings(&args(Cli::Cursor, &model, true)), "--model").as_deref(), Some("m1"));
-        let empty = Request { model: Some(""), ..request(true) };
+        let model = Request {
+            model: Some("m1"),
+            ..request(true)
+        };
+        assert_eq!(
+            after(&strings(&args(Cli::Cursor, &model, true)), "--model").as_deref(),
+            Some("m1")
+        );
+        let empty = Request {
+            model: Some(""),
+            ..request(true)
+        };
         assert!(!strings(&args(Cli::Cursor, &empty, true)).contains(&"--model".to_string()));
     }
 
@@ -948,32 +1212,87 @@ mod tests {
     fn the_prompt_goes_on_stdin_through_a_cmd_shim() {
         assert!(prompt_on_stdin(Cli::Codex, Path::new("codex")));
         assert!(!prompt_on_stdin(Cli::Antigravity, Path::new("agy.exe")));
-        assert!(prompt_on_stdin(Cli::Gemini, Path::new(r"C:\npm\gemini.cmd")));
-        assert!(!prompt_on_stdin(Cli::Gemini, Path::new("/usr/local/bin/gemini")));
+        assert!(prompt_on_stdin(
+            Cli::Gemini,
+            Path::new(r"C:\npm\gemini.cmd")
+        ));
+        assert!(!prompt_on_stdin(
+            Cli::Gemini,
+            Path::new("/usr/local/bin/gemini")
+        ));
         assert!(prompt_on_stdin(Cli::Copilot, Path::new("copilot.CMD")));
     }
 
     #[test]
     fn answers_come_from_each_format() {
-        assert_eq!(parse(Cli::Cursor, b"warming up\n{\"result\":\"Yo\",\"is_error\":false}", b"", true).unwrap(), "Yo");
-        assert_eq!(parse(Cli::Gemini, br#"{"response":"Bonjour","stats":{}}"#, b"", true).unwrap(), "Bonjour");
-        assert_eq!(parse(Cli::Antigravity, br#"{"status":"SUCCESS","response":"Hey"}"#, b"", true).unwrap(), "Hey");
+        assert_eq!(
+            parse(
+                Cli::Cursor,
+                b"warming up\n{\"result\":\"Yo\",\"is_error\":false}",
+                b"",
+                true
+            )
+            .unwrap(),
+            "Yo"
+        );
+        assert_eq!(
+            parse(
+                Cli::Gemini,
+                br#"{"response":"Bonjour","stats":{}}"#,
+                b"",
+                true
+            )
+            .unwrap(),
+            "Bonjour"
+        );
+        assert_eq!(
+            parse(
+                Cli::Antigravity,
+                br#"{"status":"SUCCESS","response":"Hey"}"#,
+                b"",
+                true
+            )
+            .unwrap(),
+            "Hey"
+        );
         let events = b"{\"type\":\"thread.started\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"x\"}}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Final\"}}\n";
         assert_eq!(parse(Cli::Codex, events, b"", true).unwrap(), "Final");
-        assert_eq!(parse(Cli::Copilot, b"  The answer\n", b"", true).unwrap(), "The answer");
+        assert_eq!(
+            parse(Cli::Copilot, b"  The answer\n", b"", true).unwrap(),
+            "The answer"
+        );
     }
 
     #[test]
     fn failures_say_why_and_how_to_sign_in() {
         let quota = br#"{"error":{"type":"Error","message":"Quota exceeded"}}"#;
-        assert_eq!(parse(Cli::Gemini, b"", quota, false).unwrap_err(), "Quota exceeded");
+        assert_eq!(
+            parse(Cli::Gemini, b"", quota, false).unwrap_err(),
+            "Quota exceeded"
+        );
         let auth = br#"{"error":{"message":"Please set an Auth method in your settings.json"}}"#;
-        assert!(parse(Cli::Gemini, b"", auth, false).unwrap_err().ends_with("gemini"));
+        assert!(parse(Cli::Gemini, b"", auth, false)
+            .unwrap_err()
+            .ends_with("gemini"));
         let codex = br#"{"type":"error","message":"unexpected status 401 Unauthorized"}"#;
-        assert!(parse(Cli::Codex, codex, b"", false).unwrap_err().ends_with("codex login"));
+        assert!(parse(Cli::Codex, codex, b"", false)
+            .unwrap_err()
+            .ends_with("codex login"));
         let crash = b"\x1b[31mboom: model not found\x1b[0m\n";
-        assert_eq!(parse(Cli::Copilot, b"", crash, false).unwrap_err(), "Copilot CLI gave no answer. (boom: model not found)");
-        assert_eq!(parse(Cli::Cursor, br#"{"is_error":true,"result":"Usage limit"}"#, b"", false).unwrap_err(), "Usage limit");
+        assert_eq!(
+            parse(Cli::Copilot, b"", crash, false).unwrap_err(),
+            "Copilot CLI gave no answer. (boom: model not found)"
+        );
+        assert_eq!(
+            parse(
+                Cli::Cursor,
+                br#"{"is_error":true,"result":"Usage limit"}"#,
+                b"",
+                false
+            )
+            .unwrap_err(),
+            "Usage limit"
+        );
     }
 
     #[test]
@@ -982,33 +1301,68 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("notes.txt");
         std::fs::write(&path, "secret plan").unwrap();
-        let file = ChatContext::File { name: "notes.txt".into(), path: path.to_string_lossy().into_owned() };
+        let file = ChatContext::File {
+            name: "notes.txt".into(),
+            path: path.to_string_lossy().into_owned(),
+        };
         let p = chat_prompt(&[], true, Some(&file), "Sum it up");
-        assert!(p.starts_with(&format!("{}\n\n", chat::file_context_block("notes.txt", Some("secret plan")))) && p.ends_with("Sum it up"));
+        assert!(
+            p.starts_with(&format!(
+                "{}\n\n",
+                chat::file_context_block("notes.txt", Some("secret plan"))
+            )) && p.ends_with("Sum it up")
+        );
         assert!(!chat::plain_question(true, Some(&file), "Sum it up").contains("secret plan"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_capture_gives_claude_code_the_captures_folder_and_other_tools_only_a_note() {
-        let cap = ChatContext::Capture { name: "capture-1.png".into(), path: "C:\\x\\CoucouCaptures\\capture-1.png".into() };
+        let cap = ChatContext::Capture {
+            name: "capture-1.png".into(),
+            path: "C:\\x\\CoucouCaptures\\capture-1.png".into(),
+        };
         // Claude Code reads the image itself, from the captures folder only, on any turn.
-        assert_eq!(claude_read_dir(true, Some(&cap)), Some(crate::capture::captures_dir()));
-        assert_eq!(claude_read_dir(false, Some(&cap)), Some(crate::capture::captures_dir()));
+        assert_eq!(
+            claude_read_dir(true, Some(&cap)),
+            Some(crate::capture::captures_dir())
+        );
+        assert_eq!(
+            claude_read_dir(false, Some(&cap)),
+            Some(crate::capture::captures_dir())
+        );
         // A dropped file keeps its inbox and first-turn rule; a window reads nothing.
-        let file = ChatContext::File { name: "a.txt".into(), path: "x".into() };
-        assert_eq!(claude_read_dir(true, Some(&file)), Some(crate::files::inbox_dir()));
+        let file = ChatContext::File {
+            name: "a.txt".into(),
+            path: "x".into(),
+        };
+        assert_eq!(
+            claude_read_dir(true, Some(&file)),
+            Some(crate::files::inbox_dir())
+        );
         assert_eq!(claude_read_dir(false, Some(&file)), None);
-        let win = ChatContext::Window { app_name: "Code".into(), title: "x".into(), url: None };
+        let win = ChatContext::Window {
+            app_name: "Code".into(),
+            title: "x".into(),
+            url: None,
+        };
         assert_eq!(claude_read_dir(true, Some(&win)), None);
         assert_eq!(claude_read_dir(true, None), None);
         // The other tools hear that a capture exists, with no path and no bytes.
         let p = chat_prompt(&[], false, Some(&cap), "What is this?");
-        assert!(p.contains("kind: screen_capture") && p.contains("capture-1.png") && p.contains(chat::CAPTURE_NOT_READ), "{p}");
+        assert!(
+            p.contains("kind: screen_capture")
+                && p.contains("capture-1.png")
+                && p.contains(chat::CAPTURE_NOT_READ),
+            "{p}"
+        );
         assert!(!p.contains("CoucouCaptures") && p.ends_with("What is this?"));
         // The claude prompt carries the path so Read can open it.
         let c = claude_code::chat_prompt(&[], false, Some(&cap), "What is this?");
-        assert!(c.contains("CoucouCaptures") && c.ends_with("What is this?"), "{c}");
+        assert!(
+            c.contains("CoucouCaptures") && c.ends_with("What is this?"),
+            "{c}"
+        );
     }
 
     #[test]

@@ -103,10 +103,15 @@ mod real {
                             }
                         })
                         .ok();
-                    *running = Some(Running { tx, _listener: listener });
+                    *running = Some(Running {
+                        tx,
+                        _listener: listener,
+                    });
                     crate::log::line("clique através da ilha: Ctrl+Alt ligado".to_string());
                 }
-                Err(err) => crate::log::line(format!("clique através da ilha: as teclas não podem ser vigiadas: {err}")),
+                Err(err) => crate::log::line(format!(
+                    "clique através da ilha: as teclas não podem ser vigiadas: {err}"
+                )),
             }
         } else if !on {
             if let Some(r) = running.take() {

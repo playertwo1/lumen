@@ -69,7 +69,10 @@ pub fn sync(app: &AppHandle) {
             let stop = Arc::new(AtomicBool::new(false));
             let app2 = app.clone();
             let stop2 = stop.clone();
-            std::thread::Builder::new().name("coucou-voice".into()).spawn(move || run(app2, stop2)).ok();
+            std::thread::Builder::new()
+                .name("coucou-voice".into())
+                .spawn(move || run(app2, stop2))
+                .ok();
             *running = Some(Running { stop });
             speech::preload();
             crate::log::line("voice: « OK Coucou » listening");
@@ -78,7 +81,8 @@ pub fn sync(app: &AppHandle) {
             if let Some(r) = running.take() {
                 r.stop.store(true, Ordering::Relaxed);
             }
-            let dictation = crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.enabled);
+            let dictation =
+                crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.enabled);
             if !dictation && !crate::notes::is_recording(app) {
                 speech::unload();
             }
@@ -146,7 +150,9 @@ fn parar_fala(app: &AppHandle) -> bool {
 /// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
 /// o cartão em espera expira sem executar). Devolve se havia algo a parar.
 pub fn parar(app: &AppHandle) -> bool {
-    let ferramenta = app.try_state::<crate::mochi::MochiRuntime>().is_some_and(|r| r.cancel_execution(Some(app)));
+    let ferramenta = app
+        .try_state::<crate::mochi::MochiRuntime>()
+        .is_some_and(|r| r.cancel_execution(Some(app)));
     let fala = parar_fala(app);
     let escuta = command::parar_escuta();
     let algo = ferramenta || fala || escuta;
@@ -193,11 +199,16 @@ fn should_process_voice(paused: bool, dictating: bool, recording: bool) -> bool 
 }
 
 fn run(app: AppHandle, stop: Arc<AtomicBool>) {
-    let mic = crate::flow::get(&app).map(|f| f.store.lock().unwrap().prefs.mic.clone()).unwrap_or_default();
+    let mic = crate::flow::get(&app)
+        .map(|f| f.store.lock().unwrap().prefs.mic.clone())
+        .unwrap_or_default();
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
-    let capture = audio::Capture::start(audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) }), move |s| {
-        let _ = tx.send(s.to_vec());
-    });
+    let capture = audio::Capture::start(
+        audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) }),
+        move |s| {
+            let _ = tx.send(s.to_vec());
+        },
+    );
     let mut capture = match capture {
         Ok(c) => c,
         Err(err) => {
@@ -213,7 +224,8 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
     let mut hide_at: Option<Instant> = None;
     // Silence for the question that follows « OK Coucou » (flow/hush.rs).
     let mut hush: Option<crate::flow::hush::Guard> = None;
-    let quiet = || crate::flow::get(&app).is_some_and(|f| f.store.lock().unwrap().prefs.mute_others);
+    let quiet =
+        || crate::flow::get(&app).is_some_and(|f| f.store.lock().unwrap().prefs.mute_others);
     while !stop.load(Ordering::Relaxed) {
         // Listening for a question or an answer: the other apps are quiet.
         let asking = matches!(mode, Mode::Command { .. } | Mode::FollowUp { .. });
@@ -242,7 +254,11 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             _ => {}
         }
         // Ditado, reunião ou pausa rápida silenciam o microfone do assistente.
-        let processing = should_process_voice(is_paused(), pill::dictating(&app), crate::notes::is_recording(&app));
+        let processing = should_process_voice(
+            is_paused(),
+            pill::dictating(&app),
+            crate::notes::is_recording(&app),
+        );
         if processing != mic_on {
             mic_on = processing;
             mic_aberto(&app, mic_on);
@@ -260,7 +276,10 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             if segment.len() < speech::SAMPLE_RATE as usize * 35 / 100 {
                 continue;
             }
-            let Some(heard) = speech::transcribe(&segment).map(|t| t.text.trim().to_string()) else { continue };
+            let Some(heard) = speech::transcribe(&segment).map(|t| t.text.trim().to_string())
+            else {
+                continue;
+            };
             if heard.is_empty() {
                 continue;
             }
@@ -272,8 +291,18 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                         if crate::flow::text::word_count(&rest) >= 2 {
                             Some(rest)
                         } else {
-                            show(&app, Some(VoiceView { phase: "listening".into(), heard: rest.clone(), answer: String::new() }));
-                            mode = Mode::Command { text: rest, until: now + Duration::from_secs(7) };
+                            show(
+                                &app,
+                                Some(VoiceView {
+                                    phase: "listening".into(),
+                                    heard: rest.clone(),
+                                    answer: String::new(),
+                                }),
+                            );
+                            mode = Mode::Command {
+                                text: rest,
+                                until: now + Duration::from_secs(7),
+                            };
                             // A question may come with pauses in it.
                             vad.hangover = 40;
                             None
@@ -295,29 +324,66 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 show(&app, None);
                 continue;
             }
-            show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
-            let via_chat = crate::flow::get(&app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
-            let reply = if via_chat { Some(via_chat::pedir(&app, &question)) } else { brain.respond(&app, &question) };
+            show(
+                &app,
+                Some(VoiceView {
+                    phase: "thinking".into(),
+                    heard: question.clone(),
+                    answer: String::new(),
+                }),
+            );
+            let via_chat = crate::flow::get(&app)
+                .is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
+            let reply = if via_chat {
+                Some(via_chat::pedir(&app, &question))
+            } else {
+                brain.respond(&app, &question)
+            };
             let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
             if answer.is_empty() {
                 let done = reply.is_some_and(|r| r.acted);
-                show(&app, Some(VoiceView {
-                    phase: "speaking".into(),
-                    heard: question,
-                    answer: if done { "✓".into() } else { crate::i18n::t("Coucou couldn't answer: check your Claude key in Notch → Chat.") },
-                }));
+                show(
+                    &app,
+                    Some(VoiceView {
+                        phase: "speaking".into(),
+                        heard: question,
+                        answer: if done {
+                            "✓".into()
+                        } else {
+                            crate::i18n::t(
+                                "Coucou couldn't answer: check your Claude key in Notch → Chat.",
+                            )
+                        },
+                    }),
+                );
                 hide_at = Some(Instant::now() + Duration::from_secs(5));
                 continue;
             }
-            show(&app, Some(VoiceView { phase: "speaking".into(), heard: question.clone(), answer: answer.clone() }));
+            show(
+                &app,
+                Some(VoiceView {
+                    phase: "speaking".into(),
+                    heard: question.clone(),
+                    answer: answer.clone(),
+                }),
+            );
             speak(&app, &answer);
             vad.reset();
             // Drop what the microphone heard of Coucou's own voice.
             while rx.try_recv().is_ok() {}
             if answer.trim_end().ends_with('?') {
-                mode = Mode::FollowUp { until: Instant::now() + Duration::from_secs(8) };
+                mode = Mode::FollowUp {
+                    until: Instant::now() + Duration::from_secs(8),
+                };
                 vad.hangover = 40;
-                show(&app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer }));
+                show(
+                    &app,
+                    Some(VoiceView {
+                        phase: "listening".into(),
+                        heard: String::new(),
+                        answer,
+                    }),
+                );
             } else {
                 hide_at = Some(Instant::now() + Duration::from_secs(6));
             }
@@ -353,12 +419,26 @@ fn speak(app: &AppHandle, text: &str) {
         std::thread::sleep(Duration::from_millis(1500));
         return;
     }
-    let audio = if output == "elevenlabs" { elevenlabs(text, &gender).map(|mp3| base64(&mp3)) } else { None };
+    let audio = if output == "elevenlabs" {
+        elevenlabs(text, &gender).map(|mp3| base64(&mp3))
+    } else {
+        None
+    };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
     falando().lock().unwrap().push(id);
-    let _ = app.emit_to(pill::LABEL, "voice-say", Say { id, text: text.into(), lang: wake::speech_lang(text), audio, gender });
+    let _ = app.emit_to(
+        pill::LABEL,
+        "voice-say",
+        Say {
+            id,
+            text: text.into(),
+            lang: wake::speech_lang(text),
+            audio,
+            gender,
+        },
+    );
     let words = crate::flow::text::word_count(text) as u64;
     let _ = rx.recv_timeout(Duration::from_millis(4000 + words * 600));
     pending().lock().unwrap().remove(&id);
@@ -375,7 +455,12 @@ pub fn voice_done(id: u64, text: Option<String>) {
 
 /// O texto de uma fala do Lumen como vai ser dito: sem caracteres de controle e com no máximo 400 caracteres.
 fn texto_da_fala(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(400).collect::<String>().trim().to_string()
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(400)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// A fala do Lumen só fala com a voz livre: sem outra voz em ação, sem o ditado e sem o Anotador gravando
@@ -390,10 +475,18 @@ fn pode_falar_fala(ativo: bool, ditando: bool, gravando: bool) -> bool {
 #[tauri::command]
 pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
     let text = texto_da_fala(&text);
-    if text.is_empty() || !pode_falar_fala(ativo(), pill::dictating(&app), crate::notes::is_recording(&app)) {
+    if text.is_empty()
+        || !pode_falar_fala(
+            ativo(),
+            pill::dictating(&app),
+            crate::notes::is_recording(&app),
+        )
+    {
         return false;
     }
-    tauri::async_runtime::spawn_blocking(move || speak(&app, &text)).await.is_ok()
+    tauri::async_runtime::spawn_blocking(move || speak(&app, &text))
+        .await
+        .is_ok()
 }
 
 /// Where the webview has no voice (WebKitGTK often): speech-dispatcher or
@@ -436,11 +529,24 @@ pub async fn voice_say_native(text: String, lang: Option<String>) -> bool {
 fn elevenlabs(text: &str, gender: &str) -> Option<Vec<u8>> {
     let key = crate::secrets::get("elevenlabs-api-key")?;
     tauri::async_runtime::block_on(async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().ok()?;
-        let voices: Value = client.get("https://api.elevenlabs.io/v1/voices").header("xi-api-key", &key).send().await.ok()?.json().await.ok()?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .ok()?;
+        let voices: Value = client
+            .get("https://api.elevenlabs.io/v1/voices")
+            .header("xi-api-key", &key)
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
         let voice = pick_voice(voices["voices"].as_array()?, gender)?;
         let response = client
-            .post(format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"))
+            .post(format!(
+                "https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"
+            ))
             .header("xi-api-key", &key)
             .header("accept", "audio/mpeg")
             .json(&json!({ "text": text, "model_id": "eleven_flash_v2_5" }))
@@ -465,12 +571,37 @@ pub fn pick_voice(voices: &[Value], gender: &str) -> Option<String> {
             return lang.starts_with("en");
         }
         let accent = label(v, "accent");
-        accent.is_empty() || ["american", "british", "australian", "irish", "english", "us", "uk"].iter().any(|a| accent.contains(a))
+        accent.is_empty()
+            || [
+                "american",
+                "british",
+                "australian",
+                "irish",
+                "english",
+                "us",
+                "uk",
+            ]
+            .iter()
+            .any(|a| accent.contains(a))
     };
-    let of_gender: Vec<&Value> = voices.iter().filter(|v| label(v, "gender") == gender).collect();
+    let of_gender: Vec<&Value> = voices
+        .iter()
+        .filter(|v| label(v, "gender") == gender)
+        .collect();
     let english_ones: Vec<&&Value> = of_gender.iter().filter(|v| english(v)).collect();
-    let young = if gender == "male" { english_ones.iter().find(|v| label(v, "age").contains("young")).copied() } else { None };
-    let v = young.or_else(|| english_ones.first().copied()).copied().or_else(|| of_gender.first().copied()).or_else(|| voices.first())?;
+    let young = if gender == "male" {
+        english_ones
+            .iter()
+            .find(|v| label(v, "age").contains("young"))
+            .copied()
+    } else {
+        None
+    };
+    let v = young
+        .or_else(|| english_ones.first().copied())
+        .copied()
+        .or_else(|| of_gender.first().copied())
+        .or_else(|| voices.first())?;
     v["voice_id"].as_str().map(String::from)
 }
 
@@ -478,12 +609,24 @@ fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -495,7 +638,11 @@ pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "voice-ask", json!({ "id": id, "kind": kind, "input": input }));
+    let _ = app.emit_to(
+        crate::island::WINDOW_LABEL,
+        "voice-ask",
+        json!({ "id": id, "kind": kind, "input": input }),
+    );
     let answer = rx.recv_timeout(Duration::from_secs(5)).ok();
     pending().lock().unwrap().remove(&id);
     answer
@@ -505,11 +652,15 @@ pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
 pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
     match name {
         "pills" => {
-            let answer = ask_island(app, "pills", input.clone()).unwrap_or_else(|| "the island did not answer".into());
+            let answer = ask_island(app, "pills", input.clone())
+                .unwrap_or_else(|| "the island did not answer".into());
             let acted = input["action"].as_str() != Some("list") && !answer.contains("unknown");
             (answer, acted)
         }
-        "service_info" => (ask_island(app, "info", json!({})).unwrap_or_else(|| "no data".into()), false),
+        "service_info" => (
+            ask_island(app, "info", json!({})).unwrap_or_else(|| "no data".into()),
+            false,
+        ),
         "music" => music(app, input),
         "open_app" => open_app(input["name"].as_str().unwrap_or("")),
         "prepare_email" => {
@@ -520,7 +671,9 @@ pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
             let enc = |s: &str| -> String {
                 s.bytes()
                     .map(|b| match b {
-                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                            (b as char).to_string()
+                        }
                         _ => format!("%{b:02X}"),
                     })
                     .collect()
@@ -544,24 +697,46 @@ fn music(app: &AppHandle, input: &Value) -> (String, bool) {
         "play_pause" => ("playPause", None),
         "next" => ("next", None),
         "previous" => ("previous", None),
-        "set_volume" => ("volume", Some(input["volume"].as_f64().unwrap_or(50.0).clamp(0.0, 100.0))),
+        "set_volume" => (
+            "volume",
+            Some(input["volume"].as_f64().unwrap_or(50.0).clamp(0.0, 100.0)),
+        ),
         "search" => {
             let q = input["query"].as_str().unwrap_or("").trim();
             if q.is_empty() {
                 return ("missing query".into(), false);
             }
-            let encoded: String = q.chars().map(|c| if c.is_alphanumeric() { c.to_string() } else { "%20".into() }).collect();
+            let encoded: String = q
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() {
+                        c.to_string()
+                    } else {
+                        "%20".into()
+                    }
+                })
+                .collect();
             crate::platform::open_url(&format!("spotify:search:{encoded}"));
-            return (format!("Spotify opened on a search for {q}: the user picks what to play."), true);
+            return (
+                format!("Spotify opened on a search for {q}: the user picks what to play."),
+                true,
+            );
         }
         _ => return ("unknown action".into(), false),
     };
     let app2 = app.clone();
-    let done = tauri::async_runtime::block_on(crate::spotify::spotify_control(app2, control.into(), value));
+    let done = tauri::async_runtime::block_on(crate::spotify::spotify_control(
+        app2,
+        control.into(),
+        value,
+    ));
     if done {
         ("done".into(), true)
     } else {
-        ("Spotify is not running or not playing: tell the user to open it.".into(), false)
+        (
+            "Spotify is not running or not playing: tell the user to open it.".into(),
+            false,
+        )
     }
 }
 
@@ -600,12 +775,17 @@ pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut stack = start_menu_roots();
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             let path = e.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+            } else if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+            {
                 found.push(path);
             }
         }
@@ -618,48 +798,89 @@ fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
     let mut best: Option<(usize, std::path::PathBuf)> = None;
     for path in start_menu_shortcuts() {
         let stem = wake::normalize(&path.file_stem().unwrap_or_default().to_string_lossy());
-        let score = if stem == wanted { 0 } else if stem.starts_with(wanted) { 1 } else if stem.contains(wanted) { 2 } else { continue };
-        if best.as_ref().is_none_or(|(s, p)| score < *s || (score == *s && path.as_os_str().len() < p.as_os_str().len())) {
+        let score = if stem == wanted {
+            0
+        } else if stem.starts_with(wanted) {
+            1
+        } else if stem.contains(wanted) {
+            2
+        } else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(s, p)| {
+            score < *s || (score == *s && path.as_os_str().len() < p.as_os_str().len())
+        }) {
             best = Some((score, path));
         }
     }
     let (_, path) = best?;
     let label = path.file_stem()?.to_string_lossy().to_string();
-    Some((label, Box::new(move || crate::platform::reveal_folder(&path.to_string_lossy()))))
+    Some((
+        label,
+        Box::new(move || crate::platform::reveal_folder(&path.to_string_lossy())),
+    ))
 }
 
 #[cfg(target_os = "linux")]
 fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut dirs = vec![std::path::PathBuf::from("/usr/share/applications"), std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications")];
+    let mut dirs = vec![
+        std::path::PathBuf::from("/usr/share/applications"),
+        std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+    ];
     dirs.push(crate::platform::home_dir().join(".local/share/applications"));
     dirs.push(crate::platform::home_dir().join(".local/share/flatpak/exports/share/applications"));
     let mut best: Option<(usize, String, String)> = None;
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             let path = e.path();
             if path.extension().is_none_or(|x| x != "desktop") {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             if text.lines().any(|l| l.trim() == "NoDisplay=true") {
                 continue;
             }
-            let Some(app_name) = text.lines().find_map(|l| l.strip_prefix("Name=")).map(str::trim) else { continue };
+            let Some(app_name) = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Name="))
+                .map(str::trim)
+            else {
+                continue;
+            };
             let n = wake::normalize(app_name);
-            let score = if n == wanted { 0 } else if n.starts_with(wanted) { 1 } else if n.contains(wanted) { 2 } else { continue };
-            let id = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let score = if n == wanted {
+                0
+            } else if n.starts_with(wanted) {
+                1
+            } else if n.contains(wanted) {
+                2
+            } else {
+                continue;
+            };
+            let id = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
                 best = Some((score, app_name.to_string(), id));
             }
         }
     }
     let (_, label, id) = best?;
-    Some((label, Box::new(move || {
-        let mut cmd = std::process::Command::new("gtk-launch");
-        cmd.arg(&id);
-        let _ = crate::platform::no_console(&mut cmd).spawn();
-    })))
+    Some((
+        label,
+        Box::new(move || {
+            let mut cmd = std::process::Command::new("gtk-launch");
+            cmd.arg(&id);
+            let _ = crate::platform::no_console(&mut cmd).spawn();
+        }),
+    ))
 }
 
 #[cfg(test)]
@@ -670,13 +891,22 @@ mod tests {
     fn a_fala_do_lumen_nao_fala_com_o_microfone_em_uso() {
         assert!(pode_falar_fala(false, false, false));
         assert!(!pode_falar_fala(true, false, false), "outra voz em ação");
-        assert!(!pode_falar_fala(false, true, false), "o ditado está com o microfone");
-        assert!(!pode_falar_fala(false, false, true), "o Anotador está gravando");
+        assert!(
+            !pode_falar_fala(false, true, false),
+            "o ditado está com o microfone"
+        );
+        assert!(
+            !pode_falar_fala(false, false, true),
+            "o Anotador está gravando"
+        );
     }
 
     #[test]
     fn a_fala_is_said_without_control_characters_and_at_most_400_characters() {
-        assert_eq!(texto_da_fala("  Bom dia!\nÀs 10:00, Revisão.\t "), "Bom dia! Às 10:00, Revisão.");
+        assert_eq!(
+            texto_da_fala("  Bom dia!\nÀs 10:00, Revisão.\t "),
+            "Bom dia! Às 10:00, Revisão."
+        );
         assert_eq!(texto_da_fala(&"á".repeat(500)).chars().count(), 400);
         assert_eq!(texto_da_fala("\n\t"), "");
     }
@@ -691,12 +921,15 @@ mod tests {
 
     #[test]
     fn the_voice_is_picked_like_on_the_mac() {
-        let voices: Vec<Value> = serde_json::from_str(r#"[
+        let voices: Vec<Value> = serde_json::from_str(
+            r#"[
             {"voice_id":"a","labels":{"gender":"male","accent":"american","age":"middle aged"}},
             {"voice_id":"b","labels":{"gender":"male","accent":"british","age":"young"}},
             {"voice_id":"c","labels":{"gender":"female","accent":"american"}},
             {"voice_id":"d","labels":{"gender":"female","language":"fr"}}
-        ]"#).unwrap();
+        ]"#,
+        )
+        .unwrap();
         assert_eq!(pick_voice(&voices, "male").as_deref(), Some("b"));
         assert_eq!(pick_voice(&voices, "female").as_deref(), Some("c"));
         assert_eq!(pick_voice(&[], "female"), None);
@@ -715,10 +948,16 @@ mod tests {
         let paradas = soltar_falas();
 
         assert_eq!(paradas, vec![a, b]);
-        assert!(falando().lock().unwrap().is_empty(), "nenhuma leitura continua em andamento");
+        assert!(
+            falando().lock().unwrap().is_empty(),
+            "nenhuma leitura continua em andamento"
+        );
         assert_eq!(rx_a.try_recv().unwrap(), "", "quem esperava a fala é solto");
         assert_eq!(rx_b.try_recv().unwrap(), "");
-        assert!(soltar_falas().is_empty(), "parar de novo não acha mais nada");
+        assert!(
+            soltar_falas().is_empty(),
+            "parar de novo não acha mais nada"
+        );
     }
 
     #[test]
@@ -739,7 +978,10 @@ mod with_models {
         let path = std::env::var("COUCOU_TEST_WAKE_WAV").expect("COUCOU_TEST_WAKE_WAV");
         let bytes = std::fs::read(&path).unwrap();
         let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
-        let pcm: Vec<f32> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let pcm: Vec<f32> = bytes[44..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+            .collect();
         let mut r = crate::speech::audio::Resampler::new(rate);
         let mut samples = Vec::new();
         r.process(&pcm, &mut samples);
@@ -753,6 +995,8 @@ mod with_models {
             }
         }
         println!("{heard:?}");
-        assert!(heard.iter().any(|h| h.as_deref().is_some_and(|q| !q.is_empty())));
+        assert!(heard
+            .iter()
+            .any(|h| h.as_deref().is_some_and(|q| !q.is_empty())));
     }
 }

@@ -11,8 +11,8 @@
 pub mod agente;
 pub mod cleanup;
 pub mod hush;
-pub mod logic;
 mod live_preview;
+pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
@@ -27,10 +27,10 @@ pub mod os;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 
+use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use crate::sync_ext::LockExt;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -68,12 +68,19 @@ pub struct Flow {
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
 fn own_shortcuts() -> Vec<(&'static str, &'static [&'static str])> {
-    vec![("Controle do PC", agente::CODES), ("clicar através da ilha", &crate::click_hold::CODES)]
+    vec![
+        ("Controle do PC", agente::CODES),
+        ("clicar através da ilha", &crate::click_hold::CODES),
+    ]
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
 fn effective_cancel_key(prefs: &Prefs) -> String {
-    logic::effective_cancel_key(&prefs.cancel_key, &prefs.key.codes(&prefs.key_combo), &own_shortcuts())
+    logic::effective_cancel_key(
+        &prefs.cancel_key,
+        &prefs.key.codes(&prefs.key_combo),
+        &own_shortcuts(),
+    )
 }
 
 fn apply_cancel_key(prefs: &Prefs) {
@@ -118,8 +125,17 @@ pub fn display_name(stem: &str) -> String {
 pub fn is_shell(id: &str) -> bool {
     matches!(
         id,
-        "explorer" | "applicationframehost" | "textinputhost" | "shellexperiencehost" | "searchhost"
-            | "startmenuexperiencehost" | "lockapp" | "coucou" | "gnome-shell" | "plasmashell" | "xfdesktop"
+        "explorer"
+            | "applicationframehost"
+            | "textinputhost"
+            | "shellexperiencehost"
+            | "searchhost"
+            | "startmenuexperiencehost"
+            | "lockapp"
+            | "coucou"
+            | "gnome-shell"
+            | "plasmashell"
+            | "xfdesktop"
     )
 }
 
@@ -141,7 +157,11 @@ fn is_terminal(id: &str) -> bool {
 pub fn setup(app: &AppHandle) {
     // Sound left muted by a Coucou that quit while listening comes back.
     hush::setup();
-    let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None), epoch: logic::CancelEpoch::default() });
+    let flow = Arc::new(Flow {
+        store: Mutex::new(Store::load()),
+        running: Mutex::new(None),
+        epoch: logic::CancelEpoch::default(),
+    });
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
@@ -170,7 +190,10 @@ fn key_id(key: logic::FlowKey, combo: &[String]) -> String {
     if key == logic::FlowKey::Custom {
         return format!("custom:{}", key.codes(combo).join("+"));
     }
-    serde_json::to_value(key).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+    serde_json::to_value(key)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
 }
 
 fn enable(app: &AppHandle, flow: &Arc<Flow>) {
@@ -190,9 +213,13 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
             }
         },
         #[cfg(target_os = "linux")]
-        Err("wayland") => wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>),
+        Err("wayland") => {
+            wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>)
+        }
         Err(why) => {
-            crate::log::line(format!("flow: no key on this desktop ({why}); the pill's buttons still work"));
+            crate::log::line(format!(
+                "flow: no key on this desktop ({why}); the pill's buttons still work"
+            ));
             None
         }
     };
@@ -202,11 +229,17 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
         .name("coucou-flow".into())
         .spawn(move || run(app2, flow2, rx))
         .ok();
-    *running = Some(Running { tx, _listener: listener });
+    *running = Some(Running {
+        tx,
+        _listener: listener,
+    });
     drop(running);
     // No preload here: this runs at every start, and Whisper holds ~1 GB. Holding the key loads it (run()).
     pill::update(app, |s| s.enabled = true);
-    crate::log::line(format!("flow dictation on ({})", prefs.key.label(&prefs.key_combo)));
+    crate::log::line(format!(
+        "flow dictation on ({})",
+        prefs.key.label(&prefs.key_combo)
+    ));
 }
 
 fn disable(app: &AppHandle, flow: &Arc<Flow>) {
@@ -370,12 +403,22 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         }
         // Ten minutes heard: the dictation ends there and is written out, with a notice,
         // instead of listening on while nothing more is kept.
-        if listening.as_ref().is_some_and(|l| take_is_full(l.take.lock_or_recover().samples.len())) {
+        if listening
+            .as_ref()
+            .is_some_and(|l| take_is_full(l.take.lock_or_recover().samples.len()))
+        {
             logic.reset();
             if let Some(l) = listening.take() {
                 finish(&app, &flow, l, pending.clone());
             }
-            pill::announce(&app, "mic", "#F7B32B", "O ditado chegou ao limite de 10 minutos e foi encerrado.".into(), None, 8);
+            pill::announce(
+                &app,
+                "mic",
+                "#F7B32B",
+                "O ditado chegou ao limite de 10 minutos e foi encerrado.".into(),
+                None,
+                8,
+            );
         }
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &mut listening {
@@ -426,7 +469,11 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
-        (DictationProfile::from_pref(&store.prefs.speech_model), store.prefs.mic.clone(), store.prefs.boost_quiet)
+        (
+            DictationProfile::from_pref(&store.prefs.speech_model),
+            store.prefs.mic.clone(),
+            store.prefs.boost_quiet,
+        )
     };
     if !speech::profile_ready(profile) {
         crate::log::line("flow: no voice model to listen with");
@@ -465,11 +512,24 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             });
             let (quiet, preview) = {
                 let store = flow.store.lock_or_recover();
-                (store.prefs.mute_others, cfg!(windows) && store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden)
+                (
+                    store.prefs.mute_others,
+                    cfg!(windows)
+                        && store.prefs.live_preview
+                        && store.prefs.edge != store::Edge::Hidden,
+                )
             };
             Some(Listening {
-                capture, _hush: hush::hush(quiet), take, started: Instant::now(), app: app_front, window: window_front,
-                preloaded: false, profile, boost, preview: preview.then(|| live_preview::Preview::new(profile, boost)),
+                capture,
+                _hush: hush::hush(quiet),
+                take,
+                started: Instant::now(),
+                app: app_front,
+                window: window_front,
+                preloaded: false,
+                profile,
+                boost,
+                preview: preview.then(|| live_preview::Preview::new(profile, boost)),
             })
         }
         Err(err) => {
@@ -533,7 +593,17 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let token = flow.epoch.token();
     pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = process(&app, &flow, &samples, front.as_ref(), window, seconds, profile, boost, token);
+        let result = process(
+            &app,
+            &flow,
+            &samples,
+            front.as_ref(),
+            window,
+            seconds,
+            profile,
+            boost,
+            token,
+        );
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
         }
@@ -553,13 +623,31 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
-fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(String, String)>, window: Option<u64>, seconds: f64, profile: DictationProfile, boost: bool, token: u64) -> Result<(), String> {
+fn process(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    samples: &[f32],
+    front: Option<&(String, String)>,
+    window: Option<u64>,
+    seconds: f64,
+    profile: DictationProfile,
+    boost: bool,
+    token: u64,
+) -> Result<(), String> {
     let started = Instant::now();
     // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
     let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
     let samples = boosted.as_deref().unwrap_or(samples);
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
-        pill::announce(app, "download", "#3B9EFF", "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento.".into(), None, 8);
+        pill::announce(
+            app,
+            "download",
+            "#3B9EFF",
+            "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento."
+                .into(),
+            None,
+            8,
+        );
         return Err("the voice model is not loaded".into());
     };
     // Cancelled while the model was writing: the late text is dropped, with no notice.
@@ -569,32 +657,69 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     }
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
-        pill::announce(app, "mic", "#F7B32B", "Não entendi nada. Fale mais perto do microfone.".into(), None, 6);
+        pill::announce(
+            app,
+            "mic",
+            "#F7B32B",
+            "Não entendi nada. Fale mais perto do microfone.".into(),
+            None,
+            6,
+        );
         return Ok(());
     }
     let (prepared, style, cleanup, engine, words, key, keep_dictated) = {
         let store = flow.store.lock_or_recover();
         let app_id = front.map(|(id, _)| id.as_str());
-        (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.prefs.cleanup_engine, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo), store.prefs.keep_dictated_copied)
+        (
+            store.prepare(&raw),
+            store.style_for(app_id),
+            store.prefs.cleanup,
+            store.prefs.cleanup_engine,
+            store.words.words.clone(),
+            store.prefs.key.codes(&store.prefs.key_combo),
+            store.prefs.keep_dictated_copied,
+        )
     };
     let mut written = prepared.text.clone();
     if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         let app_name = front.map(|(_, n)| n.clone());
-        let settings = app.state::<crate::Shared>().settings.lock_or_recover().clone();
-        let cleaned = tauri::async_runtime::block_on(cleanup::clean(&prepared.text, style, app_name.as_deref(), &words, engine, &settings));
+        let settings = app
+            .state::<crate::Shared>()
+            .settings
+            .lock_or_recover()
+            .clone();
+        let cleaned = tauri::async_runtime::block_on(cleanup::clean(
+            &prepared.text,
+            style,
+            app_name.as_deref(),
+            &words,
+            engine,
+            &settings,
+        ));
         if text::keeps_marks(&cleaned, &prepared.snippets) {
             written = cleaned;
         }
     }
     let final_text = text::finish(&written, &prepared.snippets);
-    crate::log::line(format!("flow: {} words in {:?}", text::word_count(&final_text), started.elapsed()));
+    crate::log::line(format!(
+        "flow: {} words in {:?}",
+        text::word_count(&final_text),
+        started.elapsed()
+    ));
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
     let target = front.map(|(id, _)| id.as_str());
     let cancelled = || !flow.epoch.is_live(token);
     let (delivery, restore) = paste::deliver_ex(
-        &mut paste::SystemEnv { keys: &key, cancelled: Some(&cancelled) },
-        &final_text, terminal, target, window, keep_dictated,
+        &mut paste::SystemEnv {
+            keys: &key,
+            cancelled: Some(&cancelled),
+        },
+        &final_text,
+        terminal,
+        target,
+        window,
+        keep_dictated,
     );
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste {delivery:?} {restore:?}"));
@@ -609,7 +734,13 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     };
     let entry = {
         let mut store = flow.store.lock_or_recover();
-        store.record(&final_text, front.map(|(_, n)| n.as_str()), seconds, store::today(), store::now_ms())
+        store.record(
+            &final_text,
+            front.map(|(_, n)| n.as_str()),
+            seconds,
+            store::today(),
+            store::now_ms(),
+        )
     };
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
     match outcome {
@@ -645,7 +776,9 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
 
 /// "Paste again": the last dictation, in the app in front now.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else { return };
+    let Some(text) = flow.store.lock_or_recover().last_text() else {
+        return;
+    };
     let front = os::foreground_app();
     let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
     if paste::paste(&text, terminal) == paste::Outcome::Pasted {
@@ -748,7 +881,9 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
 #[tauri::command]
 pub fn flow_check_cancel_key(flow: State<Arc<Flow>>, code: String) -> Option<String> {
     let prefs = flow.store.lock_or_recover().prefs.clone();
-    logic::validate_cancel_key(&code, &prefs.key.codes(&prefs.key_combo), &own_shortcuts()).err().map(|e| e.message())
+    logic::validate_cancel_key(&code, &prefs.key.codes(&prefs.key_combo), &own_shortcuts())
+        .err()
+        .map(|e| e.message())
 }
 
 #[tauri::command]
@@ -863,9 +998,14 @@ pub struct RunningApp {
 
 #[tauri::command]
 pub async fn flow_running_apps() -> Vec<RunningApp> {
-    tauri::async_runtime::spawn_blocking(|| os::running_apps().into_iter().map(|(id, name)| RunningApp { id, name }).collect())
-        .await
-        .unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(|| {
+        os::running_apps()
+            .into_iter()
+            .map(|(id, name)| RunningApp { id, name })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -931,7 +1071,9 @@ pub fn pill_drag_start(app: AppHandle, grab_x: f64, grab_y: f64) {
 /// The pill was let go: it sticks to the nearest edge, and stays there next time.
 #[tauri::command]
 pub fn pill_drag_end(app: AppHandle, flow: State<Arc<Flow>>) {
-    let Some((edge, offset)) = pill::drag_end(&app) else { return };
+    let Some((edge, offset)) = pill::drag_end(&app) else {
+        return;
+    };
     let prefs = {
         let mut store = flow.store.lock_or_recover();
         store.prefs.edge = edge;
@@ -965,7 +1107,9 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "hub" => crate::show_hub(&app, None),
         "announcement" | "dismiss" => {
             let state = pill::get(&app).map(|p| p.state());
-            let current = state.and_then(|s| s.announcement).filter(|a| Some(a.id) == id);
+            let current = state
+                .and_then(|s| s.announcement)
+                .filter(|a| Some(a.id) == id);
             if let Some(a) = current {
                 pill::dismiss(&app, a.id);
                 if action == "announcement" {

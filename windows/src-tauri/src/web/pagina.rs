@@ -67,7 +67,10 @@ pub struct Elem {
 
 impl Elem {
     pub fn attr(&self, k: &str) -> Option<&str> {
-        self.attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -147,7 +150,10 @@ pub fn parse_linha(linha: &str) -> Option<Elem> {
         return None;
     }
     let ref_id = format!("@e{digitos}");
-    let resto = r[digitos.len()..].trim_start().trim_start_matches(':').trim_start();
+    let resto = r[digitos.len()..]
+        .trim_start()
+        .trim_start_matches(':')
+        .trim_start();
     let (cabeca, cauda) = match resto.strip_prefix('[') {
         Some(dentro) => {
             let fim = dentro.find(']')?;
@@ -172,16 +178,38 @@ pub fn parse_linha(linha: &str) -> Option<Elem> {
             _ => {}
         }
     }
-    let href = attrs.iter().find(|(k, _)| k == "href").map(|(_, v)| v.clone());
+    let href = attrs
+        .iter()
+        .find(|(k, _)| k == "href")
+        .map(|(_, v)| v.clone());
     let nome = nome
         .filter(|n| !n.trim().is_empty())
-        .or_else(|| ["aria-label", "placeholder", "title", "alt"].iter().find_map(|k| attrs.iter().find(|(n, v)| n == k && !v.trim().is_empty()).map(|(_, v)| v.clone())))
+        .or_else(|| {
+            ["aria-label", "placeholder", "title", "alt"]
+                .iter()
+                .find_map(|k| {
+                    attrs
+                        .iter()
+                        .find(|(n, v)| n == k && !v.trim().is_empty())
+                        .map(|(_, v)| v.clone())
+                })
+        })
         .unwrap_or_default();
-    Some(Elem { ref_id, papel, nome, attrs, href })
+    Some(Elem {
+        ref_id,
+        papel,
+        nome,
+        attrs,
+        href,
+    })
 }
 
 pub fn elementos(bruto: &str) -> Vec<Elem> {
-    bruto.lines().filter_map(parse_linha).take(MAX_ELEMENTOS).collect()
+    bruto
+        .lines()
+        .filter_map(parse_linha)
+        .take(MAX_ELEMENTOS)
+        .collect()
 }
 
 /// A "foto" da página para comparar duas leituras: sem as referências (elas podem mudar de uma leitura
@@ -192,7 +220,10 @@ pub fn assinatura(bruto: &str) -> String {
         .map(|l| {
             let t = l.trim();
             match t.strip_prefix("@e") {
-                Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(':').trim_start(),
+                Some(r) => r
+                    .trim_start_matches(|c: char| c.is_ascii_digit())
+                    .trim_start_matches(':')
+                    .trim_start(),
                 None => t,
             }
         })
@@ -217,7 +248,9 @@ pub fn papel_normal(papel: &str, tipo: Option<&str>) -> String {
             Some("submit" | "button" | "reset" | "image") => "button".into(),
             _ => "textbox".into(),
         },
-        "textarea" | "searchbox" | "textfield" | "edit" | "text_field" | "text field" | "campo" => "textbox".into(),
+        "textarea" | "searchbox" | "textfield" | "edit" | "text_field" | "text field" | "campo" => {
+            "textbox".into()
+        }
         "botão" | "botao" => "button".into(),
         _ => p,
     }
@@ -240,11 +273,22 @@ fn igual(a: &str, b: &str) -> bool {
 /// O nome tem que bater inteiro; só sem nenhum igual vale "contém". Mais de um: pede um nome melhor.
 pub fn achar<'a>(elems: &'a [Elem], nome: &str, papel: Option<&str>) -> Achado<'a> {
     let papel = papel.map(|p| papel_normal(p, None));
-    let por_papel: Vec<&Elem> = elems.iter().filter(|e| papel.as_deref().is_none_or(|p| papel_do_elemento(e) == p)).collect();
+    let por_papel: Vec<&Elem> = elems
+        .iter()
+        .filter(|e| papel.as_deref().is_none_or(|p| papel_do_elemento(e) == p))
+        .collect();
     let n = nome.trim().to_lowercase();
-    let exatos: Vec<&Elem> = por_papel.iter().copied().filter(|e| !e.nome.is_empty() && igual(&e.nome, &n)).collect();
+    let exatos: Vec<&Elem> = por_papel
+        .iter()
+        .copied()
+        .filter(|e| !e.nome.is_empty() && igual(&e.nome, &n))
+        .collect();
     let candidatos = if exatos.is_empty() {
-        por_papel.iter().copied().filter(|e| !n.is_empty() && e.nome.to_lowercase().contains(&n)).collect()
+        por_papel
+            .iter()
+            .copied()
+            .filter(|e| !n.is_empty() && e.nome.to_lowercase().contains(&n))
+            .collect()
     } else {
         exatos
     };
@@ -275,23 +319,56 @@ impl Protegido {
 }
 
 fn palavras(t: &str) -> Vec<String> {
-    t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+    t.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Nome, rótulo, `name` ou `id` que falam de cartão de pagamento.
 pub fn nome_de_cartao(t: &str) -> bool {
     let l = t.to_lowercase();
-    if ["cardnumber", "card-number", "card_number", "cc-number", "cc_number", "ccnumber", "creditcard", "credit card", "debit card", "cartão de", "cartao de", "security code", "código de segurança", "codigo de seguranca", "cardholder", "expiration date", "expiry", "exp-date", "data de validade"]
-        .iter()
-        .any(|p| l.contains(p))
+    if [
+        "cardnumber",
+        "card-number",
+        "card_number",
+        "cc-number",
+        "cc_number",
+        "ccnumber",
+        "creditcard",
+        "credit card",
+        "debit card",
+        "cartão de",
+        "cartao de",
+        "security code",
+        "código de segurança",
+        "codigo de seguranca",
+        "cardholder",
+        "expiration date",
+        "expiry",
+        "exp-date",
+        "data de validade",
+    ]
+    .iter()
+    .any(|p| l.contains(p))
     {
         return true;
     }
-    palavras(&l).iter().any(|w| matches!(w.as_str(), "card" | "cartao" | "cartão" | "cvv" | "cvc" | "cvn" | "ccnum" | "cc" | "iban"))
+    palavras(&l).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "card" | "cartao" | "cartão" | "cvv" | "cvc" | "cvn" | "ccnum" | "cc" | "iban"
+        )
+    })
 }
 
 /// Pelo tipo do campo, pelo `autocomplete` e por nome, `name` ou `id`.
-pub fn pela_marca(tipo: Option<&str>, autocomplete: Option<&str>, textos: &[&str]) -> Option<Protegido> {
+pub fn pela_marca(
+    tipo: Option<&str>,
+    autocomplete: Option<&str>,
+    textos: &[&str],
+) -> Option<Protegido> {
     if tipo.is_some_and(|t| t.trim().eq_ignore_ascii_case("password")) {
         return Some(Protegido::Senha);
     }
@@ -307,7 +384,11 @@ pub fn pela_marca(tipo: Option<&str>, autocomplete: Option<&str>, textos: &[&str
         }
     }
     for t in textos.iter().filter(|t| !t.is_empty()) {
-        if nome_de_senha(t) || palavras(t).iter().any(|w| matches!(w.as_str(), "pin" | "otp" | "passwd" | "pwd")) {
+        if nome_de_senha(t)
+            || palavras(t)
+                .iter()
+                .any(|w| matches!(w.as_str(), "pin" | "otp" | "passwd" | "pwd"))
+        {
             return Some(Protegido::Senha);
         }
         if nome_de_cartao(t) {
@@ -322,7 +403,13 @@ pub fn campo_protegido(e: &Elem) -> Option<Protegido> {
     if e.papel.contains("password") {
         return Some(Protegido::Senha);
     }
-    let textos = [e.nome.as_str(), e.attr("name").unwrap_or(""), e.attr("id").unwrap_or(""), e.attr("placeholder").unwrap_or(""), e.attr("aria-label").unwrap_or("")];
+    let textos = [
+        e.nome.as_str(),
+        e.attr("name").unwrap_or(""),
+        e.attr("id").unwrap_or(""),
+        e.attr("placeholder").unwrap_or(""),
+        e.attr("aria-label").unwrap_or(""),
+    ];
     pela_marca(e.attr("type"), e.attr("autocomplete"), &textos)
 }
 
@@ -331,7 +418,18 @@ fn luhn(digitos: &[u32]) -> bool {
         .iter()
         .rev()
         .enumerate()
-        .map(|(i, &d)| if i % 2 == 1 { let x = d * 2; if x > 9 { x - 9 } else { x } } else { d })
+        .map(|(i, &d)| {
+            if i % 2 == 1 {
+                let x = d * 2;
+                if x > 9 {
+                    x - 9
+                } else {
+                    x
+                }
+            } else {
+                d
+            }
+        })
         .sum();
     soma % 10 == 0
 }
@@ -354,7 +452,9 @@ pub fn parece_cartao(texto: &str) -> bool {
             ultimo_digito_ou_sep = false;
         }
     }
-    vistos.iter().any(|v| (13..=19).contains(&v.len()) && luhn(v))
+    vistos
+        .iter()
+        .any(|v| (13..=19).contains(&v.len()) && luhn(v))
 }
 
 // ── O que só o envio com clique toda vez faz ──────────────────────────────────
@@ -362,17 +462,49 @@ pub fn parece_cartao(texto: &str) -> bool {
 /// Botão que envia dados ou fecha uma compra. `agir_na_pagina` não o clica: o envio é do `enviar_formulario`.
 pub fn nome_de_envio(nome: &str) -> bool {
     let l = nome.to_lowercase();
-    if ["place order", "sign up", "check out", "enviar", "submit", "pagar", "pague", "comprar", "finalizar", "confirmar", "cadastrar", "assinar", "excluir", "apagar", "remover", "delete", "checkout", "purchase", "send", "pay", "buy", "order"]
-        .iter()
-        .any(|p| if p.contains(' ') { l.contains(p) } else { palavras(&l).iter().any(|w| w == p || (p.len() >= 5 && w.starts_with(p))) })
-    {
+    if [
+        "place order",
+        "sign up",
+        "check out",
+        "enviar",
+        "submit",
+        "pagar",
+        "pague",
+        "comprar",
+        "finalizar",
+        "confirmar",
+        "cadastrar",
+        "assinar",
+        "excluir",
+        "apagar",
+        "remover",
+        "delete",
+        "checkout",
+        "purchase",
+        "send",
+        "pay",
+        "buy",
+        "order",
+    ]
+    .iter()
+    .any(|p| {
+        if p.contains(' ') {
+            l.contains(p)
+        } else {
+            palavras(&l)
+                .iter()
+                .any(|w| w == p || (p.len() >= 5 && w.starts_with(p)))
+        }
+    }) {
         return true;
     }
     false
 }
 
 pub fn parece_envio(e: &Elem) -> bool {
-    let tipo_envio = e.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("submit"));
+    let tipo_envio = e
+        .attr("type")
+        .is_some_and(|t| t.eq_ignore_ascii_case("submit"));
     (papel_do_elemento(e) == "button" && (tipo_envio || nome_de_envio(&e.nome))) || tipo_envio
 }
 
@@ -386,13 +518,27 @@ mod tests {
     fn o_snapshot_vira_controles_com_papel_nome_e_atributos() {
         let e = elementos(PAGINA);
         assert_eq!(e.len(), 8);
-        assert_eq!((e[2].ref_id.as_str(), e[2].papel.as_str(), e[2].nome.as_str()), ("@e3", "input", "Email"));
+        assert_eq!(
+            (
+                e[2].ref_id.as_str(),
+                e[2].papel.as_str(),
+                e[2].nome.as_str()
+            ),
+            ("@e3", "input", "Email")
+        );
         assert_eq!(e[2].attr("type"), Some("email"));
         assert_eq!(e[4].nome, "Mensagem");
         assert_eq!(e[6].href.as_deref(), Some("https://exemplo.com/termos"));
-        assert!(parse_linha("sem referência").is_none() && parse_linha("@e [x]").is_none() && parse_linha("@e1234567 [x]").is_none());
+        assert!(
+            parse_linha("sem referência").is_none()
+                && parse_linha("@e [x]").is_none()
+                && parse_linha("@e1234567 [x]").is_none()
+        );
         // Aspas escapadas e nome sem papel.
-        assert_eq!(parse_linha(r#"@e9 [button] "Dizer \"oi\"""#).unwrap().nome, "Dizer \"oi\"");
+        assert_eq!(
+            parse_linha(r#"@e9 [button] "Dizer \"oi\"""#).unwrap().nome,
+            "Dizer \"oi\""
+        );
         assert_eq!(parse_linha("@e9: [link]").unwrap().nome, "");
     }
 
@@ -419,24 +565,67 @@ mod tests {
         assert_eq!(campo_protegido(&e[3]), Some(Protegido::Senha));
         assert_eq!(campo_protegido(&e[2]), None);
         assert_eq!(campo_protegido(&e[4]), None);
-        assert_eq!(pela_marca(Some("PASSWORD"), None, &[]), Some(Protegido::Senha));
-        assert_eq!(pela_marca(None, Some("current-password"), &[]), Some(Protegido::Senha));
-        assert_eq!(pela_marca(None, Some("one-time-code"), &[]), Some(Protegido::Senha));
-        assert_eq!(pela_marca(None, Some("cc-number"), &[]), Some(Protegido::Cartao));
-        assert_eq!(pela_marca(None, Some("section-a shipping cc-exp"), &[]), Some(Protegido::Cartao));
+        assert_eq!(
+            pela_marca(Some("PASSWORD"), None, &[]),
+            Some(Protegido::Senha)
+        );
+        assert_eq!(
+            pela_marca(None, Some("current-password"), &[]),
+            Some(Protegido::Senha)
+        );
+        assert_eq!(
+            pela_marca(None, Some("one-time-code"), &[]),
+            Some(Protegido::Senha)
+        );
+        assert_eq!(
+            pela_marca(None, Some("cc-number"), &[]),
+            Some(Protegido::Cartao)
+        );
+        assert_eq!(
+            pela_marca(None, Some("section-a shipping cc-exp"), &[]),
+            Some(Protegido::Cartao)
+        );
         assert_eq!(pela_marca(None, Some("email"), &["Email"]), None);
-        for t in ["cardNumber", "Número do cartão", "CVV", "cvc", "Security code", "Validade do cartão", "ccnum", "Código de segurança", "Card number", "IBAN"] {
+        for t in [
+            "cardNumber",
+            "Número do cartão",
+            "CVV",
+            "cvc",
+            "Security code",
+            "Validade do cartão",
+            "ccnum",
+            "Código de segurança",
+            "Card number",
+            "IBAN",
+        ] {
             assert!(pela_marca(None, None, &[t]).is_some(), "{t}");
         }
-        for t in ["Senha", "Confirme a senha", "password2", "PIN", "OTP", "Credenciais"] {
+        for t in [
+            "Senha",
+            "Confirme a senha",
+            "password2",
+            "PIN",
+            "OTP",
+            "Credenciais",
+        ] {
             assert_eq!(pela_marca(None, None, &[t]), Some(Protegido::Senha), "{t}");
         }
         // Palavras parecidas, mas que não são: nada é recusado por engano.
-        for t in ["Cardápio", "Discard", "Nome", "Mensagem", "Endereço", "Pino", "Escolha o cartão-postal"] {
+        for t in [
+            "Cardápio",
+            "Discard",
+            "Nome",
+            "Mensagem",
+            "Endereço",
+            "Pino",
+            "Escolha o cartão-postal",
+        ] {
             let r = pela_marca(None, None, &[t]);
             assert!(t == "Escolha o cartão-postal" || r.is_none(), "{t}: {r:?}");
         }
-        let textarea = parse_linha("@e1 [textbox] \"Mensagem\" id=\"cc-csc\" autocomplete=\"cc-csc\"").unwrap();
+        let textarea =
+            parse_linha("@e1 [textbox] \"Mensagem\" id=\"cc-csc\" autocomplete=\"cc-csc\"")
+                .unwrap();
         assert_eq!(campo_protegido(&textarea), Some(Protegido::Cartao));
     }
 
@@ -457,18 +646,40 @@ mod tests {
         assert!(parece_envio(&e[5]));
         assert!(!parece_envio(&e[7]));
         assert!(!parece_envio(&e[6]), "link não é botão de envio");
-        for n in ["Pagar agora", "Comprar", "Finalizar pedido", "Place order", "Enviar mensagem", "Send", "Excluir conta", "Delete"] {
+        for n in [
+            "Pagar agora",
+            "Comprar",
+            "Finalizar pedido",
+            "Place order",
+            "Enviar mensagem",
+            "Send",
+            "Excluir conta",
+            "Delete",
+        ] {
             assert!(nome_de_envio(n), "{n}");
         }
-        for n in ["Saiba mais", "Próximo", "Abrir menu", "Voltar", "Buscar", "Ordenar por preço"] {
+        for n in [
+            "Saiba mais",
+            "Próximo",
+            "Abrir menu",
+            "Voltar",
+            "Buscar",
+            "Ordenar por preço",
+        ] {
             assert!(!nome_de_envio(n), "{n}");
         }
     }
 
     #[test]
     fn a_assinatura_ignora_as_referencias_e_compara_o_texto() {
-        assert_eq!(assinatura("@e1 [button] \"A\"\n\n  @e2 [text] \"B\""), assinatura("@e7 [button] \"A\"\n@e9 [text] \"B\""));
-        assert_ne!(assinatura("@e1 [button] \"A\""), assinatura("@e1 [button] \"B\""));
+        assert_eq!(
+            assinatura("@e1 [button] \"A\"\n\n  @e2 [text] \"B\""),
+            assinatura("@e7 [button] \"A\"\n@e9 [text] \"B\"")
+        );
+        assert_ne!(
+            assinatura("@e1 [button] \"A\""),
+            assinatura("@e1 [button] \"B\"")
+        );
         assert!(tem_texto("Obrigado pelo contato", "OBRIGADO"));
     }
 
@@ -476,7 +687,16 @@ mod tests {
     fn so_referencia_de_elemento_vai_ao_navegador() {
         use super::super::adaptador::ref_valida;
         assert!(ref_valida("@e1") && ref_valida("@e123456"));
-        for r in ["", "@e", "e1", "@e1234567", "--help", "@e1 --x", "#id", "@e1;calc"] {
+        for r in [
+            "",
+            "@e",
+            "e1",
+            "@e1234567",
+            "--help",
+            "@e1 --x",
+            "#id",
+            "@e1;calc",
+        ] {
             assert!(!ref_valida(r), "{r}");
         }
     }

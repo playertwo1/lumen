@@ -102,7 +102,11 @@ pub struct Decision {
 
 /// Lowercased, without accents: "Réunion" and "reunion" are the same word.
 pub fn normalize(s: &str) -> String {
-    s.trim().chars().flat_map(|c| c.to_lowercase()).map(fold).collect()
+    s.trim()
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(fold)
+        .collect()
 }
 
 /// The accented Latin letters most mail is written with, without their accent.
@@ -205,22 +209,33 @@ pub fn banned_hit(f: &Facts, banned: &[String]) -> Option<String> {
 /// Whether deciding needs the message's text (a banned word or a text rule).
 pub fn needs_text(s: &Settings) -> bool {
     !s.banned.is_empty()
-        || s.rules.iter().any(|r| r.enabled && r.conditions.iter().any(|c| c.field == Field::Text))
+        || s.rules
+            .iter()
+            .any(|r| r.enabled && r.conditions.iter().any(|c| c.field == Field::Text))
 }
 
 /// VIPs first (never moved), then banned words, then the rules in order. None: left alone.
 pub fn decide(f: &Facts, s: &Settings) -> Option<Decision> {
     if let Some(v) = vip_hit(f, &s.vip) {
-        return Some(Decision { action: Action::Important, reason: Reason::Vip(v) });
+        return Some(Decision {
+            action: Action::Important,
+            reason: Reason::Vip(v),
+        });
     }
     if let Some(w) = banned_hit(f, &s.banned) {
-        return Some(Decision { action: Action::Junk, reason: Reason::Banned(w) });
+        return Some(Decision {
+            action: Action::Junk,
+            reason: Reason::Banned(w),
+        });
     }
     s.rules
         .iter()
         .filter(|r| r.enabled && !r.conditions.is_empty())
         .find(|r| r.conditions.iter().all(|c| matches(c, f)))
-        .map(|r| Decision { action: r.action.clone(), reason: Reason::Rule(r.name.clone()) })
+        .map(|r| Decision {
+            action: r.action.clone(),
+            reason: Reason::Rule(r.name.clone()),
+        })
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────
@@ -234,7 +249,9 @@ pub struct Query {
 }
 
 const FROM_KEYS: [&str; 4] = ["de:", "from:", "von:", "da:"];
-const SUBJECT_KEYS: [&str; 6] = ["objet:", "subject:", "asunto:", "betreff:", "assunto:", "oggetto:"];
+const SUBJECT_KEYS: [&str; 6] = [
+    "objet:", "subject:", "asunto:", "betreff:", "assunto:", "oggetto:",
+];
 
 impl Query {
     #[allow(dead_code)]
@@ -264,7 +281,10 @@ impl Query {
         let mut pending: Option<bool> = None; // Some(true) = from, Some(false) = subject
         for token in tokens {
             let lower = token.to_lowercase();
-            let key = FROM_KEYS.iter().map(|k| (k, true)).chain(SUBJECT_KEYS.iter().map(|k| (k, false)))
+            let key = FROM_KEYS
+                .iter()
+                .map(|k| (k, true))
+                .chain(SUBJECT_KEYS.iter().map(|k| (k, false)))
                 .find(|(k, _)| lower.starts_with(**k));
             if let Some((k, is_from)) = key {
                 let rest: String = token.chars().skip(k.chars().count()).collect();
@@ -331,23 +351,61 @@ mod tests {
         assert_eq!(decide(&paul, &s), None);
         s.vip = vec!["@client.fr".into()];
         s.banned = vec!["devis".into()];
-        assert_eq!(decide(&paul, &s).unwrap().reason, Reason::Vip("@client.fr".into()));
+        assert_eq!(
+            decide(&paul, &s).unwrap().reason,
+            Reason::Vip("@client.fr".into())
+        );
         s.vip = vec!["client.fr".into()];
-        assert_eq!(decide(&facts("x@mail.client.fr", "Devis", None), &s).unwrap().action, Action::Important);
-        assert_eq!(decide(&facts("x@notclient.fr", "Devis", None), &s).unwrap().reason, Reason::Banned("devis".into()));
+        assert_eq!(
+            decide(&facts("x@mail.client.fr", "Devis", None), &s)
+                .unwrap()
+                .action,
+            Action::Important
+        );
+        assert_eq!(
+            decide(&facts("x@notclient.fr", "Devis", None), &s)
+                .unwrap()
+                .reason,
+            Reason::Banned("devis".into())
+        );
         s.vip = vec![];
         s.banned = vec!["unsubscribe".into()];
-        assert_eq!(decide(&facts("a@b.fr", "Hi", Some("Click to UNSUBSCRIBE")), &s).unwrap().action, Action::Junk);
+        assert_eq!(
+            decide(&facts("a@b.fr", "Hi", Some("Click to UNSUBSCRIBE")), &s)
+                .unwrap()
+                .action,
+            Action::Junk
+        );
         assert_eq!(decide(&facts("a@b.fr", "Hi", None), &s), None);
         assert!(needs_text(&s));
         s.banned = vec![];
         s.rules = vec![
-            Rule { id: "1".into(), name: "Off".into(), enabled: false,
-                   conditions: vec![Condition { field: Field::Sender, value: "paul".into() }], action: Action::Junk },
-            Rule { id: "2".into(), name: "Clients".into(), enabled: true,
-                   conditions: vec![Condition { field: Field::Domain, value: "@client.fr".into() },
-                                    Condition { field: Field::Subject, value: "devis".into() }],
-                   action: Action::Move("Clients".into()) },
+            Rule {
+                id: "1".into(),
+                name: "Off".into(),
+                enabled: false,
+                conditions: vec![Condition {
+                    field: Field::Sender,
+                    value: "paul".into(),
+                }],
+                action: Action::Junk,
+            },
+            Rule {
+                id: "2".into(),
+                name: "Clients".into(),
+                enabled: true,
+                conditions: vec![
+                    Condition {
+                        field: Field::Domain,
+                        value: "@client.fr".into(),
+                    },
+                    Condition {
+                        field: Field::Subject,
+                        value: "devis".into(),
+                    },
+                ],
+                action: Action::Move("Clients".into()),
+            },
         ];
         let d = decide(&paul, &s).unwrap();
         assert_eq!(d.action, Action::Move("Clients".into()));
@@ -357,14 +415,29 @@ mod tests {
 
     #[test]
     fn settings_and_actions_round_trip_as_the_island_reads_them() {
-        let s = Settings { auto_sort: true, rules: vec![Rule { id: "a".into(), name: "n".into(), enabled: true,
-            conditions: vec![], action: Action::Move("X".into()) }], ..Default::default() };
+        let s = Settings {
+            auto_sort: true,
+            rules: vec![Rule {
+                id: "a".into(),
+                name: "n".into(),
+                enabled: true,
+                conditions: vec![],
+                action: Action::Move("X".into()),
+            }],
+            ..Default::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"autoSort\":true"));
         assert!(json.contains("{\"kind\":\"move\",\"mailbox\":\"X\"}"));
-        assert_eq!(serde_json::to_string(&Action::Junk).unwrap(), "{\"kind\":\"junk\"}");
+        assert_eq!(
+            serde_json::to_string(&Action::Junk).unwrap(),
+            "{\"kind\":\"junk\"}"
+        );
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
-        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), Settings::default());
+        assert_eq!(
+            serde_json::from_str::<Settings>("{}").unwrap(),
+            Settings::default()
+        );
     }
 
     #[test]

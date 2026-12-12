@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 
-use crate::github::{self, CiState, ContributionDay, GitHubActivity, GitHubPr, GitHubPulse, GitHubRepoCi, ReviewState};
+use crate::github::{
+    self, CiState, ContributionDay, GitHubActivity, GitHubPr, GitHubPulse, GitHubRepoCi,
+    ReviewState,
+};
 use crate::island::WINDOW_LABEL;
 use crate::log;
 use crate::secrets;
@@ -72,7 +75,13 @@ pub fn start(app: AppHandle) {
     spawn(app.clone(), "integration_gitlab", 7, 300, poll_gitlab);
     spawn(app.clone(), "integration_gitea", 7, 300, poll_gitea);
     spawn_github_loops(app.clone());
-    spawn(app.clone(), "integration_calcom", 8, 300, crate::calcom::poll);
+    spawn(
+        app.clone(),
+        "integration_calcom",
+        8,
+        300,
+        crate::calcom::poll,
+    );
     spawn(app, "integration_notion", 9, 300, poll_notion);
 }
 
@@ -139,26 +148,58 @@ fn gitea_api_base() -> Option<String> {
 }
 
 async fn poll_gitea(app: AppHandle) {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitea") { return; }
-    let (Some(token), Some(base)) = (secrets::get("gitea-token"), gitea_api_base()) else { return };
-    let Ok(http) = reqwest::Client::builder().timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none()).build() else { return };
-    let user = http.get(format!("{base}/user")).header("Authorization", format!("token {token}")).send().await;
+    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitea") {
+        return;
+    }
+    let (Some(token), Some(base)) = (secrets::get("gitea-token"), gitea_api_base()) else {
+        return;
+    };
+    let Ok(http) = reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return;
+    };
+    let user = http
+        .get(format!("{base}/user"))
+        .header("Authorization", format!("token {token}"))
+        .send()
+        .await;
     let Ok(response) = user else { return };
     if !response.status().is_success() {
-        emit(&app, IntegrationUpdate { id: "integration_gitea", data: json!({}),
-            error: Some(status_error(response.status().as_u16(), &crate::i18n::t("Token lacks the needed scope"))), event: None });
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_gitea",
+                data: json!({}),
+                error: Some(status_error(
+                    response.status().as_u16(),
+                    &crate::i18n::t("Token lacks the needed scope"),
+                )),
+                event: None,
+            },
+        );
         return;
     }
     let user: Value = response.json().await.unwrap_or(json!({}));
-    let repos_response = http.get(format!("{base}/user/repos?limit=100&sort=updated"))
-        .header("Authorization", format!("token {token}")).send().await;
+    let repos_response = http
+        .get(format!("{base}/user/repos?limit=100&sort=updated"))
+        .header("Authorization", format!("token {token}"))
+        .send()
+        .await;
     let repos: Vec<Value> = match repos_response {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
         _ => Vec::new(),
     };
-    let stars: i64 = repos.iter().filter_map(|r| r.get("stars_count").and_then(Value::as_i64)).sum();
-    let open_prs: i64 = repos.iter().filter_map(|r| r.get("open_pr_counter").and_then(Value::as_i64)).sum();
+    let stars: i64 = repos
+        .iter()
+        .filter_map(|r| r.get("stars_count").and_then(Value::as_i64))
+        .sum();
+    let open_prs: i64 = repos
+        .iter()
+        .filter_map(|r| r.get("open_pr_counter").and_then(Value::as_i64))
+        .sum();
     let profile_url = user.get("html_url").and_then(Value::as_str).unwrap_or("");
     // Gitea's heatmap API is the equivalent of GitHub's contribution calendar.
     // The full year supplies the compact card and detail grid. This is optional
@@ -167,41 +208,95 @@ async fn poll_gitea(app: AppHandle) {
     let heatmap: Vec<Value> = if login.is_empty() {
         Vec::new()
     } else {
-        match http.get(format!("{base}/users/{login}/heatmap"))
-            .header("Authorization", format!("token {token}")).send().await {
+        match http
+            .get(format!("{base}/users/{login}/heatmap"))
+            .header("Authorization", format!("token {token}"))
+            .send()
+            .await
+        {
             Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
             _ => Vec::new(),
         }
     };
     let activity = gitea_activity(&heatmap, now_ms());
-    let my_raw = gitea_get(&http, &token, format!("{base}/repos/issues/search?state=open&type=pulls&created=true&limit=20")).await;
-    let review_raw = gitea_get(&http, &token, format!("{base}/repos/issues/search?state=open&type=pulls&review_requested=true&limit=20")).await;
+    let my_raw = gitea_get(
+        &http,
+        &token,
+        format!("{base}/repos/issues/search?state=open&type=pulls&created=true&limit=20"),
+    )
+    .await;
+    let review_raw = gitea_get(
+        &http,
+        &token,
+        format!("{base}/repos/issues/search?state=open&type=pulls&review_requested=true&limit=20"),
+    )
+    .await;
     let my_prs = gitea_prs(&my_raw);
     let to_review = gitea_prs(&review_raw);
     let main_ci = gitea_main_ci(&http, &token, &base, &repos).await;
-    let pulse = GitHubPulse { login: login.to_string(), my_prs, to_review, main_ci, fetched_at: now_ms() };
-    emit(&app, IntegrationUpdate { id: "integration_gitea", data: json!({
-        "totalRepos": repos.len(), "totalStars": stars, "openPRs": open_prs,
-        "profileUrl": profile_url, "pulse": pulse, "activity": activity,
-    }), error: None, event: None });
+    let pulse = GitHubPulse {
+        login: login.to_string(),
+        my_prs,
+        to_review,
+        main_ci,
+        fetched_at: now_ms(),
+    };
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_gitea",
+            data: json!({
+                "totalRepos": repos.len(), "totalStars": stars, "openPRs": open_prs,
+                "profileUrl": profile_url, "pulse": pulse, "activity": activity,
+            }),
+            error: None,
+            event: None,
+        },
+    );
 }
 
 async fn gitea_get(http: &reqwest::Client, token: &str, url: String) -> Vec<Value> {
-    match http.get(url).header("Authorization", format!("token {token}")).send().await {
+    match http
+        .get(url)
+        .header("Authorization", format!("token {token}"))
+        .send()
+        .await
+    {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
         _ => Vec::new(),
     }
 }
 
 fn gitea_prs(raw: &[Value]) -> Vec<GitHubPr> {
-    raw.iter().filter_map(|pr| {
-        let repo = pr.get("repository")?.get("full_name")?.as_str()?.to_string();
-        let number = pr.get("number")?.as_i64()?;
-        Some(GitHubPr { id: format!("{repo}#{number}"), title: pr.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-            url: pr.get("html_url").and_then(Value::as_str).unwrap_or("").to_string(), repo, number,
-            is_draft: pr.get("is_draft").and_then(Value::as_bool).unwrap_or(false), ci: CiState::Unknown,
-            review: ReviewState::Unknown, head_sha: None })
-    }).collect()
+    raw.iter()
+        .filter_map(|pr| {
+            let repo = pr
+                .get("repository")?
+                .get("full_name")?
+                .as_str()?
+                .to_string();
+            let number = pr.get("number")?.as_i64()?;
+            Some(GitHubPr {
+                id: format!("{repo}#{number}"),
+                title: pr
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                url: pr
+                    .get("html_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                repo,
+                number,
+                is_draft: pr.get("is_draft").and_then(Value::as_bool).unwrap_or(false),
+                ci: CiState::Unknown,
+                review: ReviewState::Unknown,
+                head_sha: None,
+            })
+        })
+        .collect()
 }
 
 fn gitea_ci(state: Option<&str>) -> CiState {
@@ -226,12 +321,7 @@ pub(crate) fn gitea_workflow_ci(status: Option<&str>, conclusion: Option<&str>) 
         (Some("completed") | Some("done"), Some("skipped") | Some("neutral")) => CiState::Success,
         (
             Some(
-                "running"
-                | "in_progress"
-                | "queued"
-                | "waiting"
-                | "pending"
-                | "blocked"
+                "running" | "in_progress" | "queued" | "waiting" | "pending" | "blocked"
                 | "requested",
             ),
             _,
@@ -291,22 +381,53 @@ async fn gitea_actions_ci(
     }
 }
 
-async fn gitea_main_ci(http: &reqwest::Client, token: &str, base: &str, repos: &[Value]) -> Vec<GitHubRepoCi> {
+async fn gitea_main_ci(
+    http: &reqwest::Client,
+    token: &str,
+    base: &str,
+    repos: &[Value],
+) -> Vec<GitHubRepoCi> {
     let mut out = Vec::new();
     for repo in repos.iter().take(20) {
-        let Some(name) = repo.get("full_name").and_then(Value::as_str) else { continue };
-        let branch = repo.get("default_branch").and_then(Value::as_str).unwrap_or("main");
-        let statuses = gitea_get(http, token, format!("{base}/repos/{name}/commits/{branch}/statuses?limit=1&sort=recentupdate")).await;
-        let mut ci = gitea_ci(statuses.first().and_then(|s| s.get("state")).and_then(Value::as_str));
+        let Some(name) = repo.get("full_name").and_then(Value::as_str) else {
+            continue;
+        };
+        let branch = repo
+            .get("default_branch")
+            .and_then(Value::as_str)
+            .unwrap_or("main");
+        let statuses = gitea_get(
+            http,
+            token,
+            format!("{base}/repos/{name}/commits/{branch}/statuses?limit=1&sort=recentupdate"),
+        )
+        .await;
+        let mut ci = gitea_ci(
+            statuses
+                .first()
+                .and_then(|s| s.get("state"))
+                .and_then(Value::as_str),
+        );
         let mut head_sha = None;
         if ci == CiState::Unknown {
-            if let Some((action_ci, action_sha)) = gitea_actions_ci(http, token, base, name, branch).await {
+            if let Some((action_ci, action_sha)) =
+                gitea_actions_ci(http, token, base, name, branch).await
+            {
                 ci = action_ci;
                 head_sha = action_sha;
             }
         }
-        out.push(GitHubRepoCi { repo: name.to_string(), url: repo.get("html_url").and_then(Value::as_str).unwrap_or("").to_string(),
-            branch: branch.to_string(), ci, head_sha });
+        out.push(GitHubRepoCi {
+            repo: name.to_string(),
+            url: repo
+                .get("html_url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            branch: branch.to_string(),
+            ci,
+            head_sha,
+        });
     }
     out
 }
@@ -318,24 +439,64 @@ fn gitea_activity(heatmap: &[Value], fetched_at: u64) -> GitHubActivity {
     let mut weeks: Vec<Vec<ContributionDay>> = Vec::new();
     for day in start..=today {
         let (y, m, d, weekday) = civil_day(day);
-        if weekday == 0 || weeks.is_empty() { weeks.push(Vec::new()); }
-        let count = heatmap.iter().find_map(|entry| {
-            let ts = entry.get("timestamp")?.as_i64()?;
-            let entry_day = if ts > 10_000_000_000 { ts / 86_400_000 } else { ts / 86_400 };
-            (entry_day == day).then(|| entry.get("contributions").and_then(Value::as_i64).unwrap_or(0).max(0))
-        }).unwrap_or(0);
+        if weekday == 0 || weeks.is_empty() {
+            weeks.push(Vec::new());
+        }
+        let count = heatmap
+            .iter()
+            .find_map(|entry| {
+                let ts = entry.get("timestamp")?.as_i64()?;
+                let entry_day = if ts > 10_000_000_000 {
+                    ts / 86_400_000
+                } else {
+                    ts / 86_400
+                };
+                (entry_day == day).then(|| {
+                    entry
+                        .get("contributions")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        .max(0)
+                })
+            })
+            .unwrap_or(0);
         weeks.last_mut().unwrap().push(ContributionDay {
-            date: format!("{y:04}-{m:02}-{d:02}"), count, weekday,
-            level: if count == 0 { 0 } else if count == 1 { 1 } else if count < 4 { 2 } else if count < 8 { 3 } else { 4 },
+            date: format!("{y:04}-{m:02}-{d:02}"),
+            count,
+            weekday,
+            level: if count == 0 {
+                0
+            } else if count == 1 {
+                1
+            } else if count < 4 {
+                2
+            } else if count < 8 {
+                3
+            } else {
+                4
+            },
         });
     }
-    let total = weeks.iter().flatten().map(|d| d.count).sum(); GitHubActivity { total, weeks, fetched_at }
+    let total = weeks.iter().flatten().map(|d| d.count).sum();
+    GitHubActivity {
+        total,
+        weeks,
+        fetched_at,
+    }
 }
 
 /// A Gitea address or token changed: old totals belong to the previous account
 /// and must not remain on the card while the new credentials are checked.
 pub fn gitea_credentials_changed(app: &AppHandle) {
-    emit(app, IntegrationUpdate { id: "integration_gitea", data: json!({}), error: None, event: None });
+    emit(
+        app,
+        IntegrationUpdate {
+            id: "integration_gitea",
+            data: json!({}),
+            error: None,
+            event: None,
+        },
+    );
     if !PAUSED.load(Ordering::Relaxed) && enabled(app, "integration_gitea") {
         tauri::async_runtime::spawn(poll_gitea(app.clone()));
     }
@@ -345,7 +506,11 @@ fn gitlab_ci(raw: Option<&str>) -> CiState {
     match raw {
         Some("success") => CiState::Success,
         Some("failed") | Some("canceled") | Some("skipped") => CiState::Failure,
-        Some("running") | Some("pending") | Some("created") | Some("preparing") | Some("waiting_for_resource") => CiState::Pending,
+        Some("running")
+        | Some("pending")
+        | Some("created")
+        | Some("preparing")
+        | Some("waiting_for_resource") => CiState::Pending,
         _ => CiState::Unknown,
     }
 }
@@ -362,13 +527,22 @@ fn civil_day(day: i64) -> (i32, u32, u32, u8) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = mp + if mp < 10 { 3 } else { -9 };
     let year = y + i64::from(m <= 2);
-    (year as i32, m as u32, d as u32, (day + 4).rem_euclid(7) as u8)
+    (
+        year as i32,
+        m as u32,
+        d as u32,
+        (day + 4).rem_euclid(7) as u8,
+    )
 }
 
 fn gitlab_activity(events: &[Value], fetched_at: u64) -> GitHubActivity {
     let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     for event in events {
-        if let Some(date) = event.get("created_at").and_then(Value::as_str).and_then(|s| s.get(..10)) {
+        if let Some(date) = event
+            .get("created_at")
+            .and_then(Value::as_str)
+            .and_then(|s| s.get(..10))
+        {
             *counts.entry(date.to_string()).or_default() += 1;
         }
     }
@@ -378,35 +552,90 @@ fn gitlab_activity(events: &[Value], fetched_at: u64) -> GitHubActivity {
     let mut weeks: Vec<Vec<ContributionDay>> = Vec::new();
     for day in start..=today {
         let (year, month, date, weekday) = civil_day(day);
-        if weekday == 0 || weeks.is_empty() { weeks.push(Vec::new()); }
+        if weekday == 0 || weeks.is_empty() {
+            weeks.push(Vec::new());
+        }
         let key = format!("{year:04}-{month:02}-{date:02}");
         let count = counts.get(&key).copied().unwrap_or(0);
-        let level = if count == 0 { 0 } else if count == 1 { 1 } else if count <= 3 { 2 } else if count <= 7 { 3 } else { 4 };
-        weeks.last_mut().unwrap().push(ContributionDay { date: key, count, level, weekday });
+        let level = if count == 0 {
+            0
+        } else if count == 1 {
+            1
+        } else if count <= 3 {
+            2
+        } else if count <= 7 {
+            3
+        } else {
+            4
+        };
+        weeks.last_mut().unwrap().push(ContributionDay {
+            date: key,
+            count,
+            level,
+            weekday,
+        });
     }
     let total = weeks.iter().flatten().map(|day| day.count).sum();
-    GitHubActivity { total, weeks, fetched_at }
+    GitHubActivity {
+        total,
+        weeks,
+        fetched_at,
+    }
 }
 
 async fn poll_gitlab(app: AppHandle) {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitlab") { return; }
-    let Some(token) = secrets::get("gitlab-token") else { return };
+    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitlab") {
+        return;
+    }
+    let Some(token) = secrets::get("gitlab-token") else {
+        return;
+    };
     let instance = secrets::get("gitlab-url").unwrap_or_else(|| "https://gitlab.com".into());
-    let Ok(instance) = reqwest::Url::parse(instance.trim()) else { return };
-    if !matches!(instance.scheme(), "http" | "https") || instance.host_str().is_none() { return; }
+    let Ok(instance) = reqwest::Url::parse(instance.trim()) else {
+        return;
+    };
+    if !matches!(instance.scheme(), "http" | "https") || instance.host_str().is_none() {
+        return;
+    }
     let base = instance.as_str().trim_end_matches('/').to_string();
     // PRIVATE-TOKEN must never follow an instance redirect to another server.
-    let Ok(http) = reqwest::Client::builder().timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none()).build() else { return };
+    let Ok(http) = reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return;
+    };
     let headers = |request: reqwest::RequestBuilder| request.header("PRIVATE-TOKEN", &token);
-    let user = headers(http.get(format!("{base}/api/v4/user"))).send().await;
+    let user = headers(http.get(format!("{base}/api/v4/user")))
+        .send()
+        .await;
     let Ok(user) = user else { return };
     if !user.status().is_success() {
-        emit(&app, IntegrationUpdate { id: "integration_gitlab", data: json!({}), error: Some(status_error(user.status().as_u16(), &crate::i18n::t("Token lacks the needed scope"))), event: None }); return;
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_gitlab",
+                data: json!({}),
+                error: Some(status_error(
+                    user.status().as_u16(),
+                    &crate::i18n::t("Token lacks the needed scope"),
+                )),
+                event: None,
+            },
+        );
+        return;
     }
     let user: Value = user.json().await.unwrap_or(json!({}));
-    let login = user.get("username").and_then(Value::as_str).unwrap_or("GitLab").to_string();
-    let profile_url = user.get("web_url").and_then(Value::as_str).map(str::to_string);
+    let login = user
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("GitLab")
+        .to_string();
+    let profile_url = user
+        .get("web_url")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
     // GitHub's overview counts repositories owned by the user, so GitLab does
     // the same. Walk the pages for accurate repository and star totals; the
@@ -419,42 +648,132 @@ async fn poll_gitlab(app: AppHandle) {
             ("order_by", "last_activity_at"),
             ("per_page", "100"),
             ("page", &page.to_string()),
-        ])).send().await;
+        ]))
+        .send()
+        .await;
         let batch: Vec<Value> = match response {
             Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
             _ => Vec::new(),
         };
         let done = batch.len() < 100;
         projects.extend(batch);
-        if done { break; }
+        if done {
+            break;
+        }
     }
-    let list = |url: String| async { match headers(http.get(url)).send().await { Ok(v) if v.status().is_success() => v.json::<Vec<Value>>().await.unwrap_or_default(), _ => Vec::new() } };
-    let mine = list(format!("{base}/api/v4/merge_requests?scope=created_by_me&state=opened&per_page=20")).await;
-    let review = list(format!("{base}/api/v4/merge_requests?scope=reviews_for_me&state=opened&per_page=20")).await;
+    let list = |url: String| async {
+        match headers(http.get(url)).send().await {
+            Ok(v) if v.status().is_success() => v.json::<Vec<Value>>().await.unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    };
+    let mine = list(format!(
+        "{base}/api/v4/merge_requests?scope=created_by_me&state=opened&per_page=20"
+    ))
+    .await;
+    let review = list(format!(
+        "{base}/api/v4/merge_requests?scope=reviews_for_me&state=opened&per_page=20"
+    ))
+    .await;
     let mut events = Vec::new();
     let today = (now_ms() / 86_400_000) as i64;
     let (year, month, day, _) = civil_day(today - 364);
     let after = format!("{year:04}-{month:02}-{day:02}");
     for page in 1..=10 {
-        let batch = list(format!("{base}/api/v4/events?scope=all&after={after}&per_page=100&page={page}")).await;
+        let batch = list(format!(
+            "{base}/api/v4/events?scope=all&after={after}&per_page=100&page={page}"
+        ))
+        .await;
         let done = batch.len() < 100;
         events.extend(batch);
-        if done { break; }
+        if done {
+            break;
+        }
     }
-    let to_pr = |v: &Value| -> Option<GitHubPr> { let repo = v.get("references")?.get("full")?.as_str()?.split('!').next()?.to_string(); let n = v.get("iid")?.as_i64()?; Some(GitHubPr { id: format!("{repo}#{n}"), title: v.get("title")?.as_str()?.to_string(), url: v.get("web_url")?.as_str()?.to_string(), repo, number: n, is_draft: v.get("draft").and_then(Value::as_bool).unwrap_or(false), ci: gitlab_ci(v.get("head_pipeline").and_then(|p| p.get("status")).and_then(Value::as_str)), review: ReviewState::Unknown, head_sha: v.get("sha").and_then(Value::as_str).map(str::to_string) }) };
+    let to_pr = |v: &Value| -> Option<GitHubPr> {
+        let repo = v
+            .get("references")?
+            .get("full")?
+            .as_str()?
+            .split('!')
+            .next()?
+            .to_string();
+        let n = v.get("iid")?.as_i64()?;
+        Some(GitHubPr {
+            id: format!("{repo}#{n}"),
+            title: v.get("title")?.as_str()?.to_string(),
+            url: v.get("web_url")?.as_str()?.to_string(),
+            repo,
+            number: n,
+            is_draft: v.get("draft").and_then(Value::as_bool).unwrap_or(false),
+            ci: gitlab_ci(
+                v.get("head_pipeline")
+                    .and_then(|p| p.get("status"))
+                    .and_then(Value::as_str),
+            ),
+            review: ReviewState::Unknown,
+            head_sha: v.get("sha").and_then(Value::as_str).map(str::to_string),
+        })
+    };
     let mut main_ci = Vec::new();
     for project in projects.iter().take(10) {
-        let (Some(id), Some(repo), Some(url)) = (project.get("id").and_then(Value::as_i64), project.get("path_with_namespace").and_then(Value::as_str), project.get("web_url").and_then(Value::as_str)) else { continue };
-        let branch = project.get("default_branch").and_then(Value::as_str).unwrap_or("main");
-        let pipelines: Vec<Value> = match http.get(format!("{base}/api/v4/projects/{id}/pipelines")).query(&[("ref", branch), ("per_page", "1")]).header("PRIVATE-TOKEN", &token).send().await { Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(), _ => Vec::new() };
-        let ci = gitlab_ci(pipelines.first().and_then(|p| p.get("status")).and_then(Value::as_str));
-        main_ci.push(GitHubRepoCi { repo: repo.into(), url: url.into(), branch: branch.into(), ci, head_sha: None });
+        let (Some(id), Some(repo), Some(url)) = (
+            project.get("id").and_then(Value::as_i64),
+            project.get("path_with_namespace").and_then(Value::as_str),
+            project.get("web_url").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let branch = project
+            .get("default_branch")
+            .and_then(Value::as_str)
+            .unwrap_or("main");
+        let pipelines: Vec<Value> = match http
+            .get(format!("{base}/api/v4/projects/{id}/pipelines"))
+            .query(&[("ref", branch), ("per_page", "1")])
+            .header("PRIVATE-TOKEN", &token)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let ci = gitlab_ci(
+            pipelines
+                .first()
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str),
+        );
+        main_ci.push(GitHubRepoCi {
+            repo: repo.into(),
+            url: url.into(),
+            branch: branch.into(),
+            ci,
+            head_sha: None,
+        });
     }
     let fetched_at = now_ms();
-    let pulse = GitHubPulse { login, my_prs: mine.iter().filter_map(to_pr).collect(), to_review: review.iter().filter_map(to_pr).collect(), main_ci, fetched_at };
+    let pulse = GitHubPulse {
+        login,
+        my_prs: mine.iter().filter_map(to_pr).collect(),
+        to_review: review.iter().filter_map(to_pr).collect(),
+        main_ci,
+        fetched_at,
+    };
     let activity = gitlab_activity(&events, fetched_at);
-    let stars: i64 = projects.iter().filter_map(|p| p.get("star_count").and_then(Value::as_i64)).sum();
-    emit(&app, IntegrationUpdate { id: "integration_gitlab", data: json!({ "projects": projects.len(), "totalRepos": projects.len(), "totalStars": stars, "profileUrl": profile_url, "pulse": pulse, "activity": activity }), error: None, event: None });
+    let stars: i64 = projects
+        .iter()
+        .filter_map(|p| p.get("star_count").and_then(Value::as_i64))
+        .sum();
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_gitlab",
+            data: json!({ "projects": projects.len(), "totalRepos": projects.len(), "totalStars": stars, "profileUrl": profile_url, "pulse": pulse, "activity": activity }),
+            error: None,
+            event: None,
+        },
+    );
 }
 
 /// Remembers the newest id per integration so an event fires once, not on every poll.
@@ -507,8 +826,13 @@ fn parse_stripe_balance(json: &Value) -> (i64, String) {
 }
 
 async fn poll_stripe(app: AppHandle) {
-    let Some(key) = secrets::get("stripe-api-key") else { return };
-    let auth = format!("Basic {}", crate::claude::base64_for(format!("{key}:").as_bytes()));
+    let Some(key) = secrets::get("stripe-api-key") else {
+        return;
+    };
+    let auth = format!(
+        "Basic {}",
+        crate::claude::base64_for(format!("{key}:").as_bytes())
+    );
     let http = client();
 
     let balance = http
@@ -524,21 +848,33 @@ async fn poll_stripe(app: AppHandle) {
         }
         Ok(r) => {
             let code = r.status().as_u16();
-            emit(&app, IntegrationUpdate {
-                id: "integration_stripe",
-                data: json!({}),
-                error: Some(status_error(code, &crate::i18n::t("Use a secret key (sk_live_… not pk_live_…)"))),
-                event: None,
-            });
+            emit(
+                &app,
+                IntegrationUpdate {
+                    id: "integration_stripe",
+                    data: json!({}),
+                    error: Some(status_error(
+                        code,
+                        &crate::i18n::t("Use a secret key (sk_live_… not pk_live_…)"),
+                    )),
+                    event: None,
+                },
+            );
             return;
         }
         Err(e) => {
-            emit(&app, IntegrationUpdate {
-                id: "integration_stripe",
-                data: json!({}),
-                error: Some(crate::i18n::tf("No connection: {error}", &[("error", &e.to_string())])),
-                event: None,
-            });
+            emit(
+                &app,
+                IntegrationUpdate {
+                    id: "integration_stripe",
+                    data: json!({}),
+                    error: Some(crate::i18n::tf(
+                        "No connection: {error}",
+                        &[("error", &e.to_string())],
+                    )),
+                    event: None,
+                },
+            );
             return;
         }
     };
@@ -593,26 +929,38 @@ async fn poll_stripe(app: AppHandle) {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| {
-                let cents = payments[0].get("amount").and_then(Value::as_i64).unwrap_or(0);
+                let cents = payments[0]
+                    .get("amount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 format!("{:.2}", cents as f64 / 100.0)
             });
-        Some(IntegrationEvent { success: true, label, detail: None })
+        Some(IntegrationEvent {
+            success: true,
+            label,
+            detail: None,
+        })
     } else {
         None
     };
 
-    emit(&app, IntegrationUpdate {
-        id: "integration_stripe",
-        data: json!({ "balance": amount, "currency": currency, "payments": payments }),
-        error: None,
-        event,
-    });
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_stripe",
+            data: json!({ "balance": amount, "currency": currency, "payments": payments }),
+            error: None,
+            event,
+        },
+    );
 }
 
 // ── GitHub ────────────────────────────────────────────────────────────────────
 
 async fn poll_github(app: AppHandle) {
-    let Some(token) = crate::github_conta::token_leitura_async().await else { return };
+    let Some(token) = crate::github_conta::token_leitura_async().await else {
+        return;
+    };
     let http = client();
 
     let user = http
@@ -624,16 +972,25 @@ async fn poll_github(app: AppHandle) {
         .await;
     let Ok(response) = user else { return };
     if !response.status().is_success() {
-        emit(&app, IntegrationUpdate {
-            id: "integration_github",
-            data: json!({}),
-            error: Some(status_error(response.status().as_u16(), &crate::i18n::t("Token lacks the needed scope"))),
-            event: None,
-        });
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_github",
+                data: json!({}),
+                error: Some(status_error(
+                    response.status().as_u16(),
+                    &crate::i18n::t("Token lacks the needed scope"),
+                )),
+                event: None,
+            },
+        );
         return;
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
-    let public = json.get("public_repos").and_then(Value::as_i64).unwrap_or(0);
+    let public = json
+        .get("public_repos")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     let private = json
         .get("owned_private_repos")
         .or_else(|| json.get("total_private_repos"))
@@ -657,7 +1014,9 @@ async fn poll_github(app: AppHandle) {
             .await;
         match resp {
             Ok(r) if r.status().is_success() => {
-                let Ok(list) = r.json::<Vec<Value>>().await else { break };
+                let Ok(list) = r.json::<Vec<Value>>().await else {
+                    break;
+                };
                 let count = list.len();
                 stars += sum_repo_stars(&list);
                 if count < 100 {
@@ -676,7 +1035,9 @@ pub(crate) fn calculate_repo_pages(total_repos: i64) -> usize {
     if total_repos <= 0 {
         1
     } else {
-        usize::try_from((total_repos + 99) / 100).unwrap_or(1).clamp(1, 50)
+        usize::try_from((total_repos + 99) / 100)
+            .unwrap_or(1)
+            .clamp(1, 50)
     }
 }
 
@@ -743,17 +1104,31 @@ fn github_card_data(cache: &GitHubCache) -> Value {
         data.insert("totalStars".into(), json!(stars));
     }
     if let Some(pulse) = &cache.pulse {
-        data.insert("pulse".into(), serde_json::to_value(pulse).unwrap_or(Value::Null));
+        data.insert(
+            "pulse".into(),
+            serde_json::to_value(pulse).unwrap_or(Value::Null),
+        );
     }
     if let Some(activity) = &cache.activity {
-        data.insert("activity".into(), serde_json::to_value(activity).unwrap_or(Value::Null));
+        data.insert(
+            "activity".into(),
+            serde_json::to_value(activity).unwrap_or(Value::Null),
+        );
     }
     Value::Object(data)
 }
 
 fn emit_github(app: &AppHandle) {
     let data = github_card_data(&GITHUB.cache.lock().unwrap());
-    emit(app, IntegrationUpdate { id: GITHUB_ID, data, error: None, event: None });
+    emit(
+        app,
+        IntegrationUpdate {
+            id: GITHUB_ID,
+            data,
+            error: None,
+            event: None,
+        },
+    );
 }
 
 fn spawn_github_loops(app: AppHandle) {
@@ -810,12 +1185,16 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return false;
     }
-    let Some(token) = crate::github_conta::token_leitura_async().await else { return false };
+    let Some(token) = crate::github_conta::token_leitura_async().await else {
+        return false;
+    };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.pulse_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
     GITHUB.pulse_busy.store(false, Ordering::SeqCst);
-    let Some(pulse) = root.and_then(|r| GitHubPulse::parse(&r, now_ms())) else { return false };
+    let Some(pulse) = root.and_then(|r| GitHubPulse::parse(&r, now_ms())) else {
+        return false;
+    };
     let pending = pulse.has_pending();
 
     let events = {
@@ -839,12 +1218,16 @@ async fn run_github_activity(app: &AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return;
     }
-    let Some(token) = crate::github_conta::token_leitura_async().await else { return };
+    let Some(token) = crate::github_conta::token_leitura_async().await else {
+        return;
+    };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.activity_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
     GITHUB.activity_busy.store(false, Ordering::SeqCst);
-    let Some(activity) = root.and_then(|r| GitHubActivity::parse(&r, now_ms())) else { return };
+    let Some(activity) = root.and_then(|r| GitHubActivity::parse(&r, now_ms())) else {
+        return;
+    };
     {
         let mut cache = GITHUB.cache.lock().unwrap();
         if GITHUB.generation.load(Ordering::SeqCst) != generation {
@@ -926,7 +1309,9 @@ pub fn settings_saved(app: &AppHandle, active_integrations: &[String]) {
 // ── Vercel ────────────────────────────────────────────────────────────────────
 
 async fn poll_vercel(app: AppHandle) {
-    let Some(token) = secrets::get("vercel-token") else { return };
+    let Some(token) = secrets::get("vercel-token") else {
+        return;
+    };
     let response = client()
         .get("https://api.vercel.com/v6/deployments?limit=5")
         .header("Authorization", format!("Bearer {token}"))
@@ -935,12 +1320,18 @@ async fn poll_vercel(app: AppHandle) {
         .await;
     let Ok(response) = response else { return };
     if !response.status().is_success() {
-        emit(&app, IntegrationUpdate {
-            id: "integration_vercel",
-            data: json!({}),
-            error: Some(status_error(response.status().as_u16(), &crate::i18n::t("Token lacks access"))),
-            event: None,
-        });
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_vercel",
+                data: json!({}),
+                error: Some(status_error(
+                    response.status().as_u16(),
+                    &crate::i18n::t("Token lacks access"),
+                )),
+                event: None,
+            },
+        );
         return;
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
@@ -987,18 +1378,23 @@ async fn poll_vercel(app: AppHandle) {
         })
     });
 
-    emit(&app, IntegrationUpdate {
-        id: "integration_vercel",
-        data: json!({ "deployments": deployments }),
-        error: None,
-        event,
-    });
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_vercel",
+            data: json!({ "deployments": deployments }),
+            error: None,
+            event,
+        },
+    );
 }
 
 // ── Resend ────────────────────────────────────────────────────────────────────
 
 async fn poll_resend(app: AppHandle) {
-    let Some(key) = secrets::get("resend-api-key") else { return };
+    let Some(key) = secrets::get("resend-api-key") else {
+        return;
+    };
     let response = client()
         .get("https://api.resend.com/emails?limit=100")
         .header("Authorization", format!("Bearer {key}"))
@@ -1007,12 +1403,18 @@ async fn poll_resend(app: AppHandle) {
         .await;
     let Ok(response) = response else { return };
     if !response.status().is_success() {
-        emit(&app, IntegrationUpdate {
-            id: "integration_resend",
-            data: json!({}),
-            error: Some(status_error(response.status().as_u16(), &crate::i18n::t("Key lacks access"))),
-            event: None,
-        });
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_resend",
+                data: json!({}),
+                error: Some(status_error(
+                    response.status().as_u16(),
+                    &crate::i18n::t("Key lacks access"),
+                )),
+                event: None,
+            },
+        );
         return;
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
@@ -1044,18 +1446,23 @@ async fn poll_resend(app: AppHandle) {
         })
         .unwrap_or_default();
 
-    emit(&app, IntegrationUpdate {
-        id: "integration_resend",
-        data: json!({ "emails": emails, "total": total }),
-        error: None,
-        event: None,
-    });
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_resend",
+            data: json!({ "emails": emails, "total": total }),
+            error: None,
+            event: None,
+        },
+    );
 }
 
 // ── Notion ────────────────────────────────────────────────────────────────────
 
 async fn poll_notion(app: AppHandle) {
-    let Some(token) = secrets::get("notion-api-key") else { return };
+    let Some(token) = secrets::get("notion-api-key") else {
+        return;
+    };
     let response = client()
         .post("https://api.notion.com/v1/search")
         .header("Authorization", format!("Bearer {token}"))
@@ -1069,12 +1476,18 @@ async fn poll_notion(app: AppHandle) {
         .await;
     let Ok(response) = response else { return };
     if !response.status().is_success() {
-        emit(&app, IntegrationUpdate {
-            id: "integration_notion",
-            data: json!({}),
-            error: Some(status_error(response.status().as_u16(), &crate::i18n::t("Integration lacks access"))),
-            event: None,
-        });
+        emit(
+            &app,
+            IntegrationUpdate {
+                id: "integration_notion",
+                data: json!({}),
+                error: Some(status_error(
+                    response.status().as_u16(),
+                    &crate::i18n::t("Integration lacks access"),
+                )),
+                event: None,
+            },
+        );
         return;
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
@@ -1084,12 +1497,15 @@ async fn poll_notion(app: AppHandle) {
         .map(|list| list.iter().filter_map(parse_notion_page).collect())
         .unwrap_or_default();
 
-    emit(&app, IntegrationUpdate {
-        id: "integration_notion",
-        data: json!({ "pages": pages }),
-        error: None,
-        event: None,
-    });
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_notion",
+            data: json!({ "pages": pages }),
+            error: None,
+            event: None,
+        },
+    );
 }
 
 fn parse_notion_page(obj: &Value) -> Option<Value> {
@@ -1163,7 +1579,12 @@ async fn poll_n8n(app: AppHandle) {
 
     let mut items: Option<Vec<Value>> = None;
     for url in &list_urls {
-        let Ok(response) = http.get(url).header("X-N8N-API-KEY", &key).header("Accept", "application/json").send().await
+        let Ok(response) = http
+            .get(url)
+            .header("X-N8N-API-KEY", &key)
+            .header("Accept", "application/json")
+            .send()
+            .await
         else {
             continue;
         };
@@ -1172,7 +1593,9 @@ async fn poll_n8n(app: AppHandle) {
             log::line(format!("n8n list HTTP {}", response.status()));
             continue;
         }
-        let Ok(json) = response.json::<Value>().await else { continue };
+        let Ok(json) = response.json::<Value>().await else {
+            continue;
+        };
         items = match &json {
             Value::Object(o) => o.get("data").and_then(Value::as_array).cloned(),
             Value::Array(a) => Some(a.clone()),
@@ -1183,8 +1606,12 @@ async fn poll_n8n(app: AppHandle) {
         }
     }
 
-    let Some(first) = items.as_deref().and_then(find_terminal_execution) else { return };
-    let Some(id) = parse_execution_id(first) else { return };
+    let Some(first) = items.as_deref().and_then(find_terminal_execution) else {
+        return;
+    };
+    let Some(id) = parse_execution_id(first) else {
+        return;
+    };
 
     let status = first.get("status").and_then(Value::as_str).unwrap_or("");
     if !is_new("n8n", &id) {
@@ -1201,14 +1628,21 @@ async fn poll_n8n(app: AppHandle) {
     let mut name = crate::i18n::t("Workflow");
     let mut detail = None;
     for url in &detail_urls {
-        let Ok(response) = http.get(url).header("X-N8N-API-KEY", &key).header("Accept", "application/json").send().await
+        let Ok(response) = http
+            .get(url)
+            .header("X-N8N-API-KEY", &key)
+            .header("Accept", "application/json")
+            .send()
+            .await
         else {
             continue;
         };
         if !response.status().is_success() {
             continue;
         }
-        let Ok(json) = response.json::<Value>().await else { continue };
+        let Ok(json) = response.json::<Value>().await else {
+            continue;
+        };
         name = json
             .get("workflowData")
             .and_then(|w| w.get("name"))
@@ -1221,12 +1655,19 @@ async fn poll_n8n(app: AppHandle) {
     }
 
     log::line(format!("n8n execution {id} {status} · {name}"));
-    emit(&app, IntegrationUpdate {
-        id: "integration_n8n",
-        data: json!({ "workflow": name, "status": status }),
-        error: None,
-        event: Some(IntegrationEvent { success, label: name, detail }),
-    });
+    emit(
+        &app,
+        IntegrationUpdate {
+            id: "integration_n8n",
+            data: json!({ "workflow": name, "status": status }),
+            error: None,
+            event: Some(IntegrationEvent {
+                success,
+                label: name,
+                detail,
+            }),
+        },
+    );
 }
 
 fn n8n_detail(json: &Value, success: bool) -> Option<String> {
@@ -1234,7 +1675,11 @@ fn n8n_detail(json: &Value, success: bool) -> Option<String> {
     if !success {
         if let Some(error) = result.get("error") {
             let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-            if let Some(node) = error.get("node").and_then(|n| n.get("name")).and_then(Value::as_str) {
+            if let Some(node) = error
+                .get("node")
+                .and_then(|n| n.get("name"))
+                .and_then(Value::as_str)
+            {
                 if !node.is_empty() {
                     return Some(format!("{node}\n{message}"));
                 }
@@ -1268,7 +1713,10 @@ fn n8n_detail(json: &Value, success: bool) -> Option<String> {
         .first()?
         .as_array()?;
     let count = items.len();
-    let header = format!("→ {last_node} · {count} item{}", if count == 1 { "" } else { "s" });
+    let header = format!(
+        "→ {last_node} · {count} item{}",
+        if count == 1 { "" } else { "s" }
+    );
 
     let fields = items
         .first()
@@ -1323,10 +1771,13 @@ mod tests {
     #[test]
     fn gitea_calendar_keeps_full_weeks_and_yearly_totals() {
         let today = 20_000_i64;
-        let activity = gitea_activity(&[
-            json!({ "timestamp": (today - 300) * 86_400, "contributions": 5 }),
-            json!({ "timestamp": today * 86_400_000, "contributions": 2 }),
-        ], today as u64 * 86_400_000);
+        let activity = gitea_activity(
+            &[
+                json!({ "timestamp": (today - 300) * 86_400, "contributions": 5 }),
+                json!({ "timestamp": today * 86_400_000, "contributions": 2 }),
+            ],
+            today as u64 * 86_400_000,
+        );
         assert_eq!(activity.total, 7);
         assert!(activity.weeks.iter().flatten().count() >= 365);
         for week in &activity.weeks {
@@ -1339,9 +1790,6 @@ mod tests {
         assert_eq!(last.count, 2);
     }
 
-
-
-
     #[test]
     fn gitlab_activity_builds_a_full_calendar_and_counts_events() {
         let events = vec![
@@ -1352,19 +1800,40 @@ mod tests {
         let days: Vec<_> = activity.weeks.iter().flatten().collect();
         assert!(days.len() >= 365);
         let first_day = days.iter().find(|day| day.date == "1970-01-01").unwrap();
-        assert_eq!((first_day.count, first_day.level, first_day.weekday), (2, 2, 4));
+        assert_eq!(
+            (first_day.count, first_day.level, first_day.weekday),
+            (2, 2, 4)
+        );
         assert_eq!(activity.total, 2);
     }
 
     #[test]
     fn gitea_workflow_ci_maps_runs_and_conclusions() {
-        assert_eq!(gitea_workflow_ci(Some("completed"), Some("success")), CiState::Success);
-        assert_eq!(gitea_workflow_ci(Some("completed"), Some("failure")), CiState::Failure);
-        assert_eq!(gitea_workflow_ci(Some("completed"), Some("timed_out")), CiState::Failure);
-        assert_eq!(gitea_workflow_ci(Some("completed"), Some("cancelled")), CiState::Failure);
-        assert_eq!(gitea_workflow_ci(Some("completed"), Some("skipped")), CiState::Success);
+        assert_eq!(
+            gitea_workflow_ci(Some("completed"), Some("success")),
+            CiState::Success
+        );
+        assert_eq!(
+            gitea_workflow_ci(Some("completed"), Some("failure")),
+            CiState::Failure
+        );
+        assert_eq!(
+            gitea_workflow_ci(Some("completed"), Some("timed_out")),
+            CiState::Failure
+        );
+        assert_eq!(
+            gitea_workflow_ci(Some("completed"), Some("cancelled")),
+            CiState::Failure
+        );
+        assert_eq!(
+            gitea_workflow_ci(Some("completed"), Some("skipped")),
+            CiState::Success
+        );
         assert_eq!(gitea_workflow_ci(Some("running"), None), CiState::Pending);
-        assert_eq!(gitea_workflow_ci(Some("in_progress"), None), CiState::Pending);
+        assert_eq!(
+            gitea_workflow_ci(Some("in_progress"), None),
+            CiState::Pending
+        );
         assert_eq!(gitea_workflow_ci(Some("queued"), None), CiState::Pending);
         assert_eq!(gitea_workflow_ci(Some("waiting"), None), CiState::Pending);
         assert_eq!(gitea_workflow_ci(None, Some("success")), CiState::Success);
@@ -1384,11 +1853,21 @@ mod tests {
         let mut cache = GitHubCache::default();
         assert_eq!(github_card_data(&cache), json!({}));
         cache.stats = Some((12, 3400));
-        assert_eq!(github_card_data(&cache), json!({ "totalRepos": 12, "totalStars": 3400 }));
-        cache.activity = Some(GitHubActivity { total: 5, weeks: vec![], fetched_at: 9 });
+        assert_eq!(
+            github_card_data(&cache),
+            json!({ "totalRepos": 12, "totalStars": 3400 })
+        );
+        cache.activity = Some(GitHubActivity {
+            total: 5,
+            weeks: vec![],
+            fetched_at: 9,
+        });
         let data = github_card_data(&cache);
         assert_eq!(data["totalRepos"], json!(12));
-        assert_eq!(data["activity"], json!({ "total": 5, "weeks": [], "fetchedAt": 9 }));
+        assert_eq!(
+            data["activity"],
+            json!({ "total": 5, "weeks": [], "fetchedAt": 9 })
+        );
         assert!(data.get("pulse").is_none());
     }
 
@@ -1446,8 +1925,14 @@ mod tests {
 
     #[test]
     fn parse_execution_id_handles_string_and_number() {
-        assert_eq!(parse_execution_id(&json!({ "id": "abc-123" })), Some("abc-123".to_string()));
-        assert_eq!(parse_execution_id(&json!({ "id": 42 })), Some("42".to_string()));
+        assert_eq!(
+            parse_execution_id(&json!({ "id": "abc-123" })),
+            Some("abc-123".to_string())
+        );
+        assert_eq!(
+            parse_execution_id(&json!({ "id": 42 })),
+            Some("42".to_string())
+        );
         assert_eq!(parse_execution_id(&json!({ "foo": "bar" })), None);
     }
 }

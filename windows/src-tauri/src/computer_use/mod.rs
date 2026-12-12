@@ -11,8 +11,8 @@
 //! Sem vigia, sem laço, sem timer: o diagnóstico roda quando a página de Ajustes abre e a leitura
 //! quando o chat pede. Com tudo desligado nada roda.
 
-pub mod adaptador;
 pub mod acao;
+pub mod adaptador;
 pub mod autorizacao;
 pub mod bloqueio;
 pub mod esc;
@@ -25,7 +25,11 @@ use tauri::{Manager, WebviewWindow};
 use autorizacao::{Aprovacao, Config};
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -38,10 +42,22 @@ pub struct AgenteView {
 
 pub fn agente_view(e: adaptador::Estado) -> AgenteView {
     match e {
-        adaptador::Estado::Pronto(v) => AgenteView { estado: "pronto", versao: Some(v) },
-        adaptador::Estado::Ausente => AgenteView { estado: "ausente", versao: None },
-        adaptador::Estado::Incompativel(v) => AgenteView { estado: "incompativel", versao: Some(v) },
-        adaptador::Estado::Falhou(_) => AgenteView { estado: "falhou", versao: None },
+        adaptador::Estado::Pronto(v) => AgenteView {
+            estado: "pronto",
+            versao: Some(v),
+        },
+        adaptador::Estado::Ausente => AgenteView {
+            estado: "ausente",
+            versao: None,
+        },
+        adaptador::Estado::Incompativel(v) => AgenteView {
+            estado: "incompativel",
+            versao: Some(v),
+        },
+        adaptador::Estado::Falhou(_) => AgenteView {
+            estado: "falhou",
+            versao: None,
+        },
     }
 }
 
@@ -60,7 +76,9 @@ pub fn computador_estado(_window: WebviewWindow) -> Result<Config, String> {
 
 fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     static GRAVANDO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = GRAVANDO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = GRAVANDO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = autorizacao::arquivo();
     let mut c = autorizacao::carregar_de(&path);
     f(&mut c);
@@ -112,9 +130,14 @@ pub fn computador_apps(window: WebviewWindow, apps: Vec<String>) -> Result<Confi
 #[tauri::command]
 pub async fn computador_diagnostico(window: WebviewWindow) -> Result<AgenteView, String> {
     so_hub(&window)?;
-    tokio::task::spawn_blocking(|| agente_view(adaptador::diagnostico(&adaptador::LocalizadorReal, &adaptador::ProcessoReal)))
-        .await
-        .map_err(|_| "o diagnóstico foi interrompido".to_string())
+    tokio::task::spawn_blocking(|| {
+        agente_view(adaptador::diagnostico(
+            &adaptador::LocalizadorReal,
+            &adaptador::ProcessoReal,
+        ))
+    })
+    .await
+    .map_err(|_| "o diagnóstico foi interrompido".to_string())
 }
 
 #[cfg(test)]
@@ -123,7 +146,8 @@ mod tests {
 
     #[test]
     fn o_estado_devolve_so_ligado_e_a_lista() {
-        let dir = std::env::temp_dir().join(format!("lumen-estado-{}-computador", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lumen-estado-{}-computador", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("estado.json");
         std::fs::write(&path, br#"{"ligado":true,"apps":["a.test"],"segredo":"x"}"#).unwrap();
@@ -131,30 +155,72 @@ mod tests {
         let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         chaves.sort();
         // Só as escolhas do dono (nunca um campo qualquer do arquivo).
-        assert_eq!(chaves, ["apps", "aprovacao", "ligado", "shiftDireito", "todosApps"].map(String::from).to_vec());
+        assert_eq!(
+            chaves,
+            ["apps", "aprovacao", "ligado", "shiftDireito", "todosApps"]
+                .map(String::from)
+                .to_vec()
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
-        let corpo = src.split("pub fn computador_estado").nth(1).unwrap().split("fn mudar(").next().unwrap();
+        let corpo = src
+            .split("pub fn computador_estado")
+            .nth(1)
+            .unwrap()
+            .split("fn mudar(")
+            .next()
+            .unwrap();
         assert!(!corpo.contains("so_hub") && !corpo.contains("mudar("));
     }
 
     #[test]
     fn o_diagnostico_vira_a_vista_dos_ajustes() {
-        assert_eq!(agente_view(adaptador::Estado::Ausente), AgenteView { estado: "ausente", versao: None });
-        assert_eq!(agente_view(adaptador::Estado::Pronto("1.3.1".into())).estado, "pronto");
-        assert_eq!(agente_view(adaptador::Estado::Incompativel("2.0.0".into())).estado, "incompativel");
-        assert_eq!(agente_view(adaptador::Estado::Falhou("x".into())).versao, None);
+        assert_eq!(
+            agente_view(adaptador::Estado::Ausente),
+            AgenteView {
+                estado: "ausente",
+                versao: None
+            }
+        );
+        assert_eq!(
+            agente_view(adaptador::Estado::Pronto("1.3.1".into())).estado,
+            "pronto"
+        );
+        assert_eq!(
+            agente_view(adaptador::Estado::Incompativel("2.0.0".into())).estado,
+            "incompativel"
+        );
+        assert_eq!(
+            agente_view(adaptador::Estado::Falhou("x".into())).versao,
+            None
+        );
     }
 
     #[test]
     fn a_leitura_nunca_tem_comando_de_acao_e_so_a_acao_chama_agir() {
         let fora_dos_testes = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
         // A ferramenta de leitura (M5.2) segue só lendo.
-        for cmd in ["\"click\"", "\"double-click\"", "\"set-value\"", "\"press\"", "\"mouse-click\"", "\"--headed\"", ".agir("] {
-            assert!(!fora_dos_testes(include_str!("leitura.rs")).contains(cmd), "{cmd}");
+        for cmd in [
+            "\"click\"",
+            "\"double-click\"",
+            "\"set-value\"",
+            "\"press\"",
+            "\"mouse-click\"",
+            "\"--headed\"",
+            ".agir(",
+        ] {
+            assert!(
+                !fora_dos_testes(include_str!("leitura.rs")).contains(cmd),
+                "{cmd}"
+            );
         }
         // Os comandos de ação só existem em `agir` (adaptador) e quem o chama é `acao.rs`.
-        for src in [include_str!("autorizacao.rs"), include_str!("bloqueio.rs"), include_str!("resultado.rs"), include_str!("mod.rs")] {
+        for src in [
+            include_str!("autorizacao.rs"),
+            include_str!("bloqueio.rs"),
+            include_str!("resultado.rs"),
+            include_str!("mod.rs"),
+        ] {
             assert!(!fora_dos_testes(src).contains(".agir("));
         }
         // Nenhum caminho por coordenada: a ação só age em controle com referência.

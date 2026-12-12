@@ -11,7 +11,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
-use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use tokio_rustls::rustls::client::danger::{
+    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+};
 use tokio_rustls::rustls::crypto::ring as provider;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
@@ -24,20 +26,34 @@ use super::server::{self, MAX_LINE};
 const TOKEN: &str = "test-token-0123456789abcdef";
 
 fn block_on<F: Future>(f: F) -> F::Output {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
 }
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<(String, bool)>>, Mutex<Vec<(String, Value)>>, Mutex<Vec<(u64, String, u64)>>);
+struct Recorder(
+    Mutex<Vec<(String, bool)>>,
+    Mutex<Vec<(String, Value)>>,
+    Mutex<Vec<(u64, String, u64)>>,
+);
 impl Host for Recorder {
     fn get_diff(&self, sub_id: u64, pill_id: &str, file_id: u64) {
-        self.2.lock().unwrap().push((sub_id, pill_id.to_string(), file_id));
+        self.2
+            .lock()
+            .unwrap()
+            .push((sub_id, pill_id.to_string(), file_id));
     }
     fn decide(&self, request_id: &str, allow: bool) {
         self.0.lock().unwrap().push((request_id.to_string(), allow));
     }
     fn answer(&self, request_id: &str, answers: &serde_json::Map<String, Value>) {
-        self.1.lock().unwrap().push((request_id.to_string(), Value::Object(answers.clone())));
+        self.1
+            .lock()
+            .unwrap()
+            .push((request_id.to_string(), Value::Object(answers.clone())));
     }
 }
 
@@ -59,15 +75,35 @@ impl Rig {
         Rig::start_full(chat, Arc::new(server::NoFeatures)).await
     }
 
-    async fn start_full(chat: Option<Arc<super::chat::ChatLink>>, features: Arc<dyn server::Features>) -> Rig {
+    async fn start_full(
+        chat: Option<Arc<super::chat::ChatLink>>,
+        features: Arc<dyn server::Features>,
+    ) -> Rig {
         let identity = pairing::load_or_create_identity(&MemStore::default()).unwrap();
         let host = Arc::new(Recorder::default());
         let hub = Hub::new(host.clone());
-        let shared = server::Shared::with_features(hub.clone(), TOKEN.to_string(), "Test PC".to_string(), chat, features);
+        let shared = server::Shared::with_features(
+            hub.clone(),
+            TOKEN.to_string(),
+            "Test PC".to_string(),
+            chat,
+            features,
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = server::serve(listener, server::tls_acceptor(&identity).unwrap(), shared.clone());
-        Rig { port, fingerprint: identity.fingerprint, hub, host, shared, handle: Some(handle) }
+        let handle = server::serve(
+            listener,
+            server::tls_acceptor(&identity).unwrap(),
+            shared.clone(),
+        );
+        Rig {
+            port,
+            fingerprint: identity.fingerprint,
+            hub,
+            host,
+            shared,
+            handle: Some(handle),
+        }
     }
 
     fn approval(&self, request: &str, command: &str, age_ms: u64) {
@@ -114,17 +150,41 @@ impl ServerCertVerifier for Pin {
         if hex(digest::digest(&digest::SHA256, end_entity).as_ref()) == self.0 {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(Error::General("certificate does not match the pairing".into()))
+            Err(Error::General(
+                "certificate does not match the pairing".into(),
+            ))
         }
     }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
-        tokio_rustls::rustls::crypto::verify_tls12_signature(m, c, d, &provider::default_provider().signature_verification_algorithms)
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        tokio_rustls::rustls::crypto::verify_tls12_signature(
+            m,
+            c,
+            d,
+            &provider::default_provider().signature_verification_algorithms,
+        )
     }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
-        tokio_rustls::rustls::crypto::verify_tls13_signature(m, c, d, &provider::default_provider().signature_verification_algorithms)
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        tokio_rustls::rustls::crypto::verify_tls13_signature(
+            m,
+            c,
+            d,
+            &provider::default_provider().signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        provider::default_provider().signature_verification_algorithms.supported_schemes()
+        provider::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
@@ -147,19 +207,28 @@ impl Client {
             .with_custom_certificate_verifier(Arc::new(Pin(pin.to_string())))
             .with_no_client_auth();
         let socket = tokio::net::TcpSocket::new_v4().map_err(|e| e.to_string())?;
-        socket.bind(format!("{source}:0").parse().unwrap()).map_err(|e| e.to_string())?;
-        let tcp = socket.connect(std::net::SocketAddr::from(([127, 0, 0, 1], port))).await.map_err(|e| e.to_string())?;
+        socket
+            .bind(format!("{source}:0").parse().unwrap())
+            .map_err(|e| e.to_string())?;
+        let tcp = socket
+            .connect(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+            .await
+            .map_err(|e| e.to_string())?;
         let tls = TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from("coucou").unwrap(), tcp)
             .await
             .map_err(|e| e.to_string())?;
         let (r, w) = tokio::io::split(tls);
-        Ok(Client { r: BufReader::new(r), w })
+        Ok(Client {
+            r: BufReader::new(r),
+            w,
+        })
     }
 
     async fn paired(rig: &Rig) -> Client {
         let mut c = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
-        c.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "Test phone" })).await;
+        c.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "Test phone" }))
+            .await;
         assert_eq!(c.recv().await.unwrap()["type"], "welcome");
         c
     }
@@ -192,7 +261,10 @@ impl Client {
     /// The next message of this type, skipping others.
     async fn expect(&mut self, kind: &str) -> Value {
         for _ in 0..10 {
-            let m = self.recv().await.unwrap_or_else(|| panic!("closed while waiting for {kind}"));
+            let m = self
+                .recv()
+                .await
+                .unwrap_or_else(|| panic!("closed while waiting for {kind}"));
             if m["type"] == kind {
                 return m;
             }
@@ -219,7 +291,15 @@ fn a_paired_phone_gets_sessions_and_answers_the_request() {
     block_on(async {
         let rig = Rig::start().await;
         rig.hub.publish(
-            vec![SessionIn { pill_id: "integration_claude".into(), agent: "Claude Code".into(), state: "working".into(), status_text: "Editing".into(), step_index: 2, step_count: 6, ..Default::default() }],
+            vec![SessionIn {
+                pill_id: "integration_claude".into(),
+                agent: "Claude Code".into(),
+                state: "working".into(),
+                status_text: "Editing".into(),
+                step_index: 2,
+                step_count: 6,
+                ..Default::default()
+            }],
             None,
             server::now_ms(),
         );
@@ -234,9 +314,13 @@ fn a_paired_phone_gets_sessions_and_answers_the_request() {
         assert_eq!(approval["tool"], "Bash");
         assert_eq!(approval["command"], "npm run build");
         let fp = approval["fingerprint"].as_str().unwrap().to_string();
-        assert_eq!(fp, super::hub::fingerprint("integration_claude", "s1", "Bash", "npm run build", "req-1"));
+        assert_eq!(
+            fp,
+            super::hub::fingerprint("integration_claude", "s1", "Bash", "npm run build", "req-1")
+        );
 
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+            .await;
         let resolved = c.expect("approvalResolved").await;
         assert_eq!(resolved["fingerprint"], fp);
         assert_eq!(rig.decisions(), vec![("req-1".to_string(), true)]);
@@ -292,9 +376,13 @@ fn a_phone_that_does_not_say_hello_first_gets_nowhere() {
         rig.approval("req-1", "ls", 0);
         let fp = super::hub::fingerprint("integration_claude", "s1", "Bash", "ls", "req-1");
         let mut c = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+            .await;
         assert!(c.closed().await);
-        assert!(rig.decisions().is_empty(), "a decision before hello must never be applied");
+        assert!(
+            rig.decisions().is_empty(),
+            "a decision before hello must never be applied"
+        );
 
         let mut c = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
         c.send_raw(b"this is not json").await;
@@ -308,23 +396,37 @@ fn a_decision_for_another_request_changes_nothing() {
         let rig = Rig::start().await;
         rig.approval("req-2", "npm test", 0);
         let mut c = Client::paired(&rig).await;
-        let real = c.expect("approval").await["fingerprint"].as_str().unwrap().to_string();
+        let real = c.expect("approval").await["fingerprint"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // The same command, but the fingerprint of an earlier request.
-        let stale = super::hub::fingerprint("integration_claude", "s1", "Bash", "npm test", "req-1");
-        for odd in [stale.as_str(), "", "not-a-fingerprint", &real.to_uppercase()] {
-            c.send(json!({ "type": "decision", "fingerprint": odd, "decision": "allow" })).await;
+        let stale =
+            super::hub::fingerprint("integration_claude", "s1", "Bash", "npm test", "req-1");
+        for odd in [
+            stale.as_str(),
+            "",
+            "not-a-fingerprint",
+            &real.to_uppercase(),
+        ] {
+            c.send(json!({ "type": "decision", "fingerprint": odd, "decision": "allow" }))
+                .await;
         }
-        c.send(json!({ "type": "decision", "fingerprint": real, "decision": "always" })).await;
-        c.send(json!({ "type": "decision", "fingerprint": real })).await;
-        c.send(json!({ "type": "decision", "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": real, "decision": "always" }))
+            .await;
+        c.send(json!({ "type": "decision", "fingerprint": real }))
+            .await;
+        c.send(json!({ "type": "decision", "decision": "allow" }))
+            .await;
         // A round trip proves the server has read all of the above.
         c.send(json!({ "type": "ping" })).await;
         c.expect("pong").await;
         assert!(rig.decisions().is_empty());
 
         // And the real request is still waiting for the real answer.
-        c.send(json!({ "type": "decision", "fingerprint": real, "decision": "deny" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": real, "decision": "deny" }))
+            .await;
         c.expect("approvalResolved").await;
         assert_eq!(rig.decisions(), vec![("req-2".to_string(), false)]);
     });
@@ -351,7 +453,8 @@ fn a_decision_that_comes_too_late_is_ignored() {
 
         // A phone that still holds it from before answers anyway.
         let fp = super::hub::fingerprint("integration_claude", "s1", "Bash", "npm test", "req-1");
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+            .await;
         c.send(json!({ "type": "ping" })).await;
         c.expect("pong").await;
         assert!(rig.decisions().is_empty());
@@ -364,13 +467,17 @@ fn a_decision_after_the_desktop_answered_is_ignored() {
         let rig = Rig::start().await;
         rig.approval("req-1", "npm test", 0);
         let mut c = Client::paired(&rig).await;
-        let fp = c.expect("approval").await["fingerprint"].as_str().unwrap().to_string();
+        let fp = c.expect("approval").await["fingerprint"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Allowed at the desk: the island publishes no pending request any more.
         rig.hub.publish(vec![], None, server::now_ms());
         assert_eq!(c.expect("approvalResolved").await["fingerprint"], fp);
 
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+            .await;
         c.send(json!({ "type": "ping" })).await;
         c.expect("pong").await;
         assert!(rig.decisions().is_empty());
@@ -426,7 +533,10 @@ fn a_line_of_exactly_64_kib_is_accepted() {
 fn a_phone_with_another_certificate_in_mind_does_not_connect() {
     block_on(async {
         let rig = Rig::start().await;
-        let err = Client::connect(rig.port, &"0".repeat(64)).await.err().expect("the pin must fail");
+        let err = Client::connect(rig.port, &"0".repeat(64))
+            .await
+            .err()
+            .expect("the pin must fail");
         assert!(err.contains("does not match"), "{err}");
         assert_eq!(rig.hub.clients(), 0);
     });
@@ -437,7 +547,9 @@ fn plain_text_is_not_spoken_here() {
     block_on(async {
         let rig = Rig::start().await;
         let mut tcp = TcpStream::connect(("127.0.0.1", rig.port)).await.unwrap();
-        tcp.write_all(b"{\"type\":\"hello\",\"v\":1,\"token\":\"test-token-0123456789abcdef\"}\n").await.unwrap();
+        tcp.write_all(b"{\"type\":\"hello\",\"v\":1,\"token\":\"test-token-0123456789abcdef\"}\n")
+            .await
+            .unwrap();
         let mut buf = Vec::new();
         let mut r = BufReader::new(tcp);
         let _ = tokio::time::timeout(Duration::from_secs(3), r.read_until(b'\n', &mut buf)).await;
@@ -460,7 +572,9 @@ fn pairing_again_locks_the_old_phone_out() {
         assert!(old.closed().await);
 
         let mut again = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
-        again.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "old" })).await;
+        again
+            .send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "old" }))
+            .await;
         assert_eq!(again.recv().await.unwrap()["code"], "auth");
         let mut fresh = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
         fresh.send(json!({ "type": "hello", "v": 1, "token": "a-brand-new-token-0123456789", "device": "new" })).await;
@@ -484,7 +598,9 @@ fn turning_it_off_closes_the_phones_and_stops_listening() {
 
 /// True when this machine lets us use 127.0.0.2 and 127.0.0.3 as other devices (Linux and Windows do; some systems do not).
 fn loopback_aliases() -> bool {
-    ["127.0.0.2", "127.0.0.3"].iter().all(|a| std::net::TcpListener::bind((*a, 0)).is_ok())
+    ["127.0.0.2", "127.0.0.3"]
+        .iter()
+        .all(|a| std::net::TcpListener::bind((*a, 0)).is_ok())
 }
 
 /// Whether a connection that was admitted answers a hello (a dropped one is closed unserved or never completes TLS).
@@ -492,7 +608,8 @@ async fn served(c: Result<Client, String>) -> bool {
     match c {
         Err(_) => false,
         Ok(mut c) => {
-            c.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "probe" })).await;
+            c.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "device": "probe" }))
+                .await;
             c.recv().await.is_some()
         }
     }
@@ -507,7 +624,10 @@ fn the_total_number_of_connections_is_limited() {
         for _ in 0..8 {
             phones.push(Client::paired(&rig).await);
         }
-        assert!(!served(Client::connect(rig.port, &rig.fingerprint).await).await, "the ninth connection");
+        assert!(
+            !served(Client::connect(rig.port, &rig.fingerprint).await).await,
+            "the ninth connection"
+        );
         drop(phones);
     });
 }
@@ -519,7 +639,10 @@ fn one_address_cannot_hold_more_than_two_silent_connections() {
         let a = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
         let b = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
         // A third that never says hello is refused before it can wait.
-        assert!(!served(Client::connect(rig.port, &rig.fingerprint).await).await, "the third from one address");
+        assert!(
+            !served(Client::connect(rig.port, &rig.fingerprint).await).await,
+            "the third from one address"
+        );
         // Closing one frees its place.
         drop(a);
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -546,7 +669,11 @@ fn a_flood_from_one_address_cannot_lock_out_the_paired_phone() {
                 flood.push(c);
             }
         }
-        assert!(flood.len() <= 2, "the flood is capped at two, got {}", flood.len());
+        assert!(
+            flood.len() <= 2,
+            "the flood is capped at two, got {}",
+            flood.len()
+        );
         // The paired phone connects and is served, again and again, while the flood goes on.
         for _ in 0..3 {
             let mut phone = Client::paired(&rig).await;
@@ -584,13 +711,13 @@ fn a_flood_from_several_addresses_still_leaves_room_for_the_known_phone() {
     });
 }
 
-
 // ── Chat from the phone: the rules, with a fake provider ──────────────────
 
 mod chat_tests {
     use super::*;
     use crate::phone_link::chat::{
-        reason, BoxFuture, ChatBackend, ChatConfig, ChatFail, ChatLink, ModelOption, DONE_TEXT_MAX, MAX_SENDS, MAX_TEXT_CHARS,
+        reason, BoxFuture, ChatBackend, ChatConfig, ChatFail, ChatLink, ModelOption, DONE_TEXT_MAX,
+        MAX_SENDS, MAX_TEXT_CHARS,
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tokio::sync::mpsc::UnboundedSender;
@@ -600,7 +727,10 @@ mod chat_tests {
         /// Streams these parts one after the other (the answer so far each time).
         Words(Vec<String>),
         /// Streams `streamed`, then returns `full` (which is not an extension of it).
-        Rewrite { streamed: String, full: String },
+        Rewrite {
+            streamed: String,
+            full: String,
+        },
         Fail(ChatFail),
         /// Never answers (a slow provider).
         Hang,
@@ -617,12 +747,27 @@ mod chat_tests {
     impl Fake {
         fn new(enabled: bool) -> Arc<Fake> {
             let models = vec![
-                ModelOption { id: "anthropic/claude-x".into(), provider: "anthropic".into(), label: "Claude X".into() },
-                ModelOption { id: "openai/gpt-y".into(), provider: "openai".into(), label: "GPT Y".into() },
+                ModelOption {
+                    id: "anthropic/claude-x".into(),
+                    provider: "anthropic".into(),
+                    label: "Claude X".into(),
+                },
+                ModelOption {
+                    id: "openai/gpt-y".into(),
+                    provider: "openai".into(),
+                    label: "GPT Y".into(),
+                },
             ];
             Arc::new(Fake {
-                config: Mutex::new(ChatConfig { enabled, allowed: models }),
-                script: Mutex::new(Script::Words(vec!["Hel".into(), "lo".into(), " world".into()])),
+                config: Mutex::new(ChatConfig {
+                    enabled,
+                    allowed: models,
+                }),
+                script: Mutex::new(Script::Words(vec![
+                    "Hel".into(),
+                    "lo".into(),
+                    " world".into(),
+                ])),
                 calls: Mutex::new(Vec::new()),
                 resets: AtomicUsize::new(0),
                 dropped: Arc::new(AtomicBool::new(false)),
@@ -640,8 +785,16 @@ mod chat_tests {
         fn config(&self) -> ChatConfig {
             self.config.lock().unwrap().clone()
         }
-        fn send(&self, model_id: &str, text: String, deltas: UnboundedSender<String>) -> BoxFuture<Result<String, ChatFail>> {
-            self.calls.lock().unwrap().push((model_id.to_string(), text));
+        fn send(
+            &self,
+            model_id: &str,
+            text: String,
+            deltas: UnboundedSender<String>,
+        ) -> BoxFuture<Result<String, ChatFail>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((model_id.to_string(), text));
             let script = self.script.lock().unwrap().clone();
             let dropped = self.dropped.clone();
             self.dropped.store(false, Ordering::SeqCst);
@@ -720,7 +873,10 @@ mod chat_tests {
             assert_eq!(welcome["caps"], json!(["chat"]));
             c.send(json!({ "type": "chatModels" })).await;
             let m = c.expect("chatModels").await;
-            assert_eq!(m["models"][0], json!({ "id": "anthropic/claude-x", "provider": "anthropic", "label": "Claude X" }));
+            assert_eq!(
+                m["models"][0],
+                json!({ "id": "anthropic/claude-x", "provider": "anthropic", "label": "Claude X" })
+            );
             assert_eq!(m["models"].as_array().unwrap().len(), 2);
             // only ids, providers and labels: nothing else is in the message
             assert_eq!(m["models"][0].as_object().unwrap().len(), 3);
@@ -791,7 +947,10 @@ mod chat_tests {
             assert_eq!(text, "Hello world");
             assert_eq!(end["type"], "chatDone");
             assert!(end.get("text").is_none(), "no correction needed");
-            assert_eq!(*fake.calls.lock().unwrap(), vec![("openai/gpt-y".to_string(), "Say hello".to_string())]);
+            assert_eq!(
+                *fake.calls.lock().unwrap(),
+                vec![("openai/gpt-y".to_string(), "Say hello".to_string())]
+            );
         });
     }
 
@@ -799,7 +958,10 @@ mod chat_tests {
     fn a_rewritten_answer_is_corrected_in_done() {
         block_on(async {
             let fake = Fake::new(true);
-            fake.script(Script::Rewrite { streamed: "<think>hmm".into(), full: "Answer".into() });
+            fake.script(Script::Rewrite {
+                streamed: "<think>hmm".into(),
+                full: "Answer".into(),
+            });
             let rig = rig(&fake).await;
             let (mut c, _) = phone(&rig, Some(json!(["chat"]))).await;
             c.send(send("a1", "openai/gpt-y", "q")).await;
@@ -843,7 +1005,11 @@ mod chat_tests {
                 assert_eq!(end["type"], "chatError");
                 assert_eq!(end["reason"], code);
                 assert_eq!(end["message"], reason(code));
-                assert_eq!(end.as_object().unwrap().len(), 4, "type, id, reason, message and nothing else: {end}");
+                assert_eq!(
+                    end.as_object().unwrap().len(),
+                    4,
+                    "type, id, reason, message and nothing else: {end}"
+                );
             }
         });
     }
@@ -854,7 +1020,8 @@ mod chat_tests {
             let fake = Fake::new(true);
             let rig = rig(&fake).await;
             let (mut c, _) = phone(&rig, Some(json!(["chat"]))).await;
-            c.send(send("e1", "openai/gpt-y", &"x".repeat(MAX_TEXT_CHARS + 1))).await;
+            c.send(send("e1", "openai/gpt-y", &"x".repeat(MAX_TEXT_CHARS + 1)))
+                .await;
             assert_eq!(answer(&mut c, "e1").await.1["reason"], "too_long");
             c.send(send("e2", "openai/gpt-y", "   ")).await;
             assert_eq!(answer(&mut c, "e2").await.1["reason"], "empty");
@@ -863,7 +1030,8 @@ mod chat_tests {
             c.send(send("e4", "", "hi")).await;
             assert_eq!(answer(&mut c, "e4").await.1["reason"], "not_allowed");
             // exactly the limit is fine
-            c.send(send("ok", "openai/gpt-y", &"é".repeat(MAX_TEXT_CHARS))).await;
+            c.send(send("ok", "openai/gpt-y", &"é".repeat(MAX_TEXT_CHARS)))
+                .await;
             assert_eq!(answer(&mut c, "ok").await.1["type"], "chatDone");
             // an id that is empty, too long or odd is not answered at all
             for bad in ["", &"a".repeat(65), "a b", "a\u{0}b"] {
@@ -871,7 +1039,11 @@ mod chat_tests {
             }
             c.send(json!({ "type": "ping" })).await;
             c.expect("pong").await;
-            assert_eq!(fake.calls.lock().unwrap().len(), 1, "only the valid send reached the provider");
+            assert_eq!(
+                fake.calls.lock().unwrap().len(),
+                1,
+                "only the valid send reached the provider"
+            );
         });
     }
 
@@ -894,7 +1066,10 @@ mod chat_tests {
             assert_eq!(answer(&mut c, "a2").await.1["reason"], "busy");
             c.send(json!({ "type": "chatCancel", "id": "a1" })).await;
             assert_eq!(answer(&mut c, "a1").await.1["reason"], "canceled");
-            assert!(wait_for(|| fake.dropped.load(Ordering::SeqCst)).await, "the provider call was dropped");
+            assert!(
+                wait_for(|| fake.dropped.load(Ordering::SeqCst)).await,
+                "the provider call was dropped"
+            );
             fake.script(Script::Words(vec!["ok".into()]));
             c.send(send("a3", "openai/gpt-y", "third")).await;
             assert_eq!(answer(&mut c, "a3").await.0, "ok");
@@ -911,7 +1086,11 @@ mod chat_tests {
             c.send(send("a1", "openai/gpt-y", "slow")).await;
             c.send(json!({ "type": "chatCancel", "id": "other" })).await;
             c.send(send("a2", "openai/gpt-y", "x")).await;
-            assert_eq!(answer(&mut c, "a2").await.1["reason"], "busy", "a1 is still running");
+            assert_eq!(
+                answer(&mut c, "a2").await.1["reason"],
+                "busy",
+                "a1 is still running"
+            );
         });
     }
 
@@ -943,7 +1122,10 @@ mod chat_tests {
             assert!(wait_for(|| !fake.calls.lock().unwrap().is_empty()).await);
             c.send(json!({ "type": "bye" })).await;
             assert!(c.closed().await);
-            assert!(wait_for(|| fake.dropped.load(Ordering::SeqCst)).await, "no answer keeps running for a phone that left");
+            assert!(
+                wait_for(|| fake.dropped.load(Ordering::SeqCst)).await,
+                "no answer keeps running for a phone that left"
+            );
             fake.script(Script::Words(vec!["fine".into()]));
             let (mut d, _) = phone(&rig, Some(json!(["chat"]))).await;
             d.send(send("b1", "openai/gpt-y", "hi")).await;
@@ -1002,9 +1184,27 @@ mod chat_tests {
         block_on(async {
             // The backend has no way to hand text to the link besides the answer itself, so
             // a failure cannot carry any; this pins the messages that exist.
-            for code in ["off", "not_allowed", "busy", "rate", "too_long", "empty", "no_key", "unreachable", "auth", "provider", "canceled", "internal"] {
+            for code in [
+                "off",
+                "not_allowed",
+                "busy",
+                "rate",
+                "too_long",
+                "empty",
+                "no_key",
+                "unreachable",
+                "auth",
+                "provider",
+                "canceled",
+                "internal",
+            ] {
                 let m = reason(code);
-                assert!(!m.contains("sk-") && !m.to_lowercase().contains("bearer") && !m.contains("key:"), "{m}");
+                assert!(
+                    !m.contains("sk-")
+                        && !m.to_lowercase().contains("bearer")
+                        && !m.contains("key:"),
+                    "{m}"
+                );
             }
             assert!(DONE_TEXT_MAX < 64 * 1024);
         });
@@ -1020,7 +1220,6 @@ mod chat_tests {
         false
     }
 }
-
 
 // ── Session details (cap `details`) end to end ───────────────────────────────────────────────
 
@@ -1094,8 +1293,22 @@ mod details_tests {
             let s = sessions["sessions"][0].as_object().unwrap();
             let mut keys: Vec<&str> = s.keys().map(String::as_str).collect();
             keys.sort_unstable();
-            assert_eq!(keys, ["agent", "pillId", "state", "statusText", "stepCount", "stepIndex", "updatedAt"]);
-            assert!(!sessions.to_string().contains("coucou") && !sessions.to_string().contains("Fixed the bug"));
+            assert_eq!(
+                keys,
+                [
+                    "agent",
+                    "pillId",
+                    "state",
+                    "statusText",
+                    "stepCount",
+                    "stepIndex",
+                    "updatedAt"
+                ]
+            );
+            assert!(
+                !sessions.to_string().contains("coucou")
+                    && !sessions.to_string().contains("Fixed the bug")
+            );
         });
     }
 
@@ -1131,7 +1344,13 @@ mod details_tests {
         block_on(async {
             let rig = Rig::start_full(None, Arc::new(Switch(AtomicBool::new(true)))).await;
             let sessions: Vec<SessionIn> = (0..16)
-                .map(|i| SessionIn { pill_id: format!("agent_{i}"), steps: (0..20).map(|n| format!("{n} {}", "x".repeat(250))).collect(), ..rich() })
+                .map(|i| SessionIn {
+                    pill_id: format!("agent_{i}"),
+                    steps: (0..20)
+                        .map(|n| format!("{n} {}", "x".repeat(250)))
+                        .collect(),
+                    ..rich()
+                })
                 .collect();
             rig.hub.publish(sessions, None, server::now_ms());
             let (_c, _, line) = phone(&rig, Some(json!(["details"]))).await;
@@ -1139,7 +1358,6 @@ mod details_tests {
         });
     }
 }
-
 
 // ── Answering questions (cap `answers`) end to end ───────────────────────────────────────────
 
@@ -1160,7 +1378,10 @@ mod answers_tests {
     }
 
     fn opt(l: &str) -> OptionIn {
-        OptionIn { label: l.into(), description: format!("about {l}") }
+        OptionIn {
+            label: l.into(),
+            description: format!("about {l}"),
+        }
     }
 
     fn question(request: &str) -> QuestionIn {
@@ -1169,8 +1390,16 @@ mod answers_tests {
             session_id: "s1".into(),
             pill_id: "integration_claude".into(),
             questions: vec![
-                QuestionItemIn { question: "Which engine?".into(), options: vec![opt("Postgres"), opt("Meilisearch")], multi_select: false },
-                QuestionItemIn { question: "Which extras?".into(), options: vec![opt("Typos"), opt("Facets"), opt("Synonyms")], multi_select: true },
+                QuestionItemIn {
+                    question: "Which engine?".into(),
+                    options: vec![opt("Postgres"), opt("Meilisearch")],
+                    multi_select: false,
+                },
+                QuestionItemIn {
+                    question: "Which extras?".into(),
+                    options: vec![opt("Typos"), opt("Facets"), opt("Synonyms")],
+                    multi_select: true,
+                },
             ],
         }
     }
@@ -1227,18 +1456,30 @@ mod answers_tests {
             let rig = rig(true).await;
             let (mut with, _) = phone(&rig, Some(json!(["answers"]))).await;
             let (mut old, _) = phone(&rig, None).await;
-            rig.hub.publish_question(Some(question("r1")), server::now_ms());
+            rig.hub
+                .publish_question(Some(question("r1")), server::now_ms());
             let q = with.expect("question").await;
             assert_eq!(q["questions"][0]["question"], "Which engine?");
             assert_eq!(q["questions"][1]["multiSelect"], true);
             assert_eq!(q["questions"][0]["options"][1]["label"], "Meilisearch");
             assert!(q["fingerprint"].as_str().unwrap().len() == 64);
-            assert!(q.get("requestId").is_none() && !q.to_string().contains("r1"), "the island's request id stays on the computer");
+            assert!(
+                q.get("requestId").is_none() && !q.to_string().contains("r1"),
+                "the island's request id stays on the computer"
+            );
             // the older phone is told nothing, not even that something was resolved
             rig.hub.publish_question(None, server::now_ms());
-            assert_eq!(with.expect("approvalResolved").await["fingerprint"], q["fingerprint"]);
+            assert_eq!(
+                with.expect("approvalResolved").await["fingerprint"],
+                q["fingerprint"]
+            );
             let told = types_until_pong(&mut old).await;
-            assert!(!told.iter().any(|t| t == "question" || t == "approvalResolved"), "{told:?}");
+            assert!(
+                !told
+                    .iter()
+                    .any(|t| t == "question" || t == "approvalResolved"),
+                "{told:?}"
+            );
         });
     }
 
@@ -1246,9 +1487,16 @@ mod answers_tests {
     fn a_phone_that_connects_late_still_gets_the_question_that_waits() {
         block_on(async {
             let rig = rig(true).await;
-            rig.hub.publish_question(Some(question("r1")), server::now_ms());
+            rig.hub
+                .publish_question(Some(question("r1")), server::now_ms());
             let (mut c, _) = phone(&rig, Some(json!(["answers"]))).await;
-            assert_eq!(c.expect("question").await["questions"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                c.expect("question").await["questions"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
         });
     }
 
@@ -1257,14 +1505,18 @@ mod answers_tests {
         block_on(async {
             let rig = rig(true).await;
             let (mut c, _) = phone(&rig, Some(json!(["answers"]))).await;
-            rig.hub.publish_question(Some(question("r1")), server::now_ms());
+            rig.hub
+                .publish_question(Some(question("r1")), server::now_ms());
             let q = c.expect("question").await;
             c.send(json!({ "type": "answer", "fingerprint": q["fingerprint"], "picks": [["Meilisearch"], ["Typos", "Synonyms"]] })).await;
             c.expect("approvalResolved").await;
             let got = answers_of(&rig);
             assert_eq!(got.len(), 1);
             assert_eq!(got[0].0, "r1");
-            assert_eq!(got[0].1, json!({ "Which engine?": "Meilisearch", "Which extras?": ["Typos", "Synonyms"] }));
+            assert_eq!(
+                got[0].1,
+                json!({ "Which engine?": "Meilisearch", "Which extras?": ["Typos", "Synonyms"] })
+            );
             // once only
             c.send(json!({ "type": "answer", "fingerprint": q["fingerprint"], "picks": [["Postgres"], ["Facets"]] })).await;
             c.send(json!({ "type": "ping" })).await;
@@ -1278,28 +1530,33 @@ mod answers_tests {
         block_on(async {
             let rig = rig(true).await;
             let (mut c, _) = phone(&rig, Some(json!(["answers"]))).await;
-            rig.hub.publish_question(Some(question("r1")), server::now_ms());
+            rig.hub
+                .publish_question(Some(question("r1")), server::now_ms());
             let fp = c.expect("question").await["fingerprint"].clone();
             let bad = [
-                json!([["Postgres"]]),                              // one pick too few
-                json!([["Mongo"], ["Typos"]]),                      // not an option
-                json!([["postgres"], ["Typos"]]),                   // not the exact label
-                json!([["Postgres", "Meilisearch"], ["Typos"]]),    // two for a single choice
-                json!([["Postgres"], []]),                          // nothing for a multiple choice
-                json!([["Postgres"], ["Typos", "Typos"]]),          // the same twice
-                json!([["Postgres"], "Typos"]),                     // wrong shape
+                json!([["Postgres"]]),                           // one pick too few
+                json!([["Mongo"], ["Typos"]]),                   // not an option
+                json!([["postgres"], ["Typos"]]),                // not the exact label
+                json!([["Postgres", "Meilisearch"], ["Typos"]]), // two for a single choice
+                json!([["Postgres"], []]),                       // nothing for a multiple choice
+                json!([["Postgres"], ["Typos", "Typos"]]),       // the same twice
+                json!([["Postgres"], "Typos"]),                  // wrong shape
                 json!("Postgres"),
                 json!([[1], [2]]),
             ];
             for picks in bad {
-                c.send(json!({ "type": "answer", "fingerprint": fp, "picks": picks })).await;
+                c.send(json!({ "type": "answer", "fingerprint": fp, "picks": picks }))
+                    .await;
             }
             c.send(json!({ "type": "answer", "fingerprint": "0".repeat(64), "picks": [["Postgres"], ["Typos"]] })).await;
             c.send(json!({ "type": "ping" })).await;
             c.expect("pong").await;
             assert!(answers_of(&rig).is_empty());
             // and the right one still works afterwards
-            c.send(json!({ "type": "answer", "fingerprint": fp, "picks": [["Postgres"], ["Facets"]] })).await;
+            c.send(
+                json!({ "type": "answer", "fingerprint": fp, "picks": [["Postgres"], ["Facets"]] }),
+            )
+            .await;
             c.expect("approvalResolved").await;
             assert_eq!(answers_of(&rig).len(), 1);
         });
@@ -1311,9 +1568,13 @@ mod answers_tests {
             let rig = rig(true).await;
             let (mut with, _) = phone(&rig, Some(json!(["answers"]))).await;
             let (mut old, _) = phone(&rig, None).await;
-            rig.hub.publish_question(Some(question("r1")), server::now_ms());
+            rig.hub
+                .publish_question(Some(question("r1")), server::now_ms());
             let fp = with.expect("question").await["fingerprint"].clone();
-            old.send(json!({ "type": "answer", "fingerprint": fp, "picks": [["Postgres"], ["Typos"]] })).await;
+            old.send(
+                json!({ "type": "answer", "fingerprint": fp, "picks": [["Postgres"], ["Typos"]] }),
+            )
+            .await;
             old.send(json!({ "type": "ping" })).await;
             old.expect("pong").await;
             assert!(answers_of(&rig).is_empty());
@@ -1332,7 +1593,10 @@ mod answers_tests {
             twins.questions[0].options = vec![opt("Same"), opt("Same")];
             rig.hub.publish_question(Some(twins), server::now_ms());
             let told = types_until_pong(&mut c).await;
-            assert!(!told.iter().any(|t| t == "question"), "nothing was offered: {told:?}");
+            assert!(
+                !told.iter().any(|t| t == "question"),
+                "nothing was offered: {told:?}"
+            );
         });
     }
 
@@ -1432,7 +1696,13 @@ mod diffs_tests {
         SessionIn {
             pill_id: "integration_claude".into(),
             state: "working".into(),
-            files: vec![FileIn { id: 7, name: "/home/me/secret/app.ts".into(), added: 3, removed: 1, ..FileIn::default() }],
+            files: vec![FileIn {
+                id: 7,
+                name: "/home/me/secret/app.ts".into(),
+                added: 3,
+                removed: 1,
+                ..FileIn::default()
+            }],
             ..SessionIn::default()
         }
     }
@@ -1462,7 +1732,8 @@ mod diffs_tests {
             rig.hub.publish(vec![working()], None, server::now_ms());
             let list = c.expect("sessions").await;
             assert_eq!(list["sessions"][0]["files"][0]["name"], "app.ts");
-            c.send(json!({ "type": "getDiff", "pillId": "integration_claude", "fileId": 7 })).await;
+            c.send(json!({ "type": "getDiff", "pillId": "integration_claude", "fileId": 7 }))
+                .await;
             let conn = loop {
                 if let Some(first) = rig.host.2.lock().unwrap().first().cloned() {
                     break first;
@@ -1470,7 +1741,18 @@ mod diffs_tests {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             };
             assert_eq!((conn.1.as_str(), conn.2), ("integration_claude", 7));
-            rig.hub.send_diff(conn.0, DiffIn { pill_id: conn.1.clone(), file_id: 7, name: "app.ts".into(), added: 3, removed: 1, lines: vec![("+".into(), "let x = 1;".into())], ..DiffIn::default() });
+            rig.hub.send_diff(
+                conn.0,
+                DiffIn {
+                    pill_id: conn.1.clone(),
+                    file_id: 7,
+                    name: "app.ts".into(),
+                    added: 3,
+                    removed: 1,
+                    lines: vec![("+".into(), "let x = 1;".into())],
+                    ..DiffIn::default()
+                },
+            );
             let diff = c.expect("diff").await;
             assert_eq!(diff["lines"][0], json!(["+", "let x = 1;"]));
             // the other phone hears nothing of it
@@ -1495,7 +1777,9 @@ mod diffs_tests {
             ] {
                 c.send(bad).await;
             }
-            plain.send(json!({ "type": "getDiff", "pillId": "integration_claude", "fileId": 7 })).await;
+            plain
+                .send(json!({ "type": "getDiff", "pillId": "integration_claude", "fileId": 7 }))
+                .await;
             c.send(json!({ "type": "ping" })).await;
             loop {
                 if c.recv().await.unwrap()["type"] == "pong" {
@@ -1541,7 +1825,16 @@ mod usage_tests {
     }
 
     fn usage() -> UsageIn {
-        UsageIn { claude: Some(PlanIn { five_hour: Some(WindowIn { used_pct: 61.0, resets_at: 1_900_000_000_000 }), ..PlanIn::default() }), codex: None }
+        UsageIn {
+            claude: Some(PlanIn {
+                five_hour: Some(WindowIn {
+                    used_pct: 61.0,
+                    resets_at: 1_900_000_000_000,
+                }),
+                ..PlanIn::default()
+            }),
+            codex: None,
+        }
     }
 
     #[test]
@@ -1566,7 +1859,16 @@ mod usage_tests {
             let (mut c, _) = phone(&rig, Some(json!(["usage"]))).await;
             c.expect("sessions").await;
             assert_eq!(c.expect("usage").await["claude"]["fiveHour"]["pct"], 61);
-            rig.hub.publish_usage(UsageIn { claude: Some(PlanIn { five_hour: Some(WindowIn { used_pct: 80.0, resets_at: 1_900_000_000_000 }), ..PlanIn::default() }), codex: None });
+            rig.hub.publish_usage(UsageIn {
+                claude: Some(PlanIn {
+                    five_hour: Some(WindowIn {
+                        used_pct: 80.0,
+                        resets_at: 1_900_000_000_000,
+                    }),
+                    ..PlanIn::default()
+                }),
+                codex: None,
+            });
             assert_eq!(c.expect("usage").await["claude"]["fiveHour"]["pct"], 80);
         });
     }
@@ -1592,7 +1894,10 @@ mod recap_tests {
     }
 
     fn switch(recap: bool, details: bool) -> Arc<Switch> {
-        Arc::new(Switch { recap: AtomicBool::new(recap), details: AtomicBool::new(details) })
+        Arc::new(Switch {
+            recap: AtomicBool::new(recap),
+            details: AtomicBool::new(details),
+        })
     }
 
     async fn phone(rig: &Rig, caps: Option<Value>) -> (Client, Value) {
@@ -1629,7 +1934,10 @@ mod recap_tests {
             let (_c, welcome) = phone(&on, Some(json!(["recap"]))).await;
             assert_eq!(welcome["caps"], json!(["recap"]));
             let (_c, welcome) = phone(&on, None).await;
-            assert!(welcome.get("caps").is_none(), "a phone that did not ask is offered nothing");
+            assert!(
+                welcome.get("caps").is_none(),
+                "a phone that did not ask is offered nothing"
+            );
             let off = Rig::start_full(None, switch(false, false)).await;
             let (_c, welcome) = phone(&off, Some(json!(["recap"]))).await;
             assert!(welcome.get("caps").is_none(), "{welcome}");
@@ -1663,7 +1971,10 @@ mod recap_tests {
             assert_eq!(line["sessions"], 12);
             assert_eq!(line["minutes"], 340);
             assert_eq!(line["topAgent"], "Claude Code");
-            assert!(line.get("project").is_none(), "no project without the details switch: {line}");
+            assert!(
+                line.get("project").is_none(),
+                "no project without the details switch: {line}"
+            );
             let mut next = week();
             next.week = "2026-10-12".into();
             rig.hub.publish_recap(next);
@@ -1735,15 +2046,37 @@ mod services_tests {
 
     fn cards() -> Vec<ServiceIn> {
         vec![
-            ServiceIn { id: "integration_stripe".into(), title: "Stripe".into(), headline: "12.50 EUR".into(), reason: None, items: vec![ServiceItemIn { label: "Payment".into(), detail: "+9.00".into() }] },
-            ServiceIn { id: "integration_notion".into(), title: "Notion".into(), headline: "2".into(), reason: None, items: vec![ServiceItemIn { label: "Private page".into(), detail: "1m".into() }] },
+            ServiceIn {
+                id: "integration_stripe".into(),
+                title: "Stripe".into(),
+                headline: "12.50 EUR".into(),
+                reason: None,
+                items: vec![ServiceItemIn {
+                    label: "Payment".into(),
+                    detail: "+9.00".into(),
+                }],
+            },
+            ServiceIn {
+                id: "integration_notion".into(),
+                title: "Notion".into(),
+                headline: "2".into(),
+                reason: None,
+                items: vec![ServiceItemIn {
+                    label: "Private page".into(),
+                    detail: "1m".into(),
+                }],
+            },
         ]
     }
 
     #[test]
     fn services_are_offered_only_when_the_phone_asked_and_something_is_ticked() {
         block_on(async {
-            let ticked = Rig::start_full(None, Arc::new(Ticks(StdMutex::new(vec!["integration_stripe".into()])))).await;
+            let ticked = Rig::start_full(
+                None,
+                Arc::new(Ticks(StdMutex::new(vec!["integration_stripe".into()]))),
+            )
+            .await;
             let (_c, welcome) = phone(&ticked, Some(json!(["services"]))).await;
             assert_eq!(welcome["caps"], json!(["services"]));
             let (_c, welcome) = phone(&ticked, None).await;
@@ -1757,7 +2090,11 @@ mod services_tests {
     #[test]
     fn the_phone_gets_the_ticked_services_only() {
         block_on(async {
-            let rig = Rig::start_full(None, Arc::new(Ticks(StdMutex::new(vec!["integration_stripe".into()])))).await;
+            let rig = Rig::start_full(
+                None,
+                Arc::new(Ticks(StdMutex::new(vec!["integration_stripe".into()]))),
+            )
+            .await;
             rig.hub.publish_services(cards());
             let (mut c, _) = phone(&rig, Some(json!(["services"]))).await;
             c.expect("sessions").await;
@@ -1802,7 +2139,10 @@ mod relay_cap_tests {
             let (_c, welcome) = welcome_for(&on, Some(json!(["relay"]))).await;
             assert_eq!(welcome["caps"], json!(["relay"]));
             let (_c, welcome) = welcome_for(&on, None).await;
-            assert!(welcome.get("caps").is_none(), "an older phone is never offered it");
+            assert!(
+                welcome.get("caps").is_none(),
+                "an older phone is never offered it"
+            );
             let off = Rig::start_full(None, Arc::new(Switch(AtomicBool::new(false)))).await;
             let (_c, welcome) = welcome_for(&off, Some(json!(["relay"]))).await;
             assert!(welcome.get("caps").is_none(), "{welcome}");
@@ -1839,10 +2179,16 @@ fn every_secret_the_phone_link_stores_is_in_the_keystores_key_list() {
         super::relay_client::PAIRING_KEY,
         super::relay_client::ACCESS_KEY,
     ] {
-        assert!(crate::secrets::INTERNAL_KEYS.contains(&key), "{key} is not in secrets::INTERNAL_KEYS");
+        assert!(
+            crate::secrets::INTERNAL_KEYS.contains(&key),
+            "{key} is not in secrets::INTERNAL_KEYS"
+        );
     }
     // The fixed keys belong to the phone link, WhatsApp, or Sign in with ChatGPT.
-    let whatsapp = crate::secrets::INTERNAL_KEYS.iter().filter(|k| k.starts_with("whatsapp-")).count();
+    let whatsapp = crate::secrets::INTERNAL_KEYS
+        .iter()
+        .filter(|k| k.starts_with("whatsapp-"))
+        .count();
     let chatgpt = crate::secrets::INTERNAL_KEYS
         .iter()
         .filter(|k| k.starts_with("siwc-"))
@@ -1854,8 +2200,8 @@ fn every_secret_the_phone_link_stores_is_in_the_keystores_key_list() {
 
 #[test]
 fn the_whole_pairing_life_works_through_the_real_key_list() {
-    use pairing::tests::StrictStore;
     use super::relay_client as relay;
+    use pairing::tests::StrictStore;
     let store = StrictStore::default();
     pairing::load_or_create_identity(&store).unwrap();
     let t1 = pairing::token(&store).unwrap();
@@ -1876,7 +2222,9 @@ fn the_whole_pairing_life_works_through_the_real_key_list() {
 fn a_key_outside_the_list_is_refused_by_the_strict_store() {
     use pairing::tests::StrictStore;
     use pairing::SecretStore;
-    assert!(StrictStore::default().set("phone-something-new", "x").is_err());
+    assert!(StrictStore::default()
+        .set("phone-something-new", "x")
+        .is_err());
 }
 
 #[test]
@@ -1909,13 +2257,18 @@ fn over_the_wire_a_10000_character_command_is_flagged_and_allow_does_nothing() {
         assert_eq!(approval["command"].as_str().unwrap().chars().count(), 500);
         let fp = approval["fingerprint"].as_str().unwrap().to_string();
 
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+            .await;
         c.send(json!({ "type": "ping" })).await;
         c.expect("pong").await; // the decision before it was read, and ignored
-        assert!(rig.decisions().is_empty(), "Allow from the phone must not reach the agent");
+        assert!(
+            rig.decisions().is_empty(),
+            "Allow from the phone must not reach the agent"
+        );
 
         // Deny still works.
-        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "deny" })).await;
+        c.send(json!({ "type": "decision", "fingerprint": fp, "decision": "deny" }))
+            .await;
         c.expect("approvalResolved").await;
         assert_eq!(rig.decisions(), vec![("req-long".to_string(), false)]);
     });
@@ -1928,11 +2281,25 @@ fn only_the_right_window_may_call_a_command_that_changes_something() {
     use super::{caller_allowed, Caller};
     assert!(caller_allowed("settings", Caller::Settings));
     assert!(caller_allowed("island", Caller::Island));
-    for other in ["island", "mochi", "", "Settings", "settings ", "main", "settings2"] {
-        assert!(!caller_allowed(other, Caller::Settings), "{other:?} must not act as the settings window");
+    for other in [
+        "island",
+        "mochi",
+        "",
+        "Settings",
+        "settings ",
+        "main",
+        "settings2",
+    ] {
+        assert!(
+            !caller_allowed(other, Caller::Settings),
+            "{other:?} must not act as the settings window"
+        );
     }
     for other in ["settings", "mochi", "", "Island", "island ", "main"] {
-        assert!(!caller_allowed(other, Caller::Island), "{other:?} must not act as the island");
+        assert!(
+            !caller_allowed(other, Caller::Island),
+            "{other:?} must not act as the island"
+        );
     }
 }
 
@@ -1944,17 +2311,28 @@ fn every_command_that_changes_something_checks_the_calling_window() {
     let source = include_str!("mod.rs").replace("\r\n", "\n");
     let mut seen = 0;
     for chunk in source.split("#[tauri::command]\n").skip(1) {
-        let name = chunk.split("pub fn ").nth(1).and_then(|r| r.split('(').next()).expect("a command has a name");
+        let name = chunk
+            .split("pub fn ")
+            .nth(1)
+            .and_then(|r| r.split('(').next())
+            .expect("a command has a name");
         let end = chunk.find("\n}\n").expect("a command ends");
         let body = &chunk[..end];
         seen += 1;
         if name.ends_with("_status") {
             // Reads only. None of them returns a secret: the relay's access key is reported as a yes/no.
-            assert!(!body.contains("settings::save") && !body.contains(".start()") && !body.contains(".stop()"), "{name} changes something");
+            assert!(
+                !body.contains("settings::save")
+                    && !body.contains(".start()")
+                    && !body.contains(".stop()"),
+                "{name} changes something"
+            );
             continue;
         }
         assert!(
-            body.contains("window: WebviewWindow") && (body.contains("only_settings(&window)") || body.contains("only_island(&window)")),
+            body.contains("window: WebviewWindow")
+                && (body.contains("only_settings(&window)")
+                    || body.contains("only_island(&window)")),
             "{name} changes something but does not check the calling window"
         );
     }
@@ -1963,8 +2341,8 @@ fn every_command_that_changes_something_checks_the_calling_window() {
 
 #[test]
 fn renew_pairing_revokes_the_old_mailbox_before_rotating_room_and_key() {
-    use pairing::tests::StrictStore;
     use super::{relay_client as relay, relay_crypto};
+    use pairing::tests::StrictStore;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     block_on(async {
@@ -1996,15 +2374,26 @@ fn renew_pairing_revokes_the_old_mailbox_before_rotating_room_and_key() {
         let hub = Hub::new(Arc::new(Recorder::default()));
         let token = Mutex::new(old_token.clone());
         let relay_url = format!("ws://127.0.0.1:{port}");
-        super::renew_pairing_with_revoke(&hub, &token, &store, Some(&relay_url)).await.unwrap();
+        super::renew_pairing_with_revoke(&hub, &token, &store, Some(&relay_url))
+            .await
+            .unwrap();
         server.await.unwrap();
 
         let captured = rx.await.unwrap();
         let first_line = captured.lines().next().unwrap_or_default();
-        assert_eq!(first_line, format!("POST /v1/mailbox/{old_room}/revoke HTTP/1.1"));
+        assert_eq!(
+            first_line,
+            format!("POST /v1/mailbox/{old_room}/revoke HTTP/1.1")
+        );
         let lower = captured.to_ascii_lowercase();
-        assert!(lower.contains(&format!("authorization: bearer {}", access.to_ascii_lowercase())));
-        assert!(lower.contains(&format!("x-lumen-join: {}", expected_join.to_ascii_lowercase())));
+        assert!(lower.contains(&format!(
+            "authorization: bearer {}",
+            access.to_ascii_lowercase()
+        )));
+        assert!(lower.contains(&format!(
+            "x-lumen-join: {}",
+            expected_join.to_ascii_lowercase()
+        )));
 
         let (new_room, new_key) = relay::pairing(&store).unwrap();
         assert_ne!(new_room, old_room);
@@ -2015,8 +2404,8 @@ fn renew_pairing_revokes_the_old_mailbox_before_rotating_room_and_key() {
 
 #[test]
 fn renew_pairing_rotates_locally_when_relay_returns_410_or_is_unreachable() {
-    use pairing::tests::StrictStore;
     use super::{relay_client as relay, relay_crypto};
+    use pairing::tests::StrictStore;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     block_on(async {
@@ -2032,12 +2421,21 @@ fn renew_pairing_rotates_locally_when_relay_returns_410_or_is_unreachable() {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 1024];
             let _ = sock.read(&mut buf).await;
-            let _ = sock.write_all(b"HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
         });
 
         let hub = Hub::new(Arc::new(Recorder::default()));
         let token = Mutex::new(old_token.clone());
-        super::renew_pairing_with_revoke(&hub, &token, &store, Some(&format!("ws://127.0.0.1:{port}"))).await.unwrap();
+        super::renew_pairing_with_revoke(
+            &hub,
+            &token,
+            &store,
+            Some(&format!("ws://127.0.0.1:{port}")),
+        )
+        .await
+        .unwrap();
         server.await.unwrap();
 
         let (room_after_410, key_after_410) = relay::pairing(&store).unwrap();
@@ -2049,18 +2447,28 @@ fn renew_pairing_rotates_locally_when_relay_returns_410_or_is_unreachable() {
         // Case 2: relay is unreachable (closed loopback port).
         let closed_port = crate::whatsapp::provider::CLOSED_PORT;
 
-        super::renew_pairing_with_revoke(&hub, &token, &store, Some(&format!("ws://127.0.0.1:{closed_port}"))).await.unwrap();
+        super::renew_pairing_with_revoke(
+            &hub,
+            &token,
+            &store,
+            Some(&format!("ws://127.0.0.1:{closed_port}")),
+        )
+        .await
+        .unwrap();
         let (room_after_offline, key_after_offline) = relay::pairing(&store).unwrap();
         assert_ne!(room_after_offline, room_after_410);
-        assert_ne!(key_after_offline.to_base64url(), key_after_410.to_base64url());
+        assert_ne!(
+            key_after_offline.to_base64url(),
+            key_after_410.to_base64url()
+        );
         assert_ne!(*token.lock().unwrap(), token_after_410);
     });
 }
 
 #[test]
 fn pairing_link_and_qr_include_relay_room_key_and_access_and_redact_debug() {
-    use pairing::tests::StrictStore;
     use super::{relay_client as relay, relay_crypto};
+    use pairing::tests::StrictStore;
 
     let t_wss = relay::Target::parse("wss://relay.example.com").unwrap();
     assert_eq!(t_wss.http_base_url(), "https://relay.example.com");

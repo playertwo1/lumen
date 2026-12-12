@@ -58,7 +58,10 @@ fn cpu_busy(before: Ticks, now: Ticks) -> Option<f64> {
 /// What GetSystemPowerStatus says: nothing on a PC without a battery or an unknown charge.
 fn battery(ac_line: u8, flag: u8, percent: u8) -> Option<Battery> {
     const NO_BATTERY: u8 = 128;
-    (flag & NO_BATTERY == 0 && flag != 255 && percent <= 100).then_some(Battery { percent, on_power: ac_line == 1 })
+    (flag & NO_BATTERY == 0 && flag != 255 && percent <= 100).then_some(Battery {
+        percent,
+        on_power: ac_line == 1,
+    })
 }
 
 /// The apps that used the most processor time since `before`, by name, two at most.
@@ -87,14 +90,26 @@ fn busiest(before: &HashMap<u32, u64>, now: &[(u32, String, u64)]) -> Vec<String
 /// One zone from the performance counter's raw numbers. High precision is tenths
 /// of a kelvin. A missing limit counts as unconstrained, so a partial reading
 /// cannot blush on its own. Values outside a chassis range are dropped.
-fn zone_from_counters(high_precision: Option<f64>, passive_limit: Option<f64>, throttle_reasons: Option<f64>) -> Option<ThermalZone> {
+fn zone_from_counters(
+    high_precision: Option<f64>,
+    passive_limit: Option<f64>,
+    throttle_reasons: Option<f64>,
+) -> Option<ThermalZone> {
     let celsius = high_precision? / 10.0 - 273.15;
     if !celsius.is_finite() || !(-20.0..=150.0).contains(&celsius) {
         return None;
     }
-    let passive_limit = passive_limit.map(|n| n.round().clamp(0.0, 100.0) as u32).unwrap_or(100);
-    let throttle_reasons = throttle_reasons.map(|n| n.round().max(0.0) as u32).unwrap_or(0);
-    Some(ThermalZone { celsius, passive_limit, throttle_reasons })
+    let passive_limit = passive_limit
+        .map(|n| n.round().clamp(0.0, 100.0) as u32)
+        .unwrap_or(100);
+    let throttle_reasons = throttle_reasons
+        .map(|n| n.round().max(0.0) as u32)
+        .unwrap_or(0);
+    Some(ThermalZone {
+        celsius,
+        passive_limit,
+        throttle_reasons,
+    })
 }
 
 // ── The command ───────────────────────────────────────────────────────────────
@@ -111,7 +126,9 @@ static LAST: std::sync::LazyLock<Mutex<Last>> = std::sync::LazyLock::new(Mutex::
 /// the processor is busy (it opens every process, so not every few seconds).
 #[tauri::command]
 pub async fn vitals_read(top: bool) -> Vitals {
-    tauri::async_runtime::spawn_blocking(move || read(top)).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(move || read(top))
+        .await
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
@@ -154,18 +171,24 @@ mod os {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-        EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-    use windows::Win32::System::SystemInformation::{GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows::Win32::System::Threading::{GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::SystemInformation::{
+        GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::System::Variant::{VariantClear, VARIANT};
     use windows::Win32::System::Wmi::{
-        IWbemClassObject, IWbemLocator, WbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
+        IWbemClassObject, IWbemLocator, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
+        WBEM_FLAG_RETURN_IMMEDIATELY,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
@@ -176,13 +199,24 @@ mod os {
     }
 
     pub fn ticks() -> Option<Ticks> {
-        let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let (mut idle, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
         unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
-        Some(Ticks { idle: u64_of(idle), kernel: u64_of(kernel), user: u64_of(user) })
+        Some(Ticks {
+            idle: u64_of(idle),
+            kernel: u64_of(kernel),
+            user: u64_of(user),
+        })
     }
 
     pub fn memory_load() -> Option<u32> {
-        let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
         unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
         Some(status.dwMemoryLoad)
     }
@@ -190,11 +224,18 @@ mod os {
     pub fn battery() -> Option<Battery> {
         let mut status = SYSTEM_POWER_STATUS::default();
         unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
-        super::battery(status.ACLineStatus, status.BatteryFlag, status.BatteryLifePercent)
+        super::battery(
+            status.ACLineStatus,
+            status.BatteryFlag,
+            status.BatteryLifePercent,
+        )
     }
 
     pub fn idle_seconds() -> Option<f64> {
-        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
         if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
             return None;
         }
@@ -206,19 +247,35 @@ mod os {
         let own = std::process::id();
         let mut out = Vec::new();
         unsafe {
-            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
-            let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return out;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
             let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
             while more {
                 let pid = entry.th32ProcessID;
                 if pid != 0 && pid != own {
-                    if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-                        let (mut c, mut e, mut k, mut u) =
-                            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                    if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+                    {
+                        let (mut c, mut e, mut k, mut u) = (
+                            FILETIME::default(),
+                            FILETIME::default(),
+                            FILETIME::default(),
+                            FILETIME::default(),
+                        );
                         if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u).is_ok() {
-                            let len = entry.szExeFile.iter().position(|&ch| ch == 0).unwrap_or(entry.szExeFile.len());
+                            let len = entry
+                                .szExeFile
+                                .iter()
+                                .position(|&ch| ch == 0)
+                                .unwrap_or(entry.szExeFile.len());
                             let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                            let stem = std::path::Path::new(&exe).file_stem().map(|s| s.to_string_lossy().to_string());
+                            let stem = std::path::Path::new(&exe)
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().to_string());
                             out.push((pid, stem.unwrap_or(exe), u64_of(k) + u64_of(u)));
                         }
                         let _ = CloseHandle(process);
@@ -259,7 +316,9 @@ mod os {
         let mut value = VARIANT::default();
         let ok = unsafe { object.Get(name, 0, &mut value, None, None) }.is_ok();
         let number = ok.then(|| variant_number(&value)).flatten();
-        unsafe { let _ = VariantClear(&mut value); }
+        unsafe {
+            let _ = VariantClear(&mut value);
+        }
         number
     }
 
@@ -268,20 +327,36 @@ mod os {
     pub fn thermal_zones() -> Vec<ThermalZone> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let Ok(locator) = CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER) else {
+            let Ok(locator) =
+                CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER)
+            else {
                 return Vec::new();
             };
             let blank = BSTR::new();
             let Ok(services) = locator.ConnectServer(
-                &bstr("root\\cimv2"), &blank, &blank, &blank, 0, &blank, None,
+                &bstr("root\\cimv2"),
+                &blank,
+                &blank,
+                &blank,
+                0,
+                &blank,
+                None,
             ) else {
                 return Vec::new();
             };
             // WMI refuses the query unless the proxy impersonates the caller.
             if CoSetProxyBlanket(
-                &services, 10, 0, windows::core::PCWSTR::null(),
-                RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE,
-            ).is_err() {
+                &services,
+                10,
+                0,
+                windows::core::PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            )
+            .is_err()
+            {
                 return Vec::new();
             }
             let Ok(enumerator) = services.ExecQuery(
@@ -293,8 +368,14 @@ mod os {
                 return Vec::new();
             };
             let _ = CoSetProxyBlanket(
-                &enumerator, 10, 0, windows::core::PCWSTR::null(),
-                RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE,
+                &enumerator,
+                10,
+                0,
+                windows::core::PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
             );
             let mut zones = Vec::new();
             loop {
@@ -337,15 +418,26 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(v.cpu.is_some() && v.memory_load.is_some() && v.idle_seconds.is_some());
-            assert!(v.zones.iter().any(|z| (0.0..=120.0).contains(&z.celsius)), "{v:?}");
+            assert!(
+                v.zones.iter().any(|z| (0.0..=120.0).contains(&z.celsius)),
+                "{v:?}"
+            );
         }
     }
 
     #[test]
     fn processor_share_between_two_readings() {
-        let a = Ticks { idle: 100, kernel: 300, user: 100 };
+        let a = Ticks {
+            idle: 100,
+            kernel: 300,
+            user: 100,
+        };
         // 200 more ticks, 50 of them idle: 75 % busy.
-        let b = Ticks { idle: 150, kernel: 400, user: 200 };
+        let b = Ticks {
+            idle: 150,
+            kernel: 400,
+            user: 200,
+        };
         assert_eq!(cpu_busy(a, b), Some(0.75));
         assert_eq!(cpu_busy(a, a), None, "no time passed");
         assert_eq!(cpu_busy(b, a), None, "a reading from before");
@@ -353,8 +445,20 @@ mod tests {
 
     #[test]
     fn a_battery_only_where_there_is_one() {
-        assert_eq!(battery(0, 0, 14), Some(Battery { percent: 14, on_power: false }));
-        assert_eq!(battery(1, 8, 60), Some(Battery { percent: 60, on_power: true }));
+        assert_eq!(
+            battery(0, 0, 14),
+            Some(Battery {
+                percent: 14,
+                on_power: false
+            })
+        );
+        assert_eq!(
+            battery(1, 8, 60),
+            Some(Battery {
+                percent: 60,
+                on_power: true
+            })
+        );
         assert_eq!(battery(1, 128, 255), None, "no system battery");
         assert_eq!(battery(255, 255, 255), None, "unknown");
     }

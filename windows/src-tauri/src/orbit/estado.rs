@@ -60,7 +60,10 @@ pub fn check_root(raw: &str) -> Result<PathBuf, String> {
         return Err("Escolha a pasta do Orbit.".into());
     }
     let root = PathBuf::from(text);
-    if !root.is_dir() || !root.join("deno.json").is_file() || !root.join("src").join("mcp.ts").is_file() {
+    if !root.is_dir()
+        || !root.join("deno.json").is_file()
+        || !root.join("src").join("mcp.ts").is_file()
+    {
         return Err("Essa pasta não parece a do Orbit (faltam deno.json e src/mcp.ts).".into());
     }
     Ok(root)
@@ -77,7 +80,11 @@ pub fn save_config(path: &Path, root: Option<&str>) -> Result<(), String> {
     };
     let root = check_root(raw)?;
     let web_port = load_config(path).map_or(DEFAULT_WEB_PORT, |c| c.web_port);
-    let text = serde_json::to_string_pretty(&Config { root: root.to_string_lossy().into_owned(), web_port }).map_err(|_| "Não foi possível gravar a configuração.".to_string())?;
+    let text = serde_json::to_string_pretty(&Config {
+        root: root.to_string_lossy().into_owned(),
+        web_port,
+    })
+    .map_err(|_| "Não foi possível gravar a configuração.".to_string())?;
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -103,7 +110,10 @@ pub struct State {
 
 impl State {
     fn fresh(&self, now: i64) -> Option<&Vec<Item>> {
-        self.cache.as_ref().filter(|(at, _)| now >= *at && now - *at < CACHE_MS).map(|(_, items)| items)
+        self.cache
+            .as_ref()
+            .filter(|(at, _)| now >= *at && now - *at < CACHE_MS)
+            .map(|(_, items)| items)
     }
 
     pub fn store(&mut self, now: i64, items: Vec<Item>) {
@@ -116,7 +126,9 @@ impl State {
     }
 
     pub fn items(&self) -> &[Item] {
-        self.cache.as_ref().map_or(&[], |(_, items)| items.as_slice())
+        self.cache
+            .as_ref()
+            .map_or(&[], |(_, items)| items.as_slice())
     }
 
     fn token(&mut self, id: &str) -> String {
@@ -124,7 +136,9 @@ impl State {
             return t.clone();
         }
         // Sem sorteio não há token: o cartão fica visível, mas não se conclui.
-        let Ok(t) = random_hex(16) else { return String::new() };
+        let Ok(t) = random_hex(16) else {
+            return String::new();
+        };
         self.tokens.insert(id.to_string(), t.clone());
         t
     }
@@ -178,13 +192,26 @@ pub struct Board {
 }
 
 pub fn board_of(st: &mut State, state: &'static str, today: &str) -> Board {
-    let items: Vec<Item> = if state == "ok" { st.items().to_vec() } else { Vec::new() };
+    let items: Vec<Item> = if state == "ok" {
+        st.items().to_vec()
+    } else {
+        Vec::new()
+    };
     let cards = dados::cards(&items, today, |i| st.token(&dados::card_id(i.id)));
     // Os tokens de cartões que saíram do quadro são esquecidos.
     let alive: Vec<String> = cards.iter().map(|c| c.id.clone()).collect();
     st.tokens.retain(|id, _| alive.contains(id));
-    let create_token = if state == "ok" { st.form_token() } else { String::new() };
-    Board { state, cards, create_token, root: String::new() }
+    let create_token = if state == "ok" {
+        st.form_token()
+    } else {
+        String::new()
+    };
+    Board {
+        state,
+        cards,
+        create_token,
+        root: String::new(),
+    }
 }
 
 // ── Ler ───────────────────────────────────────────────────────────────────────
@@ -203,8 +230,14 @@ pub async fn fetch(t: &dyn Transport) -> Result<Vec<Item>, OrbitError> {
 }
 
 /// A leitura de agora ou a de até 20 s atrás. `Err` guarda o motivo ("não conectado").
-pub async fn read(t: Option<&dyn Transport>, st: &std::sync::Mutex<State>, now: i64) -> Result<Vec<Item>, OrbitError> {
-    let Some(t) = t else { return Err(OrbitError::NotConfigured) };
+pub async fn read(
+    t: Option<&dyn Transport>,
+    st: &std::sync::Mutex<State>,
+    now: i64,
+) -> Result<Vec<Item>, OrbitError> {
+    let Some(t) = t else {
+        return Err(OrbitError::NotConfigured);
+    };
     if let Some(items) = lock(st).fresh(now) {
         return Ok(items.clone());
     }
@@ -221,7 +254,12 @@ pub async fn read(t: Option<&dyn Transport>, st: &std::sync::Mutex<State>, now: 
 }
 
 /// O quadro de agora. Orbit não configurado ou fora do ar: quadro vazio e o estado que diz isso.
-pub async fn board(t: Option<&dyn Transport>, st: &std::sync::Mutex<State>, now: i64, today: &str) -> Board {
+pub async fn board(
+    t: Option<&dyn Transport>,
+    st: &std::sync::Mutex<State>,
+    now: i64,
+    today: &str,
+) -> Board {
     let state = match read(t, st, now).await {
         Ok(_) => "ok",
         Err(e) => state_of(&e),
@@ -250,11 +288,17 @@ pub enum WriteError {
 impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TokenMismatch => f.write_str("O pedido não pertence a este cartão (ou já foi usado). Nada foi gravado."),
-            Self::NotFound => f.write_str("Pendência não encontrada na última leitura do Orbit. Nada foi gravado."),
+            Self::TokenMismatch => f.write_str(
+                "O pedido não pertence a este cartão (ou já foi usado). Nada foi gravado.",
+            ),
+            Self::NotFound => f.write_str(
+                "Pendência não encontrada na última leitura do Orbit. Nada foi gravado.",
+            ),
             Self::Invalid(why) => f.write_str(why),
             Self::Orbit(e) => write!(f, "{e}"),
-            Self::Unverified => f.write_str("O Orbit respondeu, mas a releitura não mostra o resultado. Confira no Orbit."),
+            Self::Unverified => f.write_str(
+                "O Orbit respondeu, mas a releitura não mostra o resultado. Confira no Orbit.",
+            ),
         }
     }
 }
@@ -275,7 +319,13 @@ pub enum Outcome {
 
 /// Conclui a pendência do cartão (J5.3) com a versão da foto (J5.4). Gasta o token na primeira
 /// tentativa que o confere.
-pub async fn complete(t: &dyn Transport, st: &std::sync::Mutex<State>, card: &str, token: &str, now: i64) -> Result<Outcome, WriteError> {
+pub async fn complete(
+    t: &dyn Transport,
+    st: &std::sync::Mutex<State>,
+    card: &str,
+    token: &str,
+    now: i64,
+) -> Result<Outcome, WriteError> {
     let id = dados::orbit_id(card).ok_or(WriteError::NotFound)?;
     let revision = {
         let mut s = lock(st);
@@ -286,7 +336,13 @@ pub async fn complete(t: &dyn Transport, st: &std::sync::Mutex<State>, card: &st
             _ => return Err(WriteError::NotFound),
         }
     };
-    match guarded(t, "complete_follow_up", json!({ "id": id, "expected_revision": revision })).await {
+    match guarded(
+        t,
+        "complete_follow_up",
+        json!({ "id": id, "expected_revision": revision }),
+    )
+    .await
+    {
         Ok(_) => {}
         Err(OrbitError::Conflict) => {
             // O Orbit não gravou nada. O Lumen não tenta de novo: lê o estado atual.
@@ -332,8 +388,16 @@ pub fn validate(new: &NewItem) -> Result<NewItem, WriteError> {
     if action.chars().count() > MAX_ACTION {
         return Err(WriteError::Invalid("A pendência passa de 500 caracteres."));
     }
-    let due_on = new.due_on.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let due_time = new.due_time.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let due_on = new
+        .due_on
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let due_time = new
+        .due_time
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if due_on.is_some_and(|d| !is_valid_date(d)) {
         return Err(WriteError::Invalid("A data é inválida."));
     }
@@ -343,7 +407,12 @@ pub fn validate(new: &NewItem) -> Result<NewItem, WriteError> {
     if due_time.is_some() && due_on.is_none() {
         return Err(WriteError::Invalid("A hora precisa de uma data."));
     }
-    Ok(NewItem { client_id: client_id.to_string(), action, due_on: due_on.map(str::to_string), due_time: due_time.map(str::to_string) })
+    Ok(NewItem {
+        client_id: client_id.to_string(),
+        action,
+        due_on: due_on.map(str::to_string),
+        due_time: due_time.map(str::to_string),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,7 +423,13 @@ pub struct Created {
 }
 
 /// Cria a pendência no Orbit (J5.3). O token do formulário só é gasto depois de o formulário passar.
-pub async fn create(t: &dyn Transport, st: &std::sync::Mutex<State>, token: &str, new: &NewItem, now: i64) -> Result<Created, WriteError> {
+pub async fn create(
+    t: &dyn Transport,
+    st: &std::sync::Mutex<State>,
+    token: &str,
+    new: &NewItem,
+    now: i64,
+) -> Result<Created, WriteError> {
     let new = validate(new)?;
     lock(st).take_form(token)?;
     let mut args = json!({ "client_id": new.client_id, "action": new.action });
@@ -373,8 +448,15 @@ pub async fn create(t: &dyn Transport, st: &std::sync::Mutex<State>, token: &str
     };
     lock(st).invalidate();
     let reply: Value = serde_json::from_str(&text).map_err(|_| WriteError::Unverified)?;
-    let id = reply.get("id").and_then(Value::as_i64).filter(|n| *n > 0).ok_or(WriteError::Unverified)?;
-    let duplicates = reply.get("possible_duplicates").and_then(Value::as_array).map_or(0, Vec::len);
+    let id = reply
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .ok_or(WriteError::Unverified)?;
+    let duplicates = reply
+        .get("possible_duplicates")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     let items = read(Some(t), st, now).await?;
     if items.iter().any(|i| i.id == id && i.status == "open") {
         Ok(Created { id, duplicates })
@@ -427,11 +509,19 @@ mod tests {
     }
 
     fn token_of(st: &Mutex<State>, card: &str) -> String {
-        board_of(&mut lock(st), "ok", TODAY).cards.into_iter().find(|c| c.id == card).unwrap().move_token
+        board_of(&mut lock(st), "ok", TODAY)
+            .cards
+            .into_iter()
+            .find(|c| c.id == card)
+            .unwrap()
+            .move_token
     }
 
     fn fake() -> FakeOrbit {
-        FakeOrbit::with(vec![item(1, 3, "Enviar proposta", Some("2026-12-08")), item(2, 1, "Ligar para o cliente", Some("2026-12-04"))])
+        FakeOrbit::with(vec![
+            item(1, 3, "Enviar proposta", Some("2026-12-08")),
+            item(2, 1, "Ligar para o cliente", Some("2026-12-04")),
+        ])
     }
 
     #[tokio::test]
@@ -446,7 +536,10 @@ mod tests {
         assert_eq!(col(2), "precisa", "o prazo de ontem pede você");
         assert!(!b.create_token.is_empty());
         // Só a leitura foi pedida, e só a ferramenta de leitura.
-        assert!(orbit.calls().iter().all(|(tool, _)| tool == "list_follow_ups"));
+        assert!(orbit
+            .calls()
+            .iter()
+            .all(|(tool, _)| tool == "list_follow_ups"));
     }
 
     #[tokio::test]
@@ -464,7 +557,10 @@ mod tests {
     async fn orbit_down_or_not_configured_gives_an_empty_board_that_says_so() {
         let s = st();
         let none = board(None, &s, NOW, TODAY).await;
-        assert_eq!((none.state, none.cards.len(), none.create_token.as_str()), ("notConfigured", 0, ""));
+        assert_eq!(
+            (none.state, none.cards.len(), none.create_token.as_str()),
+            ("notConfigured", 0, "")
+        );
         let orbit = fake();
         orbit.set_down(true);
         let down = board(Some(&orbit), &s, NOW, TODAY).await;
@@ -480,14 +576,24 @@ mod tests {
         let s = st();
         board(Some(&orbit), &s, NOW, TODAY).await;
         let token = token_of(&s, "orbit-1");
-        assert_eq!(complete(&orbit, &s, "orbit-1", &token, NOW + 1).await, Ok(Outcome::Done));
-        let sent: Vec<_> = orbit.calls().into_iter().filter(|(t, _)| t == "complete_follow_up").collect();
+        assert_eq!(
+            complete(&orbit, &s, "orbit-1", &token, NOW + 1).await,
+            Ok(Outcome::Done)
+        );
+        let sent: Vec<_> = orbit
+            .calls()
+            .into_iter()
+            .filter(|(t, _)| t == "complete_follow_up")
+            .collect();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].1, json!({ "id": 1, "expected_revision": 3 }));
         assert_eq!(orbit.item(1).unwrap().status, "done");
         // O quadro relido mostra "Feito".
         let b = board(Some(&orbit), &s, NOW + 2, TODAY).await;
-        assert_eq!(b.cards.iter().find(|c| c.orbit_id == 1).unwrap().column, "feito");
+        assert_eq!(
+            b.cards.iter().find(|c| c.orbit_id == 1).unwrap().column,
+            "feito"
+        );
     }
 
     #[tokio::test]
@@ -496,13 +602,30 @@ mod tests {
         let s = st();
         board(Some(&orbit), &s, NOW, TODAY).await;
         let other = token_of(&s, "orbit-2");
-        assert_eq!(complete(&orbit, &s, "orbit-1", &other, NOW).await, Err(WriteError::TokenMismatch));
-        assert_eq!(complete(&orbit, &s, "orbit-1", "", NOW).await, Err(WriteError::TokenMismatch));
+        assert_eq!(
+            complete(&orbit, &s, "orbit-1", &other, NOW).await,
+            Err(WriteError::TokenMismatch)
+        );
+        assert_eq!(
+            complete(&orbit, &s, "orbit-1", "", NOW).await,
+            Err(WriteError::TokenMismatch)
+        );
         assert!(orbit.calls().iter().all(|(t, _)| t != "complete_follow_up"));
         let own = token_of(&s, "orbit-1");
         assert!(complete(&orbit, &s, "orbit-1", &own, NOW).await.is_ok());
-        assert_eq!(complete(&orbit, &s, "orbit-1", &own, NOW).await, Err(WriteError::TokenMismatch), "clique duplo não repete");
-        assert_eq!(orbit.calls().iter().filter(|(t, _)| t == "complete_follow_up").count(), 1);
+        assert_eq!(
+            complete(&orbit, &s, "orbit-1", &own, NOW).await,
+            Err(WriteError::TokenMismatch),
+            "clique duplo não repete"
+        );
+        assert_eq!(
+            orbit
+                .calls()
+                .iter()
+                .filter(|(t, _)| t == "complete_follow_up")
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -513,17 +636,41 @@ mod tests {
         let token = token_of(&s, "orbit-1");
         // Alguém muda o item no Orbit depois da leitura do Lumen (a versão sobe de 3 para 4).
         orbit.change(1, |i| i.action = "Enviar proposta revisada".into());
-        let out = complete(&orbit, &s, "orbit-1", &token, NOW + 1).await.unwrap();
-        let Outcome::Conflict(Some(current)) = out else { panic!("esperava conflito, veio {out:?}") };
-        assert_eq!((current.action.as_str(), current.revision), ("Enviar proposta revisada", 4));
+        let out = complete(&orbit, &s, "orbit-1", &token, NOW + 1)
+            .await
+            .unwrap();
+        let Outcome::Conflict(Some(current)) = out else {
+            panic!("esperava conflito, veio {out:?}")
+        };
+        assert_eq!(
+            (current.action.as_str(), current.revision),
+            ("Enviar proposta revisada", 4)
+        );
         assert_eq!(orbit.item(1).unwrap().status, "open", "o Lumen não gravou");
         // Uma única tentativa de escrita, sem repetir.
-        assert_eq!(orbit.calls().iter().filter(|(t, _)| t == "complete_follow_up").count(), 1);
+        assert_eq!(
+            orbit
+                .calls()
+                .iter()
+                .filter(|(t, _)| t == "complete_follow_up")
+                .count(),
+            1
+        );
         // Com a versão nova (outra leitura, outro token) o dono pode concluir.
         let b = board(Some(&orbit), &s, NOW + 2, TODAY).await;
         let card = b.cards.iter().find(|c| c.orbit_id == 1).unwrap();
-        assert_eq!(complete(&orbit, &s, &card.id, &card.move_token, NOW + 3).await, Ok(Outcome::Done));
-        assert_eq!(orbit.calls().iter().filter(|(t, a)| t == "complete_follow_up" && a["expected_revision"] == 4).count(), 1);
+        assert_eq!(
+            complete(&orbit, &s, &card.id, &card.move_token, NOW + 3).await,
+            Ok(Outcome::Done)
+        );
+        assert_eq!(
+            orbit
+                .calls()
+                .iter()
+                .filter(|(t, a)| t == "complete_follow_up" && a["expected_revision"] == 4)
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -533,7 +680,9 @@ mod tests {
         board(Some(&orbit), &s, NOW, TODAY).await;
         let token = token_of(&s, "orbit-2");
         orbit.change(2, |i| i.status = "done".into());
-        let out = complete(&orbit, &s, "orbit-2", &token, NOW + 1).await.unwrap();
+        let out = complete(&orbit, &s, "orbit-2", &token, NOW + 1)
+            .await
+            .unwrap();
         assert!(matches!(out, Outcome::Conflict(Some(ref i)) if i.status == "done"));
     }
 
@@ -543,9 +692,15 @@ mod tests {
         let s = st();
         board(Some(&orbit), &s, NOW, TODAY).await;
         let token = token_of(&s, "orbit-5");
-        assert_eq!(complete(&orbit, &s, "orbit-5", &token, NOW).await, Err(WriteError::NotFound));
+        assert_eq!(
+            complete(&orbit, &s, "orbit-5", &token, NOW).await,
+            Err(WriteError::NotFound)
+        );
         assert!(complete(&orbit, &s, "orbit-99", "x", NOW).await.is_err());
-        assert_eq!(complete(&orbit, &s, "mail-1", "x", NOW).await, Err(WriteError::NotFound));
+        assert_eq!(
+            complete(&orbit, &s, "mail-1", "x", NOW).await,
+            Err(WriteError::NotFound)
+        );
         assert!(orbit.calls().iter().all(|(t, _)| t != "complete_follow_up"));
     }
 
@@ -556,13 +711,21 @@ mod tests {
         board(Some(&orbit), &s, NOW, TODAY).await;
         let token = token_of(&s, "orbit-1");
         orbit.set_down(true);
-        assert_eq!(complete(&orbit, &s, "orbit-1", &token, NOW + 1).await, Err(WriteError::Orbit(OrbitError::Offline)));
+        assert_eq!(
+            complete(&orbit, &s, "orbit-1", &token, NOW + 1).await,
+            Err(WriteError::Orbit(OrbitError::Offline))
+        );
         orbit.set_down(false);
         assert_eq!(orbit.item(1).unwrap().status, "open");
     }
 
     fn new_item() -> NewItem {
-        NewItem { client_id: "cli-1".into(), action: "  Mandar   o contrato  ".into(), due_on: Some("2026-12-10".into()), due_time: Some("15:30".into()) }
+        NewItem {
+            client_id: "cli-1".into(),
+            action: "  Mandar   o contrato  ".into(),
+            due_on: Some("2026-12-10".into()),
+            due_time: Some("15:30".into()),
+        }
     }
 
     #[tokio::test]
@@ -570,14 +733,33 @@ mod tests {
         let orbit = fake();
         let s = st();
         let b = board(Some(&orbit), &s, NOW, TODAY).await;
-        let made = create(&orbit, &s, &b.create_token, &new_item(), NOW + 1).await.unwrap();
+        let made = create(&orbit, &s, &b.create_token, &new_item(), NOW + 1)
+            .await
+            .unwrap();
         assert_eq!(made.duplicates, 0);
-        let sent = orbit.calls().into_iter().find(|(t, _)| t == "add_follow_up").unwrap();
-        assert_eq!(sent.1, json!({ "client_id": "cli-1", "action": "Mandar o contrato", "due_on": "2026-12-10", "due_time": "15:30" }));
+        let sent = orbit
+            .calls()
+            .into_iter()
+            .find(|(t, _)| t == "add_follow_up")
+            .unwrap();
+        assert_eq!(
+            sent.1,
+            json!({ "client_id": "cli-1", "action": "Mandar o contrato", "due_on": "2026-12-10", "due_time": "15:30" })
+        );
         assert_eq!(orbit.item(made.id).unwrap().status, "open");
         // O mesmo token não cria duas vezes.
-        assert_eq!(create(&orbit, &s, &b.create_token, &new_item(), NOW + 2).await, Err(WriteError::TokenMismatch));
-        assert_eq!(orbit.calls().iter().filter(|(t, _)| t == "add_follow_up").count(), 1);
+        assert_eq!(
+            create(&orbit, &s, &b.create_token, &new_item(), NOW + 2).await,
+            Err(WriteError::TokenMismatch)
+        );
+        assert_eq!(
+            orbit
+                .calls()
+                .iter()
+                .filter(|(t, _)| t == "add_follow_up")
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -601,20 +783,49 @@ mod tests {
                 n.due_time = Some("10:00".into())
             }),
         ] {
-            assert!(matches!(create(&orbit, &s, &b.create_token, &n, NOW).await, Err(WriteError::Invalid(_))), "{n:?}");
+            assert!(
+                matches!(
+                    create(&orbit, &s, &b.create_token, &n, NOW).await,
+                    Err(WriteError::Invalid(_))
+                ),
+                "{n:?}"
+            );
         }
-        assert!(orbit.calls().iter().all(|(t, _)| t != "add_follow_up"), "nada inválido chegou ao Orbit");
+        assert!(
+            orbit.calls().iter().all(|(t, _)| t != "add_follow_up"),
+            "nada inválido chegou ao Orbit"
+        );
         // O token não foi gasto pelos erros: o formulário certo ainda passa.
-        assert!(create(&orbit, &s, &b.create_token, &new_item(), NOW).await.is_ok());
+        assert!(create(&orbit, &s, &b.create_token, &new_item(), NOW)
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
     async fn client_search_reads_through_the_search_tool_only() {
         let orbit = fake();
         let hits = search_clients(&orbit, "sintet").await.unwrap();
-        assert_eq!(hits, vec![ClientHit { id: "cli-1".into(), name: "Cliente Sintetico".into() }, ClientHit { id: "cli-2".into(), name: "Cliente Sintetico".into() }]);
-        assert!(search_clients(&orbit, "a").await.unwrap().is_empty(), "curto demais não chama o Orbit");
-        assert_eq!(orbit.calls().iter().filter(|(t, _)| t == "search").count(), 1);
+        assert_eq!(
+            hits,
+            vec![
+                ClientHit {
+                    id: "cli-1".into(),
+                    name: "Cliente Sintetico".into()
+                },
+                ClientHit {
+                    id: "cli-2".into(),
+                    name: "Cliente Sintetico".into()
+                }
+            ]
+        );
+        assert!(
+            search_clients(&orbit, "a").await.unwrap().is_empty(),
+            "curto demais não chama o Orbit"
+        );
+        assert_eq!(
+            orbit.calls().iter().filter(|(t, _)| t == "search").count(),
+            1
+        );
     }
 
     #[test]
@@ -623,7 +834,10 @@ mod tests {
         let root = dir.join("orbit-falso");
         std::fs::create_dir_all(root.join("src")).unwrap();
         let cfg = dir.join("orbit.json");
-        assert!(save_config(&cfg, Some(&root.to_string_lossy())).is_err(), "sem deno.json e src/mcp.ts");
+        assert!(
+            save_config(&cfg, Some(&root.to_string_lossy())).is_err(),
+            "sem deno.json e src/mcp.ts"
+        );
         std::fs::write(root.join("deno.json"), "{}").unwrap();
         std::fs::write(root.join("src").join("mcp.ts"), "").unwrap();
         assert!(save_config(&cfg, Some(&root.to_string_lossy())).is_ok());

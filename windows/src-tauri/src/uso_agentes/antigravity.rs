@@ -42,11 +42,17 @@ pub struct HookOutcome {
 
 impl HookOutcome {
     fn plain() -> Self {
-        Self { stop_kind: None, duplicate_or_stale: false }
+        Self {
+            stop_kind: None,
+            duplicate_or_stale: false,
+        }
     }
 
     fn stale(stop_kind: Option<StopKind>) -> Self {
-        Self { stop_kind, duplicate_or_stale: true }
+        Self {
+            stop_kind,
+            duplicate_or_stale: true,
+        }
     }
 }
 
@@ -75,10 +81,17 @@ impl Tracker {
             event,
             "Stop" | "StopFailure" | "Interrupt" | "StopPending" | "StopInconclusive"
         );
-        let stop_kind = if is_stop_family { Some(classify_event_stop(payload, event)) } else { None };
+        let stop_kind = if is_stop_family {
+            Some(classify_event_stop(payload, event))
+        } else {
+            None
+        };
         let task_id = hook_task_id(payload, event, stop_kind)?;
 
-        let mut tracker = self.convs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut tracker = self
+            .convs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !tracker.contains_key(session_id) && tracker.len() >= MAX_TRACKED_AGY_CONVS {
             if let Some(oldest_key) = tracker
                 .iter()
@@ -88,9 +101,7 @@ impl Tracker {
                 tracker.remove(&oldest_key);
             }
         }
-        let conv = tracker
-            .entry(session_id.to_string())
-            .or_default();
+        let conv = tracker.entry(session_id.to_string()).or_default();
         conv.last_seen_ms = conv.last_seen_ms.max(now_ms);
 
         match event {
@@ -127,12 +138,18 @@ impl Tracker {
                     StopKind::Background => {
                         conv.turn_active = true;
                         conv.last_terminal_task_id = None;
-                        Some(HookOutcome { stop_kind: Some(kind), ..HookOutcome::plain() })
+                        Some(HookOutcome {
+                            stop_kind: Some(kind),
+                            ..HookOutcome::plain()
+                        })
                     }
                     StopKind::Inconclusive => {
                         conv.turn_active = false;
                         conv.last_terminal_task_id = None;
-                        Some(HookOutcome { stop_kind: Some(kind), ..HookOutcome::plain() })
+                        Some(HookOutcome {
+                            stop_kind: Some(kind),
+                            ..HookOutcome::plain()
+                        })
                     }
                     StopKind::Success | StopKind::Failure | StopKind::Interrupted => {
                         let fully_idle = payload.get("fullyIdle").and_then(Value::as_bool);
@@ -148,7 +165,9 @@ impl Tracker {
                             if kind == StopKind::Success || fully_idle != Some(false) {
                                 conv.finalized_exec_nums.insert(n);
                                 while conv.finalized_exec_nums.len() > MAX_FINALIZED_EXEC_NUMS {
-                                    if let Some(first) = conv.finalized_exec_nums.iter().next().copied() {
+                                    if let Some(first) =
+                                        conv.finalized_exec_nums.iter().next().copied()
+                                    {
                                         conv.finalized_exec_nums.remove(&first);
                                     } else {
                                         break;
@@ -221,7 +240,12 @@ pub fn classify_stop(payload: &Value) -> StopKind {
     let has_error_indicator = payload
         .get("status")
         .and_then(Value::as_str)
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "error" | "failed" | "failure"))
+        .is_some_and(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "error" | "failed" | "failure"
+            )
+        })
         || payload.get("is_error").and_then(Value::as_bool) == Some(true)
         || payload.get("error").is_some_and(|e| {
             !e.is_null()
@@ -281,7 +305,10 @@ fn hook_task_id(payload: &Value, event: &str, stop_kind: Option<StopKind>) -> Op
                 .filter(|s| !s.is_empty())?;
         }
         "Stop" | "StopFailure" | "Interrupt" | "StopPending" | "StopInconclusive" => {
-            if matches!(stop_kind, Some(StopKind::Success | StopKind::Failure | StopKind::Interrupted)) {
+            if matches!(
+                stop_kind,
+                Some(StopKind::Success | StopKind::Failure | StopKind::Interrupted)
+            ) {
                 if let Some(n) = exec_num {
                     task_id = round_id(session, n);
                 }
@@ -303,7 +330,11 @@ mod tests {
 
         // 1. Sucesso confirmado
         let m = Tracker::default();
-        m.apply_hook(&json!({"session_id": "conv-ok", "cwd": "C:/proj/lumen"}), "UserPromptSubmit", now);
+        m.apply_hook(
+            &json!({"session_id": "conv-ok", "cwd": "C:/proj/lumen"}),
+            "UserPromptSubmit",
+            now,
+        );
         let ok_payload = json!({
             "conversationId": "conv-ok", "executionNum": 1,
             "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
@@ -319,7 +350,11 @@ mod tests {
         });
         let out_a = m_err.apply_hook(&fixture_a, "Stop", now + 1000).unwrap();
         assert_eq!(out_a.stop_kind, Some(StopKind::Failure));
-        for reason in ["max_steps_exceeded", "MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"] {
+        for reason in [
+            "max_steps_exceeded",
+            "MAX_INVOCATIONS",
+            "MAX_TOKEN_BUDGET_EXCEEDED",
+        ] {
             let p = json!({"conversationId": "lim", "executionNum": 1, "terminationReason": reason, "fullyIdle": true});
             assert_eq!(classify_stop(&p), StopKind::Failure, "{reason}");
         }
@@ -368,10 +403,16 @@ mod tests {
         let m_mid = Tracker::default();
         m_mid.apply_hook(&json!({"session_id": "mid-1"}), "UserPromptSubmit", now);
         let mid_err = m_mid
-            .apply_hook(&json!({"session_id": "mid-1", "tool_name": "run_command"}), "PostToolUseFailure", now + 500)
+            .apply_hook(
+                &json!({"session_id": "mid-1", "tool_name": "run_command"}),
+                "PostToolUseFailure",
+                now + 500,
+            )
             .unwrap();
         assert!(!mid_err.duplicate_or_stale);
-        assert!(m_mid.apply_hook(&json!({"session_id": "mid-1"}), "SessionEnd", now + 1000).is_some());
+        assert!(m_mid
+            .apply_hook(&json!({"session_id": "mid-1"}), "SessionEnd", now + 1000)
+            .is_some());
     }
 
     #[test]
@@ -393,7 +434,11 @@ mod tests {
 
         // Rodada 2 na mesma conversa abre normalmente.
         let r2_pre = m
-            .apply_hook(&json!({"session_id": "same-conv", "tool_name": "view_file"}), "PreToolUse", now + 2000)
+            .apply_hook(
+                &json!({"session_id": "same-conv", "tool_name": "view_file"}),
+                "PreToolUse",
+                now + 2000,
+            )
             .unwrap();
         assert!(!r2_pre.duplicate_or_stale);
 
@@ -407,19 +452,29 @@ mod tests {
         });
         let r2 = m.apply_hook(&stop2, "Stop", now + 3000).unwrap();
         assert_eq!(r2.stop_kind, Some(StopKind::Success));
-        assert_ne!(hook_task_id(&stop1, "Stop", Some(StopKind::Success)), hook_task_id(&stop2, "Stop", Some(StopKind::Success)));
+        assert_ne!(
+            hook_task_id(&stop1, "Stop", Some(StopKind::Success)),
+            hook_task_id(&stop2, "Stop", Some(StopKind::Success))
+        );
     }
 
     #[test]
     fn delayed_tool_from_finalized_round_is_ignored() {
         let m = Tracker::default();
         let now = 1_700_000_000_000;
-        m.apply_hook(&json!({"conversationId": "conv-late", "executionNum": 1}), "UserPromptSubmit", now);
+        m.apply_hook(
+            &json!({"conversationId": "conv-late", "executionNum": 1}),
+            "UserPromptSubmit",
+            now,
+        );
         let stop1 = json!({
             "conversationId": "conv-late", "executionNum": 1,
             "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
         });
-        assert_eq!(m.apply_hook(&stop1, "Stop", now + 1000).unwrap().stop_kind, Some(StopKind::Success));
+        assert_eq!(
+            m.apply_hook(&stop1, "Stop", now + 1000).unwrap().stop_kind,
+            Some(StopKind::Success)
+        );
 
         for event in ["PostToolUse", "PreToolUse", "PostToolUseFailure"] {
             let late = m
@@ -481,10 +536,18 @@ mod tests {
     #[test]
     fn hook_without_session_or_tool_is_ignored() {
         let m = Tracker::default();
-        assert!(m.apply_hook(&json!({"cwd":"C:/x"}), "PreToolUse", 1).is_none());
-        assert!(m.apply_hook(&json!({"session_id":"a"}), "Outro", 1).is_none());
+        assert!(m
+            .apply_hook(&json!({"cwd":"C:/x"}), "PreToolUse", 1)
+            .is_none());
+        assert!(m
+            .apply_hook(&json!({"session_id":"a"}), "Outro", 1)
+            .is_none());
         // Abrir a sessão e o PostInvocation (PostToolUse sem ferramenta) não mudam nada.
-        assert!(m.apply_hook(&json!({"session_id":"a"}), "SessionStart", 1).is_none());
-        assert!(m.apply_hook(&json!({"session_id":"a"}), "PostToolUse", 1).is_none());
+        assert!(m
+            .apply_hook(&json!({"session_id":"a"}), "SessionStart", 1)
+            .is_none());
+        assert!(m
+            .apply_hook(&json!({"session_id":"a"}), "PostToolUse", 1)
+            .is_none());
     }
 }

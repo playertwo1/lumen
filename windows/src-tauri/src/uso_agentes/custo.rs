@@ -62,7 +62,12 @@ pub struct Preco {
 }
 
 const fn p(input: f64, output: f64, cache_read: f64, cache_write: f64) -> Preco {
-    Preco { input, output, cache_read, cache_write }
+    Preco {
+        input,
+        output,
+        cache_read,
+        cache_write,
+    }
 }
 
 /// Preço de lista por família de modelo: o primeiro trecho que o nome do modelo contém. Do mais
@@ -88,13 +93,22 @@ const PRECOS: &[(&str, Preco)] = &[
 /// O preço do modelo, se a tabela o conhece.
 pub fn preco_de(model: &str) -> Option<Preco> {
     let name = model.to_ascii_lowercase();
-    PRECOS.iter().find(|(key, _)| name.contains(key)).map(|(_, price)| *price)
+    PRECOS
+        .iter()
+        .find(|(key, _)| name.contains(key))
+        .map(|(_, price)| *price)
 }
 
 /// O custo estimado em US$, ou `None` para modelo fora da tabela.
 pub fn custo(model: &str, tokens: &Tokens) -> Option<f64> {
     let price = preco_de(model)?;
-    Some((tokens.input as f64 * price.input + tokens.output as f64 * price.output + tokens.cache_read as f64 * price.cache_read + tokens.cache_write as f64 * price.cache_write) / 1_000_000.0)
+    Some(
+        (tokens.input as f64 * price.input
+            + tokens.output as f64 * price.output
+            + tokens.cache_read as f64 * price.cache_read
+            + tokens.cache_write as f64 * price.cache_write)
+            / 1_000_000.0,
+    )
 }
 
 // ── Leitura das linhas ────────────────────────────────────────────────────────
@@ -118,7 +132,9 @@ pub fn claude_line(line: &str, day_start: i64, day_end: i64) -> Option<(String, 
         return None;
     }
     let message = &value["message"];
-    let model = message["model"].as_str().filter(|m| !m.is_empty() && !m.starts_with('<'))?;
+    let model = message["model"]
+        .as_str()
+        .filter(|m| !m.is_empty() && !m.starts_with('<'))?;
     let usage = &message["usage"];
     let tokens = Tokens {
         input: num(&usage["input_tokens"]),
@@ -127,7 +143,10 @@ pub fn claude_line(line: &str, day_start: i64, day_end: i64) -> Option<(String, 
         cache_write: num(&usage["cache_creation_input_tokens"]),
     };
     // Sem id, a própria linha vira a chave (não deduplica, mas também não perde).
-    let id = message["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("l:{at}:{}", tokens.total()));
+    let id = message["id"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("l:{at}:{}", tokens.total()));
     Some((id, model.to_string(), tokens))
 }
 
@@ -146,7 +165,9 @@ fn codex_line(file: &mut CodexFile, line: &str, day_start: i64, day_end: i64) {
     if !is_context && !line.contains("token_count") {
         return;
     }
-    let Ok(value) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     if is_context {
         if let Some(model) = value["payload"]["model"].as_str().filter(|m| !m.is_empty()) {
             file.model = model.to_string();
@@ -165,15 +186,26 @@ fn codex_line(file: &mut CodexFile, line: &str, day_start: i64, day_end: i64) {
         return;
     }
     file.last_total = Some(total);
-    let Some((at, _)) = value["timestamp"].as_str().and_then(parse_rfc3339) else { return };
+    let Some((at, _)) = value["timestamp"].as_str().and_then(parse_rfc3339) else {
+        return;
+    };
     if at < day_start || at >= day_end {
         return;
     }
     let last = &info["last_token_usage"];
     let input = num(&last["input_tokens"]);
     let cached = num(&last["cached_input_tokens"]).min(input);
-    let tokens = Tokens { input: input - cached, output: num(&last["output_tokens"]), cache_read: cached, cache_write: 0 };
-    let model = if file.model.is_empty() { "codex".to_string() } else { file.model.clone() };
+    let tokens = Tokens {
+        input: input - cached,
+        output: num(&last["output_tokens"]),
+        cache_read: cached,
+        cache_write: 0,
+    };
+    let model = if file.model.is_empty() {
+        "codex".to_string()
+    } else {
+        file.model.clone()
+    };
     file.by_model.entry(model).or_default().add(&tokens);
 }
 
@@ -206,7 +238,9 @@ fn read_new_lines(path: &Path, from: u64, mut each: impl FnMut(&str)) -> std::io
             break;
         }
         pending.extend_from_slice(&buf[..n]);
-        let Some(last_nl) = pending.iter().rposition(|b| *b == b'\n') else { continue };
+        let Some(last_nl) = pending.iter().rposition(|b| *b == b'\n') else {
+            continue;
+        };
         let complete: Vec<u8> = pending.drain(..=last_nl).collect();
         at += complete.len() as u64;
         for line in String::from_utf8_lossy(&complete).lines() {
@@ -226,30 +260,40 @@ fn modified_ms(path: &Path) -> Option<i64> {
 
 /// Os `.jsonl` de uma pasta, de forma recursiva (até `depth` níveis), mexidos desde `since_ms`.
 fn jsonl_files(dir: &Path, depth: u32, since_ms: i64, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         if out.len() >= MAX_FILES {
             return;
         }
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             if depth > 0 {
                 jsonl_files(&path, depth - 1, since_ms, out);
             }
-        } else if path.extension().is_some_and(|e| e == "jsonl") && modified_ms(&path).is_some_and(|m| m >= since_ms) {
+        } else if path.extension().is_some_and(|e| e == "jsonl")
+            && modified_ms(&path).is_some_and(|m| m >= since_ms)
+        {
             out.push(path);
         }
     }
 }
 
 fn claude_root() -> PathBuf {
-    let home = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| crate::platform::home_dir().join(".claude"));
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::platform::home_dir().join(".claude"));
     home.join("projects")
 }
 
 fn codex_root() -> PathBuf {
-    let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| crate::platform::home_dir().join(".codex"));
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::platform::home_dir().join(".codex"));
     home.join("sessions")
 }
 
@@ -278,7 +322,11 @@ pub struct Today {
 }
 
 /// Monta as linhas por modelo a partir do que foi contado.
-fn summarize(day: String, claude: &HashMap<String, (String, Tokens)>, codex: &HashMap<PathBuf, CodexFile>) -> Today {
+fn summarize(
+    day: String,
+    claude: &HashMap<String, (String, Tokens)>,
+    codex: &HashMap<PathBuf, CodexFile>,
+) -> Today {
     let mut by: HashMap<(&'static str, String), Tokens> = HashMap::new();
     for (model, tokens) in claude.values() {
         by.entry(("claude", model.clone())).or_default().add(tokens);
@@ -291,9 +339,21 @@ fn summarize(day: String, claude: &HashMap<String, (String, Tokens)>, codex: &Ha
     let mut models: Vec<ModelRow> = by
         .into_iter()
         .filter(|(_, t)| t.total() > 0)
-        .map(|((agent, model), tokens)| ModelRow { agent, cost_usd: custo(&model, &tokens), total_tokens: tokens.total(), model, tokens })
+        .map(|((agent, model), tokens)| ModelRow {
+            agent,
+            cost_usd: custo(&model, &tokens),
+            total_tokens: tokens.total(),
+            model,
+            tokens,
+        })
         .collect();
-    models.sort_by(|a, b| b.cost_usd.unwrap_or(0.0).total_cmp(&a.cost_usd.unwrap_or(0.0)).then(b.total_tokens.cmp(&a.total_tokens)).then(a.model.cmp(&b.model)));
+    models.sort_by(|a, b| {
+        b.cost_usd
+            .unwrap_or(0.0)
+            .total_cmp(&a.cost_usd.unwrap_or(0.0))
+            .then(b.total_tokens.cmp(&a.total_tokens))
+            .then(a.model.cmp(&b.model))
+    });
     Today {
         day,
         total_tokens: models.iter().map(|m| m.total_tokens).sum(),
@@ -315,13 +375,18 @@ fn today_in(claude_dir: &Path, codex_dir: &Path, now_ms: i64) -> Today {
     let day_end = day_start + 24 * 3_600_000;
     let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
     if reader.day_start != day_start {
-        *reader = Reader { day_start, ..Reader::default() };
+        *reader = Reader {
+            day_start,
+            ..Reader::default()
+        };
     }
     let mut files = Vec::new();
     jsonl_files(claude_dir, 4, day_start, &mut files);
     for path in files {
         let from = reader.offsets.get(&path).copied().unwrap_or(0);
-        let Reader { claude, offsets, .. } = &mut *reader;
+        let Reader {
+            claude, offsets, ..
+        } = &mut *reader;
         if let Ok(next) = read_new_lines(&path, from, |line| {
             if let Some((id, model, tokens)) = claude_line(line, day_start, day_end) {
                 claude.insert(id, (model, tokens));
@@ -334,7 +399,15 @@ fn today_in(claude_dir: &Path, codex_dir: &Path, now_ms: i64) -> Today {
     let mut codex_files = Vec::new();
     for at in [day_start, day_start - 1] {
         let (cy, cm, cd, _, _) = local_parts_at(at, TODO_TIME_ZONE);
-        jsonl_files(&codex_dir.join(format!("{cy:04}")).join(format!("{cm:02}")).join(format!("{cd:02}")), 0, day_start - 24 * 3_600_000, &mut codex_files);
+        jsonl_files(
+            &codex_dir
+                .join(format!("{cy:04}"))
+                .join(format!("{cm:02}"))
+                .join(format!("{cd:02}")),
+            0,
+            day_start - 24 * 3_600_000,
+            &mut codex_files,
+        );
     }
     for path in codex_files {
         let from = reader.offsets.get(&path).copied().unwrap_or(0);
@@ -343,11 +416,17 @@ fn today_in(claude_dir: &Path, codex_dir: &Path, now_ms: i64) -> Today {
         if from == 0 {
             *state = CodexFile::default();
         }
-        if let Ok(next) = read_new_lines(&path, from, |line| codex_line(state, line, day_start, day_end)) {
+        if let Ok(next) = read_new_lines(&path, from, |line| {
+            codex_line(state, line, day_start, day_end)
+        }) {
             offsets.insert(path, next);
         }
     }
-    summarize(format!("{y:04}-{m:02}-{d:02}"), &reader.claude, &reader.codex)
+    summarize(
+        format!("{y:04}-{m:02}-{d:02}"),
+        &reader.claude,
+        &reader.codex,
+    )
 }
 
 #[cfg(test)]
@@ -365,8 +444,19 @@ mod tests {
         let (s, e) = day();
         let line = r#"{"type":"assistant","timestamp":"2026-12-08T15:00:00.000Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":200,"cache_read_input_tokens":3000,"cache_creation_input_tokens":500}}}"#;
         let (id, model, t) = claude_line(line, s, e).unwrap();
-        assert_eq!((id.as_str(), model.as_str()), ("msg_1", "claude-sonnet-4-5"));
-        assert_eq!(t, Tokens { input: 10, output: 200, cache_read: 3000, cache_write: 500 });
+        assert_eq!(
+            (id.as_str(), model.as_str()),
+            ("msg_1", "claude-sonnet-4-5")
+        );
+        assert_eq!(
+            t,
+            Tokens {
+                input: 10,
+                output: 200,
+                cache_read: 3000,
+                cache_write: 500
+            }
+        );
         assert!(claude_line(&line.replace("2026-12-08T15", "2026-12-07T15"), s, e).is_none());
         assert!(claude_line(&line.replace("assistant", "user"), s, e).is_none());
         assert!(claude_line(&line.replace("claude-sonnet-4-5", "<synthetic>"), s, e).is_none());
@@ -375,7 +465,12 @@ mod tests {
 
     #[test]
     fn cost_uses_the_table_and_an_unknown_model_has_none() {
-        let t = Tokens { input: 1_000_000, output: 1_000_000, cache_read: 1_000_000, cache_write: 1_000_000 };
+        let t = Tokens {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 1_000_000,
+        };
         let sonnet = custo("claude-sonnet-4-5-20250929", &t).unwrap();
         assert!((sonnet - (3.0 + 15.0 + 0.3 + 3.75)).abs() < 1e-9);
         // Opus 4.5 em diante custa menos que o Opus 4 original.
@@ -390,15 +485,32 @@ mod tests {
         let (s, e) = day();
         let mut file = CodexFile::default();
         let ctx = r#"{"timestamp":"2026-12-08T15:00:00.000Z","type":"turn_context","payload":{"model":"gpt-5-codex"}}"#;
-        let ev = |total: u64, ts: &str| format!(r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":{total}}},"last_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":50}}}}}}}}"#);
+        let ev = |total: u64, ts: &str| {
+            format!(
+                r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":{total}}},"last_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":50}}}}}}}}"#
+            )
+        };
         codex_line(&mut file, ctx, s, e);
         codex_line(&mut file, &ev(1050, "2026-12-08T15:01:00.000Z"), s, e);
         codex_line(&mut file, &ev(1050, "2026-12-08T15:01:01.000Z"), s, e); // o mesmo total repetido
         codex_line(&mut file, &ev(2100, "2026-12-08T15:02:00.000Z"), s, e);
-        codex_line(&mut file, r#"{"timestamp":"2026-12-08T15:03:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}"#, s, e);
+        codex_line(
+            &mut file,
+            r#"{"timestamp":"2026-12-08T15:03:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}"#,
+            s,
+            e,
+        );
         codex_line(&mut file, &ev(3150, "2026-12-07T10:00:00.000Z"), s, e); // ontem
         let t = file.by_model["gpt-5-codex"];
-        assert_eq!(t, Tokens { input: 1200, output: 100, cache_read: 800, cache_write: 0 });
+        assert_eq!(
+            t,
+            Tokens {
+                input: 1200,
+                output: 100,
+                cache_read: 800,
+                cache_write: 0
+            }
+        );
     }
 
     #[test]
@@ -413,7 +525,10 @@ mod tests {
         file.flush().unwrap();
         let mut seen = Vec::new();
         let at = read_new_lines(&path, 0, |l| seen.push(l.to_string())).unwrap();
-        assert_eq!((seen.as_slice(), at), (["linha 1".to_string()].as_slice(), 8));
+        assert_eq!(
+            (seen.as_slice(), at),
+            (["linha 1".to_string()].as_slice(), 8)
+        );
         writeln!(file, " agora completa").unwrap();
         writeln!(file, "linha 3").unwrap();
         file.flush().unwrap();
@@ -436,15 +551,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let claude = dir.join("claude").join("proj");
         std::fs::create_dir_all(&claude).unwrap();
-        let line = |id: &str, model: &str, out: u64| format!(r#"{{"type":"assistant","timestamp":"2026-12-08T15:00:00.000Z","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":100,"output_tokens":{out}}}}}}}"#);
-        let text = [line("m1", "claude-sonnet-4-5", 10), line("m1", "claude-sonnet-4-5", 90), line("m2", "modelo-novo", 5)].join("\n") + "\n";
+        let line = |id: &str, model: &str, out: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-08T15:00:00.000Z","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":100,"output_tokens":{out}}}}}}}"#
+            )
+        };
+        let text = [
+            line("m1", "claude-sonnet-4-5", 10),
+            line("m1", "claude-sonnet-4-5", 90),
+            line("m2", "modelo-novo", 5),
+        ]
+        .join("\n")
+            + "\n";
         std::fs::write(claude.join("s.jsonl"), text).unwrap();
         // O estado é global: este teste é o único que passa por `today_in`.
         let result = today_in(&dir.join("claude"), &dir.join("codex"), now);
         assert_eq!(result.day, "2026-12-08");
         assert_eq!(result.models.len(), 2);
-        let sonnet = result.models.iter().find(|m| m.model == "claude-sonnet-4-5").unwrap();
-        assert_eq!(sonnet.tokens, Tokens { input: 100, output: 90, cache_read: 0, cache_write: 0 });
+        let sonnet = result
+            .models
+            .iter()
+            .find(|m| m.model == "claude-sonnet-4-5")
+            .unwrap();
+        assert_eq!(
+            sonnet.tokens,
+            Tokens {
+                input: 100,
+                output: 90,
+                cache_read: 0,
+                cache_write: 0
+            }
+        );
         assert!(result.partial && result.total_tokens == 295);
         assert!(result.cost_usd > 0.0);
         let _ = std::fs::remove_dir_all(&dir);

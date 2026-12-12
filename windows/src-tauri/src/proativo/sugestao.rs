@@ -44,12 +44,18 @@ pub fn week_of(ts: i64) -> i64 {
 }
 
 fn normalize(text: &str) -> String {
-    fold_pt(text).split_whitespace().collect::<Vec<_>>().join(" ")
+    fold_pt(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn hash_key(normalized: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, normalized.as_bytes());
-    let hex: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest.as_ref()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("rot-{hex}")
 }
 
@@ -66,7 +72,9 @@ pub fn repeated(messages: &[Mine], now_ms: i64) -> Vec<Repeat> {
         if text.chars().count() < MIN_CHARS || text.starts_with('[') {
             continue;
         }
-        let entry = by_text.entry(text).or_insert_with(|| (BTreeSet::new(), i64::MIN, String::new(), String::new()));
+        let entry = by_text
+            .entry(text)
+            .or_insert_with(|| (BTreeSet::new(), i64::MIN, String::new(), String::new()));
         entry.0.insert(week);
         if m.ts > entry.1 {
             entry.1 = m.ts;
@@ -77,7 +85,12 @@ pub fn repeated(messages: &[Mine], now_ms: i64) -> Vec<Repeat> {
     by_text
         .into_iter()
         .filter(|(_, (weeks, ..))| weeks.len() >= MIN_WEEKS)
-        .map(|(text, (weeks, _, chat_id, msg_id))| Repeat { key: hash_key(&text), chat_id, msg_id, weeks: weeks.len() })
+        .map(|(text, (weeks, _, chat_id, msg_id))| Repeat {
+            key: hash_key(&text),
+            chat_id,
+            msg_id,
+            weeks: weeks.len(),
+        })
         .collect()
 }
 
@@ -90,12 +103,25 @@ mod tests {
     const SAME: &str = "Bom dia! Segue o link da reunião semanal.";
 
     fn m<'a>(id: &'a str, ts: i64, text: &'a str) -> Mine<'a> {
-        Mine { chat_id: "c1", msg_id: id, ts, text }
+        Mine {
+            chat_id: "c1",
+            msg_id: id,
+            ts,
+            text,
+        }
     }
 
     #[test]
     fn the_same_answer_in_three_different_weeks_is_a_repetition() {
-        let msgs = [m("a", NOW - 3 * WEEK, SAME), m("b", NOW - 2 * WEEK, "bom dia!  segue o LINK da reuniao semanal."), m("c", NOW - WEEK, SAME)];
+        let msgs = [
+            m("a", NOW - 3 * WEEK, SAME),
+            m(
+                "b",
+                NOW - 2 * WEEK,
+                "bom dia!  segue o LINK da reuniao semanal.",
+            ),
+            m("c", NOW - WEEK, SAME),
+        ];
         let found = repeated(&msgs, NOW);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].weeks, 3);
@@ -107,20 +133,50 @@ mod tests {
     fn two_weeks_one_week_with_many_copies_short_and_old_ones_do_not_count() {
         let two = [m("a", NOW - 2 * WEEK, SAME), m("b", NOW - WEEK, SAME)];
         assert!(repeated(&two, NOW).is_empty());
-        let same_week = [m("a", NOW - 3 * DAY_MS, SAME), m("b", NOW - 2 * DAY_MS, SAME), m("c", NOW - DAY_MS, SAME)];
-        assert!(repeated(&same_week, NOW).is_empty(), "três vezes na mesma semana não é toda semana");
-        let short = [m("a", NOW - 3 * WEEK, "ok, valeu"), m("b", NOW - 2 * WEEK, "ok, valeu"), m("c", NOW - WEEK, "ok, valeu")];
+        let same_week = [
+            m("a", NOW - 3 * DAY_MS, SAME),
+            m("b", NOW - 2 * DAY_MS, SAME),
+            m("c", NOW - DAY_MS, SAME),
+        ];
+        assert!(
+            repeated(&same_week, NOW).is_empty(),
+            "três vezes na mesma semana não é toda semana"
+        );
+        let short = [
+            m("a", NOW - 3 * WEEK, "ok, valeu"),
+            m("b", NOW - 2 * WEEK, "ok, valeu"),
+            m("c", NOW - WEEK, "ok, valeu"),
+        ];
         assert!(repeated(&short, NOW).is_empty());
-        let old = [m("a", NOW - 20 * WEEK, SAME), m("b", NOW - 19 * WEEK, SAME), m("c", NOW - 18 * WEEK, SAME)];
+        let old = [
+            m("a", NOW - 20 * WEEK, SAME),
+            m("b", NOW - 19 * WEEK, SAME),
+            m("c", NOW - 18 * WEEK, SAME),
+        ];
         assert!(repeated(&old, NOW).is_empty());
-        let media = [m("a", NOW - 3 * WEEK, "[imagem] enviada agora"), m("b", NOW - 2 * WEEK, "[imagem] enviada agora"), m("c", NOW - WEEK, "[imagem] enviada agora")];
-        assert!(repeated(&media, NOW).is_empty(), "rótulo de mídia não é resposta");
+        let media = [
+            m("a", NOW - 3 * WEEK, "[imagem] enviada agora"),
+            m("b", NOW - 2 * WEEK, "[imagem] enviada agora"),
+            m("c", NOW - WEEK, "[imagem] enviada agora"),
+        ];
+        assert!(
+            repeated(&media, NOW).is_empty(),
+            "rótulo de mídia não é resposta"
+        );
     }
 
     #[test]
     fn weeks_run_from_monday_to_sunday() {
         // 2026-12-06 é domingo e 2026-12-07 é segunda (dias desde 1970: 20_793 e 20_794).
-        assert_eq!(week_of(20_793 * DAY_MS), week_of(20_787 * DAY_MS), "domingo e a segunda anterior");
-        assert_eq!(week_of(20_794 * DAY_MS), week_of(20_793 * DAY_MS) + 1, "segunda abre a semana seguinte");
+        assert_eq!(
+            week_of(20_793 * DAY_MS),
+            week_of(20_787 * DAY_MS),
+            "domingo e a segunda anterior"
+        );
+        assert_eq!(
+            week_of(20_794 * DAY_MS),
+            week_of(20_793 * DAY_MS) + 1,
+            "segunda abre a semana seguinte"
+        );
     }
 }

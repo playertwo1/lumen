@@ -26,7 +26,9 @@ use super::autorizacao::{self, Alvo as AlvoWeb, Config};
 use super::leitura::{abrir_permitida, destino_permitido, erro as erro_tool, limpo, Vez};
 use super::pagina::{self, Achado, Pagina};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
-use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry};
+use crate::mochi::registry::{
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
+};
 
 pub const ID: &str = "baixar_arquivo";
 pub const SUBPASTA: &str = "Lumen";
@@ -40,10 +42,13 @@ const PRAZO_FERRAMENTA: Duration = Duration::from_secs(150);
 
 /// Extensões que o Windows executa ao abrir. O Lumen não as baixa: o dono pode baixar por conta própria.
 const EXTENSOES_RECUSADAS: &[&str] = &[
-    "exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "cpl", "msc", "reg", "lnk", "url", "jar", "dll", "sys", "inf", "gadget",
+    "exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe",
+    "js", "jse", "wsf", "wsh", "hta", "cpl", "msc", "reg", "lnk", "url", "jar", "dll", "sys",
+    "inf", "gadget",
 ];
 const NOMES_RESERVADOS: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +71,10 @@ pub fn nome_seguro(bruto: &str) -> Result<String, String> {
     if n.is_empty() || n.chars().count() > MAX_NOME_ARQUIVO {
         return Err("o nome do arquivo está vazio ou é longo demais".into());
     }
-    if n.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) || n.contains("..") {
+    if n.chars().any(|c| {
+        c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+    }) || n.contains("..")
+    {
         return Err("o nome do arquivo tem caracteres que não valem em nome de arquivo (barra, dois pontos, ..)".into());
     }
     if n.starts_with('.') || n.ends_with('.') || n.ends_with(' ') {
@@ -79,7 +87,11 @@ pub fn nome_seguro(bruto: &str) -> Result<String, String> {
     if NOMES_RESERVADOS.contains(&base.to_lowercase().as_str()) {
         return Err("esse nome é reservado pelo Windows".into());
     }
-    if n.split('.').skip(1).any(|e| EXTENSOES_RECUSADAS.contains(&e.to_lowercase().as_str())) || EXTENSOES_RECUSADAS.contains(&ext.as_str()) {
+    if n.split('.')
+        .skip(1)
+        .any(|e| EXTENSOES_RECUSADAS.contains(&e.to_lowercase().as_str()))
+        || EXTENSOES_RECUSADAS.contains(&ext.as_str())
+    {
         return Err(format!("arquivos .{ext} se executam ao abrir; o Lumen não os baixa (o dono pode baixar por conta própria)"));
     }
     Ok(n.to_string())
@@ -87,22 +99,38 @@ pub fn nome_seguro(bruto: &str) -> Result<String, String> {
 
 pub fn planejar(args: &Value) -> Result<Pedido, ToolError> {
     let alvo = super::leitura::planejar(args)?;
-    let link = args.get("link").and_then(Value::as_object).ok_or_else(|| invalido("falta o 'link' do arquivo"))?;
+    let link = args
+        .get("link")
+        .and_then(Value::as_object)
+        .ok_or_else(|| invalido("falta o 'link' do arquivo"))?;
     let texto = |v: Option<&Value>, max: usize, campo: &str| -> Result<String, ToolError> {
-        let t = v.and_then(Value::as_str).ok_or_else(|| invalido(&format!("{campo} deve ser texto")))?.trim();
+        let t = v
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalido(&format!("{campo} deve ser texto")))?
+            .trim();
         if t.is_empty() || t.chars().count() > max || t.chars().any(char::is_control) {
             return Err(invalido(&format!("{campo} inválido")));
         }
         Ok(t.to_string())
     };
-    let arquivo = nome_seguro(args.get("arquivo").and_then(Value::as_str).ok_or_else(|| invalido("falta o nome do arquivo"))?)
-        .map_err(|m| ToolError::PermissionDenied(m))?;
+    let arquivo = nome_seguro(
+        args.get("arquivo")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalido("falta o nome do arquivo"))?,
+    )
+    .map_err(|m| ToolError::PermissionDenied(m))?;
     Ok(Pedido {
         alvo,
         nome_do_link: texto(link.get("nome"), MAX_NOME, "nome do link")?,
-        papel: link.get("papel").map(|p| texto(Some(p), MAX_PAPEL, "papel do link")).transpose()?,
+        papel: link
+            .get("papel")
+            .map(|p| texto(Some(p), MAX_PAPEL, "papel do link"))
+            .transpose()?,
         arquivo,
-        tamanho_informado: args.get("tamanho_informado").map(|t| texto(Some(t), MAX_TAMANHO, "tamanho informado")).transpose()?,
+        tamanho_informado: args
+            .get("tamanho_informado")
+            .map(|t| texto(Some(t), MAX_TAMANHO, "tamanho informado"))
+            .transpose()?,
     })
 }
 
@@ -129,7 +157,9 @@ pub fn pasta_destino(home: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn pasta_real() -> Option<PathBuf> {
-    let home = std::env::var_os(crate::platform::HOME_VAR).map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = std::env::var_os(crate::platform::HOME_VAR)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
     pasta_destino(home.as_deref())
 }
 
@@ -143,7 +173,9 @@ pub fn nome_livre(pasta: &Path, nome: &str) -> Option<PathBuf> {
         Some((b, e)) => (b.to_string(), format!(".{e}")),
         None => (nome.to_string(), String::new()),
     };
-    (2..1000).map(|i| pasta.join(format!("{base} ({i}){ext}"))).find(|p| !p.exists())
+    (2..1000)
+        .map(|i| pasta.join(format!("{base} ({i}){ext}")))
+        .find(|p| !p.exists())
 }
 
 /// A execução, com tudo injetado: os testes usam adaptador falso e uma pasta temporária.
@@ -156,7 +188,8 @@ pub fn rodar(
     pasta: &Path,
 ) -> Result<Value, ToolError> {
     let cfg = config();
-    cfg.autoriza(&pedido.alvo).map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+    cfg.autoriza(&pedido.alvo)
+        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
     let nav = adaptador::conectar(loc, proc, perfil).map_err(erro_tool)?;
     let (mut sessao, final_alvo) = abrir_permitida(&nav, &cfg, &pedido.alvo)?;
     sessao.esperar_conteudo();
@@ -165,14 +198,30 @@ pub fn rodar(
     resultado
 }
 
-pub fn baixar_nela(pag: &dyn Pagina, pedido: &Pedido, cfg: &Config, final_alvo: &AlvoWeb, pasta: &Path) -> Result<Value, ToolError> {
+pub fn baixar_nela(
+    pag: &dyn Pagina,
+    pedido: &Pedido,
+    cfg: &Config,
+    final_alvo: &AlvoWeb,
+    pasta: &Path,
+) -> Result<Value, ToolError> {
     let bruto = pag.snapshot().map_err(erro_tool)?;
     destino_permitido(&pag.url_atual().map_err(erro_tool)?, cfg)?;
     let elems = pagina::elementos(&bruto);
     let el = match pagina::achar(&elems, &pedido.nome_do_link, pedido.papel.as_deref()) {
         Achado::Um(e) => e,
-        Achado::Nenhum => return Err(ToolError::ExecutionFailed(format!("não vejo na página o link \"{}\"", limpo(&pedido.nome_do_link, 100)))),
-        Achado::Varios(n) => return Err(ToolError::ExecutionFailed(format!("há {n} controles que combinam com \"{}\"; diga o nome inteiro", limpo(&pedido.nome_do_link, 100)))),
+        Achado::Nenhum => {
+            return Err(ToolError::ExecutionFailed(format!(
+                "não vejo na página o link \"{}\"",
+                limpo(&pedido.nome_do_link, 100)
+            )))
+        }
+        Achado::Varios(n) => {
+            return Err(ToolError::ExecutionFailed(format!(
+                "há {n} controles que combinam com \"{}\"; diga o nome inteiro",
+                limpo(&pedido.nome_do_link, 100)
+            )))
+        }
     };
     // A origem do arquivo precisa estar na lista, como a da página.
     if let Some(h) = &el.href {
@@ -181,22 +230,43 @@ pub fn baixar_nela(pag: &dyn Pagina, pedido: &Pedido, cfg: &Config, final_alvo: 
     let origem = el
         .href
         .as_deref()
-        .and_then(|h| autorizacao::analisar_url(&if h.starts_with("//") { format!("https:{h}") } else { h.to_string() }).ok())
+        .and_then(|h| {
+            autorizacao::analisar_url(&if h.starts_with("//") {
+                format!("https:{h}")
+            } else {
+                h.to_string()
+            })
+            .ok()
+        })
         .map(|a| a.host)
         .unwrap_or_else(|| final_alvo.host.clone());
-    std::fs::create_dir_all(pasta).map_err(|_| ToolError::ExecutionFailed("não consegui preparar a pasta de downloads".into()))?;
-    let destino = nome_livre(pasta, &pedido.arquivo).ok_or_else(|| ToolError::ExecutionFailed("já há arquivos demais com esse nome na pasta de downloads".into()))?;
+    std::fs::create_dir_all(pasta).map_err(|_| {
+        ToolError::ExecutionFailed("não consegui preparar a pasta de downloads".into())
+    })?;
+    let destino = nome_livre(pasta, &pedido.arquivo).ok_or_else(|| {
+        ToolError::ExecutionFailed(
+            "já há arquivos demais com esse nome na pasta de downloads".into(),
+        )
+    })?;
     pag.baixar(&el.ref_id, &destino).map_err(erro_tool)?;
     let tamanho = std::fs::metadata(&destino).map(|m| m.len()).unwrap_or(0);
     if tamanho == 0 {
         let _ = std::fs::remove_file(&destino);
-        return Err(ToolError::ExecutionFailed("o navegador não entregou o arquivo (ele veio vazio ou nem chegou)".into()));
+        return Err(ToolError::ExecutionFailed(
+            "o navegador não entregou o arquivo (ele veio vazio ou nem chegou)".into(),
+        ));
     }
     if tamanho > MAX_BYTES {
         let _ = std::fs::remove_file(&destino);
-        return Err(ToolError::ExecutionFailed(format!("o arquivo passa de {} MiB e foi apagado", MAX_BYTES / 1024 / 1024)));
+        return Err(ToolError::ExecutionFailed(format!(
+            "o arquivo passa de {} MiB e foi apagado",
+            MAX_BYTES / 1024 / 1024
+        )));
     }
-    let nome_final = destino.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let nome_final = destino
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     Ok(json!({
         "ok": true,
         "arquivo": limpo(&nome_final, 200),
@@ -208,10 +278,21 @@ pub fn baixar_nela(pag: &dyn Pagina, pedido: &Pedido, cfg: &Config, final_alvo: 
 }
 
 fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
-    if out.get("ok") == Some(&json!(true)) && out.get("arquivo").and_then(Value::as_str).is_some_and(|a| !a.is_empty()) && out.get("tamanhoBytes").and_then(Value::as_u64).is_some_and(|t| t > 0) {
+    if out.get("ok") == Some(&json!(true))
+        && out
+            .get("arquivo")
+            .and_then(Value::as_str)
+            .is_some_and(|a| !a.is_empty())
+        && out
+            .get("tamanhoBytes")
+            .and_then(Value::as_u64)
+            .is_some_and(|t| t > 0)
+    {
         Ok(())
     } else {
-        Err(ToolError::VerificationFailed("o arquivo não foi gravado".into()))
+        Err(ToolError::VerificationFailed(
+            "o arquivo não foi gravado".into(),
+        ))
     }
 }
 
@@ -227,12 +308,18 @@ fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
 
 fn dry_run(args: &Value) -> Result<String, ToolError> {
     let p = planejar(args)?;
-    autorizacao::carregar_de(&autorizacao::arquivo()).autoriza(&p.alvo).map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+    autorizacao::carregar_de(&autorizacao::arquivo())
+        .autoriza(&p.alvo)
+        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
     if super::leitura::ocupado() {
-        return Err(ToolError::ExecutionFailed("já há uma ação ou leitura de página em andamento; espere ela terminar".into()));
+        return Err(ToolError::ExecutionFailed(
+            "já há uma ação ou leitura de página em andamento; espere ela terminar".into(),
+        ));
     }
     if pasta_real().is_none() {
-        return Err(ToolError::PrerequisiteMissing("não achei a pasta Downloads do usuário".into()));
+        return Err(ToolError::PrerequisiteMissing(
+            "não achei a pasta Downloads do usuário".into(),
+        ));
     }
     Ok(cartao(&p))
 }
@@ -241,11 +328,26 @@ fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     Box::pin(async move {
         tokio::task::spawn_blocking(move || {
             let pedido = planejar(&args)?;
-            let _vez = Vez::pegar().ok_or_else(|| ToolError::ExecutionFailed("já há uma ação ou leitura de página em andamento; espere ela terminar".into()))?;
-            let pasta = pasta_real().ok_or_else(|| ToolError::PrerequisiteMissing("não achei a pasta Downloads do usuário".into()))?;
+            let _vez = Vez::pegar().ok_or_else(|| {
+                ToolError::ExecutionFailed(
+                    "já há uma ação ou leitura de página em andamento; espere ela terminar".into(),
+                )
+            })?;
+            let pasta = pasta_real().ok_or_else(|| {
+                ToolError::PrerequisiteMissing("não achei a pasta Downloads do usuário".into())
+            })?;
             let perfil = adaptador::pasta_do_perfil();
-            crate::platform::ensure_private_dir(&perfil).map_err(|_| ToolError::ExecutionFailed("não consegui preparar a pasta do navegador".into()))?;
-            rodar(&pedido, &|| autorizacao::carregar_de(&autorizacao::arquivo()), &LocalizadorReal, &ProcessoReal, &perfil, &pasta)
+            crate::platform::ensure_private_dir(&perfil).map_err(|_| {
+                ToolError::ExecutionFailed("não consegui preparar a pasta do navegador".into())
+            })?;
+            rodar(
+                &pedido,
+                &|| autorizacao::carregar_de(&autorizacao::arquivo()),
+                &LocalizadorReal,
+                &ProcessoReal,
+                &perfil,
+                &pasta,
+            )
         })
         .await
         .map_err(|_| ToolError::ExecutionFailed("o download foi interrompido".into()))?
@@ -286,7 +388,9 @@ pub fn tool() -> ToolDefinition {
 }
 
 pub fn register(registry: &mut ToolRegistry) {
-    registry.register_and_enable(tool()).expect("definição de baixar arquivo deve ser válida");
+    registry
+        .register_and_enable(tool())
+        .expect("definição de baixar arquivo deve ser válida");
 }
 
 #[cfg(test)]
@@ -297,7 +401,10 @@ mod tests {
     use crate::mochi::registry::ToolContext;
 
     fn cfg(d: &[&str]) -> Config {
-        Config { ligado: true, dominios: d.iter().map(|s| s.to_string()).collect() }
+        Config {
+            ligado: true,
+            dominios: d.iter().map(|s| s.to_string()).collect(),
+        }
     }
 
     fn pasta_temp(tag: &str) -> PathBuf {
@@ -328,25 +435,64 @@ mod tests {
     fn o_cartao_mostra_nome_origem_e_tamanho() {
         let p = pedido("Baixar PDF", "relatorio.pdf");
         let c = cartao(&p);
-        for e in ["Nome: \"relatorio.pdf\"", "Origem: exemplo.com", "Tamanho: 2,4 MB (informado pela página)", "Downloads\\Lumen", "nunca abre nem executa"] {
+        for e in [
+            "Nome: \"relatorio.pdf\"",
+            "Origem: exemplo.com",
+            "Tamanho: 2,4 MB (informado pela página)",
+            "Downloads\\Lumen",
+            "nunca abre nem executa",
+        ] {
             assert!(c.contains(e), "{e}\n{c}");
         }
-        let sem = planejar(&json!({ "url": "https://exemplo.com/", "link": { "nome": "x" }, "arquivo": "a.pdf" })).unwrap();
+        let sem = planejar(
+            &json!({ "url": "https://exemplo.com/", "link": { "nome": "x" }, "arquivo": "a.pdf" }),
+        )
+        .unwrap();
         assert!(cartao(&sem).contains("não informado antes do download"));
     }
 
     #[test]
     fn nomes_perigosos_sao_recusados() {
-        for ok in ["relatorio.pdf", "Relatório 2026.xlsx", "a.tar.gz", "sem-extensao", "foto (1).png"] {
+        for ok in [
+            "relatorio.pdf",
+            "Relatório 2026.xlsx",
+            "a.tar.gz",
+            "sem-extensao",
+            "foto (1).png",
+        ] {
             assert!(nome_seguro(ok).is_ok(), "{ok}");
         }
         for ruim in [
-            "", "   ", "..\\..\\x.pdf", "../x.pdf", "a/b.pdf", "a\\b.pdf", "C:x.pdf", "con.txt", "NUL", "COM1.pdf", ".oculto", "termina.", "a.exe", "a.PS1", "x.pdf.exe", "a.msi", "a.js", "a:b.pdf", "a*.pdf", "a|b",
+            "",
+            "   ",
+            "..\\..\\x.pdf",
+            "../x.pdf",
+            "a/b.pdf",
+            "a\\b.pdf",
+            "C:x.pdf",
+            "con.txt",
+            "NUL",
+            "COM1.pdf",
+            ".oculto",
+            "termina.",
+            "a.exe",
+            "a.PS1",
+            "x.pdf.exe",
+            "a.msi",
+            "a.js",
+            "a:b.pdf",
+            "a*.pdf",
+            "a|b",
         ] {
             assert!(nome_seguro(ruim).is_err(), "{ruim}");
         }
         assert!(nome_seguro(&"a".repeat(101)).is_err());
-        assert!(matches!(planejar(&json!({ "url": "https://exemplo.com/", "link": { "nome": "x" }, "arquivo": "..\\x.pdf" })), Err(ToolError::PermissionDenied(_))));
+        assert!(matches!(
+            planejar(
+                &json!({ "url": "https://exemplo.com/", "link": { "nome": "x" }, "arquivo": "..\\x.pdf" })
+            ),
+            Err(ToolError::PermissionDenied(_))
+        ));
     }
 
     #[test]
@@ -354,7 +500,10 @@ mod tests {
         let pasta = pasta_temp("ok").join("Downloads").join(SUBPASTA);
         let pag = Falsa::nova("https://exemplo.com/relatorios", PAGINA);
         let r = baixar(&pag, &pedido("Baixar PDF", "relatorio.pdf"), &pasta).unwrap();
-        assert_eq!((r["ok"].clone(), r["arquivo"].clone(), r["origem"].clone()), (json!(true), json!("relatorio.pdf"), json!("exemplo.com")));
+        assert_eq!(
+            (r["ok"].clone(), r["arquivo"].clone(), r["origem"].clone()),
+            (json!(true), json!("relatorio.pdf"), json!("exemplo.com"))
+        );
         assert_eq!(r["pasta"], "Downloads\\Lumen");
         assert!(r["tamanhoBytes"].as_u64().unwrap() > 0);
         assert!(verificar(&json!({}), &r).is_ok());
@@ -363,7 +512,11 @@ mod tests {
         let r2 = baixar(&pag, &pedido("Baixar PDF", "relatorio.pdf"), &pasta).unwrap();
         assert_eq!(r2["arquivo"], "relatorio (2).pdf");
         assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 2);
-        assert_eq!(pag.chamou("clicar"), 0, "o download é um comando só, nunca um clique solto");
+        assert_eq!(
+            pag.chamou("clicar"),
+            0,
+            "o download é um comando só, nunca um clique solto"
+        );
         let _ = std::fs::remove_dir_all(pasta_temp("ok"));
     }
 
@@ -372,11 +525,17 @@ mod tests {
         let pasta = pasta_temp("fora");
         let pag = Falsa::nova("https://exemplo.com/relatorios", PAGINA);
         let e = baixar(&pag, &pedido("Espelho", "r.pdf"), &pasta).unwrap_err();
-        assert!(matches!(&e, ToolError::PermissionDenied(m) if m.contains("cdn.outro.org") && m.contains("lista de domínios")), "{e:?}");
+        assert!(
+            matches!(&e, ToolError::PermissionDenied(m) if m.contains("cdn.outro.org") && m.contains("lista de domínios")),
+            "{e:?}"
+        );
         assert_eq!(pag.chamou("baixar"), 0);
         assert!(!pasta.exists(), "nem a pasta é criada");
         // Link inexistente.
-        assert!(matches!(baixar(&pag, &pedido("Outro", "r.pdf"), &pasta), Err(ToolError::ExecutionFailed(_))));
+        assert!(matches!(
+            baixar(&pag, &pedido("Outro", "r.pdf"), &pasta),
+            Err(ToolError::ExecutionFailed(_))
+        ));
         // Botão sem endereço: a origem é a página, que está na lista.
         let r = baixar(&pag, &pedido("Exportar", "dados.csv"), &pasta).unwrap();
         assert_eq!(r["origem"], "exemplo.com");
@@ -388,7 +547,10 @@ mod tests {
         let pasta = pasta_temp("saiu");
         let pag = Falsa::nova("https://outro.org/relatorios", PAGINA);
         let e = baixar(&pag, &pedido("Exportar", "dados.csv"), &pasta).unwrap_err();
-        assert!(matches!(&e, ToolError::PermissionDenied(m) if m.contains("outro.org")), "{e:?}");
+        assert!(
+            matches!(&e, ToolError::PermissionDenied(m) if m.contains("outro.org")),
+            "{e:?}"
+        );
         assert_eq!(pag.chamou("baixar"), 0);
         assert!(!pasta.exists());
     }
@@ -399,18 +561,45 @@ mod tests {
         // O navegador que não grava nada.
         struct SemArquivo(Falsa);
         impl Pagina for SemArquivo {
-            fn url_atual(&self) -> Result<String, adaptador::ErroNavegador> { self.0.url_atual() }
-            fn snapshot(&self) -> Result<String, adaptador::ErroNavegador> { self.0.snapshot() }
-            fn esperar_conteudo(&self) -> bool { true }
-            fn atributo(&self, _: &str, _: &str) -> Result<Option<String>, adaptador::ErroNavegador> { Ok(None) }
-            fn valor(&self, _: &str) -> Result<Option<String>, adaptador::ErroNavegador> { Ok(None) }
-            fn clicar(&self, _: &str) -> Result<(), adaptador::ErroNavegador> { Ok(()) }
-            fn preencher(&self, _: &str, _: &str) -> Result<(), adaptador::ErroNavegador> { Ok(()) }
-            fn baixar(&self, _: &str, _: &Path) -> Result<(), adaptador::ErroNavegador> { Ok(()) }
+            fn url_atual(&self) -> Result<String, adaptador::ErroNavegador> {
+                self.0.url_atual()
+            }
+            fn snapshot(&self) -> Result<String, adaptador::ErroNavegador> {
+                self.0.snapshot()
+            }
+            fn esperar_conteudo(&self) -> bool {
+                true
+            }
+            fn atributo(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<Option<String>, adaptador::ErroNavegador> {
+                Ok(None)
+            }
+            fn valor(&self, _: &str) -> Result<Option<String>, adaptador::ErroNavegador> {
+                Ok(None)
+            }
+            fn clicar(&self, _: &str) -> Result<(), adaptador::ErroNavegador> {
+                Ok(())
+            }
+            fn preencher(&self, _: &str, _: &str) -> Result<(), adaptador::ErroNavegador> {
+                Ok(())
+            }
+            fn baixar(&self, _: &str, _: &Path) -> Result<(), adaptador::ErroNavegador> {
+                Ok(())
+            }
         }
         let alvo = autorizacao::analisar_url("https://exemplo.com/relatorios").unwrap();
         let pag = SemArquivo(Falsa::nova("https://exemplo.com/relatorios", PAGINA));
-        let e = baixar_nela(&pag, &pedido("Baixar PDF", "r.pdf"), &cfg(&["exemplo.com"]), &alvo, &pasta).unwrap_err();
+        let e = baixar_nela(
+            &pag,
+            &pedido("Baixar PDF", "r.pdf"),
+            &cfg(&["exemplo.com"]),
+            &alvo,
+            &pasta,
+        )
+        .unwrap_err();
         assert!(matches!(&e, ToolError::ExecutionFailed(m) if m.contains("não entregou")));
         assert!(!pasta.join("r.pdf").exists());
         let _ = std::fs::remove_dir_all(&pasta);
@@ -418,7 +607,14 @@ mod tests {
 
     #[test]
     fn a_pasta_de_destino_e_downloads_lumen() {
-        assert_eq!(pasta_destino(Some(Path::new("C:\\Users\\sintetico"))), Some(Path::new("C:\\Users\\sintetico").join("Downloads").join("Lumen")));
+        assert_eq!(
+            pasta_destino(Some(Path::new("C:\\Users\\sintetico"))),
+            Some(
+                Path::new("C:\\Users\\sintetico")
+                    .join("Downloads")
+                    .join("Lumen")
+            )
+        );
         assert_eq!(pasta_destino(None), None);
         let pasta = pasta_temp("livre");
         std::fs::create_dir_all(&pasta).unwrap();
@@ -447,11 +643,25 @@ mod tests {
         ]);
         let c = cfg(&["exemplo.com"]);
         // O Fake não grava o arquivo: o download "entrega" vazio e a ferramenta falha, mas o comando é conferido.
-        let e = rodar(&pedido("Baixar PDF", "relatorio.pdf"), &|| c.clone(), &fa::exe(), &p, &fa::perfil(), &pasta).unwrap_err();
+        let e = rodar(
+            &pedido("Baixar PDF", "relatorio.pdf"),
+            &|| c.clone(),
+            &fa::exe(),
+            &p,
+            &fa::perfil(),
+            &pasta,
+        )
+        .unwrap_err();
         assert!(matches!(e, ToolError::ExecutionFailed(_)));
         let chamadas = p.chamadas.borrow();
-        let dl = chamadas.iter().find(|a| a.contains(&"download".to_string())).unwrap();
-        assert_eq!(dl[..5], ["--session", "lumen-leitura", "--json", "download", "@e2"]);
+        let dl = chamadas
+            .iter()
+            .find(|a| a.contains(&"download".to_string()))
+            .unwrap();
+        assert_eq!(
+            dl[..5],
+            ["--session", "lumen-leitura", "--json", "download", "@e2"]
+        );
         assert!(Path::new(&dl[5]).starts_with(&pasta) && dl[5].ends_with("relatorio.pdf"));
         assert_eq!(chamadas.last().unwrap().last().unwrap(), "close");
         let _ = std::fs::remove_dir_all(&pasta);
@@ -463,7 +673,8 @@ mod tests {
         use super::*;
         use crate::mochi::audit::AuditLog;
         use crate::mochi::permissions::{
-            ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, DefaultDenyRequester, PermissionEngine, UserApprovalReply,
+            ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, DefaultDenyRequester,
+            PermissionEngine, UserApprovalReply,
         };
         use crate::mochi::MochiRuntime;
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -484,8 +695,16 @@ mod tests {
             fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
                 self.1.fetch_add(1, Ordering::SeqCst);
                 // O cartão chega ao dono com o nome, a origem e sem "sempre permitir".
-                assert!(prompt.summary.contains("relatorio.pdf") && prompt.summary.contains("exemplo.com"), "{}", prompt.summary);
-                assert!(!prompt.allow_always, "risco alto nunca oferece sempre permitir");
+                assert!(
+                    prompt.summary.contains("relatorio.pdf")
+                        && prompt.summary.contains("exemplo.com"),
+                    "{}",
+                    prompt.summary
+                );
+                assert!(
+                    !prompt.allow_always,
+                    "risco alto nunca oferece sempre permitir"
+                );
                 let r = self.0;
                 Box::pin(async move { r })
             }
@@ -502,7 +721,10 @@ mod tests {
             reg.register_and_enable(def).unwrap();
             let perms = Arc::new(PermissionEngine::load_from(dir.join("p.json")));
             let audit = Arc::new(AuditLog::load_from(dir.join("a.jsonl")));
-            (dir.clone(), MochiRuntime::new_with_parts(Arc::new(reg), perms, audit))
+            (
+                dir.clone(),
+                MochiRuntime::new_with_parts(Arc::new(reg), perms, audit),
+            )
         }
 
         fn args() -> Value {
@@ -522,15 +744,27 @@ mod tests {
                 assert_eq!(req.1.load(Ordering::SeqCst), 1);
             }
             let (_tx, rx) = tokio::sync::watch::channel(false);
-            assert!(rt.invoke_tool(ID, args(), &ctx, &DefaultDenyRequester, rx).await.is_err());
-            assert_eq!(EXECUCOES.load(Ordering::SeqCst), antes, "nada executou sem o clique");
+            assert!(rt
+                .invoke_tool(ID, args(), &ctx, &DefaultDenyRequester, rx)
+                .await
+                .is_err());
+            assert_eq!(
+                EXECUCOES.load(Ordering::SeqCst),
+                antes,
+                "nada executou sem o clique"
+            );
             // "Sempre permitir" não existe para o alto: mesmo que o requisitante responda isso, vale como um "sim"
             // só desta vez e nada é gravado; o pedido seguinte pergunta de novo.
             let (_tx, rx) = tokio::sync::watch::channel(false);
             let req = Responde(UserApprovalReply::AllowAlways, AtomicUsize::new(0));
             assert!(rt.invoke_tool(ID, args(), &ctx, &req, rx).await.is_ok());
             assert_eq!(EXECUCOES.load(Ordering::SeqCst), antes + 1);
-            assert!(!std::fs::read_to_string(dir.join("p.json")).unwrap().contains(ID), "nada foi gravado em alwaysAllow");
+            assert!(
+                !std::fs::read_to_string(dir.join("p.json"))
+                    .unwrap()
+                    .contains(ID),
+                "nada foi gravado em alwaysAllow"
+            );
             let (_tx, rx) = tokio::sync::watch::channel(false);
             let req = Responde(UserApprovalReply::Deny, AtomicUsize::new(0));
             assert!(rt.invoke_tool(ID, args(), &ctx, &req, rx).await.is_err());
@@ -552,16 +786,38 @@ mod tests {
     fn so_o_chat_enxerga_a_ferramenta_e_o_modulo_nunca_abre_nem_executa_o_arquivo() {
         let padrao = ToolRegistry::with_default_tools();
         assert_eq!(padrao.definition(ID).map(|d| d.risk), Some(RiskLevel::High));
-        assert!(!padrao.list_available(&ToolContext::new()).iter().any(|d| d.id == ID));
-        assert!(padrao.list_available(&ToolContext::new().with_capability(super::super::acao::CAPABILITY)).iter().any(|d| d.id == ID));
-        let fora = include_str!("download.rs").split("#[cfg(test)]").next().unwrap();
-        for proibido in ["Command::new", "ShellExecute", "explorer", "start ", "open::", "opener", "cmd.exe", "powershell", "spawn("] {
+        assert!(!padrao
+            .list_available(&ToolContext::new())
+            .iter()
+            .any(|d| d.id == ID));
+        assert!(padrao
+            .list_available(&ToolContext::new().with_capability(super::super::acao::CAPABILITY))
+            .iter()
+            .any(|d| d.id == ID));
+        let fora = include_str!("download.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for proibido in [
+            "Command::new",
+            "ShellExecute",
+            "explorer",
+            "start ",
+            "open::",
+            "opener",
+            "cmd.exe",
+            "powershell",
+            "spawn(",
+        ] {
             assert!(!fora.contains(proibido), "{proibido}");
         }
         let log = ["log", "::", "line"].concat();
         assert!(!fora.contains(&log));
         // O registro não guarda nome, domínio nem endereço.
-        let a = audit(&args_qualquer(), &Ok(json!({ "arquivo": "segredo.pdf", "origem": "exemplo.com" })));
+        let a = audit(
+            &args_qualquer(),
+            &Ok(json!({ "arquivo": "segredo.pdf", "origem": "exemplo.com" })),
+        );
         assert_eq!(a, "baixar arquivo: baixado");
     }
 

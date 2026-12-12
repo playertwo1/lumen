@@ -96,7 +96,10 @@ fn acao_do(a: Ajudante) -> Acao {
 }
 
 fn cortar(s: &str, max: usize) -> String {
-    s.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).take(max).collect()
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(max)
+        .collect()
 }
 
 /// O que a publicação precisa de um cartão que acabou de entrar em execução.
@@ -142,27 +145,64 @@ impl Fila {
     fn fechar_vaga(&mut self) {
         while self.cartoes.len() >= MAX_CARTOES {
             // Sai primeiro o mais antigo que já acabou; se todos esperam, o mais antigo.
-            let i = self.cartoes.iter().position(|c| c.estado.is_terminal()).unwrap_or(0);
+            let i = self
+                .cartoes
+                .iter()
+                .position(|c| c.estado.is_terminal())
+                .unwrap_or(0);
             self.cartoes.remove(i);
         }
     }
 
     /// Uma proposta com texto: proposto → aguardando o dono.
     #[allow(clippy::too_many_arguments)]
-    pub fn propor(&mut self, ajudante: Ajudante, repo: &str, numero: u64, titulo: &str, texto: &str, terminou: bool, agente: &str, agora_ms: u64) -> String {
-        self.inserir(ajudante, repo, numero, titulo, texto, "", terminou, agente, agora_ms)
+    pub fn propor(
+        &mut self,
+        ajudante: Ajudante,
+        repo: &str,
+        numero: u64,
+        titulo: &str,
+        texto: &str,
+        terminou: bool,
+        agente: &str,
+        agora_ms: u64,
+    ) -> String {
+        self.inserir(
+            ajudante, repo, numero, titulo, texto, "", terminou, agente, agora_ms,
+        )
     }
 
     /// A correção do conserta CI: o texto do ajudante e o diff que ele deixou. Não tem número de PR.
     #[allow(clippy::too_many_arguments)]
-    pub fn propor_correcao(&mut self, repo: &str, titulo: &str, texto: &str, diff: &str, terminou: bool, agente: &str, agora_ms: u64) -> String {
-        self.inserir(Ajudante::ConsertaCi, repo, 0, titulo, texto, diff, terminou, agente, agora_ms)
+    pub fn propor_correcao(
+        &mut self,
+        repo: &str,
+        titulo: &str,
+        texto: &str,
+        diff: &str,
+        terminou: bool,
+        agente: &str,
+        agora_ms: u64,
+    ) -> String {
+        self.inserir(
+            Ajudante::ConsertaCi,
+            repo,
+            0,
+            titulo,
+            texto,
+            diff,
+            terminou,
+            agente,
+            agora_ms,
+        )
     }
 
     /// Junta ao cartão da correção o que o PR em rascunho precisa. `Err`: o diff existe mas não pode virar PR
     /// (arquivo grande, caminho proibido...); o motivo vira o aviso do cartão.
     pub fn anexar_pr(&mut self, id: &str, dados: Result<DadosPr, &'static str>) {
-        let Some(p) = self.cartoes.iter_mut().find(|c| c.id == id) else { return };
+        let Some(p) = self.cartoes.iter_mut().find(|c| c.id == id) else {
+            return;
+        };
         match dados {
             Ok(d) if !d.mudancas.is_empty() && p.acao == Acao::PrRascunho => {
                 p.pode_abrir_pr = true;
@@ -174,7 +214,18 @@ impl Fila {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn inserir(&mut self, ajudante: Ajudante, repo: &str, numero: u64, titulo: &str, texto: &str, diff: &str, terminou: bool, agente: &str, agora_ms: u64) -> String {
+    fn inserir(
+        &mut self,
+        ajudante: Ajudante,
+        repo: &str,
+        numero: u64,
+        titulo: &str,
+        texto: &str,
+        diff: &str,
+        terminou: bool,
+        agente: &str,
+        agora_ms: u64,
+    ) -> String {
         self.fechar_vaga();
         let id = self.novo_id(agora_ms);
         let acao = acao_do(ajudante);
@@ -205,32 +256,66 @@ impl Fila {
 
     /// O ajudante falhou (CLI, git ou prazo) e não deixou texto: o cartão já nasce falho, com recibo.
     #[allow(clippy::too_many_arguments)]
-    pub fn falhou(&mut self, ajudante: Ajudante, repo: &str, numero: u64, titulo: &str, mensagem: &str, agora_ms: u64) -> String {
+    pub fn falhou(
+        &mut self,
+        ajudante: Ajudante,
+        repo: &str,
+        numero: u64,
+        titulo: &str,
+        mensagem: &str,
+        agora_ms: u64,
+    ) -> String {
         let id = self.propor(ajudante, repo, numero, titulo, "", false, "", agora_ms);
         if let Some(p) = self.cartoes.iter_mut().find(|c| c.id == id) {
             // Nada chegou a ser proposto ao dono: o cartão só registra a falha, fora da tabela de cliques.
             p.estado = CardState::Failed;
-            p.recibo = Some(Recibo { desfecho: CardState::Failed, mensagem: cortar(mensagem, 200), em_ms: agora_ms, publicado: false, link: None });
+            p.recibo = Some(Recibo {
+                desfecho: CardState::Failed,
+                mensagem: cortar(mensagem, 200),
+                em_ms: agora_ms,
+                publicado: false,
+                link: None,
+            });
         }
         id
     }
 
     /// Aguardando que passou do prazo vira expirado.
     pub fn expirar(&mut self, agora_ms: u64) {
-        for p in self.cartoes.iter_mut().filter(|p| p.estado == CardState::Awaiting && agora_ms >= p.prazo_ms) {
+        for p in self
+            .cartoes
+            .iter_mut()
+            .filter(|p| p.estado == CardState::Awaiting && agora_ms >= p.prazo_ms)
+        {
             if mudar(p, CardState::Expired) {
-                p.recibo = Some(Recibo { desfecho: CardState::Expired, mensagem: "O prazo acabou sem o seu clique; nada foi publicado.".into(), em_ms: agora_ms, publicado: false, link: None });
+                p.recibo = Some(Recibo {
+                    desfecho: CardState::Expired,
+                    mensagem: "O prazo acabou sem o seu clique; nada foi publicado.".into(),
+                    em_ms: agora_ms,
+                    publicado: false,
+                    link: None,
+                });
             }
         }
     }
 
     /// O dono descarta a proposta: aguardando → negado, sem publicar.
     pub fn descartar(&mut self, id: &str, agora_ms: u64) -> Result<(), &'static str> {
-        let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        let p = self
+            .cartoes
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("Proposal not found.")?;
         if !mudar(p, CardState::Denied) {
             return Err("This proposal was already decided.");
         }
-        p.recibo = Some(Recibo { desfecho: CardState::Denied, mensagem: "Descartada por você; nada foi publicado.".into(), em_ms: agora_ms, publicado: false, link: None });
+        p.recibo = Some(Recibo {
+            desfecho: CardState::Denied,
+            mensagem: "Descartada por você; nada foi publicado.".into(),
+            em_ms: agora_ms,
+            publicado: false,
+            link: None,
+        });
         Ok(())
     }
 
@@ -239,7 +324,11 @@ impl Fila {
     /// não é comentário (o PR em rascunho da J12.5 tem o caminho próprio de `abrir_pr`) é recusado sem mudar de estado.
     pub fn iniciar_publicacao(&mut self, id: &str, agora_ms: u64) -> Result<Alvo, &'static str> {
         self.expirar(agora_ms);
-        let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        let p = self
+            .cartoes
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("Proposal not found.")?;
         if !p.acao.e_comentario() {
             return Err("This kind of proposal cannot be published from here yet.");
         }
@@ -252,29 +341,49 @@ impl Fila {
         if !mudar(p, CardState::Allowed) || !mudar(p, CardState::Executing) {
             return Err("This proposal was already decided.");
         }
-        Ok(Alvo { repo: p.repo.clone(), numero: p.numero, acao: p.acao, corpo: p.corpo.clone(), terminou: p.terminou })
+        Ok(Alvo {
+            repo: p.repo.clone(),
+            numero: p.numero,
+            acao: p.acao,
+            corpo: p.corpo.clone(),
+            terminou: p.terminou,
+        })
     }
 
     /// O PR em rascunho do cartão, antes do clique de risco alto: só confere e devolve o que a abertura precisa.
     /// Não muda o estado: sem clique, ou com o clique negado, o cartão continua esperando.
     pub fn preparar_pr(&mut self, id: &str, agora_ms: u64) -> Result<AlvoPr, &'static str> {
         self.expirar(agora_ms);
-        let p = self.cartoes.iter().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        let p = self
+            .cartoes
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or("Proposal not found.")?;
         if p.acao != Acao::PrRascunho || !p.pode_abrir_pr {
             return Err("This proposal cannot open a draft PR.");
         }
         if p.estado != CardState::Awaiting {
             return Err("This proposal was already decided.");
         }
-        let dados = p.pr.clone().ok_or("This proposal cannot open a draft PR.")?;
-        Ok(AlvoPr { repo: p.repo.clone(), corpo: p.corpo.clone(), dados })
+        let dados =
+            p.pr.clone()
+                .ok_or("This proposal cannot open a draft PR.")?;
+        Ok(AlvoPr {
+            repo: p.repo.clone(),
+            corpo: p.corpo.clone(),
+            dados,
+        })
     }
 
     /// Depois do clique: aguardando → permitido → executando, uma vez só. A partir daqui o cartão só termina
     /// em confirmado, falhou ou indeterminado (`concluir`), nunca volta a esperar.
     pub fn iniciar_pr(&mut self, id: &str, agora_ms: u64) -> Result<(), &'static str> {
         self.expirar(agora_ms);
-        let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
+        let p = self
+            .cartoes
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("Proposal not found.")?;
         if p.acao != Acao::PrRascunho || p.pr.is_none() || p.estado != CardState::Awaiting {
             return Err("This proposal was already decided.");
         }
@@ -286,13 +395,34 @@ impl Fila {
 
     /// O desfecho da publicação: executando → confirmado, falhou ou indeterminado, sempre com recibo.
     /// O link só entra no recibo de um cartão confirmado.
-    pub fn concluir(&mut self, id: &str, para: CardState, mensagem: &str, link: Option<String>, agora_ms: u64) -> Result<(), &'static str> {
-        let p = self.cartoes.iter_mut().find(|c| c.id == id).ok_or("Proposal not found.")?;
-        if !matches!(para, CardState::Confirmed | CardState::Failed | CardState::Indeterminate) || !mudar(p, para) {
+    pub fn concluir(
+        &mut self,
+        id: &str,
+        para: CardState,
+        mensagem: &str,
+        link: Option<String>,
+        agora_ms: u64,
+    ) -> Result<(), &'static str> {
+        let p = self
+            .cartoes
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("Proposal not found.")?;
+        if !matches!(
+            para,
+            CardState::Confirmed | CardState::Failed | CardState::Indeterminate
+        ) || !mudar(p, para)
+        {
             return Err("This proposal was already decided.");
         }
         let confirmado = para == CardState::Confirmed;
-        p.recibo = Some(Recibo { desfecho: para, mensagem: cortar(mensagem, 300), em_ms: agora_ms, publicado: confirmado, link: if confirmado { link } else { None } });
+        p.recibo = Some(Recibo {
+            desfecho: para,
+            mensagem: cortar(mensagem, 300),
+            em_ms: agora_ms,
+            publicado: confirmado,
+            link: if confirmado { link } else { None },
+        });
         Ok(())
     }
 
@@ -305,7 +435,15 @@ impl Fila {
 
     /// O cartão mais novo deste ajudante neste alvo.
     pub fn id_de(&self, repo: &str, numero: u64, ajudante: Ajudante) -> Option<String> {
-        self.cartoes.iter().rev().find(|c| c.repo.eq_ignore_ascii_case(repo) && c.numero == numero && c.ajudante == rotulo(ajudante)).map(|c| c.id.clone())
+        self.cartoes
+            .iter()
+            .rev()
+            .find(|c| {
+                c.repo.eq_ignore_ascii_case(repo)
+                    && c.numero == numero
+                    && c.ajudante == rotulo(ajudante)
+            })
+            .map(|c| c.id.clone())
     }
 
     /// Mais nova primeiro.
@@ -319,11 +457,17 @@ impl Fila {
     }
 
     pub fn esperando(&self) -> usize {
-        self.cartoes.iter().filter(|c| c.estado == CardState::Awaiting).count()
+        self.cartoes
+            .iter()
+            .filter(|c| c.estado == CardState::Awaiting)
+            .count()
     }
 }
 
-pub static FILA: Mutex<Fila> = Mutex::new(Fila { cartoes: Vec::new(), contador: 0 });
+pub static FILA: Mutex<Fila> = Mutex::new(Fila {
+    cartoes: Vec::new(),
+    contador: 0,
+});
 
 pub fn com_fila<R>(f: impl FnOnce(&mut Fila) -> R) -> R {
     f(&mut FILA.lock().unwrap_or_else(PoisonError::into_inner))
@@ -336,22 +480,57 @@ mod tests {
     #[test]
     fn a_proposta_nasce_aguardando_com_o_texto_congelado_e_sem_publicar() {
         let mut f = Fila::default();
-        let id = f.propor(Ajudante::Revisor, "dono/repo", 7, "título", "  texto da revisão  ", true, "claude", 1000);
+        let id = f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "título",
+            "  texto da revisão  ",
+            true,
+            "claude",
+            1000,
+        );
         let l = f.lista(1000);
         assert_eq!(l.len(), 1);
-        assert_eq!((l[0].id.as_str(), l[0].estado, l[0].acao), (id.as_str(), CardState::Awaiting, Acao::ComentarPr));
-        assert_eq!((l[0].corpo.as_str(), l[0].acao_id, l[0].prazo_ms), ("texto da revisão", "comentar_pr", 1000 + PRAZO_MS));
+        assert_eq!(
+            (l[0].id.as_str(), l[0].estado, l[0].acao),
+            (id.as_str(), CardState::Awaiting, Acao::ComentarPr)
+        );
+        assert_eq!(
+            (l[0].corpo.as_str(), l[0].acao_id, l[0].prazo_ms),
+            ("texto da revisão", "comentar_pr", 1000 + PRAZO_MS)
+        );
         assert!(l[0].recibo.is_none());
-        let t = f.propor(Ajudante::Triagem, "dono/repo", 8, "i", "resposta", true, "codex", 1001);
+        let t = f.propor(
+            Ajudante::Triagem,
+            "dono/repo",
+            8,
+            "i",
+            "resposta",
+            true,
+            "codex",
+            1001,
+        );
         assert_eq!(f.lista(1001)[0].acao, Acao::ComentarIssue);
         assert_ne!(id, t);
-        assert!(f.tem("DONO/repo", 7, Ajudante::Revisor) && !f.tem("dono/repo", 7, Ajudante::Triagem));
+        assert!(
+            f.tem("DONO/repo", 7, Ajudante::Revisor) && !f.tem("dono/repo", 7, Ajudante::Triagem)
+        );
     }
 
     #[test]
     fn o_dono_descarta_uma_vez_e_o_recibo_diz_que_nada_saiu() {
         let mut f = Fila::default();
-        let id = f.propor(Ajudante::Revisor, "dono/repo", 7, "t", "x", true, "claude", 0);
+        let id = f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "t",
+            "x",
+            true,
+            "claude",
+            0,
+        );
         assert_eq!(f.esperando(), 1);
         f.descartar(&id, 5).unwrap();
         assert_eq!(f.esperando(), 0);
@@ -366,7 +545,16 @@ mod tests {
     #[test]
     fn passado_o_prazo_expira_sem_publicar() {
         let mut f = Fila::default();
-        f.propor(Ajudante::Revisor, "dono/repo", 7, "t", "x", true, "claude", 0);
+        f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "t",
+            "x",
+            true,
+            "claude",
+            0,
+        );
         assert_eq!(f.lista(PRAZO_MS - 1)[0].estado, CardState::Awaiting);
         let c = f.lista(PRAZO_MS).remove(0);
         assert_eq!(c.estado, CardState::Expired);
@@ -387,7 +575,16 @@ mod tests {
     #[test]
     fn nao_terminou_continua_proposta_com_o_aviso() {
         let mut f = Fila::default();
-        f.propor(Ajudante::Revisor, "dono/repo", 7, "t", "parcial", false, "claude", 0);
+        f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "t",
+            "parcial",
+            false,
+            "claude",
+            0,
+        );
         let c = f.lista(0).remove(0);
         assert!(!c.terminou && c.estado == CardState::Awaiting && c.corpo == "parcial");
     }
@@ -411,17 +608,42 @@ mod tests {
     #[test]
     fn a_visao_nao_leva_o_enum_da_acao_e_o_texto_e_limpo() {
         let mut f = Fila::default();
-        f.propor(Ajudante::Revisor, "dono/repo", 7, "linha1\nlinha2\u{7}", "a\u{0}b\nc", true, "claude", 0);
+        f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "linha1\nlinha2\u{7}",
+            "a\u{0}b\nc",
+            true,
+            "claude",
+            0,
+        );
         let c = f.lista(0).remove(0);
-        assert_eq!((c.titulo.as_str(), c.corpo.as_str()), ("linha1 linha2", "ab\nc"));
+        assert_eq!(
+            (c.titulo.as_str(), c.corpo.as_str()),
+            ("linha1 linha2", "ab\nc")
+        );
         let json = serde_json::to_value(&c).unwrap();
-        assert!(json.get("acao").is_none() && json["acaoId"] == "comentar_pr" && json["estado"] == "awaiting");
+        assert!(
+            json.get("acao").is_none()
+                && json["acaoId"] == "comentar_pr"
+                && json["estado"] == "awaiting"
+        );
     }
 
     #[test]
     fn este_arquivo_nao_tem_caminho_para_publicar() {
-        let codigo = include_str!("fila.rs").split("#[cfg(test)]").next().unwrap();
-        for proibido in ["reqwest", "Command::new", "despachar", "Portas", "publicar("] {
+        let codigo = include_str!("fila.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for proibido in [
+            "reqwest",
+            "Command::new",
+            "despachar",
+            "Portas",
+            "publicar(",
+        ] {
             assert!(!codigo.contains(proibido), "{proibido}");
         }
     }
@@ -429,32 +651,76 @@ mod tests {
     #[test]
     fn publicar_passa_por_aguardando_permitido_executando_uma_vez_so() {
         let mut f = Fila::default();
-        let id = f.propor(Ajudante::Revisor, "dono/repo", 7, "t", "texto", true, "claude", 0);
+        let id = f.propor(
+            Ajudante::Revisor,
+            "dono/repo",
+            7,
+            "t",
+            "texto",
+            true,
+            "claude",
+            0,
+        );
         let alvo = f.iniciar_publicacao(&id, 5).unwrap();
-        assert_eq!((alvo.repo.as_str(), alvo.numero, alvo.acao, alvo.corpo.as_str()), ("dono/repo", 7, Acao::ComentarPr, "texto"));
+        assert_eq!(
+            (
+                alvo.repo.as_str(),
+                alvo.numero,
+                alvo.acao,
+                alvo.corpo.as_str()
+            ),
+            ("dono/repo", 7, Acao::ComentarPr, "texto")
+        );
         assert_eq!(f.lista(5)[0].estado, CardState::Executing);
         // Clique duplo, ou o Autônomo e o dono ao mesmo tempo: o segundo não publica de novo.
         assert!(f.iniciar_publicacao(&id, 6).is_err());
         assert!(f.descartar(&id, 6).is_err());
-        f.concluir(&id, CardState::Confirmed, "Publicado.", Some("https://github.com/dono/repo/pull/7#issuecomment-1".into()), 7).unwrap();
+        f.concluir(
+            &id,
+            CardState::Confirmed,
+            "Publicado.",
+            Some("https://github.com/dono/repo/pull/7#issuecomment-1".into()),
+            7,
+        )
+        .unwrap();
         let r = f.lista(7).remove(0).recibo.unwrap();
-        assert!(r.publicado && r.link.as_deref() == Some("https://github.com/dono/repo/pull/7#issuecomment-1"));
-        assert!(f.concluir(&id, CardState::Failed, "x", None, 8).is_err(), "decidido não muda de novo");
+        assert!(
+            r.publicado
+                && r.link.as_deref() == Some("https://github.com/dono/repo/pull/7#issuecomment-1")
+        );
+        assert!(
+            f.concluir(&id, CardState::Failed, "x", None, 8).is_err(),
+            "decidido não muda de novo"
+        );
     }
 
     #[test]
     fn so_o_confirmado_leva_link_e_publicado() {
         let mut f = Fila::default();
-        for (para, esperado) in [(CardState::Indeterminate, false), (CardState::Failed, false)] {
+        for (para, esperado) in [
+            (CardState::Indeterminate, false),
+            (CardState::Failed, false),
+        ] {
             let id = f.propor(Ajudante::Triagem, "dono/repo", 1, "t", "x", true, "c", 0);
             f.iniciar_publicacao(&id, 1).unwrap();
-            f.concluir(&id, para, "não deu", Some("https://github.com/x".into()), 2).unwrap();
-            let r = f.lista(2).into_iter().find(|c| c.id == id).unwrap().recibo.unwrap();
+            f.concluir(&id, para, "não deu", Some("https://github.com/x".into()), 2)
+                .unwrap();
+            let r = f
+                .lista(2)
+                .into_iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .recibo
+                .unwrap();
             assert_eq!((r.publicado, r.link), (esperado, None));
         }
         let id = f.propor(Ajudante::Triagem, "dono/repo", 2, "t", "x", true, "c", 0);
-        assert!(f.concluir(&id, CardState::Confirmed, "sem ter executado", None, 1).is_err());
-        assert!(f.concluir(&id, CardState::Denied, "estado que não é desfecho", None, 1).is_err());
+        assert!(f
+            .concluir(&id, CardState::Confirmed, "sem ter executado", None, 1)
+            .is_err());
+        assert!(f
+            .concluir(&id, CardState::Denied, "estado que não é desfecho", None, 1)
+            .is_err());
     }
 
     #[test]
@@ -462,14 +728,43 @@ mod tests {
         let mut f = Fila::default();
         let vencido = f.propor(Ajudante::Revisor, "dono/repo", 1, "t", "x", true, "c", 0);
         assert!(f.iniciar_publicacao(&vencido, PRAZO_MS).is_err());
-        assert_eq!(f.lista(PRAZO_MS).iter().find(|c| c.id == vencido).unwrap().estado, CardState::Expired);
+        assert_eq!(
+            f.lista(PRAZO_MS)
+                .iter()
+                .find(|c| c.id == vencido)
+                .unwrap()
+                .estado,
+            CardState::Expired
+        );
         let vazio = f.propor(Ajudante::Revisor, "dono/repo", 2, "t", "   ", true, "c", 0);
         assert!(f.iniciar_publicacao(&vazio, 1).is_err());
-        assert_eq!(f.lista(1).iter().find(|c| c.id == vazio).unwrap().estado, CardState::Awaiting);
-        let correcao = f.propor_correcao("dono/repo", "CI falhou", "explicação", "diff --git a/x b/x", true, "claude", 0);
-        assert!(f.iniciar_publicacao(&correcao, 1).is_err(), "PR em rascunho não abre daqui");
+        assert_eq!(
+            f.lista(1).iter().find(|c| c.id == vazio).unwrap().estado,
+            CardState::Awaiting
+        );
+        let correcao = f.propor_correcao(
+            "dono/repo",
+            "CI falhou",
+            "explicação",
+            "diff --git a/x b/x",
+            true,
+            "claude",
+            0,
+        );
+        assert!(
+            f.iniciar_publicacao(&correcao, 1).is_err(),
+            "PR em rascunho não abre daqui"
+        );
         let c = f.lista(1).into_iter().find(|c| c.id == correcao).unwrap();
-        assert_eq!((c.estado, c.acao, c.numero, c.diff.as_str()), (CardState::Awaiting, Acao::PrRascunho, 0, "diff --git a/x b/x"));
+        assert_eq!(
+            (c.estado, c.acao, c.numero, c.diff.as_str()),
+            (
+                CardState::Awaiting,
+                Acao::PrRascunho,
+                0,
+                "diff --git a/x b/x"
+            )
+        );
         assert!(f.iniciar_publicacao("nao-existe", 1).is_err());
     }
 
@@ -479,7 +774,10 @@ mod tests {
         let id = f.propor(Ajudante::Revisor, "dono/repo", 1, "t", "x", true, "c", 0);
         f.avisar(&id, "Limite do dia atingido.");
         let c = f.lista(0).remove(0);
-        assert_eq!((c.estado, c.aviso.as_str()), (CardState::Awaiting, "Limite do dia atingido."));
+        assert_eq!(
+            (c.estado, c.aviso.as_str()),
+            (CardState::Awaiting, "Limite do dia atingido.")
+        );
         assert_eq!(f.id_de("DONO/repo", 1, Ajudante::Revisor), Some(id));
     }
 }

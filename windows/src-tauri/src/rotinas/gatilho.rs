@@ -42,7 +42,12 @@ pub fn rotinas_do_vigia(loja: &Loja, vigia_id: &str) -> Vec<String> {
 /// aprovada ligada a ele, com a função `rodar` de quem chama, e devolve o relato de cada uma.
 /// `livre` é falso com execução em andamento ou com o Lumen em pausa: então nada roda.
 /// O vigia não passa argumento nenhum para a rotina: ela roda exatamente como o dono a aprovou.
-pub async fn disparar<F, Fut>(livre: bool, vigia_id: &str, loja: &Loja, mut rodar: F) -> Vec<(String, Relato)>
+pub async fn disparar<F, Fut>(
+    livre: bool,
+    vigia_id: &str,
+    loja: &Loja,
+    mut rodar: F,
+) -> Vec<(String, Relato)>
 where
     F: FnMut(String) -> Fut,
     Fut: Future<Output = Relato>,
@@ -71,10 +76,25 @@ mod tests {
 
     #[test]
     fn the_request_phrase_is_closed() {
-        assert_eq!(parse_pedido("rodar modo programar").as_deref(), Some("modo programar"));
-        assert_eq!(parse_pedido("Rodar a rotina Preparação!").as_deref(), Some("preparacao"));
+        assert_eq!(
+            parse_pedido("rodar modo programar").as_deref(),
+            Some("modo programar")
+        );
+        assert_eq!(
+            parse_pedido("Rodar a rotina Preparação!").as_deref(),
+            Some("preparacao")
+        );
         assert_eq!(parse_pedido("rodar rotina X.").as_deref(), Some("x"));
-        for fora in ["", "rodar", "rodar ", "roda o modo programar", "por favor rodar x", "rodar x\ncomprar y", &format!("rodar {}", "n".repeat(41)), "o que é rodar?"] {
+        for fora in [
+            "",
+            "rodar",
+            "rodar ",
+            "roda o modo programar",
+            "por favor rodar x",
+            "rodar x\ncomprar y",
+            &format!("rodar {}", "n".repeat(41)),
+            "o que é rodar?",
+        ] {
             assert_eq!(parse_pedido(fora), None, "{fora:?}");
         }
     }
@@ -82,10 +102,29 @@ mod tests {
     fn loja_com_vigias() -> Loja {
         let mut loja = Loja::default();
         let agora = 1_796_000_000_000;
-        let passo = Passo { ferramenta: "t_baixo".into(), argumentos: json!({ "etiqueta": "v" }) };
-        for (nome, vigia, aprovar) in [("a", Some("ci_falhou"), true), ("b", Some("ci_falhou"), false), ("c", Some("tarefa_vence"), true), ("d", None, true), ("e", Some("ci_falhou"), true)] {
+        let passo = Passo {
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "v" }),
+        };
+        for (nome, vigia, aprovar) in [
+            ("a", Some("ci_falhou"), true),
+            ("b", Some("ci_falhou"), false),
+            ("c", Some("tarefa_vence"), true),
+            ("d", None, true),
+            ("e", Some("ci_falhou"), true),
+        ] {
             let id = loja
-                .salvar(Entrada { id: None, nome: nome.into(), passos: vec![passo.clone()], horario: None, vigia: vigia.map(String::from) }, &registro(), agora + nome.len() as i64 + nome.as_bytes()[0] as i64)
+                .salvar(
+                    Entrada {
+                        id: None,
+                        nome: nome.into(),
+                        passos: vec![passo.clone()],
+                        horario: None,
+                        vigia: vigia.map(String::from),
+                    },
+                    &registro(),
+                    agora + nome.len() as i64 + nome.as_bytes()[0] as i64,
+                )
                 .unwrap();
             if aprovar {
                 let imp = loja.achar(&id).unwrap().impressao();
@@ -99,11 +138,26 @@ mod tests {
     fn a_fake_watch_runs_only_the_approved_routines_linked_to_it_in_order() {
         let loja = loja_com_vigias();
         let rodadas = RefCell::new(Vec::new());
-        let relatos = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(disparar(true, "ci_falhou", &loja, |id| {
-            rodadas.borrow_mut().push(loja.achar(&id).unwrap().nome.clone());
-            async { Relato { fim: Fim::Concluida, motivo: None, passos: Vec::new() } }
-        }));
-        assert_eq!(*rodadas.borrow(), vec!["a".to_string(), "e".to_string()], "a ordem de salvamento; a não aprovada fica de fora");
+        let relatos = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(disparar(true, "ci_falhou", &loja, |id| {
+                rodadas
+                    .borrow_mut()
+                    .push(loja.achar(&id).unwrap().nome.clone());
+                async {
+                    Relato {
+                        fim: Fim::Concluida,
+                        motivo: None,
+                        passos: Vec::new(),
+                    }
+                }
+            }));
+        assert_eq!(
+            *rodadas.borrow(),
+            vec!["a".to_string(), "e".to_string()],
+            "a ordem de salvamento; a não aprovada fica de fora"
+        );
         assert_eq!(relatos.len(), 2);
         // Outro vigia, outro conjunto; um vigia que ninguém usa não roda nada.
         assert_eq!(rotinas_do_vigia(&loja, "tarefa_vence").len(), 1);
@@ -114,10 +168,19 @@ mod tests {
     fn a_watch_runs_nothing_while_busy_or_paused() {
         let loja = loja_com_vigias();
         let rodadas = RefCell::new(0);
-        let relatos = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(disparar(false, "ci_falhou", &loja, |_| {
-            *rodadas.borrow_mut() += 1;
-            async { Relato { fim: Fim::Concluida, motivo: None, passos: Vec::new() } }
-        }));
+        let relatos = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(disparar(false, "ci_falhou", &loja, |_| {
+                *rodadas.borrow_mut() += 1;
+                async {
+                    Relato {
+                        fim: Fim::Concluida,
+                        motivo: None,
+                        passos: Vec::new(),
+                    }
+                }
+            }));
         assert!(relatos.is_empty());
         assert_eq!(*rodadas.borrow(), 0);
     }

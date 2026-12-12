@@ -16,7 +16,9 @@ pub const DEFAULT_MAX_COMMENT_CHARACTERS: usize = 15;
 pub const MAX_PERSONA_TURNS_PER_USER_MESSAGE: usize = 15;
 pub const MAX_CROSS_TALK_REPLIES_PER_WAVE: usize = 5;
 const SEED_VERSION_FILE: &str = ".characters_seed_version";
-const DEFAULT_COLORS: &[&str] = &["#6C5CE7", "#00B894", "#E17055", "#0984E3", "#E84393", "#FDCB6E"];
+const DEFAULT_COLORS: &[&str] = &[
+    "#6C5CE7", "#00B894", "#E17055", "#0984E3", "#E84393", "#FDCB6E",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -147,7 +149,9 @@ fn write_personas_file(dir: &Path, personas: &[PersonaProfile]) -> Result<(), St
 
 fn normalize_legacy_id_match(existing_id: &str, default_id: &str) -> bool {
     existing_id.eq_ignore_ascii_case(default_id)
-        || existing_id.replace('-', "_").eq_ignore_ascii_case(default_id)
+        || existing_id
+            .replace('-', "_")
+            .eq_ignore_ascii_case(default_id)
 }
 
 fn merge_defaults_non_destructive(existing: Vec<PersonaProfile>) -> Vec<PersonaProfile> {
@@ -223,9 +227,11 @@ pub fn ensure_default_personas_seeded(dir: &Path) -> Vec<PersonaProfile> {
     let seed_version = read_seed_version(dir);
 
     let raw_opt = std::fs::read(&personas_path).ok();
-    let is_missing_or_blank = raw_opt
-        .as_ref()
-        .is_none_or(|b| std::str::from_utf8(b).map(|s| s.trim().is_empty()).unwrap_or(false));
+    let is_missing_or_blank = raw_opt.as_ref().is_none_or(|b| {
+        std::str::from_utf8(b)
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(false)
+    });
 
     if is_missing_or_blank {
         let seeded = default_personas();
@@ -262,7 +268,12 @@ pub fn agent_dir_in(dir: &Path, id: &str) -> PathBuf {
 
 pub fn render_persona_agents_md(persona: &PersonaProfile) -> String {
     let mut out = format!("# {} (@{})\n", persona.name.trim(), persona.id.trim());
-    if let Some(role) = persona.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(role) = persona
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push_str(&format!("\n- Papel: {role}"));
     } else {
         out.push_str("\n- Papel: Subagente vivo de perspectiva no chat em grupo");
@@ -270,7 +281,12 @@ pub fn render_persona_agents_md(persona: &PersonaProfile) -> String {
     if !persona.tags.is_empty() {
         out.push_str(&format!("\n- Tags: {}", persona.tags.join(", ")));
     }
-    if let Some(focus) = persona.interest_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(focus) = persona
+        .interest_filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push_str(&format!("\n- Foco: {focus}"));
     }
     out.push('\n');
@@ -292,17 +308,29 @@ pub fn render_persona_agents_md(persona: &PersonaProfile) -> String {
     }
     let persona_text = persona.persona.trim();
     let identity_first_line = persona.identity.trim().lines().next().unwrap_or("").trim();
-    if !persona_text.is_empty() && (identity_first_line.is_empty() || !persona_text.contains(identity_first_line)) {
+    if !persona_text.is_empty()
+        && (identity_first_line.is_empty() || !persona_text.contains(identity_first_line))
+    {
         out.push_str("\n## Definição adicional\n");
         out.push_str(persona_text);
         out.push('\n');
     }
-    if let Some(example) = persona.mes_example.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(example) = persona
+        .mes_example
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push_str("\n## Exemplos de diálogo\n");
         out.push_str(example);
         out.push('\n');
     }
-    if let Some(post) = persona.post_history_instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(post) = persona
+        .post_history_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push_str("\n## Instruções de turno\n");
         out.push_str(post);
         out.push('\n');
@@ -332,7 +360,10 @@ pub fn sync_persona_agent_files_overwrite_in(dir: &Path, personas: &[PersonaProf
     }
 }
 
-pub fn load_persona_living_docs_in(dir: &Path, persona: &PersonaProfile) -> (String, Option<String>) {
+pub fn load_persona_living_docs_in(
+    dir: &Path,
+    persona: &PersonaProfile,
+) -> (String, Option<String>) {
     let p_dir = agent_dir_in(dir, &persona.id);
     let agents_path = p_dir.join("AGENTS.md");
     if !agents_path.exists() && std::fs::create_dir_all(&p_dir).is_ok() {
@@ -385,7 +416,10 @@ pub fn append_persona_memory_in(dir: &Path, persona_id: &str, note: &str) -> Res
         let drop_n = entries.len() - 30;
         entries.drain(0..drop_n);
     }
-    let body = format!("# Memória viva de @{persona_id}\n\n{}\n", entries.join("\n"));
+    let body = format!(
+        "# Memória viva de @{persona_id}\n\n{}\n",
+        entries.join("\n")
+    );
     std::fs::write(&mem_path, body).map_err(|e| e.to_string())
 }
 
@@ -398,7 +432,11 @@ pub fn reset_default_personas_in(dir: &Path) -> Result<PersonasState, String> {
     let defaults = default_personas();
     let custom: Vec<PersonaProfile> = existing
         .into_iter()
-        .filter(|p| !defaults.iter().any(|d| normalize_legacy_id_match(&p.id, &d.id)))
+        .filter(|p| {
+            !defaults
+                .iter()
+                .any(|d| normalize_legacy_id_match(&p.id, &d.id))
+        })
         .collect();
     let custom_has_primary = custom.iter().any(|p| p.is_primary_companion);
 
@@ -448,12 +486,16 @@ pub fn load_comment_settings_in(dir: &Path) -> CommentSettings {
         return CommentSettings::default();
     };
     let mut cfg: CommentSettings = serde_json::from_slice(&bytes).unwrap_or_default();
-    cfg.max_comment_characters = cfg.max_comment_characters.clamp(1, MAX_COMMENT_CHARACTERS_LIMIT);
+    cfg.max_comment_characters = cfg
+        .max_comment_characters
+        .clamp(1, MAX_COMMENT_CHARACTERS_LIMIT);
     cfg
 }
 
 pub fn save_comment_settings(mut settings: CommentSettings) -> Result<CommentSettings, String> {
-    settings.max_comment_characters = settings.max_comment_characters.clamp(1, MAX_COMMENT_CHARACTERS_LIMIT);
+    settings.max_comment_characters = settings
+        .max_comment_characters
+        .clamp(1, MAX_COMMENT_CHARACTERS_LIMIT);
     save_comment_settings_in(&store_dir(), &settings)?;
     Ok(settings)
 }
@@ -465,7 +507,10 @@ pub fn save_comment_settings_in(dir: &Path, settings: &CommentSettings) -> Resul
 }
 
 /// Mescla personas importadas por `id` (atualizando campos quando já existir o mesmo `id`).
-pub fn merge_imported(existing: Vec<PersonaProfile>, imported: Vec<PersonaProfile>) -> Vec<PersonaProfile> {
+pub fn merge_imported(
+    existing: Vec<PersonaProfile>,
+    imported: Vec<PersonaProfile>,
+) -> Vec<PersonaProfile> {
     let mut out = existing;
     let imported_has_primary = imported.iter().any(|p| p.is_primary_companion);
     if imported_has_primary {
@@ -511,7 +556,9 @@ fn parse_personas_value(val: &Value) -> Result<Vec<PersonaProfile>, String> {
                 vec![val]
             }
         }
-        _ => return Err("O conteúdo deve ser um objeto de persona ou uma lista de personas.".into()),
+        _ => {
+            return Err("O conteúdo deve ser um objeto de persona ou uma lista de personas.".into())
+        }
     };
     if items.is_empty() {
         return Err("Nenhuma persona encontrada para importar.".into());
@@ -524,7 +571,10 @@ fn parse_personas_value(val: &Value) -> Result<Vec<PersonaProfile>, String> {
 }
 
 /// Faz parse de um arquivo `.yaml` da Segunda Mente usando o nome do arquivo como `id` padrão.
-pub fn parse_yaml_character_with_id(raw: &str, filename_id: &str) -> Result<PersonaProfile, String> {
+pub fn parse_yaml_character_with_id(
+    raw: &str,
+    filename_id: &str,
+) -> Result<PersonaProfile, String> {
     let mut val = yaml_to_json_value(raw)?;
     if let Value::Array(mut arr) = val {
         val = arr
@@ -539,13 +589,19 @@ pub fn parse_yaml_character_with_id(raw: &str, filename_id: &str) -> Result<Pers
         }
     }
     let items = parse_personas_value(&val)?;
-    items.into_iter().next().ok_or_else(|| "Nenhuma persona encontrada no YAML.".into())
+    items
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Nenhuma persona encontrada no YAML.".into())
 }
 
 // ── Parser YAML puro em Rust ──────────────────────────────────────────────────
 
 pub fn yaml_to_json_value(raw: &str) -> Result<Value, String> {
-    let normalized = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = raw
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let docs = split_yaml_documents(&normalized);
     if docs.is_empty() {
         return Err("YAML de persona vazio.".into());
@@ -553,7 +609,10 @@ pub fn yaml_to_json_value(raw: &str) -> Result<Value, String> {
     let mut parsed_docs = Vec::with_capacity(docs.len());
     for doc in docs {
         let lines: Vec<&str> = doc.lines().collect();
-        let mut parser = YamlLineParser { lines: &lines, pos: 0 };
+        let mut parser = YamlLineParser {
+            lines: &lines,
+            pos: 0,
+        };
         parser.skip_ignored();
         if parser.pos >= parser.lines.len() {
             continue;
@@ -561,7 +620,10 @@ pub fn yaml_to_json_value(raw: &str) -> Result<Value, String> {
         let val = parser.parse_block(parser.current_indent())?;
         parser.skip_ignored();
         if parser.pos < parser.lines.len() {
-            return Err(format!("Conteúdo YAML inesperado na linha {}", parser.pos + 1));
+            return Err(format!(
+                "Conteúdo YAML inesperado na linha {}",
+                parser.pos + 1
+            ));
         }
         parsed_docs.push(val);
     }
@@ -581,7 +643,10 @@ fn split_yaml_documents(input: &str) -> Vec<String> {
         let has_zero_indent = !line.starts_with(' ') && !line.starts_with('\t');
         let trimmed = line.trim();
         if has_zero_indent && (trimmed == "---" || trimmed.starts_with("--- ")) {
-            if current.iter().any(|l: &&str| !strip_yaml_comment(l).trim().is_empty()) {
+            if current
+                .iter()
+                .any(|l: &&str| !strip_yaml_comment(l).trim().is_empty())
+            {
                 docs.push(current.join("\n"));
             }
             current.clear();
@@ -589,7 +654,10 @@ fn split_yaml_documents(input: &str) -> Vec<String> {
             continue;
         }
         if has_zero_indent && (trimmed == "..." || trimmed.starts_with("... ")) {
-            if current.iter().any(|l: &&str| !strip_yaml_comment(l).trim().is_empty()) {
+            if current
+                .iter()
+                .any(|l: &&str| !strip_yaml_comment(l).trim().is_empty())
+            {
                 docs.push(current.join("\n"));
             }
             current.clear();
@@ -600,7 +668,10 @@ fn split_yaml_documents(input: &str) -> Vec<String> {
             current.push(line);
         }
     }
-    if current.iter().any(|l| !strip_yaml_comment(l).trim().is_empty()) {
+    if current
+        .iter()
+        .any(|l| !strip_yaml_comment(l).trim().is_empty())
+    {
         docs.push(current.join("\n"));
     }
     docs
@@ -933,7 +1004,11 @@ impl<'a> YamlLineParser<'a> {
         Ok(Value::Object(map))
     }
 
-    fn parse_mapping_into(&mut self, base_indent: usize, map: &mut Map<String, Value>) -> Result<(), String> {
+    fn parse_mapping_into(
+        &mut self,
+        base_indent: usize,
+        map: &mut Map<String, Value>,
+    ) -> Result<(), String> {
         while self.pos < self.lines.len() {
             self.skip_ignored();
             if self.pos >= self.lines.len() {
@@ -945,7 +1020,10 @@ impl<'a> YamlLineParser<'a> {
                 break;
             }
             if indent > base_indent {
-                return Err(format!("Indentação YAML inválida na linha {}", self.pos + 1));
+                return Err(format!(
+                    "Indentação YAML inválida na linha {}",
+                    self.pos + 1
+                ));
             }
             let clean = strip_yaml_comment(line).trim_start();
             if clean == "-" || clean.starts_with("- ") {
@@ -973,7 +1051,11 @@ impl<'a> YamlLineParser<'a> {
             } else {
                 BlockChomp::Clip
             };
-            return Ok(Value::String(self.parse_block_scalar(parent_indent, folded, chomp)));
+            return Ok(Value::String(self.parse_block_scalar(
+                parent_indent,
+                folded,
+                chomp,
+            )));
         }
         if !rest.is_empty() {
             return parse_yaml_scalar(rest);
@@ -985,8 +1067,8 @@ impl<'a> YamlLineParser<'a> {
         }
         let next_indent = self.current_indent();
         let next_clean = strip_yaml_comment(self.lines[self.pos]).trim_start();
-        let is_zero_indent_seq = next_indent == parent_indent
-            && (next_clean == "-" || next_clean.starts_with("- "));
+        let is_zero_indent_seq =
+            next_indent == parent_indent && (next_clean == "-" || next_clean.starts_with("- "));
         if next_indent > parent_indent || is_zero_indent_seq {
             self.parse_block(next_indent)
         } else {
@@ -1041,7 +1123,12 @@ impl<'a> YamlLineParser<'a> {
         Ok(Value::Array(items))
     }
 
-    fn parse_block_scalar(&mut self, parent_indent: usize, folded: bool, chomp: BlockChomp) -> String {
+    fn parse_block_scalar(
+        &mut self,
+        parent_indent: usize,
+        folded: bool,
+        chomp: BlockChomp,
+    ) -> String {
         let mut block_indent: Option<usize> = None;
         let mut raw_lines: Vec<String> = Vec::new();
 
@@ -1109,7 +1196,11 @@ fn get_str<'a>(val: &'a Value, keys: &[&str]) -> Option<&'a str> {
     None
 }
 
-fn get_str_fallback<'a>(primary: &'a Value, secondary: &'a Value, keys: &[&str]) -> Option<&'a str> {
+fn get_str_fallback<'a>(
+    primary: &'a Value,
+    secondary: &'a Value,
+    keys: &[&str],
+) -> Option<&'a str> {
     get_str(primary, keys).or_else(|| get_str(secondary, keys))
 }
 
@@ -1229,7 +1320,9 @@ fn parse_one_persona(val: &Value, index: usize) -> Result<PersonaProfile, String
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| slugify_id(&name));
     if id.is_empty() {
-        return Err(format!("Não foi possível gerar um identificador para a persona \"{name}\"."));
+        return Err(format!(
+            "Não foi possível gerar um identificador para a persona \"{name}\"."
+        ));
     }
 
     let tags = src
@@ -1324,15 +1417,23 @@ fn parse_one_persona(val: &Value, index: usize) -> Result<PersonaProfile, String
         name,
         role: get_str_fallback(src, val, &["role", "title", "papel"]).map(str::to_string),
         identity,
-        user_profile: get_str_fallback(src, val, &["userProfile", "user_profile", "profile", "PROFILE"])
-            .unwrap_or_default()
-            .to_string(),
+        user_profile: get_str_fallback(
+            src,
+            val,
+            &["userProfile", "user_profile", "profile", "PROFILE"],
+        )
+        .unwrap_or_default()
+        .to_string(),
         rules,
         persona: persona_text,
         system_prompt_override: get_str_fallback(
             src,
             val,
-            &["systemPromptOverride", "system_prompt_override", "system_prompt"],
+            &[
+                "systemPromptOverride",
+                "system_prompt_override",
+                "system_prompt",
+            ],
         )
         .map(str::to_string),
         post_history_instructions: get_str_fallback(
@@ -1362,7 +1463,13 @@ fn parse_one_persona(val: &Value, index: usize) -> Result<PersonaProfile, String
 /// Hash estável para detectar se o conteúdo da nota mudou antes de gerar comentários automáticos.
 pub fn content_hash(title: &str, body: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in title.trim().as_bytes().iter().chain([b'\n'].iter()).chain(body.trim().as_bytes()) {
+    for b in title
+        .trim()
+        .as_bytes()
+        .iter()
+        .chain([b'\n'].iter())
+        .chain(body.trim().as_bytes())
+    {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
@@ -1414,12 +1521,18 @@ fn first_mention_pos(folded_text: &str, needle: &str) -> Option<usize> {
 }
 
 /// Identifica menção `@id`, `@nome` ou `@primeiro_nome` (único) com fronteira lexical (ignora e-mails como `a@dominio.com`).
-pub fn extract_mention<'a>(text: &str, active: &[&'a PersonaProfile]) -> Option<&'a PersonaProfile> {
+pub fn extract_mention<'a>(
+    text: &str,
+    active: &[&'a PersonaProfile],
+) -> Option<&'a PersonaProfile> {
     extract_all_mentions(text, active).into_iter().next()
 }
 
 /// Identifica todas as personas mencionadas na mensagem, em ordem de aparição no texto.
-pub fn extract_all_mentions<'a>(text: &str, active: &[&'a PersonaProfile]) -> Vec<&'a PersonaProfile> {
+pub fn extract_all_mentions<'a>(
+    text: &str,
+    active: &[&'a PersonaProfile],
+) -> Vec<&'a PersonaProfile> {
     let folded_text = fold_pt_ascii(text);
     let mut found: Vec<(usize, &'a PersonaProfile)> = Vec::new();
 
@@ -1438,7 +1551,8 @@ pub fn extract_all_mentions<'a>(text: &str, active: &[&'a PersonaProfile]) -> Ve
             {
                 let unique = active.iter().enumerate().all(|(other_idx, other)| {
                     other_idx == idx
-                        || fold_pt_ascii(&other.name).split_whitespace().next() != Some(first_word.as_str())
+                        || fold_pt_ascii(&other.name).split_whitespace().next()
+                            != Some(first_word.as_str())
                 });
                 if unique {
                     best_pos = first_mention_pos(&folded_text, &first_word);
@@ -1468,7 +1582,10 @@ pub fn resolve_reply_target_character<'a>(
             return None;
         };
         if comment.author_kind != "user" {
-            return active.iter().copied().find(|p| p.id == comment.character_id);
+            return active
+                .iter()
+                .copied()
+                .find(|p| p.id == comment.character_id);
         }
         let Some(parent) = comment.reply_to_id.as_deref() else {
             return None;
@@ -1511,13 +1628,79 @@ fn contains_affinity_phrase(padded_normalized: &str, phrase: &str) -> bool {
 
 fn is_interest_stop_word(word: &str) -> bool {
     const STOP_WORDS: &[&str] = &[
-        "the", "and", "for", "that", "this", "with", "from", "about", "into", "like", "just",
-        "only", "also", "more", "than", "when", "will", "what", "which", "their", "them", "they",
-        "have", "been", "focus", "ignore", "unless", "based", "user",
-        "foque", "foco", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "para",
-        "por", "com", "sem", "que", "quando", "uma", "uns", "umas", "relacao", "sobre",
-        "assuntos", "registros", "escolhas", "coisas", "itens", "algo", "tudo", "nada", "como",
-        "entre", "ou", "se", "ao", "aos", "as", "os", "um", "nao", "mais", "menos", "evite",
+        "the",
+        "and",
+        "for",
+        "that",
+        "this",
+        "with",
+        "from",
+        "about",
+        "into",
+        "like",
+        "just",
+        "only",
+        "also",
+        "more",
+        "than",
+        "when",
+        "will",
+        "what",
+        "which",
+        "their",
+        "them",
+        "they",
+        "have",
+        "been",
+        "focus",
+        "ignore",
+        "unless",
+        "based",
+        "user",
+        "foque",
+        "foco",
+        "em",
+        "de",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "no",
+        "na",
+        "nos",
+        "nas",
+        "para",
+        "por",
+        "com",
+        "sem",
+        "que",
+        "quando",
+        "uma",
+        "uns",
+        "umas",
+        "relacao",
+        "sobre",
+        "assuntos",
+        "registros",
+        "escolhas",
+        "coisas",
+        "itens",
+        "algo",
+        "tudo",
+        "nada",
+        "como",
+        "entre",
+        "ou",
+        "se",
+        "ao",
+        "aos",
+        "as",
+        "os",
+        "um",
+        "nao",
+        "mais",
+        "menos",
+        "evite",
     ];
     STOP_WORDS.contains(&word)
 }
@@ -1575,7 +1758,9 @@ pub fn score_affinity(persona: &PersonaProfile, text: &str, tags: &[String]) -> 
         if needle.is_empty() {
             continue;
         }
-        if folded_tags.iter().any(|t| t == &needle) || contains_affinity_phrase(&padded_text, &needle) {
+        if folded_tags.iter().any(|t| t == &needle)
+            || contains_affinity_phrase(&padded_text, &needle)
+        {
             score += 3;
         }
     }
@@ -1606,30 +1791,112 @@ pub fn score_affinity(persona: &PersonaProfile, text: &str, tags: &[String]) -> 
     );
 
     const HEALTH_SIGNALS: &[&str] = &[
-        "sono", "cansado", "cansada", "cansaco", "exausto", "exausta", "insonia", "madrugada",
-        "dormi", "dormir", "dor", "febre", "doente", "saude", "tired", "exhausted", "sleep",
-        "insomnia", "headache", "sick",
+        "sono",
+        "cansado",
+        "cansada",
+        "cansaco",
+        "exausto",
+        "exausta",
+        "insonia",
+        "madrugada",
+        "dormi",
+        "dormir",
+        "dor",
+        "febre",
+        "doente",
+        "saude",
+        "tired",
+        "exhausted",
+        "sleep",
+        "insomnia",
+        "headache",
+        "sick",
     ];
     const VENTING_SIGNALS: &[&str] = &[
-        "raiva", "frustrado", "frustrada", "irritado", "irritada", "odeio", "absurdo", "injusto",
-        "que saco", "que droga", "saco cheio", "desabafo", "angry", "annoyed", "frustrated",
-        "hate", "ugh", "pissed", "fed up",
+        "raiva",
+        "frustrado",
+        "frustrada",
+        "irritado",
+        "irritada",
+        "odeio",
+        "absurdo",
+        "injusto",
+        "que saco",
+        "que droga",
+        "saco cheio",
+        "desabafo",
+        "angry",
+        "annoyed",
+        "frustrated",
+        "hate",
+        "ugh",
+        "pissed",
+        "fed up",
     ];
     const REFLECTIVE_SIGNALS: &[&str] = &[
-        "decisao", "decidir", "escolha", "escolher", "trade off", "rumo", "arquitetura", "produto",
-        "carreira", "futuro", "objetivo", "proposito", "refletindo", "pensando sobre", "percebi",
-        "duvida", "historico", "decision", "career", "future", "perspective", "growth",
+        "decisao",
+        "decidir",
+        "escolha",
+        "escolher",
+        "trade off",
+        "rumo",
+        "arquitetura",
+        "produto",
+        "carreira",
+        "futuro",
+        "objetivo",
+        "proposito",
+        "refletindo",
+        "pensando sobre",
+        "percebi",
+        "duvida",
+        "historico",
+        "decision",
+        "career",
+        "future",
+        "perspective",
+        "growth",
     ];
     const EMOTIONAL_SIGNALS: &[&str] = &[
-        "triste", "tristeza", "saudade", "solidao", "sozinho", "sozinha", "decepcao", "chateado",
-        "chateada", "melancolia", "lembrei", "memoria", "silencio", "ansioso", "ansiosa",
-        "emo", "emocao", "sad", "lonely", "miss", "nostalgia", "melancholy",
+        "triste",
+        "tristeza",
+        "saudade",
+        "solidao",
+        "sozinho",
+        "sozinha",
+        "decepcao",
+        "chateado",
+        "chateada",
+        "melancolia",
+        "lembrei",
+        "memoria",
+        "silencio",
+        "ansioso",
+        "ansiosa",
+        "emo",
+        "emocao",
+        "sad",
+        "lonely",
+        "miss",
+        "nostalgia",
+        "melancholy",
     ];
 
-    if HEALTH_SIGNALS.iter().any(|s| contains_affinity_phrase(&padded_text, s))
+    if HEALTH_SIGNALS
+        .iter()
+        .any(|s| contains_affinity_phrase(&padded_text, s))
         && [
-            "guardiao_energia", "sono", "cansaco", "ritmo", "saude", "cuidado", "bem estar",
-            "energy", "health", "care", "warmth",
+            "guardiao_energia",
+            "sono",
+            "cansaco",
+            "ritmo",
+            "saude",
+            "cuidado",
+            "bem estar",
+            "energy",
+            "health",
+            "care",
+            "warmth",
         ]
         .iter()
         .any(|k| contains_affinity_phrase(&char_blob, k))
@@ -1637,9 +1904,17 @@ pub fn score_affinity(persona: &PersonaProfile, text: &str, tags: &[String]) -> 
         score += 4;
     }
 
-    if VENTING_SIGNALS.iter().any(|s| contains_affinity_phrase(&padded_text, s))
+    if VENTING_SIGNALS
+        .iter()
+        .any(|s| contains_affinity_phrase(&padded_text, s))
         && [
-            "amigo_bar", "informal", "humor", "desabafo", "companhia", "bestie", "venting",
+            "amigo_bar",
+            "informal",
+            "humor",
+            "desabafo",
+            "companhia",
+            "bestie",
+            "venting",
             "company",
         ]
         .iter()
@@ -1648,10 +1923,22 @@ pub fn score_affinity(persona: &PersonaProfile, text: &str, tags: &[String]) -> 
         score += 4;
     }
 
-    if REFLECTIVE_SIGNALS.iter().any(|s| contains_affinity_phrase(&padded_text, s))
+    if REFLECTIVE_SIGNALS
+        .iter()
+        .any(|s| contains_affinity_phrase(&padded_text, s))
         && [
-            "socio_tecnico", "advogado_diabo", "memoria_projeto", "decisao", "contraponto",
-            "historico", "arquitetura", "produto", "wisdom", "mentor", "validation", "reflex",
+            "socio_tecnico",
+            "advogado_diabo",
+            "memoria_projeto",
+            "decisao",
+            "contraponto",
+            "historico",
+            "arquitetura",
+            "produto",
+            "wisdom",
+            "mentor",
+            "validation",
+            "reflex",
         ]
         .iter()
         .any(|k| contains_affinity_phrase(&char_blob, k))
@@ -1659,10 +1946,20 @@ pub fn score_affinity(persona: &PersonaProfile, text: &str, tags: &[String]) -> 
         score += 4;
     }
 
-    if EMOTIONAL_SIGNALS.iter().any(|s| contains_affinity_phrase(&padded_text, s))
+    if EMOTIONAL_SIGNALS
+        .iter()
+        .any(|s| contains_affinity_phrase(&padded_text, s))
         && [
-            "escuta_atenta", "emocao", "apoio", "relacoes", "acolh", "diario", "attentive",
-            "support", "nostalgia", "poetic",
+            "escuta_atenta",
+            "emocao",
+            "apoio",
+            "relacoes",
+            "acolh",
+            "diario",
+            "attentive",
+            "support",
+            "nostalgia",
+            "poetic",
         ]
         .iter()
         .any(|k| contains_affinity_phrase(&char_blob, k) || char_blob.contains(k))
@@ -1758,7 +2055,10 @@ fn strip_list_prefix(s: &str) -> &str {
         .strip_prefix("- ")
         .or_else(|| trimmed.strip_prefix("* "))
         .unwrap_or(trimmed);
-    let digit_end = without_bullet.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let digit_end = without_bullet
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     if digit_end > 0 {
         let rest = &without_bullet[digit_end..];
         if let Some(after) = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')')) {
@@ -1776,7 +2076,11 @@ fn push_unique_id(chosen: &mut Vec<String>, id: &str, limit: usize) -> bool {
     chosen.len() >= limit
 }
 
-pub fn parse_ranked_character_ids(raw: &str, active: &[&PersonaProfile], limit: usize) -> Vec<String> {
+pub fn parse_ranked_character_ids(
+    raw: &str,
+    active: &[&PersonaProfile],
+    limit: usize,
+) -> Vec<String> {
     if limit == 0 {
         return Vec::new();
     }
@@ -1788,7 +2092,8 @@ pub fn parse_ranked_character_ids(raw: &str, active: &[&PersonaProfile], limit: 
     let mut chosen = Vec::new();
     for segment in raw.split([',', '\n', ';', '|', '/']) {
         let stripped = strip_list_prefix(segment);
-        let cleaned = stripped.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_' && c != ' ');
+        let cleaned = stripped
+            .trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_' && c != ' ');
         let folded_seg = fold_pt_ascii(cleaned);
         if folded_seg.is_empty() {
             continue;
@@ -1842,11 +2147,18 @@ fn format_routing_persona_list(active: &[&PersonaProfile]) -> String {
     let mut list = String::new();
     for p in active {
         let role = p.role.as_deref().unwrap_or("companheira");
-        let tags = if p.tags.is_empty() { "-".to_string() } else { p.tags.join(", ") };
+        let tags = if p.tags.is_empty() {
+            "-".to_string()
+        } else {
+            p.tags.join(", ")
+        };
         let policy = extract_comment_policy(p);
         let focus = p.interest_filter.as_deref().unwrap_or("-");
         if policy.is_empty() {
-            list.push_str(&format!("- id: {} | nome: {} | papel: {} | tags: {} | foco: {}\n", p.id, p.name, role, tags, focus));
+            list.push_str(&format!(
+                "- id: {} | nome: {} | papel: {} | tags: {} | foco: {}\n",
+                p.id, p.name, role, tags, focus
+            ));
         } else {
             list.push_str(&format!(
                 "- id: {} | nome: {} | papel: {} | tags: {} | foco: {}\n  política de comentários:\n  {}\n",
@@ -1862,7 +2174,11 @@ fn format_routing_persona_list(active: &[&PersonaProfile]) -> String {
     list
 }
 
-pub fn build_routing_prompt(active: &[&PersonaProfile], note_text: &str, max_chars: usize) -> (String, String) {
+pub fn build_routing_prompt(
+    active: &[&PersonaProfile],
+    note_text: &str,
+    max_chars: usize,
+) -> (String, String) {
     let list = format_routing_persona_list(active);
     let multi_hint = if max_chars > 1 {
         format!(
@@ -1889,7 +2205,10 @@ pub fn build_group_followup_routing_prompt(
 ) -> (String, String) {
     let list = format_routing_persona_list(active);
     let mut context = format!("Subagentes/personas candidatas a réplica:\n{list}\n");
-    context.push_str(&format!("\nAnotação:\n{}\n", truncate_chars(note_text, 800)));
+    context.push_str(&format!(
+        "\nAnotação:\n{}\n",
+        truncate_chars(note_text, 800)
+    ));
     context.push_str("\nConversa atual no grupo:\n");
     let start = existing_comments.len().saturating_sub(12);
     for c in &existing_comments[start..] {
@@ -1925,14 +2244,25 @@ pub fn build_reply_routing_prompt(
     }
     let mut context = format!("Personas ativas:\n{list}\n");
     if !participants.is_empty() {
-        context.push_str(&format!("Personas que já comentaram nesta nota: {}\n", participants.join(", ")));
+        context.push_str(&format!(
+            "Personas que já comentaram nesta nota: {}\n",
+            participants.join(", ")
+        ));
     }
-    context.push_str(&format!("\nAnotação original:\n{}\n", truncate_chars(note_text, 800)));
+    context.push_str(&format!(
+        "\nAnotação original:\n{}\n",
+        truncate_chars(note_text, 800)
+    ));
     if !existing_comments.is_empty() {
         context.push_str("\nHistórico recente de comentários:\n");
         let start = existing_comments.len().saturating_sub(10);
         for c in &existing_comments[start..] {
-            context.push_str(&format!("- [{}] {}: {}\n", c.id, c.character_name, truncate_chars(c.content.trim(), 220)));
+            context.push_str(&format!(
+                "- [{}] {}: {}\n",
+                c.id,
+                c.character_name,
+                truncate_chars(c.content.trim(), 220)
+            ));
         }
     }
     context.push_str(&format!(
@@ -1969,10 +2299,16 @@ where
         return Vec::new();
     }
     if let Some(mentioned) = extract_mention(trigger_text, active) {
-        return vec![SelectionResult { persona: mentioned, force_reply: true }];
+        return vec![SelectionResult {
+            persona: mentioned,
+            force_reply: true,
+        }];
     }
     if let Some(owner) = resolve_reply_target_character(existing_comments, reply_to_id, active) {
-        return vec![SelectionResult { persona: owner, force_reply: true }];
+        return vec![SelectionResult {
+            persona: owner,
+            force_reply: true,
+        }];
     }
     if !settings.enable_character_comment {
         return Vec::new();
@@ -1985,11 +2321,19 @@ where
     };
     if active.len() == 1 || limit == 1 {
         return select_single_character(active, &combined_text, &[], false)
-            .map(|p| vec![SelectionResult { persona: p, force_reply: false }])
+            .map(|p| {
+                vec![SelectionResult {
+                    persona: p,
+                    force_reply: false,
+                }]
+            })
             .unwrap_or_default();
     }
 
-    let (sys, usr) = if !existing_comments.is_empty() && trigger_text != note_text && !trigger_text.trim().is_empty() {
+    let (sys, usr) = if !existing_comments.is_empty()
+        && trigger_text != note_text
+        && !trigger_text.trim().is_empty()
+    {
         build_reply_routing_prompt(active, note_text, trigger_text, existing_comments, limit)
     } else {
         build_routing_prompt(active, note_text, limit)
@@ -2000,21 +2344,30 @@ where
             return ids
                 .into_iter()
                 .filter_map(|id| active.iter().copied().find(|p| p.id == id))
-                .map(|persona| SelectionResult { persona, force_reply: false })
+                .map(|persona| SelectionResult {
+                    persona,
+                    force_reply: false,
+                })
                 .collect();
         }
         // Roteador retornou vazio ou sem IDs válidos: aproveita matches positivos de afinidade até `limit`,
         // respeitando silêncio quando nenhuma persona tem afinidade positiva.
         return top_positive_affinity(active, &combined_text, &[], limit)
             .into_iter()
-            .map(|persona| SelectionResult { persona, force_reply: false })
+            .map(|persona| SelectionResult {
+                persona,
+                force_reply: false,
+            })
             .collect();
     }
 
     rank_by_affinity(active, &combined_text, &[])
         .into_iter()
         .take(limit)
-        .map(|(persona, _)| SelectionResult { persona, force_reply: false })
+        .map(|(persona, _)| SelectionResult {
+            persona,
+            force_reply: false,
+        })
         .collect()
 }
 
@@ -2041,11 +2394,17 @@ where
         return mentioned
             .into_iter()
             .take(limit)
-            .map(|persona| SelectionResult { persona, force_reply: true })
+            .map(|persona| SelectionResult {
+                persona,
+                force_reply: true,
+            })
             .collect();
     }
     if let Some(owner) = resolve_reply_target_character(existing_comments, reply_to_id, active) {
-        return vec![SelectionResult { persona: owner, force_reply: true }];
+        return vec![SelectionResult {
+            persona: owner,
+            force_reply: true,
+        }];
     }
     let has_persona_history = existing_comments.iter().any(|c| c.author_kind != "user");
     if !settings.enable_character_comment && !has_persona_history {
@@ -2053,7 +2412,8 @@ where
     }
 
     let limit = settings.max_comment_characters.clamp(1, active.len());
-    let (sys, usr) = build_reply_routing_prompt(active, note_text, user_comment, existing_comments, limit);
+    let (sys, usr) =
+        build_reply_routing_prompt(active, note_text, user_comment, existing_comments, limit);
     if let Ok(raw) = llm_route(sys, usr).await {
         let ids = parse_ranked_character_ids(&raw, active, limit);
         if !ids.is_empty() {
@@ -2069,8 +2429,14 @@ where
         }
     }
 
-    if let Some(affinity_hit) = top_positive_affinity(active, user_comment, &[], 1).into_iter().next() {
-        return vec![SelectionResult { persona: affinity_hit, force_reply: true }];
+    if let Some(affinity_hit) = top_positive_affinity(active, user_comment, &[], 1)
+        .into_iter()
+        .next()
+    {
+        return vec![SelectionResult {
+            persona: affinity_hit,
+            force_reply: true,
+        }];
     }
     if let Some(last_speaker) = existing_comments
         .iter()
@@ -2078,11 +2444,19 @@ where
         .filter(|c| c.author_kind != "user")
         .find_map(|c| active.iter().copied().find(|p| p.id == c.character_id))
     {
-        return vec![SelectionResult { persona: last_speaker, force_reply: true }];
+        return vec![SelectionResult {
+            persona: last_speaker,
+            force_reply: true,
+        }];
     }
     let combined = format!("{note_text}\n{user_comment}");
     select_single_character(active, &combined, &[], false)
-        .map(|persona| vec![SelectionResult { persona, force_reply: true }])
+        .map(|persona| {
+            vec![SelectionResult {
+                persona,
+                force_reply: true,
+            }]
+        })
         .unwrap_or_default()
 }
 
@@ -2125,8 +2499,10 @@ pub struct ParsedGroupComment {
 
 fn format_group_thread(existing_comments: &[NoteComment]) -> String {
     let mut out = String::from("\n<group_thread>\n");
-    let by_id: std::collections::HashMap<&str, &NoteComment> =
-        existing_comments.iter().map(|c| (c.id.as_str(), c)).collect();
+    let by_id: std::collections::HashMap<&str, &NoteComment> = existing_comments
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
     for c in existing_comments {
         let target_label = c
             .reply_to_id
@@ -2267,7 +2643,10 @@ fn build_comment_prompt_from_docs(
         truncate_chars(note_body.trim(), 2400)
     );
     if let Some(sum) = summary.filter(|s| !s.trim().is_empty()) {
-        user.push_str(&format!("\n<note_summary>\n{}\n</note_summary>\n", sum.trim()));
+        user.push_str(&format!(
+            "\n<note_summary>\n{}\n</note_summary>\n",
+            sum.trim()
+        ));
     }
     if !existing_comments.is_empty() {
         user.push_str(&format_group_thread(existing_comments));
@@ -2371,17 +2750,18 @@ pub fn parse_group_comment_output(
             .map(|c| c.id.clone())
     });
 
-    let auto_mention_reply = if valid_explicit_reply.is_none() && !active.is_empty() && !existing_comments.is_empty() {
-        extract_mention(clean_content, active).and_then(|mentioned| {
-            existing_comments
-                .iter()
-                .rev()
-                .find(|c| c.character_id == mentioned.id)
-                .map(|c| c.id.clone())
-        })
-    } else {
-        None
-    };
+    let auto_mention_reply =
+        if valid_explicit_reply.is_none() && !active.is_empty() && !existing_comments.is_empty() {
+            extract_mention(clean_content, active).and_then(|mentioned| {
+                existing_comments
+                    .iter()
+                    .rev()
+                    .find(|c| c.character_id == mentioned.id)
+                    .map(|c| c.id.clone())
+            })
+        } else {
+            None
+        };
 
     Some(ParsedGroupComment {
         content: clean_content.to_string(),
@@ -2482,25 +2862,41 @@ fn is_safe_adb_path(path: &str) -> bool {
         && !path.contains('\0')
         && !path.contains('\n')
         && !path.contains('\r')
-        && !path.split('/').any(|seg| seg == ".." || seg.starts_with('.'))
+        && !path
+            .split('/')
+            .any(|seg| seg == ".." || seg.starts_with('.'))
 }
 
-fn collect_yaml_files_from_device(adb: &Path, serial: &str) -> Result<Vec<(String, String)>, String> {
+fn collect_yaml_files_from_device(
+    adb: &Path,
+    serial: &str,
+) -> Result<Vec<(String, String)>, String> {
     const PACKAGES: &[&str] = &["app.segundamente.dev", "app.segundamente"];
-    const LIST_YAML_SH: &str =
-        r#"for f in app_flutter/workspace/*/Characters/*.yaml; do [ -f "$f" ] && printf "%s\n" "$f"; done"#;
+    const LIST_YAML_SH: &str = r#"for f in app_flutter/workspace/*/Characters/*.yaml; do [ -f "$f" ] && printf "%s\n" "$f"; done"#;
 
     for pkg in PACKAGES {
-        if let Ok(paths_bytes) = run_adb(adb, Some(serial), &["exec-out", "run-as", pkg, "sh", "-c", LIST_YAML_SH]) {
+        if let Ok(paths_bytes) = run_adb(
+            adb,
+            Some(serial),
+            &["exec-out", "run-as", pkg, "sh", "-c", LIST_YAML_SH],
+        ) {
             let paths_text = String::from_utf8_lossy(&paths_bytes);
             if paths_text.contains("run-as:") || paths_text.contains("not debuggable") {
                 continue;
             }
             let mut collected = Vec::new();
-            for remote_path in paths_text.lines().map(str::trim).filter(|p| p.ends_with(".yaml") && is_safe_adb_path(p)) {
+            for remote_path in paths_text
+                .lines()
+                .map(str::trim)
+                .filter(|p| p.ends_with(".yaml") && is_safe_adb_path(p))
+            {
                 let file_name = remote_path.rsplit('/').next().unwrap_or(remote_path);
                 let stem = file_name.strip_suffix(".yaml").unwrap_or(file_name);
-                let content_bytes = run_adb(adb, Some(serial), &["exec-out", "run-as", pkg, "cat", remote_path])?;
+                let content_bytes = run_adb(
+                    adb,
+                    Some(serial),
+                    &["exec-out", "run-as", pkg, "cat", remote_path],
+                )?;
                 let content = String::from_utf8(content_bytes)
                     .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
                 collected.push((stem.to_string(), content));
@@ -2522,7 +2918,11 @@ fn collect_yaml_files_from_device(adb: &Path, serial: &str) -> Result<Vec<(Strin
         if let Ok(paths_bytes) = run_adb(adb, Some(serial), &["exec-out", "sh", "-c", &sh]) {
             let paths_text = String::from_utf8_lossy(&paths_bytes);
             let mut collected = Vec::new();
-            for remote_path in paths_text.lines().map(str::trim).filter(|p| p.ends_with(".yaml") && is_safe_adb_path(p)) {
+            for remote_path in paths_text
+                .lines()
+                .map(str::trim)
+                .filter(|p| p.ends_with(".yaml") && is_safe_adb_path(p))
+            {
                 let file_name = remote_path.rsplit('/').next().unwrap_or(remote_path);
                 let stem = file_name.strip_suffix(".yaml").unwrap_or(file_name);
                 let content_bytes = run_adb(adb, Some(serial), &["exec-out", "cat", remote_path])?;
@@ -2575,7 +2975,10 @@ pub fn sync_from_adb_in(dir: &Path) -> Result<PersonasState, String> {
     for (stem, yaml) in raw_files {
         let mut profile = parse_yaml_character_with_id(&yaml, &stem)
             .map_err(|e| format!("Falha ao interpretar persona `{stem}.yaml`: {e}"))?;
-        if let Some(prev) = existing.iter().find(|p| normalize_legacy_id_match(&p.id, &profile.id)) {
+        if let Some(prev) = existing
+            .iter()
+            .find(|p| normalize_legacy_id_match(&p.id, &profile.id))
+        {
             if !profile.is_primary_companion && prev.is_primary_companion {
                 profile.is_primary_companion = true;
             }
@@ -2590,9 +2993,9 @@ pub fn sync_from_adb_in(dir: &Path) -> Result<PersonasState, String> {
     let cleaned_existing: Vec<PersonaProfile> = existing
         .into_iter()
         .filter(|old| {
-            !imported
-                .iter()
-                .any(|imp| !old.id.eq_ignore_ascii_case(&imp.id) && normalize_legacy_id_match(&old.id, &imp.id))
+            !imported.iter().any(|imp| {
+                !old.id.eq_ignore_ascii_case(&imp.id) && normalize_legacy_id_match(&old.id, &imp.id)
+            })
         })
         .collect();
 
@@ -2611,7 +3014,13 @@ pub fn sync_from_adb_in(dir: &Path) -> Result<PersonasState, String> {
 mod tests {
     use super::*;
 
-    fn synthetic_persona(id: &str, name: &str, primary: bool, tags: &[&str], filter: Option<&str>) -> PersonaProfile {
+    fn synthetic_persona(
+        id: &str,
+        name: &str,
+        primary: bool,
+        tags: &[&str],
+        filter: Option<&str>,
+    ) -> PersonaProfile {
         PersonaProfile {
             id: id.into(),
             name: name.into(),
@@ -2678,11 +3087,20 @@ mod tests {
         let a = synthetic_persona("clara", "Clara", true, &["produto"], None);
         let b = synthetic_persona("dante", "Dante", false, &["codigo"], None);
         let active = vec![&a, &b];
-        assert_eq!(extract_mention("envie para dev@clara.com depois", &active).map(|p| p.id.as_str()), None);
-        assert_eq!(extract_mention("Ei @Dante, o que acha?", &active).map(|p| p.id.as_str()), Some("dante"));
+        assert_eq!(
+            extract_mention("envie para dev@clara.com depois", &active).map(|p| p.id.as_str()),
+            None
+        );
+        assert_eq!(
+            extract_mention("Ei @Dante, o que acha?", &active).map(|p| p.id.as_str()),
+            Some("dante")
+        );
 
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let disabled = CommentSettings { enable_character_comment: false, max_comment_characters: 2 };
+        let disabled = CommentSettings {
+            enable_character_comment: false,
+            max_comment_characters: 2,
+        };
         let auto_res = rt.block_on(select_characters_with(
             &active,
             "Nota sem menção",
@@ -2710,10 +3128,19 @@ mod tests {
 
     #[test]
     fn multi_character_uses_llm_router_and_falls_back_on_error() {
-        let a = synthetic_persona("clara", "Clara", true, &["produto"], Some("produto, backlog"));
+        let a = synthetic_persona(
+            "clara",
+            "Clara",
+            true,
+            &["produto"],
+            Some("produto, backlog"),
+        );
         let b = synthetic_persona("dante", "Dante", false, &["codigo"], Some("codigo, rust"));
         let active = vec![&a, &b];
-        let cfg = CommentSettings { enable_character_comment: true, max_comment_characters: 2 };
+        let cfg = CommentSettings {
+            enable_character_comment: true,
+            max_comment_characters: 2,
+        };
         let rt = tokio::runtime::Runtime::new().unwrap();
 
         let routed = rt.block_on(select_characters_with(
@@ -2725,7 +3152,13 @@ mod tests {
             &cfg,
             |_, _| async { Ok("dante, clara".into()) },
         ));
-        assert_eq!(routed.iter().map(|r| r.persona.id.as_str()).collect::<Vec<_>>(), vec!["dante", "clara"]);
+        assert_eq!(
+            routed
+                .iter()
+                .map(|r| r.persona.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["dante", "clara"]
+        );
 
         let fallback = rt.block_on(select_characters_with(
             &active,
@@ -2781,7 +3214,10 @@ mod tests {
             resolve_reply_target_character(&comments, Some("c2"), &active).map(|p| p.id.as_str()),
             Some("dante")
         );
-        assert_eq!(remaining_persona_turns(&comments, MAX_PERSONA_TURNS_PER_USER_MESSAGE), MAX_PERSONA_TURNS_PER_USER_MESSAGE);
+        assert_eq!(
+            remaining_persona_turns(&comments, MAX_PERSONA_TURNS_PER_USER_MESSAGE),
+            MAX_PERSONA_TURNS_PER_USER_MESSAGE
+        );
     }
 
     #[test]
@@ -2789,14 +3225,27 @@ mod tests {
         let dir = temp_personas_dir("roundtrip");
         let a = synthetic_persona("clara", "Clara", true, &["notas"], None);
         save_personas_in(&dir, &[a.clone()]).unwrap();
-        save_comment_settings_in(&dir, &CommentSettings { enable_character_comment: false, max_comment_characters: 25 }).unwrap();
+        save_comment_settings_in(
+            &dir,
+            &CommentSettings {
+                enable_character_comment: false,
+                max_comment_characters: 25,
+            },
+        )
+        .unwrap();
 
         let state = load_state_in(&dir);
         assert_eq!(state.personas, vec![a]);
         assert!(!state.settings.enable_character_comment);
-        assert_eq!(state.settings.max_comment_characters, MAX_COMMENT_CHARACTERS_LIMIT);
+        assert_eq!(
+            state.settings.max_comment_characters,
+            MAX_COMMENT_CHARACTERS_LIMIT
+        );
         assert_eq!(parse_comment_output("[SKIP]", false), None);
-        assert_eq!(parse_comment_output("[SKIP]", true).as_deref(), Some("[SKIP]"));
+        assert_eq!(
+            parse_comment_output("[SKIP]", true).as_deref(),
+            Some("[SKIP]")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2806,7 +3255,9 @@ mod tests {
         let seeded = load_personas_in(&dir);
         assert_eq!(seeded.len(), 15);
         assert_eq!(
-            std::fs::read_to_string(dir.join(SEED_VERSION_FILE)).unwrap().trim(),
+            std::fs::read_to_string(dir.join(SEED_VERSION_FILE))
+                .unwrap()
+                .trim(),
             CURRENT_SEED_VERSION.to_string()
         );
         assert_eq!(slugify_id("socio_tecnico"), "socio_tecnico");
@@ -2817,7 +3268,10 @@ mod tests {
         assert_eq!(seeded.iter().filter(|p| p.is_primary_companion).count(), 1);
         assert_eq!(seeded[0].id, "socio_tecnico");
         assert!(seeded[0].is_primary_companion);
-        assert_eq!(seeded[0].avatar.as_deref(), Some("asset://characters/socio_tecnico.png"));
+        assert_eq!(
+            seeded[0].avatar.as_deref(),
+            Some("asset://characters/socio_tecnico.png")
+        );
         assert!(seeded[0].first_message.is_some());
         assert!(seeded[0].post_history_instructions.is_some());
         assert!(seeded[0].mes_example.is_some());
@@ -2839,14 +3293,22 @@ mod tests {
             is_primary_companion: false,
             ..synthetic_persona("socio-tecnico", "Sócio técnico", false, &[], None)
         };
-        let custom = synthetic_persona("mentor_sintetico", "Mentor Sintético", true, &["custom"], None);
+        let custom = synthetic_persona(
+            "mentor_sintetico",
+            "Mentor Sintético",
+            true,
+            &["custom"],
+            None,
+        );
         write_personas_file(&dir, &[legacy_socio, custom.clone()]).unwrap();
         write_seed_version(&dir, 4).unwrap();
 
         let upgraded = load_personas_in(&dir);
         assert_eq!(upgraded.len(), 16);
         assert_eq!(
-            std::fs::read_to_string(dir.join(SEED_VERSION_FILE)).unwrap().trim(),
+            std::fs::read_to_string(dir.join(SEED_VERSION_FILE))
+                .unwrap()
+                .trim(),
             "6"
         );
         let socio = upgraded.iter().find(|p| p.id == "socio_tecnico").unwrap();
@@ -2854,11 +3316,17 @@ mod tests {
         assert!(!socio.is_primary_companion);
         assert_eq!(socio.user_profile, "Perfil de trabalho sintético");
         assert!(upgraded.iter().all(|p| p.id != "socio-tecnico"));
-        assert!(upgraded.iter().any(|p| p.id == "mentor_sintetico" && p.is_primary_companion));
+        assert!(upgraded
+            .iter()
+            .any(|p| p.id == "mentor_sintetico" && p.is_primary_companion));
 
         let reset = reset_default_personas_in(&dir).unwrap();
         assert_eq!(reset.personas.len(), 16);
-        let socio_reset = reset.personas.iter().find(|p| p.id == "socio_tecnico").unwrap();
+        let socio_reset = reset
+            .personas
+            .iter()
+            .find(|p| p.id == "socio_tecnico")
+            .unwrap();
         assert!(socio_reset.enabled);
         assert!(reset.personas.iter().any(|p| p.id == "mentor_sintetico"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2884,8 +3352,14 @@ mes_example: "Usuário: Dúvida\nSócio técnico: Fica local."
         assert_eq!(parsed.id, "socio_tecnico");
         assert_eq!(parsed.name, "Sócio técnico");
         assert_eq!(parsed.tags, vec!["produto", "arquitetura", "decisão"]);
-        assert_eq!(parsed.avatar.as_deref(), Some("asset://characters/socio_tecnico.png"));
-        assert_eq!(parsed.first_message.as_deref(), Some("Fala. O que está na mesa hoje?"));
+        assert_eq!(
+            parsed.avatar.as_deref(),
+            Some("asset://characters/socio_tecnico.png")
+        );
+        assert_eq!(
+            parsed.first_message.as_deref(),
+            Some("Fala. O que está na mesa hoje?")
+        );
         assert!(parsed.rules.contains("Responda quando:"));
         assert!(!parsed.identity.contains("## Política de comentários"));
         assert!(parsed.identity.contains("## Voice"));
@@ -2926,8 +3400,14 @@ enabled: false
         }"#;
         let tavern = parse_import_json(tavern_v2).unwrap();
         assert_eq!(tavern.len(), 1);
-        assert_eq!(tavern[0].first_message.as_deref(), Some("Olá {{user}}, sou {{char}}."));
-        assert_eq!(tavern[0].system_prompt_override.as_deref(), Some("Ajude {{user}} como {{char}}."));
+        assert_eq!(
+            tavern[0].first_message.as_deref(),
+            Some("Olá {{user}}, sou {{char}}.")
+        );
+        assert_eq!(
+            tavern[0].system_prompt_override.as_deref(),
+            Some("Ajude {{user}} como {{char}}.")
+        );
         assert!(tavern[0].persona.contains("## Personality"));
     }
 
@@ -2973,7 +3453,8 @@ enabled: false
         let mut custom = synthetic_persona("ada", "Ada", false, &[], None);
         custom.identity = "Ajude {{USER}} a revisar o texto de {{Char}}.".into();
         custom.post_history_instructions = Some("Fale direto com {{uSeR}} como {{CHAR}}.".into());
-        let (sys_prompt, usr_prompt) = build_comment_prompt(&custom, "Nota", "Corpo", None, None, &[], false);
+        let (sys_prompt, usr_prompt) =
+            build_comment_prompt(&custom, "Nota", "Corpo", None, None, &[], false);
         assert!(sys_prompt.contains("Ajude Usuário a revisar o texto de Ada."));
         assert!(usr_prompt.contains("Fale direto com Usuário como Ada."));
     }
@@ -3001,7 +3482,8 @@ enabled: false
             Some("ana_paula")
         );
 
-        let numbered = parse_ranked_character_ids("1. Sócio técnico\n2. Advogado do diabo", &refs, 2);
+        let numbered =
+            parse_ranked_character_ids("1. Sócio técnico\n2. Advogado do diabo", &refs, 2);
         assert_eq!(numbered, vec!["socio_tecnico", "advogado_diabo"]);
 
         let joined = parse_ranked_character_ids("Socio tecnico e Revisor chato", &refs, 2);
@@ -3010,10 +3492,19 @@ enabled: false
 
     #[test]
     fn multi_persona_affinity_fallback_and_open_user_reply_never_drop() {
-        let a = synthetic_persona("clara", "Clara", true, &["produto"], Some("produto, backlog"));
+        let a = synthetic_persona(
+            "clara",
+            "Clara",
+            true,
+            &["produto"],
+            Some("produto, backlog"),
+        );
         let b = synthetic_persona("dante", "Dante", false, &["codigo"], Some("codigo, rust"));
         let active = vec![&a, &b];
-        let cfg = CommentSettings { enable_character_comment: true, max_comment_characters: 2 };
+        let cfg = CommentSettings {
+            enable_character_comment: true,
+            max_comment_characters: 2,
+        };
         let rt = tokio::runtime::Runtime::new().unwrap();
 
         // Quando o roteador retorna vazio mas múltiplas personas têm afinidade positiva, ambas respondem até o limite.
@@ -3052,7 +3543,10 @@ enabled: false
         assert!(reply[0].force_reply);
 
         // Quando automáticos estão desligados e ainda não há fio de personas nem menção/reply_to_id, mantém silêncio.
-        let disabled = CommentSettings { enable_character_comment: false, max_comment_characters: 2 };
+        let disabled = CommentSettings {
+            enable_character_comment: false,
+            max_comment_characters: 2,
+        };
         let no_history_silent = rt.block_on(select_reply_characters_with(
             &active,
             "Nota",
@@ -3090,12 +3584,20 @@ enabled: false
         let socio = personas.iter().find(|p| p.id == "socio_tecnico").unwrap();
         let agents_md = agent_dir_in(&dir, &socio.id).join("AGENTS.md");
         assert!(agents_md.is_file());
-        std::fs::write(&agents_md, "# Sócio técnico vivo\nPrefira arquiteturas locais simples.").unwrap();
+        std::fs::write(
+            &agents_md,
+            "# Sócio técnico vivo\nPrefira arquiteturas locais simples.",
+        )
+        .unwrap();
         let _reloaded = load_personas_in(&dir);
-        assert!(std::fs::read_to_string(&agents_md).unwrap().contains("Sócio técnico vivo"));
+        assert!(std::fs::read_to_string(&agents_md)
+            .unwrap()
+            .contains("Sócio técnico vivo"));
 
-        append_persona_memory_in(&dir, &socio.id, "Usuário prefere soluções offline-first.").unwrap();
-        append_persona_memory_in(&dir, &socio.id, "Usuário prefere soluções offline-first.").unwrap();
+        append_persona_memory_in(&dir, &socio.id, "Usuário prefere soluções offline-first.")
+            .unwrap();
+        append_persona_memory_in(&dir, &socio.id, "Usuário prefere soluções offline-first.")
+            .unwrap();
         let refs: Vec<&PersonaProfile> = personas.iter().collect();
         let (sys, usr) = build_comment_prompt_live(
             &dir,
@@ -3114,7 +3616,11 @@ enabled: false
         assert!(usr.contains("MEMORY:"));
 
         // Até 15 personas podem ser selecionadas pelo roteador quando pertinente.
-        let all_ids = personas.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ");
+        let all_ids = personas
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         let rt = tokio::runtime::Runtime::new().unwrap();
         let selected_15 = rt.block_on(select_characters_with(
             &refs,
@@ -3156,8 +3662,14 @@ enabled: false
         )
         .unwrap();
         assert_eq!(parsed.reply_to_id.as_deref(), Some("c2"));
-        assert_eq!(parsed.content, "Faz sentido testar backup automático antes.");
-        assert_eq!(parsed.memory_note.as_deref(), Some("Usuário valoriza backup automático"));
+        assert_eq!(
+            parsed.content,
+            "Faz sentido testar backup automático antes."
+        );
+        assert_eq!(
+            parsed.memory_note.as_deref(),
+            Some("Usuário valoriza backup automático")
+        );
 
         // Sem [REPLY:...], @menção a uma persona do fio conecta o fio automaticamente.
         let mention_thread = parse_group_comment_output(
@@ -3169,9 +3681,13 @@ enabled: false
         .unwrap();
         assert_eq!(mention_thread.reply_to_id.as_deref(), Some("c2"));
 
-        let multi_mentions = extract_all_mentions("Chamando @socio e @revisor para opinarem.", &refs);
+        let multi_mentions =
+            extract_all_mentions("Chamando @socio e @revisor para opinarem.", &refs);
         assert_eq!(
-            multi_mentions.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            multi_mentions
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["socio_tecnico", "revisor_chato"]
         );
 
@@ -3192,6 +3708,10 @@ enabled: false
             assert!(!p.id.is_empty());
             assert!(!p.name.is_empty());
         }
-        println!("ADB_SYNC_OK count={} path={}", state.personas.len(), dir.join("personas.json").display());
+        println!(
+            "ADB_SYNC_OK count={} path={}",
+            state.personas.len(),
+            dir.join("personas.json").display()
+        );
     }
 }

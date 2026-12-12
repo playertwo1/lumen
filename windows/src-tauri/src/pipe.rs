@@ -159,7 +159,9 @@ pub fn start(app: AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         let Some(path) = crate::platform::relay_socket_path() else {
-            let msg = "no private runtime directory ($XDG_RUNTIME_DIR) — Claude Code hooks are inactive".to_string();
+            let msg =
+                "no private runtime directory ($XDG_RUNTIME_DIR) — Claude Code hooks are inactive"
+                    .to_string();
             log::line(&msg);
             set_relay_error(&app, Some(msg));
             return;
@@ -268,7 +270,9 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         Some(i) => &buf[..i],
         None => &buf[..],
     };
-    let Ok(mut payload) = serde_json::from_slice::<Value>(line) else { return };
+    let Ok(mut payload) = serde_json::from_slice::<Value>(line) else {
+        return;
+    };
     if !payload.is_object() {
         return;
     }
@@ -295,7 +299,9 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     }
 
     // Antigravity's PreToolUse: its relay waits for one line (agy_approvals.rs).
-    if event == "PreToolUse" && payload.get("coucou_kind").and_then(Value::as_str) == Some(agy_approvals::KIND) {
+    if event == "PreToolUse"
+        && payload.get("coucou_kind").and_then(Value::as_str) == Some(agy_approvals::KIND)
+    {
         agy_pre_tool(app, pipe, payload).await;
         return;
     }
@@ -319,15 +325,22 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         return;
     }
 
-    let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+    let id = format!(
+        "{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
     let (tx, mut rx) = mpsc::channel::<Reply>(4);
     {
         let pending = app.state::<Pending>();
-        pending.0.lock().unwrap().insert(id.clone(), PendingReply {
-            sender: tx,
-            deadline: Instant::now() + ACK_TIMEOUT + DECISION_TIMEOUT,
-            kind: PendingKind::ExternalHook,
-        });
+        pending.0.lock().unwrap().insert(
+            id.clone(),
+            PendingReply {
+                sender: tx,
+                deadline: Instant::now() + ACK_TIMEOUT + DECISION_TIMEOUT,
+                kind: PendingKind::ExternalHook,
+            },
+        );
     }
     crate::recap::note_request(&app, &id, &payload);
     let target = watch_target(&payload, transcript);
@@ -396,7 +409,12 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
 /// (`ask`) follow. Anything else — no card, no ack, no click in time — is `ask`, and
 /// Antigravity shows its own prompt. The same flow as the Mac's processAgyApproval.
 async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
-    let enabled = app.state::<crate::Shared>().settings.lock().unwrap().agy_approvals_enabled;
+    let enabled = app
+        .state::<crate::Shared>()
+        .settings
+        .lock()
+        .unwrap()
+        .agy_approvals_enabled;
     let gate = agy_approvals::gate(&payload, enabled, &crate::platform::home_dir());
     log::line("hook PreToolUse");
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload.clone());
@@ -406,19 +424,28 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
         return;
     };
 
-    let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+    let id = format!(
+        "{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
     let (tx, mut rx) = mpsc::channel::<Reply>(4);
-    app.state::<Pending>().0.lock().unwrap().insert(id.clone(), PendingReply {
-        sender: tx,
-        deadline: Instant::now() + ACK_TIMEOUT + gate.wait,
-        kind: PendingKind::ExternalHook,
-    });
+    app.state::<Pending>().0.lock().unwrap().insert(
+        id.clone(),
+        PendingReply {
+            sender: tx,
+            deadline: Instant::now() + ACK_TIMEOUT + gate.wait,
+            kind: PendingKind::ExternalHook,
+        },
+    );
     crate::recap::note_request(&app, &id, &payload);
     let mut card = payload;
     card["hook_event_name"] = json!("PermissionRequest");
     card["request_id"] = json!(id);
     card["tool_input"]["command"] = json!(gate.command);
-    log::line(format!("hook Antigravity command waits for the island id={id}"));
+    log::line(format!(
+        "hook Antigravity command waits for the island id={id}"
+    ));
     let _ = app.emit_to(WINDOW_LABEL, "hook", card);
 
     // The relay hung up (Antigravity stopped waiting, or the turn was cancelled): the
@@ -507,22 +534,38 @@ async fn client_gone(pipe: &mut impl Relay) {
 /// Claude Code itself (other agents write their own, different, formats).
 fn take_transcript(payload: &mut Value) -> Option<std::path::PathBuf> {
     let raw = payload.as_object_mut()?.remove("transcript_path")?;
-    let claude = matches!(payload.get("coucou_agent").and_then(Value::as_str), None | Some("claude-desktop"));
+    let claude = matches!(
+        payload.get("coucou_agent").and_then(Value::as_str),
+        None | Some("claude-desktop")
+    );
     let path = std::path::PathBuf::from(raw.as_str()?);
     let dir = crate::hooks::settings_path().parent()?.to_path_buf();
     (claude && transcript::trusted(&path, &dir)).then_some(path)
 }
 
 /// What the watcher needs of a permission request: the transcript, the tool and its input.
-fn watch_target(payload: &Value, transcript: Option<std::path::PathBuf>) -> Option<(std::path::PathBuf, String, Value)> {
-    let tool = payload.get("tool_name").and_then(Value::as_str)?.to_string();
-    Some((transcript?, tool, payload.get("tool_input").cloned().unwrap_or(Value::Null)))
+fn watch_target(
+    payload: &Value,
+    transcript: Option<std::path::PathBuf>,
+) -> Option<(std::path::PathBuf, String, Value)> {
+    let tool = payload
+        .get("tool_name")
+        .and_then(Value::as_str)?
+        .to_string();
+    Some((
+        transcript?,
+        tool,
+        payload.get("tool_input").cloned().unwrap_or(Value::Null),
+    ))
 }
 
 /// Events after which the conversation's title may have changed. Read once per
 /// event, never on a timer, and never from a tool event (too frequent).
 fn title_event(event: &str) -> bool {
-    matches!(event, "SessionStart" | "UserPromptSubmit" | "Stop" | "PostCompact")
+    matches!(
+        event,
+        "SessionStart" | "UserPromptSubmit" | "Stop" | "PostCompact"
+    )
 }
 
 /// Adds `coucou_title` — Claude Code's own title of the conversation, or Codex's
@@ -531,7 +574,11 @@ async fn annotate_title(payload: &mut Value, event: &str, transcript: Option<&st
     if !title_event(event) {
         return;
     }
-    let session = payload.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let session = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let session_for_tab = session.clone();
     let codex = payload.get("coucou_agent").and_then(Value::as_str) == Some("codex");
     let path = transcript.map(std::path::Path::to_path_buf);
@@ -563,7 +610,9 @@ async fn annotate_title(payload: &mut Value, event: &str, transcript: Option<&st
 /// a permission request always is (it waits for us), a quick event may already
 /// have exited, and then a later event of the session tries again.
 fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
-    let Some(session) = payload.get("session_id").and_then(Value::as_str) else { return };
+    let Some(session) = payload.get("session_id").and_then(Value::as_str) else {
+        return;
+    };
     if event == "SessionEnd" {
         session_window::forget(session);
         return;
@@ -571,7 +620,9 @@ fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
     if session_window::known(session) {
         return;
     }
-    let Some(relay) = pipe.client_pid() else { return };
+    let Some(relay) = pipe.client_pid() else {
+        return;
+    };
     let ancestors = crate::platform::process_ancestors(relay);
     // No ancestors: the relay was already gone, so try again next time. Some,
     // but none with a window (a classic console): settled, VS Code it is.
@@ -595,7 +646,9 @@ async fn wait_for_decision(id: &str, rx: &mut mpsc::Receiver<Reply>) -> Option<S
         }
         Ok(None) => return None,
         Err(_) => {
-            log::line(format!("hook id={id} island never acknowledged — terminal takes over"));
+            log::line(format!(
+                "hook id={id} island never acknowledged — terminal takes over"
+            ));
             return None;
         }
     }
@@ -618,7 +671,11 @@ async fn wait_for_decision(id: &str, rx: &mut mpsc::Receiver<Reply>) -> Option<S
 
 /// The log says a question was answered, never with what.
 fn loggable(decision: &str) -> &str {
-    if decision.starts_with('{') { "a question" } else { decision }
+    if decision.starts_with('{') {
+        "a question"
+    } else {
+        decision
+    }
 }
 
 fn clear_toast(app: &AppHandle, request_id: &str) {
@@ -640,7 +697,11 @@ pub(crate) fn normalize_decision(kind: PendingKind, decision: &str) -> &'static 
 
 #[allow(dead_code)]
 pub(crate) fn next_mochi_request_id() -> String {
-    format!("mochi-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "mochi-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 impl Pending {
@@ -652,11 +713,14 @@ impl Pending {
         decision_timeout: Duration,
     ) -> mpsc::Receiver<Reply> {
         let (tx, rx) = mpsc::channel::<Reply>(4);
-        self.0.lock().unwrap().insert(request_id, PendingReply {
-            sender: tx,
-            deadline: Instant::now() + ack_timeout + decision_timeout,
-            kind: PendingKind::MochiTool { allow_always },
-        });
+        self.0.lock().unwrap().insert(
+            request_id,
+            PendingReply {
+                sender: tx,
+                deadline: Instant::now() + ack_timeout + decision_timeout,
+                kind: PendingKind::MochiTool { allow_always },
+            },
+        );
         rx
     }
 
@@ -666,11 +730,14 @@ impl Pending {
         timeout: Duration,
     ) -> mpsc::Receiver<Reply> {
         let (tx, rx) = mpsc::channel::<Reply>(4);
-        self.0.lock().unwrap().insert(request_id, PendingReply {
-            sender: tx,
-            deadline: Instant::now() + timeout,
-            kind: PendingKind::ExternalHook,
-        });
+        self.0.lock().unwrap().insert(
+            request_id,
+            PendingReply {
+                sender: tx,
+                deadline: Instant::now() + timeout,
+                kind: PendingKind::ExternalHook,
+            },
+        );
         rx
     }
 
@@ -704,7 +771,11 @@ impl Pending {
         let is_mochi = matches!(entry.kind, PendingKind::MochiTool { .. });
         let word = normalize_decision(entry.kind, decision);
         log::line(format!("decision id={request_id} {word}"));
-        if entry.sender.try_send(Reply::Decision(word.to_string())).is_err() {
+        if entry
+            .sender
+            .try_send(Reply::Decision(word.to_string()))
+            .is_err()
+        {
             log::line(format!("reply for id={request_id} — channel is full"));
             return None;
         }
@@ -714,14 +785,21 @@ impl Pending {
 
     pub(crate) fn is_mochi_allow_always(&self, request_id: &str) -> bool {
         matches!(
-            self.0.lock().unwrap().get(request_id).map(|entry| entry.kind),
+            self.0
+                .lock()
+                .unwrap()
+                .get(request_id)
+                .map(|entry| entry.kind),
             Some(PendingKind::MochiTool { allow_always: true })
         )
     }
 
     pub(crate) fn remove_mochi(&self, request_id: &str) -> bool {
         let mut map = self.0.lock().unwrap();
-        if matches!(map.get(request_id).map(|entry| entry.kind), Some(PendingKind::MochiTool { .. })) {
+        if matches!(
+            map.get(request_id).map(|entry| entry.kind),
+            Some(PendingKind::MochiTool { .. })
+        ) {
             map.remove(request_id);
             true
         } else {
@@ -730,7 +808,10 @@ impl Pending {
     }
 
     pub(crate) fn remaining_duration(&self, request_id: &str) -> Option<Duration> {
-        self.0.lock().unwrap().get(request_id)
+        self.0
+            .lock()
+            .unwrap()
+            .get(request_id)
             .map(|entry| entry.deadline.saturating_duration_since(Instant::now()))
             .filter(|remaining| !remaining.is_zero())
     }
@@ -749,7 +830,12 @@ pub(crate) fn start_mochi_request(
     allow_always: bool,
 ) -> Option<mpsc::Receiver<Reply>> {
     let pending = app.try_state::<Pending>()?;
-    let rx = pending.insert_mochi(request_id.clone(), allow_always, ACK_TIMEOUT, DECISION_TIMEOUT);
+    let rx = pending.insert_mochi(
+        request_id.clone(),
+        allow_always,
+        ACK_TIMEOUT,
+        DECISION_TIMEOUT,
+    );
     log::line(format!("mochi PermissionRequest id={request_id}"));
     // J7.4: o pedido também vira cartão numerado no chat "Mensagem para você mesmo" (se ligado).
     crate::chat_proprio::on_request(&request_id, &payload);
@@ -813,7 +899,9 @@ pub(crate) fn answer_with_outcome(
     request_id: &str,
     decision: &str,
 ) -> Option<AnswerOutcome> {
-    let outcome = app.state::<Pending>().answer_request(request_id, decision)?;
+    let outcome = app
+        .state::<Pending>()
+        .answer_request(request_id, decision)?;
     crate::chat_proprio::on_closed(request_id);
     clear_toast(app, request_id);
     let _ = app.emit_to(WINDOW_LABEL, "approval-decided", request_id);
@@ -829,7 +917,11 @@ pub fn answer(app: &AppHandle, request_id: &str, decision: &str) -> bool {
 /// Called when an option is picked for a question Claude Code asked. `answers`
 /// maps each question's text to the chosen label, which is the shape
 /// AskUserQuestion takes them in.
-pub fn answer_question(app: &AppHandle, request_id: &str, answers: &HashMap<String, serde_json::Value>) {
+pub fn answer_question(
+    app: &AppHandle,
+    request_id: &str,
+    answers: &HashMap<String, serde_json::Value>,
+) {
     log::line(format!("decision id={request_id} answered a question"));
     // One line: the relay reads up to the first newline.
     let line = json!({ "answers": answers }).to_string();
@@ -845,7 +937,11 @@ mod tests {
     impl Relay for tokio::io::DuplexStream {}
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     /// The card's fast exit: the relay hanging up (Claude Code ended it because
@@ -855,10 +951,12 @@ mod tests {
     fn a_relay_that_hangs_up_is_seen_at_once() {
         block_on(async {
             let (mut ours, theirs) = tokio::io::duplex(64);
-            let waiting = tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await;
+            let waiting =
+                tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await;
             assert!(waiting.is_err(), "a live relay must not count as gone");
             drop(theirs);
-            let gone = tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await;
+            let gone =
+                tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await;
             assert!(gone.is_ok(), "a closed relay must be seen within the poll");
         });
     }
@@ -900,7 +998,8 @@ mod tests {
             assert_eq!(rx_high.recv().await, Some(Reply::Decision("allow".into())));
 
             // Hooks externos também normalizam "always" para "allow".
-            let mut rx_ext = pending.insert_external_for_test("ext-1".into(), Duration::from_secs(5));
+            let mut rx_ext =
+                pending.insert_external_for_test("ext-1".into(), Duration::from_secs(5));
             assert!(!pending.is_mochi_allow_always("ext-1"));
             assert_eq!(
                 pending.answer_request("ext-1", "always"),
@@ -914,7 +1013,8 @@ mod tests {
     fn remove_mochi_only_removes_mochi_requests_and_closes_channel() {
         block_on(async {
             let pending = Pending::default();
-            let mut rx_ext = pending.insert_external_for_test("ext-2".into(), Duration::from_secs(5));
+            let mut rx_ext =
+                pending.insert_external_for_test("ext-2".into(), Duration::from_secs(5));
             let mut rx_mochi = pending.insert_mochi(
                 "m-cancel".into(),
                 false,
@@ -937,7 +1037,8 @@ mod tests {
         let uso = crate::uso_agentes::UsoAgentes::default();
         let now = 1_800_000_000_000;
         let hook = |payload: &Value, event: &str, at: i64| {
-            crate::uso_agentes::note_agent_hook_with(Some(&uso), payload, event, at).duplicate_or_stale
+            crate::uso_agentes::note_agent_hook_with(Some(&uso), payload, event, at)
+                .duplicate_or_stale
         };
 
         // 1. Stop de sucesso legítimo emite para a ilha; a reentrega não.
@@ -974,7 +1075,11 @@ mod tests {
     fn claude_codex_and_cursor_dispatch_remain_unchanged() {
         let uso = crate::uso_agentes::UsoAgentes::default();
         let now = 1_800_000_000_000;
-        for (agent, session) in [(None, "claude-sess"), (Some("codex"), "codex-sess"), (Some("cursor"), "cursor-sess")] {
+        for (agent, session) in [
+            (None, "claude-sess"),
+            (Some("codex"), "codex-sess"),
+            (Some("cursor"), "cursor-sess"),
+        ] {
             let mut payload = json!({"session_id": session, "executionNum": 1});
             if let Some(tag) = agent {
                 payload["coucou_agent"] = json!(tag);

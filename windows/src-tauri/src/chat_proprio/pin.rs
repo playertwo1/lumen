@@ -29,7 +29,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 /// `v1:iterações:sal:hash` (hexadecimal).
@@ -39,7 +42,9 @@ pub fn hash(pin: &str, iterations: u32) -> Result<String, String> {
     }
     let n = NonZeroU32::new(iterations).ok_or("iterações inválidas")?;
     let mut salt = [0u8; SALT_LEN];
-    SystemRandom::new().fill(&mut salt).map_err(|_| "sem aleatoriedade do sistema".to_string())?;
+    SystemRandom::new()
+        .fill(&mut salt)
+        .map_err(|_| "sem aleatoriedade do sistema".to_string())?;
     let mut out = [0u8; OUT_LEN];
     pbkdf2::derive(ALGO, n, &salt, pin.as_bytes(), &mut out);
     Ok(format!("v1:{iterations}:{}:{}", hex(&salt), hex(&out)))
@@ -51,9 +56,21 @@ pub fn verify(record: &str, pin: &str) -> bool {
         return false;
     }
     let mut parts = record.split(':');
-    let (Some("v1"), Some(iter), Some(salt), Some(hashed), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
-    let Some(n) = iter.parse::<u32>().ok().and_then(NonZeroU32::new) else { return false };
-    let (Some(salt), Some(hashed)) = (unhex(salt), unhex(hashed)) else { return false };
+    let (Some("v1"), Some(iter), Some(salt), Some(hashed), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let Some(n) = iter.parse::<u32>().ok().and_then(NonZeroU32::new) else {
+        return false;
+    };
+    let (Some(salt), Some(hashed)) = (unhex(salt), unhex(hashed)) else {
+        return false;
+    };
     pbkdf2::verify(ALGO, n, &salt, pin.as_bytes(), &hashed).is_ok()
 }
 
@@ -90,7 +107,9 @@ pub fn check(v: &mut dyn Vault, pin: &str) -> Check {
     if locked {
         return Check::Locked;
     }
-    let Some(record) = v.hash() else { return Check::NoPin };
+    let Some(record) = v.hash() else {
+        return Check::NoPin;
+    };
     if verify(&record, pin) {
         if fails > 0 {
             let _ = v.set_lock(0, false);
@@ -104,7 +123,9 @@ pub fn check(v: &mut dyn Vault, pin: &str) -> Check {
         return Check::Locked;
     }
     let _ = v.set_lock(fails, false);
-    Check::Wrong { left: MAX_FAILS - fails }
+    Check::Wrong {
+        left: MAX_FAILS - fails,
+    }
 }
 
 /// Cria ou troca o PIN (só nos Ajustes do PC). Zera erros e desbloqueia.

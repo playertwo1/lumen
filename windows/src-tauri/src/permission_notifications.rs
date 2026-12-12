@@ -342,7 +342,9 @@ fn run(
                 // Substitui qualquer toast anterior da mesma janela/provedor na Central de Ações.
                 let stale: Vec<_> = active_plans
                     .iter()
-                    .filter(|(_, entry)| entry.provider == provider && entry.window_key == window_key)
+                    .filter(|(_, entry)| {
+                        entry.provider == provider && entry.window_key == window_key
+                    })
                     .map(|(token, _)| token.clone())
                     .collect();
                 for token in stale {
@@ -642,7 +644,9 @@ fn remove_aviso_history(token: &str) {
 
 /// O clique no toast de aviso vale uma vez, só com o token do toast atual e dentro da validade.
 fn take_aviso(active_avisos: &mut HashMap<String, Instant>, token: &str, now: Instant) -> bool {
-    active_avisos.remove(token).is_some_and(|expires_at| expires_at > now)
+    active_avisos
+        .remove(token)
+        .is_some_and(|expires_at| expires_at > now)
 }
 
 fn activate(
@@ -1121,26 +1125,56 @@ mod tests {
     /// Dois pedidos abertos ao mesmo tempo, cada um com o seu toast.
     fn two_requests() -> HashMap<String, Action> {
         HashMap::from([
-            ("1111aaaa00000001".to_owned(), live("synthetic-request-1", 30)),
-            ("2222bbbb00000002".to_owned(), live("synthetic-request-2", 30)),
+            (
+                "1111aaaa00000001".to_owned(),
+                live("synthetic-request-1", 30),
+            ),
+            (
+                "2222bbbb00000002".to_owned(),
+                live("synthetic-request-2", 30),
+            ),
         ])
     }
 
     #[test]
     fn deny_decides_only_its_own_request_and_the_other_toast_stays_live() {
         let mut active = two_requests();
-        let decision = decide_permission(&mut active, "2222bbbb00000002", ActionKind::Deny, Instant::now(), &|_| true);
-        assert_eq!(decision, Some(PermissionDecision::Deny("synthetic-request-2".into())));
-        assert!(active.contains_key("1111aaaa00000001"), "o outro pedido não foi tocado");
+        let decision = decide_permission(
+            &mut active,
+            "2222bbbb00000002",
+            ActionKind::Deny,
+            Instant::now(),
+            &|_| true,
+        );
+        assert_eq!(
+            decision,
+            Some(PermissionDecision::Deny("synthetic-request-2".into()))
+        );
+        assert!(
+            active.contains_key("1111aaaa00000001"),
+            "o outro pedido não foi tocado"
+        );
         assert!(!active.contains_key("2222bbbb00000002"));
     }
 
     #[test]
     fn allow_opens_the_right_card_and_decides_nothing() {
         let mut active = two_requests();
-        let decision = decide_permission(&mut active, "1111aaaa00000001", ActionKind::Review, Instant::now(), &|_| true);
-        assert_eq!(decision, Some(PermissionDecision::Open("synthetic-request-1".into())));
-        assert!(!matches!(decision, Some(PermissionDecision::Deny(_))), "Permitir nunca nega nem aprova sozinho");
+        let decision = decide_permission(
+            &mut active,
+            "1111aaaa00000001",
+            ActionKind::Review,
+            Instant::now(),
+            &|_| true,
+        );
+        assert_eq!(
+            decision,
+            Some(PermissionDecision::Open("synthetic-request-1".into()))
+        );
+        assert!(
+            !matches!(decision, Some(PermissionDecision::Deny(_))),
+            "Permitir nunca nega nem aprova sozinho"
+        );
         assert!(active.contains_key("2222bbbb00000002"));
     }
 
@@ -1150,16 +1184,62 @@ mod tests {
         let mut active = two_requests();
         assert_eq!(active.len(), 2);
         // Expirar: o clique depois da validade não decide.
-        active.insert("3333cccc00000003".to_owned(), live("synthetic-request-3", 0));
+        active.insert(
+            "3333cccc00000003".to_owned(),
+            live("synthetic-request-3", 0),
+        );
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(decide_permission(&mut active, "3333cccc00000003", ActionKind::Deny, Instant::now(), &|_| true), None);
+        assert_eq!(
+            decide_permission(
+                &mut active,
+                "3333cccc00000003",
+                ActionKind::Deny,
+                Instant::now(),
+                &|_| true
+            ),
+            None
+        );
         // O mesmo token duas vezes: só a primeira vale.
-        assert!(decide_permission(&mut active, "1111aaaa00000001", ActionKind::Deny, Instant::now(), &|_| true).is_some());
-        assert_eq!(decide_permission(&mut active, "1111aaaa00000001", ActionKind::Deny, Instant::now(), &|_| true), None);
+        assert!(decide_permission(
+            &mut active,
+            "1111aaaa00000001",
+            ActionKind::Deny,
+            Instant::now(),
+            &|_| true
+        )
+        .is_some());
+        assert_eq!(
+            decide_permission(
+                &mut active,
+                "1111aaaa00000001",
+                ActionKind::Deny,
+                Instant::now(),
+                &|_| true
+            ),
+            None
+        );
         // Token que o Lumen não emitiu.
-        assert_eq!(decide_permission(&mut active, "ffffffff0000ffff", ActionKind::Deny, Instant::now(), &|_| true), None);
+        assert_eq!(
+            decide_permission(
+                &mut active,
+                "ffffffff0000ffff",
+                ActionKind::Deny,
+                Instant::now(),
+                &|_| true
+            ),
+            None
+        );
         // Pedido que já foi decidido em outro lugar (a ilha, o celular): o clique atrasado não faz nada.
-        assert_eq!(decide_permission(&mut active, "2222bbbb00000002", ActionKind::Deny, Instant::now(), &|_| false), None);
+        assert_eq!(
+            decide_permission(
+                &mut active,
+                "2222bbbb00000002",
+                ActionKind::Deny,
+                Instant::now(),
+                &|_| false
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1168,22 +1248,46 @@ mod tests {
         let xml = build_aviso_toast_xml(token, "Aviso do <Lumen>", "2 avisos & mais");
         assert!(xml.contains(r#"launch="aviso:abcdef120000000b:open""#));
         assert!(xml.contains("Aviso do &lt;Lumen&gt;") && xml.contains("2 avisos &amp; mais"));
-        assert_eq!(parse_aviso_activation(AUMID, &format!("aviso:{token}:open")), Some(token));
-        assert_eq!(parse_aviso_activation(AUMID, &format!("aviso:{token}:deny")), None);
-        assert_eq!(parse_aviso_activation("other.app", &format!("aviso:{token}:open")), None);
+        assert_eq!(
+            parse_aviso_activation(AUMID, &format!("aviso:{token}:open")),
+            Some(token)
+        );
+        assert_eq!(
+            parse_aviso_activation(AUMID, &format!("aviso:{token}:deny")),
+            None
+        );
+        assert_eq!(
+            parse_aviso_activation("other.app", &format!("aviso:{token}:open")),
+            None
+        );
         assert_eq!(parse_aviso_activation(AUMID, "aviso:curto:open"), None);
         // O aviso não se confunde com o de plano nem com o de permissão.
-        assert_eq!(parse_plan_activation(AUMID, &format!("aviso:{token}:open")), None);
-        assert_eq!(parse_activation(AUMID, &format!("aviso:{token}:open")), None);
+        assert_eq!(
+            parse_plan_activation(AUMID, &format!("aviso:{token}:open")),
+            None
+        );
+        assert_eq!(
+            parse_activation(AUMID, &format!("aviso:{token}:open")),
+            None
+        );
     }
 
     #[test]
     fn an_aviso_click_is_taken_once_and_only_while_valid() {
         let now = Instant::now();
-        let mut active = HashMap::from([("abcdef120000000b".to_owned(), now + Duration::from_secs(60)), ("abcdef120000000c".to_owned(), now)]);
+        let mut active = HashMap::from([
+            ("abcdef120000000b".to_owned(), now + Duration::from_secs(60)),
+            ("abcdef120000000c".to_owned(), now),
+        ]);
         assert!(take_aviso(&mut active, "abcdef120000000b", now));
-        assert!(!take_aviso(&mut active, "abcdef120000000b", now), "uma vez só");
-        assert!(!take_aviso(&mut active, "abcdef120000000c", now), "expirado");
+        assert!(
+            !take_aviso(&mut active, "abcdef120000000b", now),
+            "uma vez só"
+        );
+        assert!(
+            !take_aviso(&mut active, "abcdef120000000c", now),
+            "expirado"
+        );
         assert!(!take_aviso(&mut active, "naoexiste00000000", now));
     }
 

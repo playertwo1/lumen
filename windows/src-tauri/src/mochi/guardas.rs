@@ -35,8 +35,12 @@ fn reparar_no(schema: &Value, valor: &Value) -> Value {
         Value::String(s) => {
             let t = s.trim();
             match schema.get("type").and_then(Value::as_str) {
-                Some("integer") => numero_trivial(t, false).unwrap_or_else(|| Value::String(t.to_string())),
-                Some("number") => numero_trivial(t, true).unwrap_or_else(|| Value::String(t.to_string())),
+                Some("integer") => {
+                    numero_trivial(t, false).unwrap_or_else(|| Value::String(t.to_string()))
+                }
+                Some("number") => {
+                    numero_trivial(t, true).unwrap_or_else(|| Value::String(t.to_string()))
+                }
                 Some("string") => Value::String(t.to_string()),
                 _ => valor.clone(),
             }
@@ -68,14 +72,24 @@ fn numero_trivial(texto: &str, decimal: bool) -> Option<Value> {
     if corpo.is_empty() || !corpo.bytes().all(|b| b.is_ascii_digit()) {
         if decimal {
             let partes: Vec<&str> = corpo.split('.').collect();
-            let ok = partes.len() == 2 && partes.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+            let ok = partes.len() == 2
+                && partes
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
             if ok {
-                return sem_percentual.parse::<f64>().ok().and_then(Number::from_f64).map(Value::Number);
+                return sem_percentual
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(Number::from_f64)
+                    .map(Value::Number);
             }
         }
         return None;
     }
-    sem_percentual.parse::<i64>().ok().map(|n| Value::Number(n.into()))
+    sem_percentual
+        .parse::<i64>()
+        .ok()
+        .map(|n| Value::Number(n.into()))
 }
 
 // ── Chamada repetida e resultados iguais ──────────────────────────────────────
@@ -88,11 +102,20 @@ pub fn canonico(valor: &Value) -> String {
             chaves.sort();
             let partes: Vec<String> = chaves
                 .into_iter()
-                .map(|k| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), canonico(&mapa[k])))
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap_or_default(),
+                        canonico(&mapa[k])
+                    )
+                })
                 .collect();
             format!("{{{}}}", partes.join(","))
         }
-        Value::Array(itens) => format!("[{}]", itens.iter().map(canonico).collect::<Vec<_>>().join(",")),
+        Value::Array(itens) => format!(
+            "[{}]",
+            itens.iter().map(canonico).collect::<Vec<_>>().join(",")
+        ),
         outro => serde_json::to_string(outro).unwrap_or_default(),
     }
 }
@@ -185,7 +208,14 @@ pub struct Prazo {
 
 impl Prazo {
     pub fn novo(total: Duration) -> Self {
-        Self { total, estado: Mutex::new(EstadoPrazo { inicio: Instant::now(), pausado_desde: None, pausado: Duration::ZERO }) }
+        Self {
+            total,
+            estado: Mutex::new(EstadoPrazo {
+                inicio: Instant::now(),
+                pausado_desde: None,
+                pausado: Duration::ZERO,
+            }),
+        }
     }
 
     pub fn total(&self) -> Duration {
@@ -258,7 +288,10 @@ fn unicos(feitos: &[Feito], ok: bool) -> Vec<&str> {
 /// A resposta final de um turno que parou sozinho. Não usa modelo: sempre existe.
 pub fn relato_parada(parada: Parada, feitos: &[Feito]) -> String {
     let mut texto = match parada {
-        Parada::Prazo => format!("Não deu tempo: o limite de {} s por pedido acabou.", PRAZO_TURNO.as_secs()),
+        Parada::Prazo => format!(
+            "Não deu tempo: o limite de {} s por pedido acabou.",
+            PRAZO_TURNO.as_secs()
+        ),
         Parada::Iguais => format!("Parei: a mesma resposta voltou {MAX_IGUAIS} vezes seguidas."),
         Parada::Rodadas => format!("Parei: cheguei ao teto de {MAX_RODADAS_ROTINA} rodadas."),
     };
@@ -302,39 +335,87 @@ mod tests {
             let r = reparar_argumentos(&schema(), &json!({ "nivel": texto }));
             assert_eq!(r, json!({ "nivel": 20 }), "{texto:?}");
         }
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "nivel": "-5" })), json!({ "nivel": -5 }));
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "ganho": "2.5" })), json!({ "ganho": 2.5 }));
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "lista": ["1", "2%"] })), json!({ "lista": [1, 2] }));
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "nivel": "-5" })),
+            json!({ "nivel": -5 })
+        );
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "ganho": "2.5" })),
+            json!({ "ganho": 2.5 })
+        );
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "lista": ["1", "2%"] })),
+            json!({ "lista": [1, 2] })
+        );
     }
 
     #[test]
     fn only_the_trivial_is_repaired() {
         // Não é só um número: fica como veio (o schema recusa).
-        for texto in ["vinte", "20 por cento", "2,5", "20%%", "", "%", "1e3", "2.5"] {
+        for texto in [
+            "vinte",
+            "20 por cento",
+            "2,5",
+            "20%%",
+            "",
+            "%",
+            "1e3",
+            "2.5",
+        ] {
             let r = reparar_argumentos(&schema(), &json!({ "nivel": texto }));
             assert_eq!(r["nivel"], json!(texto.trim()), "{texto:?}");
         }
         // Texto onde o schema pede texto só perde os espaços das pontas; o enum não é adivinhado.
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "nome": "  Ana  ", "modo": " a " })), json!({ "nome": "Ana", "modo": "a" }));
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "nome": "  Ana  ", "modo": " a " })),
+            json!({ "nome": "Ana", "modo": "a" })
+        );
         // Número em texto onde o schema pede texto não vira número.
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "nome": "20%" })), json!({ "nome": "20%" }));
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "nome": "20%" })),
+            json!({ "nome": "20%" })
+        );
         // Chave fora do schema não é tocada.
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "extra": " 5 " })), json!({ "extra": " 5 " }));
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "extra": " 5 " })),
+            json!({ "extra": " 5 " })
+        );
     }
 
     #[test]
     fn a_missing_argument_stays_missing() {
         assert_eq!(reparar_argumentos(&schema(), &json!({})), json!({}));
-        assert_eq!(reparar_argumentos(&schema(), &json!({ "nome": "x" })), json!({ "nome": "x" }));
+        assert_eq!(
+            reparar_argumentos(&schema(), &json!({ "nome": "x" })),
+            json!({ "nome": "x" })
+        );
     }
 
     #[test]
     fn the_same_call_has_the_same_key_whatever_the_key_order() {
-        let a = chave_chamada("volume", &json!({ "nivel": 20, "modo": "x", "fundo": { "b": 1, "a": 2 } }));
-        let b = chave_chamada("volume", &json!({ "fundo": { "a": 2, "b": 1 }, "modo": "x", "nivel": 20 }));
+        let a = chave_chamada(
+            "volume",
+            &json!({ "nivel": 20, "modo": "x", "fundo": { "b": 1, "a": 2 } }),
+        );
+        let b = chave_chamada(
+            "volume",
+            &json!({ "fundo": { "a": 2, "b": 1 }, "modo": "x", "nivel": 20 }),
+        );
         assert_eq!(a, b);
-        assert_ne!(a, chave_chamada("volume", &json!({ "nivel": 21, "modo": "x", "fundo": { "b": 1, "a": 2 } })));
-        assert_ne!(a, chave_chamada("brilho", &json!({ "nivel": 20, "modo": "x", "fundo": { "b": 1, "a": 2 } })));
+        assert_ne!(
+            a,
+            chave_chamada(
+                "volume",
+                &json!({ "nivel": 21, "modo": "x", "fundo": { "b": 1, "a": 2 } })
+            )
+        );
+        assert_ne!(
+            a,
+            chave_chamada(
+                "brilho",
+                &json!({ "nivel": 20, "modo": "x", "fundo": { "b": 1, "a": 2 } })
+            )
+        );
     }
 
     #[test]
@@ -391,9 +472,18 @@ mod tests {
     #[test]
     fn the_final_report_says_what_was_done_and_what_is_missing() {
         let feitos = vec![
-            Feito { ferramenta: "apps".into(), ok: true },
-            Feito { ferramenta: "apps".into(), ok: true },
-            Feito { ferramenta: "janelas".into(), ok: false },
+            Feito {
+                ferramenta: "apps".into(),
+                ok: true,
+            },
+            Feito {
+                ferramenta: "apps".into(),
+                ok: true,
+            },
+            Feito {
+                ferramenta: "janelas".into(),
+                ok: false,
+            },
         ];
         let r = relato_parada(Parada::Prazo, &feitos);
         assert!(r.contains("Não deu tempo"), "{r}");

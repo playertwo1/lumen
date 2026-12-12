@@ -28,7 +28,12 @@ fn run_with_open_stdin(args: &[&str]) -> (String, Duration) {
         if let Some(status) = child.try_wait().expect("wait") {
             assert!(status.success(), "the relay must exit 0, got {status}");
             let mut out = String::new();
-            child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut out)
+                .unwrap();
             return (out, start.elapsed());
         }
         if start.elapsed() > LIMIT {

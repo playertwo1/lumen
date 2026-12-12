@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agenda::fontes::{AgendaEvent, SOURCE_ORBIT};
-use crate::tasks::model::{civil_from_days, days_from_civil, parse_date, parse_time, utc_ms_from_local, TODO_TIME_ZONE};
+use crate::tasks::model::{
+    civil_from_days, days_from_civil, parse_date, parse_time, utc_ms_from_local, TODO_TIME_ZONE,
+};
 
 /// O prefixo do id de cartão do Orbit; os de conversa são só hexadecimal e os de e-mail são `mail-`.
 pub const ID_PREFIX: &str = "orbit-";
@@ -53,7 +55,12 @@ pub struct Item {
 pub fn parse_items(text: &str) -> Option<Vec<Item>> {
     let value: Value = serde_json::from_str(text).ok()?;
     let list = value.as_array()?;
-    Some(list.iter().filter_map(|v| serde_json::from_value::<Item>(v.clone()).ok()).filter(|i| i.id > 0).collect())
+    Some(
+        list.iter()
+            .filter_map(|v| serde_json::from_value::<Item>(v.clone()).ok())
+            .filter(|i| i.id > 0)
+            .collect(),
+    )
 }
 
 pub fn card_id(orbit_id: i64) -> String {
@@ -62,7 +69,10 @@ pub fn card_id(orbit_id: i64) -> String {
 
 /// O número do Orbit a partir do id do cartão.
 pub fn orbit_id(card: &str) -> Option<i64> {
-    card.strip_prefix(ID_PREFIX)?.parse().ok().filter(|n: &i64| *n > 0)
+    card.strip_prefix(ID_PREFIX)?
+        .parse()
+        .ok()
+        .filter(|n: &i64| *n > 0)
 }
 
 /// Os dias desde 1970 de uma data `aaaa-mm-dd` (ou do começo de um carimbo `aaaa-mm-dd…`).
@@ -78,7 +88,8 @@ fn days_of(text: &str) -> Option<i64> {
 pub fn column_of(item: &Item, today: &str) -> Option<&'static str> {
     match item.status.as_str() {
         "open" => {
-            let due_now = item.overdue || matches!((item.due_on.as_deref().and_then(days_of), days_of(today)), (Some(due), Some(now)) if due <= now);
+            let due_now = item.overdue
+                || matches!((item.due_on.as_deref().and_then(days_of), days_of(today)), (Some(due), Some(now)) if due <= now);
             Some(if due_now { "precisa" } else { "afazer" })
         }
         "done" => {
@@ -121,9 +132,17 @@ pub fn card_of(item: &Item, today: &str, token: String) -> Option<Card> {
         column,
         title: item.action.trim().to_string(),
         client_id: item.client_id.clone(),
-        client_name: item.client_name.clone().unwrap_or_default().trim().to_string(),
+        client_name: item
+            .client_name
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
         due_on: item.due_on.clone(),
-        due_time: item.due_time.clone().or_else(|| item.calendar.as_ref().and_then(|c| c.time.clone())),
+        due_time: item
+            .due_time
+            .clone()
+            .or_else(|| item.calendar.as_ref().and_then(|c| c.time.clone())),
         priority: item.priority.clone(),
         overdue: item.overdue,
         days_overdue: item.days_overdue.max(0),
@@ -139,13 +158,23 @@ pub fn cards(items: &[Item], today: &str, mut token_for: impl FnMut(&Item) -> St
     let mut out: Vec<(Card, Option<i64>)> = items
         .iter()
         .filter_map(|i| {
-            let token = if i.status == "open" { token_for(i) } else { String::new() };
+            let token = if i.status == "open" {
+                token_for(i)
+            } else {
+                String::new()
+            };
             card_of(i, today, token).map(|c| (c, i.due_on.as_deref().and_then(days_of)))
         })
         .collect();
     // Com data primeiro (a mais antiga antes), sem data depois; o desempate é o id.
-    out.sort_by(|(a, da), (b, db)| da.is_none().cmp(&db.is_none()).then(da.cmp(db)).then(a.orbit_id.cmp(&b.orbit_id)));
-    let mut per_column: std::collections::HashMap<&'static str, usize> = std::collections::HashMap::new();
+    out.sort_by(|(a, da), (b, db)| {
+        da.is_none()
+            .cmp(&db.is_none())
+            .then(da.cmp(db))
+            .then(a.orbit_id.cmp(&b.orbit_id))
+    });
+    let mut per_column: std::collections::HashMap<&'static str, usize> =
+        std::collections::HashMap::new();
     out.into_iter()
         .map(|(c, _)| c)
         .filter(|c| {
@@ -165,24 +194,52 @@ pub fn agenda_event(item: &Item) -> Option<AgendaEvent> {
     let (y, m, d) = parse_date(item.due_on.as_deref()?)?;
     let title = {
         let action = item.action.trim();
-        match item.client_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        match item
+            .client_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
             Some(name) => format!("{name} — {action}"),
             None => action.to_string(),
         }
     };
-    let time = item.calendar.as_ref().and_then(|c| c.time.as_deref()).or(item.due_time.as_deref()).and_then(parse_time);
+    let time = item
+        .calendar
+        .as_ref()
+        .and_then(|c| c.time.as_deref())
+        .or(item.due_time.as_deref())
+        .and_then(parse_time);
     let (start_ms, end_ms, all_day) = match time {
         Some((hh, mm)) => {
             let start = utc_ms_from_local(y, m, d, hh, mm, TODO_TIME_ZONE);
-            let minutes = item.calendar.as_ref().and_then(|c| c.duration_min).filter(|n| (5..=1440).contains(n)).unwrap_or(DEFAULT_MINUTES);
+            let minutes = item
+                .calendar
+                .as_ref()
+                .and_then(|c| c.duration_min)
+                .filter(|n| (5..=1440).contains(n))
+                .unwrap_or(DEFAULT_MINUTES);
             (start, start + minutes * 60_000, false)
         }
         None => {
             let (ny, nm, nd) = civil_from_days(days_from_civil(y, m, d) + 1);
-            (utc_ms_from_local(y, m, d, 0, 0, TODO_TIME_ZONE), utc_ms_from_local(ny, nm, nd, 0, 0, TODO_TIME_ZONE), true)
+            (
+                utc_ms_from_local(y, m, d, 0, 0, TODO_TIME_ZONE),
+                utc_ms_from_local(ny, nm, nd, 0, 0, TODO_TIME_ZONE),
+                true,
+            )
         }
     };
-    Some(AgendaEvent { id: card_id(item.id), source: SOURCE_ORBIT, title, start_ms, end_ms, all_day, tz: Some(TODO_TIME_ZONE.to_string()), link: None })
+    Some(AgendaEvent {
+        id: card_id(item.id),
+        source: SOURCE_ORBIT,
+        title,
+        start_ms,
+        end_ms,
+        all_day,
+        tz: Some(TODO_TIME_ZONE.to_string()),
+        link: None,
+    })
 }
 
 #[cfg(test)]
@@ -237,15 +294,26 @@ mod tests {
         let mut overdue = item(1, 1, "a", Some("2026-12-01"));
         overdue.overdue = true;
         assert_eq!(column_of(&overdue, TODAY), Some("precisa"));
-        assert_eq!(column_of(&item(2, 1, "b", Some("2026-12-05")), TODAY), Some("precisa"), "de hoje");
-        assert_eq!(column_of(&item(3, 1, "c", Some("2026-12-09")), TODAY), Some("afazer"));
+        assert_eq!(
+            column_of(&item(2, 1, "b", Some("2026-12-05")), TODAY),
+            Some("precisa"),
+            "de hoje"
+        );
+        assert_eq!(
+            column_of(&item(3, 1, "c", Some("2026-12-09")), TODAY),
+            Some("afazer")
+        );
         assert_eq!(column_of(&item(4, 1, "d", None), TODAY), Some("afazer"));
         let mut done = item(5, 2, "e", None);
         done.status = "done".into();
         done.closed_at = Some("2026-12-03 10:00:00".into());
         assert_eq!(column_of(&done, TODAY), Some("feito"));
         done.closed_at = Some("2026-11-20T10:00:00Z".into());
-        assert_eq!(column_of(&done, TODAY), None, "concluída há muito sai do quadro");
+        assert_eq!(
+            column_of(&done, TODAY),
+            None,
+            "concluída há muito sai do quadro"
+        );
         done.closed_at = None;
         assert_eq!(column_of(&done, TODAY), None);
         let mut cancelled = item(6, 1, "f", None);
@@ -258,7 +326,11 @@ mod tests {
         let mut done = item(2, 4, "feita", None);
         done.status = "done".into();
         done.closed_at = Some("2026-12-05".into());
-        let list = vec![item(1, 1, "aberta", Some("2026-12-07")), done, item(3, 0, "sem versão", None)];
+        let list = vec![
+            item(1, 1, "aberta", Some("2026-12-07")),
+            done,
+            item(3, 0, "sem versão", None),
+        ];
         let out = cards(&list, TODAY, |i| format!("tok-{}", i.id));
         let by = |id: i64| out.iter().find(|c| c.orbit_id == id).unwrap();
         assert!(by(1).can_complete && !by(1).done);
@@ -274,19 +346,29 @@ mod tests {
     #[test]
     fn agenda_events_use_the_time_the_length_and_the_owner_zone() {
         let mut timed = item(1, 1, "Reunião de alinhamento", Some("2026-12-08"));
-        timed.calendar = Some(Calendar { time: Some("14:00".into()), duration_min: Some(45) });
+        timed.calendar = Some(Calendar {
+            time: Some("14:00".into()),
+            duration_min: Some(45),
+        });
         let e = agenda_event(&timed).unwrap();
         assert_eq!(e.source, "orbit");
         assert!(!e.all_day);
         assert_eq!(e.end_ms - e.start_ms, 45 * 60_000);
-        assert_eq!(e.start_ms, utc_ms_from_local(2026, 12, 8, 14, 0, TODO_TIME_ZONE));
+        assert_eq!(
+            e.start_ms,
+            utc_ms_from_local(2026, 12, 8, 14, 0, TODO_TIME_ZONE)
+        );
         assert!(e.title.starts_with("Cliente Sintetico — "));
 
         let mut by_due_time = item(2, 1, "Ligar", Some("2026-12-08"));
         by_due_time.client_name = None;
         by_due_time.due_time = Some("09:30".into());
         let e = agenda_event(&by_due_time).unwrap();
-        assert_eq!(e.end_ms - e.start_ms, 30 * 60_000, "30 min quando falta a duração");
+        assert_eq!(
+            e.end_ms - e.start_ms,
+            30 * 60_000,
+            "30 min quando falta a duração"
+        );
         assert_eq!(e.title, "Ligar");
 
         let all_day = agenda_event(&item(3, 1, "Entregar", Some("2026-12-08"))).unwrap();

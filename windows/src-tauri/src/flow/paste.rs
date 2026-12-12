@@ -23,12 +23,19 @@ fn set_text(clipboard: &mut Clipboard, text: &str) -> Result<(), arboard::Error>
     #[cfg(windows)]
     {
         use arboard::SetExtWindows;
-        clipboard.set().exclude_from_history().exclude_from_cloud().text(text.to_string())
+        clipboard
+            .set()
+            .exclude_from_history()
+            .exclude_from_cloud()
+            .text(text.to_string())
     }
     #[cfg(target_os = "linux")]
     {
         use arboard::SetExtLinux;
-        clipboard.set().exclude_from_history().text(text.to_string())
+        clipboard
+            .set()
+            .exclude_from_history()
+            .text(text.to_string())
     }
 }
 
@@ -138,7 +145,13 @@ pub enum Restore {
 /// Puts `text` on the clipboard and pastes it once, in the app that was in
 /// front (`target`) when the dictation started. The user's clipboard is put
 /// back after a sent paste, unless it changed meanwhile or cannot be restored.
-pub fn deliver<E: Env>(env: &mut E, text: &str, shift: bool, target: Option<&str>, window: Option<u64>) -> Delivery {
+pub fn deliver<E: Env>(
+    env: &mut E,
+    text: &str,
+    shift: bool,
+    target: Option<&str>,
+    window: Option<u64>,
+) -> Delivery {
     deliver_ex(env, text, shift, target, window, false).0
 }
 
@@ -194,7 +207,14 @@ pub fn deliver_ex<E: Env>(
     if keep_dictated {
         env.note(&format!("paste timing: keys released after {released_after} ms, keeping dictated text, front_changed={front_changed}, target={target_kind}"));
         // An image or files that were there are gone either way: say so, never claim otherwise.
-        return (Delivery::Sent, if saved == Saved::Other { Restore::Unsupported } else { Restore::KeptDictated });
+        return (
+            Delivery::Sent,
+            if saved == Saved::Other {
+                Restore::Unsupported
+            } else {
+                Restore::KeptDictated
+            },
+        );
     }
     env.sleep(RESTORE_DELAY_MS);
     let still_ours = env.current_text().as_deref() == Some(text);
@@ -203,7 +223,11 @@ pub fn deliver_ex<E: Env>(
     if !still_ours {
         return (Delivery::Sent, Restore::UserCopyKept);
     }
-    let restore = if saved == Saved::Other { Restore::Unsupported } else { Restore::Restored };
+    let restore = if saved == Saved::Other {
+        Restore::Unsupported
+    } else {
+        Restore::Restored
+    };
     put_back(env, saved);
     (Delivery::Sent, restore)
 }
@@ -309,27 +333,61 @@ mod tests {
     }
     impl Fake {
         fn new() -> Self {
-            Fake { clip: Some("antigo".into()), other: false, released: true, front: Some("chrome".into()), window: Some(7), send_ok: true, set_ok: true, user_copy: None, log: vec![], cancel_from_call: None, calls: 0 }
+            Fake {
+                clip: Some("antigo".into()),
+                other: false,
+                released: true,
+                front: Some("chrome".into()),
+                window: Some(7),
+                send_ok: true,
+                set_ok: true,
+                user_copy: None,
+                log: vec![],
+                cancel_from_call: None,
+                calls: 0,
+            }
         }
     }
     impl Env for Fake {
         fn save_clipboard(&mut self) -> Saved {
-            if self.other { Saved::Other } else { self.clip.clone().map_or(Saved::Empty, Saved::Text) }
+            if self.other {
+                Saved::Other
+            } else {
+                self.clip.clone().map_or(Saved::Empty, Saved::Text)
+            }
         }
-        fn current_text(&mut self) -> Option<String> { self.clip.clone() }
+        fn current_text(&mut self) -> Option<String> {
+            self.clip.clone()
+        }
         fn set_text(&mut self, t: &str) -> bool {
-            if !self.set_ok { return false; }
+            if !self.set_ok {
+                return false;
+            }
             self.log.push(format!("set:{t}"));
             self.clip = Some(t.into());
             true
         }
-        fn clear(&mut self) -> bool { self.log.push("clear".into()); self.clip = None; true }
-        fn wait_released(&mut self) -> bool { self.released }
-        fn front_id(&mut self) -> Option<String> { self.front.clone() }
-        fn front_window(&mut self) -> Option<u64> { self.window }
+        fn clear(&mut self) -> bool {
+            self.log.push("clear".into());
+            self.clip = None;
+            true
+        }
+        fn wait_released(&mut self) -> bool {
+            self.released
+        }
+        fn front_id(&mut self) -> Option<String> {
+            self.front.clone()
+        }
+        fn front_window(&mut self) -> Option<u64> {
+            self.window
+        }
         fn send_paste(&mut self, shift: bool) -> Result<(), String> {
             self.log.push(format!("paste:{shift}"));
-            if self.send_ok { Ok(()) } else { Err("no".into()) }
+            if self.send_ok {
+                Ok(())
+            } else {
+                Err("no".into())
+            }
         }
         fn cancelled(&mut self) -> bool {
             self.calls += 1;
@@ -337,7 +395,9 @@ mod tests {
         }
         fn sleep(&mut self, ms: u64) {
             if ms == RESTORE_DELAY_MS {
-                if let Some(c) = self.user_copy.take() { self.clip = Some(c); }
+                if let Some(c) = self.user_copy.take() {
+                    self.clip = Some(c);
+                }
             }
         }
     }
@@ -347,7 +407,10 @@ mod tests {
     fn cancelled_before_anything_touches_nothing() {
         let mut f = Fake::new();
         f.cancel_from_call = Some(1); // ASR finished after the user cancelled
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Cancelled, Restore::NotApplicable));
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
         assert!(f.log.is_empty());
         assert_eq!(f.clip.as_deref(), Some("antigo"));
     }
@@ -356,7 +419,10 @@ mod tests {
     fn cancelled_just_before_the_keystroke_sends_nothing_and_puts_the_old_text_back() {
         let mut f = Fake::new();
         f.cancel_from_call = Some(2);
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false).0, Delivery::Cancelled);
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false).0,
+            Delivery::Cancelled
+        );
         assert_eq!(f.log, ["set:x", "set:antigo"]);
         assert_eq!(f.clip.as_deref(), Some("antigo"));
     }
@@ -364,14 +430,20 @@ mod tests {
     #[test]
     fn default_choice_restores_the_previous_text() {
         let mut f = Fake::new();
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Sent, Restore::Restored));
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false),
+            (Delivery::Sent, Restore::Restored)
+        );
         assert_eq!(f.clip.as_deref(), Some("antigo"));
     }
 
     #[test]
     fn keeping_the_dictated_text_leaves_it_on_the_clipboard() {
         let mut f = Fake::new();
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, true), (Delivery::Sent, Restore::KeptDictated));
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, true),
+            (Delivery::Sent, Restore::KeptDictated)
+        );
         assert_eq!(f.log, ["set:x", "paste:false"]);
         assert_eq!(f.clip.as_deref(), Some("x"));
     }
@@ -380,7 +452,10 @@ mod tests {
     fn a_new_copy_by_the_user_is_never_overwritten() {
         let mut f = Fake::new();
         f.user_copy = Some("novo".into());
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, false), (Delivery::Sent, Restore::UserCopyKept));
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false),
+            (Delivery::Sent, Restore::UserCopyKept)
+        );
         assert_eq!(f.clip.as_deref(), Some("novo"));
     }
 
@@ -389,7 +464,10 @@ mod tests {
         for keep in [false, true] {
             let mut f = Fake::new();
             f.other = true;
-            assert_eq!(deliver_ex(&mut f, "x", false, None, None, keep), (Delivery::Sent, Restore::Unsupported));
+            assert_eq!(
+                deliver_ex(&mut f, "x", false, None, None, keep),
+                (Delivery::Sent, Restore::Unsupported)
+            );
         }
     }
 
@@ -398,10 +476,16 @@ mod tests {
         for keep in [false, true] {
             let mut f = Fake::new();
             f.front = Some("notepad".into());
-            assert_eq!(deliver_ex(&mut f, "x", false, Some("chrome"), None, keep), (Delivery::WindowChanged, Restore::NotApplicable));
+            assert_eq!(
+                deliver_ex(&mut f, "x", false, Some("chrome"), None, keep),
+                (Delivery::WindowChanged, Restore::NotApplicable)
+            );
             let mut f = Fake::new();
             f.send_ok = false;
-            assert_eq!(deliver_ex(&mut f, "x", false, None, None, keep), (Delivery::KeystrokeFailed, Restore::NotApplicable));
+            assert_eq!(
+                deliver_ex(&mut f, "x", false, None, None, keep),
+                (Delivery::KeystrokeFailed, Restore::NotApplicable)
+            );
             assert_eq!(f.clip.as_deref(), Some("x")); // the words stay for a manual Ctrl+V
         }
     }
@@ -409,17 +493,24 @@ mod tests {
     #[test]
     fn an_old_profile_keeps_the_current_behaviour() {
         // A profile saved before the new fields: Esc, and the previous text restored.
-        let prefs: crate::flow::store::Prefs = serde_json::from_str(r#"{"enabled":true,"key":"left_alt"}"#).unwrap();
+        let prefs: crate::flow::store::Prefs =
+            serde_json::from_str(r#"{"enabled":true,"key":"left_alt"}"#).unwrap();
         assert_eq!(prefs.cancel_key, "Escape");
         assert!(!prefs.keep_dictated_copied);
         let mut f = Fake::new();
-        assert_eq!(deliver_ex(&mut f, "x", false, None, None, prefs.keep_dictated_copied).1, Restore::Restored);
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, prefs.keep_dictated_copied).1,
+            Restore::Restored
+        );
     }
 
     #[test]
     fn sends_once_and_restores_previous_text() {
         let mut f = Fake::new();
-        assert_eq!(deliver(&mut f, "olá ação", false, Some("chrome"), None), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "olá ação", false, Some("chrome"), None),
+            Delivery::Sent
+        );
         assert_eq!(f.log, ["set:olá ação", "paste:false", "set:antigo"]);
         assert_eq!(f.clip.as_deref(), Some("antigo"));
     }
@@ -453,7 +544,10 @@ mod tests {
     fn held_modifier_sends_nothing_and_keeps_words_on_clipboard() {
         let mut f = Fake::new();
         f.released = false;
-        assert_eq!(deliver(&mut f, "x", false, None, None), Delivery::ModifierHeld);
+        assert_eq!(
+            deliver(&mut f, "x", false, None, None),
+            Delivery::ModifierHeld
+        );
         assert_eq!(f.log, ["set:x"]);
         assert_eq!(f.clip.as_deref(), Some("x"));
     }
@@ -462,7 +556,10 @@ mod tests {
     fn changed_window_sends_nothing_and_keeps_words() {
         let mut f = Fake::new();
         f.front = Some("notepad".into());
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), None), Delivery::WindowChanged);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), None),
+            Delivery::WindowChanged
+        );
         assert_eq!(f.log, ["set:x"]);
         assert_eq!(f.clip.as_deref(), Some("x"));
     }
@@ -470,7 +567,10 @@ mod tests {
     #[test]
     fn same_app_and_same_window_sends() {
         let mut f = Fake::new();
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), Some(7)), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            Delivery::Sent
+        );
         assert_eq!(f.log, ["set:x", "paste:false", "set:antigo"]);
     }
 
@@ -478,7 +578,10 @@ mod tests {
     fn same_app_but_another_window_keeps_words_and_sends_nothing() {
         let mut f = Fake::new();
         f.window = Some(8);
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), Some(7)), Delivery::WindowChanged);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            Delivery::WindowChanged
+        );
         assert_eq!(f.log, ["set:x"]);
         assert_eq!(f.clip.as_deref(), Some("x"));
     }
@@ -487,7 +590,10 @@ mod tests {
     fn another_app_is_changed_even_if_the_window_number_matches() {
         let mut f = Fake::new();
         f.front = Some("notepad".into());
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), Some(7)), Delivery::WindowChanged);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            Delivery::WindowChanged
+        );
     }
 
     #[test]
@@ -501,21 +607,30 @@ mod tests {
     fn unknown_window_at_start_keeps_the_program_only_check() {
         let mut f = Fake::new();
         f.window = Some(99);
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), None), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), None),
+            Delivery::Sent
+        );
     }
 
     #[test]
     fn no_front_window_counts_as_changed() {
         let mut f = Fake::new();
         f.front = None;
-        assert_eq!(deliver(&mut f, "x", false, Some("chrome"), None), Delivery::WindowChanged);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), None),
+            Delivery::WindowChanged
+        );
     }
 
     #[test]
     fn refused_keystroke_keeps_words_and_does_not_restore() {
         let mut f = Fake::new();
         f.send_ok = false;
-        assert_eq!(deliver(&mut f, "x", false, None, None), Delivery::KeystrokeFailed);
+        assert_eq!(
+            deliver(&mut f, "x", false, None, None),
+            Delivery::KeystrokeFailed
+        );
         assert_eq!(f.clip.as_deref(), Some("x"));
     }
 
@@ -523,7 +638,10 @@ mod tests {
     fn clipboard_refusal_sends_nothing() {
         let mut f = Fake::new();
         f.set_ok = false;
-        assert_eq!(deliver(&mut f, "x", false, None, None), Delivery::ClipboardFailed);
+        assert_eq!(
+            deliver(&mut f, "x", false, None, None),
+            Delivery::ClipboardFailed
+        );
         assert!(f.log.is_empty());
     }
 
@@ -534,7 +652,10 @@ mod tests {
         assert_eq!(classify(na(), || true), Saved::Other);
         assert_eq!(classify(Ok(String::new()), || true), Saved::Empty);
         assert_eq!(classify(Ok("a".into()), || true), Saved::Text("a".into()));
-        assert_eq!(classify(Err(arboard::Error::ClipboardOccupied), || false), Saved::Other);
+        assert_eq!(
+            classify(Err(arboard::Error::ClipboardOccupied), || false),
+            Saved::Other
+        );
     }
 
     // ── Real clipboard (Windows, `cargo test -- --include-ignored`) ──────────
@@ -550,7 +671,10 @@ mod tests {
         /// Runs `body` with the real clipboard, then restores the original text.
         fn with_original_restored(body: impl FnOnce(&mut SystemEnv<'static>)) {
             let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            let mut env = SystemEnv { keys: &[], cancelled: None };
+            let mut env = SystemEnv {
+                keys: &[],
+                cancelled: None,
+            };
             let original = env.save_clipboard();
             if original == Saved::Other {
                 eprintln!("clipboard holds non-text content: test skipped to keep it");
@@ -568,7 +692,10 @@ mod tests {
         fn text_is_saved_replaced_and_restored() {
             with_original_restored(|env| {
                 assert!(env.set_text("texto sintético ação"));
-                assert_eq!(env.save_clipboard(), Saved::Text("texto sintético ação".into()));
+                assert_eq!(
+                    env.save_clipboard(),
+                    Saved::Text("texto sintético ação".into())
+                );
                 assert!(env.set_text("ditado sintético"));
                 assert_eq!(env.current_text().as_deref(), Some("ditado sintético"));
                 assert!(env.set_text("texto sintético ação"));

@@ -217,7 +217,8 @@ pub(crate) async fn step(
     history: &[Value],
     user: &Value,
 ) -> Result<String, String> {
-    let endpoint = reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
+    let endpoint =
+        reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
     let stream_client = net::client(&endpoint, STREAM_TIMEOUT)
         .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())?;
     let meta_client = http_client()?;
@@ -261,7 +262,8 @@ pub async fn send_with(
     context: Option<ChatContext>,
     on_delta: impl FnMut(String),
 ) -> Result<ChatReply, String> {
-    let endpoint = reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
+    let endpoint =
+        reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
     let stream_client = net::client(&endpoint, STREAM_TIMEOUT)
         .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())?;
     let meta_client = http_client()?;
@@ -288,7 +290,8 @@ pub async fn complete_oneshot(
     user: &str,
     timeout: Duration,
 ) -> Result<String, String> {
-    let endpoint = reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
+    let endpoint =
+        reqwest::Url::parse(RESPONSES_URL).map_err(|_| "Endereço do ChatGPT inválido.")?;
     let stream_client = net::client(&endpoint, timeout)
         .map_err(|_| "Não foi possível preparar a conexão segura.".to_string())?;
     let meta_client = http_client()?;
@@ -1268,22 +1271,28 @@ struct ActiveSession {
 
 fn read_active_session(store: &impl CredentialStore) -> Result<ActiveSession, String> {
     let index = read_index(store)?;
-    let profile_id = index
-        .active
-        .ok_or_else(|| "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string())?;
-    let profile = read_profile(store, &profile_id)?
-        .ok_or_else(|| "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string())?;
+    let profile_id = index.active.ok_or_else(|| {
+        "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string()
+    })?;
+    let profile = read_profile(store, &profile_id)?.ok_or_else(|| {
+        "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string()
+    })?;
     let generation = profile
         .generation
         .clone()
         .filter(|_| profile.plan_enabled)
-        .ok_or_else(|| "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string())?;
-    let access = read_token(store, &profile_id, &generation, "access")?
-        .ok_or_else(|| "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string())?;
-    let refresh = read_token(store, &profile_id, &generation, "refresh")?
-        .ok_or_else(|| "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string())?;
-    let id = read_token(store, &profile_id, &generation, "id")?
-        .ok_or_else(|| "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string())?;
+        .ok_or_else(|| {
+            "Conecte uma conta ChatGPT com acesso ao plano em Configurações.".to_string()
+        })?;
+    let access = read_token(store, &profile_id, &generation, "access")?.ok_or_else(|| {
+        "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string()
+    })?;
+    let refresh = read_token(store, &profile_id, &generation, "refresh")?.ok_or_else(|| {
+        "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string()
+    })?;
+    let id = read_token(store, &profile_id, &generation, "id")?.ok_or_else(|| {
+        "Sessão ChatGPT desconectada. Reconecte a conta em Configurações.".to_string()
+    })?;
     Ok(ActiveSession {
         profile_id,
         generation,
@@ -1333,8 +1342,8 @@ fn save_refreshed(
     record.plan_enabled = plan_enabled;
     record.expires_at = expires_at;
     record.generation = Some(generation.clone());
-    let record_raw =
-        serde_json::to_string(&record).map_err(|_| "Não foi possível atualizar a conta ChatGPT.")?;
+    let record_raw = serde_json::to_string(&record)
+        .map_err(|_| "Não foi possível atualizar a conta ChatGPT.")?;
     if let Err(error) = store.set(&metadata_key(profile_id), &record_raw) {
         if !clear_generation(store, profile_id, &generation) {
             retain_cleanup_generation(store, profile_id, &generation, Some(old_record));
@@ -1391,7 +1400,8 @@ async fn ensure_access_token_with(
         if rotated_by_peer && now.saturating_add(REFRESH_MARGIN_SECS) < session.expires_at {
             return Ok((session.access, session.generation));
         }
-        if stale_generation.is_none() && now.saturating_add(REFRESH_MARGIN_SECS) < session.expires_at
+        if stale_generation.is_none()
+            && now.saturating_add(REFRESH_MARGIN_SECS) < session.expires_at
         {
             return Ok((session.access, session.generation));
         }
@@ -1411,7 +1421,10 @@ async fn ensure_access_token_with(
         .map_err(|_| "Não foi possível renovar a sessão ChatGPT.".to_string())?;
     let status = response.status();
     if status.as_u16() == 400 || status.as_u16() == 401 {
-        return Err("Sua sessão ChatGPT expirou ou foi revogada. Reconecte a conta em Configurações.".into());
+        return Err(
+            "Sua sessão ChatGPT expirou ou foi revogada. Reconecte a conta em Configurações."
+                .into(),
+        );
     }
     if !status.is_success() {
         return Err("Não foi possível renovar a sessão ChatGPT.".into());
@@ -1566,15 +1579,23 @@ pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &s
     let mut prefix = String::new();
     let mut image_url = None;
     match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => match openai_compat::read_attachment(path) {
-            Some(Attachment::ImageDataUrl(url)) => {
-                image_url = Some(url);
-                prefix = format!("{}\n\n", chat::file_context_block(name, None));
+        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => {
+            match openai_compat::read_attachment(path) {
+                Some(Attachment::ImageDataUrl(url)) => {
+                    image_url = Some(url);
+                    prefix = format!("{}\n\n", chat::file_context_block(name, None));
+                }
+                Some(Attachment::Text(body)) => {
+                    prefix = format!("{}\n\n", chat::file_context_block(name, Some(&body)))
+                }
+                None => prefix = format!("{}\n\n", chat::file_context_block(name, None)),
             }
-            Some(Attachment::Text(body)) => prefix = format!("{}\n\n", chat::file_context_block(name, Some(&body))),
-            None => prefix = format!("{}\n\n", chat::file_context_block(name, None)),
-        },
-        Some(ChatContext::Window { app_name, title, url }) => {
+        }
+        Some(ChatContext::Window {
+            app_name,
+            title,
+            url,
+        }) => {
             prefix = format!("{}\n\n", chat::window_line(app_name, title, url.as_deref()));
         }
         None => {}
@@ -1594,7 +1615,11 @@ fn history_item_to_responses(item: &Value) -> Value {
         return json!({ "role": role, "content": content });
     }
     let text = content.as_str().unwrap_or_default();
-    let block_type = if role == "assistant" { "output_text" } else { "input_text" };
+    let block_type = if role == "assistant" {
+        "output_text"
+    } else {
+        "input_text"
+    };
     json!({
         "role": role,
         "content": [{ "type": block_type, "text": text }],
@@ -1650,8 +1675,12 @@ fn function_call_block(item: &Value) -> Option<String> {
         return None;
     }
     let name = item.get("name").and_then(Value::as_str)?;
-    let raw = item.get("arguments").and_then(Value::as_str).unwrap_or("{}");
-    let arguments: Value = serde_json::from_str(if raw.trim().is_empty() { "{}" } else { raw }).ok()?;
+    let raw = item
+        .get("arguments")
+        .and_then(Value::as_str)
+        .unwrap_or("{}");
+    let arguments: Value =
+        serde_json::from_str(if raw.trim().is_empty() { "{}" } else { raw }).ok()?;
     let call = json!({ "tool": name, "arguments": arguments });
     Some(format!("<mochi_tool_call>{call}</mochi_tool_call>"))
 }
@@ -1709,7 +1738,10 @@ fn parse_sse_line(line: &str) -> Option<Result<SseEvent, String>> {
     }
     // The ChatGPT backend can leave `response.completed` without its output: the call comes here.
     if event_type == "response.output_item.done" {
-        return json.get("item").and_then(function_call_block).map(|b| Ok(SseEvent::Completed(b)));
+        return json
+            .get("item")
+            .and_then(function_call_block)
+            .map(|b| Ok(SseEvent::Completed(b)));
     }
     if event_type == "response.completed" {
         let completed = completed_output_text(&json);
@@ -1774,7 +1806,9 @@ async fn request_responses_text(
             .into_iter()
             .next()
             .map(|m| m.id)
-            .ok_or_else(|| "Nenhum modelo habilitado foi encontrado na sua conta ChatGPT.".to_string())?
+            .ok_or_else(|| {
+                "Nenhum modelo habilitado foi encontrado na sua conta ChatGPT.".to_string()
+            })?
     } else {
         model.trim().to_string()
     };
@@ -1872,11 +1906,12 @@ async fn request_responses_text(
         }
     }
     // A function call has no text deltas; it wins over any text said around it.
-    let answer = if accumulated.trim().is_empty() || completed_fallback.starts_with("<mochi_tool_call>") {
-        completed_fallback.trim().to_string()
-    } else {
-        accumulated.trim().to_string()
-    };
+    let answer =
+        if accumulated.trim().is_empty() || completed_fallback.starts_with("<mochi_tool_call>") {
+            completed_fallback.trim().to_string()
+        } else {
+            accumulated.trim().to_string()
+        };
     if answer.is_empty() {
         return Err("O ChatGPT não retornou texto na resposta.".into());
     }
@@ -2326,8 +2361,14 @@ mod tests {
         assert_eq!(
             parsed,
             vec![
-                ModelInfo { id: "gpt-5.4".into(), label: "GPT-5.4".into() },
-                ModelInfo { id: "gpt-5-mini".into(), label: "gpt-5-mini".into() },
+                ModelInfo {
+                    id: "gpt-5.4".into(),
+                    label: "GPT-5.4".into()
+                },
+                ModelInfo {
+                    id: "gpt-5-mini".into(),
+                    label: "gpt-5-mini".into()
+                },
             ]
         );
     }
@@ -2346,9 +2387,18 @@ mod tests {
         assert_eq!(body["instructions"], "instruções");
         let input = body["input"].as_array().unwrap();
         assert_eq!(input.len(), 3);
-        assert_eq!(input[0]["content"][0], json!({ "type": "input_text", "text": "oi" }));
-        assert_eq!(input[1]["content"][0], json!({ "type": "output_text", "text": "olá" }));
-        assert_eq!(input[2]["content"][0], json!({ "type": "input_text", "text": "tudo bem?" }));
+        assert_eq!(
+            input[0]["content"][0],
+            json!({ "type": "input_text", "text": "oi" })
+        );
+        assert_eq!(
+            input[1]["content"][0],
+            json!({ "type": "output_text", "text": "olá" })
+        );
+        assert_eq!(
+            input[2]["content"][0],
+            json!({ "type": "input_text", "text": "tudo bem?" })
+        );
     }
 
     #[test]
@@ -2367,12 +2417,15 @@ mod tests {
             Some(Err(e)) if e == "quota"
         ));
         // The web search events carry no text of their own.
-        assert!(parse_sse_line("data: {\"type\":\"response.web_search_call.completed\"}").is_none());
+        assert!(
+            parse_sse_line("data: {\"type\":\"response.web_search_call.completed\"}").is_none()
+        );
     }
 
     #[test]
     fn mochi_tools_go_as_functions_and_a_function_call_becomes_the_tool_block() {
-        let ping = crate::mochi::registry::ToolDescriptor::from(&crate::mochi::registry::ping_tool());
+        let ping =
+            crate::mochi::registry::ToolDescriptor::from(&crate::mochi::registry::ping_tool());
         let user = user_message(true, None, "faça um ping");
         let body = build_responses_body("m", "i", &[], &user, true, &mochi_functions(&[ping]));
         assert_eq!(body["tools"][0]["type"], "function");
@@ -2396,10 +2449,13 @@ mod tests {
             { "type": "function_call", "name": "ping", "arguments": "{}" } });
         assert!(matches!(parse_sse_line(&format!("data: {item_done}")),
             Some(Ok(SseEvent::Completed(t))) if t.starts_with("<mochi_tool_call>")));
-        let text_done = json!({ "type": "response.output_item.done", "item": { "type": "message" } });
+        let text_done =
+            json!({ "type": "response.output_item.done", "item": { "type": "message" } });
         assert!(parse_sse_line(&format!("data: {text_done}")).is_none());
         let empty_args = json!({ "type": "function_call", "name": "ping", "arguments": "" });
-        assert!(function_call_block(&empty_args).unwrap().contains("\"arguments\":{}"));
+        assert!(function_call_block(&empty_args)
+            .unwrap()
+            .contains("\"arguments\":{}"));
     }
 
     #[test]
@@ -2452,7 +2508,11 @@ mod tests {
                 let with_tools = body_part.contains("\"tools\"");
                 seen.lock().unwrap().push(body_part);
                 let (status, ctype, body) = if with_tools {
-                    ("400 Bad Request", "application/json", "{\"error\":{\"message\":\"tools not supported\"}}".to_string())
+                    (
+                        "400 Bad Request",
+                        "application/json",
+                        "{\"error\":{\"message\":\"tools not supported\"}}".to_string(),
+                    )
                 } else {
                     (
                         "200 OK",
@@ -2469,7 +2529,10 @@ mod tests {
             }
         });
 
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
         let token_url = format!("http://127.0.0.1:{port}/oauth/token");
         let models_url = format!("http://127.0.0.1:{port}/v1/models");
         let responses_url = format!("http://127.0.0.1:{port}/v1/responses");
@@ -2536,7 +2599,9 @@ mod tests {
         let cap = captured_body.clone();
         let server = tokio::spawn(async move {
             for _ in 0..8 {
-                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
                 let rc = rc.clone();
                 let mc = mc.clone();
                 let respc = respc.clone();
@@ -2546,10 +2611,13 @@ mod tests {
                     let mut tmp = [0u8; 2048];
                     loop {
                         let n = stream.read(&mut tmp).await.unwrap_or(0);
-                        if n == 0 { break; }
+                        if n == 0 {
+                            break;
+                        }
                         buf.extend_from_slice(&tmp[..n]);
                         if let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            let headers = String::from_utf8_lossy(&buf[..hdr_end]).to_ascii_lowercase();
+                            let headers =
+                                String::from_utf8_lossy(&buf[..hdr_end]).to_ascii_lowercase();
                             let content_len = headers
                                 .lines()
                                 .find_map(|l| l.strip_prefix("content-length:"))
@@ -2573,7 +2641,11 @@ mod tests {
                     } else if path == "/v1/models" {
                         let idx = mc.fetch_add(1, Ordering::SeqCst);
                         if idx == 0 {
-                            ("401 Unauthorized", "application/json", "{\"error\":{\"message\":\"expired\"}}".into())
+                            (
+                                "401 Unauthorized",
+                                "application/json",
+                                "{\"error\":{\"message\":\"expired\"}}".into(),
+                            )
                         } else {
                             (
                                 "200 OK",
@@ -2602,7 +2674,10 @@ mod tests {
             }
         });
 
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
         let token_url = format!("http://127.0.0.1:{port}/oauth/token");
         let models_url = format!("http://127.0.0.1:{port}/v1/models");
         let responses_url = format!("http://127.0.0.1:{port}/v1/responses");
@@ -2616,8 +2691,16 @@ mod tests {
         assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
 
         // Modelos: primeiro 401 dispara refresh + retry automático
-        let listed = models_with(&store, &client, &token_url, &models_url).await.unwrap();
-        assert_eq!(listed, vec![ModelInfo { id: "gpt-5.4".into(), label: "GPT-5.4".into() }]);
+        let listed = models_with(&store, &client, &token_url, &models_url)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed,
+            vec![ModelInfo {
+                id: "gpt-5.4".into(),
+                label: "GPT-5.4".into()
+            }]
+        );
         assert_eq!(refresh_calls.load(Ordering::SeqCst), 2);
         assert_eq!(model_calls.load(Ordering::SeqCst), 2);
 

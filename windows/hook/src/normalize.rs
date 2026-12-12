@@ -55,7 +55,9 @@ const ARG_ALIASES: &[(&str, &str)] = &[
 ];
 
 fn non_empty_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    map.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    map.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 /// Fills `tool_name`, `tool_input`, `session_id` and `cwd` from wherever the
@@ -99,18 +101,23 @@ pub fn fields(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Option<String>
     }
 
     if non_empty_str(map, "session_id").is_none() {
-        let sid = ["conversationId", "conversation_id", "sessionId", "GEMINI_SESSION_ID"]
-            .iter()
-            .find_map(|k| non_empty_str(map, k))
-            .map(str::to_string)
-            // Only Gemini's own shell sets it; another agent started inside that
-            // shell inherits it and must not be filed under Gemini's session.
-            .or_else(|| {
-                let agent = non_empty_str(map, "coucou_agent");
-                (agent.is_none() || agent == Some("gemini"))
-                    .then(|| env("GEMINI_SESSION_ID").filter(|s| !s.is_empty()))
-                    .flatten()
-            });
+        let sid = [
+            "conversationId",
+            "conversation_id",
+            "sessionId",
+            "GEMINI_SESSION_ID",
+        ]
+        .iter()
+        .find_map(|k| non_empty_str(map, k))
+        .map(str::to_string)
+        // Only Gemini's own shell sets it; another agent started inside that
+        // shell inherits it and must not be filed under Gemini's session.
+        .or_else(|| {
+            let agent = non_empty_str(map, "coucou_agent");
+            (agent.is_none() || agent == Some("gemini"))
+                .then(|| env("GEMINI_SESSION_ID").filter(|s| !s.is_empty()))
+                .flatten()
+        });
         if let Some(sid) = sid {
             map.insert("session_id".into(), Value::String(sid));
         }
@@ -118,11 +125,18 @@ pub fn fields(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Option<String>
 
     if non_empty_str(map, "cwd").is_none() {
         // Copilot: workdir. Gemini CLI / Antigravity: workspacePaths. Cursor: workspace_roots.
-        let cwd = non_empty_str(map, "workdir").map(str::to_string).or_else(|| {
-            ["workspacePaths", "workspace_roots"].iter().find_map(|k| {
-                map.get(*k)?.as_array()?.first()?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
-            })
-        });
+        let cwd = non_empty_str(map, "workdir")
+            .map(str::to_string)
+            .or_else(|| {
+                ["workspacePaths", "workspace_roots"].iter().find_map(|k| {
+                    map.get(*k)?
+                        .as_array()?
+                        .first()?
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+            });
         if let Some(cwd) = cwd {
             map.insert("cwd".into(), Value::String(cwd));
         }
@@ -146,11 +160,12 @@ pub fn classify_antigravity_stop(map: &Map<String, Value>) -> &'static str {
             .get("isContinuation")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-    let has_error_indicator = map
-        .get("status")
-        .and_then(Value::as_str)
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "error" | "failed" | "failure"))
-        || map.get("is_error").and_then(Value::as_bool) == Some(true)
+    let has_error_indicator = map.get("status").and_then(Value::as_str).is_some_and(|s| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "error" | "failed" | "failure"
+        )
+    }) || map.get("is_error").and_then(Value::as_bool) == Some(true)
         || map.get("error").is_some_and(|e| {
             !e.is_null()
                 && e != &Value::Bool(false)
@@ -218,13 +233,21 @@ mod tests {
     #[test]
     fn gemini_session_variable_only_files_gemini_and_untagged_sessions() {
         let env = |k: &str| (k == "GEMINI_SESSION_ID").then(|| "g-1".to_string());
-        for (agent, expected) in [(None, Some("g-1")), (Some("gemini"), Some("g-1")), (Some("codex"), None)] {
+        for (agent, expected) in [
+            (None, Some("g-1")),
+            (Some("gemini"), Some("g-1")),
+            (Some("codex"), None),
+        ] {
             let mut m = obj(json!({}));
             if let Some(a) = agent {
                 m.insert("coucou_agent".into(), json!(a));
             }
             fields(&mut m, &env);
-            assert_eq!(m.get("session_id").and_then(Value::as_str), expected, "{agent:?}");
+            assert_eq!(
+                m.get("session_id").and_then(Value::as_str),
+                expected,
+                "{agent:?}"
+            );
         }
     }
 
@@ -263,7 +286,13 @@ mod tests {
             assert_eq!(event(raw), canonical, "{raw}");
         }
         // Claude Code's own names, and anything unknown, pass through.
-        for same in ["PreToolUse", "PermissionRequest", "Stop", "Interrupt", "somethingNew"] {
+        for same in [
+            "PreToolUse",
+            "PermissionRequest",
+            "Stop",
+            "Interrupt",
+            "somethingNew",
+        ] {
             assert_eq!(event(same), same);
         }
     }
@@ -328,13 +357,17 @@ mod tests {
     #[test]
     fn gemini_session_comes_from_the_environment_last() {
         let mut m = obj(json!({}));
-        fields(&mut m, &|k| (k == "GEMINI_SESSION_ID").then(|| "g-7".to_string()));
+        fields(&mut m, &|k| {
+            (k == "GEMINI_SESSION_ID").then(|| "g-7".to_string())
+        });
         assert_eq!(m["session_id"], "g-7");
     }
 
     #[test]
     fn odd_shapes_are_ignored_not_trusted() {
-        let mut m = obj(json!({ "toolCall": "nope", "toolArgs": "not json", "workspacePaths": "x", "tool": 3 }));
+        let mut m = obj(
+            json!({ "toolCall": "nope", "toolArgs": "not json", "workspacePaths": "x", "tool": 3 }),
+        );
         fields(&mut m, &no_env);
         assert!(!m.contains_key("tool_name"));
         assert!(!m.contains_key("tool_input"));
@@ -344,8 +377,10 @@ mod tests {
     // Real Codex 0.167.0 events (sanitized): already in Claude Code's shape, so nothing changes.
     #[test]
     fn captured_codex_events_pass_through_unchanged() {
-        let events: Vec<Value> =
-            serde_json::from_str(include_str!("../../tests/fixtures/codex-0.167.0-events.json")).unwrap();
+        let events: Vec<Value> = serde_json::from_str(include_str!(
+            "../../tests/fixtures/codex-0.167.0-events.json"
+        ))
+        .unwrap();
         assert_eq!(events.len(), 9);
         for original in events {
             let name = original["hook_event_name"].as_str().unwrap();
@@ -359,11 +394,17 @@ mod tests {
 
     #[test]
     fn a_stop_with_an_error_status_is_a_failure() {
-        assert_eq!(refine("Stop", &obj(json!({ "status": "error" }))), "StopFailure");
+        assert_eq!(
+            refine("Stop", &obj(json!({ "status": "error" }))),
+            "StopFailure"
+        );
         for status in ["completed", "aborted"] {
             assert_eq!(refine("Stop", &obj(json!({ "status": status }))), "Stop");
         }
-        assert_eq!(refine("PreToolUse", &obj(json!({ "status": "error" }))), "PreToolUse");
+        assert_eq!(
+            refine("PreToolUse", &obj(json!({ "status": "error" }))),
+            "PreToolUse"
+        );
     }
 
     #[test]
@@ -498,7 +539,11 @@ mod tests {
             json!({ "coucou_agent": "antigravity", "terminationReason": "SOMETHING_UNKNOWN", "fullyIdle": true }),
             json!({ "coucou_agent": "antigravity", "terminationReason": "TERMINAL_CUSTOM_HOOK", "fullyIdle": true }),
         ] {
-            assert_eq!(refine("Stop", &obj(payload.clone())), "StopInconclusive", "{payload}");
+            assert_eq!(
+                refine("Stop", &obj(payload.clone())),
+                "StopInconclusive",
+                "{payload}"
+            );
         }
 
         // Other providers (Claude, Codex, Cursor) are unaffected
@@ -507,7 +552,10 @@ mod tests {
             "Stop"
         );
         assert_eq!(
-            refine("Stop", &obj(json!({ "coucou_agent": "codex", "session_id": "cx-1" }))),
+            refine(
+                "Stop",
+                &obj(json!({ "coucou_agent": "codex", "session_id": "cx-1" }))
+            ),
             "Stop"
         );
     }

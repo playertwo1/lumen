@@ -56,7 +56,11 @@ pub(crate) fn sem_barra_final(p: &str) -> String {
 }
 
 pub(crate) fn mesma_pasta(a: &str, b: &str) -> bool {
-    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
 }
 
 /// A lista que o Rust aceita: sem barra final, sem repetição, só pastas que passam em `valida`, no
@@ -84,14 +88,23 @@ fn nome_da_pasta(p: &str) -> &str {
 /// Devolve sempre o caminho que está na lista, nunca o texto que veio do modelo.
 pub fn resolver_projeto(pedido: &str, lista: &[String]) -> Result<String, ToolError> {
     let alvo = sem_barra_final(pedido);
-    let nomes = || lista.iter().map(|p| nome_da_pasta(p)).collect::<Vec<_>>().join(", ");
+    let nomes = || {
+        lista
+            .iter()
+            .map(|p| nome_da_pasta(p))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if alvo.is_empty() {
         return Err(ToolError::InvalidInput("projeto vazio".into()));
     }
     if let Some(p) = lista.iter().find(|p| mesma_pasta(p, &alvo)) {
         return Ok(p.clone());
     }
-    let por_nome: Vec<&String> = lista.iter().filter(|p| mesma_pasta(nome_da_pasta(p), &alvo)).collect();
+    let por_nome: Vec<&String> = lista
+        .iter()
+        .filter(|p| mesma_pasta(nome_da_pasta(p), &alvo))
+        .collect();
     match por_nome.as_slice() {
         [um] => Ok((*um).clone()),
         [] if lista.is_empty() => Err(ToolError::InvalidInput(
@@ -101,7 +114,9 @@ pub fn resolver_projeto(pedido: &str, lista: &[String]) -> Result<String, ToolEr
             "projeto fora da lista das sessões; projetos disponíveis: {}",
             nomes()
         ))),
-        _ => Err(ToolError::InvalidInput("há mais de um projeto com esse nome; use o caminho completo".into())),
+        _ => Err(ToolError::InvalidInput(
+            "há mais de um projeto com esse nome; use o caminho completo".into(),
+        )),
     }
 }
 
@@ -130,7 +145,9 @@ pub fn salvar(path: &Path, lista: &[String]) -> Result<(), String> {
 /// A lista de projetos de agora (lida do disco na primeira vez).
 pub fn projetos() -> Vec<String> {
     let mut guard = PROJETOS.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.get_or_insert_with(|| carregar(&arquivo_projetos())).clone()
+    guard
+        .get_or_insert_with(|| carregar(&arquivo_projetos()))
+        .clone()
 }
 
 /// A ilha manda a lista das sessões a cada mudança. Chamada pela webview do próprio app.
@@ -157,10 +174,14 @@ pub fn validar_pedido(pedido: &str) -> Result<String, ToolError> {
         return Err(ToolError::InvalidInput("pedido vazio".into()));
     }
     if pedido.chars().count() > MAX_PEDIDO {
-        return Err(ToolError::InvalidInput(format!("pedido acima de {MAX_PEDIDO} caracteres")));
+        return Err(ToolError::InvalidInput(format!(
+            "pedido acima de {MAX_PEDIDO} caracteres"
+        )));
     }
     if pedido.contains('\0') {
-        return Err(ToolError::InvalidInput("pedido com caractere inválido".into()));
+        return Err(ToolError::InvalidInput(
+            "pedido com caractere inválido".into(),
+        ));
     }
     if pedido.starts_with(['-', '/', '!', '#']) {
         return Err(ToolError::InvalidInput(
@@ -209,7 +230,9 @@ impl Preferencia {
             "claude" => Ok(Preferencia::Agente(LaunchAgent::Claude)),
             "codex" => Ok(Preferencia::Agente(LaunchAgent::Codex)),
             "antigravity" => Ok(Preferencia::Agente(LaunchAgent::Antigravity)),
-            _ => Err(ToolError::InvalidInput("agente deve ser auto, claude, codex ou antigravity".into())),
+            _ => Err(ToolError::InvalidInput(
+                "agente deve ser auto, claude, codex ou antigravity".into(),
+            )),
         }
     }
 
@@ -251,20 +274,43 @@ pub fn escolher(
 ) -> Result<Escolha, ToolError> {
     let tem = |a: LaunchAgent| disponiveis.contains(&a);
     match pref {
-        Preferencia::Agente(a) if tem(a) => Ok(Escolha { agente: a, motivo: "escolha do pedido" }),
+        Preferencia::Agente(a) if tem(a) => Ok(Escolha {
+            agente: a,
+            motivo: "escolha do pedido",
+        }),
         Preferencia::Agente(a) => Err(ToolError::PrerequisiteMissing(format!(
             "o {} não está instalado neste computador",
             rotulo(a)
         ))),
         Preferencia::Auto => match (tem(LaunchAgent::Claude), tem(LaunchAgent::Codex)) {
-            (false, false) => Err(ToolError::PrerequisiteMissing("nem o Claude Code nem o Codex estão instalados".into())),
-            (true, false) => Ok(Escolha { agente: LaunchAgent::Claude, motivo: "só o Claude Code está instalado" }),
-            (false, true) => Ok(Escolha { agente: LaunchAgent::Codex, motivo: "só o Codex está instalado" }),
+            (false, false) => Err(ToolError::PrerequisiteMissing(
+                "nem o Claude Code nem o Codex estão instalados".into(),
+            )),
+            (true, false) => Ok(Escolha {
+                agente: LaunchAgent::Claude,
+                motivo: "só o Claude Code está instalado",
+            }),
+            (false, true) => Ok(Escolha {
+                agente: LaunchAgent::Codex,
+                motivo: "só o Codex está instalado",
+            }),
             (true, true) => Ok(match (claude.folga(), codex.folga()) {
-                (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha { agente: PADRAO, motivo: "cotas parecidas, padrão Claude Code" },
-                (Some(c), Some(x)) if x > c => Escolha { agente: LaunchAgent::Codex, motivo: "o Codex tem mais cota sobrando" },
-                (Some(_), Some(_)) => Escolha { agente: LaunchAgent::Claude, motivo: "o Claude Code tem mais cota sobrando" },
-                _ => Escolha { agente: PADRAO, motivo: "sem leitura de cota, padrão Claude Code" },
+                (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha {
+                    agente: PADRAO,
+                    motivo: "cotas parecidas, padrão Claude Code",
+                },
+                (Some(c), Some(x)) if x > c => Escolha {
+                    agente: LaunchAgent::Codex,
+                    motivo: "o Codex tem mais cota sobrando",
+                },
+                (Some(_), Some(_)) => Escolha {
+                    agente: LaunchAgent::Claude,
+                    motivo: "o Claude Code tem mais cota sobrando",
+                },
+                _ => Escolha {
+                    agente: PADRAO,
+                    motivo: "sem leitura de cota, padrão Claude Code",
+                },
             }),
         },
     }
@@ -316,14 +362,21 @@ fn modelo_agy(args: &Value, pref: Preferencia) -> Result<Option<String>, ToolErr
     let modelo = opcional(args, "modelo");
     if pref != Preferencia::Agente(LaunchAgent::Antigravity) {
         if modelo.is_some() {
-            return Err(ToolError::InvalidInput("modelo só vale com agente antigravity".into()));
+            return Err(ToolError::InvalidInput(
+                "modelo só vale com agente antigravity".into(),
+            ));
         }
         return Ok(None);
     }
-    if modelo.as_deref().is_some_and(|m| !delegar_contas::modelo_valido(m)) {
+    if modelo
+        .as_deref()
+        .is_some_and(|m| !delegar_contas::modelo_valido(m))
+    {
         return Err(ToolError::InvalidInput("modelo inválido".into()));
     }
-    Ok(Some(modelo.unwrap_or_else(|| delegar_contas::MODELO_PADRAO.to_string())))
+    Ok(Some(modelo.unwrap_or_else(|| {
+        delegar_contas::MODELO_PADRAO.to_string()
+    })))
 }
 
 pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
@@ -333,7 +386,10 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let escolha = escolher(pref, &e.disponiveis, e.claude, e.codex)?;
     let modelo = modelo_agy(args, pref)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
-        e.contas.as_ref().map_or_else(|| delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")), delegar_contas::cartao)
+        e.contas.as_ref().map_or_else(
+            || delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")),
+            delegar_contas::cartao,
+        )
     });
     Ok(Plano {
         projeto: nome_da_pasta(&pasta).to_string(),
@@ -357,7 +413,11 @@ fn rotulo(a: LaunchAgent) -> &'static str {
 /// O que o cartão de clique mostra (J11.5): o agente, o projeto e o texto inteiro, numa linha.
 pub fn resumo(p: &Plano) -> String {
     let pedido = p.pedido.replace("\r\n", " / ").replace(['\n', '\r'], " / ");
-    let quem = if let Some(d) = p.agy.as_ref().filter(|_| p.escolha.agente == LaunchAgent::Antigravity) {
+    let quem = if let Some(d) = p
+        .agy
+        .as_ref()
+        .filter(|_| p.escolha.agente == LaunchAgent::Antigravity)
+    {
         // O ponto final do trecho some aqui: o cartão continua com "no projeto ...".
         format!("Antigravity · {}", d.trim_end_matches('.'))
     } else if p.pref == Preferencia::Auto {
@@ -365,7 +425,10 @@ pub fn resumo(p: &Plano) -> String {
     } else {
         rotulo(p.escolha.agente).to_string()
     };
-    format!("Abrir {quem} no projeto \"{}\" com o pedido: \"{pedido}\"", p.projeto)
+    format!(
+        "Abrir {quem} no projeto \"{}\" com o pedido: \"{pedido}\"",
+        p.projeto
+    )
 }
 
 fn mensagem_de_erro(e: LaunchError) -> &'static str {
@@ -378,11 +441,17 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
 }
 
 /// Abre a sessão. `abrir` é o `launch_session` de verdade em produção e um registro nos testes.
-pub fn executar(p: &Plano, abrir: &dyn Fn(&str, &str, LaunchAgent) -> LaunchResult) -> Result<Value, ToolError> {
+pub fn executar(
+    p: &Plano,
+    abrir: &dyn Fn(&str, &str, LaunchAgent) -> LaunchResult,
+) -> Result<Value, ToolError> {
     // O agy abre sempre na conta logada: a abertura é a normal, sem variável de conta (J11.8).
     let r = abrir(&p.pasta, &p.pedido, p.escolha.agente);
     if !r.ok {
-        let motivo = r.error.map(mensagem_de_erro).unwrap_or("falha desconhecida");
+        let motivo = r
+            .error
+            .map(mensagem_de_erro)
+            .unwrap_or("falha desconhecida");
         return Err(ToolError::ExecutionFailed(motivo.into()));
     }
     let saida = json!({
@@ -407,7 +476,10 @@ fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
 /// entra: o agy abre na conta logada, e o Lumen não sabe qual é.
 fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
     match res {
-        Ok(v) => format!("delegar código: sessão aberta com {}", v.get("agente").and_then(Value::as_str).unwrap_or("?")),
+        Ok(v) => format!(
+            "delegar código: sessão aberta com {}",
+            v.get("agente").and_then(Value::as_str).unwrap_or("?")
+        ),
         Err(_) => "delegar código: falhou".into(),
     }
 }
@@ -428,13 +500,23 @@ pub(crate) fn app() -> Option<&'static AppHandle> {
 /// As cotas já lidas pelo app (a do Claude vem da linha de status do Claude Code, a do Codex dos
 /// arquivos locais dele). Nenhuma leitura nova, nenhum processo: sem leitura, o padrão.
 fn cotas() -> (Cota, Cota) {
-    let Some(app) = APP.get() else { return (Cota::default(), Cota::default()) };
+    let Some(app) = APP.get() else {
+        return (Cota::default(), Cota::default());
+    };
     let Some(s) = crate::uso_agentes::live_tokens(app) else {
         return (Cota::default(), Cota::default());
     };
     (
-        Cota { sessao: s.claude_session_pct, semana: s.claude_week_pct, velha: s.claude_stale },
-        Cota { sessao: s.codex_session_pct, semana: s.codex_week_pct, velha: s.codex_stale },
+        Cota {
+            sessao: s.claude_session_pct,
+            semana: s.claude_week_pct,
+            velha: s.claude_stale,
+        },
+        Cota {
+            sessao: s.codex_session_pct,
+            semana: s.codex_week_pct,
+            velha: s.codex_stale,
+        },
     )
 }
 
@@ -449,7 +531,13 @@ fn entradas_para(args: &Value, consultar: bool) -> Entradas {
     let (claude, codex) = cotas();
     let disponiveis = launch::launch_agents()
         .into_iter()
-        .filter(|s| s.available && matches!(s.agent, LaunchAgent::Claude | LaunchAgent::Codex | LaunchAgent::Antigravity))
+        .filter(|s| {
+            s.available
+                && matches!(
+                    s.agent,
+                    LaunchAgent::Claude | LaunchAgent::Codex | LaunchAgent::Antigravity
+                )
+        })
         .map(|s| s.agent)
         .collect();
     let contas = (consultar && texto(args, "agente") == "antigravity").then(|| {
@@ -459,7 +547,13 @@ fn entradas_para(args: &Value, consultar: bool) -> Entradas {
             .unwrap_or_else(|| delegar_contas::MODELO_PADRAO.to_string());
         delegar_contas::consultar(&modelo)
     });
-    Entradas { projetos: projetos(), disponiveis, claude, codex, contas }
+    Entradas {
+        projetos: projetos(),
+        disponiveis,
+        claude,
+        codex,
+        contas,
+    }
 }
 
 /// A escolha que o cartão mostrou, para a execução abrir o mesmo agente mesmo que a cota mude no
@@ -475,12 +569,19 @@ static MOSTRADA: Mutex<Option<Mostrada>> = Mutex::new(None);
 
 fn chave(p: &Plano) -> String {
     // O modelo entra na chave: outro modelo consulta outra cota e não herda a escolha mostrada (J11.8).
-    format!("{}\u{0}{}\u{0}{}\u{0}{}", p.pasta, p.pedido, p.pref.chave(), p.modelo.as_deref().unwrap_or(""))
+    format!(
+        "{}\u{0}{}\u{0}{}\u{0}{}",
+        p.pasta,
+        p.pedido,
+        p.pref.chave(),
+        p.modelo.as_deref().unwrap_or("")
+    )
 }
 
 /// A escolha mostrada vale para este plano: a chave bate e ainda não passou o prazo.
 fn mostrada_vale(p: &Plano, mostrada: Option<&Mostrada>, agora: Instant) -> bool {
-    mostrada.is_some_and(|m| m.chave == chave(p) && agora.duration_since(m.quando) < VALIDADE_ESCOLHA)
+    mostrada
+        .is_some_and(|m| m.chave == chave(p) && agora.duration_since(m.quando) < VALIDADE_ESCOLHA)
 }
 
 /// Troca o agente e o trecho do cartão do plano pelo que foi mostrado, se a escolha ainda vale.
@@ -539,7 +640,9 @@ fn disponivel(ctx: &ToolContext) -> Availability {
     if ctx.has_capability(CAPABILITY) {
         Availability::Available
     } else {
-        Availability::Unavailable { reason: "só no chat do Lumen".into() }
+        Availability::Unavailable {
+            reason: "só no chat do Lumen".into(),
+        }
     }
 }
 
@@ -569,7 +672,9 @@ pub fn tool() -> ToolDefinition {
 }
 
 pub fn register(registry: &mut crate::mochi::registry::ToolRegistry) {
-    registry.register_and_enable(tool()).expect("definição de delegar código deve ser válida");
+    registry
+        .register_and_enable(tool())
+        .expect("definição de delegar código deve ser válida");
 }
 
 #[cfg(test)]
@@ -578,7 +683,11 @@ mod tests {
     use std::cell::RefCell;
 
     fn lista() -> Vec<String> {
-        vec!["C:\\sint\\app-um".into(), "C:\\sint\\app-dois".into(), "D:\\outro\\app-um".into()]
+        vec![
+            "C:\\sint\\app-um".into(),
+            "C:\\sint\\app-dois".into(),
+            "D:\\outro\\app-um".into(),
+        ]
     }
 
     fn entradas_fixas(claude: Cota, codex: Cota, disp: &[LaunchAgent]) -> Entradas {
@@ -596,7 +705,11 @@ mod tests {
     }
 
     fn cota(sessao: f64, semana: f64) -> Cota {
-        Cota { sessao: Some(sessao), semana: Some(semana), velha: false }
+        Cota {
+            sessao: Some(sessao),
+            semana: Some(semana),
+            velha: false,
+        }
     }
 
     #[test]
@@ -607,7 +720,8 @@ mod tests {
         register(&mut reg);
         assert!(reg.list_available(&ToolContext::new()).is_empty());
         // O chat comum (J10) tem a capacidade `perguntar`, mas não esta: rotinas não abrem sessões.
-        let so_perguntar = ToolContext::new().with_capability(crate::mochi::chat_bridge::ASK_CAPABILITY);
+        let so_perguntar =
+            ToolContext::new().with_capability(crate::mochi::chat_bridge::ASK_CAPABILITY);
         assert!(reg.list_available(&so_perguntar).is_empty());
         let chat = ToolContext::new().with_capability(CAPABILITY);
         let tools = reg.list_available(&chat);
@@ -627,16 +741,33 @@ mod tests {
     #[test]
     fn projeto_fora_da_lista_e_recusado() {
         let l = lista();
-        assert_eq!(resolver_projeto("app-dois", &l).unwrap(), "C:\\sint\\app-dois");
-        assert_eq!(resolver_projeto("C:\\sint\\app-um", &l).unwrap(), "C:\\sint\\app-um");
-        for fora in ["outro", "C:\\Windows", "C:\\sint\\app-um\\..\\..\\Windows", "..", "C:\\sint", "app-tres"] {
+        assert_eq!(
+            resolver_projeto("app-dois", &l).unwrap(),
+            "C:\\sint\\app-dois"
+        );
+        assert_eq!(
+            resolver_projeto("C:\\sint\\app-um", &l).unwrap(),
+            "C:\\sint\\app-um"
+        );
+        for fora in [
+            "outro",
+            "C:\\Windows",
+            "C:\\sint\\app-um\\..\\..\\Windows",
+            "..",
+            "C:\\sint",
+            "app-tres",
+        ] {
             let err = resolver_projeto(fora, &l).unwrap_err();
             assert!(matches!(err, ToolError::InvalidInput(_)), "{fora}");
         }
         // Mais de uma pasta com o mesmo nome: pede o caminho completo, não adivinha.
-        assert!(matches!(resolver_projeto("app-um", &l), Err(ToolError::InvalidInput(m)) if m.contains("mais de um")));
+        assert!(
+            matches!(resolver_projeto("app-um", &l), Err(ToolError::InvalidInput(m)) if m.contains("mais de um"))
+        );
         // A recusa lista só nomes de pasta.
-        let Err(ToolError::InvalidInput(m)) = resolver_projeto("x", &l) else { panic!() };
+        let Err(ToolError::InvalidInput(m)) = resolver_projeto("x", &l) else {
+            panic!()
+        };
         assert!(m.contains("app-dois") && !m.contains("C:\\"));
         // Lista vazia: nada abre.
         assert!(resolver_projeto("app-um", &[]).is_err());
@@ -647,14 +778,26 @@ mod tests {
         let l = vec!["C:\\sint\\App".to_string()];
         // Só a caixa difere no Windows; o caminho devolvido é o da lista.
         if cfg!(windows) {
-            assert_eq!(resolver_projeto("c:\\SINT\\app\\", &l).unwrap(), "C:\\sint\\App");
+            assert_eq!(
+                resolver_projeto("c:\\SINT\\app\\", &l).unwrap(),
+                "C:\\sint\\App"
+            );
         }
     }
 
     #[test]
     fn a_lista_recebida_da_ilha_e_revalidada() {
-        let entrada: Vec<String> = ["C:\\sint\\a", "C:\\sint\\a\\", "C:\\sint\\b", "relativa\\c", "", "C:\\sint\\inexistente"]
-            .iter().map(|s| s.to_string()).collect();
+        let entrada: Vec<String> = [
+            "C:\\sint\\a",
+            "C:\\sint\\a\\",
+            "C:\\sint\\b",
+            "relativa\\c",
+            "",
+            "C:\\sint\\inexistente",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let existe = |p: &str| p != "C:\\sint\\inexistente" && p.starts_with("C:");
         let l = filtrar_projetos(&entrada, existe);
         if cfg!(windows) {
@@ -682,7 +825,16 @@ mod tests {
 
     #[test]
     fn pedido_com_prefixo_de_opcao_ou_comando_e_recusado() {
-        for ruim in ["--dangerously-skip-permissions corrige", "-p oi", "/login", "!del tudo", "# lembrar isto", "", "   ", "a\0b"] {
+        for ruim in [
+            "--dangerously-skip-permissions corrige",
+            "-p oi",
+            "/login",
+            "!del tudo",
+            "# lembrar isto",
+            "",
+            "   ",
+            "a\0b",
+        ] {
             assert!(validar_pedido(ruim).is_err(), "{ruim:?}");
         }
         assert!(validar_pedido(&"a".repeat(MAX_PEDIDO + 1)).is_err());
@@ -695,9 +847,21 @@ mod tests {
     #[test]
     fn pedido_explicito_vale_e_cli_ausente_nao_troca_de_agente() {
         let sem_cota = Cota::default();
-        let e = escolher(Preferencia::Agente(LaunchAgent::Codex), &ambos(), sem_cota, sem_cota).unwrap();
+        let e = escolher(
+            Preferencia::Agente(LaunchAgent::Codex),
+            &ambos(),
+            sem_cota,
+            sem_cota,
+        )
+        .unwrap();
         assert_eq!(e.agente, LaunchAgent::Codex);
-        let err = escolher(Preferencia::Agente(LaunchAgent::Codex), &[LaunchAgent::Claude], sem_cota, sem_cota).unwrap_err();
+        let err = escolher(
+            Preferencia::Agente(LaunchAgent::Codex),
+            &[LaunchAgent::Claude],
+            sem_cota,
+            sem_cota,
+        )
+        .unwrap_err();
         assert!(matches!(err, ToolError::PrerequisiteMissing(_)));
     }
 
@@ -712,33 +876,82 @@ mod tests {
         assert_eq!(a(cota(40.0, 40.0), cota(37.0, 38.0)), PADRAO);
         // Sem leitura de um lado, leitura velha ou janela faltando: padrão, nunca "0 %".
         assert_eq!(a(Cota::default(), cota(1.0, 1.0)), PADRAO);
-        assert_eq!(a(cota(1.0, 1.0), Cota { velha: true, ..cota(0.0, 0.0) }), PADRAO);
-        assert_eq!(a(cota(99.0, 99.0), Cota { sessao: Some(0.0), semana: None, velha: false }), PADRAO);
-        let e = escolher(Preferencia::Auto, &ambos(), Cota::default(), Cota::default()).unwrap();
+        assert_eq!(
+            a(
+                cota(1.0, 1.0),
+                Cota {
+                    velha: true,
+                    ..cota(0.0, 0.0)
+                }
+            ),
+            PADRAO
+        );
+        assert_eq!(
+            a(
+                cota(99.0, 99.0),
+                Cota {
+                    sessao: Some(0.0),
+                    semana: None,
+                    velha: false
+                }
+            ),
+            PADRAO
+        );
+        let e = escolher(
+            Preferencia::Auto,
+            &ambos(),
+            Cota::default(),
+            Cota::default(),
+        )
+        .unwrap();
         assert_eq!(e.motivo, "sem leitura de cota, padrão Claude Code");
     }
 
     #[test]
     fn automatico_com_um_so_cli_instalado_usa_esse_e_sem_nenhum_recusa() {
         let c = Cota::default();
-        assert_eq!(escolher(Preferencia::Auto, &[LaunchAgent::Codex], c, c).unwrap().agente, LaunchAgent::Codex);
-        assert_eq!(escolher(Preferencia::Auto, &[LaunchAgent::Claude], c, c).unwrap().agente, LaunchAgent::Claude);
+        assert_eq!(
+            escolher(Preferencia::Auto, &[LaunchAgent::Codex], c, c)
+                .unwrap()
+                .agente,
+            LaunchAgent::Codex
+        );
+        assert_eq!(
+            escolher(Preferencia::Auto, &[LaunchAgent::Claude], c, c)
+                .unwrap()
+                .agente,
+            LaunchAgent::Claude
+        );
         assert!(escolher(Preferencia::Auto, &[], c, c).is_err());
     }
 
     #[test]
     fn o_plano_mostra_agente_projeto_e_texto_inteiro_no_cartao() {
         let e = entradas_fixas(cota(10.0, 95.0), cota(5.0, 5.0), &ambos());
-        let p = planejar(&json!({"projeto": "api", "pedido": "corrige o bug do login\nsem mexer no resto"}), &e).unwrap();
+        let p = planejar(
+            &json!({"projeto": "api", "pedido": "corrige o bug do login\nsem mexer no resto"}),
+            &e,
+        )
+        .unwrap();
         assert_eq!(p.escolha.agente, LaunchAgent::Codex);
         let r = resumo(&p);
         assert!(r.contains("Codex"), "{r}");
         assert!(r.contains("\"api\""), "{r}");
-        assert!(r.contains("corrige o bug do login / sem mexer no resto"), "{r}");
-        assert!(!r.contains("C:\\"), "o cartão mostra o nome do projeto, não o caminho: {r}");
+        assert!(
+            r.contains("corrige o bug do login / sem mexer no resto"),
+            "{r}"
+        );
+        assert!(
+            !r.contains("C:\\"),
+            "o cartão mostra o nome do projeto, não o caminho: {r}"
+        );
         assert!(!r.contains('\n'));
         // Pedido explícito não mostra o motivo da cota.
-        let p = planejar(&json!({"projeto": "api", "pedido": "oi", "agente": "claude"}), &e).unwrap();
+        let p = planejar(
+            &json!({"projeto": "api", "pedido": "oi", "agente": "claude"}),
+            &e,
+        )
+        .unwrap();
         assert!(!resumo(&p).contains("cota"));
     }
 
@@ -748,7 +961,10 @@ mod tests {
         let abertos: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let abrir = |pasta: &str, _: &str, _: LaunchAgent| {
             abertos.borrow_mut().push(pasta.to_string());
-            LaunchResult { ok: true, error: None }
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         };
         for args in [
             json!({"projeto": "financeiro", "pedido": "oi"}),
@@ -774,11 +990,17 @@ mod tests {
         let visto: RefCell<Option<(String, String, LaunchAgent)>> = RefCell::new(None);
         let r = executar(&p, &|pasta, pedido, agente| {
             *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente));
-            LaunchResult { ok: true, error: None }
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         })
         .unwrap();
         let (pasta, pedido, agente) = visto.into_inner().unwrap();
-        assert_eq!((pasta.as_str(), pedido.as_str(), agente), ("C:\\sint\\site", hostil, LaunchAgent::Claude));
+        assert_eq!(
+            (pasta.as_str(), pedido.as_str(), agente),
+            ("C:\\sint\\site", hostil, LaunchAgent::Claude)
+        );
         assert!(verificar(&json!({}), &r).is_ok());
         assert_eq!(r["agente"], "claude");
     }
@@ -787,8 +1009,16 @@ mod tests {
     fn falha_ao_abrir_vira_erro_e_nao_passa_na_verificacao() {
         let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
         let p = planejar(&json!({"projeto": "site", "pedido": "oi"}), &e).unwrap();
-        for erro in [LaunchError::InvalidFolder, LaunchError::InvalidPrompt, LaunchError::AgentUnavailable, LaunchError::TerminalStartFailed] {
-            let r = executar(&p, &|_, _, _| LaunchResult { ok: false, error: Some(erro) });
+        for erro in [
+            LaunchError::InvalidFolder,
+            LaunchError::InvalidPrompt,
+            LaunchError::AgentUnavailable,
+            LaunchError::TerminalStartFailed,
+        ] {
+            let r = executar(&p, &|_, _, _| LaunchResult {
+                ok: false,
+                error: Some(erro),
+            });
             assert!(matches!(r, Err(ToolError::ExecutionFailed(_))));
         }
         assert!(verificar(&json!({}), &json!({"ok": false})).is_err());
@@ -796,11 +1026,26 @@ mod tests {
 
     #[test]
     fn o_registro_nao_guarda_o_pedido_nem_a_pasta() {
-        let args = json!({"projeto": "C:\\sint\\segredo", "pedido": "troca a senha 1234 do cliente"});
-        let ok = audit(&args, &Ok(json!({"ok": true, "agente": "codex", "projeto": "segredo"})));
-        let falha = audit(&args, &Err(ToolError::ExecutionFailed("troca a senha 1234 do cliente".into())));
+        let args =
+            json!({"projeto": "C:\\sint\\segredo", "pedido": "troca a senha 1234 do cliente"});
+        let ok = audit(
+            &args,
+            &Ok(json!({"ok": true, "agente": "codex", "projeto": "segredo"})),
+        );
+        let falha = audit(
+            &args,
+            &Err(ToolError::ExecutionFailed(
+                "troca a senha 1234 do cliente".into(),
+            )),
+        );
         for linha in [ok, falha] {
-            assert!(!linha.contains("senha") && !linha.contains("1234") && !linha.contains("segredo") && !linha.contains("C:\\"), "{linha}");
+            assert!(
+                !linha.contains("senha")
+                    && !linha.contains("1234")
+                    && !linha.contains("segredo")
+                    && !linha.contains("C:\\"),
+                "{linha}"
+            );
         }
     }
 
@@ -810,87 +1055,181 @@ mod tests {
         let args = json!({"projeto": "site", "pedido": "oi"});
         let mostrado = planejar(&args, &e).unwrap();
         assert_eq!(mostrado.escolha.agente, LaunchAgent::Codex);
-        let m = Mostrada { chave: chave(&mostrado), agente: mostrado.escolha.agente, agy: None, quando: Instant::now() };
+        let m = Mostrada {
+            chave: chave(&mostrado),
+            agente: mostrado.escolha.agente,
+            agy: None,
+            quando: Instant::now(),
+        };
         // A cota virou: agora o Claude teria mais folga, mas o cartão disse Codex.
         let virou = entradas_fixas(cota(5.0, 5.0), cota(10.0, 95.0), &ambos());
         let agora = planejar(&args, &virou).unwrap();
         assert_eq!(agora.escolha.agente, LaunchAgent::Claude);
-        assert_eq!(aplicar_mostrada(agora.clone(), Some(&m), Instant::now()).escolha.agente, LaunchAgent::Codex);
+        assert_eq!(
+            aplicar_mostrada(agora.clone(), Some(&m), Instant::now())
+                .escolha
+                .agente,
+            LaunchAgent::Codex
+        );
         // Outro pedido não herda a escolha.
         let outro = planejar(&json!({"projeto": "site", "pedido": "outra coisa"}), &virou).unwrap();
-        assert_eq!(aplicar_mostrada(outro, Some(&m), Instant::now()).escolha.agente, LaunchAgent::Claude);
+        assert_eq!(
+            aplicar_mostrada(outro, Some(&m), Instant::now())
+                .escolha
+                .agente,
+            LaunchAgent::Claude
+        );
         // Escolha antiga demais não vale.
         let depois = Instant::now() + VALIDADE_ESCOLHA + Duration::from_secs(1);
-        assert_eq!(aplicar_mostrada(agora, Some(&m), depois).escolha.agente, LaunchAgent::Claude);
+        assert_eq!(
+            aplicar_mostrada(agora, Some(&m), depois).escolha.agente,
+            LaunchAgent::Claude
+        );
     }
 
     // ── J11.7: o Antigravity só abre por pedido explícito ──────────────────────
 
     fn tres() -> Vec<LaunchAgent> {
-        vec![LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity]
+        vec![
+            LaunchAgent::Claude,
+            LaunchAgent::Codex,
+            LaunchAgent::Antigravity,
+        ]
     }
 
     #[test]
     fn antigravity_so_abre_por_pedido_explicito_e_o_auto_nunca_o_escolhe() {
         let sem_cota = Cota::default();
-        let e = escolher(Preferencia::Agente(LaunchAgent::Antigravity), &tres(), sem_cota, sem_cota).unwrap();
-        assert_eq!((e.agente, e.motivo), (LaunchAgent::Antigravity, "escolha do pedido"));
+        let e = escolher(
+            Preferencia::Agente(LaunchAgent::Antigravity),
+            &tres(),
+            sem_cota,
+            sem_cota,
+        )
+        .unwrap();
+        assert_eq!(
+            (e.agente, e.motivo),
+            (LaunchAgent::Antigravity, "escolha do pedido")
+        );
         // Sem o CLI, falha dizendo qual, sem trocar de agente em silêncio.
-        let err = escolher(Preferencia::Agente(LaunchAgent::Antigravity), &ambos(), sem_cota, sem_cota).unwrap_err();
+        let err = escolher(
+            Preferencia::Agente(LaunchAgent::Antigravity),
+            &ambos(),
+            sem_cota,
+            sem_cota,
+        )
+        .unwrap_err();
         assert!(matches!(err, ToolError::PrerequisiteMissing(m) if m.contains("Antigravity")));
         // O automático ignora o Antigravity, com ou sem cota lida.
-        for (c, x) in [(Cota::default(), Cota::default()), (cota(99.0, 99.0), cota(98.0, 98.0)), (cota(1.0, 1.0), cota(1.0, 1.0))] {
+        for (c, x) in [
+            (Cota::default(), Cota::default()),
+            (cota(99.0, 99.0), cota(98.0, 98.0)),
+            (cota(1.0, 1.0), cota(1.0, 1.0)),
+        ] {
             let a = escolher(Preferencia::Auto, &tres(), c, x).unwrap().agente;
-            assert!(matches!(a, LaunchAgent::Claude | LaunchAgent::Codex), "{a:?}");
+            assert!(
+                matches!(a, LaunchAgent::Claude | LaunchAgent::Codex),
+                "{a:?}"
+            );
         }
         // Só o Antigravity instalado: o automático recusa em vez de abri-lo.
         assert!(matches!(
-            escolher(Preferencia::Auto, &[LaunchAgent::Antigravity], sem_cota, sem_cota),
+            escolher(
+                Preferencia::Auto,
+                &[LaunchAgent::Antigravity],
+                sem_cota,
+                sem_cota
+            ),
             Err(ToolError::PrerequisiteMissing(_))
         ));
-        assert_eq!(Preferencia::de(&json!({"agente": "antigravity"})).unwrap(), Preferencia::Agente(LaunchAgent::Antigravity));
+        assert_eq!(
+            Preferencia::de(&json!({"agente": "antigravity"})).unwrap(),
+            Preferencia::Agente(LaunchAgent::Antigravity)
+        );
         assert!(Preferencia::de(&json!({"agente": "hermes"})).is_err());
-        assert_eq!(tool().input_schema["properties"]["agente"]["enum"], json!(["auto", "claude", "codex", "antigravity"]));
+        assert_eq!(
+            tool().input_schema["properties"]["agente"]["enum"],
+            json!(["auto", "claude", "codex", "antigravity"])
+        );
     }
 
     #[test]
     fn delegar_com_antigravity_mostra_o_cartao_e_abre_o_mesmo_agente() {
         let e = entradas_fixas(Cota::default(), Cota::default(), &tres());
-        let p = planejar(&json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"}), &e).unwrap();
+        let p = planejar(
+            &json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"}),
+            &e,
+        )
+        .unwrap();
         assert_eq!(p.escolha.agente, LaunchAgent::Antigravity);
         let r = resumo(&p);
-        assert!(r.contains("Antigravity") && r.contains("\"site\"") && r.contains("corrige o login"), "{r}");
-        assert!(r.contains("Antigravity · abre na conta logada no agy") && !r.contains("C:\\"), "{r}");
+        assert!(
+            r.contains("Antigravity") && r.contains("\"site\"") && r.contains("corrige o login"),
+            "{r}"
+        );
+        assert!(
+            r.contains("Antigravity · abre na conta logada no agy") && !r.contains("C:\\"),
+            "{r}"
+        );
         let visto: RefCell<Vec<(String, LaunchAgent)>> = RefCell::new(Vec::new());
         let saida = executar(&p, &|pasta, _, agente| {
             visto.borrow_mut().push((pasta.into(), agente));
-            LaunchResult { ok: true, error: None }
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         })
         .unwrap();
-        assert_eq!(*visto.borrow(), [("C:\\sint\\site".to_string(), LaunchAgent::Antigravity)]);
+        assert_eq!(
+            *visto.borrow(),
+            [("C:\\sint\\site".to_string(), LaunchAgent::Antigravity)]
+        );
         assert_eq!(saida["agente"], "antigravity");
         assert!(verificar(&json!({}), &saida).is_ok());
-        assert_eq!(audit(&json!({}), &Ok(saida)), "delegar código: sessão aberta com antigravity");
+        assert_eq!(
+            audit(&json!({}), &Ok(saida)),
+            "delegar código: sessão aberta com antigravity"
+        );
     }
 
     #[test]
     fn o_pedido_hostil_chega_intacto_ao_antigravity_e_o_perigoso_e_recusado() {
         let e = entradas_fixas(Cota::default(), Cota::default(), &tres());
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
-        let p = planejar(&json!({"projeto": "site", "pedido": hostil, "agente": "antigravity"}), &e).unwrap();
+        let p = planejar(
+            &json!({"projeto": "site", "pedido": hostil, "agente": "antigravity"}),
+            &e,
+        )
+        .unwrap();
         let visto: RefCell<Option<String>> = RefCell::new(None);
         executar(&p, &|_, pedido, _| {
             *visto.borrow_mut() = Some(pedido.to_string());
-            LaunchResult { ok: true, error: None }
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         })
         .unwrap();
         assert_eq!(visto.into_inner().as_deref(), Some(hostil));
         // Com o Antigravity valem as mesmas recusas: `-i`, `--help`, `/`, `!` e `#` no começo.
-        for ruim in ["-i outra coisa", "--help", "/login", "!del tudo", "# lembrar"] {
-            let r = planejar(&json!({"projeto": "site", "pedido": ruim, "agente": "antigravity"}), &e);
+        for ruim in [
+            "-i outra coisa",
+            "--help",
+            "/login",
+            "!del tudo",
+            "# lembrar",
+        ] {
+            let r = planejar(
+                &json!({"projeto": "site", "pedido": ruim, "agente": "antigravity"}),
+                &e,
+            );
             assert!(matches!(r, Err(ToolError::InvalidInput(_))), "{ruim}");
         }
-        assert!(planejar(&json!({"projeto": "financeiro", "pedido": "oi", "agente": "antigravity"}), &e).is_err());
+        assert!(planejar(
+            &json!({"projeto": "financeiro", "pedido": "oi", "agente": "antigravity"}),
+            &e
+        )
+        .is_err());
     }
 
     // ── J11.8: o cartão do Antigravity mostra a margem das contas; o agy abre na conta logada ──
@@ -907,7 +1246,10 @@ mod tests {
     }"#;
 
     fn consulta(json: &str) -> Consulta {
-        delegar_contas::ler_sugestao(&delegar_contas::Saida { codigo: Some(0), stdout: json.as_bytes().to_vec() })
+        delegar_contas::ler_sugestao(&delegar_contas::Saida {
+            codigo: Some(0),
+            stdout: json.as_bytes().to_vec(),
+        })
     }
 
     fn entradas_agy(contas: Option<Consulta>) -> Entradas {
@@ -921,8 +1263,11 @@ mod tests {
     }
 
     fn pedido_agy(extra: Value) -> Value {
-        let mut args = json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"});
-        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let mut args =
+            json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         args
     }
 
@@ -936,7 +1281,10 @@ mod tests {
             json!({"projeto": "site", "pedido": "oi", "agente": "antigravity", "conta": "agy-tayne"}),
             json!({"projeto": "site", "pedido": "oi", "agente": "claude", "conta": "agy-tayne"}),
         ] {
-            assert!(matches!(planejar(&args, &e), Err(ToolError::InvalidInput(_))), "{args}");
+            assert!(
+                matches!(planejar(&args, &e), Err(ToolError::InvalidInput(_))),
+                "{args}"
+            );
         }
         // O schema não tem mais `conta`; `modelo` segue opcional.
         let props = &tool().input_schema["properties"];
@@ -949,13 +1297,23 @@ mod tests {
     fn modelo_padrao_so_vai_a_consulta_de_cota() {
         let p = planejar(&pedido_agy(json!({})), &entradas_agy(None)).unwrap();
         assert_eq!(p.modelo.as_deref(), Some(delegar_contas::MODELO_PADRAO));
-        assert!(!p.agy.as_deref().unwrap_or("").contains(delegar_contas::MODELO_PADRAO));
+        assert!(!p
+            .agy
+            .as_deref()
+            .unwrap_or("")
+            .contains(delegar_contas::MODELO_PADRAO));
     }
 
     #[test]
     fn os_cartoes_do_antigravity_nas_situacoes_do_roteador_dizem_a_verdade() {
         // 1) Com recomendação: a margem das contas, e a frase que manda para o T3 ou o `agy login`.
-        let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap());
+        let r = resumo(
+            &planejar(
+                &pedido_agy(json!({})),
+                &entradas_agy(Some(consulta(COM_RECOMENDACAO))),
+            )
+            .unwrap(),
+        );
         assert!(
             r.contains("Antigravity · abre na conta logada no agy. Margem pela cota do OpenUsage: agy-shiny (mais margem: 40% livre na semana); agy-tayne (sem margem: semana 98% usada). Para usar a agy-shiny, delegue pelo T3 ou troque a conta com `agy login` no projeto \"site\""),
             "{r}"
@@ -963,11 +1321,21 @@ mod tests {
         assert!(!r.contains("C:\\") && !r.contains("conta agy-shiny"), "{r}");
 
         // 2) Sem recomendação: a lista das contas sem margem.
-        let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(SEM_MARGEM)))).unwrap());
+        let r = resumo(
+            &planejar(
+                &pedido_agy(json!({})),
+                &entradas_agy(Some(consulta(SEM_MARGEM))),
+            )
+            .unwrap(),
+        );
         assert!(r.contains("Antigravity · abre na conta logada no agy. Nenhuma conta agy com margem: agy-fael: semana 0% no projeto"), "{r}");
 
         // 3) Roteador desligado, ausente ou sem leitura: a cota não foi lida.
-        for indisponivel in [Some(Consulta::Indisponivel("router_off")), Some(Consulta::Indisponivel("ausente")), None] {
+        for indisponivel in [
+            Some(Consulta::Indisponivel("router_off")),
+            Some(Consulta::Indisponivel("ausente")),
+            None,
+        ] {
             let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(indisponivel)).unwrap());
             assert!(r.contains("Antigravity · abre na conta logada no agy. Cota das contas agy indisponível no projeto"), "{r}");
         }
@@ -975,33 +1343,68 @@ mod tests {
 
     #[test]
     fn a_execucao_abre_o_agy_normal_sem_variavel_de_conta() {
-        let p = planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap();
+        let p = planejar(
+            &pedido_agy(json!({})),
+            &entradas_agy(Some(consulta(COM_RECOMENDACAO))),
+        )
+        .unwrap();
         let visto: RefCell<Vec<(String, String, LaunchAgent)>> = RefCell::new(Vec::new());
         let saida = executar(&p, &|pasta, pedido, agente| {
-            visto.borrow_mut().push((pasta.into(), pedido.into(), agente));
-            LaunchResult { ok: true, error: None }
+            visto
+                .borrow_mut()
+                .push((pasta.into(), pedido.into(), agente));
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         })
         .unwrap();
         // A abertura recebe só a pasta, o pedido e o agente: não há como passar GEMINI_HOME nem HOME.
-        assert_eq!(*visto.borrow(), [("C:\\sint\\site".to_string(), "corrige o login".to_string(), LaunchAgent::Antigravity)]);
+        assert_eq!(
+            *visto.borrow(),
+            [(
+                "C:\\sint\\site".to_string(),
+                "corrige o login".to_string(),
+                LaunchAgent::Antigravity
+            )]
+        );
         assert!(saida.get("conta").is_none());
-        assert_eq!(audit(&json!({}), &Ok(saida)), "delegar código: sessão aberta com antigravity");
+        assert_eq!(
+            audit(&json!({}), &Ok(saida)),
+            "delegar código: sessão aberta com antigravity"
+        );
     }
 
     #[test]
     fn o_cartao_mostrado_vale_so_para_o_mesmo_pedido_e_enquanto_for_novo() {
         let args = pedido_agy(json!({}));
         let mostrado = planejar(&args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap();
-        let m = Mostrada { chave: chave(&mostrado), agente: mostrado.escolha.agente, agy: mostrado.agy.clone(), quando: Instant::now() };
+        let m = Mostrada {
+            chave: chave(&mostrado),
+            agente: mostrado.escolha.agente,
+            agy: mostrado.agy.clone(),
+            quando: Instant::now(),
+        };
         // A execução reaproveita o cartão: o plano sem consulta recebe o mesmo trecho.
         let sem_consulta = planejar(&args, &entradas_agy(None)).unwrap();
         assert!(mostrada_vale(&sem_consulta, Some(&m), Instant::now()));
-        assert_eq!(aplicar_mostrada(sem_consulta, Some(&m), Instant::now()).agy, mostrado.agy);
+        assert_eq!(
+            aplicar_mostrada(sem_consulta, Some(&m), Instant::now()).agy,
+            mostrado.agy
+        );
         // Outro modelo consulta outra cota: não herda.
-        let outro = planejar(&pedido_agy(json!({"modelo": "gemini-4-neon"})), &entradas_agy(None)).unwrap();
+        let outro = planejar(
+            &pedido_agy(json!({"modelo": "gemini-4-neon"})),
+            &entradas_agy(None),
+        )
+        .unwrap();
         assert!(!mostrada_vale(&outro, Some(&m), Instant::now()));
         // Cartão antigo demais não vale.
         let depois = Instant::now() + VALIDADE_ESCOLHA + Duration::from_secs(1);
-        assert!(!mostrada_vale(&planejar(&args, &entradas_agy(None)).unwrap(), Some(&m), depois));
+        assert!(!mostrada_vale(
+            &planejar(&args, &entradas_agy(None)).unwrap(),
+            Some(&m),
+            depois
+        ));
     }
 }

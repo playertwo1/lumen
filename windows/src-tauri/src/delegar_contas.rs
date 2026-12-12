@@ -96,7 +96,11 @@ pub fn ler_sugestao(saida: &Saida) -> Consulta {
     if sugestao.recommendation.is_some() {
         return Consulta::Sugestao(sugestao);
     }
-    match sugestao.no_recommendation.as_ref().map(|sem| sem.code.as_str()) {
+    match sugestao
+        .no_recommendation
+        .as_ref()
+        .map(|sem| sem.code.as_str())
+    {
         Some("no_candidates") => Consulta::Sugestao(sugestao),
         Some("router_off") => Consulta::Indisponivel("router_off"),
         _ => Consulta::Indisponivel("codigo_desconhecido"),
@@ -120,7 +124,10 @@ impl Processo for ProcessoReal {
         use std::time::Instant;
 
         let mut cmd = Command::new(exe);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         crate::platform::no_console(&mut cmd);
         let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
         crate::platform::job::adopt_std(&filho);
@@ -128,7 +135,10 @@ impl Processo for ProcessoReal {
         let leitor = filho.stdout.take().map(|mut saida| {
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
-                let _ = saida.by_ref().take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
+                let _ = saida
+                    .by_ref()
+                    .take(MAX_SAIDA as u64 + 1)
+                    .read_to_end(&mut buf);
                 buf
             })
         });
@@ -155,23 +165,43 @@ impl Processo for ProcessoReal {
 
 /// `%LOCALAPPDATA%\OpenUsage.QuotaRouter\bin\OpenUsage.QuotaRouter.exe`, se existir.
 pub fn localizar_em(local_app_data: Option<&Path>) -> Option<PathBuf> {
-    let exe = local_app_data?.join("OpenUsage.QuotaRouter").join("bin").join("OpenUsage.QuotaRouter.exe");
+    let exe = local_app_data?
+        .join("OpenUsage.QuotaRouter")
+        .join("bin")
+        .join("OpenUsage.QuotaRouter.exe");
     exe.is_file().then_some(exe)
 }
 
 pub fn localizar() -> Option<PathBuf> {
-    localizar_em(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref())
+    localizar_em(
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .as_deref(),
+    )
 }
 
 /// Os argumentos do `suggest`, cada um como um item próprio (nada passa por shell).
 pub fn argumentos(modelo: &str) -> Vec<String> {
-    ["suggest", "--provider", PROVEDOR, "--model", modelo, "--profile", "short"].iter().map(|s| (*s).to_string()).collect()
+    [
+        "suggest",
+        "--provider",
+        PROVEDOR,
+        "--model",
+        modelo,
+        "--profile",
+        "short",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect()
 }
 
 /// Consulta o roteador. Sem executável, falha ou prazo estourado, a consulta é `Indisponivel` e a
 /// delegação segue, com o cartão dizendo que a cota não foi lida.
 pub fn consultar_com(processo: &dyn Processo, exe: Option<&Path>, modelo: &str) -> Consulta {
-    let Some(exe) = exe else { return Consulta::Indisponivel("ausente") };
+    let Some(exe) = exe else {
+        return Consulta::Indisponivel("ausente");
+    };
     match processo.rodar(exe, &argumentos(modelo), PRAZO) {
         Ok(saida) => ler_sugestao(&saida),
         Err(_) => Consulta::Indisponivel("falhou"),
@@ -181,7 +211,9 @@ pub fn consultar_com(processo: &dyn Processo, exe: Option<&Path>, modelo: &str) 
 pub fn consultar(modelo: &str) -> Consulta {
     let consulta = consultar_com(&ProcessoReal, localizar().as_deref(), modelo);
     if let Consulta::Indisponivel(motivo) = &consulta {
-        crate::log::line(format!("delegar: cota das contas agy indisponível ({motivo})"));
+        crate::log::line(format!(
+            "delegar: cota das contas agy indisponível ({motivo})"
+        ));
     }
     consulta
 }
@@ -190,7 +222,11 @@ pub fn consultar(modelo: &str) -> Consulta {
 
 /// Modelo: letras, números, `.`, `_` e `-`, até 64 caracteres (só vai à consulta de cota).
 pub fn modelo_valido(modelo: &str) -> bool {
-    !modelo.is_empty() && modelo.chars().count() <= MAX_MODELO && modelo.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    !modelo.is_empty()
+        && modelo.chars().count() <= MAX_MODELO
+        && modelo
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 // ── O cartão ──────────────────────────────────────────────────────────────────
@@ -241,7 +277,10 @@ pub fn cartao(consulta: &Consulta) -> String {
             if lista.is_empty() {
                 format!("{ABRE}. Nenhuma conta agy com margem.")
             } else {
-                format!("{ABRE}. Nenhuma conta agy com margem: {}.", lista.join("; "))
+                format!(
+                    "{ABRE}. Nenhuma conta agy com margem: {}.",
+                    lista.join("; ")
+                )
             }
         }
     }
@@ -255,7 +294,10 @@ mod tests {
     const SHINY: &str = "antigravity_agyshiny";
 
     fn saida(texto: &str, codigo: Option<i32>) -> Saida {
-        Saida { codigo, stdout: texto.as_bytes().to_vec() }
+        Saida {
+            codigo,
+            stdout: texto.as_bytes().to_vec(),
+        }
     }
 
     fn sugestao(json: &str) -> Consulta {
@@ -281,16 +323,23 @@ mod tests {
 
     #[test]
     fn le_a_recomendacao_com_alternativas_e_recusadas() {
-        let Consulta::Sugestao(s) = sugestao(COM_RECOMENDACAO) else { panic!("devia ler a sugestão") };
+        let Consulta::Sugestao(s) = sugestao(COM_RECOMENDACAO) else {
+            panic!("devia ler a sugestão")
+        };
         let r = s.recommendation.unwrap();
-        assert_eq!((r.alias.as_str(), r.provider_instance_id.as_str()), ("agy-shiny", SHINY));
+        assert_eq!(
+            (r.alias.as_str(), r.provider_instance_id.as_str()),
+            ("agy-shiny", SHINY)
+        );
         assert_eq!(s.alternatives.len(), 1);
         assert_eq!(s.rejected[0].alias, "agy-tayne");
     }
 
     #[test]
     fn le_o_sem_candidatas_como_sugestao_sem_recomendacao() {
-        let Consulta::Sugestao(s) = sugestao(SEM_MARGEM) else { panic!("devia ler a sugestão") };
+        let Consulta::Sugestao(s) = sugestao(SEM_MARGEM) else {
+            panic!("devia ler a sugestão")
+        };
         assert!(s.recommendation.is_none());
         assert_eq!(s.rejected.len(), 2);
     }
@@ -304,29 +353,50 @@ mod tests {
     #[test]
     fn codigo_de_saida_diferente_de_zero_vale_se_o_json_vier() {
         // O roteador sai com código != 0 quando não há recomendação; o JSON no stdout é o que conta.
-        assert!(matches!(ler_sugestao(&saida(SEM_MARGEM, Some(2))), Consulta::Sugestao(_)));
-        assert!(matches!(ler_sugestao(&saida(COM_RECOMENDACAO, Some(1))), Consulta::Sugestao(_)));
+        assert!(matches!(
+            ler_sugestao(&saida(SEM_MARGEM, Some(2))),
+            Consulta::Sugestao(_)
+        ));
+        assert!(matches!(
+            ler_sugestao(&saida(COM_RECOMENDACAO, Some(1))),
+            Consulta::Sugestao(_)
+        ));
     }
 
     #[test]
     fn json_invalido_ou_sem_as_chaves_do_roteador_e_indisponivel() {
-        assert_eq!(sugestao("não é json"), Consulta::Indisponivel("saida_invalida"));
+        assert_eq!(
+            sugestao("não é json"),
+            Consulta::Indisponivel("saida_invalida")
+        );
         assert_eq!(sugestao(""), Consulta::Indisponivel("saida_invalida"));
         assert_eq!(sugestao("[1,2]"), Consulta::Indisponivel("saida_invalida"));
         // Um erro do roteador (outro JSON) não vira "nenhuma conta com margem".
-        assert_eq!(sugestao(r#"{"error":"falhou"}"#), Consulta::Indisponivel("saida_invalida"));
+        assert_eq!(
+            sugestao(r#"{"error":"falhou"}"#),
+            Consulta::Indisponivel("saida_invalida")
+        );
         // Código desconhecido sem recomendação não decide nada.
         let estranho = r#"{"recommendation":null,"noRecommendation":{"code":"outra_coisa"}}"#;
-        assert_eq!(sugestao(estranho), Consulta::Indisponivel("codigo_desconhecido"));
+        assert_eq!(
+            sugestao(estranho),
+            Consulta::Indisponivel("codigo_desconhecido")
+        );
     }
 
     #[test]
     fn saida_grande_demais_e_indisponivel_sem_ler() {
-        let grande = format!("{{\"recommendation\":null,\"x\":\"{}\"}}", "a".repeat(MAX_SAIDA));
+        let grande = format!(
+            "{{\"recommendation\":null,\"x\":\"{}\"}}",
+            "a".repeat(MAX_SAIDA)
+        );
         assert!(grande.len() > MAX_SAIDA);
         assert_eq!(sugestao(&grande), Consulta::Indisponivel("saida_grande"));
         // Logo abaixo do teto o JSON ainda é lido.
-        let justo = format!("{{\"noRecommendation\":{{\"code\":\"no_candidates\"}},\"x\":\"{}\"}}", "a".repeat(MAX_SAIDA - 100));
+        let justo = format!(
+            "{{\"noRecommendation\":{{\"code\":\"no_candidates\"}},\"x\":\"{}\"}}",
+            "a".repeat(MAX_SAIDA - 100)
+        );
         assert!(justo.len() <= MAX_SAIDA);
         assert!(matches!(sugestao(&justo), Consulta::Sugestao(_)));
     }
@@ -341,7 +411,9 @@ mod tests {
 
     impl Processo for Falso {
         fn rodar(&self, exe: &Path, args: &[String], prazo: Duration) -> Result<Saida, String> {
-            *self.visto.borrow_mut() = std::iter::once(exe.to_string_lossy().into_owned()).chain(args.iter().cloned()).collect();
+            *self.visto.borrow_mut() = std::iter::once(exe.to_string_lossy().into_owned())
+                .chain(args.iter().cloned())
+                .collect();
             assert_eq!(prazo, PRAZO);
             self.resposta.clone()
         }
@@ -349,58 +421,117 @@ mod tests {
 
     #[test]
     fn consulta_passa_os_argumentos_do_suggest_e_le_a_saida() {
-        let f = Falso { resposta: Ok(saida(COM_RECOMENDACAO, Some(0))), visto: RefCell::new(Vec::new()) };
-        let c = consultar_com(&f, Some(Path::new("C:/x/OpenUsage.QuotaRouter.exe")), "gemini-3-flash");
+        let f = Falso {
+            resposta: Ok(saida(COM_RECOMENDACAO, Some(0))),
+            visto: RefCell::new(Vec::new()),
+        };
+        let c = consultar_com(
+            &f,
+            Some(Path::new("C:/x/OpenUsage.QuotaRouter.exe")),
+            "gemini-3-flash",
+        );
         assert!(matches!(c, Consulta::Sugestao(_)));
         assert_eq!(
             *f.visto.borrow(),
-            ["C:/x/OpenUsage.QuotaRouter.exe", "suggest", "--provider", "antigravity", "--model", "gemini-3-flash", "--profile", "short"]
+            [
+                "C:/x/OpenUsage.QuotaRouter.exe",
+                "suggest",
+                "--provider",
+                "antigravity",
+                "--model",
+                "gemini-3-flash",
+                "--profile",
+                "short"
+            ]
         );
     }
 
     #[test]
     fn roteador_ausente_ou_com_falha_e_indisponivel_sem_chamar_nada() {
-        let f = Falso { resposta: Err("não abriu".into()), visto: RefCell::new(Vec::new()) };
-        assert_eq!(consultar_com(&f, None, "m"), Consulta::Indisponivel("ausente"));
+        let f = Falso {
+            resposta: Err("não abriu".into()),
+            visto: RefCell::new(Vec::new()),
+        };
+        assert_eq!(
+            consultar_com(&f, None, "m"),
+            Consulta::Indisponivel("ausente")
+        );
         assert!(f.visto.borrow().is_empty());
-        assert_eq!(consultar_com(&f, Some(Path::new("x.exe")), "m"), Consulta::Indisponivel("falhou"));
+        assert_eq!(
+            consultar_com(&f, Some(Path::new("x.exe")), "m"),
+            Consulta::Indisponivel("falhou")
+        );
     }
 
     #[test]
     fn prazo_estourado_nao_bloqueia_a_delegacao() {
         // O prazo estourado chega como `Err` do processo; a consulta devolve no ato, sem esperar.
-        let f = Falso { resposta: Err("o prazo acabou".into()), visto: RefCell::new(Vec::new()) };
+        let f = Falso {
+            resposta: Err("o prazo acabou".into()),
+            visto: RefCell::new(Vec::new()),
+        };
         let inicio = std::time::Instant::now();
-        assert_eq!(consultar_com(&f, Some(Path::new("x.exe")), "m"), Consulta::Indisponivel("falhou"));
+        assert_eq!(
+            consultar_com(&f, Some(Path::new("x.exe")), "m"),
+            Consulta::Indisponivel("falhou")
+        );
         assert!(inicio.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
     fn o_localizador_acha_o_exe_so_se_existir() {
-        let raiz = std::env::temp_dir().join(format!("lumen-delegar-contas-localizador-{}", std::process::id()));
+        let raiz = std::env::temp_dir().join(format!(
+            "lumen-delegar-contas-localizador-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&raiz);
         assert_eq!(localizar_em(Some(&raiz)), None);
         assert_eq!(localizar_em(None), None);
         let bin = raiz.join("OpenUsage.QuotaRouter").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("OpenUsage.QuotaRouter.exe"), b"sintetico").unwrap();
-        assert_eq!(localizar_em(Some(&raiz)), Some(bin.join("OpenUsage.QuotaRouter.exe")));
+        assert_eq!(
+            localizar_em(Some(&raiz)),
+            Some(bin.join("OpenUsage.QuotaRouter.exe"))
+        );
         let _ = std::fs::remove_dir_all(&raiz);
     }
 
     #[cfg(windows)]
     #[test]
     fn processo_real_respeita_o_prazo_e_devolve_a_saida() {
-        let cmd_exe = PathBuf::from(std::env::var_os("ComSpec").unwrap_or_else(|| "C:\\Windows\\System32\\cmd.exe".into()));
+        let cmd_exe = PathBuf::from(
+            std::env::var_os("ComSpec").unwrap_or_else(|| "C:\\Windows\\System32\\cmd.exe".into()),
+        );
         // Saída curta e código de saída: o stdout chega inteiro.
-        let rapido = ProcessoReal.rodar(&cmd_exe, &["/C".into(), "echo".into(), "ola".into()], Duration::from_secs(10)).unwrap();
+        let rapido = ProcessoReal
+            .rodar(
+                &cmd_exe,
+                &["/C".into(), "echo".into(), "ola".into()],
+                Duration::from_secs(10),
+            )
+            .unwrap();
         assert_eq!(rapido.codigo, Some(0));
         assert!(String::from_utf8_lossy(&rapido.stdout).contains("ola"));
         // Processo longo com prazo curto: volta no ato com erro, sem esperar o processo acabar.
         let inicio = std::time::Instant::now();
-        let longo = ProcessoReal.rodar(&cmd_exe, &["/C".into(), "ping".into(), "-n".into(), "12".into(), "127.0.0.1".into()], Duration::from_millis(300));
+        let longo = ProcessoReal.rodar(
+            &cmd_exe,
+            &[
+                "/C".into(),
+                "ping".into(),
+                "-n".into(),
+                "12".into(),
+                "127.0.0.1".into(),
+            ],
+            Duration::from_millis(300),
+        );
         assert!(longo.is_err());
-        assert!(inicio.elapsed() < Duration::from_secs(5), "não pode esperar o processo: {:?}", inicio.elapsed());
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "não pode esperar o processo: {:?}",
+            inicio.elapsed()
+        );
     }
 
     #[test]
@@ -423,7 +554,10 @@ mod tests {
              agy-fael (com margem: 30% livre); agy-tayne (sem margem: semana 98% usada). \
              Para usar a agy-shiny, delegue pelo T3 ou troque a conta com `agy login`."
         );
-        assert!(!texto.contains("conta agy-shiny"), "o cartão não promete abrir a conta recomendada: {texto}");
+        assert!(
+            !texto.contains("conta agy-shiny"),
+            "o cartão não promete abrir a conta recomendada: {texto}"
+        );
     }
 
     #[test]
@@ -432,20 +566,32 @@ mod tests {
             cartao(&sugestao(SEM_MARGEM)),
             "abre na conta logada no agy. Nenhuma conta agy com margem: agy-fael: semana 0%; agy-shiny: 5h 100%."
         );
-        let vazio = r#"{"recommendation":null,"noRecommendation":{"code":"no_candidates"},"rejected":[]}"#;
-        assert_eq!(cartao(&sugestao(vazio)), "abre na conta logada no agy. Nenhuma conta agy com margem.");
+        let vazio =
+            r#"{"recommendation":null,"noRecommendation":{"code":"no_candidates"},"rejected":[]}"#;
+        assert_eq!(
+            cartao(&sugestao(vazio)),
+            "abre na conta logada no agy. Nenhuma conta agy com margem."
+        );
     }
 
     #[test]
     fn roteador_indisponivel_diz_que_a_cota_nao_foi_lida() {
-        assert_eq!(cartao(&Consulta::Indisponivel("ausente")), "abre na conta logada no agy. Cota das contas agy indisponível.");
-        assert_eq!(cartao(&Consulta::Indisponivel("router_off")), "abre na conta logada no agy. Cota das contas agy indisponível.");
+        assert_eq!(
+            cartao(&Consulta::Indisponivel("ausente")),
+            "abre na conta logada no agy. Cota das contas agy indisponível."
+        );
+        assert_eq!(
+            cartao(&Consulta::Indisponivel("router_off")),
+            "abre na conta logada no agy. Cota das contas agy indisponível."
+        );
     }
 
     #[test]
     fn motivo_longo_e_cortado_no_cartao() {
         let longo = "x".repeat(200);
-        let json = format!(r#"{{"recommendation":{{"alias":"agy-shiny","providerInstanceId":"{SHINY}","reason":"{longo}"}}}}"#);
+        let json = format!(
+            r#"{{"recommendation":{{"alias":"agy-shiny","providerInstanceId":"{SHINY}","reason":"{longo}"}}}}"#
+        );
         let texto = cartao(&sugestao(&json));
         assert!(!texto.contains(&"x".repeat(MAX_MOTIVO)), "{texto}");
         assert!(texto.contains("agy-shiny (mais margem: "), "{texto}");

@@ -136,10 +136,19 @@ const FROM_EMAIL: &str = "urn:schemas:httpmail:fromemail";
 pub fn dasl(q: &Query, filter: Filter) -> Option<String> {
     let mut parts = Vec::new();
     for w in &q.words {
-        parts.push(format!("({} OR {} OR {})", like(SUBJECT, w), like(FROM_NAME, w), like(FROM_EMAIL, w)));
+        parts.push(format!(
+            "({} OR {} OR {})",
+            like(SUBJECT, w),
+            like(FROM_NAME, w),
+            like(FROM_EMAIL, w)
+        ));
     }
     for f in &q.from {
-        parts.push(format!("({} OR {})", like(FROM_NAME, f), like(FROM_EMAIL, f)));
+        parts.push(format!(
+            "({} OR {})",
+            like(FROM_NAME, f),
+            like(FROM_EMAIL, f)
+        ));
     }
     for s in &q.subject {
         parts.push(like(SUBJECT, s));
@@ -147,7 +156,9 @@ pub fn dasl(q: &Query, filter: Filter) -> Option<String> {
     match filter {
         Filter::All => {}
         Filter::Unread => parts.push("\"urn:schemas:httpmail:read\" = 0".into()),
-        Filter::Flagged => parts.push("\"http://schemas.microsoft.com/mapi/proptag/0x10900003\" = 2".into()),
+        Filter::Flagged => {
+            parts.push("\"http://schemas.microsoft.com/mapi/proptag/0x10900003\" = 2".into())
+        }
         Filter::Today => parts.push("%today(\"urn:schemas:httpmail:datereceived\")%".into()),
     }
     (!parts.is_empty()).then(|| format!("@SQL={}", parts.join(" AND ")))
@@ -248,7 +259,10 @@ pub fn open_script(entry_id: &str, store_id: &str, reply_body: Option<&str>) -> 
     let body = match reply_body {
         None => "$i.Display()".to_string(),
         Some("") => "$r = $i.Reply(); $r.Display()".to_string(),
-        Some(text) => format!("$r = $i.Reply(); $r.Body = {} + \"`r`n`r`n\" + $r.Body; $r.Display()", ps(text)),
+        Some(text) => format!(
+            "$r = $i.Reply(); $r.Body = {} + \"`r`n`r`n\" + $r.Body; $r.Display()",
+            ps(text)
+        ),
     };
     script(&format!(
         "$i = Coucou-Item {} {}\n{body}\nWrite-Output '{{\"ok\":true}}'",
@@ -277,8 +291,15 @@ pub fn draft_script(path: &str, subject: &str) -> String {
 }
 
 /// Saves a message's attachments (only `only` when given) in `folder`; prints their names.
-pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, only: Option<&str>) -> String {
-    let test = only.map_or("$true".to_string(), |n| format!("$a.FileName -eq {}", ps(n)));
+pub fn save_attachments_script(
+    entry_id: &str,
+    store_id: &str,
+    folder: &str,
+    only: Option<&str>,
+) -> String {
+    let test = only.map_or("$true".to_string(), |n| {
+        format!("$a.FileName -eq {}", ps(n))
+    });
     script(&format!(
         r#"$i = Coucou-Item {e} {s}
 $dir = {d}
@@ -295,7 +316,13 @@ foreach ($a in $i.Attachments) {{
 }
 
 /// Sends one message from Outlook (the default account), attachments as file paths.
-pub fn send_script(to: &[String], cc: &[String], subject: &str, body: &str, attachments: &[String]) -> String {
+pub fn send_script(
+    to: &[String],
+    cc: &[String],
+    subject: &str,
+    body: &str,
+    attachments: &[String],
+) -> String {
     let mut s = String::from("$m = $ol.CreateItem(0)\n");
     s += &format!("$m.To = {}\n", ps(&to.join("; ")));
     if !cc.is_empty() {
@@ -350,7 +377,10 @@ pub fn parse_output(stdout: &str, stderr: &str, ok: bool) -> Result<serde_json::
             return Ok(v);
         }
     }
-    let why = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or(if ok { "no answer" } else { "failed" });
+    let why = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(if ok { "no answer" } else { "failed" });
     Err(RunError::Failed(why.trim().to_string()))
 }
 
@@ -382,7 +412,10 @@ impl Drop for TempScript {
 
 /// Runs a script with Windows PowerShell, `timeout` at most.
 #[cfg(windows)]
-pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_json::Value, RunError> {
+pub async fn run(
+    source: String,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value, RunError> {
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         use std::process::{Command, Stdio};
@@ -395,23 +428,36 @@ pub async fn run(source: String, timeout: std::time::Duration) -> Result<serde_j
             .map_err(|e| RunError::Failed(e.to_string()))?;
         drop(file);
         let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         crate::platform::no_console(&mut cmd);
         let child = cmd.spawn().map_err(|e| RunError::Failed(e.to_string()))?;
         let out = wait(child, timeout)?;
         drop(_guard);
-        parse_output(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr), out.status.success())
+        parse_output(
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+            out.status.success(),
+        )
     })
     .await
     .unwrap_or_else(|e| Err(RunError::Failed(e.to_string())))
 }
 
 #[cfg(windows)]
-fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<std::process::Output, RunError> {
+fn wait(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, RunError> {
     use std::io::Read;
     // Both pipes are drained on their own threads: a long listing would
     // otherwise fill the pipe and stall PowerShell until the time limit.
@@ -430,7 +476,9 @@ fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) if start.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -447,7 +495,10 @@ fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<
 }
 
 #[cfg(not(windows))]
-pub async fn run(_source: String, _timeout: std::time::Duration) -> Result<serde_json::Value, RunError> {
+pub async fn run(
+    _source: String,
+    _timeout: std::time::Duration,
+) -> Result<serde_json::Value, RunError> {
     Err(RunError::Unsupported)
 }
 
@@ -458,17 +509,32 @@ mod tests {
     #[test]
     fn quotes_never_break_out() {
         assert_eq!(ps("it's"), "'it''s'");
-        assert_eq!(ps("$env:x `n"), "'$env:x `n'", "single quotes expand nothing");
+        assert_eq!(
+            ps("$env:x `n"),
+            "'$env:x `n'",
+            "single quotes expand nothing"
+        );
     }
 
     #[test]
     fn the_list_attaches_and_never_starts_outlook() {
         let s = list_script(12);
         assert!(s.contains("GetActiveObject('Outlook.Application')"));
-        let gate = s.find("Get-Process -Name OUTLOOK").expect("checks Outlook is open");
-        let attach = s.find("New-Object -ComObject").expect("attaches to a just-opened Outlook");
-        assert!(gate < attach && s.contains("if (-not $open) { throw"), "never starts Outlook");
-        assert!(s.contains("$n -lt 12") && s.contains("GetDefaultFolder(6)") && s.contains("ConvertTo-Json"));
+        let gate = s
+            .find("Get-Process -Name OUTLOOK")
+            .expect("checks Outlook is open");
+        let attach = s
+            .find("New-Object -ComObject")
+            .expect("attaches to a just-opened Outlook");
+        assert!(
+            gate < attach && s.contains("if (-not $open) { throw"),
+            "never starts Outlook"
+        );
+        assert!(
+            s.contains("$n -lt 12")
+                && s.contains("GetDefaultFolder(6)")
+                && s.contains("ConvertTo-Json")
+        );
     }
 
     #[test]
@@ -481,7 +547,9 @@ mod tests {
         assert!(f.contains("\"urn:schemas:httpmail:subject\" LIKE '%devis mai%'"));
         assert!(f.ends_with("\"urn:schemas:httpmail:read\" = 0"));
         assert_eq!(dasl(&Query::default(), Filter::All), None);
-        assert!(dasl(&Query::default(), Filter::Today).unwrap().contains("%today("));
+        assert!(dasl(&Query::default(), Filter::Today)
+            .unwrap()
+            .contains("%today("));
         let tricky = dasl(&Query::parse("l'été"), Filter::All).unwrap();
         assert!(tricky.contains("'%l''été%'"));
         // The filter goes into the script as a PowerShell string: quotes doubled again.
@@ -492,12 +560,20 @@ mod tests {
     #[test]
     fn actions_move_flag_and_never_delete() {
         let junk = apply_script("E1", "S1", &Action::Junk);
-        assert!(junk.contains("GetItemFromID($entryId, $storeId)") || junk.contains("Coucou-Item 'E1' 'S1'"));
+        assert!(
+            junk.contains("GetItemFromID($entryId, $storeId)")
+                || junk.contains("Coucou-Item 'E1' 'S1'")
+        );
         assert!(junk.contains("GetDefaultFolder(23)") && junk.contains("$new = $m.EntryID"));
         assert!(apply_script("E", "S", &Action::Important).contains("MarkAsTask(4)"));
         let mv = apply_script("E", "S", &Action::Move("Compta".into()));
         assert!(mv.contains("Folders.Item('Compta')") && mv.contains("Folders.Add('Compta')"));
-        for a in [Action::Junk, Action::Important, Action::MarkRead, Action::Move("X".into())] {
+        for a in [
+            Action::Junk,
+            Action::Important,
+            Action::MarkRead,
+            Action::Move("X".into()),
+        ] {
             let s = apply_script("E", "S", &a) + &undo_script("E", "S", &a);
             assert!(!s.contains(".Delete("), "Coucou never deletes a message");
         }
@@ -507,30 +583,66 @@ mod tests {
 
     #[test]
     fn sending_and_drafts() {
-        let s = send_script(&["a@x.fr".into(), "b@x.fr".into()], &[], "Plan 'Lyon'", "Bonjour", &["C:\\p 1.pdf".into()]);
+        let s = send_script(
+            &["a@x.fr".into(), "b@x.fr".into()],
+            &[],
+            "Plan 'Lyon'",
+            "Bonjour",
+            &["C:\\p 1.pdf".into()],
+        );
         assert!(s.contains("$m.To = 'a@x.fr; b@x.fr'"));
         assert!(s.contains("$m.Subject = 'Plan ''Lyon'''"));
         assert!(s.contains("$m.Attachments.Add('C:\\p 1.pdf')") && s.contains("$m.Send()"));
-        assert_eq!(plain_path(r"\\?\C:\Coucou\inbox\a.pdf"), r"C:\Coucou\inbox\a.pdf");
-        assert_eq!(plain_path(r"\\?\UNC\server\share\a.pdf"), r"\\server\share\a.pdf");
+        assert_eq!(
+            plain_path(r"\\?\C:\Coucou\inbox\a.pdf"),
+            r"C:\Coucou\inbox\a.pdf"
+        );
+        assert_eq!(
+            plain_path(r"\\?\UNC\server\share\a.pdf"),
+            r"\\server\share\a.pdf"
+        );
         assert_eq!(plain_path(r"C:\a.pdf"), r"C:\a.pdf");
         assert_eq!(plain_path(r"\\server\share\a.pdf"), r"\\server\share\a.pdf");
-        let draft = draft_script(&plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"), "note d'été 漢字.pdf");
-        assert!(!draft.contains(r"\\?\"), "Outlook never gets a verbatim path");
+        let draft = draft_script(
+            &plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"),
+            "note d'été 漢字.pdf",
+        );
+        assert!(
+            !draft.contains(r"\\?\"),
+            "Outlook never gets a verbatim path"
+        );
         assert!(draft.contains("$m.Subject = 'note d''été 漢字.pdf'"));
         assert!(draft.contains("$m.Attachments.Add('C:\\Coucou\\inbox\\note d''été 漢字.pdf')"));
-        assert!(draft.contains("$m.Display()") && !draft.contains(".Send()") && !draft.contains("$m.To"));
+        assert!(
+            draft.contains("$m.Display()")
+                && !draft.contains(".Send()")
+                && !draft.contains("$m.To")
+        );
         let r = open_script("E", "S", Some("Merci"));
         assert!(r.contains("$i.Reply()") && r.contains("Display()") && !r.contains("Send()"));
-        assert!(save_attachments_script("E", "S", "C:\\t", Some("plans.pdf")).contains("$a.FileName -eq 'plans.pdf'"));
+        assert!(
+            save_attachments_script("E", "S", "C:\\t", Some("plans.pdf"))
+                .contains("$a.FileName -eq 'plans.pdf'")
+        );
     }
 
     #[test]
     fn outputs_are_read() {
-        assert_eq!(parse_output("{\"error\":\"notRunning\"}", "", true), Err(RunError::NotRunning));
-        let v = parse_output("\u{feff}WARNING x\n{\"unread\":3,\"messages\":[]}\n", "", true).unwrap();
+        assert_eq!(
+            parse_output("{\"error\":\"notRunning\"}", "", true),
+            Err(RunError::NotRunning)
+        );
+        let v = parse_output(
+            "\u{feff}WARNING x\n{\"unread\":3,\"messages\":[]}\n",
+            "",
+            true,
+        )
+        .unwrap();
         assert_eq!(v["unread"], 3);
-        assert_eq!(parse_output("", "Exception: boom\n", false), Err(RunError::Failed("Exception: boom".into())));
+        assert_eq!(
+            parse_output("", "Exception: boom\n", false),
+            Err(RunError::Failed("Exception: boom".into()))
+        );
         let listing: Listing = serde_json::from_str(
             r#"{"unread":2,"messages":[{"entryId":"E","storeId":"S","account":"a@b.fr","senderName":"Paul","address":"p@c.fr","subject":"Hi","date":1700000000000,"unread":true,"flagged":false}]}"#,
         ).unwrap();
@@ -552,6 +664,9 @@ mod tests {
         {
             let _guard = TempScript(test_path.clone());
         }
-        assert!(!test_path.exists(), "TempScript must delete the file on drop");
+        assert!(
+            !test_path.exists(),
+            "TempScript must delete the file on drop"
+        );
     }
 }
