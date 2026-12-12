@@ -169,7 +169,7 @@ pub fn classify_antigravity_stop(map: &Map<String, Value>) -> &'static str {
         || map.get("error").is_some_and(|e| {
             !e.is_null()
                 && e != &Value::Bool(false)
-                && e.as_str().map_or(true, |s| !s.trim().is_empty())
+                && e.as_str().is_none_or(|s| !s.trim().is_empty())
         });
 
     match reason.as_deref() {

@@ -78,6 +78,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | UI e build | em `windows/`: `npm run build` |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
+| Formatação e lint Rust | em `windows/`: `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
