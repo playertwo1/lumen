@@ -20,8 +20,15 @@ document.visibilityState = "hidden";
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
-const { decorativeCanvas, h, informativeCanvas, labelCanvas } = await import("../src/views/dom.ts");
-const { decorativeCanvas: hubDecorativeCanvas, icon, informativeCanvas: hubInformativeCanvas, label } = await import("../src/hub/ui.ts");
+const { decorativeCanvas, h, informativeCanvas, labelCanvas } = await import(
+  "../src/views/dom.ts"
+);
+const {
+  decorativeCanvas: hubDecorativeCanvas,
+  icon,
+  informativeCanvas: hubInformativeCanvas,
+  label,
+} = await import("../src/hub/ui.ts");
 const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
@@ -100,7 +107,13 @@ test("Tasks page labels tasks-inspector aside and keeps h1 -> h2 heading hierarc
         shortcuts: { morningHour: 9, afternoonHour: 14, eveningHour: 19 },
       };
     }
-    if (cmd === "google_status") return { configured: true, connected: false, email: null, lastBackupAt: null };
+    if (cmd === "google_status")
+      return {
+        configured: true,
+        connected: false,
+        email: null,
+        lastBackupAt: null,
+      };
     return null;
   };
 
@@ -119,12 +132,21 @@ test("Tasks page labels tasks-inspector aside and keeps h1 -> h2 heading hierarc
     assert.equal(aside.tagName, "ASIDE");
     assert.equal(aside.getAttribute("aria-label"), t("Task details"));
 
-    const googleHeading = container.querySelector(".tasks-google-title-wrap").find("H2")[0];
+    const googleHeading = container
+      .querySelector(".tasks-google-title-wrap")
+      .find("H2")[0];
     assert.ok(googleHeading, "Google Calendar heading should be H2");
-    assert.equal(container.find("H3").length, 0, "Tasks page should not skip to H3");
+    assert.equal(
+      container.find("H3").length,
+      0,
+      "Tasks page should not skip to H3",
+    );
 
     const sectionHeadings = container.find(".tasks-sec-title");
-    assert.ok(sectionHeadings.length > 0, "at least one task section heading should render");
+    assert.ok(
+      sectionHeadings.length > 0,
+      "at least one task section heading should render",
+    );
     for (const h2 of sectionHeadings) {
       assert.equal(h2.tagName, "H2");
     }
@@ -239,7 +261,14 @@ test("WhatsApp pairing QR code exposes localized non-empty alt text", async () =
   internals.invoke = async (cmd) => {
     if (cmd === "whatsapp_settings") {
       return {
-        prefs: { enabled: true, gateway: "gowa", url: "http://127.0.0.1:3000", muteGroups: false, markReadOnOpen: false, silencedUntil: null },
+        prefs: {
+          enabled: true,
+          gateway: "gowa",
+          url: "http://127.0.0.1:3000",
+          muteGroups: false,
+          markReadOnOpen: false,
+          silencedUntil: null,
+        },
         link: { state: "needsQr" },
         qr: "data:image/png;base64,AAAA",
         me: null,
@@ -269,7 +298,8 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   const heroEl = hero("general", "General", "Subtitle");
   const heroCanvases = heroEl.find("CANVAS");
   assert.equal(heroCanvases.length, 2);
-  for (const c of heroCanvases) assert.equal(c.getAttribute("aria-hidden"), "true");
+  for (const c of heroCanvases)
+    assert.equal(c.getAttribute("aria-hidden"), "true");
 
   const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
   assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
@@ -278,13 +308,26 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(emptyEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
 
   const wardrobe = buildWardrobe({
-    setView() {}, collapse() {}, blip() {}, toggleSound() {}, openSettingsWindow() {},
-    approve() {}, deny() {}, answerQuestion() {}, sendPrompt() {}, pickPill() {},
-    previewOutfit() {}, chooseOutfit() {}, dismissRecap() {}, keyboard() {}, holdOpen() {},
+    setView() {},
+    collapse() {},
+    blip() {},
+    toggleSound() {},
+    openSettingsWindow() {},
+    approve() {},
+    deny() {},
+    answerQuestion() {},
+    sendPrompt() {},
+    pickPill() {},
+    previewOutfit() {},
+    chooseOutfit() {},
+    dismissRecap() {},
+    keyboard() {},
+    holdOpen() {},
   });
   const outfitCanvases = wardrobe.el.find("CANVAS");
   assert.ok(outfitCanvases.length > 0);
-  for (const c of outfitCanvases) assert.equal(c.getAttribute("aria-hidden"), "true");
+  for (const c of outfitCanvases)
+    assert.equal(c.getAttribute("aria-hidden"), "true");
 
   const uploadView = buildUpload();
   const frameSvg = uploadView.el.find("SVG")[0];
@@ -295,8 +338,15 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   const hadGetContext = "getContext" in proto;
   if (!hadGetContext) proto.getContext = () => null;
   try {
-    const uploadCanvas = new UploadCanvas({ ask() {}, cancel() {}, draft() {} });
-    assert.equal(uploadCanvas.el.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
+    const uploadCanvas = new UploadCanvas({
+      ask() {},
+      cancel() {},
+      draft() {},
+    });
+    assert.equal(
+      uploadCanvas.el.find("CANVAS")[0].getAttribute("aria-hidden"),
+      "true",
+    );
   } finally {
     if (!hadGetContext) delete proto.getContext;
   }
@@ -306,5 +356,8 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
 
 test("lumen.html #compass canvas has static role='img' and aria-label", () => {
   const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
-  assert.match(html, /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/);
+  assert.match(
+    html,
+    /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
+  );
 });

@@ -16,7 +16,10 @@ export interface WhatsAppHost {
   emote(name: BotEmoteName): void;
 }
 
-export type WaPillEvent = { kind: "message"; name: string } | { kind: "read" } | { kind: "reset" };
+export type WaPillEvent =
+  | { kind: "message"; name: string }
+  | { kind: "read" }
+  | { kind: "reset" };
 
 /** A burst of messages is one reaction. */
 const ANNOUNCE_GAP_MS = 4_000;
@@ -31,7 +34,11 @@ export function registerWhatsAppHandlers(island: WhatsAppHost) {
     // Uma mensagem nova só aparece se a ilha pode aparecer (tela desbloqueada, sem apresentação, tela cheia
     // ou "não perturbe"); senão espera na fila de atenção e sai no resumo ao voltar.
     if (e.kind === "message") {
-      void portao({ fonte: "whatsapp", app: "WhatsApp", conversa: e.name }, () => handlePillEvent(island, e), false).then((decisao) => {
+      void portao(
+        { fonte: "whatsapp", app: "WhatsApp", conversa: e.name },
+        () => handlePillEvent(island, e),
+        false,
+      ).then((decisao) => {
         if (decisao !== "fila") handlePillEvent(island, e);
       });
     } else {
@@ -59,7 +66,11 @@ export function applyWhatsApp(view: WaIslandView) {
   State.notify();
 }
 
-export function handlePillEvent(island: WhatsAppHost, e: WaPillEvent, now = performance.now()) {
+export function handlePillEvent(
+  island: WhatsAppHost,
+  e: WaPillEvent,
+  now = performance.now(),
+) {
   const t = task();
   if (!t) return;
   switch (e.kind) {

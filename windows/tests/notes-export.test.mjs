@@ -17,21 +17,34 @@ Object.getPrototypeOf(root()).prepend = function (...nodes) {
   for (const node of nodes) node.parentNode = this;
   this.childNodes.unshift(...nodes);
 };
-const { notesPage, resolvePersonaAvatar, formatImportedPersonaFiles } = await import("../src/hub/pages/notes.ts");
+const { notesPage, resolvePersonaAvatar, formatImportedPersonaFiles } =
+  await import("../src/hub/pages/notes.ts");
 const originalInvoke = internals.invoke;
 
 async function recordingPage(t, todos = []) {
   t.mock.method(globalThis, "setInterval", () => 1);
   t.mock.method(globalThis, "clearInterval", () => {});
-  const note = { id: "synthetic", title: "Synthetic call", start: Date.now() - 10000,
-    status: "ready", speakers: [], lines: [{ start: 0, speaker: "me", text: "Test" }],
-    summary: "", keyPoints: [], todos };
+  const note = {
+    id: "synthetic",
+    title: "Synthetic call",
+    start: Date.now() - 10000,
+    status: "ready",
+    speakers: [],
+    lines: [{ start: 0, speaker: "me", text: "Test" }],
+    summary: "",
+    keyPoints: [],
+    todos,
+  };
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state") return { notes: [note], recording: null, working: [] };
+    if (cmd === "notes_state")
+      return { notes: [note], recording: null, working: [] };
     return originalInvoke(cmd, args);
   });
   const page = root();
-  const ctx = { hero: () => root(), status: { models: { parakeet: { state: "ready" } } } };
+  const ctx = {
+    hero: () => root(),
+    status: { models: { parakeet: { state: "ready" } } },
+  };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
   return { page };
@@ -41,17 +54,23 @@ async function exportPage(t) {
   const fixture = await recordingPage(t);
   return {
     ...fixture,
-    exportButton: () => fixture.page.find("button").find(b => b.textContent === "Export as Markdown…"),
+    exportButton: () =>
+      fixture.page
+        .find("button")
+        .find((b) => b.textContent === "Export as Markdown…"),
     detail: () => fixture.page.querySelector(".hub-note-detail"),
   };
 }
 
-test("a pending export opens only one dialog and cancellation reports no saved file", async t => {
+test("a pending export opens only one dialog and cancellation reports no saved file", async (t) => {
   const fixture = await exportPage(t);
-  let complete, requests = 0;
+  let complete,
+    requests = 0;
   t.mock.method(FlowBridge, "exportNote", () => {
     requests++;
-    return new Promise(resolve => { complete = resolve; });
+    return new Promise((resolve) => {
+      complete = resolve;
+    });
   });
   const button = fixture.exportButton();
   button.fire("click");
@@ -64,7 +83,7 @@ test("a pending export opens only one dialog and cancellation reports no saved f
   assert.doesNotMatch(fixture.detail().textContent, /Saved as/);
 });
 
-test("an export failure is visible and a successful retry reports the selected path", async t => {
+test("an export failure is visible and a successful retry reports the selected path", async (t) => {
   const fixture = await exportPage(t);
   let fail = true;
   t.mock.method(FlowBridge, "exportNote", async () => {
@@ -78,24 +97,58 @@ test("an export failure is visible and a successful retry reports the selected p
   fail = false;
   fixture.exportButton().fire("click");
   await flush();
-  assert.doesNotMatch(fixture.detail().textContent, /Destination is not writable/);
-  assert.match(fixture.detail().textContent, /Saved as C:\\chosen\\Synthetic call\.md/);
+  assert.doesNotMatch(
+    fixture.detail().textContent,
+    /Destination is not writable/,
+  );
+  assert.match(
+    fixture.detail().textContent,
+    /Saved as C:\\chosen\\Synthetic call\.md/,
+  );
 });
 
 test("the notes search: every word, case and accents ignored, in any part of the note", async () => {
   const { noteMatches } = await import("../src/core/flow.ts");
   const note = {
-    title: "Call · 11-09 14:00", summary: "Orçamento do projeto", keyPoints: ["Prazo em dezembro"],
+    title: "Call · 11-09 14:00",
+    summary: "Orçamento do projeto",
+    keyPoints: ["Prazo em dezembro"],
     todos: [{ id: "1", text: "Enviar proposta", done: false }],
     speakers: [{ id: "a", name: "Marina", color: 0, isMe: false }],
-    lines: [{ id: "l", speaker: "a", start: 0, end: 1, text: "Vamos fechar o contrato" }],
-    comments: [{ id: "c1", characterId: "clara", characterName: "Clara", authorKind: "persona", content: "Priorize o cronograma técnico.", createdAt: 1 }],
+    lines: [
+      {
+        id: "l",
+        speaker: "a",
+        start: 0,
+        end: 1,
+        text: "Vamos fechar o contrato",
+      },
+    ],
+    comments: [
+      {
+        id: "c1",
+        characterId: "clara",
+        characterName: "Clara",
+        authorKind: "persona",
+        content: "Priorize o cronograma técnico.",
+        createdAt: 1,
+      },
+    ],
   };
-  for (const q of ["", "  ", "orcamento", "MARINA contrato", "dezembro proposta", "call 11-09", "clara cronograma"]) assert.ok(noteMatches(note, q), q);
+  for (const q of [
+    "",
+    "  ",
+    "orcamento",
+    "MARINA contrato",
+    "dezembro proposta",
+    "call 11-09",
+    "clara cronograma",
+  ])
+    assert.ok(noteMatches(note, q), q);
   for (const q of ["marina budget", "zzz"]) assert.ok(!noteMatches(note, q), q);
 });
 
-test("Anotador permite criar nota em texto e enviar comentário para personas", async t => {
+test("Anotador permite criar nota em texto e enviar comentário para personas", async (t) => {
   const fixture = await recordingPage(t);
   let createdArgs = null;
   let commentArgs = null;
@@ -114,35 +167,65 @@ test("Anotador permite criar nota em texto e enviar comentário para personas", 
       comments: [],
     };
   });
-  t.mock.method(FlowBridge, "addNoteComment", async (id, content, replyToId) => {
-    commentArgs = { id, content, replyToId };
-    return {};
-  });
+  t.mock.method(
+    FlowBridge,
+    "addNoteComment",
+    async (id, content, replyToId) => {
+      commentArgs = { id, content, replyToId };
+      return {};
+    },
+  );
 
   const textArea = fixture.page.find("textarea")[0];
   textArea.value = "Ideia sintética de teste";
-  const saveBtn = fixture.page.find("button").find(b => b.textContent === "Salvar ideia em texto");
+  const saveBtn = fixture.page
+    .find("button")
+    .find((b) => b.textContent === "Salvar ideia em texto");
   saveBtn.fire("click");
   await flush();
-  assert.deepEqual(createdArgs, { title: null, text: "Ideia sintética de teste" });
+  assert.deepEqual(createdArgs, {
+    title: null,
+    text: "Ideia sintética de teste",
+  });
 
   const commentInput = fixture.page.find("input").find((i) => {
     const ph = i.getAttribute("placeholder") ?? "";
     return ph.includes("@persona") || ph.includes("observação");
   });
   commentInput.value = "@clara veja isso";
-  const sendBtn = fixture.page.find("button").find(b => b.textContent === "Enviar");
+  const sendBtn = fixture.page
+    .find("button")
+    .find((b) => b.textContent === "Enviar");
   sendBtn.fire("click");
   await flush();
-  assert.deepEqual(commentArgs, { id: "synthetic", content: "@clara veja isso", replyToId: null });
+  assert.deepEqual(commentArgs, {
+    id: "synthetic",
+    content: "@clara veja isso",
+    replyToId: null,
+  });
 });
 
 test("resolvePersonaAvatar converte asset://characters e bloqueia esquemas inseguros", () => {
-  assert.equal(resolvePersonaAvatar("asset://characters/socio_tecnico.png"), "/characters/socio_tecnico.png");
-  assert.equal(resolvePersonaAvatar("  /characters/curador.png  "), "/characters/curador.png");
-  assert.equal(resolvePersonaAvatar("https://example.com/a.png"), "https://example.com/a.png");
-  assert.equal(resolvePersonaAvatar("http://127.0.0.1:8080/a.png"), "http://127.0.0.1:8080/a.png");
-  assert.equal(resolvePersonaAvatar("data:image/png;base64,AAAA"), "data:image/png;base64,AAAA");
+  assert.equal(
+    resolvePersonaAvatar("asset://characters/socio_tecnico.png"),
+    "/characters/socio_tecnico.png",
+  );
+  assert.equal(
+    resolvePersonaAvatar("  /characters/curador.png  "),
+    "/characters/curador.png",
+  );
+  assert.equal(
+    resolvePersonaAvatar("https://example.com/a.png"),
+    "https://example.com/a.png",
+  );
+  assert.equal(
+    resolvePersonaAvatar("http://127.0.0.1:8080/a.png"),
+    "http://127.0.0.1:8080/a.png",
+  );
+  assert.equal(
+    resolvePersonaAvatar("data:image/png;base64,AAAA"),
+    "data:image/png;base64,AAAA",
+  );
   assert.equal(resolvePersonaAvatar("asset://characters/"), null);
   assert.equal(resolvePersonaAvatar("/characters/"), null);
   assert.equal(resolvePersonaAvatar("javascript:alert(1)"), null);
@@ -154,7 +237,10 @@ test("resolvePersonaAvatar converte asset://characters e bloqueia esquemas inseg
 
 test("formatImportedPersonaFiles injeta id do arquivo em YAMLs sem id e une múltiplos com ---", () => {
   const joined = formatImportedPersonaFiles([
-    { name: "socio_tecnico.yaml", content: "name: Sócio Técnico\nrole: Arquiteto" },
+    {
+      name: "socio_tecnico.yaml",
+      content: "name: Sócio Técnico\nrole: Arquiteto",
+    },
     { name: "curador.yml", content: "---\nid: curador_custom\nname: Curador" },
     { name: "advogado_diabo.yaml", content: "---\nname: Advogado" },
   ]);
@@ -162,11 +248,13 @@ test("formatImportedPersonaFiles injeta id do arquivo em YAMLs sem id e une múl
     joined,
     "id: socio_tecnico\nname: Sócio Técnico\nrole: Arquiteto\n---\nid: curador_custom\nname: Curador\n---\nid: advogado_diabo\nname: Advogado",
   );
-  const singleJson = formatImportedPersonaFiles([{ name: "p.json", content: '  [{"id":"a","name":"A"}]  ' }]);
+  const singleJson = formatImportedPersonaFiles([
+    { name: "p.json", content: '  [{"id":"a","name":"A"}]  ' },
+  ]);
   assert.equal(singleJson, '[{"id":"a","name":"A"}]');
 });
 
-test("Avatares com fallback onerror, exibição de firstMessage/mesExample e fluxos ADB/Restaurar padrões", async t => {
+test("Avatares com fallback onerror, exibição de firstMessage/mesExample e fluxos ADB/Restaurar padrões", async (t) => {
   t.mock.method(globalThis, "setInterval", () => 1);
   t.mock.method(globalThis, "clearInterval", () => {});
   const persona = {
@@ -179,7 +267,8 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     rules: "Aponte riscos",
     persona: "",
     firstMessage: "Qual gargalo vamos destravar hoje?",
-    mesExample: "<START>\n{{user}}: E o deploy?\n{{char}}: Valide rollback antes.",
+    mesExample:
+      "<START>\n{{user}}: E o deploy?\n{{char}}: Valide rollback antes.",
     tags: ["arquitetura"],
     interestFilter: "sistema",
     isPrimaryCompanion: true,
@@ -193,86 +282,162 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     start: Date.now() - 5000,
     status: "ready",
     speakers: [],
-    lines: [{ id: "l1", speaker: "me", start: 0, end: 1, text: "Testar avatares" }],
+    lines: [
+      { id: "l1", speaker: "me", start: 0, end: 1, text: "Testar avatares" },
+    ],
     summary: "",
     keyPoints: [],
     todos: [],
     comments: [
-      { id: "c1", characterId: "socio_tecnico", characterName: "Sócio Técnico", authorKind: "persona", content: "Veja os logs.", createdAt: 1 },
+      {
+        id: "c1",
+        characterId: "socio_tecnico",
+        characterName: "Sócio Técnico",
+        authorKind: "persona",
+        content: "Veja os logs.",
+        createdAt: 1,
+      },
     ],
   };
 
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state") return { notes: [note], recording: null, working: [] };
-    if (cmd === "personas_state") return { personas: [persona], settings: { enableCharacterComment: true, maxCommentCharacters: 2 } };
+    if (cmd === "notes_state")
+      return { notes: [note], recording: null, working: [] };
+    if (cmd === "personas_state")
+      return {
+        personas: [persona],
+        settings: { enableCharacterComment: true, maxCommentCharacters: 2 },
+      };
     return originalInvoke(cmd, args);
   });
 
   const page = root();
-  const ctx = { hero: () => root(), status: { models: { parakeet: { state: "ready" } } } };
+  const ctx = {
+    hero: () => root(),
+    status: { models: { parakeet: { state: "ready" } } },
+  };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
 
   // Comentário exibe <img> resolvido para /characters/... e faz fallback para inicial no onerror.
-  const commentImg = page.find("img").find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
-  assert.ok(commentImg, "comentário deve renderizar <img> com caminho resolvido");
+  const commentImg = page
+    .find("img")
+    .find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
+  assert.ok(
+    commentImg,
+    "comentário deve renderizar <img> com caminho resolvido",
+  );
   assert.equal(commentImg.getAttribute("alt"), "Sócio Técnico");
   commentImg.fire("error");
   assert.equal(page.find("img").length, 0);
-  assert.ok(page.find(".av").some((el) => el.textContent === "S"), "fallback deve exibir inicial colorida");
+  assert.ok(
+    page.find(".av").some((el) => el.textContent === "S"),
+    "fallback deve exibir inicial colorida",
+  );
 
   // Abre o gerenciador de personas.
-  page.find("button").find((b) => b.textContent.startsWith("Personas (")).fire("click");
-  const cardImg = page.find("img").find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
+  page
+    .find("button")
+    .find((b) => b.textContent.startsWith("Personas ("))
+    .fire("click");
+  const cardImg = page
+    .find("img")
+    .find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
   assert.ok(cardImg, "card da persona deve renderizar avatar <img>");
   assert.match(page.textContent, /Qual gargalo vamos destravar hoje\?/);
   assert.match(page.textContent, /Valide rollback antes\./);
   cardImg.fire("error");
   assert.equal(page.find("img").length, 0);
-  assert.ok(page.find(".av").some((el) => el.textContent === "S"), "fallback do card deve exibir inicial colorida");
+  assert.ok(
+    page.find(".av").some((el) => el.textContent === "S"),
+    "fallback do card deve exibir inicial colorida",
+  );
 
   // Seleção de múltiplos arquivos .yaml no input preenche textarea concatenado.
-  const fileInput = page.find("input").find((i) => i.getAttribute("type") === "file");
-  assert.equal(fileInput.getAttribute("accept"), ".json,.yaml,.yml,application/json,text/yaml");
+  const fileInput = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "file");
+  assert.equal(
+    fileInput.getAttribute("accept"),
+    ".json,.yaml,.yml,application/json,text/yaml",
+  );
   assert.notEqual(fileInput.getAttribute("multiple"), null);
   fileInput.files = [
     { name: "curador.yaml", text: async () => "name: Curador" },
-    { name: "tradutor.yml", text: async () => "id: tradutor_id\nname: Tradutor" },
+    {
+      name: "tradutor.yml",
+      text: async () => "id: tradutor_id\nname: Tradutor",
+    },
   ];
   fileInput.fire("change");
   await flush();
-  const importArea = page.find("textarea").find((ta) => ta.getAttribute("placeholder")?.includes(".yaml"));
-  assert.equal(importArea.value, "id: curador\nname: Curador\n---\nid: tradutor_id\nname: Tradutor");
+  const importArea = page
+    .find("textarea")
+    .find((ta) => ta.getAttribute("placeholder")?.includes(".yaml"));
+  assert.equal(
+    importArea.value,
+    "id: curador\nname: Curador\n---\nid: tradutor_id\nname: Tradutor",
+  );
 
   // Fluxo ADB: estado de loading + sucesso; depois erro e sucesso em Restaurar 15 padrões.
   let resolveAdb;
-  t.mock.method(FlowBridge, "syncPersonasAdb", () => new Promise((resolve) => { resolveAdb = resolve; }));
-  const adbBtn = page.find("button").find((b) => b.textContent === "Sincronizar do celular (ADB)");
+  t.mock.method(
+    FlowBridge,
+    "syncPersonasAdb",
+    () =>
+      new Promise((resolve) => {
+        resolveAdb = resolve;
+      }),
+  );
+  const adbBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Sincronizar do celular (ADB)");
   adbBtn.fire("click");
-  const syncingBtn = page.find("button").find((b) => b.textContent === "Sincronizando…");
+  const syncingBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Sincronizando…");
   assert.ok(syncingBtn);
   assert.equal(syncingBtn.disabled, true);
-  assert.equal(page.find("button").find((b) => b.textContent === "Restaurar 15 padrões").disabled, true);
-  resolveAdb({ personas: [persona], settings: { enableCharacterComment: true, maxCommentCharacters: 2 } });
+  assert.equal(
+    page.find("button").find((b) => b.textContent === "Restaurar 15 padrões")
+      .disabled,
+    true,
+  );
+  resolveAdb({
+    personas: [persona],
+    settings: { enableCharacterComment: true, maxCommentCharacters: 2 },
+  });
   await flush();
-  assert.match(page.textContent, /Personas sincronizadas do celular \(1 no total\)\./);
+  assert.match(
+    page.textContent,
+    /Personas sincronizadas do celular \(1 no total\)\./,
+  );
 
   let failReset = true;
   t.mock.method(FlowBridge, "resetDefaultPersonas", async () => {
     if (failReset) throw new Error("Falha sintética ao restaurar padrões");
-    return { personas: [persona], settings: { enableCharacterComment: true, maxCommentCharacters: 2 } };
+    return {
+      personas: [persona],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 2 },
+    };
   });
-  page.find("button").find((b) => b.textContent === "Restaurar 15 padrões").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Restaurar 15 padrões")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Falha sintética ao restaurar padrões/);
 
   failReset = false;
-  page.find("button").find((b) => b.textContent === "Restaurar 15 padrões").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Restaurar 15 padrões")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /1 personas padrão restauradas\./);
 });
 
-test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desativada e responde comentário sem side-tab", async t => {
+test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desativada e responde comentário sem side-tab", async (t) => {
   t.mock.method(globalThis, "setInterval", () => 1);
   t.mock.method(globalThis, "clearInterval", () => {});
   const personas = [
@@ -318,54 +483,95 @@ test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desa
     start: Date.now() - 1000,
     status: "ready",
     speakers: [],
-    lines: [{ id: "l1", speaker: "me", start: 0, end: 2, text: "Testar fluxo de resposta." }],
+    lines: [
+      {
+        id: "l1",
+        speaker: "me",
+        start: 0,
+        end: 2,
+        text: "Testar fluxo de resposta.",
+      },
+    ],
     summary: "Resumo sintético.",
     keyPoints: [],
     todos: [],
     comments: [
-      { id: "c1", characterId: "clara", characterName: "Clara", authorKind: "persona", content: "Revise o escopo.", createdAt: 1 },
+      {
+        id: "c1",
+        characterId: "clara",
+        characterName: "Clara",
+        authorKind: "persona",
+        content: "Revise o escopo.",
+        createdAt: 1,
+      },
     ],
   };
 
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state") return { notes: [note], recording: null, working: [] };
-    if (cmd === "personas_state") return { personas, settings: { enableCharacterComment: true, maxCommentCharacters: 2 } };
+    if (cmd === "notes_state")
+      return { notes: [note], recording: null, working: [] };
+    if (cmd === "personas_state")
+      return {
+        personas,
+        settings: { enableCharacterComment: true, maxCommentCharacters: 2 },
+      };
     return originalInvoke(cmd, args);
   });
 
   const page = root();
-  const ctx = { hero: () => root(), status: { models: { parakeet: { state: "ready" } } } };
+  const ctx = {
+    hero: () => root(),
+    status: { models: { parakeet: { state: "ready" } } },
+  };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
 
   // Salvar ideia vazia exibe aviso sem disparar IPC.
-  page.find("button").find((b) => b.textContent === "Salvar ideia em texto").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Salvar ideia em texto")
+    .fire("click");
   assert.match(page.textContent, /Escreva uma ideia antes de salvar\./);
 
   // Avatar claro usa tinta escura (#0b0c0e) e comentário não usa border-inline-start inline.
   const claraAv = page.find(".av").find((el) => el.textContent === "C");
   assert.match(claraAv.getAttribute("style") ?? "", /color:#0b0c0e/);
   const commentNode = page.find(".notes-comment")[0];
-  assert.doesNotMatch(commentNode.getAttribute("style") ?? "", /border-inline-start/);
+  assert.doesNotMatch(
+    commentNode.getAttribute("style") ?? "",
+    /border-inline-start/,
+  );
 
   // Fluxo de responder e cancelar resposta.
-  page.find("button").find((b) => b.textContent === "Responder").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Responder")
+    .fire("click");
   assert.match(page.textContent, /Respondendo a Clara/);
-  page.find("button").find((b) => b.textContent === "Cancelar resposta").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Cancelar resposta")
+    .fire("click");
   assert.doesNotMatch(page.textContent, /Respondendo a Clara/);
 
   // Abre Personas: exibe badge "Desativada" e avatar escuro (#312E81) usa tinta clara (#F3EEE6).
-  page.find("button").find((b) => b.textContent.startsWith("Personas (")).fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent.startsWith("Personas ("))
+    .fire("click");
   assert.match(page.textContent, /Desativada/);
   const noiteAv = page.find(".av").find((el) => el.textContent === "N");
   assert.match(noiteAv.getAttribute("style") ?? "", /color:#F3EEE6/);
 
   // Volta às notas pelo cabeçalho do gerenciador.
-  page.find("button").find((b) => b.textContent === "← Voltar à nota").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "← Voltar à nota")
+    .fire("click");
   assert.match(page.textContent, /Comentários das personas \(1\)/);
 });
 
-test("Ações do Anotador: Virar tarefa chama o comando com a nota e o item, e o item já convertido fica marcado", async t => {
+test("Ações do Anotador: Virar tarefa chama o comando com a nota e o item, e o item já convertido fica marcado", async (t) => {
   const fixture = await recordingPage(t, [
     { id: "t1", text: "Enviar proposta", done: false },
     { id: "t2", text: "Marcar reunião", done: false, taskId: "task-9" },
@@ -375,7 +581,9 @@ test("Ações do Anotador: Virar tarefa chama o comando com a nota e o item, e o
     converted.push([id, todo]);
     return null;
   });
-  const [open, done] = fixture.page.find("button").filter(b => b.classList.contains("notes-todo-task"));
+  const [open, done] = fixture.page
+    .find("button")
+    .filter((b) => b.classList.contains("notes-todo-task"));
   assert.equal(open.textContent, "Virar tarefa");
   assert.equal(open.disabled, false);
   assert.equal(done.textContent, "Virou tarefa");
@@ -386,15 +594,23 @@ test("Ações do Anotador: Virar tarefa chama o comando com a nota e o item, e o
   assert.deepEqual(converted, [["synthetic", "t1"]]);
 });
 
-test("Virar tarefa com falha mostra o motivo e deixa o item disponível", async t => {
-  const fixture = await recordingPage(t, [{ id: "t1", text: "Pagar boleto", done: false }]);
+test("Virar tarefa com falha mostra o motivo e deixa o item disponível", async (t) => {
+  const fixture = await recordingPage(t, [
+    { id: "t1", text: "Pagar boleto", done: false },
+  ]);
   t.mock.method(FlowBridge, "convertTodoToTask", async () => {
     throw new Error("Escreva o título da tarefa antes de salvar.");
   });
-  const button = () => fixture.page.find("button").find(b => b.classList.contains("notes-todo-task"));
+  const button = () =>
+    fixture.page
+      .find("button")
+      .find((b) => b.classList.contains("notes-todo-task"));
   button().fire("click");
   await flush();
-  assert.match(fixture.page.querySelector(".hub-note-detail").textContent, /Escreva o título da tarefa antes de salvar\./);
+  assert.match(
+    fixture.page.querySelector(".hub-note-detail").textContent,
+    /Escreva o título da tarefa antes de salvar\./,
+  );
   assert.equal(button().textContent, "Virar tarefa");
   assert.equal(button().disabled, false);
 });

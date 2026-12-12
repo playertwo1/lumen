@@ -4,16 +4,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  PROVIDERS, activeModel, isLoopbackHost, pickModel, providerDef, urlExposure, visibleProviders, withModel,
+  PROVIDERS,
+  activeModel,
+  isLoopbackHost,
+  pickModel,
+  providerDef,
+  urlExposure,
+  visibleProviders,
+  withModel,
 } from "../src/core/providers.ts";
 import { DEFAULT_SETTINGS } from "../src/core/state.ts";
 
 const settings = (over = {}) => ({ ...DEFAULT_SETTINGS, ...over });
 
 test("the ids and key names match the Rust side and the Mac", () => {
-  assert.deepEqual(PROVIDERS.map((p) => p.id), [
-    "anthropic", "google", "openai", "chatgpt", "openrouter", "ollama", "lmstudio", "custom", "cursor", "copilot",
-  ]);
+  assert.deepEqual(
+    PROVIDERS.map((p) => p.id),
+    [
+      "anthropic",
+      "google",
+      "openai",
+      "chatgpt",
+      "openrouter",
+      "ollama",
+      "lmstudio",
+      "custom",
+      "cursor",
+      "copilot",
+    ],
+  );
   // Cursor, Copilot and ChatGPT (OAuth plan) need no API key or server address.
   assert.equal(providerDef("chatgpt").key, null);
   assert.equal(providerDef("chatgpt").urlField, null);
@@ -29,9 +48,16 @@ test("the ids and key names match the Rust side and the Mac", () => {
 
 test("Claude's model is the existing setting; the others are kept per provider", () => {
   assert.equal(activeModel(settings()), "claude-opus-5");
-  assert.equal(activeModel(settings({ chatProvider: "google" })), "gemini-2.0-flash");
+  assert.equal(
+    activeModel(settings({ chatProvider: "google" })),
+    "gemini-2.0-flash",
+  );
   assert.equal(activeModel(settings({ chatProvider: "ollama" })), "");
-  let s = withModel(settings({ chatProvider: "openai" }), "openai", "gpt-5-mini");
+  let s = withModel(
+    settings({ chatProvider: "openai" }),
+    "openai",
+    "gpt-5-mini",
+  );
   assert.equal(activeModel(s), "gpt-5-mini");
   assert.equal(s.model, "claude-opus-5");
   s = withModel(s, "anthropic", "claude-haiku-4-5");
@@ -43,35 +69,113 @@ test("Claude's model is the existing setting; the others are kept per provider",
 
 test("model servers show in the picker once connected, or while in use", () => {
   const ids = (s) => visibleProviders(s).map((p) => p.id);
-  assert.deepEqual(ids(settings()), ["anthropic", "google", "openai", "openrouter"]);
-  assert.deepEqual(ids(settings({ ollamaUrl: "http://127.0.0.1:11434" })), ["anthropic", "google", "openai", "openrouter", "ollama"]);
-  assert.deepEqual(ids(settings({ chatProvider: "custom" })), ["anthropic", "google", "openai", "openrouter", "custom"]);
+  assert.deepEqual(ids(settings()), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+  ]);
+  assert.deepEqual(ids(settings({ ollamaUrl: "http://127.0.0.1:11434" })), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "ollama",
+  ]);
+  assert.deepEqual(ids(settings({ chatProvider: "custom" })), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "custom",
+  ]);
 });
 
 test("Cursor, Copilot and ChatGPT show once their plan/subscription is active, or while in use", () => {
-  const ids = (s, on, chatGpt = false) => visibleProviders(s, on, chatGpt).map((p) => p.id);
-  assert.deepEqual(ids(settings(), new Set(["cursor"])), ["anthropic", "google", "openai", "openrouter", "cursor"]);
-  assert.deepEqual(ids(settings(), new Set(), true), ["anthropic", "google", "openai", "chatgpt", "openrouter"]);
-  assert.deepEqual(ids(settings({ chatProvider: "chatgpt" })), ["anthropic", "google", "openai", "chatgpt", "openrouter"]);
-  assert.deepEqual(ids(settings({ chatSubscriptions: { copilot: true } })), ["anthropic", "google", "openai", "openrouter", "copilot"]);
-  assert.deepEqual(ids(settings({ chatProvider: "copilot" })), ["anthropic", "google", "openai", "openrouter", "copilot"]);
+  const ids = (s, on, chatGpt = false) =>
+    visibleProviders(s, on, chatGpt).map((p) => p.id);
+  assert.deepEqual(ids(settings(), new Set(["cursor"])), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "cursor",
+  ]);
+  assert.deepEqual(ids(settings(), new Set(), true), [
+    "anthropic",
+    "google",
+    "openai",
+    "chatgpt",
+    "openrouter",
+  ]);
+  assert.deepEqual(ids(settings({ chatProvider: "chatgpt" })), [
+    "anthropic",
+    "google",
+    "openai",
+    "chatgpt",
+    "openrouter",
+  ]);
+  assert.deepEqual(ids(settings({ chatSubscriptions: { copilot: true } })), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "copilot",
+  ]);
+  assert.deepEqual(ids(settings({ chatProvider: "copilot" })), [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "copilot",
+  ]);
 });
 
 test("the saved model is kept when offered, else a sensible one is picked", () => {
   const google = providerDef("google");
-  assert.equal(pickModel(google, ["gemini-2.5-pro", "gemini-2.0-flash"], "gemini-2.5-pro"), "gemini-2.5-pro");
-  assert.equal(pickModel(google, ["gemini-2.5-pro", "gemini-2.5-flash"], "gone"), "gemini-2.5-flash");
-  assert.equal(pickModel(providerDef("openai"), ["gpt-4o", "gpt-5-mini"], "gone"), "gpt-5-mini");
-  assert.equal(pickModel(providerDef("ollama"), ["llama3.2", "qwen"], ""), "llama3.2");
-  assert.equal(pickModel(providerDef("openrouter"), ["a/b", "openrouter/auto"], "gone"), "openrouter/auto");
+  assert.equal(
+    pickModel(google, ["gemini-2.5-pro", "gemini-2.0-flash"], "gemini-2.5-pro"),
+    "gemini-2.5-pro",
+  );
+  assert.equal(
+    pickModel(google, ["gemini-2.5-pro", "gemini-2.5-flash"], "gone"),
+    "gemini-2.5-flash",
+  );
+  assert.equal(
+    pickModel(providerDef("openai"), ["gpt-4o", "gpt-5-mini"], "gone"),
+    "gpt-5-mini",
+  );
+  assert.equal(
+    pickModel(providerDef("ollama"), ["llama3.2", "qwen"], ""),
+    "llama3.2",
+  );
+  assert.equal(
+    pickModel(providerDef("openrouter"), ["a/b", "openrouter/auto"], "gone"),
+    "openrouter/auto",
+  );
   assert.equal(pickModel(google, [], "x"), null);
 });
 
 test("loopback hosts match net.rs", () => {
-  for (const host of ["localhost", "app.localhost", "127.0.0.1", "127.9.9.9", "[::1]", "::1", "0.0.0.0", "[::]"]) {
+  for (const host of [
+    "localhost",
+    "app.localhost",
+    "127.0.0.1",
+    "127.9.9.9",
+    "[::1]",
+    "::1",
+    "0.0.0.0",
+    "[::]",
+  ]) {
     assert.ok(isLoopbackHost(host), host);
   }
-  for (const host of ["example.com", "192.168.1.2", "localhost.example.com", "128.0.0.1", "[2001:db8::1]"]) {
+  for (const host of [
+    "example.com",
+    "192.168.1.2",
+    "localhost.example.com",
+    "128.0.0.1",
+    "[2001:db8::1]",
+  ]) {
     assert.ok(!isLoopbackHost(host), host);
   }
 });

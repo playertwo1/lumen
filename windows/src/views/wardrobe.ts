@@ -6,8 +6,15 @@ import { decorativeCanvas, h } from "./dom";
 import { State } from "../core/state";
 import { drawWardrobeIcon } from "../mochi/outfits";
 import {
-  OUTFIT_KEYS, OUTFIT_SELECTIONS, WARDROBE_STRINGS, parseOutfit, resolveOutfit, seasonalOutfit,
-  wardrobeHeader, type Outfit, type OutfitSelection,
+  OUTFIT_KEYS,
+  OUTFIT_SELECTIONS,
+  WARDROBE_STRINGS,
+  parseOutfit,
+  resolveOutfit,
+  seasonalOutfit,
+  wardrobeHeader,
+  type Outfit,
+  type OutfitSelection,
 } from "../mochi/wardrobe";
 import type { ViewActions, ViewHost } from "./views";
 import { language, tl } from "../i18n/i18n";
@@ -26,7 +33,12 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
       h(
         "div",
         { class: "stack wardrobe-stack" },
-        h("div", { class: "wardrobe-head" }, h("span", { class: "wardrobe-title", text: tl("Wardrobe") }), note),
+        h(
+          "div",
+          { class: "wardrobe-head" },
+          h("span", { class: "wardrobe-title", text: tl("Wardrobe") }),
+          note,
+        ),
         grid,
       ),
     ),
@@ -36,17 +48,28 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   let drawnSeason: Outfit | null = null;
   let drawnLanguage = language();
   let drawnDpr = 0;
-  const items = new Map<OutfitSelection, { button: HTMLButtonElement; canvas: HTMLCanvasElement }>();
+  const items = new Map<
+    OutfitSelection,
+    { button: HTMLButtonElement; canvas: HTMLCanvasElement }
+  >();
 
   const updateNote = () => {
-    note.textContent = wardrobeHeader(hovered, parseOutfit(State.settings.mochiOutfit), new Date());
+    note.textContent = wardrobeHeader(
+      hovered,
+      parseOutfit(State.settings.mochiOutfit),
+      new Date(),
+    );
   };
 
   for (const sel of OUTFIT_SELECTIONS) {
     const canvas = decorativeCanvas();
     const button = h(
       "button",
-      { class: "wardrobe-item", title: tl(OUTFIT_KEYS[sel]), "aria-label": tl(OUTFIT_KEYS[sel]) },
+      {
+        class: "wardrobe-item",
+        title: tl(OUTFIT_KEYS[sel]),
+        "aria-label": tl(OUTFIT_KEYS[sel]),
+      },
       canvas,
     );
     button.addEventListener("mouseenter", () => {
@@ -69,7 +92,12 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   const drawIcons = () => {
     const season = seasonalOutfit(new Date());
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (season === drawnSeason && drawnLanguage === language() && drawnDpr === dpr) return;
+    if (
+      season === drawnSeason &&
+      drawnLanguage === language() &&
+      drawnDpr === dpr
+    )
+      return;
     // On a monitor of another scale every icon is drawn again, sharp and whole.
     const first = drawnSeason == null || drawnDpr !== dpr;
     drawnSeason = season;
@@ -93,7 +121,8 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
       // The island drops the preview when the view closes: so does the hover.
       if (State.wardrobePreview == null) hovered = null;
       const current = parseOutfit(State.settings.mochiOutfit);
-      for (const [sel, { button }] of items) button.classList.toggle("on", sel === current);
+      for (const [sel, { button }] of items)
+        button.classList.toggle("on", sel === current);
       updateNote();
     },
   };

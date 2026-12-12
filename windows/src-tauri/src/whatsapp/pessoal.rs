@@ -2606,5 +2606,4 @@ mod tests {
         assert_eq!(err, WaError::Unreachable);
         assert!(stats.message_requests() < chat_count, "expected remaining queued chats to be cancelled, got {}", stats.message_requests());
     }
-    }
 }

@@ -29,7 +29,13 @@ export const KNOWN_AGENTS: Record<string, KnownAgent> = {
  * Must match `takes_decisions` in the relay (hook/src/reply.rs): any other
  * agent's request is handed straight back to its terminal.
  */
-export const APPROVAL_AGENTS = new Set(["codex", "copilot", "muse", "claude-desktop", "opencode"]);
+export const APPROVAL_AGENTS = new Set([
+  "codex",
+  "copilot",
+  "muse",
+  "claude-desktop",
+  "opencode",
+]);
 
 /**
  * Antigravity has no permission request: Coucou itself turns a command it is about
@@ -67,7 +73,8 @@ export function agentColor(id: string): string {
 
 /** The `--account` tag of a T3 Code account (agy_t3.rs): letters, digits, `-` and `_`, up to 32. */
 export function validateAccount(raw: unknown): string | null {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > 32) return null;
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 32)
+    return null;
   return /^[A-Za-z0-9_-]+$/.test(raw) ? raw : null;
 }
 

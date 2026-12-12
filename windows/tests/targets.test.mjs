@@ -39,9 +39,19 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  assert.match(css, /\.switch::after\s*\{/, "style.css must preserve .switch::after thumb");
-  assert.match(css, /input\[type="range"\]\s*\{[^}]*height:\s*var\(--target-min\)/s);
-  assert.match(css, /input\[type="range"\]::-webkit-slider-runnable-track\s*\{[^}]*height:\s*3px/s);
+  assert.match(
+    css,
+    /\.switch::after\s*\{/,
+    "style.css must preserve .switch::after thumb",
+  );
+  assert.match(
+    css,
+    /input\[type="range"\]\s*\{[^}]*height:\s*var\(--target-min\)/s,
+  );
+  assert.match(
+    css,
+    /input\[type="range"\]::-webkit-slider-runnable-track\s*\{[^}]*height:\s*3px/s,
+  );
   assert.match(css, /\.np-pill-controls\s*\{[^}]*gap:\s*4px/s);
   assert.match(css, /\.ag-day-btn\s*\{[^}]*min-height:\s*var\(--target-min\)/s);
 });
@@ -61,24 +71,52 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   }
   assert.match(css, /\.notes-checkbox:checked::after\s*\{/);
   assert.match(css, /\.tasks-checkbox:checked::after\s*\{/);
-  assert.match(css, /\.tasks-subtask-label input\[type="checkbox"\]:checked::after\s*\{/);
+  assert.match(
+    css,
+    /\.tasks-subtask-label input\[type="checkbox"\]:checked::after\s*\{/,
+  );
 });
 
 test("Settings, Painel, and Pill controls expand via ::before without clipping", () => {
   const settings = read("settings/settings.css");
-  for (const sel of [".dot.color-dot::before", ".switch::before", ".palette .swatch::before"]) {
+  for (const sel of [
+    ".dot.color-dot::before",
+    ".switch::before",
+    ".palette .swatch::before",
+  ]) {
     assert.ok(settings.includes(sel), `settings.css should expand ${sel}`);
   }
-  assert.match(settings, /\.switch::after\s*\{/, "settings.css must preserve .switch::after thumb");
-  assert.match(settings, /input\[type="range"\]\s*\{[^}]*height:\s*var\(--target-min\)/s);
-  assert.match(settings, /input\[type="range"\]::-webkit-slider-runnable-track\s*\{[^}]*height:\s*4px/s);
+  assert.match(
+    settings,
+    /\.switch::after\s*\{/,
+    "settings.css must preserve .switch::after thumb",
+  );
+  assert.match(
+    settings,
+    /input\[type="range"\]\s*\{[^}]*height:\s*var\(--target-min\)/s,
+  );
+  assert.match(
+    settings,
+    /input\[type="range"\]::-webkit-slider-runnable-track\s*\{[^}]*height:\s*4px/s,
+  );
 
   const painel = read("painel/painel.css");
-  assert.ok(painel.includes(".pn-check::before"), "painel.css should expand .pn-check::before");
+  assert.ok(
+    painel.includes(".pn-check::before"),
+    "painel.css should expand .pn-check::before",
+  );
 
   const pill = read("pill/pill.css");
-  for (const sel of [".pbtn.small::before", ".stop::before", ".bubble .close::before"]) {
+  for (const sel of [
+    ".pbtn.small::before",
+    ".stop::before",
+    ".bubble .close::before",
+  ]) {
     assert.ok(pill.includes(sel), `pill.css should expand ${sel}`);
   }
-  assert.match(pill, /\.capsule\.open\s*\{[^}]*overflow:\s*visible\s*;/s, "open .capsule must not clip hit targets");
+  assert.match(
+    pill,
+    /\.capsule\.open\s*\{[^}]*overflow:\s*visible\s*;/s,
+    "open .capsule must not clip hit targets",
+  );
 });

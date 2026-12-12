@@ -81,8 +81,12 @@ export interface ShortcutDef {
   ported: boolean;
 }
 
-const def = (id: ShortcutId, defaultKeys: string, enabledByDefault: boolean, ported: boolean): ShortcutDef =>
-  ({ id, defaultKeys, enabledByDefault, ported });
+const def = (
+  id: ShortcutId,
+  defaultKeys: string,
+  enabledByDefault: boolean,
+  ported: boolean,
+): ShortcutDef => ({ id, defaultKeys, enabledByDefault, ported });
 
 /** Same order and defaults as ACTIONS in src-tauri/src/shortcuts.rs. */
 export const SHORTCUTS: readonly ShortcutDef[] = [
@@ -121,9 +125,14 @@ export interface Binding {
 export type Bindings = Record<string, Binding>;
 
 /** The binding in force: what the user stored, or the default. */
-export function effective(d: ShortcutDef, stored: Bindings | undefined): Binding {
+export function effective(
+  d: ShortcutDef,
+  stored: Bindings | undefined,
+): Binding {
   const own = stored?.[d.id];
-  return own ? { keys: own.keys, enabled: own.enabled } : { keys: d.defaultKeys, enabled: d.enabledByDefault };
+  return own
+    ? { keys: own.keys, enabled: own.enabled }
+    : { keys: d.defaultKeys, enabled: d.enabledByDefault };
 }
 
 // ── Accelerators ──────────────────────────────────────────────────────────────
@@ -139,13 +148,34 @@ export interface Combo {
 }
 
 const PUNCTUATION: Record<string, string> = {
-  Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`",
-  BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Semicolon: ";",
+  Quote: "'",
+  Backquote: "`",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Minus: "-",
+  Equal: "=",
 };
 
 const NAMED = [
-  "Space", "Enter", "Tab", "Backspace", "Delete", "Insert", "Home", "End",
-  "PageUp", "PageDown", "Up", "Down", "Left", "Right",
+  "Space",
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Insert",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
 ];
 
 /** Every main key an accelerator may name — all of them parse in Rust too. */
@@ -157,9 +187,17 @@ export const KEY_NAMES: readonly string[] = [
 ];
 
 const KEY_ALIASES: Record<string, string> = {
-  ARROWUP: "Up", ARROWDOWN: "Down", ARROWLEFT: "Left", ARROWRIGHT: "Right",
-  RETURN: "Enter", ESC: "Escape", DEL: "Delete", " ": "Space",
-  ...Object.fromEntries(Object.entries(PUNCTUATION).map(([name, ch]) => [ch, name])),
+  ARROWUP: "Up",
+  ARROWDOWN: "Down",
+  ARROWLEFT: "Left",
+  ARROWRIGHT: "Right",
+  RETURN: "Enter",
+  ESC: "Escape",
+  DEL: "Delete",
+  " ": "Space",
+  ...Object.fromEntries(
+    Object.entries(PUNCTUATION).map(([name, ch]) => [ch, name]),
+  ),
 };
 
 function canonicalKey(token: string): string | null {
@@ -181,15 +219,25 @@ export function parseKeys(text: string): Combo | null {
   // "Ctrl+Alt++" doesn't happen: the plus key is spelled Equal.
   const tokens = text.split("+").map((t) => t.trim());
   if (tokens.some((t) => !t)) return null;
-  const combo: Combo = { ctrl: false, alt: false, shift: false, meta: false, key: "" };
+  const combo: Combo = {
+    ctrl: false,
+    alt: false,
+    shift: false,
+    meta: false,
+    key: "",
+  };
   for (const [i, token] of tokens.entries()) {
     const last = i === tokens.length - 1;
     switch (token.toUpperCase()) {
-      case "CTRL": case "CONTROL": case "COMMANDORCONTROL": case "CMDORCTRL":
+      case "CTRL":
+      case "CONTROL":
+      case "COMMANDORCONTROL":
+      case "CMDORCTRL":
         if (last) return null;
         combo.ctrl = true;
         continue;
-      case "ALT": case "OPTION":
+      case "ALT":
+      case "OPTION":
         if (last) return null;
         combo.alt = true;
         continue;
@@ -197,7 +245,11 @@ export function parseKeys(text: string): Combo | null {
         if (last) return null;
         combo.shift = true;
         continue;
-      case "SUPER": case "META": case "WIN": case "CMD": case "COMMAND":
+      case "SUPER":
+      case "META":
+      case "WIN":
+      case "CMD":
+      case "COMMAND":
         if (last) return null;
         combo.meta = true;
         continue;
@@ -228,7 +280,13 @@ export function normalizeKeys(text: string): string | null {
   return c ? formatKeys(c) : null;
 }
 
-const KEY_GLYPHS: Record<string, string> = { Up: "↑", Down: "↓", Left: "←", Right: "→", ...PUNCTUATION };
+const KEY_GLYPHS: Record<string, string> = {
+  Up: "↑",
+  Down: "↓",
+  Left: "←",
+  Right: "→",
+  ...PUNCTUATION,
+};
 
 /** What a person reads: "Ctrl+Alt+→", "Ctrl+Shift+K", "Win+Space". */
 export function displayKeys(text: string): string {
@@ -267,7 +325,16 @@ export type Recorded =
   | { kind: "typesCharacter"; typed: string; keys: string }
   | { kind: "unsupported" };
 
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "OS", "Super", "Hyper"]);
+const MODIFIER_KEYS = new Set([
+  "Control",
+  "Alt",
+  "Shift",
+  "Meta",
+  "AltGraph",
+  "OS",
+  "Super",
+  "Hyper",
+]);
 
 /** The main key of a press, by name. Letters follow the layout, so Ctrl+Alt+A
  *  is the key labelled A on AZERTY too — which is what RegisterHotKey and X11
@@ -288,11 +355,18 @@ export function recordPress(e: KeyPress): Recorded {
   if (MODIFIER_KEYS.has(e.key)) return { kind: "pending" };
   const bare = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
   if (e.key === "Escape" && bare) return { kind: "cancel" };
-  if ((e.key === "Backspace" || e.key === "Delete") && bare) return { kind: "clear" };
+  if ((e.key === "Backspace" || e.key === "Delete") && bare)
+    return { kind: "clear" };
   const key = pressedKey(e);
   if (!key) return { kind: "unsupported" };
   if (!(e.ctrlKey || e.altKey || e.metaKey)) return { kind: "needsModifier" };
-  const keys = formatKeys({ ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, key });
+  const keys = formatKeys({
+    ctrl: e.ctrlKey,
+    alt: e.altKey,
+    shift: e.shiftKey,
+    meta: e.metaKey,
+    key,
+  });
   // Ctrl+Alt is AltGr on Windows. When the press typed something other than a
   // plain letter, digit or space, this combination is how the user types it.
   if (e.ctrlKey && e.altKey && !e.metaKey) {
@@ -339,14 +413,60 @@ export function activeKeys(stored: Bindings | undefined): [string, string][] {
  */
 export const ALTGR_CHARACTERS: Record<string, Record<string, string>> = {
   "French (AZERTY)": {
-    E: "€", "2": "~", "3": "#", "4": "{", "5": "[", "6": "|", "7": "`", "8": "\\", "9": "^", "0": "@",
+    E: "€",
+    "2": "~",
+    "3": "#",
+    "4": "{",
+    "5": "[",
+    "6": "|",
+    "7": "`",
+    "8": "\\",
+    "9": "^",
+    "0": "@",
   },
-  "German (QWERTZ)": { Q: "@", E: "€", M: "µ", "2": "²", "3": "³", "7": "{", "8": "[", "9": "]", "0": "}" },
-  Spanish: { E: "€", "1": "|", "2": "@", "3": "#", "4": "~", "5": "€", "6": "¬" },
+  "German (QWERTZ)": {
+    Q: "@",
+    E: "€",
+    M: "µ",
+    "2": "²",
+    "3": "³",
+    "7": "{",
+    "8": "[",
+    "9": "]",
+    "0": "}",
+  },
+  Spanish: {
+    E: "€",
+    "1": "|",
+    "2": "@",
+    "3": "#",
+    "4": "~",
+    "5": "€",
+    "6": "¬",
+  },
   Italian: { E: "€", "5": "€" },
-  Portuguese: { E: "€", "2": "@", "3": "£", "4": "§", "5": "€", "7": "{", "8": "[", "9": "]", "0": "}" },
+  Portuguese: {
+    E: "€",
+    "2": "@",
+    "3": "£",
+    "4": "§",
+    "5": "€",
+    "7": "{",
+    "8": "[",
+    "9": "]",
+    "0": "}",
+  },
   "Brazilian (ABNT2)": {
-    Q: "/", W: "?", E: "°", C: "₢", "1": "¹", "2": "²", "3": "³", "4": "£", "5": "¢", "6": "¬",
+    Q: "/",
+    W: "?",
+    E: "°",
+    C: "₢",
+    "1": "¹",
+    "2": "²",
+    "3": "³",
+    "4": "£",
+    "5": "¢",
+    "6": "¬",
   },
 };
 
@@ -362,14 +482,23 @@ export function altGrClashes(keys: string): string[] {
 // ── Inside the open island ────────────────────────────────────────────────────
 
 /** Same as ShortcutLogic.navigate: next card-list selection, clamped. */
-export function navigate(selection: number | null, delta: number, itemCount: number): number | null {
+export function navigate(
+  selection: number | null,
+  delta: number,
+  itemCount: number,
+): number | null {
   if (itemCount <= 0) return null;
-  if (selection != null) return Math.max(0, Math.min(itemCount - 1, selection + delta));
+  if (selection != null)
+    return Math.max(0, Math.min(itemCount - 1, selection + delta));
   return delta > 0 ? 0 : itemCount - 1;
 }
 
 /** The pill `delta` steps from `current`, wrapping around (cyclePill). */
-export function cyclePill(ids: readonly string[], current: string | null, delta: number): string | null {
+export function cyclePill(
+  ids: readonly string[],
+  current: string | null,
+  delta: number,
+): string | null {
   if (ids.length === 0) return null;
   const at = Math.max(0, current == null ? 0 : ids.indexOf(current));
   return ids[(((at + delta) % ids.length) + ids.length) % ids.length];
@@ -381,7 +510,10 @@ export function pillByNumber(ids: readonly string[], n: number): string | null {
 }
 
 /** Shown read-only in Settings, like ShortcutLogic.islandShortcuts, in its order. */
-export const ISLAND_SHORTCUTS: readonly { keys: string; description: string }[] = [
+export const ISLAND_SHORTCUTS: readonly {
+  keys: string;
+  description: string;
+}[] = [
   { keys: "Ctrl+→ / Ctrl+←", description: SHORTCUT_TEXT.island.nextPrev },
   { keys: "Ctrl+1 – Ctrl+9", description: SHORTCUT_TEXT.island.byNumber },
   { keys: "Ctrl+↓ / Ctrl+↑", description: SHORTCUT_TEXT.island.navItems },
@@ -427,7 +559,9 @@ export function islandKeyAction(
   }
   const digit = /^Digit([1-9])$/.exec(e.code);
   if (digit) return { kind: "pill", number: Number(digit[1]) };
-  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
+  const letter = /^[a-z]$/i.test(e.key)
+    ? e.key.toLowerCase()
+    : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
   if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
   if (letter === "p") return { kind: "pin" };
   if (letter === "o") return { kind: "openSelection" };

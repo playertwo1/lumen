@@ -7,6 +7,7 @@ import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { State } from "../core/state";
 import { formatTime } from "../core/spotify";
+import { t } from "../i18n/i18n";
 
 // ── Optimistic playback actions ───────────────────────────────────────────────
 
@@ -70,26 +71,64 @@ export class NowPlayingBar {
   private knob: HTMLElement;
   private hovering = false;
   private dragging = false;
+  private focused = false;
   private fraction = 0;
-  enabled = true;
+  private _enabled = true;
+  private max = 100;
+  private label: string;
+  private formatValue?: (fraction: number, value: number) => string;
   private accent: string;
   private onChange: (f: number) => void;
   private onCommit: (f: number) => void;
 
-  constructor(accent: string, onChange: (f: number) => void, onCommit: (f: number) => void) {
+  constructor(
+    accent: string,
+    onChange: (f: number) => void,
+    onCommit: (f: number) => void,
+    options: {
+      label?: string;
+      max?: number;
+      formatValue?: (fraction: number, value: number) => string;
+    } = {},
+  ) {
+    this.max = options.max ?? 100;
+    this.label = options.label ?? t("Position");
+    this.formatValue = options.formatValue;
     this.accent = accent;
     this.onChange = onChange;
     this.onCommit = onCommit;
     this.fill = h("i", { class: "np-fill" });
     this.knob = h("i", { class: "np-knob" });
     this.fill.style.background = "#C5C8CD";
-    this.el = h("div", { class: "np-bar" }, h("i", { class: "np-track" }), this.fill, this.knob);
+    this.el = h(
+      "div",
+      {
+        class: "np-bar",
+        role: "slider",
+        tabindex: "0",
+        "aria-label": this.label,
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-valuenow": "0",
+      },
+      h("i", { class: "np-track" }),
+      this.fill,
+      this.knob,
+    );
     this.el.addEventListener("mouseenter", () => {
       this.hovering = true;
       this.paint();
     });
     this.el.addEventListener("mouseleave", () => {
       this.hovering = false;
+      this.paint();
+    });
+    this.el.addEventListener("focus", () => {
+      this.focused = true;
+      this.paint();
+    });
+    this.el.addEventListener("blur", () => {
+      this.focused = false;
       this.paint();
     });
     this.el.addEventListener("pointerdown", (e) => {
@@ -115,10 +154,57 @@ export class NowPlayingBar {
     };
     this.el.addEventListener("pointerup", end);
     this.el.addEventListener("pointercancel", end);
+    this.el.addEventListener("keydown", (e) => {
+      if (!this.enabled) return;
+      let next: number | null = null;
+      switch (e.key) {
+        case "ArrowRight":
+        case "ArrowUp":
+          next = this.fraction + 0.05;
+          break;
+        case "ArrowLeft":
+        case "ArrowDown":
+          next = this.fraction - 0.05;
+          break;
+        case "PageUp":
+          next = this.fraction + 0.1;
+          break;
+        case "PageDown":
+          next = this.fraction - 0.1;
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = 1;
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const value = Math.min(1, Math.max(0, next));
+      this.set(value);
+      this.onChange(value);
+      this.onCommit(value);
+    });
   }
 
   get active(): boolean {
-    return this.enabled && (this.hovering || this.dragging);
+    return this._enabled && (this.hovering || this.dragging || this.focused);
+  }
+
+  get enabled(): boolean {
+    return this._enabled;
+  }
+
+  set enabled(on: boolean) {
+    if (this._enabled === on) return;
+    this._enabled = on;
+    this.el.setAttribute("tabindex", on ? "0" : "-1");
+    if (on) this.el.removeAttribute("aria-disabled");
+    else this.el.setAttribute("aria-disabled", "true");
+    this.paint();
   }
 
   private at(clientX: number): number {
@@ -126,8 +212,19 @@ export class NowPlayingBar {
     return Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width)));
   }
 
-  set(fraction: number) {
+  set(fraction: number, max = this.max) {
+    this.max = Math.max(0, max);
     this.fraction = Math.min(1, Math.max(0, fraction));
+    this.el.setAttribute("aria-valuemax", String(this.max));
+    this.el.setAttribute(
+      "aria-valuenow",
+      String(Math.round(this.fraction * this.max)),
+    );
+    this.el.setAttribute(
+      "aria-valuetext",
+      this.formatValue?.(this.fraction, Math.round(this.fraction * this.max)) ??
+        formatTime(this.fraction * this.max),
+    );
     this.paint();
   }
 
@@ -158,7 +255,11 @@ export function nowPlayingIconButton(
 ): HTMLElement {
   const attrs: Record<string, string> = { class: "np-icon" };
   if (options.title) attrs.title = options.title;
-  const b = h("button", attrs, svg(icon, size, options.stroke ? { stroke: options.stroke } : {}));
+  const b = h(
+    "button",
+    attrs,
+    svg(icon, size, options.stroke ? { stroke: options.stroke } : {}),
+  );
   if (options.color) b.style.color = options.color;
   b.addEventListener("click", onClick);
   return b;
@@ -170,7 +271,9 @@ export interface NowPlayingPlayButton {
 }
 
 /** Play/pause round button: swaps the 9 px icon and nudges the play triangle by 1 px. */
-export function buildNowPlayingPlayButton(onClick: () => void): NowPlayingPlayButton {
+export function buildNowPlayingPlayButton(
+  onClick: () => void,
+): NowPlayingPlayButton {
   const el = h("button", { class: "np-play", onclick: onClick });
   let shown: boolean | null = null;
   return {
@@ -199,8 +302,16 @@ export interface NowPlayingHeader {
 }
 
 /** Artwork thumbnail (with music-note fallback), coloured dot, title and subtitle. */
-export function buildNowPlayingHeader(accent: string, onArtClick?: () => void): NowPlayingHeader {
-  const art = h("div", { class: "np-art" });
+export function buildNowPlayingHeader(
+  accent: string,
+  onArtClick?: () => void,
+): NowPlayingHeader {
+  const art = h(onArtClick ? "button" : "div", {
+    class: "np-art",
+    ...(onArtClick
+      ? { type: "button", "aria-label": t("Open {name}", { name: "Spotify" }) }
+      : {}),
+  });
   const artImg = h("img", { alt: "", draggable: "false" }) as HTMLImageElement;
   const artNote = svg(ICONS.musicNote, 16);
   artNote.style.color = `${accent}b3`;
@@ -212,7 +323,12 @@ export function buildNowPlayingHeader(accent: string, onArtClick?: () => void): 
     "div",
     { class: "np-head" },
     art,
-    h("div", { class: "np-text" }, h("div", { class: "np-title-row" }, dot(accent, 6), title), subtitle),
+    h(
+      "div",
+      { class: "np-text" },
+      h("div", { class: "np-title-row" }, dot(accent, 6), title),
+      subtitle,
+    ),
   );
   return { el, art, artImg, title, subtitle };
 }
@@ -252,7 +368,9 @@ export interface NowPlayingProgress {
 }
 
 /** Progress row (elapsed, scrub bar, remaining) with a visibility-gated 500 ms clock. */
-export function createNowPlayingProgress(options: NowPlayingProgressOptions): NowPlayingProgress {
+export function createNowPlayingProgress(
+  options: NowPlayingProgressOptions,
+): NowPlayingProgress {
   let dragFraction: number | null = null;
   let timer: number | null = null;
   const elapsed = h("span", { class: "np-time elapsed" });
@@ -260,11 +378,13 @@ export function createNowPlayingProgress(options: NowPlayingProgressOptions): No
 
   function paint() {
     const d = options.getDuration();
-    const pos = dragFraction != null ? dragFraction * d : options.getPosition(Date.now());
+    const pos =
+      dragFraction != null ? dragFraction * d : options.getPosition(Date.now());
     const f = dragFraction ?? (d > 0 ? Math.min(1, Math.max(0, pos / d)) : 0);
-    bar.set(f);
+    bar.set(f, d);
     elapsed.textContent = formatTime(f * d);
-    remaining.textContent = d > 0 ? `-${formatTime(Math.max(0, d - f * d))}` : "";
+    remaining.textContent =
+      d > 0 ? `-${formatTime(Math.max(0, d - f * d))}` : "";
     options.onPosition?.(pos);
   }
 
@@ -278,6 +398,11 @@ export function createNowPlayingProgress(options: NowPlayingProgressOptions): No
       const d = options.getDuration();
       dragFraction = null;
       options.onSeek(f * d);
+    },
+    {
+      label: t("Position"),
+      max: options.getDuration(),
+      formatValue: (_fraction, value) => formatTime(value),
     },
   );
   const el = h("div", { class: "np-progress" }, elapsed, bar.el, remaining);

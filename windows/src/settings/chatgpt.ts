@@ -18,7 +18,10 @@ export function chatGptAccountSection(
   deps: ChatGptSectionDeps,
 ): HTMLElement {
   const { settings, save, onUpdated, registerView } = deps;
-  const add = h("button", { class: "primary chatgpt-signin-btn", text: "Continuar com ChatGPT" }) as HTMLButtonElement;
+  const add = h("button", {
+    class: "primary chatgpt-signin-btn",
+    text: "Continuar com ChatGPT",
+  }) as HTMLButtonElement;
   const body = h("div", { class: "chatgpt-body" });
   const section = h(
     "section",
@@ -49,7 +52,9 @@ export function chatGptAccountSection(
   const draw = () => {
     clear(body);
     add.disabled = busy;
-    add.textContent = busy ? "Aguardando o navegador…" : "Continuar com ChatGPT";
+    add.textContent = busy
+      ? "Aguardando o navegador…"
+      : "Continuar com ChatGPT";
     if (error) body.append(h("div", { class: "notice err", text: error }));
     if (notice) body.append(h("div", { class: "notice ok", text: notice }));
     const accounts = status?.accounts ?? [];
@@ -59,7 +64,9 @@ export function chatGptAccountSection(
         const state = !account.connected
           ? "Sessão desconectada"
           : account.planEnabled
-            ? account.active ? "Conta ativa no chat" : "Autorização do plano confirmada"
+            ? account.active
+              ? "Conta ativa no chat"
+              : "Autorização do plano confirmada"
             : "Conectada, sem autorização para usar o plano";
         const dotClass = !account.connected
           ? "chatgpt-dot off"
@@ -76,27 +83,50 @@ export function chatGptAccountSection(
             text: inUse ? "Em uso" : "Usar no chat",
           }) as HTMLButtonElement;
           useInChat.disabled = busy || inUse;
-          useInChat.addEventListener("click", () => void run(async () => {
-            settings.chatProvider = "chatgpt";
-            await save();
-            onUpdated?.();
-          }));
+          useInChat.addEventListener(
+            "click",
+            () =>
+              void run(async () => {
+                settings.chatProvider = "chatgpt";
+                await save();
+                onUpdated?.();
+              }),
+          );
           actions.append(useInChat);
         }
         if (account.connected && account.planEnabled && !account.active) {
-          const use = h("button", { text: "Usar esta conta" }) as HTMLButtonElement;
+          const use = h("button", {
+            text: "Usar esta conta",
+          }) as HTMLButtonElement;
           use.disabled = busy;
-          use.addEventListener("click", () => void run(async () => { status = await Bridge.chatGptActivate(account.profileId); }));
+          use.addEventListener(
+            "click",
+            () =>
+              void run(async () => {
+                status = await Bridge.chatGptActivate(account.profileId);
+              }),
+          );
           actions.append(use);
         }
-        const reconnect = h("button", { text: account.connected ? "Reautorizar" : "Conectar novamente" }) as HTMLButtonElement;
+        const reconnect = h("button", {
+          text: account.connected ? "Reautorizar" : "Conectar novamente",
+        }) as HTMLButtonElement;
         reconnect.disabled = busy;
-        reconnect.addEventListener("click", () => void signIn(account.profileId));
+        reconnect.addEventListener(
+          "click",
+          () => void signIn(account.profileId),
+        );
         actions.append(reconnect);
         if (account.connected) {
-          const signOut = h("button", { class: "danger", text: "Sair" }) as HTMLButtonElement;
+          const signOut = h("button", {
+            class: "danger",
+            text: "Sair",
+          }) as HTMLButtonElement;
           signOut.disabled = busy;
-          signOut.addEventListener("click", () => void endSession(account.profileId));
+          signOut.addEventListener(
+            "click",
+            () => void endSession(account.profileId),
+          );
           actions.append(signOut);
         }
         list.append(
@@ -141,7 +171,8 @@ export function chatGptAccountSection(
   async function signIn(profileId?: string) {
     busy = true;
     error = null;
-    notice = "Conclua o login na janela do navegador. O Lumen não recebe sua senha.";
+    notice =
+      "Conclua o login na janela do navegador. O Lumen não recebe sua senha.";
     draw();
     try {
       status = await Bridge.chatGptSignIn(profileId);
@@ -163,7 +194,9 @@ export function chatGptAccountSection(
     try {
       const result = await Bridge.chatGptSignOut(profileId);
       status = await Bridge.chatGptStatus();
-      const anyActive = Boolean(status?.accounts?.some((a) => a.connected && a.planEnabled));
+      const anyActive = Boolean(
+        status?.accounts?.some((a) => a.connected && a.planEnabled),
+      );
       if (!anyActive && settings.chatProvider === "chatgpt") {
         settings.chatProvider = "anthropic";
         await save();

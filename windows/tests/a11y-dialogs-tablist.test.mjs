@@ -20,7 +20,9 @@ window.addEventListener = (type, fn) => {
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { h } = await import("../src/views/dom.ts");
-const { getFocusable, trapFocus, wireTablist } = await import("../src/views/a11y.ts");
+const { getFocusable, trapFocus, wireTablist } = await import(
+  "../src/views/a11y.ts"
+);
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
@@ -37,7 +39,11 @@ test("trapFocus: moves initial focus, wraps Tab and Shift+Tab, handles Escape, a
   const host = root();
   const b1 = h("button", { type: "button", text: "First" });
   const b2 = h("button", { type: "button", text: "Second" });
-  const disabled = h("button", { type: "button", disabled: true, text: "Disabled" });
+  const disabled = h("button", {
+    type: "button",
+    disabled: true,
+    text: "Disabled",
+  });
   const modal = h("div", { role: "dialog" }, b1, disabled, b2);
   host.append(modal);
 
@@ -45,16 +51,28 @@ test("trapFocus: moves initial focus, wraps Tab and Shift+Tab, handles Escape, a
 
   let escaped = 0;
   const release = trapFocus(modal, { onEscape: () => escaped++ });
-  assert.equal(document.activeElement, b1, "initial focus moves to first focusable");
+  assert.equal(
+    document.activeElement,
+    b1,
+    "initial focus moves to first focusable",
+  );
 
   // Forward Tab on last element wraps to first
   b2.focus();
-  const evFwd = b2.fire("keydown", { key: "Tab", shiftKey: false, bubbles: true });
+  const evFwd = b2.fire("keydown", {
+    key: "Tab",
+    shiftKey: false,
+    bubbles: true,
+  });
   assert.equal(evFwd.defaultPrevented, true);
   assert.equal(document.activeElement, b1);
 
   // Backward Shift+Tab on first element wraps to last
-  const evBack = b1.fire("keydown", { key: "Tab", shiftKey: true, bubbles: true });
+  const evBack = b1.fire("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+  });
   assert.equal(evBack.defaultPrevented, true);
   assert.equal(document.activeElement, b2);
 
@@ -141,25 +159,60 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
     URL.revokeObjectURL = realRevoke;
   });
 
-  WhatsApp.view = { on: true, link: { state: "connected" }, conversations: [], unread: 0, sending: false, sendError: null, down: false };
+  WhatsApp.view = {
+    on: true,
+    link: { state: "connected" },
+    conversations: [],
+    unread: 0,
+    sending: false,
+    sendError: null,
+    down: false,
+  };
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
     if (cmd === "painel_board") {
       return {
         available: true,
         brain: "ok",
-        cards: [{
-          id: "conv-1", kind: "conversa", column: "precisa", title: "Carla", group: false,
-          summary: "Foto", summaryParts: [{ kind: "text", text: "Foto" }], sources: [],
-          draft: "", draftExpiresAt: 0, receipt: null, lastTs: 1, status: "ready", moveToken: "t", mail: null,
-        }],
+        cards: [
+          {
+            id: "conv-1",
+            kind: "conversa",
+            column: "precisa",
+            title: "Carla",
+            group: false,
+            summary: "Foto",
+            summaryParts: [{ kind: "text", text: "Foto" }],
+            sources: [],
+            draft: "",
+            draftExpiresAt: 0,
+            receipt: null,
+            lastTs: 1,
+            status: "ready",
+            moveToken: "t",
+            mail: null,
+          },
+        ],
       };
     }
     if (cmd === "painel_mail_state") return "ok";
     if (cmd === "painel_messages") {
-      return { messages: [{ id: "m1", fromMe: false, from: "Carla", text: "[imagem]", ts: 1_700_000_000_000, media: "image" }], more: "" };
+      return {
+        messages: [
+          {
+            id: "m1",
+            fromMe: false,
+            from: "Carla",
+            text: "[imagem]",
+            ts: 1_700_000_000_000,
+            media: "image",
+          },
+        ],
+        more: "",
+      };
     }
-    if (cmd === "painel_wa_media") return { mime: "image/png", base64: "iVBORw0KGgo=" };
+    if (cmd === "painel_wa_media")
+      return { mime: "image/png", base64: "iVBORw0KGgo=" };
     return undefined;
   };
 
@@ -181,7 +234,11 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   // Focus entered Big Panel active tab on open
   const activeTab = painel.el.querySelector(".pn-tab.on");
   assert.ok(activeTab);
-  assert.equal(document.activeElement, activeTab, "setShown(true) moves focus into Big Panel");
+  assert.equal(
+    document.activeElement,
+    activeTab,
+    "setShown(true) moves focus into Big Panel",
+  );
 
   // Big Panel tabs & body tablist ARIA + Home/End navigation
   const body = painel.el.querySelector(".pn-body");
@@ -190,7 +247,10 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   assert.equal(activeTab.getAttribute("aria-controls"), "pn-body");
   assert.equal(activeTab.getAttribute("tabindex"), "0");
   const allTabs = painel.el.find(".pn-tab");
-  assert.equal(allTabs.filter((x) => x.getAttribute("tabindex") === "0").length, 1);
+  assert.equal(
+    allTabs.filter((x) => x.getAttribute("tabindex") === "0").length,
+    1,
+  );
   activeTab.fire("keydown", { key: "End" });
   assert.equal(painel.area(), "github");
   painel.el.querySelector(".pn-tab.on").fire("keydown", { key: "Home" });
@@ -205,33 +265,61 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   assert.equal(photoBtn.find("img").length, 1);
 
   // Opening the photo shows a native <dialog> outside body with focused close button
-  let showModalCalled = 0;
+  const showModalCalled = 0;
   photoBtn.fire("click");
   const dialog = painel.el.find("dialog")[0];
   assert.ok(dialog, "photo lightbox is a native <dialog>");
   assert.equal(dialog.open, true);
-  assert.equal(body.contains(dialog), false, "<dialog> is mounted outside body");
+  assert.equal(
+    body.contains(dialog),
+    false,
+    "<dialog> is mounted outside body",
+  );
   const closeBtn = dialog.querySelector(".pn-zoom-close");
   assert.ok(closeBtn, "visible focusable close button inside <dialog>");
-  assert.equal(document.activeElement, closeBtn, "close button receives focus on open");
+  assert.equal(
+    document.activeElement,
+    closeBtn,
+    "close button receives focus on open",
+  );
 
   // Guard: window capture Escape listener yields while <dialog open> is active
-  const escEv = { key: "Escape", preventDefault() {}, stopImmediatePropagation() {} };
+  const escEv = {
+    key: "Escape",
+    preventDefault() {},
+    stopImmediatePropagation() {},
+  };
   for (const fn of winKeyHandlers) fn(escEv);
-  assert.equal(closedPainel, 0, "Escape does not close Big Panel while photo dialog is open");
+  assert.equal(
+    closedPainel,
+    0,
+    "Escape does not close Big Panel while photo dialog is open",
+  );
 
   // Closing the <dialog> restores focus to the photo trigger button
   dialog.close();
   assert.equal(dialog.open, false);
-  assert.equal(document.activeElement, photoBtn, "focus returns to photo trigger button");
+  assert.equal(
+    document.activeElement,
+    photoBtn,
+    "focus returns to photo trigger button",
+  );
 
   // Now Escape closes Big Panel
   for (const fn of winKeyHandlers) fn(escEv);
-  assert.equal(closedPainel, 1, "Escape closes Big Panel when no dialog is open");
+  assert.equal(
+    closedPainel,
+    1,
+    "Escape closes Big Panel when no dialog is open",
+  );
 
   // Closing Big Panel restores focus to prior element
   painel.setShown(false);
-  assert.equal(document.activeElement, beforeTrigger, "setShown(false) restores prior focus");
+  assert.equal(
+    document.activeElement,
+    beforeTrigger,
+    "setShown(false) restores prior focus",
+  );
 });
 
 test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on Escape, and restore focus", async (t) => {
@@ -241,7 +329,12 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   const snap = {
     items: [],
     shortcuts: {
-      enabled_date_shortcuts: ["today", "tomorrow", "inThreeDays", "nextMonday"],
+      enabled_date_shortcuts: [
+        "today",
+        "tomorrow",
+        "inThreeDays",
+        "nextMonday",
+      ],
       time_shortcuts_minutes: [540, 840, 1200],
       default_alert_minutes: 20,
     },
@@ -250,16 +343,31 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
     recording: false,
     quarantined_file: null,
     sync: {
-      device_id: "pc-test-1", pending_outbox: 0, pending_peer: null, last_synced_at: null,
-      last_error: null, quarantined_count: 0, poison_count: 0, revoked: false, conflicts: [], unsynced_item_ids: [],
+      device_id: "pc-test-1",
+      pending_outbox: 0,
+      pending_peer: null,
+      last_synced_at: null,
+      last_error: null,
+      quarantined_count: 0,
+      poison_count: 0,
+      revoked: false,
+      conflicts: [],
+      unsynced_item_ids: [],
     },
   };
   internals.invoke = async (cmd) => {
     if (cmd === "tasks_state") return snap;
     if (cmd === "tasks_propose_from_text") {
       return {
-        id: "prop-a11y-1", title: "Consulta", date_state: "ambiguous", due_date: null,
-        date_phrase: "sexta", time_state: "unspecified", due_time: null, time_phrase: null, priority: "normal",
+        id: "prop-a11y-1",
+        title: "Consulta",
+        date_state: "ambiguous",
+        due_date: null,
+        date_phrase: "sexta",
+        time_state: "unspecified",
+        due_time: null,
+        time_phrase: null,
+        priority: "normal",
       };
     }
     return undefined;
@@ -271,7 +379,9 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   t.after(() => ctx.cleanup?.());
 
   const captureInput = page.querySelector(".tasks-capture-input");
-  const proposeBtn = page.find("button").find((b) => b.textContent === "Propor");
+  const proposeBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Propor");
   captureInput.value = "Consulta";
   proposeBtn.fire("click");
   await flush();
@@ -287,7 +397,11 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   assert.equal(calPop.getAttribute("role"), "dialog");
   assert.equal(calPop.getAttribute("aria-modal"), "true");
   const calFocusables = getFocusable(calPop);
-  assert.equal(document.activeElement, calFocusables[0], "focus moves into calendar popover");
+  assert.equal(
+    document.activeElement,
+    calFocusables[0],
+    "focus moves into calendar popover",
+  );
 
   // Tab wraps inside calendar popover
   const calLast = calFocusables[calFocusables.length - 1];
@@ -299,7 +413,11 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   calFocusables[2].focus();
   calFocusables[2].fire("keydown", { key: "Escape", bubbles: true });
   assert.equal(inspector.querySelector(".tasks-calendar-popover"), null);
-  assert.equal(document.activeElement, calTrigger, "focus returns to calendar trigger button");
+  assert.equal(
+    document.activeElement,
+    calTrigger,
+    "focus returns to calendar trigger button",
+  );
 
   // Clock popover
   clockTrigger.fire("click");
@@ -308,13 +426,21 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   assert.equal(clkPop.getAttribute("role"), "dialog");
   assert.equal(clkPop.getAttribute("aria-modal"), "true");
   const clkFocusables = getFocusable(clkPop);
-  assert.equal(document.activeElement, clkFocusables[0], "focus moves into clock popover");
+  assert.equal(
+    document.activeElement,
+    clkFocusables[0],
+    "focus moves into clock popover",
+  );
 
   // Escape from child control closes clock popover and restores focus to clock trigger
   clkFocusables[1].focus();
   clkFocusables[1].fire("keydown", { key: "Escape", bubbles: true });
   assert.equal(inspector.querySelector(".tasks-clock-popover"), null);
-  assert.equal(document.activeElement, clockTrigger, "focus returns to clock trigger button");
+  assert.equal(
+    document.activeElement,
+    clockTrigger,
+    "focus returns to clock trigger button",
+  );
 });
 
 test("Island: What's New dialog and Permission Approval alertdialog roles and safe focus entry", () => {
@@ -326,19 +452,47 @@ test("Island: What's New dialog and Permission Approval alertdialog roles and sa
   assert.equal(wnCard.getAttribute("aria-labelledby"), "whatsnew-title");
   assert.equal(wnCard.getAttribute("tabindex"), "-1");
   wn.sync();
-  assert.equal(document.activeElement, wnCard, "What's New moves focus into card on activation");
+  assert.equal(
+    document.activeElement,
+    wnCard,
+    "What's New moves focus into card on activation",
+  );
 
   // Permission Approval
   let decided = null;
-  const views = buildViews({
-    setView: () => {}, cancelDrop: () => {}, draftDroppedFile: async () => {}, collapse: () => {},
-    foldApproval: () => {}, setFocus: () => {}, openTerminal: () => {}, openTarget: () => {},
-    openUrl: () => {}, decide: (d) => { decided = d; }, answer: () => {}, answerInTerminal: () => {},
-    toggleSound: () => {}, setVolume: () => {}, setAutoClose: () => {}, openSettingsWindow: () => {},
-    blip: () => {}, chooseOutfit: () => {}, previewOutfit: () => {}, keyboard: () => {},
-    holdOpen: () => {}, launched: () => {}, closePainel: () => {}, showCardFor: () => {},
-    openChat: () => {}, openPainelAt: () => {},
-  }, () => {});
+  const views = buildViews(
+    {
+      setView: () => {},
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => {},
+      foldApproval: () => {},
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {},
+      openUrl: () => {},
+      decide: (d) => {
+        decided = d;
+      },
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => {},
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+      closePainel: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+      openPainelAt: () => {},
+    },
+    () => {},
+  );
   const approval = views.get("approval");
   const card = approval.el.querySelector(".card");
   assert.equal(card.getAttribute("role"), "alertdialog");
@@ -348,12 +502,28 @@ test("Island: What's New dialog and Permission Approval alertdialog roles and sa
   assert.equal(card.getAttribute("tabindex"), "-1");
 
   const prevPending = State.pendingApproval;
-  State.pendingApproval = { requestId: "req-a11y-1", sessionId: "s1", pillId: "agent_claude", tool: "Bash", command: "echo ok" };
+  State.pendingApproval = {
+    requestId: "req-a11y-1",
+    sessionId: "s1",
+    pillId: "agent_claude",
+    tool: "Bash",
+    command: "echo ok",
+  };
   try {
     approval.sync();
-    assert.equal(document.activeElement, card, "Approval focuses container, NOT Allow button");
-    const allowBtn = card.find("button").find((b) => b.classList.contains("primary"));
-    assert.notEqual(document.activeElement, allowBtn, "Allow button is never auto-focused");
+    assert.equal(
+      document.activeElement,
+      card,
+      "Approval focuses container, NOT Allow button",
+    );
+    const allowBtn = card
+      .find("button")
+      .find((b) => b.classList.contains("primary"));
+    assert.notEqual(
+      document.activeElement,
+      allowBtn,
+      "Allow button is never auto-focused",
+    );
     // CLICK_GUARD_MS still protects immediate clicks
     allowBtn.fire("click");
     assert.equal(decided, null, "CLICK_GUARD_MS blocks immediate click");
@@ -368,25 +538,55 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
   try {
     const viewsEl = h("div", { id: "views" });
     const selected = [];
-    const header = buildHeader({
-      setView: (v) => { selected.push(v); State.view = v; header.sync(); },
-      cancelDrop: () => {}, draftDroppedFile: async () => {}, collapse: () => {},
-      foldApproval: () => {}, setFocus: () => {}, openTerminal: () => {}, openTarget: () => {},
-      openUrl: () => {}, decide: () => {}, answer: () => {}, answerInTerminal: () => {},
-      toggleSound: () => {}, setVolume: () => {}, setAutoClose: () => {}, openSettingsWindow: () => {},
-      blip: () => {}, chooseOutfit: () => {}, previewOutfit: () => {}, keyboard: () => {},
-      holdOpen: () => {}, launched: () => {}, closePainel: () => {}, showCardFor: () => {},
-      openChat: () => {}, openPainelAt: () => {},
-    }, viewsEl);
+    const header = buildHeader(
+      {
+        setView: (v) => {
+          selected.push(v);
+          State.view = v;
+          header.sync();
+        },
+        cancelDrop: () => {},
+        draftDroppedFile: async () => {},
+        collapse: () => {},
+        foldApproval: () => {},
+        setFocus: () => {},
+        openTerminal: () => {},
+        openTarget: () => {},
+        openUrl: () => {},
+        decide: () => {},
+        answer: () => {},
+        answerInTerminal: () => {},
+        toggleSound: () => {},
+        setVolume: () => {},
+        setAutoClose: () => {},
+        openSettingsWindow: () => {},
+        blip: () => {},
+        chooseOutfit: () => {},
+        previewOutfit: () => {},
+        keyboard: () => {},
+        holdOpen: () => {},
+        launched: () => {},
+        closePainel: () => {},
+        showCardFor: () => {},
+        openChat: () => {},
+        openPainelAt: () => {},
+      },
+      viewsEl,
+    );
 
     const tablist = header.el.querySelector(".tabs-list");
     assert.equal(tablist.getAttribute("role"), "tablist");
     assert.equal(viewsEl.getAttribute("role"), "tabpanel");
-    assert.equal(viewsEl.getAttribute("aria-labelledby"), "island-tab-overview");
+    assert.equal(
+      viewsEl.getAttribute("aria-labelledby"),
+      "island-tab-overview",
+    );
 
     // 7 inline tabs have role="tab"
     const allTabButtons = header.el.find(".tab");
-    const roleTabs = allTabButtons.filter((b) => b.getAttribute("role") === "tab");
+    const roleTabs = allTabButtons.filter(
+      (b) => b.getAttribute("role") === "tab",
+    );
     assert.equal(roleTabs.length, 7);
 
     // External shortcuts (tabNotes, tabMail, tabOcr) are outside role="tablist" and are standard buttons
@@ -394,16 +594,37 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
     const mailBtn = allTabButtons[7];
     const ocrBtn = allTabButtons[9];
     for (const ext of [notesBtn, mailBtn, ocrBtn]) {
-      assert.equal(ext.getAttribute("role"), null, "external shortcut is a standard button");
-      assert.equal(tablist.contains(ext), false, "external shortcut is outside tablist");
+      assert.equal(
+        ext.getAttribute("role"),
+        null,
+        "external shortcut is a standard button",
+      );
+      assert.equal(
+        tablist.contains(ext),
+        false,
+        "external shortcut is outside tablist",
+      );
     }
 
     // All 7 previously unlabeled icon buttons have localized aria-label
     const [tabHome, tabChat, tabDrop, tabLaunch] = allTabButtons;
-    const actionBtns = header.el.querySelector(".header-actions").children.filter((c) => c.tagName === "BUTTON");
+    const actionBtns = header.el
+      .querySelector(".header-actions")
+      .children.filter((c) => c.tagName === "BUTTON");
     const [gearBtn, soundBtn, closeBtn] = actionBtns;
-    for (const btn of [tabHome, tabChat, tabDrop, tabLaunch, gearBtn, soundBtn, closeBtn]) {
-      assert.ok(btn.getAttribute("aria-label")?.trim(), `missing aria-label on button with title=${btn.getAttribute("title")}`);
+    for (const btn of [
+      tabHome,
+      tabChat,
+      tabDrop,
+      tabLaunch,
+      gearBtn,
+      soundBtn,
+      closeBtn,
+    ]) {
+      assert.ok(
+        btn.getAttribute("aria-label")?.trim(),
+        `missing aria-label on button with title=${btn.getAttribute("title")}`,
+      );
     }
 
     // Keyboard navigation across inline tabs: ArrowRight, End, Home, ArrowLeft

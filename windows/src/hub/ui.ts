@@ -9,7 +9,8 @@ import type { FlowKeyId } from "../core/flow";
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
 export const HUB_ICONS: Record<string, string> = {
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
-  record: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  record:
+    "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   chart: "M5 20v-7M10 20V6M15 20v-9M20 20V9",
   book: "M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3V4.5zM5 17a3 3 0 0 1 3-3h10",
   bolt: "M13 3 5 13h6l-1 8 8-10h-6l1-8z",
@@ -31,8 +32,10 @@ export const HUB_ICONS: Record<string, string> = {
   grid: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
   terminal: "M3.5 5.5h17v13h-17zM7 10l3 2.5L7 15M12.5 15H17",
   chat: "M4 5.5h16v10H10l-4 3.5v-3.5H4z",
-  puzzle: "M9 4h4v2a1.8 1.8 0 1 0 3.6 0V4H20v5.5h-2a1.8 1.8 0 1 0 0 3.6h2V20h-5.5v-2a1.8 1.8 0 1 0-3.6 0v2H4v-6.4h2a1.8 1.8 0 1 0 0-3.6H4V4h5z",
-  phone: "M8 2.8h8a1.6 1.6 0 0 1 1.6 1.6v15.2a1.6 1.6 0 0 1-1.6 1.6H8a1.6 1.6 0 0 1-1.6-1.6V4.4A1.6 1.6 0 0 1 8 2.8zM11 18h2",
+  puzzle:
+    "M9 4h4v2a1.8 1.8 0 1 0 3.6 0V4H20v5.5h-2a1.8 1.8 0 1 0 0 3.6h2V20h-5.5v-2a1.8 1.8 0 1 0-3.6 0v2H4v-6.4h2a1.8 1.8 0 1 0 0-3.6H4V4h5z",
+  phone:
+    "M8 2.8h8a1.6 1.6 0 0 1 1.6 1.6v15.2a1.6 1.6 0 0 1-1.6 1.6H8a1.6 1.6 0 0 1-1.6-1.6V4.4A1.6 1.6 0 0 1 8 2.8zM11 18h2",
   wave: "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4",
   keyboard: "M3 6.5h18v11H3zM6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10",
   copy: "M8.5 8.5h11v11.5h-11zM5 15.5V4h11",
@@ -49,14 +52,18 @@ export const HUB_ICONS: Record<string, string> = {
   filter: "M4 7h16M7 12h10M10 17h4",
   nosign: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM6 6l12 12",
   star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
-  search: "M10.5 3a7.5 7.5 0 0 1 5.96 12.06l4.24 4.24-1.4 1.4-4.24-4.24A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z",
-  calendar: "M4.5 6.5h15a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19V8a1.5 1.5 0 0 1 1.5-1.5zM8 3.5v4M16 3.5v4M3 10.5h18",
+  search:
+    "M10.5 3a7.5 7.5 0 0 1 5.96 12.06l4.24 4.24-1.4 1.4-4.24-4.24A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z",
+  calendar:
+    "M4.5 6.5h15a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19V8a1.5 1.5 0 0 1 1.5-1.5zM8 3.5v4M16 3.5v4M3 10.5h18",
   clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5v4.8l3.2 2",
   bell: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4",
   eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
-  branch: "M7 8.5v7M7 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 10.5c0 4-5 3.5-10 5",
+  branch:
+    "M7 8.5v7M7 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 10.5c0 4-5 3.5-10 5",
   monitor: "M3.5 4.5h17v11.5h-17zM9 20h6M12 16v4",
-  globe: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
+  globe:
+    "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
   chevronLeft: "M14.5 6l-6 6 6 6",
   chevronRight: "M9.5 6l6 6-6 6",
 };
@@ -71,8 +78,17 @@ export function icon(name: string): SVGSVGElement {
   return svg;
 }
 
-export function iconButton(name: string, title: string, onclick: () => void): HTMLElement {
-  const b = h("button", { class: "hub-icon", title, "aria-label": title, onclick });
+export function iconButton(
+  name: string,
+  title: string,
+  onclick: () => void,
+): HTMLElement {
+  const b = h("button", {
+    class: "hub-icon",
+    title,
+    "aria-label": title,
+    onclick,
+  });
   b.append(icon(name));
   return b;
 }
@@ -108,7 +124,10 @@ function isRowTargetControl(el: Element): boolean {
 
 function findFirstUnlabeledControl(node: HTMLElement): HTMLElement | null {
   if (isRowTargetControl(node)) {
-    return node.getAttribute("aria-label") || node.getAttribute("aria-labelledby") ? null : node;
+    return node.getAttribute("aria-label") ||
+      node.getAttribute("aria-labelledby")
+      ? null
+      : node;
   }
   for (const child of node.children) {
     const found = findFirstUnlabeledControl(child as HTMLElement);
@@ -117,12 +136,21 @@ function findFirstUnlabeledControl(node: HTMLElement): HTMLElement | null {
   return null;
 }
 
-export function row(title: string, detail: string | null, ...trailing: (HTMLElement | null)[]): HTMLElement {
+export function row(
+  title: string,
+  detail: string | null,
+  ...trailing: (HTMLElement | null)[]
+): HTMLElement {
   const rowId = ++nextRowId;
   const titleId = `hub-row-title-${rowId}`;
   const detailId = detail ? `hub-row-detail-${rowId}` : null;
-  const text = h("div", { class: "text" }, h("div", { class: "title", id: titleId, text: title }));
-  if (detail && detailId) text.append(h("div", { class: "detail", id: detailId, text: detail }));
+  const text = h(
+    "div",
+    { class: "text" },
+    h("div", { class: "title", id: titleId, text: title }),
+  );
+  if (detail && detailId)
+    text.append(h("div", { class: "detail", id: detailId, text: detail }));
   const el = h("div", { class: "hub-row" }, text);
   let labeled = false;
   for (const item of trailing) {
@@ -146,7 +174,12 @@ export function keycap(text: string): HTMLElement {
   return h("span", { class: "hub-keycap", text });
 }
 
-export function button(text: string, onclick: () => void, kind: "" | "primary" | "danger" | "subtle" = "", small = false): HTMLButtonElement {
+export function button(
+  text: string,
+  onclick: () => void,
+  kind: "" | "primary" | "danger" | "subtle" = "",
+  small = false,
+): HTMLButtonElement {
   return h("button", {
     type: "button",
     class: ["hub-btn", kind, small ? "small" : ""].filter(Boolean).join(" "),
@@ -159,7 +192,11 @@ export function button(text: string, onclick: () => void, kind: "" | "primary" |
 export function loadingState(message = t("Loading…")): HTMLElement {
   return h(
     "div",
-    { class: "hub-state hub-state-loading", role: "status", "aria-live": "polite" },
+    {
+      class: "hub-state hub-state-loading",
+      role: "status",
+      "aria-live": "polite",
+    },
     h("span", { class: "hub-state-spinner", "aria-hidden": "true" }),
     h("p", { class: "hub-state-detail", text: message }),
   );
@@ -179,7 +216,13 @@ export function errorState(
   );
   if (detail) el.append(h("p", { class: "hub-state-detail", text: detail }));
   if (onRetry) {
-    el.append(h("div", { class: "hub-state-actions" }, button(retryLabel, onRetry, "primary")));
+    el.append(
+      h(
+        "div",
+        { class: "hub-state-actions" },
+        button(retryLabel, onRetry, "primary"),
+      ),
+    );
   }
   return el;
 }
@@ -203,7 +246,11 @@ export function emptyState(
 }
 
 /** The settings window's switch, so both windows look alike. */
-export function toggle(on: boolean, onChange: (v: boolean) => void, label?: string | Msg): HTMLElement {
+export function toggle(
+  on: boolean,
+  onChange: (v: boolean) => void,
+  label?: string | Msg,
+): HTMLElement {
   const el = h("button", {
     type: "button",
     role: "switch",
@@ -233,7 +280,12 @@ export function segmented<T extends string>(
   });
   for (const [id, text] of options) {
     const active = id === value;
-    const b = h("button", { type: "button", class: active ? "on" : "", "aria-pressed": active, text });
+    const b = h("button", {
+      type: "button",
+      class: active ? "on" : "",
+      "aria-pressed": active,
+      text,
+    });
     b.addEventListener("click", () => {
       for (const other of el.querySelectorAll("button")) {
         const isTarget = other === b;
@@ -264,7 +316,10 @@ export function select<T extends string>(
 }
 
 /** One key of a shortcut, as it is printed on the keyboard. */
-export function codeLabel(code: string, platform: "windows" | "linux" = "windows"): string {
+export function codeLabel(
+  code: string,
+  platform: "windows" | "linux" = "windows",
+): string {
   if (code.startsWith("Control")) return "Ctrl";
   if (code.startsWith("Alt")) return "Alt";
   if (code.startsWith("Shift")) return "Shift";
@@ -272,20 +327,30 @@ export function codeLabel(code: string, platform: "windows" | "linux" = "windows
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
   const named: Record<string, string> = {
-    Space: t("Space"), Backquote: "`", Insert: "Inser", Pause: "Pause", ScrollLock: "Scroll Lock",
-    CapsLock: "Caps Lock", ContextMenu: "Menu",
+    Space: t("Space"),
+    Backquote: "`",
+    Insert: "Inser",
+    Pause: "Pause",
+    ScrollLock: "Scroll Lock",
+    CapsLock: "Caps Lock",
+    ContextMenu: "Menu",
   };
   return named[code] ?? code;
 }
 
 /** "Right Ctrl", "Ctrl + Win", "Alt + Shift + F"… */
-export function keyLabel(key: FlowKeyId, platform: "windows" | "linux" = "windows"): string {
+export function keyLabel(
+  key: FlowKeyId,
+  platform: "windows" | "linux" = "windows",
+): string {
   if (key.startsWith("custom:")) {
     const codes = key.slice(7).split("+").filter(Boolean);
     if (codes.length === 0) return t("Right {0}", { 0: "Ctrl" });
     // One modifier alone keeps its side, as the other choices do.
     if (codes.length === 1 && /(Left|Right)$/.test(codes[0])) {
-      const side = codes[0].endsWith("Left") ? t("Left {0}", { 0: codeLabel(codes[0], platform) }) : t("Right {0}", { 0: codeLabel(codes[0], platform) });
+      const side = codes[0].endsWith("Left")
+        ? t("Left {0}", { 0: codeLabel(codes[0], platform) })
+        : t("Right {0}", { 0: codeLabel(codes[0], platform) });
       return side;
     }
     return codes.map((c) => codeLabel(c, platform)).join(" + ");
@@ -312,16 +377,28 @@ export function keyLabel(key: FlowKeyId, platform: "windows" | "linux" = "window
 }
 
 /** The key written as keycaps: "Right Ctrl" twice for hands-free. */
-export function keyKeycap(key: FlowKeyId, platform: "windows" | "linux", twice = false): HTMLElement {
+export function keyKeycap(
+  key: FlowKeyId,
+  platform: "windows" | "linux",
+  twice = false,
+): HTMLElement {
   const label = keyLabel(key, platform);
   // A shortcut of several keys twice in a row reads better as "×2".
-  return keycap(twice ? (label.includes(" + ") ? `${label} ×2` : `${label} ${label}`) : label);
+  return keycap(
+    twice
+      ? label.includes(" + ")
+        ? `${label} ×2`
+        : `${label} ${label}`
+      : label,
+  );
 }
 
 /** A number written the way the language writes it. */
 export function number(n: number, digits = 0): string {
   try {
-    return new Intl.NumberFormat(document.documentElement.lang || undefined, { maximumFractionDigits: digits }).format(n);
+    return new Intl.NumberFormat(document.documentElement.lang || undefined, {
+      maximumFractionDigits: digits,
+    }).format(n);
   } catch {
     return String(Math.round(n));
   }

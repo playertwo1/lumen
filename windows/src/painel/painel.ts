@@ -16,7 +16,7 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
-import { clear, h, svg } from "../views/dom";
+import { clear, h, scrollableRegion, svg } from "../views/dom";
 import { wireTablist, type TabItem } from "../views/a11y";
 import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
@@ -25,8 +25,31 @@ import { ICONS } from "../views/icons";
 import { Bridge, TasksBridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
-import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { SILENCE_OPTIONS, WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, silenceLabel, silenceUntil, type WaConversation, type WaMessage } from "../core/whatsapp";
+import {
+  MAIL_ID,
+  MailBridge,
+  messageId,
+  type ClassifiedMail,
+  type ClassifyResult,
+  type InboxSummaryResult,
+  type MailCardData,
+  type MailMessage,
+} from "../core/mail";
+import {
+  SILENCE_OPTIONS,
+  WHATSAPP_ID,
+  WhatsApp,
+  canSend,
+  canSendNow,
+  preview,
+  previewParts,
+  sendErrorLabel,
+  sendReply,
+  silenceLabel,
+  silenceUntil,
+  type WaConversation,
+  type WaMessage,
+} from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -104,12 +127,50 @@ import {
   type TriageFilter,
   type TriageTag,
 } from "../core/painel";
-import { AjudantesBridge, alvoDaProposta, podeAbrirPrRascunho, podePublicar, situacaoDaProposta, tipoDaProposta, type Proposta } from "../core/ajudantes";
+import {
+  AjudantesBridge,
+  alvoDaProposta,
+  podeAbrirPrRascunho,
+  podePublicar,
+  situacaoDaProposta,
+  tipoDaProposta,
+  type Proposta,
+} from "../core/ajudantes";
 import { githubConnection } from "../core/aba-github";
-import { IlhaBridge, IlhaInfo, countdown, eventTime, nextEvent, nothingConnected, weatherLine } from "../core/ilha-info";
-import { cotasDosAgentes, delegatedSessions, tokensDeHoje } from "../core/aba-agentes-hoje";
-import { agendaHoje, contadorTarefas, entradaDaProposta, pendencias, propostaAmbigua, remetentesMais, SNOOZE_MINUTES, tarefasDeHoje, textoDaConversa, textoDoEmail, type AgendaState, type Remetente } from "../core/aba-dia";
-import { todayIsoLocal, type TodoItem, type TodoProposal, type TodoShortcutSettings } from "../core/tasks";
+import {
+  IlhaBridge,
+  IlhaInfo,
+  countdown,
+  eventTime,
+  nextEvent,
+  nothingConnected,
+  weatherLine,
+} from "../core/ilha-info";
+import {
+  cotasDosAgentes,
+  delegatedSessions,
+  tokensDeHoje,
+} from "../core/aba-agentes-hoje";
+import {
+  agendaHoje,
+  contadorTarefas,
+  entradaDaProposta,
+  pendencias,
+  propostaAmbigua,
+  remetentesMais,
+  SNOOZE_MINUTES,
+  tarefasDeHoje,
+  textoDaConversa,
+  textoDoEmail,
+  type AgendaState,
+  type Remetente,
+} from "../core/aba-dia";
+import {
+  todayIsoLocal,
+  type TodoItem,
+  type TodoProposal,
+  type TodoShortcutSettings,
+} from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
 import { ageLabel } from "../core/plan";
@@ -166,7 +227,8 @@ interface MailItem {
 }
 
 /** O que o painel pede à ilha. */
-export interface PainelActions extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
+export interface PainelActions
+  extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
@@ -377,7 +439,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let liveTimer: number | null = null;
   let st = initialState();
 
-
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
   let waOpened: string | null = null;
   /** O motivo de uma publicação que não saiu, no cartão em que o dono clicou. */
@@ -395,55 +456,71 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let bigLaunch: LaunchHost | null = null;
   function launchCard(): LaunchHost {
     if (!bigLaunch) {
-      bigLaunch = buildLaunch({
-        blip: () => actions.blip?.(),
-        keyboard: (on) => actions.keyboard?.(on),
-        // O painel já fica aberto sozinho; abrir a sessão não fecha o painel, só avisa e recolhe o formulário.
-        holdOpen: () => {},
-        launched: () => {
-          st.launchOpen = false;
-          setFlash("Sessão aberta no terminal.");
-          draw();
+      bigLaunch = buildLaunch(
+        {
+          blip: () => actions.blip?.(),
+          keyboard: (on) => actions.keyboard?.(on),
+          // O painel já fica aberto sozinho; abrir a sessão não fecha o painel, só avisa e recolhe o formulário.
+          holdOpen: () => {},
+          launched: () => {
+            st.launchOpen = false;
+            setFlash("Sessão aberta no terminal.");
+            draw();
+          },
         },
-      }, {
-        variant: "big",
-        onClose: () => {
-          if (!st.launchOpen) return;
-          st.launchOpen = false;
-          draw();
+        {
+          variant: "big",
+          onClose: () => {
+            if (!st.launchOpen) return;
+            st.launchOpen = false;
+            draw();
+          },
         },
-      });
+      );
     }
     return bigLaunch;
   }
 
-  const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
+  const hint = h("div", {
+    class: "pn-hint",
+    text: tl("Esc or click the character to close"),
+  });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
-  const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
+  const flash = h("div", {
+    class: "pn-flash",
+    role: "status",
+    "aria-live": "polite",
+  });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
   const body = h("main", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
-  const chatDrawer = h("div", { class: "pn-chat-drawer", role: "dialog", "aria-label": t("Ask Lumen") });
+  const chatDrawer = h("div", {
+    class: "pn-chat-drawer",
+    role: "dialog",
+    "aria-label": t("Ask Lumen"),
+  });
   /** A foto ampliada mora fora de `body`, em um <dialog> nativo, para refreshes não fecharem nem perderem o foco. */
-  const zoomDialog = h("dialog", { class: "pn-zoom", "aria-label": "Foto" }) as HTMLDialogElement;
+  const zoomDialog = h("dialog", {
+    class: "pn-zoom",
+    "aria-label": "Foto",
+  }) as HTMLDialogElement;
   let zoomTrigger: HTMLElement | null = null;
   let priorFocus: HTMLElement | null = null;
   let chat: ViewHost | null = null;
   let chatOpen = false;
-  const pn = h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
+  const pn = h(
+    "div",
+    { class: "pn", role: "region", "aria-label": tl("Big panel") },
     heading,
-    h("header", { class: "pn-top" },
+    h(
+      "header",
+      { class: "pn-top" },
       h("div", { class: "pn-bot" }),
       h("div", { class: "pn-center" }, today, tabs, hint),
       pills,
-    ),
-    flash,
-    h("div", { class: "pn-stage" }, body, chatDrawer),
-  );
-  const el = h("div", { class: "view painel" }, pn);
     ),
     flash,
     h("div", { class: "pn-stage" }, body, chatDrawer),
@@ -455,7 +532,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function refresh() {
     if (!shown) return;
     const seq = ++refreshSeq;
-    const [b, ms, pr] = await Promise.all([PainelBridge.board(), PainelBridge.mailState(), AjudantesBridge.propostas()]);
+    const [b, ms, pr] = await Promise.all([
+      PainelBridge.board(),
+      PainelBridge.mailState(),
+      AjudantesBridge.propostas(),
+    ]);
     if (!shown || seq !== refreshSeq) return;
     if (b.ok) st.board = b.value;
     st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
@@ -491,7 +572,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function keepSelection() {
-    const wa = [...whatsappCards(st.board).map((c) => c.id), ...liveRows().map((r) => LIVE_PREFIX + r.id)];
+    const wa = [
+      ...whatsappCards(st.board).map((c) => c.id),
+      ...liveRows().map((r) => LIVE_PREFIX + r.id),
+    ];
     if (!wa.some((id) => id === st.waSelected)) {
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
@@ -504,7 +588,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       resetLive();
     }
     if (waOpened && LIVE_PREFIX + waOpened !== st.waSelected) markOpen(null);
-    const mail = [...mailCards(st.board).map((c) => c.id), ...liveMail().map(mailLiveId)];
+    const mail = [
+      ...mailCards(st.board).map((c) => c.id),
+      ...liveMail().map(mailLiveId),
+    ];
     if (!mail.some((id) => id === st.mailSelected)) {
       // Sem e-mail escolhido, o painel mostra a Caixa de entrada (nada é escolhido sozinho).
       st.mailSelected = null;
@@ -512,19 +599,44 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailError = null;
     }
     const rows = roundRows ?? currentRows();
-    if (!rows.some((r) => r.id === st.agentSelected)) st.agentSelected = rows[0]?.id ?? null;
+    if (!rows.some((r) => r.id === st.agentSelected))
+      st.agentSelected = rows[0]?.id ?? null;
   }
 
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
   function rowsKey(rows: AgentRow[]): string {
     return rows
-      .map((r) => [r.id, r.name, r.color, r.state, r.doing, r.finalLine, r.waiting, r.waitingTool, r.canOpen, r.folder, r.title, r.mood, r.activity.join("\u0001"), r.activityTimes.join("\u0001"), r.endedAt].join("\u0002"))
+      .map((r) =>
+        [
+          r.id,
+          r.name,
+          r.color,
+          r.state,
+          r.doing,
+          r.finalLine,
+          r.waiting,
+          r.waitingTool,
+          r.canOpen,
+          r.folder,
+          r.title,
+          r.mood,
+          r.activity.join("\u0001"),
+          r.activityTimes.join("\u0001"),
+          r.endedAt,
+        ].join("\u0002"),
+      )
       .join("\u0004");
   }
 
   function typing(): boolean {
     const active = document.activeElement as HTMLElement | null;
-    return !!active && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.classList.contains("pn-search"))) && body.contains(active);
+    return (
+      !!active &&
+      (active.tagName === "TEXTAREA" ||
+        (active.tagName === "INPUT" &&
+          active.classList.contains("pn-search"))) &&
+      body.contains(active)
+    );
   }
 
   async function loadMessages() {
@@ -547,15 +659,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
   function loadMedia(card: KanbanCard, view: PanelMessages) {
     for (const m of view.messages) {
-      if (m.media) queueMedia(`${card.id}/${m.id}`, card.id, () => PainelBridge.waMedia(card, m.id));
+      if (m.media)
+        queueMedia(`${card.id}/${m.id}`, card.id, () =>
+          PainelBridge.waMedia(card, m.id),
+        );
     }
     pumpMedia();
   }
 
   /** As fotos, figurinhas e áudios mais recentes da conversa ao vivo (os mais antigos ficam como rótulo). */
   function loadLiveMedia(chat: string, conv: PanelConversation) {
-    const wanted = conv.messages.filter((m) => liveMediaKind(m) !== null).slice(-MAX_LIVE_MEDIA);
-    for (const m of wanted) queueMedia(liveMediaKey(chat, m.id), LIVE_PREFIX + chat, () => PainelBridge.waLiveMedia(chat, m.id));
+    const wanted = conv.messages
+      .filter((m) => liveMediaKind(m) !== null)
+      .slice(-MAX_LIVE_MEDIA);
+    for (const m of wanted)
+      queueMedia(liveMediaKey(chat, m.id), LIVE_PREFIX + chat, () =>
+        PainelBridge.waLiveMedia(chat, m.id),
+      );
     pumpMedia();
   }
 
@@ -563,7 +683,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return `${LIVE_PREFIX}${chat}/${messageId}`;
   }
 
-  function queueMedia(key: string, owner: string, load: () => Promise<AskResult<PanelMedia>>) {
+  function queueMedia(
+    key: string,
+    owner: string,
+    load: () => Promise<AskResult<PanelMedia>>,
+  ) {
     if (st.media.has(key)) return;
     st.media.set(key, { state: "loading", url: "", el: null });
     st.mediaQueue.push(() => void fetchMedia(owner, key, load));
@@ -576,11 +700,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
-  async function fetchMedia(owner: string, key: string, load: () => Promise<AskResult<PanelMedia>>) {
+  async function fetchMedia(
+    owner: string,
+    key: string,
+    load: () => Promise<AskResult<PanelMedia>>,
+  ) {
     const mine = st;
     const r = await load();
     // Escondido (ou recomeçado) no meio do caminho: nada de URL novo para vazar.
-    if (!shown || st !== mine || mine.media.get(key)?.state !== "loading") return;
+    if (!shown || st !== mine || mine.media.get(key)?.state !== "loading")
+      return;
     mine.mediaActive--;
     let entry: MediaEntry = { state: "fail", url: "", el: null };
     if (r.ok) {
@@ -600,7 +729,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const mine = st;
     const r = await PainelBridge.waChats();
     if (!shown || st !== mine || !r.ok || !isChatList(r.value)) return;
-    const key = JSON.stringify(r.value.map((c) => [c.id, c.name, c.unread, c.lastActivity, c.last?.id ?? null]));
+    const key = JSON.stringify(
+      r.value.map((c) => [
+        c.id,
+        c.name,
+        c.unread,
+        c.lastActivity,
+        c.last?.id ?? null,
+      ]),
+    );
     const same = st.chats !== null && key === st.chatsKey;
     st.chats = r.value;
     st.chatsKey = key;
@@ -618,7 +755,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const r = await Bridge.whatsappIgnored();
     if (!shown || st !== mine) return;
     // Sem resposta (null ou fora do formato): a lista fica vazia, nada quebra.
-    const next = Array.isArray(r) ? r.filter((x) => typeof x?.id === "string").map((x) => ({ id: x.id, name: typeof x.name === "string" ? x.name : x.id })) : [];
+    const next = Array.isArray(r)
+      ? r
+          .filter((x) => typeof x?.id === "string")
+          .map((x) => ({
+            id: x.id,
+            name: typeof x.name === "string" ? x.name : x.id,
+          }))
+      : [];
     if (JSON.stringify(next) === JSON.stringify(st.ignored)) return;
     st.ignored = next;
     if (area === "whatsapp") {
@@ -630,7 +774,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Os tokens de hoje e o histórico de sessões: lidos só na leitura de quando o painel abre (nunca no timer). */
   async function loadAgentsToday() {
     const mine = st;
-    const [, snapshot] = await Promise.all([UsoHoje.load().catch(() => false), Bridge.agentUsageRead().catch(() => null)]);
+    const [, snapshot] = await Promise.all([
+      UsoHoje.load().catch(() => false),
+      Bridge.agentUsageRead().catch(() => null),
+    ]);
     if (!shown || st !== mine) return;
     st.todayUsage = UsoHoje.today;
     st.history = snapshot?.sourceAvailable ? snapshot.history : null;
@@ -639,7 +786,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
   function selectedLiveChat(): string | null {
-    return st.waSelected !== null && st.waSelected.startsWith(LIVE_PREFIX) ? st.waSelected.slice(LIVE_PREFIX.length) : null;
+    return st.waSelected !== null && st.waSelected.startsWith(LIVE_PREFIX)
+      ? st.waSelected.slice(LIVE_PREFIX.length)
+      : null;
   }
 
   function resetLive() {
@@ -651,11 +800,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** As linhas ao vivo da lista (sem as que têm cartão no quadro), da mais recente para a mais antiga. */
   function liveRows(): PanelChatRow[] {
-    const known = new Set(whatsappCards(st.board).map((c) => c.title.trim().toLocaleLowerCase("pt-BR")));
+    const known = new Set(
+      whatsappCards(st.board).map((c) =>
+        c.title.trim().toLocaleLowerCase("pt-BR"),
+      ),
+    );
     const view = WhatsApp.view;
     const base = st.chats ?? [];
-    const merged = st.chats ? (view.on ? mergeLive(base, view.conversations) : base) : rowsFromView(liveWa());
-    return sortChats(merged.filter((r) => !known.has(r.name.trim().toLocaleLowerCase("pt-BR"))));
+    const merged = st.chats
+      ? view.on
+        ? mergeLive(base, view.conversations)
+        : base
+      : rowsFromView(liveWa());
+    return sortChats(
+      merged.filter(
+        (r) => !known.has(r.name.trim().toLocaleLowerCase("pt-BR")),
+      ),
+    );
   }
 
   /** A conversa ao vivo aberta: o que o gateway devolveu juntado com o que o cartão pequeno já recebeu (o webhook chega antes da próxima leitura). */
@@ -663,8 +824,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const chat = selectedLiveChat();
     if (chat === null) return null;
     const fromView = WhatsApp.view.conversations.find((c) => c.id === chat);
-    const read = st.liveThread && st.liveThread.id === chat ? st.liveThread : null;
-    if (read && fromView) return { ...read, messages: mergeMessages(read.messages, fromView.messages, LIVE_MESSAGES) };
+    const read =
+      st.liveThread && st.liveThread.id === chat ? st.liveThread : null;
+    if (read && fromView)
+      return {
+        ...read,
+        messages: mergeMessages(
+          read.messages,
+          fromView.messages,
+          LIVE_MESSAGES,
+        ),
+      };
     if (read) return read;
     return fromView ? asConversation(fromView) : null;
   }
@@ -675,15 +845,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || chat === null) return;
     const mine = st;
     const r = await PainelBridge.waConversation(chat);
-    if (!shown || st !== mine || selectedLiveChat() !== chat || !r.ok || !isConversation(r.value)) return;
-    const key = JSON.stringify(r.value.messages.map((m) => [m.id, m.text, m.date, m.media.kind]));
-    const same = st.liveThread !== null && st.liveThread.id === chat && key === st.liveKey;
+    if (
+      !shown ||
+      st !== mine ||
+      selectedLiveChat() !== chat ||
+      !r.ok ||
+      !isConversation(r.value)
+    )
+      return;
+    const key = JSON.stringify(
+      r.value.messages.map((m) => [m.id, m.text, m.date, m.media.kind]),
+    );
+    const same =
+      st.liveThread !== null && st.liveThread.id === chat && key === st.liveKey;
     st.liveThread = r.value;
     st.liveKey = key;
     if (same) return;
     // Só leva ao fim quando o dono já estava no fim (ou é a primeira leitura): quem subiu para ler não é puxado.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
-    st.scrollEnd = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    st.scrollEnd =
+      !thread ||
+      thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
     loadLiveMedia(chat, r.value);
     if (typing()) st.waDirty = true;
     else draw();
@@ -692,7 +874,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** O timer de 5 s só roda com o painel à mostra, na aba Conversas e com uma conversa ao vivo escolhida. */
   function syncLiveTimer() {
     const want = shown && area === "whatsapp" && selectedLiveChat() !== null;
-    if (want && liveTimer === null) liveTimer = window.setInterval(() => void loadLive(), LIVE_CHAT_MS);
+    if (want && liveTimer === null)
+      liveTimer = window.setInterval(() => void loadLive(), LIVE_CHAT_MS);
     if (!want && liveTimer !== null) {
       window.clearInterval(liveTimer);
       liveTimer = null;
@@ -738,8 +921,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function liveMail(): MailMessage[] {
-    return unreadMails(State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined, mailCards(st.board))
-      .filter((m) => !st.deletedLive.has(mailLiveId(m)));
+    return unreadMails(
+      State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined,
+      mailCards(st.board),
+    ).filter((m) => !st.deletedLive.has(mailLiveId(m)));
   }
 
   function mailLiveId(m: MailMessage): string {
@@ -747,7 +932,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function startTimer() {
-    if (timer === null) timer = window.setInterval(() => void refresh(), REFRESH_MS);
+    if (timer === null)
+      timer = window.setInterval(() => void refresh(), REFRESH_MS);
   }
 
   function stopTimer() {
@@ -758,7 +944,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // ── As sessões dos agentes (vêm do estado da ilha, sem timer) ──
 
   function currentRows(): AgentRow[] {
-    return sortRows(agentRows(State.tasks, State.pendingApproval, State.approvalQueue));
+    return sortRows(
+      agentRows(State.tasks, State.pendingApproval, State.approvalQueue),
+    );
   }
 
   /** O pedido de permissão da sessão, se for o que está à mostra na ilha agora. */
@@ -773,7 +961,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Desenho ──
 
-  function setFlash(text: string, undo: (() => void) | null = null, undoLabel = "Restaurar") {
+  function setFlash(
+    text: string,
+    undo: (() => void) | null = null,
+    undoLabel = "Restaurar",
+  ) {
     st.flashText = text;
     st.flashUndo = undo;
     st.flashUndoLabel = undoLabel;
@@ -787,11 +979,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     flash.append(st.flashText);
     if (st.flashUndo) {
       const undo = st.flashUndo;
-      flash.append(h("button", { type: "button", class: "pn-btn plain", text: st.flashUndoLabel, onclick: () => undo() }));
+      flash.append(
+        h("button", {
+          type: "button",
+          class: "pn-btn plain",
+          text: st.flashUndoLabel,
+          onclick: () => undo(),
+        }),
+      );
     }
     // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
     if (st.flashText.includes("--control") || st.restarting) {
-      const fix = actionButton(st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle", () => void restartMailCraft(), "primary", undefined, st.restarting);
+      const fix = actionButton(
+        st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle",
+        () => void restartMailCraft(),
+        "primary",
+        undefined,
+        st.restarting,
+      );
       flash.append(" ", fix);
     }
   }
@@ -804,7 +1009,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.restartMailCraft();
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, "");
+      failure = String(err instanceof Error ? err.message : err).replace(
+        /^Error:\s*/,
+        "",
+      );
     }
     if (!shown) return;
     st.restarting = false;
@@ -814,11 +1022,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando, tarefas de hoje). */
-  function tabCounts(): Partial<Record<PainelArea, { n: number; label: string }>> {
-    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
+  function tabCounts(): Partial<
+    Record<PainelArea, { n: number; label: string }>
+  > {
+    const waiting = whatsappCards(st.board).filter(
+      (c) => c.column === "precisa",
+    ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
     const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
-    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
+    const counts = hojeCounts(
+      waiting,
+      unreadChats,
+      liveMail().length,
+      (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length,
+      tasksToday,
+    );
     return {
       whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
       email: { n: counts.emails, label: t("Unread e-mails") },
@@ -839,15 +1057,35 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
-      line.append(h("div", { class: "pn-today-event" },
-        h("span", { class: "pn-today-title", text: next.title }),
-        h("span", { class: "pn-today-when", text: `${eventTime(next)} · ${countdown(next.startMs, now)}` }),
-        link ? actionButton(t("Join"), () => void IlhaBridge.join(link)) : null,
-      ));
+      line.append(
+        h(
+          "div",
+          { class: "pn-today-event" },
+          h("span", { class: "pn-today-title", text: next.title }),
+          h("span", {
+            class: "pn-today-when",
+            text: `${eventTime(next)} · ${countdown(next.startMs, now)}`,
+          }),
+          link
+            ? actionButton(t("Join"), () => void IlhaBridge.join(link))
+            : null,
+        ),
+      );
     }
-    if (IlhaInfo.weatherOn && IlhaInfo.weather) line.append(h("span", { class: "pn-today-weather", text: weatherLine(IlhaInfo.weather, now) }));
+    if (IlhaInfo.weatherOn && IlhaInfo.weather)
+      line.append(
+        h("span", {
+          class: "pn-today-weather",
+          text: weatherLine(IlhaInfo.weather, now),
+        }),
+      );
     // O chat do Lumen, de qualquer aba: abre dentro do painel.
-    const ask = actionButton(t("Ask Lumen"), openChat, "plain", ICONS.bubbleRound);
+    const ask = actionButton(
+      t("Ask Lumen"),
+      openChat,
+      "plain",
+      ICONS.bubbleRound,
+    );
     ask.classList.add("pn-ask");
     ask.setAttribute("aria-label", t("Ask Lumen"));
     ask.title = t("Ask Lumen");
@@ -863,14 +1101,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const count = counts[a];
       const name = AREA_NAMES[a]();
       // O contador mora na própria aba (antes era uma fileira à parte): zerado, some.
-      const badge = count && count.n > 0 ? h("span", { class: "pn-tab-badge", text: String(count.n) }) : null;
-      const tab = h("button", {
-        type: "button",
-        class: a === area ? "pn-tab on" : "pn-tab",
-        "aria-label": badge && count ? `${name}, ${count.n} ${count.label}` : name,
-        title: badge && count ? `${count.n} ${count.label}` : undefined,
-        onclick: () => select(a),
-      }, h("span", { text: name }), badge);
+      const badge =
+        count && count.n > 0
+          ? h("span", { class: "pn-tab-badge", text: String(count.n) })
+          : null;
+      const tab = h(
+        "button",
+        {
+          type: "button",
+          class: a === area ? "pn-tab on" : "pn-tab",
+          "aria-label":
+            badge && count ? `${name}, ${count.n} ${count.label}` : name,
+          title: badge && count ? `${count.n} ${count.label}` : undefined,
+          onclick: () => select(a),
+        },
+        h("span", { text: name }),
+        badge,
+      );
       tabs.append(tab);
       items.push({ key: a, tab, id: `pn-tab-${a}` });
     }
@@ -892,7 +1139,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** As pílulas do canto: as mesmas da ilha, e o clique leva para a aba delas. */
   function drawPills() {
     const tasks = State.otherTasks.slice(0, 4);
-    const key = tasks.map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`).join("|");
+    const key = tasks
+      .map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`)
+      .join("|");
     if (key === st.pillsKey) return;
     st.pillsKey = key;
     clear(pills);
@@ -917,18 +1166,37 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return h("div", { class: "pn-empty", text });
   }
 
-  function listRow(selected: boolean, onclick: () => void, ...children: (HTMLElement | null)[]): HTMLElement {
+  function listRow(
+    selected: boolean,
+    onclick: () => void,
+    ...children: (HTMLElement | null)[]
+  ): HTMLElement {
     const text = h("div", { class: "pn-row-text" });
     for (const c of children) if (c) text.append(c);
-    return h("button", { type: "button", class: selected ? "pn-row on" : "pn-row", onclick },
+    return h(
+      "button",
+      { type: "button", class: selected ? "pn-row on" : "pn-row", onclick },
       h("span", { class: "pn-dot" }),
       text,
     );
   }
 
-  function pane(title: string, iconPath: string | null, ...children: (HTMLElement | null)[]): HTMLElement {
-    const head = h("div", { class: "pn-pane-head" }, iconPath ? svg(iconPath, 22, { stroke: 1.7 }) : null, h("span", { text: title }));
-    const el = h("aside", { class: "pn-pane pn-list", "aria-label": title }, head);
+  function pane(
+    title: string,
+    iconPath: string | null,
+    ...children: (HTMLElement | null)[]
+  ): HTMLElement {
+    const head = h(
+      "div",
+      { class: "pn-pane-head" },
+      iconPath ? svg(iconPath, 22, { stroke: 1.7 }) : null,
+      h("span", { text: title }),
+    );
+    const el = h(
+      "aside",
+      { class: "pn-pane pn-list", "aria-label": title },
+      head,
+    );
     for (const c of children) if (c) el.append(c);
     return el;
   }
@@ -937,52 +1205,73 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return h("div", { class: "pn-split" }, list, detail);
   }
 
-  function actionButton(label: string, run: () => void, kind: "primary" | "plain" | "danger" = "plain", icon?: string, disabled = false): HTMLButtonElement {
-    const b = h("button", { type: "button", class: `pn-btn ${kind}`, onclick: run }, icon ? svg(icon, 16, { stroke: 1.8 }) : null, h("span", { text: label }));
+  function actionButton(
+    label: string,
+    run: () => void,
+    kind: "primary" | "plain" | "danger" = "plain",
+    icon?: string,
+    disabled = false,
+  ): HTMLButtonElement {
+    const b = h(
+      "button",
+      { type: "button", class: `pn-btn ${kind}`, onclick: run },
+      icon ? svg(icon, 16, { stroke: 1.8 }) : null,
+      h("span", { text: label }),
+    );
     b.disabled = disabled;
     return b;
   }
 
   /** "Excluir" age no primeiro clique: a mensagem vai para Excluídos e o aviso traz o "Restaurar". */
   function deleteButton(run: () => void): HTMLButtonElement {
-    return h("button", { type: "button", class: "pn-btn danger", onclick: run }, svg(PATHS.trash, 16, { stroke: 1.8 }), h("span", { text: t("Delete e-mail") })) as HTMLButtonElement;
+    return h(
+      "button",
+      { type: "button", class: "pn-btn danger", onclick: run },
+      svg(PATHS.trash, 16, { stroke: 1.8 }),
+      h("span", { text: t("Delete e-mail") }),
+    ) as HTMLButtonElement;
   }
 
   // ── Conversas ──
 
   function messagesView(): HTMLElement {
-    const list = scrollableRegion(h("div", { class: "pn-messages", "aria-live": "polite" }), "Mensagens da conversa");
+    const list = scrollableRegion(
+      h("div", { class: "pn-messages", "aria-live": "polite" }),
+      "Mensagens da conversa",
+    );
     if (!st.waMessages) {
       list.append(empty(t("Loading…")));
       return list;
     }
-    if (st.waMessages.more) list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
+    if (st.waMessages.more)
+      list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
     for (const group of groupByDayAt(st.waMessages.messages, (m) => m.ts)) {
-      list.append(h("div", { class: "pn-daysep" }, h("span", { text: group.label })));
+      list.append(
+        h("div", { class: "pn-daysep" }, h("span", { text: group.label })),
+      );
       for (const m of group.items) {
-      const who = m.fromMe ? t("You") : m.from || "?";
-      const card = whatsappCards(st.board).find((c) => c.id === st.waSelected);
-      const media = card && m.media ? mediaNode(`${card.id}/${m.id}`, m.media) : null;
-      // Sem a mídia (carregando, falha ou outro provedor) fica o rótulo de texto de sempre.
-      const bubble = media === null ? h("div", { class: "pn-bubble", text: m.text }) : mediaBubble(media, m.text);
-      list.append(h("div", { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
-        bubble,
-        h("div", { class: "pn-time", text: messageTime(m.ts) }),
-      ));
+        const who = m.fromMe ? t("You") : m.from || "?";
+        const card = whatsappCards(st.board).find(
+          (c) => c.id === st.waSelected,
+        );
+        const media =
+          card && m.media ? mediaNode(`${card.id}/${m.id}`, m.media) : null;
+        // Sem a mídia (carregando, falha ou outro provedor) fica o rótulo de texto de sempre.
+        const bubble =
+          media === null
+            ? h("div", { class: "pn-bubble", text: m.text })
+            : mediaBubble(media, m.text);
+        list.append(
+          h(
+            "div",
+            { class: m.fromMe ? "pn-msg me" : "pn-msg", title: who },
+            bubble,
+            h("div", { class: "pn-time", text: messageTime(m.ts) }),
+          ),
+        );
       }
     }
     return list;
-  }
-
-  let lastZoomTrigger: HTMLElement | null = null;
-
-  function closeZoom() {
-    if (!st.zoomKey) return;
-    st.zoomKey = null;
-    draw();
-    const trigger = lastZoomTrigger;
-    lastZoomTrigger = null;
-    if (trigger && trigger.isConnected) trigger.focus();
   }
 
   /** O elemento da mídia já baixada (o mesmo nó a cada desenho, para a imagem não piscar). */
@@ -991,15 +1280,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!entry || entry.state !== "ok") return null;
     if (!entry.el) {
       if (kind === "audio" || kind === "voice") {
-        entry.el = h("audio", { class: "pn-audio", controls: true, preload: "none", src: entry.url, "aria-label": "Mensagem de áudio" });
+        entry.el = h("audio", {
+          class: "pn-audio",
+          controls: true,
+          preload: "none",
+          src: entry.url,
+          "aria-label": "Mensagem de áudio",
+        });
       } else {
-        const img = h("img", { class: "pn-photo", src: entry.url, alt: "Foto", decoding: "sync" });
-        const btn = h("button", {
-          type: "button",
-          class: "pn-photo-btn",
-          "aria-label": "Foto",
-          onclick: () => openZoom(key, btn),
-        }, img);
+        const img = h("img", {
+          class: "pn-photo",
+          src: entry.url,
+          alt: "Foto",
+          decoding: "sync",
+        });
+        const btn = h(
+          "button",
+          {
+            type: "button",
+            class: "pn-photo-btn",
+            "aria-label": "Foto",
+            onclick: () => openZoom(key, btn),
+          },
+          img,
+        );
         img.addEventListener("click", (e) => {
           e.stopPropagation();
           openZoom(key, btn);
@@ -1013,7 +1317,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function mediaBubble(media: HTMLElement, text: string): HTMLElement {
     const bubble = h("div", { class: "pn-bubble pn-media-bubble" }, media);
     // A legenda continua embaixo; o rótulo "[imagem]" sozinho não repete o que já se vê.
-    if (!/^\[[^\]]+\]$/.test(text)) bubble.append(h("div", { class: "pn-caption", text }));
+    if (!/^\[[^\]]+\]$/.test(text))
+      bubble.append(h("div", { class: "pn-caption", text }));
     return bubble;
   }
 
@@ -1023,7 +1328,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     zoomDialog.remove();
     const target = zoomTrigger;
     zoomTrigger = null;
-    if (restoreFocus && target && target.isConnected !== false && typeof target.focus === "function") {
+    if (
+      restoreFocus &&
+      target &&
+      target.isConnected !== false &&
+      typeof target.focus === "function"
+    ) {
       target.focus();
     }
   }
@@ -1046,17 +1356,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     zoomTrigger = trigger ?? (document.activeElement as HTMLElement | null);
     st.zoomKey = key;
     clear(zoomDialog);
-    const closeBtn = h("button", {
-      type: "button",
-      class: "pn-zoom-close",
-      "aria-label": t("Close"),
-      title: t("Close"),
-      onclick: (e: Event) => {
-        e.stopPropagation();
-        closeZoom(true);
+    const closeBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "pn-zoom-close",
+        "aria-label": t("Close"),
+        title: t("Close"),
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          closeZoom(true);
+        },
       },
-    }, svg(ICONS.xmark, 16));
-    zoomDialog.append(closeBtn, h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }));
+      svg(ICONS.xmark, 16),
+    );
+    zoomDialog.append(
+      closeBtn,
+      h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }),
+    );
     if (!zoomDialog.parentNode) pn.append(zoomDialog);
     if (typeof zoomDialog.showModal === "function") {
       if (!zoomDialog.open) zoomDialog.showModal();
@@ -1082,26 +1399,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    * recentes; o resto fica como rótulo).
    */
   function liveMessagesView(conv: PanelConversation): HTMLElement {
-    const list = scrollableRegion(h("div", { class: "pn-messages pn-wa", "aria-live": "polite" }), "Mensagens do WhatsApp");
+    const list = scrollableRegion(
+      h("div", { class: "pn-messages pn-wa", "aria-live": "polite" }),
+      "Mensagens do WhatsApp",
+    );
     const messages = conv.messages.slice(-LIVE_MESSAGES);
     let index = 0;
     for (const group of groupByDay(messages)) {
-      list.append(h("div", { class: "pn-daysep" }, h("span", { text: group.label })));
+      list.append(
+        h("div", { class: "pn-daysep" }, h("span", { text: group.label })),
+      );
       for (const m of group.messages) {
         const author = showsAuthor(messages, index++, conv.isGroup);
         const kind = liveMediaKind(m);
-        const media = kind ? mediaNode(liveMediaKey(conv.id, m.id), kind) : null;
+        const media = kind
+          ? mediaNode(liveMediaKey(conv.id, m.id), kind)
+          : null;
         const text = liveText(m, media !== null);
-        const bubble = h("div", { class: media ? "pn-wbubble pn-media-bubble" : "pn-wbubble" });
+        const bubble = h("div", {
+          class: media ? "pn-wbubble pn-media-bubble" : "pn-wbubble",
+        });
         if (author) {
-          const name = h("div", { class: "pn-author", text: m.senderName || conv.name });
+          const name = h("div", {
+            class: "pn-author",
+            text: m.senderName || conv.name,
+          });
           name.style.setProperty("--h", String(authorHue(m.sender)));
           bubble.append(name);
         }
         if (media) bubble.append(media);
-        if (text) bubble.append(h("div", { class: media ? "pn-caption" : "pn-wtext", text }));
+        if (text)
+          bubble.append(
+            h("div", { class: media ? "pn-caption" : "pn-wtext", text }),
+          );
         bubble.append(h("div", { class: "pn-wtime", text: clock(m.date) }));
-        list.append(h("div", { class: m.fromMe ? "pn-wmsg me" : "pn-wmsg", title: m.fromMe ? t("You") : m.senderName || conv.name }, bubble));
+        list.append(
+          h(
+            "div",
+            {
+              class: m.fromMe ? "pn-wmsg me" : "pn-wmsg",
+              title: m.fromMe ? t("You") : m.senderName || conv.name,
+            },
+            bubble,
+          ),
+        );
       }
     }
     return list;
@@ -1114,23 +1455,48 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return why ? h("div", { class: "pn-suggest note", text: why }) : null;
     }
     if (!st.waDraft) st.waDraft = draft;
-    const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": t("Suggested reply"), spellcheck: false }) as HTMLTextAreaElement;
+    const field = h("textarea", {
+      class: "pn-draft",
+      rows: 2,
+      "aria-label": t("Suggested reply"),
+      spellcheck: false,
+    }) as HTMLTextAreaElement;
     field.value = st.waDraft;
-    const approve = actionButton(t("Approve"), () => void approveCard(card, st.waDraft), "primary");
+    const approve = actionButton(
+      t("Approve"),
+      () => void approveCard(card, st.waDraft),
+      "primary",
+    );
     const sync = () => {
       st.waDraft = field.value;
       approve.disabled = !canApprove(card, st.waDraft) || busy;
     };
     field.addEventListener("input", sync);
     approve.disabled = !canApprove(card, st.waDraft) || busy;
-    return h("div", { class: "pn-suggest" },
-      h("div", { class: "pn-suggest-main" },
-        h("div", { class: "pn-suggest-title" }, svg(PATHS.sparkle, 18, { fill: "currentColor" }), h("span", { text: t("Suggested reply") })),
+    return h(
+      "div",
+      { class: "pn-suggest" },
+      h(
+        "div",
+        { class: "pn-suggest-main" },
+        h(
+          "div",
+          { class: "pn-suggest-title" },
+          svg(PATHS.sparkle, 18, { fill: "currentColor" }),
+          h("span", { text: t("Suggested reply") }),
+        ),
         field,
       ),
-      h("div", { class: "pn-suggest-side" },
+      h(
+        "div",
+        { class: "pn-suggest-side" },
         approve,
-        card.draftExpiresAt ? h("span", { class: "pn-small", text: expiresLabel(card.draftExpiresAt) }) : null,
+        card.draftExpiresAt
+          ? h("span", {
+              class: "pn-small",
+              text: expiresLabel(card.draftExpiresAt),
+            })
+          : null,
       ),
       h("div", { class: "pn-small pn-suggest-hint", text: approveHint() }),
     );
@@ -1152,7 +1518,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.liveSendBtn) st.liveSendBtn.disabled = true;
     let sent: boolean | null;
     try {
-      sent = (await sendReply(conv.id, text, () => shown && st.waReply === text, () => { st.waReply = ""; })) ?? null;
+      sent =
+        (await sendReply(
+          conv.id,
+          text,
+          () => shown && st.waReply === text,
+          () => {
+            st.waReply = "";
+          },
+        )) ?? null;
     } finally {
       st.sendingLive = false;
     }
@@ -1167,13 +1541,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function liveReplyView(conv: PanelConversation): HTMLElement {
     const connected = WhatsApp.view.link.state === "connected";
-    const field = h("textarea", { class: "pn-draft", rows: 2, "aria-label": "Responder no WhatsApp", spellcheck: true }) as HTMLTextAreaElement;
+    const field = h("textarea", {
+      class: "pn-draft",
+      rows: 2,
+      "aria-label": "Responder no WhatsApp",
+      spellcheck: true,
+    }) as HTMLTextAreaElement;
     field.value = st.waReply;
-    const send = actionButton("Enviar", () => void sendLive(conv), "primary", undefined, true);
+    const send = actionButton(
+      "Enviar",
+      () => void sendLive(conv),
+      "primary",
+      undefined,
+      true,
+    );
     st.liveSendBtn = send;
     const sync = () => {
       st.waReply = field.value;
-      send.disabled = st.sendingLive || !connected || !canSend(st.waReply, WhatsApp.view.sending);
+      send.disabled =
+        st.sendingLive ||
+        !connected ||
+        !canSend(st.waReply, WhatsApp.view.sending);
     };
     field.addEventListener("input", sync);
     // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
@@ -1186,16 +1574,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
     sync();
     // "Gerar resposta" só põe o texto no campo: o dono edita e clica em Enviar. Nada é enviado sozinho.
-    const generate = actionButton(st.generating ? t("Generating…") : t("Generate reply"), () => void generateLive(conv), "plain", PATHS.sparkle, st.generating || conv.messages.length === 0);
-    const box = h("div", { class: "pn-suggest" },
+    const generate = actionButton(
+      st.generating ? t("Generating…") : t("Generate reply"),
+      () => void generateLive(conv),
+      "plain",
+      PATHS.sparkle,
+      st.generating || conv.messages.length === 0,
+    );
+    const box = h(
+      "div",
+      { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" }, field),
       h("div", { class: "pn-suggest-side" }, generate, send),
     );
     const err = WhatsApp.view.sendError;
-    const note = connected ? (err ? sendErrorLabel(err) : null) : whatsappLinkWarning(WhatsApp.view);
-    return h("div", {}, box,
-      note ? h("div", { class: connected ? "pn-error" : "pn-small", role: connected ? "alert" : "status", text: note }) : null,
-      st.genError ? h("div", { class: "pn-error", role: "alert", text: st.genError }) : null,
+    const note = connected
+      ? err
+        ? sendErrorLabel(err)
+        : null
+      : whatsappLinkWarning(WhatsApp.view);
+    return h(
+      "div",
+      {},
+      box,
+      note
+        ? h("div", {
+            class: connected ? "pn-error" : "pn-small",
+            role: connected ? "alert" : "status",
+            text: note,
+          })
+        : null,
+      st.genError
+        ? h("div", { class: "pn-error", role: "alert", text: st.genError })
+        : null,
     );
   }
 
@@ -1215,25 +1626,52 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.genError = r.ok ? "O modelo não devolveu uma resposta." : r.error;
     }
     draw();
-    if (!st.genError) (body.querySelector(".pn-draft") as HTMLTextAreaElement | null)?.focus();
+    if (!st.genError)
+      (body.querySelector(".pn-draft") as HTMLTextAreaElement | null)?.focus();
   }
 
   /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia e a bolinha de não lidas. */
   function chatRow(r: PanelChatRow): HTMLElement {
     const on = LIVE_PREFIX + r.id === st.waSelected;
-    const avatar = h("span", { class: r.isGroup ? "pn-avatar group" : "pn-avatar", text: initials(r.name), "aria-hidden": "true" });
+    const avatar = h("span", {
+      class: r.isGroup ? "pn-avatar group" : "pn-avatar",
+      text: initials(r.name),
+      "aria-hidden": "true",
+    });
     avatar.style.setProperty("--h", String(authorHue(r.id)));
     const line = r.last ? preview(r.last, r.isGroup) : "";
-    return h("button", { type: "button", class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`, onclick: () => pickLive(r) },
+    return h(
+      "button",
+      {
+        type: "button",
+        class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`,
+        onclick: () => pickLive(r),
+      },
       avatar,
-      h("div", { class: "pn-row-text" },
-        h("div", { class: "pn-chat-top" },
+      h(
+        "div",
+        { class: "pn-row-text" },
+        h(
+          "div",
+          { class: "pn-chat-top" },
           h("div", { class: "pn-row-title", text: r.name }),
           h("span", { class: "pn-chat-time", text: chatTime(r.lastActivity) }),
         ),
-        h("div", { class: "pn-chat-bottom" },
+        h(
+          "div",
+          { class: "pn-chat-bottom" },
           h("div", { class: "pn-row-sub", text: line }),
-          r.unread > 0 ? h("span", { class: "pn-badge" }, r.unread > 99 ? "99+" : String(r.unread), h("span", { class: "pn-sr", text: r.unread === 1 ? " nova" : " novas" })) : null,
+          r.unread > 0
+            ? h(
+                "span",
+                { class: "pn-badge" },
+                r.unread > 99 ? "99+" : String(r.unread),
+                h("span", {
+                  class: "pn-sr",
+                  text: r.unread === 1 ? " nova" : " novas",
+                }),
+              )
+            : null,
         ),
       ),
     );
@@ -1255,22 +1693,41 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Um cabeçalho de seção da lista (o mesmo da aba GitHub): o título e a contagem. */
   function sectionHead(title: string, count: number): HTMLElement {
-    return h("div", { class: "pn-group" }, h("span", { text: title }), h("span", { class: "pn-group-count", text: String(count) }));
+    return h(
+      "div",
+      { class: "pn-group" },
+      h("span", { text: title }),
+      h("span", { class: "pn-group-count", text: String(count) }),
+    );
   }
 
   /** O avatar de uma pessoa: as iniciais na cor de quem é (a mesma cor em toda a ilha). */
   function avatarOf(name: string, key: string, group = false): HTMLElement {
-    const avatar = h("span", { class: group ? "pn-avatar group" : "pn-avatar", text: initials(name), "aria-hidden": "true" });
+    const avatar = h("span", {
+      class: group ? "pn-avatar group" : "pn-avatar",
+      text: initials(name),
+      "aria-hidden": "true",
+    });
     avatar.style.setProperty("--h", String(authorHue(key)));
     return avatar;
   }
 
   /** O cabeçalho da conversa aberta: o avatar, o nome e a hora da última mensagem. */
   function chatHead(name: string, key: string, last: number): HTMLElement {
-    return h("div", { class: "pn-chat-head" }, avatarOf(name, key),
-      h("div", { class: "pn-chat-head-text" },
+    return h(
+      "div",
+      { class: "pn-chat-head" },
+      avatarOf(name, key),
+      h(
+        "div",
+        { class: "pn-chat-head-text" },
         h("h2", { class: "pn-title", text: name }),
-        last ? h("div", { class: "pn-small", text: t("Last message at {time}", { time: clock(last) }) }) : null,
+        last
+          ? h("div", {
+              class: "pn-small",
+              text: t("Last message at {time}", { time: clock(last) }),
+            })
+          : null,
       ),
     );
   }
@@ -1278,17 +1735,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Um cartão aberto do quadro na lista: avatar, nome, hora, o resumo e "Rascunho pronto" quando já há resposta. */
   function cardRow(c: KanbanCard): HTMLElement {
     const ready = shownDraft(c) !== null;
-    return h("button", { type: "button", class: c.id === st.waSelected ? "pn-row pn-chat on" : "pn-row pn-chat", onclick: () => pickCard(c) },
+    return h(
+      "button",
+      {
+        type: "button",
+        class: c.id === st.waSelected ? "pn-row pn-chat on" : "pn-row pn-chat",
+        onclick: () => pickCard(c),
+      },
       avatarOf(c.title, c.id),
-      h("div", { class: "pn-row-text" },
-        h("div", { class: "pn-chat-top" },
+      h(
+        "div",
+        { class: "pn-row-text" },
+        h(
+          "div",
+          { class: "pn-chat-top" },
           h("div", { class: "pn-row-title", text: c.title }),
           h("span", { class: "pn-chat-time", text: chatTime(c.lastTs) }),
         ),
-        h("div", { class: "pn-chat-bottom" },
-          h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
+        h(
+          "div",
+          { class: "pn-chat-bottom" },
+          h("div", {
+            class: "pn-row-sub",
+            text: c.summary ? c.summary : lastLabel(c.lastTs),
+          }),
         ),
-        ready ? h("div", { class: "pn-chat-meta" }, h("span", { class: "pn-tag rascunho", text: t("Draft ready") })) : null,
+        ready
+          ? h(
+              "div",
+              { class: "pn-chat-meta" },
+              h("span", { class: "pn-tag rascunho", text: t("Draft ready") }),
+            )
+          : null,
       ),
     );
   }
@@ -1308,10 +1786,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Sem conversa escolhida (ou sem WhatsApp): o estado da ligação em palavras, e o botão para os ajustes. */
   function waState(): HTMLElement {
-    const note = whatsappNote(st.board) ?? whatsappLinkWarning(WhatsApp.view) ?? t("Choose a conversation.");
-    return h("div", { class: "pn-state" },
+    const note =
+      whatsappNote(st.board) ??
+      whatsappLinkWarning(WhatsApp.view) ??
+      t("Choose a conversation.");
+    return h(
+      "div",
+      { class: "pn-state" },
       h("div", { class: "pn-state-text", text: note }),
-      h("div", { class: "pn-actions" }, actionButton(t("Open WhatsApp settings"), () => void Bridge.openSettingsWindow("integrations"), "primary")),
+      h(
+        "div",
+        { class: "pn-actions" },
+        actionButton(
+          t("Open WhatsApp settings"),
+          () => void Bridge.openSettingsWindow("integrations"),
+          "primary",
+        ),
+      ),
     );
   }
 
@@ -1319,8 +1810,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function dndBar(): HTMLElement {
     const until = silenceLabel(WhatsApp.view.silencedUntil, Date.now());
     if (until !== null) {
-      return h("div", { class: "pn-wa-dnd on" },
-        h("div", { class: "pn-wa-dnd-head" },
+      return h(
+        "div",
+        { class: "pn-wa-dnd on" },
+        h(
+          "div",
+          { class: "pn-wa-dnd-head" },
           h("span", { class: "pn-wa-dnd-title", text: "Não perturbe" }),
           h("span", { class: "pn-wa-dnd-label", text: until }),
           actionButton("Desligar", () => {
@@ -1330,7 +1825,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       );
     }
-    const options = h("div", { class: "pn-wa-dnd-options", style: st.waDndOpen ? "" : "display:none" });
+    const options = h("div", {
+      class: "pn-wa-dnd-options",
+      style: st.waDndOpen ? "" : "display:none",
+    });
     const toggle = actionButton("Não perturbe", () => {
       st.waDndOpen = !st.waDndOpen;
       options.style.display = st.waDndOpen ? "" : "none";
@@ -1340,17 +1838,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     toggle.classList.toggle("on", st.waDndOpen);
     toggle.setAttribute("aria-expanded", st.waDndOpen ? "true" : "false");
     for (const { option, label } of SILENCE_OPTIONS) {
-      options.append(actionButton(label, () => {
-        st.waDndOpen = false;
-        toggle.classList.remove("on");
-        toggle.setAttribute("aria-expanded", "false");
-        options.style.display = "none";
-        void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
-        setFlash("Não perturbe ligado.", () => void Bridge.whatsappSetSilence(0), "Desfazer");
-      }));
+      options.append(
+        actionButton(label, () => {
+          st.waDndOpen = false;
+          toggle.classList.remove("on");
+          toggle.setAttribute("aria-expanded", "false");
+          options.style.display = "none";
+          void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
+          setFlash(
+            "Não perturbe ligado.",
+            () => void Bridge.whatsappSetSilence(0),
+            "Desfazer",
+          );
+        }),
+      );
     }
-    options.append(h("div", { class: "pn-small", text: "As mensagens continuam chegando e ficam como não lidas; nada toca nem aparece na ilha até o fim." }));
-    return h("div", { class: "pn-wa-dnd" }, h("div", { class: "pn-wa-dnd-head" }, toggle), options);
+    options.append(
+      h("div", {
+        class: "pn-small",
+        text: "As mensagens continuam chegando e ficam como não lidas; nada toca nem aparece na ilha até o fim.",
+      }),
+    );
+    return h(
+      "div",
+      { class: "pn-wa-dnd" },
+      h("div", { class: "pn-wa-dnd-head" }, toggle),
+      options,
+    );
   }
 
   /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
@@ -1364,7 +1878,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     markOpen(null);
     draw();
     await Bridge.whatsappIgnore(id);
-    setFlash("Conversa silenciada: não aparece nem avisa mais.", () => void unignoreChat(id), "Desfazer");
+    setFlash(
+      "Conversa silenciada: não aparece nem avisa mais.",
+      () => void unignoreChat(id),
+      "Desfazer",
+    );
     await Promise.all([loadIgnored(), loadChats()]);
     void loadLive();
   }
@@ -1378,55 +1896,90 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** As conversas silenciadas no fim da lista: um cabeçalho que abre e fecha e, aberto, uma linha por conversa com o Reativar. */
   function ignoredBlock(): HTMLElement {
-    const list = h("div", { class: "pn-wa-ignored-list", style: st.ignoredOpen ? "" : "display:none" },
-      ...st.ignored.map((x) => h("div", { class: "pn-wa-ignored-row" },
-        avatarOf(x.name, x.id),
-        h("span", { class: "pn-wa-ignored-name", text: x.name }),
-        actionButton("Reativar", () => void unignoreChat(x.id)),
-      )),
-    );
-    const head = h("button", {
-      type: "button",
-      class: st.ignoredOpen ? "pn-wa-ignored-head on" : "pn-wa-ignored-head",
-      "aria-expanded": st.ignoredOpen ? "true" : "false",
-      onclick: () => {
-        st.ignoredOpen = !st.ignoredOpen;
-        list.style.display = st.ignoredOpen ? "" : "none";
-        head.classList.toggle("on", st.ignoredOpen);
-        head.setAttribute("aria-expanded", st.ignoredOpen ? "true" : "false");
+    const list = h(
+      "div",
+      {
+        class: "pn-wa-ignored-list",
+        style: st.ignoredOpen ? "" : "display:none",
       },
-    }, h("span", { text: `Silenciadas (${st.ignored.length})` }));
+      ...st.ignored.map((x) =>
+        h(
+          "div",
+          { class: "pn-wa-ignored-row" },
+          avatarOf(x.name, x.id),
+          h("span", { class: "pn-wa-ignored-name", text: x.name }),
+          actionButton("Reativar", () => void unignoreChat(x.id)),
+        ),
+      ),
+    );
+    const head = h(
+      "button",
+      {
+        type: "button",
+        class: st.ignoredOpen ? "pn-wa-ignored-head on" : "pn-wa-ignored-head",
+        "aria-expanded": st.ignoredOpen ? "true" : "false",
+        onclick: () => {
+          st.ignoredOpen = !st.ignoredOpen;
+          list.style.display = st.ignoredOpen ? "" : "none";
+          head.classList.toggle("on", st.ignoredOpen);
+          head.setAttribute("aria-expanded", st.ignoredOpen ? "true" : "false");
+        },
+      },
+      h("span", { text: `Silenciadas (${st.ignored.length})` }),
+    );
     return h("div", { class: "pn-wa-ignored" }, head, list);
   }
 
   /** Silenciar na conversa aberta: esta conversa (um segundo clique confirma) ou o WhatsApp por um tempo. */
   function liveSilenceView(conv: PanelConversation): HTMLElement {
-    const options = h("div", { class: "pn-wa-silence-row", style: st.waSilenceOpen ? "" : "display:none" });
-    const all = actionButton("Silenciar WhatsApp", () => {
-      st.waSilenceOpen = !st.waSilenceOpen;
-      options.style.display = st.waSilenceOpen ? "" : "none";
-      all.classList.toggle("on", st.waSilenceOpen);
-    }, "plain");
+    const options = h("div", {
+      class: "pn-wa-silence-row",
+      style: st.waSilenceOpen ? "" : "display:none",
+    });
+    const all = actionButton(
+      "Silenciar WhatsApp",
+      () => {
+        st.waSilenceOpen = !st.waSilenceOpen;
+        options.style.display = st.waSilenceOpen ? "" : "none";
+        all.classList.toggle("on", st.waSilenceOpen);
+      },
+      "plain",
+    );
     all.classList.toggle("on", st.waSilenceOpen);
-    const ignore = actionButton(st.waIgnoreArmed ? "Confirmar: silenciar" : "Silenciar conversa", () => {
-      if (!st.waIgnoreArmed) {
-        st.waIgnoreArmed = true;
-        const label = ignore.querySelector("span");
-        if (label) label.textContent = "Confirmar: silenciar";
-        return;
-      }
-      st.waIgnoreArmed = false;
-      void silenceChat(conv.id);
-    }, "plain");
+    const ignore = actionButton(
+      st.waIgnoreArmed ? "Confirmar: silenciar" : "Silenciar conversa",
+      () => {
+        if (!st.waIgnoreArmed) {
+          st.waIgnoreArmed = true;
+          const label = ignore.querySelector("span");
+          if (label) label.textContent = "Confirmar: silenciar";
+          return;
+        }
+        st.waIgnoreArmed = false;
+        void silenceChat(conv.id);
+      },
+      "plain",
+    );
     for (const { option, label } of SILENCE_OPTIONS) {
-      options.append(actionButton(label, () => {
-        st.waSilenceOpen = false;
-        all.classList.remove("on");
-        options.style.display = "none";
-        void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
-      }, "plain"));
+      options.append(
+        actionButton(
+          label,
+          () => {
+            st.waSilenceOpen = false;
+            all.classList.remove("on");
+            options.style.display = "none";
+            void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
+          },
+          "plain",
+        ),
+      );
     }
-    return h("div", { class: "pn-wa-silence" }, h("div", { class: "pn-wa-silence-row" }, ignore, all), options);
+    return h(
+      "div",
+      { class: "pn-wa-silence" },
+      h("div", { class: "pn-wa-silence-row" }, ignore, all),
+      options,
+    );
   }
 
   function drawWhatsapp(): HTMLElement {
@@ -1435,21 +1988,59 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!st.loadedOnce) return empty(t("Loading…"));
     // Sem conversa nenhuma, a lista diz que não há nada e o lado direito diz o estado da ligação (e leva aos ajustes).
     // As silenciadas continuam listadas aqui: com todas silenciadas, é daqui que se reativa uma.
-    if (cards.length === 0 && live.length === 0) return split(pane("WhatsApp", ICONS.bubbleRound, dndBar(), empty(t("No conversation is waiting for you.")), st.ignored.length > 0 ? ignoredBlock() : null), waState());
+    if (cards.length === 0 && live.length === 0)
+      return split(
+        pane(
+          "WhatsApp",
+          ICONS.bubbleRound,
+          dndBar(),
+          empty(t("No conversation is waiting for you.")),
+          st.ignored.length > 0 ? ignoredBlock() : null,
+        ),
+        waState(),
+      );
     // A busca do topo fica sempre à vista e filtra as conversas da ligação pelo nome; os cartões do quadro ficam sempre.
-    const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
+    const search = h("input", {
+      type: "search",
+      class: "pn-search",
+      placeholder: t("Search conversations"),
+      "aria-label": t("Search conversations"),
+      spellcheck: false,
+      autocomplete: "off",
+    }) as HTMLInputElement;
     search.value = st.chatQuery;
-    const rows = scrollableRegion(h("div", { class: "pn-rows" }), "Lista de conversas");
+    const rows = scrollableRegion(
+      h("div", { class: "pn-rows" }),
+      "Lista de conversas",
+    );
     // "Esperando você" são os cartões em "precisa" (bate com o contador da aba); os demais abertos ("afazer", "esperando") ficam em "Em andamento".
     const waiting = cards.filter((c) => c.column === "precisa");
     const inProgress = cards.filter((c) => c.column !== "precisa");
     const fill = () => {
       clear(rows);
-      if (waiting.length > 0) rows.append(sectionHead(t("Waiting for you"), waiting.length), ...waiting.map(cardRow));
-      if (inProgress.length > 0) rows.append(sectionHead(t("In progress"), inProgress.length), ...inProgress.map(cardRow));
+      if (waiting.length > 0)
+        rows.append(
+          sectionHead(t("Waiting for you"), waiting.length),
+          ...waiting.map(cardRow),
+        );
+      if (inProgress.length > 0)
+        rows.append(
+          sectionHead(t("In progress"), inProgress.length),
+          ...inProgress.map(cardRow),
+        );
       const shown = filterChats(live, st.chatQuery);
-      if (shown.length > 0) rows.append(sectionHead(t("Recents"), shown.length), ...shown.map(chatRow));
-      if (st.chatQuery.trim() && shown.length === 0 && live.length > 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
+      if (shown.length > 0)
+        rows.append(
+          sectionHead(t("Recents"), shown.length),
+          ...shown.map(chatRow),
+        );
+      if (st.chatQuery.trim() && shown.length === 0 && live.length > 0)
+        rows.append(
+          h("div", {
+            class: "pn-small pn-nomatch",
+            text: t("No conversation matches your search."),
+          }),
+        );
       // No fim da lista, as conversas silenciadas (para reativar), se houver.
       if (st.ignored.length > 0) rows.append(ignoredBlock());
     };
@@ -1466,18 +2057,54 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const conv = card ? null : liveConv();
     const warning = whatsappLinkWarning(WhatsApp.view);
     // A busca leva a lupa à esquerda (o ícone é decorativo: o campo tem o seu rótulo).
-    const searchBox = h("div", { class: "pn-search-wrap" }, svg(PATHS.search, 16, { stroke: 1.8 }), search);
-    const list = pane("WhatsApp", ICONS.bubbleRound, dndBar(), warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, searchBox, rows);
+    const searchBox = h(
+      "div",
+      { class: "pn-search-wrap" },
+      svg(PATHS.search, 16, { stroke: 1.8 }),
+      search,
+    );
+    const list = pane(
+      "WhatsApp",
+      ICONS.bubbleRound,
+      dndBar(),
+      warning
+        ? h("div", { class: "pn-small", role: "status", text: warning })
+        : null,
+      searchBox,
+      rows,
+    );
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
       detail.append(chatHead(card.title, card.id, card.lastTs), messagesView());
-      if (card.receipt) detail.append(h("div", { class: "pn-small", text: receiptLine(card.receipt) }));
+      if (card.receipt)
+        detail.append(
+          h("div", { class: "pn-small", text: receiptLine(card.receipt) }),
+        );
       const draft = draftView(card);
       if (draft) detail.append(draft);
-      detail.append(...criarTarefaView(`conversa:${card.id}`, textoDaConversa(card.title, st.waMessages?.messages ?? [])));
+      detail.append(
+        ...criarTarefaView(
+          `conversa:${card.id}`,
+          textoDaConversa(card.title, st.waMessages?.messages ?? []),
+        ),
+      );
     } else if (conv) {
-      detail.append(chatHead(conv.name, conv.id, conv.messages[conv.messages.length - 1]?.date ?? 0), liveSilenceView(conv), liveMessagesView(conv), liveReplyView(conv));
-      detail.append(...criarTarefaView(`conversa:${conv.id}`, textoDaConversa(conv.name, conv.messages)));
+      detail.append(
+        chatHead(
+          conv.name,
+          conv.id,
+          conv.messages[conv.messages.length - 1]?.date ?? 0,
+        ),
+        liveSilenceView(conv),
+        liveMessagesView(conv),
+        liveReplyView(conv),
+      );
+      detail.append(
+        ...criarTarefaView(
+          `conversa:${conv.id}`,
+          textoDaConversa(conv.name, conv.messages),
+        ),
+      );
     } else if (selectedLiveChat() !== null) {
       detail.append(empty(t("Loading…")));
     } else {
@@ -1491,17 +2118,41 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Uma linha da lista de e-mails: o avatar do remetente, o nome, a data, o assunto, a etiqueta da triagem e a bolinha de não lido. */
   function mailRow(x: MailItem): HTMLElement {
     const on = x.id === st.mailSelected && st.mailMode === "message";
-    return h("button", { type: "button", class: on ? "pn-row pn-mail on" : "pn-row pn-mail", onclick: () => pickMail(x) },
-      h("span", { class: "pn-avatar sm", text: initials(x.sender), "aria-hidden": "true" }),
-      h("div", { class: "pn-row-text" },
-        h("div", { class: "pn-chat-top" },
+    return h(
+      "button",
+      {
+        type: "button",
+        class: on ? "pn-row pn-mail on" : "pn-row pn-mail",
+        onclick: () => pickMail(x),
+      },
+      h("span", {
+        class: "pn-avatar sm",
+        text: initials(x.sender),
+        "aria-hidden": "true",
+      }),
+      h(
+        "div",
+        { class: "pn-row-text" },
+        h(
+          "div",
+          { class: "pn-chat-top" },
           h("div", { class: "pn-row-title", text: x.sender }),
           h("span", { class: "pn-chat-time", text: mailDate(x.at) }),
         ),
-        h("div", { class: "pn-chat-bottom" },
+        h(
+          "div",
+          { class: "pn-chat-bottom" },
           h("div", { class: "pn-row-sub", text: x.subject }),
-          x.tag ? h("span", { class: `pn-tag ${x.tag}`, text: TAG_NAMES[x.tag]() }) : null,
-          x.unread ? h("span", { class: "pn-unread", role: "img", "aria-label": t("Unread mail") }) : null,
+          x.tag
+            ? h("span", { class: `pn-tag ${x.tag}`, text: TAG_NAMES[x.tag]() })
+            : null,
+          x.unread
+            ? h("span", {
+                class: "pn-unread",
+                role: "img",
+                "aria-label": t("Unread mail"),
+              })
+            : null,
         ),
       ),
     );
@@ -1521,30 +2172,92 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    * deles), o último resumo, Quem mais escreveu (filtra a lista), os rascunhos prontos (rolam até a seção)
    * e Limpar a caixa, que abre a limpeza do quadro no Hub.
    */
-  function inboxView(o: { unread: number; senders: Remetente[]; drafts: number }): HTMLElement[] {
+  function inboxView(o: {
+    unread: number;
+    senders: Remetente[];
+    drafts: number;
+  }): HTMLElement[] {
     const out: HTMLElement[] = [
       h("h2", { class: "pn-title", text: t("Inbox") }),
-      h("div", { class: "pn-caixa-count", text: t("Unread: {n}", { n: String(o.unread) }) }),
+      h("div", {
+        class: "pn-caixa-count",
+        text: t("Unread: {n}", { n: String(o.unread) }),
+      }),
       h("div", { class: "pn-small", text: t("Choose an e-mail.") }),
-      h("div", { class: "pn-actions" },
-        actionButton(t("Summarize inbox"), () => void summarizeInbox(), "primary", PATHS.list, st.mailBusy !== null),
-        actionButton(t("Run triage"), () => void runTriage(), "plain", PATHS.funnel, st.mailBusy !== null),
+      h(
+        "div",
+        { class: "pn-actions" },
+        actionButton(
+          t("Summarize inbox"),
+          () => void summarizeInbox(),
+          "primary",
+          PATHS.list,
+          st.mailBusy !== null,
+        ),
+        actionButton(
+          t("Run triage"),
+          () => void runTriage(),
+          "plain",
+          PATHS.funnel,
+          st.mailBusy !== null,
+        ),
       ),
     ];
     if (st.summary) {
-      out.push(h("div", { class: "pn-small", text: `${t("Last summary")} · ${t("Messages analyzed: {n}", { n: String(st.summary.count) })}` }));
-      out.push(h("div", { class: "pn-actions" }, actionButton(t("See summary"), () => {
-        st.mailMode = "summary";
-        draw();
-      })));
+      out.push(
+        h("div", {
+          class: "pn-small",
+          text: `${t("Last summary")} · ${t("Messages analyzed: {n}", { n: String(st.summary.count) })}`,
+        }),
+      );
+      out.push(
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(t("See summary"), () => {
+            st.mailMode = "summary";
+            draw();
+          }),
+        ),
+      );
     }
     if (o.senders.length > 0) {
       out.push(sectionHead(t("Who else wrote"), o.senders.length));
-      out.push(h("div", { class: "pn-chips pn-senders" }, ...o.senders.map((s) =>
-        h("button", { type: "button", class: st.mailFrom === s.name ? "pn-chip on" : "pn-chip", text: `${s.name} · ${s.count}`, onclick: () => pickSender(s.name) }))));
+      out.push(
+        h(
+          "div",
+          { class: "pn-chips pn-senders" },
+          ...o.senders.map((s) =>
+            h("button", {
+              type: "button",
+              class: st.mailFrom === s.name ? "pn-chip on" : "pn-chip",
+              text: `${s.name} · ${s.count}`,
+              onclick: () => pickSender(s.name),
+            }),
+          ),
+        ),
+      );
     }
-    if (o.drafts > 0) out.push(h("div", { class: "pn-actions" }, actionButton(`${t("Drafts ready")}: ${o.drafts}`, showDrafts)));
-    out.push(h("div", { class: "pn-actions" }, actionButton(t("Clean inbox"), () => void Bridge.openSettingsWindow("kanban"), "plain", PATHS.trash)));
+    if (o.drafts > 0)
+      out.push(
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(`${t("Drafts ready")}: ${o.drafts}`, showDrafts),
+        ),
+      );
+    out.push(
+      h(
+        "div",
+        { class: "pn-actions" },
+        actionButton(
+          t("Clean inbox"),
+          () => void Bridge.openSettingsWindow("kanban"),
+          "plain",
+          PATHS.trash,
+        ),
+      ),
+    );
     return out;
   }
 
@@ -1559,25 +2272,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.mailFilter = "todas";
     st.mailFrom = null;
     draw();
-    (body.querySelector(".pn-secao-rascunhos") as HTMLElement | null)?.scrollIntoView?.({ block: "start" });
+    (
+      body.querySelector(".pn-secao-rascunhos") as HTMLElement | null
+    )?.scrollIntoView?.({ block: "start" });
   }
 
   /** Nos resumos e na triagem, a volta para a Caixa de entrada (que tem os botões de resumir e triar). */
   function backToInbox(): HTMLElement {
-    return h("div", { class: "pn-actions" }, actionButton(t("Back to inbox"), () => {
-      st.mailMode = "message";
-      st.mailSelected = null;
-      st.mailBody = null;
-      st.mailError = null;
-      st.summaryError = "";
-      st.triageError = "";
-      draw();
-    }));
+    return h(
+      "div",
+      { class: "pn-actions" },
+      actionButton(t("Back to inbox"), () => {
+        st.mailMode = "message";
+        st.mailSelected = null;
+        st.mailBody = null;
+        st.mailError = null;
+        st.summaryError = "";
+        st.triageError = "";
+        draw();
+      }),
+    );
   }
 
   /** "Criar tarefa" no e-mail: propõe a partir do assunto, do remetente e do começo do texto (200 caracteres). */
-  function mailTaskView(id: string, assunto: string, remetente: string): HTMLElement[] {
-    return criarTarefaView(`email:${id}`, textoDoEmail(assunto, remetente, st.mailBody?.text ?? null));
+  function mailTaskView(
+    id: string,
+    assunto: string,
+    remetente: string,
+  ): HTMLElement[] {
+    return criarTarefaView(
+      `email:${id}`,
+      textoDoEmail(assunto, remetente, st.mailBody?.text ?? null),
+    );
   }
 
   function drawMail(): HTMLElement {
@@ -1585,46 +2311,129 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const live = liveMail();
     if (!st.loadedOnce) return empty(t("Loading…"));
     const why = mailAreaNote(st.mailState, st.board);
-    if ((why !== null || cards.length === 0) && live.length === 0) return empty(why ?? t("No e-mail is waiting for you."));
+    if ((why !== null || cards.length === 0) && live.length === 0)
+      return empty(why ?? t("No e-mail is waiting for you."));
     // A etiqueta da triagem, quando já houve triagem: a mesma linha de quem está na caixa ou no quadro.
-    const tags = st.triage ? tagsByMail(st.triage.items) : new Map<string, TriageTag>();
+    const tags = st.triage
+      ? tagsByMail(st.triage.items)
+      : new Map<string, TriageTag>();
     const items: MailItem[] = [
-      ...cards.map((c): MailItem => ({ id: c.id, card: c, message: null, sender: c.mail?.sender ?? c.title, subject: c.mail?.subject || c.title, at: c.lastTs, unread: false, tag: null })),
-      ...live.map((m): MailItem => ({ id: mailLiveId(m), card: null, message: m, sender: senderName(m), subject: m.subject, at: m.date, unread: true, tag: null })),
-    ].map((x) => ({ ...x, tag: tags.get(mailKey(x.sender, x.subject)) ?? null }));
+      ...cards.map(
+        (c): MailItem => ({
+          id: c.id,
+          card: c,
+          message: null,
+          sender: c.mail?.sender ?? c.title,
+          subject: c.mail?.subject || c.title,
+          at: c.lastTs,
+          unread: false,
+          tag: null,
+        }),
+      ),
+      ...live.map(
+        (m): MailItem => ({
+          id: mailLiveId(m),
+          card: null,
+          message: m,
+          sender: senderName(m),
+          subject: m.subject,
+          at: m.date,
+          unread: true,
+          tag: null,
+        }),
+      ),
+    ].map((x) => ({
+      ...x,
+      tag: tags.get(mailKey(x.sender, x.subject)) ?? null,
+    }));
     // Os filtros de triagem só aparecem depois da triagem; um filtro que sumiu volta para Todas.
-    const choices = st.triage ? MAIL_FILTERS : (["todas", "naoLidas"] as MailFilter[]);
+    const choices = st.triage
+      ? MAIL_FILTERS
+      : (["todas", "naoLidas"] as MailFilter[]);
     if (!choices.includes(st.mailFilter)) st.mailFilter = "todas";
     // O remetente escolhido em "Quem mais escreveu" filtra junto com o filtro de sempre.
-    const visible = items.filter((x) => keepMail(st.mailFilter, x.unread, x.tag) && (st.mailFrom === null || x.sender === st.mailFrom));
-    const drafts = visible.filter((x) => x.card !== null && shownDraft(x.card) !== null);
+    const visible = items.filter(
+      (x) =>
+        keepMail(st.mailFilter, x.unread, x.tag) &&
+        (st.mailFrom === null || x.sender === st.mailFrom),
+    );
+    const drafts = visible.filter(
+      (x) => x.card !== null && shownDraft(x.card) !== null,
+    );
     const rest = visible.filter((x) => !drafts.includes(x));
-    const chips = h("div", { class: "pn-chips pn-mail-filters" }, ...choices.map((f) =>
-      h("button", { type: "button", class: f === st.mailFilter ? "pn-chip on" : "pn-chip", "aria-pressed": f === st.mailFilter ? "true" : "false", text: MAIL_FILTER_NAMES[f](), onclick: () => { st.mailFilter = f; draw(); } })));
+    const chips = h(
+      "div",
+      { class: "pn-chips pn-mail-filters" },
+      ...choices.map((f) =>
+        h("button", {
+          type: "button",
+          class: f === st.mailFilter ? "pn-chip on" : "pn-chip",
+          "aria-pressed": f === st.mailFilter ? "true" : "false",
+          text: MAIL_FILTER_NAMES[f](),
+          onclick: () => {
+            st.mailFilter = f;
+            draw();
+          },
+        }),
+      ),
+    );
     if (st.mailFrom !== null) {
-      chips.append(h("button", { type: "button", class: "pn-chip on", text: t("From: {name}", { name: st.mailFrom }), onclick: () => pickSender(st.mailFrom ?? "") }));
+      chips.append(
+        h("button", {
+          type: "button",
+          class: "pn-chip on",
+          text: t("From: {name}", { name: st.mailFrom }),
+          onclick: () => pickSender(st.mailFrom ?? ""),
+        }),
+      );
     }
-    const rows = scrollableRegion(h("div", { class: "pn-rows" }), "Lista de e-mails");
+    const rows = scrollableRegion(
+      h("div", { class: "pn-rows" }),
+      "Lista de e-mails",
+    );
     if (drafts.length > 0) {
       const draftsHead = sectionHead(t("Drafts ready"), drafts.length);
       draftsHead.classList.add("pn-secao-rascunhos");
       rows.append(draftsHead, ...drafts.map(mailRow));
     }
-    for (const g of groupMails(rest, (x) => x.at)) rows.append(sectionHead(mailGroupLabel(g.id), g.items.length), ...g.items.map(mailRow));
-    if (visible.length === 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No e-mail matches this filter.") }));
+    for (const g of groupMails(rest, (x) => x.at))
+      rows.append(
+        sectionHead(mailGroupLabel(g.id), g.items.length),
+        ...g.items.map(mailRow),
+      );
+    if (visible.length === 0)
+      rows.append(
+        h("div", {
+          class: "pn-small pn-nomatch",
+          text: t("No e-mail matches this filter."),
+        }),
+      );
     const list = pane(t("Inbox"), ICONS.envelope, chips, rows);
     // Rola: em 125 % e 150 % a Caixa (quem mais escreveu, Limpar a caixa) passa da altura da ilha.
-    const detail = scrollableRegion(h("div", { class: "pn-pane pn-detail pn-detail-scroll" }), "Detalhes do e-mail");
-    if (st.mailMode === "summary") detail.append(...summaryView(), backToInbox());
-    else if (st.mailMode === "triage") detail.append(...triageView(), backToInbox());
+    const detail = scrollableRegion(
+      h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+      "Detalhes do e-mail",
+    );
+    if (st.mailMode === "summary")
+      detail.append(...summaryView(), backToInbox());
+    else if (st.mailMode === "triage")
+      detail.append(...triageView(), backToInbox());
     else {
       const picked = items.find((x) => x.id === st.mailSelected) ?? null;
       // Com um e-mail aberto, a volta para a Caixa de entrada (onde estão Resumir caixa e Fazer triagem).
-      if (picked?.card) detail.append(backToInbox(), ...messageView(picked.card));
-      else if (picked?.message) detail.append(backToInbox(), ...liveMailView(picked.message));
+      if (picked?.card)
+        detail.append(backToInbox(), ...messageView(picked.card));
+      else if (picked?.message)
+        detail.append(backToInbox(), ...liveMailView(picked.message));
       else {
         const drafted = cards.filter((c) => shownDraft(c) !== null).length;
-        detail.append(...inboxView({ unread: live.length, senders: remetentesMais(items.map((x) => x.sender)), drafts: drafted }));
+        detail.append(
+          ...inboxView({
+            unread: live.length,
+            senders: remetentesMais(items.map((x) => x.sender)),
+            drafts: drafted,
+          }),
+        );
       }
     }
     return split(list, detail);
@@ -1634,27 +2443,56 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const sender = card.mail?.sender ?? card.title;
     const out: HTMLElement[] = [
       h("h2", { class: "pn-title", text: card.mail?.subject || card.title }),
-      h("div", { class: "pn-from" },
+      h(
+        "div",
+        { class: "pn-from" },
         h("span", { class: "pn-avatar", text: initials(sender) }),
-        h("div", {},
+        h(
+          "div",
+          {},
           h("div", { class: "pn-from-name", text: sender }),
           h("div", { class: "pn-small", text: mailDate(card.lastTs) }),
         ),
       ),
     ];
-    if (card.summary) out.push(h("div", { class: "pn-summary", text: card.summary }));
-    if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
-    else if (st.mailBody) out.push(scrollableRegion(h("div", { class: "pn-mail-body", text: st.mailBody.text }), "Corpo do e-mail"));
+    if (card.summary)
+      out.push(h("div", { class: "pn-summary", text: card.summary }));
+    if (st.mailError)
+      out.push(
+        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+      );
+    else if (st.mailBody)
+      out.push(
+        scrollableRegion(
+          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+          "Corpo do e-mail",
+        ),
+      );
     else out.push(empty(t("Loading…")));
     if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
+      out.push(
+        h("div", {
+          class: "pn-small",
+          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
+        }),
+      );
     }
-    out.push(h("div", { class: "pn-actions" },
-      deleteButton(() => void deleteMail(card)),
-      actionButton(t("Open"), () => void mailAction(card, "open")),
-      actionButton(t("Reply as draft"), () => void mailAction(card, "reply"), "primary"),
-    ));
-    out.push(...mailTaskView(card.id, card.mail?.subject || card.title, sender));
+    out.push(
+      h(
+        "div",
+        { class: "pn-actions" },
+        deleteButton(() => void deleteMail(card)),
+        actionButton(t("Open"), () => void mailAction(card, "open")),
+        actionButton(
+          t("Reply as draft"),
+          () => void mailAction(card, "reply"),
+          "primary",
+        ),
+      ),
+    );
+    out.push(
+      ...mailTaskView(card.id, card.mail?.subject || card.title, sender),
+    );
     return out;
   }
 
@@ -1663,50 +2501,92 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const sender = senderName(m);
     const out: HTMLElement[] = [
       h("h2", { class: "pn-title", text: m.subject || sender }),
-      h("div", { class: "pn-from" },
+      h(
+        "div",
+        { class: "pn-from" },
         h("span", { class: "pn-avatar", text: initials(sender) }),
-        h("div", {},
+        h(
+          "div",
+          {},
           h("div", { class: "pn-from-name", text: sender }),
           h("div", { class: "pn-small", text: mailDate(m.date) }),
         ),
       ),
     ];
-    if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
-    else if (st.mailBody) out.push(scrollableRegion(h("div", { class: "pn-mail-body", text: st.mailBody.text }), "Corpo do e-mail"));
+    if (st.mailError)
+      out.push(
+        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+      );
+    else if (st.mailBody)
+      out.push(
+        scrollableRegion(
+          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+          "Corpo do e-mail",
+        ),
+      );
     else out.push(empty(t("Loading…")));
     if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
+      out.push(
+        h("div", {
+          class: "pn-small",
+          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
+        }),
+      );
     }
-    out.push(h("div", { class: "pn-actions" },
-      deleteButton(() => void deleteLiveMail(m)),
-      actionButton(t("Open"), () => void openLiveMail(m)),
-      actionButton(t("Reply as draft"), () => void replyLiveMail(m), "primary"),
-    ));
+    out.push(
+      h(
+        "div",
+        { class: "pn-actions" },
+        deleteButton(() => void deleteLiveMail(m)),
+        actionButton(t("Open"), () => void openLiveMail(m)),
+        actionButton(
+          t("Reply as draft"),
+          () => void replyLiveMail(m),
+          "primary",
+        ),
+      ),
+    );
     out.push(...mailTaskView(mailLiveId(m), m.subject || sender, sender));
     return out;
   }
 
   function summaryView(): HTMLElement[] {
     const head = h("h2", { class: "pn-title", text: t("Inbox summary") });
-    if (st.mailBusy === "summary") return [head, empty(t("Summarizing the inbox…"))];
+    if (st.mailBusy === "summary")
+      return [head, empty(t("Summarizing the inbox…"))];
     if (st.summaryError) {
       return [
         head,
         h("div", { class: "pn-error", role: "alert", text: st.summaryError }),
-        h("div", { class: "pn-actions" }, actionButton(t("Retry"), () => void summarizeInbox(), "primary")),
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(t("Retry"), () => void summarizeInbox(), "primary"),
+        ),
       ];
     }
     if (!st.summary) return [head, empty(t("Summarize inbox"))];
     const icons = [PATHS.flag, ICONS.taskCheck, PATHS.bell];
     const out: HTMLElement[] = [
       head,
-      h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.summary.count) }) }),
+      h("div", {
+        class: "pn-small",
+        text: t("Messages analyzed: {n}", { n: String(st.summary.count) }),
+      }),
     ];
-    const sections = scrollableRegion(h("div", { class: "pn-sections" }), "Resumo da caixa de entrada");
+    const sections = scrollableRegion(
+      h("div", { class: "pn-sections" }),
+      "Resumo da caixa de entrada",
+    );
     summarySections(st.summary.summary).forEach((s, i) => {
-      const card = h("div", { class: "pn-section" }, svg(icons[i % icons.length], 22, { stroke: 1.7 }));
+      const card = h(
+        "div",
+        { class: "pn-section" },
+        svg(icons[i % icons.length], 22, { stroke: 1.7 }),
+      );
       const text = h("div", { class: "pn-section-text md" });
-      if (s.title) text.append(h("div", { class: "pn-section-title", text: s.title }));
+      if (s.title)
+        text.append(h("div", { class: "pn-section-title", text: s.title }));
       const md = h("div", { class: "pn-section-body" });
       renderMarkdown(md, s.body);
       text.append(md);
@@ -1714,7 +2594,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       sections.append(card);
     });
     out.push(sections);
-    for (const w of st.summary.warnings) out.push(h("div", { class: "pn-small", text: w }));
+    for (const w of st.summary.warnings)
+      out.push(h("div", { class: "pn-small", text: w }));
     return out;
   }
 
@@ -1738,36 +2619,76 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function triageView(): HTMLElement[] {
     const head = h("h2", { class: "pn-title", text: t("MailCraft triage") });
-    if (st.mailBusy === "triage") return [head, empty(t("Running the triage…"))];
+    if (st.mailBusy === "triage")
+      return [head, empty(t("Running the triage…"))];
     if (st.triageError) {
       return [
         head,
         h("div", { class: "pn-error", role: "alert", text: st.triageError }),
-        h("div", { class: "pn-actions" }, actionButton(t("Retry"), () => void runTriage(), "primary")),
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(t("Retry"), () => void runTriage(), "primary"),
+        ),
       ];
     }
     if (!st.triage) return [head, empty(t("Run triage"))];
-    const out: HTMLElement[] = [head, h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.triage.items.length) }) })];
-    if (st.triage.note) out.push(h("div", { class: "pn-small", text: st.triage.note }));
-    out.push(h("div", { class: "pn-chips" }, ...TRIAGE_FILTERS.map((f) =>
-      h("button", { type: "button", class: f === st.triageFilter ? "pn-chip on" : "pn-chip", text: FILTER_NAMES[f](), onclick: () => { st.triageFilter = f; draw(); } }))));
-    const list = scrollableRegion(h("div", { class: "pn-triage" }), "Triagem de e-mails");
+    const out: HTMLElement[] = [
+      head,
+      h("div", {
+        class: "pn-small",
+        text: t("Messages analyzed: {n}", {
+          n: String(st.triage.items.length),
+        }),
+      }),
+    ];
+    if (st.triage.note)
+      out.push(h("div", { class: "pn-small", text: st.triage.note }));
+    out.push(
+      h(
+        "div",
+        { class: "pn-chips" },
+        ...TRIAGE_FILTERS.map((f) =>
+          h("button", {
+            type: "button",
+            class: f === st.triageFilter ? "pn-chip on" : "pn-chip",
+            text: FILTER_NAMES[f](),
+            onclick: () => {
+              st.triageFilter = f;
+              draw();
+            },
+          }),
+        ),
+      ),
+    );
+    const list = scrollableRegion(
+      h("div", { class: "pn-triage" }),
+      "Triagem de e-mails",
+    );
     for (const item of triageRows(st.triage.items, st.triageFilter)) {
       const tag = triageTag(item);
       const m = item.message;
-      list.append(h("div", { class: "pn-triage-row" },
-        h("span", { class: "pn-avatar sm", text: initials(senderName(m)) }),
-        h("div", { class: "pn-triage-who" },
-          h("span", { class: "pn-from-name", text: senderName(m) }),
-          h("span", { class: "pn-triage-subject pn-small", text: m.subject }),
+      list.append(
+        h(
+          "div",
+          { class: "pn-triage-row" },
+          h("span", { class: "pn-avatar sm", text: initials(senderName(m)) }),
+          h(
+            "div",
+            { class: "pn-triage-who" },
+            h("span", { class: "pn-from-name", text: senderName(m) }),
+            h("span", { class: "pn-triage-subject pn-small", text: m.subject }),
+          ),
+          h(
+            "div",
+            { class: "pn-triage-actions" },
+            h("span", { class: `pn-tag ${tag}`, text: TAG_NAMES[tag]() }),
+            actionButton(t("Open"), () => void openTriage(item), "plain"),
+            deleteButton(() => void deleteTriage(item)),
+          ),
+          h("div", { class: "pn-triage-why pn-small", text: item.reason }),
         ),
-        h("div", { class: "pn-triage-actions" },
-          h("span", { class: `pn-tag ${tag}`, text: TAG_NAMES[tag]() }),
-          actionButton(t("Open"), () => void openTriage(item), "plain"),
-          deleteButton(() => void deleteTriage(item)),
-        ),
-        h("div", { class: "pn-triage-why pn-small", text: item.reason }),
-      ));
+      );
     }
     out.push(list);
     return out;
@@ -1780,21 +2701,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const why = agentsNote(rows);
     const list = rows.map((r) => {
       const status = sessionStatus(r);
-      const li = listRow(r.id === st.agentSelected, () => {
-        st.agentSelected = r.id;
-        draw();
-      },
-      h("div", { class: "pn-row-title", text: r.name }),
-      h("div", { class: "pn-row-sub", text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state) }),
-      moodTag(r),
+      const li = listRow(
+        r.id === st.agentSelected,
+        () => {
+          st.agentSelected = r.id;
+          draw();
+        },
+        h("div", { class: "pn-row-title", text: r.name }),
+        h("div", {
+          class: "pn-row-sub",
+          text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
+        }),
+        moodTag(r),
       );
       li.classList.add(`st-${status}`);
-      li.append(h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }));
+      li.append(
+        h("span", {
+          class: `pn-chip-status ${status}`,
+          text: statusLabel(status),
+        }),
+      );
       return li;
     });
     if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
-    const detail = scrollableRegion(h("div", { class: "pn-pane pn-detail pn-detail-scroll" }), "Detalhes do agente");
+    const detail = scrollableRegion(
+      h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+      "Detalhes do agente",
+    );
     // O formulário abre sob demanda; a aprovação continua explícita.
     if (st.launchOpen) {
       const launch = launchCard();
@@ -1802,25 +2736,51 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(launch.el);
     }
     if (row) detail.append(...agentDetail(row));
-    else detail.append(...todayAgentsDetail({ today: st.todayUsage, history: st.history, delegated: delegatedSessions(st.board?.cards ?? []) }));
-    const sessions = pane(t("Sessions"), null, scrollableRegion(h("div", { class: "pn-rows" }, ...list), "Sessões dos agentes"));
-    const toggle = h("button", {
-      type: "button",
-      class: st.launchOpen ? "pn-launch-toggle on" : "pn-launch-toggle",
-      "aria-expanded": String(st.launchOpen),
-      onclick: () => {
-        st.launchOpen = !st.launchOpen;
-        draw();
-        if (st.launchOpen) launchCard().focus?.();
+    else
+      detail.append(
+        ...todayAgentsDetail({
+          today: st.todayUsage,
+          history: st.history,
+          delegated: delegatedSessions(st.board?.cards ?? []),
+        }),
+      );
+    const sessions = pane(
+      t("Sessions"),
+      null,
+      scrollableRegion(
+        h("div", { class: "pn-rows" }, ...list),
+        "Sessões dos agentes",
+      ),
+    );
+    const toggle = h(
+      "button",
+      {
+        type: "button",
+        class: st.launchOpen ? "pn-launch-toggle on" : "pn-launch-toggle",
+        "aria-expanded": String(st.launchOpen),
+        onclick: () => {
+          st.launchOpen = !st.launchOpen;
+          draw();
+          if (st.launchOpen) launchCard().focus?.();
+        },
       },
-    }, h("span", { text: `+ ${t("New session")}` }));
+      h("span", { text: `+ ${t("New session")}` }),
+    );
     sessions.querySelector(".pn-pane-head")?.append(toggle);
-    const cotas = cotasPane(cotasDosAgentes([
-      { name: "Claude Code", usage: State.planUsage },
-      { name: "Codex", usage: State.codexPlanUsage },
-      { name: "Antigravity", usage: State.agyPlanUsage },
-    ]));
-    return split(scrollableRegion(h("div", { class: "pn-col" }, sessions, cotas), "Sessões e cotas"), detail);
+    const cotas = cotasPane(
+      cotasDosAgentes([
+        { name: "Claude Code", usage: State.planUsage },
+        { name: "Codex", usage: State.codexPlanUsage },
+        { name: "Antigravity", usage: State.agyPlanUsage },
+      ]),
+    );
+    return split(
+      scrollableRegion(
+        h("div", { class: "pn-col" }, sessions, cotas),
+        "Sessões e cotas",
+      ),
+      detail,
+    );
   }
 
   /** A aba GitHub: os dados que a ilha já lê da integração, e as propostas dos ajudantes (o mesmo cartão de antes). */
@@ -1842,19 +2802,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Copiar link" do PR: o link vai para a área de transferência (a mesma API do Markdown) e o aviso diz que copiou. */
   function copyPrLink(url: string) {
     const copied = navigator.clipboard?.writeText(url);
-    if (copied) void copied.then(() => setFlash(t("Link copied")), () => undefined);
+    if (copied)
+      void copied.then(
+        () => setFlash(t("Link copied")),
+        () => undefined,
+      );
   }
 
   /** A aba Meu dia: a agenda de hoje, as pendências do quadro, as tarefas e a proposta (só o que já está na tela). */
   function drawDia(): HTMLElement {
     const now = Date.now();
-    const agendaState: AgendaState = !IlhaInfo.loaded ? "lendo" : nothingConnected(IlhaInfo.sources) ? "desligada" : "ligada";
+    const agendaState: AgendaState = !IlhaInfo.loaded
+      ? "lendo"
+      : nothingConnected(IlhaInfo.sources)
+        ? "desligada"
+        : "ligada";
     return diaTab({
       now,
       agenda: agendaHoje(IlhaInfo.events, now),
       agendaState,
       pendencias: pendencias(st.board),
-      tarefas: st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
+      tarefas:
+        st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -1913,9 +2882,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function openChat() {
     if (!shown) return;
     if (!chat) {
-      chat = buildPrompt(() => chat?.sync(), { active: () => shown && chatOpen, embedded: true });
+      chat = buildPrompt(() => chat?.sync(), {
+        active: () => shown && chatOpen,
+        embedded: true,
+      });
       const card = chat.el.children[0] as HTMLElement;
-      const close = h("button", { type: "button", class: "pn-chat-close", "aria-label": t("Close"), title: t("Close"), onclick: closeChat }, svg(ICONS.xmark, 12));
+      const close = h(
+        "button",
+        {
+          type: "button",
+          class: "pn-chat-close",
+          "aria-label": t("Close"),
+          title: t("Close"),
+          onclick: closeChat,
+        },
+        svg(ICONS.xmark, 12),
+      );
       chatDrawer.append(close, card);
     }
     chatOpen = true;
@@ -1935,21 +2917,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function ghKey(): string {
     const info = State.integrations["integration_github"];
     const conn = githubConnection(info);
-    const data = conn.kind === "ready" ? [conn.pulse, conn.stats, conn.activity?.total, conn.activity?.fetchedAt, conn.error] : conn.kind;
-    return JSON.stringify([info?.configured ?? false, info?.error ?? null, data]);
+    const data =
+      conn.kind === "ready"
+        ? [
+            conn.pulse,
+            conn.stats,
+            conn.activity?.total,
+            conn.activity?.fetchedAt,
+            conn.error,
+          ]
+        : conn.kind;
+    return JSON.stringify([
+      info?.configured ?? false,
+      info?.error ?? null,
+      data,
+    ]);
   }
 
   /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, publicar (um clique) ou descartar. */
   function proposalDetail(p: Proposta): HTMLElement[] {
     const out: HTMLElement[] = [
-      h("h2", { class: "pn-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
+      h("h2", {
+        class: "pn-title",
+        text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}`,
+      }),
       h("div", { class: "pn-sub", text: p.titulo }),
       h("div", { class: "pn-small", text: situacaoDaProposta(p) }),
     ];
-    if (p.recibo?.link) out.push(h("div", { class: "pn-small", text: t("Link: {link}", { link: p.recibo.link }) }));
+    if (p.recibo?.link)
+      out.push(
+        h("div", {
+          class: "pn-small",
+          text: t("Link: {link}", { link: p.recibo.link }),
+        }),
+      );
     if (p.aviso) out.push(h("div", { class: "pn-small", text: t(p.aviso) }));
-    if (proposalError?.id === p.id) out.push(h("div", { class: "pn-small", text: proposalError.text }));
-    if (!p.terminou && p.corpo) out.push(h("div", { class: "pn-small", text: t("The helper did not finish; this is what it had.") }));
+    if (proposalError?.id === p.id)
+      out.push(h("div", { class: "pn-small", text: proposalError.text }));
+    if (!p.terminou && p.corpo)
+      out.push(
+        h("div", {
+          class: "pn-small",
+          text: t("The helper did not finish; this is what it had."),
+        }),
+      );
     if (p.corpo) out.push(h("div", { class: "pn-code", text: p.corpo }));
     if (p.diff) {
       out.push(h("div", { class: "pn-small", text: t("Proposed change") }));
@@ -1957,35 +2968,42 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (p.estado === "awaiting") {
       const refresh = (r: { ok: boolean; value?: unknown }) => {
-        if (r.ok && Array.isArray(r.value)) st.proposals = r.value as Proposta[];
+        if (r.ok && Array.isArray(r.value))
+          st.proposals = r.value as Proposta[];
         draw();
       };
       const buttons: HTMLElement[] = [];
       if (podePublicar(p)) {
-        buttons.push(actionButton(t("Publish"), () => {
-          proposalError = null;
-          void AjudantesBridge.publicar(p.id).then((r) => {
-            if (!r.ok) proposalError = { id: p.id, text: r.error };
-            refresh(r);
-            // A lista pode ter mudado por baixo (outro clique ou o Autônomo): relê para o cartão mostrar o recibo.
-            void AjudantesBridge.propostas().then(refresh);
-          });
-        }));
+        buttons.push(
+          actionButton(t("Publish"), () => {
+            proposalError = null;
+            void AjudantesBridge.publicar(p.id).then((r) => {
+              if (!r.ok) proposalError = { id: p.id, text: r.error };
+              refresh(r);
+              // A lista pode ter mudado por baixo (outro clique ou o Autônomo): relê para o cartão mostrar o recibo.
+              void AjudantesBridge.propostas().then(refresh);
+            });
+          }),
+        );
       }
       if (podeAbrirPrRascunho(p)) {
         // O clique de risco alto vem na ilha, toda vez; este botão só pede a prévia.
-        buttons.push(actionButton(t("Open draft PR"), () => {
-          proposalError = null;
-          void AjudantesBridge.abrirPr(p.id).then((r) => {
-            if (!r.ok) proposalError = { id: p.id, text: r.error };
-            refresh(r);
-            void AjudantesBridge.propostas().then(refresh);
-          });
-        }));
+        buttons.push(
+          actionButton(t("Open draft PR"), () => {
+            proposalError = null;
+            void AjudantesBridge.abrirPr(p.id).then((r) => {
+              if (!r.ok) proposalError = { id: p.id, text: r.error };
+              refresh(r);
+              void AjudantesBridge.propostas().then(refresh);
+            });
+          }),
+        );
       }
-      buttons.push(actionButton(t("Discard"), () => {
-        void AjudantesBridge.descartar(p.id).then(refresh);
-      }));
+      buttons.push(
+        actionButton(t("Discard"), () => {
+          void AjudantesBridge.descartar(p.id).then(refresh);
+        }),
+      );
       out.push(h("div", { class: "pn-actions" }, ...buttons));
     }
     return out;
@@ -1997,29 +3015,64 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const askedQuestion = row.waiting === "question";
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
-    const inline = req !== null && !askedQuestion && req.coucouKind !== "mochi_tool";
+    const inline =
+      req !== null && !askedQuestion && req.coucouKind !== "mochi_tool";
     if (req && req.requestId !== st.shownFor) {
       st.shownFor = req.requestId;
       shownAt = performance.now();
     }
-    card.append(h("div", { class: "pn-perm-head" }, svg(PATHS.bolt, 20, { fill: "currentColor" }), h("span", { text: askedQuestion ? stateLabel("question") : t("Permission requested") })));
+    card.append(
+      h(
+        "div",
+        { class: "pn-perm-head" },
+        svg(PATHS.bolt, 20, { fill: "currentColor" }),
+        h("span", {
+          text: askedQuestion
+            ? stateLabel("question")
+            : t("Permission requested"),
+        }),
+      ),
+    );
     if (inline && req) {
       card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
-      if (req.command) card.append(h("div", { class: "pn-code", text: req.command }));
+      if (req.command)
+        card.append(h("div", { class: "pn-code", text: req.command }));
       const guarded = (d: "allow" | "deny") => () => {
         if (State.pendingApproval?.requestId !== req.requestId) return;
         if (performance.now() - shownAt < CLICK_GUARD_MS) return;
         actions.decide(d);
       };
-      card.append(h("div", { class: "pn-actions" },
-        actionButton(t("Deny"), guarded("deny")),
-        actionButton(t("Approve"), guarded("allow"), "primary"),
-      ));
+      card.append(
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(t("Deny"), guarded("deny")),
+          actionButton(t("Approve"), guarded("allow"), "primary"),
+        ),
+      );
     } else {
-      card.append(h("div", { class: "pn-perm-tool", text: askedQuestion || !row.waitingTool
-        ? t("Waiting for your answer. Reply on the island card.")
-        : t("Waiting for you: {tool}. Approve on the island card.", { tool: row.waitingTool }) }));
-      card.append(h("div", { class: "pn-actions" }, actionButton(t("Show the card"), () => actions.showCardFor(row.id), "primary")));
+      card.append(
+        h("div", {
+          class: "pn-perm-tool",
+          text:
+            askedQuestion || !row.waitingTool
+              ? t("Waiting for your answer. Reply on the island card.")
+              : t("Waiting for you: {tool}. Approve on the island card.", {
+                  tool: row.waitingTool,
+                }),
+        }),
+      );
+      card.append(
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(
+            t("Show the card"),
+            () => actions.showCardFor(row.id),
+            "primary",
+          ),
+        ),
+      );
     }
     return card;
   }
@@ -2030,7 +3083,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    */
   function moodTag(row: AgentRow): HTMLElement | null {
     if (row.mood !== "asked") return null;
-    return h("div", { class: `pn-mood ${row.mood}` }, h("span", { class: "pn-mood-dot" }), h("span", { text: MOOD_LABEL[row.mood] }));
+    return h(
+      "div",
+      { class: `pn-mood ${row.mood}` },
+      h("span", { class: "pn-mood-dot" }),
+      h("span", { text: MOOD_LABEL[row.mood] }),
+    );
   }
 
   /**
@@ -2039,60 +3097,121 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    */
   function agentMeta(row: AgentRow): HTMLElement {
     const status = sessionStatus(row);
-    const last = row.endedAt ?? [...row.activityTimes].reverse().find((x): x is number => x !== null) ?? null;
-    return h("div", { class: "pn-chips pn-meta" },
-      h("span", { class: `pn-chip-status ${status}`, text: statusLabel(status) }),
-      last !== null ? h("span", { class: "pn-chip", text: ageLabel(last) }) : null,
+    const last =
+      row.endedAt ??
+      [...row.activityTimes].reverse().find((x): x is number => x !== null) ??
+      null;
+    return h(
+      "div",
+      { class: "pn-chips pn-meta" },
+      h("span", {
+        class: `pn-chip-status ${status}`,
+        text: statusLabel(status),
+      }),
+      last !== null
+        ? h("span", { class: "pn-chip", text: ageLabel(last) })
+        : null,
     );
   }
 
   function agentDetail(row: AgentRow): HTMLElement[] {
     const out: HTMLElement[] = [
       h("h2", { class: "pn-title", text: row.name }),
-      h("div", { class: "pn-sub", text: row.title || row.folder || row.doing || stateLabel(row.state) }),
+      h("div", {
+        class: "pn-sub",
+        text: row.title || row.folder || row.doing || stateLabel(row.state),
+      }),
       agentMeta(row),
     ];
     const mood = moodTag(row);
     if (mood) out.push(mood);
     // Só Claude Code e Codex têm a conta de tokens de hoje (tokensDeHoje, o mesmo número da aba Agentes).
     const hoje = tokensDeHoje(st.todayUsage).find((x) => x.name === row.name);
-    if (hoje) out.push(h("div", { class: "pn-small pn-agent-hoje", text: t("Today: {usage}", { usage: hoje.value }) }));
+    if (hoje)
+      out.push(
+        h("div", {
+          class: "pn-small pn-agent-hoje",
+          text: t("Today: {usage}", { usage: hoje.value }),
+        }),
+      );
     if (row.waiting) out.push(permissionCard(row));
     if (!row.waiting && sessionStatus(row) === "ended") {
-      out.push(h("div", { class: "pn-done" },
-        h("div", { class: "pn-done-head" }, svg(ICONS.check, 22, { stroke: 2.6 }), h("span", { text: t("Session completed") })),
-        row.finalLine ? h("div", { class: "pn-done-text", text: row.finalLine }) : null,
-        row.endedAt ? h("div", { class: "pn-done-at", text: t("Completed at {time}", { time: clock(row.endedAt) }) }) : null,
-      ));
+      out.push(
+        h(
+          "div",
+          { class: "pn-done" },
+          h(
+            "div",
+            { class: "pn-done-head" },
+            svg(ICONS.check, 22, { stroke: 2.6 }),
+            h("span", { text: t("Session completed") }),
+          ),
+          row.finalLine
+            ? h("div", { class: "pn-done-text", text: row.finalLine })
+            : null,
+          row.endedAt
+            ? h("div", {
+                class: "pn-done-at",
+                text: t("Completed at {time}", { time: clock(row.endedAt) }),
+              })
+            : null,
+        ),
+      );
     }
     const steps = row.activity;
-    const activity = h("div", { class: "pn-activity" },
-      h("div", { class: "pn-activity-head" }, h("span", { class: "pn-dot-c", style: `background:${row.color}` }), h("span", { text: t("Session activity") })),
+    const activity = h(
+      "div",
+      { class: "pn-activity" },
+      h(
+        "div",
+        { class: "pn-activity-head" },
+        h("span", { class: "pn-dot-c", style: `background:${row.color}` }),
+        h("span", { text: t("Session activity") }),
+      ),
     );
-    if (steps.length === 0) activity.append(h("div", { class: "pn-small", text: t("No activity recorded yet.") }));
+    if (steps.length === 0)
+      activity.append(
+        h("div", { class: "pn-small", text: t("No activity recorded yet.") }),
+      );
     else {
       const list = h("div", { class: "pn-steps" });
       steps.forEach((s, i) => {
         const at = row.activityTimes[i] ?? null;
-        const step = h("div", { class: i === steps.length - 1 && sessionStatus(row) === "working" ? "pn-step now" : "pn-step" });
-        if (at !== null) step.append(h("span", { class: "pn-step-at", text: clock(at) }));
+        const step = h("div", {
+          class:
+            i === steps.length - 1 && sessionStatus(row) === "working"
+              ? "pn-step now"
+              : "pn-step",
+        });
+        if (at !== null)
+          step.append(h("span", { class: "pn-step-at", text: clock(at) }));
         step.append(h("span", { class: "pn-step-text", text: s }));
         list.append(step);
       });
       activity.append(list);
     }
     out.push(activity);
-    if (row.canOpen) out.push(h("div", { class: "pn-actions" }, actionButton(t("Open"), () => openAgent(row))));
+    if (row.canOpen)
+      out.push(
+        h(
+          "div",
+          { class: "pn-actions" },
+          actionButton(t("Open"), () => openAgent(row)),
+        ),
+      );
     return out;
   }
 
   function draw() {
     st.waDirty = false;
-    const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
+    const before =
+      (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ??
+      0;
     // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
     const active = document.activeElement as HTMLElement | null;
     const keepTabFocus = Boolean(active && tabs.contains(active));
-    const keepFocus = bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
+    const keepFocus =
+      bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
     heading.textContent = AREA_NAMES[area]();
     drawTabs();
     if (keepTabFocus) focusTab();
@@ -2100,7 +3219,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     clear(body);
-    body.append(area === "dia" ? drawDia() : area === "quadro" ? drawQuadro() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
+    body.append(
+      area === "dia"
+        ? drawDia()
+        : area === "quadro"
+          ? drawQuadro()
+          : area === "whatsapp"
+            ? drawWhatsapp()
+            : area === "email"
+              ? drawMail()
+              : area === "github"
+                ? drawGithub()
+                : drawAgents(),
+    );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
@@ -2157,8 +3288,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function mailAction(card: KanbanCard, what: "reply" | "open") {
-    const r = what === "reply" ? await PainelBridge.mailReply(card) : await PainelBridge.mailOpen(card);
-    setFlash(r.ok ? (what === "reply" ? t("Reply draft opened. Nothing was sent.") : "") : r.error);
+    const r =
+      what === "reply"
+        ? await PainelBridge.mailReply(card)
+        : await PainelBridge.mailOpen(card);
+    setFlash(
+      r.ok
+        ? what === "reply"
+          ? t("Reply draft opened. Nothing was sent.")
+          : ""
+        : r.error,
+    );
   }
 
   async function openLiveMail(m: MailMessage) {
@@ -2289,8 +3429,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return setFlash(String(err instanceof Error ? err.message : err));
     }
     if (!shown || !st.triage) return;
-    const at = st.triage.items.findIndex((x) => messageId(x.message) === messageId(item.message));
-    if (at >= 0) st.triage = { ...st.triage, items: st.triage.items.filter((_, i) => i !== at) };
+    const at = st.triage.items.findIndex(
+      (x) => messageId(x.message) === messageId(item.message),
+    );
+    if (at >= 0)
+      st.triage = {
+        ...st.triage,
+        items: st.triage.items.filter((_, i) => i !== at),
+      };
     setFlash(t("Moved to Deleted items."), () => void undeleteTriage(item, at));
     draw();
   }
@@ -2330,7 +3476,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
   function failureText(err: unknown): string {
-    return String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, "");
+    return String(err instanceof Error ? err.message : err).replace(
+      /^Error:\s*/,
+      "",
+    );
   }
 
   /** "Concluir": o aviso traz "Desfazer", que manda de volta para pendente (o mesmo comando com done falso). */
@@ -2402,7 +3551,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
     let error = "";
     try {
-      await TasksBridge.confirmProposal(entradaDaProposta(proposal, st.tasksShortcuts));
+      await TasksBridge.confirmProposal(
+        entradaDaProposta(proposal, st.tasksShortcuts),
+      );
     } catch (err) {
       error = failureText(err);
     }
@@ -2433,10 +3584,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function criarTarefaView(origem: string, texto: string): HTMLElement[] {
     const mine = st.propostaDe === origem;
     const out: HTMLElement[] = [
-      h("div", { class: "pn-actions pn-task-create" }, actionButton(t("Create task"), () => void proposeTask(texto, origem), "plain", ICONS.plus, st.diaBusy)),
+      h(
+        "div",
+        { class: "pn-actions pn-task-create" },
+        actionButton(
+          t("Create task"),
+          () => void proposeTask(texto, origem),
+          "plain",
+          ICONS.plus,
+          st.diaBusy,
+        ),
+      ),
     ];
     if (mine) {
-      out.push(...propostaBloco({ now: Date.now(), pensando: st.diaBusy, erro: st.diaError, proposta: st.diaProposal, create: () => void createTask(), discard: discardProposal }));
+      out.push(
+        ...propostaBloco({
+          now: Date.now(),
+          pensando: st.diaBusy,
+          erro: st.diaError,
+          proposta: st.diaProposal,
+          create: () => void createTask(),
+          discard: discardProposal,
+        }),
+      );
     }
     return out;
   }
@@ -2456,7 +3626,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     let node: HTMLElement | null = el;
     while (node?.parentElement && node.id !== "root") {
       for (const sibling of Array.from(node.parentElement.children)) {
-        if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+        if (
+          sibling !== node &&
+          sibling instanceof HTMLElement &&
+          !sibling.inert
+        ) {
           sibling.inert = true;
           isolated.push(sibling);
         }
@@ -2470,12 +3644,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     shown = next;
     if (next) {
       const active = document.activeElement as HTMLElement | null;
-      priorFocus = active && active !== document.body && !el.contains(active) ? active : null;
+      priorFocus =
+        active && active !== document.body && !el.contains(active)
+          ? active
+          : null;
     }
     isolate(next);
     if (next) {
       withRows(() => {
-        area = area === "agentes" && (roundRows ?? []).length === 0 ? "whatsapp" : area;
+        area =
+          area === "agentes" && (roundRows ?? []).length === 0
+            ? "whatsapp"
+            : area;
         st.scrollEnd = true;
         draw();
       });
@@ -2503,29 +3683,43 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(flash);
     const restore = priorFocus;
     priorFocus = null;
-    if (restore && restore !== document.body && restore.isConnected !== false && typeof restore.focus === "function") {
+    if (
+      restore &&
+      restore !== document.body &&
+      restore.isConnected !== false &&
+      typeof restore.focus === "function"
+    ) {
       restore.focus();
     }
   }
 
   // Esc fecha o zoom, o chat ou o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
-  window.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !shown) return;
-    // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-    if (st.zoomKey || zoomDialog.open || document.querySelector?.("dialog[open]")) return;
-    // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
-    if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-    e.stopImmediatePropagation();
-    e.preventDefault();
-    if (chatOpen) return closeChat();
-    if (area === "agentes" && st.launchOpen) {
-      if (bigLaunch?.closeMenu()) return;
-      st.launchOpen = false;
-      draw();
-      return;
-    }
-    actions.closePainel();
-  }, true);
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || !shown) return;
+      // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+      if (
+        st.zoomKey ||
+        zoomDialog.open ||
+        document.querySelector?.("dialog[open]")
+      )
+        return;
+      // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+      if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      if (chatOpen) return closeChat();
+      if (area === "agentes" && st.launchOpen) {
+        if (bigLaunch?.closeMenu()) return;
+        st.launchOpen = false;
+        draw();
+        return;
+      }
+      actions.closePainel();
+    },
+    true,
+  );
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
   State.subscribe(() => {
@@ -2547,8 +3741,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
       const rows = currentRows();
-      const plans = JSON.stringify([State.planUsage?.updatedAt, State.codexPlanUsage?.updatedAt, State.agyPlanUsage?.updatedAt]);
-      const key = rowsKey(rows) + "\u0003" + (State.pendingApproval?.requestId ?? "") + "\u0003" + (st.agentSelected ?? "") + "\u0003" + plans;
+      const plans = JSON.stringify([
+        State.planUsage?.updatedAt,
+        State.codexPlanUsage?.updatedAt,
+        State.agyPlanUsage?.updatedAt,
+      ]);
+      const key =
+        rowsKey(rows) +
+        "\u0003" +
+        (State.pendingApproval?.requestId ?? "") +
+        "\u0003" +
+        (st.agentSelected ?? "") +
+        "\u0003" +
+        plans;
       if (key !== st.agentsKey) {
         st.agentsKey = key;
         roundRows = rows;
@@ -2569,10 +3774,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
       const wa = WhatsApp.view;
       const waNow = JSON.stringify([
-        wa.link.state, wa.sending, wa.sendError, wa.silencedUntil,
+        wa.link.state,
+        wa.sending,
+        wa.sendError,
+        wa.silencedUntil,
         wa.conversations.map((c) => {
           const last = c.messages[c.messages.length - 1];
-          return [c.id, c.unread, c.messages.length, last?.id ?? null, last?.date ?? null];
+          return [
+            c.id,
+            c.unread,
+            c.messages.length,
+            last?.id ?? null,
+            last?.date ?? null,
+          ];
         }),
       ]);
       if (waNow !== st.waKey) {

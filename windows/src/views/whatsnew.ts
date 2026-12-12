@@ -10,42 +10,73 @@ import { Updates } from "../island/update";
 import { formatCount, formatDuration } from "../recap/summary";
 import { STAT_ICONS, WHATS_NEW_ICONS } from "../whats-new/icons";
 import { WhatsNew } from "../whats-new/controller";
-import { COFFEE_URL, iconName, localized, releasePage, type Stat } from "../whats-new/whats-new";
+import {
+  COFFEE_URL,
+  iconName,
+  localized,
+  releasePage,
+  type Stat,
+} from "../whats-new/whats-new";
 import type { ViewHost } from "./views";
 import { language, LUMEN_WINDOWS, t } from "../i18n/i18n";
 
-function btn(label: string, kind: "primary" | "secondary", onClick: () => void): HTMLButtonElement {
-  return h("button", { class: `btn ${kind}`, onclick: onClick }, h("span", { text: label }));
+function btn(
+  label: string,
+  kind: "primary" | "secondary",
+  onClick: () => void,
+): HTMLButtonElement {
+  return h(
+    "button",
+    { class: `btn ${kind}`, onclick: onClick },
+    h("span", { text: label }),
+  );
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 function statLabel(s: Stat): string {
   switch (s.kind) {
-    case "agentSessions": return plural(s.value, t("agent session"), t("agent sessions"));
-    case "agentTime": return t("with your agents");
-    case "linesAdded": return t("lines written");
-    case "approvals": return plural(s.value, t("approval from the island"), t("approvals from the island"));
-    case "words": return t("words dictated");
-    case "saved": return t("saved by dictating");
-    case "calls": return plural(s.value, t("call transcribed"), t("calls transcribed"));
+    case "agentSessions":
+      return plural(s.value, t("agent session"), t("agent sessions"));
+    case "agentTime":
+      return t("with your agents");
+    case "linesAdded":
+      return t("lines written");
+    case "approvals":
+      return plural(
+        s.value,
+        t("approval from the island"),
+        t("approvals from the island"),
+      );
+    case "words":
+      return t("words dictated");
+    case "saved":
+      return t("saved by dictating");
+    case "calls":
+      return plural(s.value, t("call transcribed"), t("calls transcribed"));
   }
 }
 
 function statValue(s: Stat): string {
-  return s.kind === "agentTime" || s.kind === "saved" ? formatDuration(s.value) : formatCount(s.value);
+  return s.kind === "agentTime" || s.kind === "saved"
+    ? formatDuration(s.value)
+    : formatCount(s.value);
 }
 
 export function buildWhatsNew(): ViewHost {
   const titleId = "whatsnew-title";
   const stack = h("div", { class: "stack whatsnew-stack" });
-  const card = h("div", {
-    class: "card wash",
-    role: "dialog",
-    "aria-modal": "true",
-    "aria-labelledby": titleId,
-    tabindex: "-1",
-  }, stack);
+  const card = h(
+    "div",
+    {
+      class: "card wash",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-labelledby": titleId,
+      tabindex: "-1",
+    },
+    stack,
+  );
   card.style.setProperty("--wash", washRGBA("indigo"));
   trapFocus(card, { autoFocus: false });
   const el = h("div", { class: "view" }, card);
@@ -62,21 +93,43 @@ export function buildWhatsNew(): ViewHost {
     for (const item of release.items.slice(0, 4)) {
       const title = localized(item.title, lang);
       const detail = localized(item.detail, lang);
-      grid.append(h("div", { class: "whatsnew-item" },
-        h("span", { class: "whatsnew-icon" }, svg(WHATS_NEW_ICONS[iconName(item.icon)], 16, { stroke: 1.8 })),
-        h("div", { class: "whatsnew-text" },
-          h("div", { class: "whatsnew-item-title", text: title, title }),
-          h("div", { class: "whatsnew-item-detail", text: detail, title: detail }),
+      grid.append(
+        h(
+          "div",
+          { class: "whatsnew-item" },
+          h(
+            "span",
+            { class: "whatsnew-icon" },
+            svg(WHATS_NEW_ICONS[iconName(item.icon)], 16, { stroke: 1.8 }),
+          ),
+          h(
+            "div",
+            { class: "whatsnew-text" },
+            h("div", { class: "whatsnew-item-title", text: title, title }),
+            h("div", {
+              class: "whatsnew-item-detail",
+              text: detail,
+              title: detail,
+            }),
+          ),
         ),
-      ));
+      );
     }
     const page = releasePage(Updates.status.platform, release.version);
     stack.append(
-      h("div", { id: titleId, class: "title one-line", text: t("You're on Coucou {version}", { version: release.version }) }),
+      h("div", {
+        id: titleId,
+        class: "title one-line",
+        text: t("You're on Coucou {version}", { version: release.version }),
+      }),
       grid,
-      h("div", { class: "actions" },
+      h(
+        "div",
+        { class: "actions" },
         btn(t("Next"), "primary", () => WhatsNew.next()),
-        btn(t("All changes"), "secondary", () => WhatsNew.openReleasePage(page)),
+        btn(t("All changes"), "secondary", () =>
+          WhatsNew.openReleasePage(page),
+        ),
       ),
     );
   }
@@ -84,24 +137,57 @@ export function buildWhatsNew(): ViewHost {
   function stepTwo() {
     const chips = h("div", { class: "whatsnew-stats" });
     for (const s of WhatsNew.stats) {
-      chips.append(h("div", { class: "whatsnew-stat" },
-        h("span", { class: "whatsnew-stat-icon" }, svg(STAT_ICONS[s.kind], 12, { stroke: 2 })),
-        h("div", {},
-          h("div", { class: "v", text: statValue(s) }),
-          h("div", { class: "l", text: statLabel(s) }),
+      chips.append(
+        h(
+          "div",
+          { class: "whatsnew-stat" },
+          h(
+            "span",
+            { class: "whatsnew-stat-icon" },
+            svg(STAT_ICONS[s.kind], 12, { stroke: 2 }),
+          ),
+          h(
+            "div",
+            {},
+            h("div", { class: "v", text: statValue(s) }),
+            h("div", { class: "l", text: statLabel(s) }),
+          ),
         ),
-      ));
+      );
     }
-    stack.append(h("div", { id: titleId, class: "title one-line", text: t("Your Coucou so far") }));
+    stack.append(
+      h("div", {
+        id: titleId,
+        class: "title one-line",
+        text: t("Your Coucou so far"),
+      }),
+    );
     if (WhatsNew.stats.length > 0) stack.append(chips);
     const done = () => WhatsNew.done();
     if (!LUMEN_WINDOWS) {
-      stack.append(h("div", { class: "sub whatsnew-thanks", text: t("Coucou is free and open source. If it saves you time, you can buy Mochi a coffee.") }));
+      stack.append(
+        h("div", {
+          class: "sub whatsnew-thanks",
+          text: t(
+            "Coucou is free and open source. If it saves you time, you can buy Mochi a coffee.",
+          ),
+        }),
+      );
     }
-    stack.append(h("div", { class: "actions" },
-      ...(!LUMEN_WINDOWS ? [btn(`☕ ${t("Buy Mochi a coffee")}`, "primary", () => WhatsNew.openCoffee(COFFEE_URL))] : []),
-      btn(t("OK"), "secondary", done),
-    ));
+    stack.append(
+      h(
+        "div",
+        { class: "actions" },
+        ...(!LUMEN_WINDOWS
+          ? [
+              btn(`☕ ${t("Buy Mochi a coffee")}`, "primary", () =>
+                WhatsNew.openCoffee(COFFEE_URL),
+              ),
+            ]
+          : []),
+        btn(t("OK"), "secondary", done),
+      ),
+    );
   }
 
   function focusCard() {

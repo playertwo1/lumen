@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 test("Sound.preload initializes using window.AudioContext", async () => {
-  const hadAudioContext = Object.prototype.hasOwnProperty.call(window, "AudioContext");
+  const hadAudioContext = Object.hasOwn(window, "AudioContext");
   const prevAudioContext = window.AudioContext;
   const prevLumen = globalThis.__LUMEN_WINDOWS__;
   const prevInvoke = internals.invoke;
@@ -74,9 +74,9 @@ test("Sound.preload initializes using window.AudioContext", async () => {
 });
 
 test("Sound.preload returns safely when window.AudioContext is absent and ignores webkitAudioContext", async () => {
-  const hadAudioContext = Object.prototype.hasOwnProperty.call(window, "AudioContext");
+  const hadAudioContext = Object.hasOwn(window, "AudioContext");
   const prevAudioContext = window.AudioContext;
-  const hadWebkit = Object.prototype.hasOwnProperty.call(window, "webkitAudioContext");
+  const hadWebkit = Object.hasOwn(window, "webkitAudioContext");
   const prevWebkit = window.webkitAudioContext;
 
   let webkitConstructed = 0;

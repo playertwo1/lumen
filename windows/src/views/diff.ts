@@ -13,7 +13,11 @@ const STRINGS = {
   noChanges: N_("No changes"),
 };
 
-const SYMBOLS: Record<DiffKind, string> = { added: "+", removed: "−", context: " " };
+const SYMBOLS: Record<DiffKind, string> = {
+  added: "+",
+  removed: "−",
+  context: " ",
+};
 
 export interface DiffCardHooks {
   dismiss(): void;
@@ -21,22 +25,37 @@ export interface DiffCardHooks {
   open(path: string): void;
 }
 
-export function buildDiffCard(diff: FileDiff, hooks: DiffCardHooks): HTMLElement {
+export function buildDiffCard(
+  diff: FileDiff,
+  hooks: DiffCardHooks,
+): HTMLElement {
   const head = h(
     "div",
     { class: "diff-head" },
     h(
       "button",
-      { class: "diff-back", title: tl(STRINGS.back), onclick: () => hooks.dismiss() },
+      {
+        class: "diff-back",
+        title: tl(STRINGS.back),
+        onclick: () => hooks.dismiss(),
+      },
       svg(ICONS.chevronLeft, 9, { stroke: 2.4 }),
       h("b", { text: fileName(diff.path) }),
     ),
     h("span", { class: "grow" }),
-    diff.added > 0 ? h("span", { class: "tick-count plus", text: `+${diff.added}` }) : null,
-    diff.removed > 0 ? h("span", { class: "tick-count minus", text: `−${diff.removed}` }) : null,
+    diff.added > 0
+      ? h("span", { class: "tick-count plus", text: `+${diff.added}` })
+      : null,
+    diff.removed > 0
+      ? h("span", { class: "tick-count minus", text: `−${diff.removed}` })
+      : null,
     h(
       "button",
-      { class: "icon-btn", title: tl(STRINGS.open), onclick: () => hooks.open(diff.path) },
+      {
+        class: "icon-btn",
+        title: tl(STRINGS.open),
+        onclick: () => hooks.open(diff.path),
+      },
       svg(ICONS.arrowUpRight, 11),
     ),
   );
@@ -48,7 +67,10 @@ export function buildDiffCard(diff: FileDiff, hooks: DiffCardHooks): HTMLElement
   } else if (lines.length === 0) {
     content = h("div", { class: "diff-note", text: tl(STRINGS.noChanges) });
   } else {
-    content = scrollableRegion(h("div", { class: "diff-lines" }), fileName(diff.path));
+    content = scrollableRegion(
+      h("div", { class: "diff-lines" }),
+      fileName(diff.path),
+    );
     const rows = document.createDocumentFragment();
     for (const line of lines) {
       rows.append(

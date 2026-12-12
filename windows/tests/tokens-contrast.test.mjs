@@ -2,17 +2,34 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const tokensCss = readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8");
-const styleCss = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
-const settingsCss = readFileSync(new URL("../src/settings/settings.css", import.meta.url), "utf8");
-const hubCss = readFileSync(new URL("../src/hub/hub.css", import.meta.url), "utf8");
-const painelCss = readFileSync(new URL("../src/painel/painel.css", import.meta.url), "utf8");
+const tokensCss = readFileSync(
+  new URL("../src/tokens.css", import.meta.url),
+  "utf8",
+);
+const styleCss = readFileSync(
+  new URL("../src/style.css", import.meta.url),
+  "utf8",
+);
+const settingsCss = readFileSync(
+  new URL("../src/settings/settings.css", import.meta.url),
+  "utf8",
+);
+const hubCss = readFileSync(
+  new URL("../src/hub/hub.css", import.meta.url),
+  "utf8",
+);
+const painelCss = readFileSync(
+  new URL("../src/painel/painel.css", import.meta.url),
+  "utf8",
+);
 
 function parseTokens(css) {
   const map = new Map();
   const rootMatch = css.match(/:root\s*\{([\s\S]*?)\}/);
   assert.ok(rootMatch, "tokens.css must define a :root block");
-  for (const [, name, raw] of rootMatch[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+  for (const [, name, raw] of rootMatch[1].matchAll(
+    /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi,
+  )) {
     map.set(name, raw.trim());
   }
   return map;
@@ -31,8 +48,18 @@ function resolveColor(tokens, value) {
 
 function hexToRgb(hex) {
   const clean = hex.replace(/^#/, "");
-  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
-  assert.match(full, /^[0-9a-f]{6}$/i, `Expected 6-digit hex color, got ${hex}`);
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  assert.match(
+    full,
+    /^[0-9a-f]{6}$/i,
+    `Expected 6-digit hex color, got ${hex}`,
+  );
   return [
     parseInt(full.slice(0, 2), 16),
     parseInt(full.slice(2, 4), 16),
@@ -70,7 +97,9 @@ test("tokens.css is imported by style.css, settings.css, and hub.css with no con
   assert.match(hubCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
 
   assert.doesNotMatch(styleCss, /:root\s*\{/);
-  assert.doesNotMatch(settingsCss, /:root\s*\{/);
+  const settingsRoot = settingsCss.match(/:root\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(settingsRoot, /color-scheme\s*:\s*dark/);
+  assert.doesNotMatch(settingsRoot, /--[\w-]+\s*:/);
   assert.doesNotMatch(hubCss, /:root\s*\{/);
 });
 
@@ -109,7 +138,7 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
       const ratio = contrastRatio(fg, hexToRgb(bg));
       assert.ok(
         ratio >= 4.5,
-        `${name} (${color}) on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`
+        `${name} (${color}) on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
       );
     }
   }
@@ -120,7 +149,7 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
   const iconBtnRatio = contrastRatio(iconBtnFg, iconBtnBg);
   assert.ok(
     iconBtnRatio >= 4.5,
-    `.icon-btn (--dim-4) contrast ${iconBtnRatio.toFixed(2)}:1 (< 4.5:1)`
+    `.icon-btn (--dim-4) contrast ${iconBtnRatio.toFixed(2)}:1 (< 4.5:1)`,
   );
 });
 
@@ -138,14 +167,30 @@ test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
 
   for (const [label, fg, bg] of pairs) {
     const ratio = contrastRatio(fg, bg);
-    assert.ok(ratio > 5.5, `${label} has contrast ${ratio.toFixed(2)}:1 (<= 5.5:1)`);
+    assert.ok(
+      ratio > 5.5,
+      `${label} has contrast ${ratio.toFixed(2)}:1 (<= 5.5:1)`,
+    );
   }
 
-  assert.doesNotMatch(hubCss, /#c0392b/i, "hub.css must not fall back to #c0392b");
+  assert.doesNotMatch(
+    hubCss,
+    /#c0392b/i,
+    "hub.css must not fall back to #c0392b",
+  );
   assert.doesNotMatch(styleCss, /\.plan-today-note[^}]*#4d5159/i);
-  assert.match(styleCss, /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*color:\s*var\(--on-bright-accent\)/);
-  assert.match(styleCss, /\.dictate-btn\.on\s*\{[^}]*color:\s*var\(--on-bright-accent\)/);
-  assert.match(styleCss, /\.ag-join\s*\{[^}]*color:\s*var\(--on-bright-accent\)/);
+  assert.match(
+    styleCss,
+    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
+  );
+  assert.match(
+    styleCss,
+    /\.dictate-btn\.on\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
+  );
+  assert.match(
+    styleCss,
+    /\.ag-join\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
+  );
 });
 
 test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () => {
@@ -157,22 +202,25 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     const ratio = contrastRatio(trackOff, hexToRgb(bg));
     assert.ok(
       ratio >= 3.0,
-      `--control-track-off on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`
+      `--control-track-off on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
     );
   }
   const thumbRatio = contrastRatio(trackOff, hexToRgb("#ffffff"));
   assert.ok(
     thumbRatio >= 3.0,
-    `--control-track-off vs #ffffff thumb has contrast ${thumbRatio.toFixed(2)}:1 (< 3.0:1)`
+    `--control-track-off vs #ffffff thumb has contrast ${thumbRatio.toFixed(2)}:1 (< 3.0:1)`,
   );
 
   for (const bg of ["#141518", "#18191c", "#1f2024"]) {
     const ratio = contrastRatio(controlBorder, hexToRgb(bg));
     assert.ok(
       ratio >= 3.0,
-      `--control-border on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`
+      `--control-border on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
     );
   }
 
-  assert.match(painelCss, /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/);
+  assert.match(
+    painelCss,
+    /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
 });

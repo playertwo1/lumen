@@ -14,7 +14,11 @@ export interface Box {
 /** Whether the loop should ask for another frame: something to draw, the
  *  window shown (Rust says, see `hub-visible`) and the page visible (WebKitGTK
  *  does not always say so for a hidden window, #792). */
-export function shouldAnimate(live: number, pageVisibility: string, windowShown: boolean): boolean {
+export function shouldAnimate(
+  live: number,
+  pageVisibility: string,
+  windowShown: boolean,
+): boolean {
   return live > 0 && windowShown && pageVisibility === "visible";
 }
 
@@ -32,12 +36,23 @@ export function frameInterval(focused: boolean): number {
  *  last drawn one, give or take a quarter of a 60 Hz frame, so that a 60 Hz
  *  screen draws one frame in six behind other windows even when they jitter.
  *  With `interval` 0 every frame is due. */
-export function frameDue(now: number, lastDrawn: number, interval: number): boolean {
+export function frameDue(
+  now: number,
+  lastDrawn: number,
+  interval: number,
+): boolean {
   return now - lastDrawn >= interval - 4;
 }
 
 /** Whether a canvas at `box` shows at least one pixel of a `width`×`height`
  *  viewport: one scrolled out of the page, or not laid out, is not drawn. */
 export function onScreen(box: Box, width: number, height: number): boolean {
-  return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < height && box.left < width;
+  return (
+    box.width > 0 &&
+    box.height > 0 &&
+    box.bottom > 0 &&
+    box.right > 0 &&
+    box.top < height &&
+    box.left < width
+  );
 }

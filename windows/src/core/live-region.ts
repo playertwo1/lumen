@@ -65,7 +65,11 @@ function createChannel(doc: Document, politeness: Politeness): ChannelState {
 }
 
 function getState(doc: Document | undefined): DocumentLiveState | null {
-  const target = doc ?? (typeof globalThis.document !== "undefined" ? globalThis.document : undefined);
+  const target =
+    doc ??
+    (typeof globalThis.document !== "undefined"
+      ? globalThis.document
+      : undefined);
   if (!target || !target.body) return null;
   let state = REGIONS.get(target);
   if (!state) {
@@ -75,13 +79,17 @@ function getState(doc: Document | undefined): DocumentLiveState | null {
     };
     REGIONS.set(target, state);
   }
-  if (state.polite.el.parentNode !== target.body) target.body.append(state.polite.el);
-  if (state.assertive.el.parentNode !== target.body) target.body.append(state.assertive.el);
+  if (state.polite.el.parentNode !== target.body)
+    target.body.append(state.polite.el);
+  if (state.assertive.el.parentNode !== target.body)
+    target.body.append(state.assertive.el);
   return state;
 }
 
 /** Ensures the polite and assertive live regions are mounted in `doc.body`. */
-export function ensureLiveRegions(doc?: Document): { polite: HTMLElement; assertive: HTMLElement } | null {
+export function ensureLiveRegions(
+  doc?: Document,
+): { polite: HTMLElement; assertive: HTMLElement } | null {
   const state = getState(doc);
   if (!state) return null;
   return { polite: state.polite.el, assertive: state.assertive.el };
@@ -154,7 +162,11 @@ function isInitiallyHidden(attrs: Attrs): boolean {
   return false;
 }
 
-function buildBanner(politeness: Politeness, attrs: Attrs, children: Child[]): HTMLDivElement {
+function buildBanner(
+  politeness: Politeness,
+  attrs: Attrs,
+  children: Child[],
+): HTMLDivElement {
   const role = politeness === "assertive" ? "alert" : "status";
   const merged: Attrs = {
     role,
@@ -173,7 +185,10 @@ function buildBanner(politeness: Politeness, attrs: Attrs, children: Child[]): H
  * Creates a polite status banner (`role="status"`, `aria-live="polite"`) built on `h()`.
  * When created visibly with text content, also routes the message through `announce()`.
  */
-export function statusBanner(attrs: Attrs = {}, ...children: Child[]): HTMLDivElement {
+export function statusBanner(
+  attrs: Attrs = {},
+  ...children: Child[]
+): HTMLDivElement {
   return buildBanner("polite", attrs, children);
 }
 
@@ -181,6 +196,9 @@ export function statusBanner(attrs: Attrs = {}, ...children: Child[]): HTMLDivEl
  * Creates an assertive alert banner (`role="alert"`, `aria-live="assertive"`) built on `h()`.
  * When created visibly with text content, also routes the message through `announce()`.
  */
-export function alertBanner(attrs: Attrs = {}, ...children: Child[]): HTMLDivElement {
+export function alertBanner(
+  attrs: Attrs = {},
+  ...children: Child[]
+): HTMLDivElement {
   return buildBanner("assertive", attrs, children);
 }

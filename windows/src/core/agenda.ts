@@ -112,21 +112,28 @@ export interface CreateInput {
 }
 
 export const AgendaBridge = {
-  view: (view: "day" | "week", date: string | null) => ask<AgendaView>("agenda_view", { view, date }),
+  view: (view: "day" | "week", date: string | null) =>
+    ask<AgendaView>("agenda_view", { view, date }),
   proposals: () => ask<Proposal[]>("agenda_proposals"),
   /** J4.6: uma frase do Anotador vira um cartão já preenchido. Nada é criado. */
   proposeText: (text: string) => ask<Proposal>("agenda_propose_text", { text }),
   /** Quais frases têm data ou hora (para o botão "Virar evento"). Só leitura. */
   detect: (texts: string[]) => ask<boolean[]>("agenda_detect", { texts }),
-  dismiss: (p: Proposal) => ask<void>("agenda_dismiss", { id: p.id, token: p.token }),
-  create: (input: CreateInput) => ask<CreateOutcome>("agenda_create", { input }),
+  dismiss: (p: Proposal) =>
+    ask<void>("agenda_dismiss", { id: p.id, token: p.token }),
+  create: (input: CreateInput) =>
+    ask<CreateOutcome>("agenda_create", { input }),
   plan: (date: string | null) => ask<PlanView>("agenda_plan", { date }),
   acceptPlan: (plan: PlanView, blocks: PlanBlock[]) =>
     ask<PlanOutcome>("agenda_plan_accept", {
       input: {
         date: plan.date,
         token: plan.token,
-        blocks: blocks.map((b) => ({ title: b.title, startMs: b.startMs, endMs: b.endMs })),
+        blocks: blocks.map((b) => ({
+          title: b.title,
+          startMs: b.startMs,
+          endMs: b.endMs,
+        })),
         confirmed: true,
       },
     }),
@@ -137,12 +144,25 @@ export const AgendaBridge = {
 const OFFSET = /^([+-])(\d{2}):(\d{2})$/;
 
 /** Os pedaços de data e hora de um instante num fuso (IANA ou "+hh:mm"). */
-export function partsIn(ms: number, zone: string): { y: number; m: number; d: number; h: number; mi: number; wd: number } {
+export function partsIn(
+  ms: number,
+  zone: string,
+): { y: number; m: number; d: number; h: number; mi: number; wd: number } {
   const off = OFFSET.exec(zone);
   if (off) {
-    const shift = (off[1] === "-" ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3])) * 60000;
+    const shift =
+      (off[1] === "-" ? -1 : 1) *
+      (Number(off[2]) * 60 + Number(off[3])) *
+      60000;
     const x = new Date(ms + shift);
-    return { y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate(), h: x.getUTCHours(), mi: x.getUTCMinutes(), wd: x.getUTCDay() };
+    return {
+      y: x.getUTCFullYear(),
+      m: x.getUTCMonth() + 1,
+      d: x.getUTCDate(),
+      h: x.getUTCHours(),
+      mi: x.getUTCMinutes(),
+      wd: x.getUTCDay(),
+    };
   }
   let tz = zone;
   try {
@@ -162,8 +182,17 @@ export function partsIn(ms: number, zone: string): { y: number; m: number; d: nu
   });
   const get: Record<string, string> = {};
   for (const p of f.formatToParts(new Date(ms))) get[p.type] = p.value;
-  const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get.weekday);
-  return { y: Number(get.year), m: Number(get.month), d: Number(get.day), h: Number(get.hour) % 24, mi: Number(get.minute), wd };
+  const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+    get.weekday,
+  );
+  return {
+    y: Number(get.year),
+    m: Number(get.month),
+    d: Number(get.day),
+    h: Number(get.hour) % 24,
+    mi: Number(get.minute),
+    wd,
+  };
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -180,7 +209,15 @@ export function dateIn(ms: number, zone: string): string {
   return `${String(p.y).padStart(4, "0")}-${two(p.m)}-${two(p.d)}`;
 }
 
-const WEEKDAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const WEEKDAYS = [
+  "domingo",
+  "segunda",
+  "terça",
+  "quarta",
+  "quinta",
+  "sexta",
+  "sábado",
+];
 
 /** "terça, 08/12" para um `aaaa-mm-dd`. */
 export function dayTitle(date: string): string {
@@ -211,7 +248,11 @@ export function visibleDays(view: "day" | "week", date: string): string[] {
 }
 
 /** Um dia (`aaaa-mm-dd` no fuso do dono) e os eventos que o tocam, em ordem de início. Dia inteiro vem primeiro. */
-export function eventsOfDay(events: AgendaEvent[], date: string, zone = OWNER_ZONE): AgendaEvent[] {
+export function eventsOfDay(
+  events: AgendaEvent[],
+  date: string,
+  zone = OWNER_ZONE,
+): AgendaEvent[] {
   return events
     .filter((e) => {
       const first = dateIn(e.startMs, zone);
@@ -223,7 +264,9 @@ export function eventsOfDay(events: AgendaEvent[], date: string, zone = OWNER_ZO
       const last = e.endMs > e.startMs ? dateIn(e.endMs - 1, zone) : first;
       return first <= date && date <= last;
     })
-    .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startMs - b.startMs);
+    .sort(
+      (a, b) => Number(b.allDay) - Number(a.allDay) || a.startMs - b.startMs,
+    );
 }
 
 /** O nome de uma fonte na tela. */
@@ -243,7 +286,12 @@ export function whenLabel(e: AgendaEvent, zone = OWNER_ZONE): string {
 }
 
 function sameZone(ms: number, a: string, b: string): boolean {
-  return a === b || (partsIn(ms, a).h === partsIn(ms, b).h && partsIn(ms, a).mi === partsIn(ms, b).mi && partsIn(ms, a).d === partsIn(ms, b).d);
+  return (
+    a === b ||
+    (partsIn(ms, a).h === partsIn(ms, b).h &&
+      partsIn(ms, a).mi === partsIn(ms, b).mi &&
+      partsIn(ms, a).d === partsIn(ms, b).d)
+  );
 }
 
 /** "New_York" de "America/New_York"; um deslocamento fica como está. */
@@ -262,7 +310,10 @@ export function sourceNote(s: SourceStatus): string | null {
 }
 
 /** Por que a data ou a hora ficou para o dono preencher (o código vem do Rust). */
-export function ambiguityNote(code: string | null, what: "date" | "time"): string | null {
+export function ambiguityNote(
+  code: string | null,
+  what: "date" | "time",
+): string | null {
   if (!code) return null;
   const notes: Record<string, string> = {
     semana: t("Which week? Fill in the date."),
@@ -278,7 +329,10 @@ export function ambiguityNote(code: string | null, what: "date" | "time"): strin
     hora_invalida: t("That time does not exist. Fill in the time."),
     hora_periodo: t("The time does not fit the period. Fill in the time."),
   };
-  return notes[code] ?? (what === "date" ? t("Fill in the date.") : t("Fill in the time."));
+  return (
+    notes[code] ??
+    (what === "date" ? t("Fill in the date.") : t("Fill in the time."))
+  );
 }
 
 /** Os e-mails de um campo "a@x.com, b@y.com" (vírgula, ponto e vírgula ou espaço). */
@@ -291,12 +345,18 @@ export function parseGuests(text: string): string[] {
 
 /** O cartão está pronto para o clique? Título, data e hora preenchidos. */
 export function cardReady(title: string, date: string, time: string): boolean {
-  return title.trim() !== "" && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time);
+  return (
+    title.trim() !== "" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    /^\d{2}:\d{2}$/.test(time)
+  );
 }
 
 /** O que cada botão diz: com convidados o clique é outro, e vale toda vez. */
 export function createLabel(guests: string[]): string {
-  return guests.length > 0 ? t("Create and invite {count}", { count: String(guests.length) }) : t("Create in Google Calendar");
+  return guests.length > 0
+    ? t("Create and invite {count}", { count: String(guests.length) })
+    : t("Create in Google Calendar");
 }
 
 /** De onde veio a proposta, para o rótulo do cartão. */
@@ -307,7 +367,10 @@ export function originLabel(origin: Proposal["origin"]): string {
 }
 
 /** "terça, 08/12, 14:00–14:30" de um bloco do plano. */
-export function blockLabel(b: { startMs: number; endMs: number }, zone = OWNER_ZONE): string {
+export function blockLabel(
+  b: { startMs: number; endMs: number },
+  zone = OWNER_ZONE,
+): string {
   return `${clockIn(b.startMs, zone)}–${clockIn(b.endMs, zone)}`;
 }
 
@@ -318,13 +381,27 @@ export function shiftBlock(b: PlanBlock, steps: number): PlanBlock {
 }
 
 /** Um bloco cabe no dia útil e não encosta em outro bloco nem em evento? (O Rust confere de novo.) */
-export function blocksFit(plan: PlanView, blocks: PlanBlock[], events: AgendaEvent[]): boolean {
+export function blocksFit(
+  plan: PlanView,
+  blocks: PlanBlock[],
+  events: AgendaEvent[],
+): boolean {
   const sorted = [...blocks].sort((a, b) => a.startMs - b.startMs);
   for (let i = 0; i < sorted.length; i++) {
     const b = sorted[i];
-    if (b.startMs < plan.windowStartMs || b.endMs > plan.windowEndMs || b.endMs <= b.startMs) return false;
+    if (
+      b.startMs < plan.windowStartMs ||
+      b.endMs > plan.windowEndMs ||
+      b.endMs <= b.startMs
+    )
+      return false;
     if (i > 0 && sorted[i - 1].endMs > b.startMs) return false;
-    if (events.some((e) => !e.allDay && e.startMs < b.endMs && e.endMs > b.startMs)) return false;
+    if (
+      events.some(
+        (e) => !e.allDay && e.startMs < b.endMs && e.endMs > b.startMs,
+      )
+    )
+      return false;
   }
   return true;
 }

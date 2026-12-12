@@ -466,6 +466,7 @@ impl Drop for TempScript {
 /// `timeout` at most.
 #[cfg(windows)]
 pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> Result<Value, RunError> {
+    let payload = serde_json::to_vec(&input).map_err(|e| RunError::Failed(e.to_string()))?;
     tauri::async_runtime::spawn_blocking(move || {
         use crate::platform::subprocess::{run as run_subprocess, RunOptions, SubprocessError};
         use std::io::Write;

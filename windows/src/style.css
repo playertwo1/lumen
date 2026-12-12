@@ -1,5 +1,5 @@
-@import "./tokens.css";
 @import "./focus-tokens.css";
+@import "./tokens.css";
 @import "./core/targets.css";
 
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.

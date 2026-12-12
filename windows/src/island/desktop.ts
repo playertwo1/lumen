@@ -3,14 +3,22 @@
 // to show, and handles the drag out of the island. The window itself lives in
 // src-tauri/src/desktop.rs and draws him in src/desktop/main.ts.
 
-import { Bridge, emitToWindow, onEvent, type DesktopMode } from "../core/bridge";
+import {
+  Bridge,
+  emitToWindow,
+  onEvent,
+  type DesktopMode,
+} from "../core/bridge";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { desktopDances } from "../core/spotify";
 import { CALM, type MochiMood } from "../mochi/mood";
 import {
-  DESKTOP_EVENTS, DesktopMochiController, alertActive, type DesktopSnapshot,
+  DESKTOP_EVENTS,
+  DesktopMochiController,
+  alertActive,
+  type DesktopSnapshot,
 } from "../mochi/desktop-logic";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
 
@@ -48,7 +56,8 @@ export class DesktopLink {
   constructor(host: DesktopHost) {
     this.host = host;
     this.controller = new DesktopMochiController({
-      flyOut: async (anywhere) => (await Bridge.desktopFlyOut(anywhere)) ?? false,
+      flyOut: async (anywhere) =>
+        (await Bridge.desktopFlyOut(anywhere)) ?? false,
       flyHome: async (forget) => (await Bridge.desktopFlyHome(forget)) ?? true,
       setAway: (away) => {
         State.mochiOnDesktop = away;
@@ -87,13 +96,23 @@ export class DesktopLink {
     this.mode = info.mode;
     this.controller.enabled = info.onDesktop;
 
-    await onEvent<{ from: "island" | "desktop"; home: boolean; context: WindowContext | null }>(
-      DESKTOP_EVENTS.dropped,
-      (e) => this.onDropped(e.from, e.home, e.context),
+    await onEvent<{
+      from: "island" | "desktop";
+      home: boolean;
+      context: WindowContext | null;
+    }>(DESKTOP_EVENTS.dropped, (e) =>
+      this.onDropped(e.from, e.home, e.context),
     );
-    await onEvent<null>(DESKTOP_EVENTS.home, () => void this.controller.flyHome());
-    await onEvent<null>(DESKTOP_EVENTS.wardrobe, () => this.host.wardrobeFromDesktop());
-    await onEvent<null>(DESKTOP_EVENTS.dizzy, () => this.host.dizzyFromDesktop());
+    await onEvent<null>(
+      DESKTOP_EVENTS.home,
+      () => void this.controller.flyHome(),
+    );
+    await onEvent<null>(DESKTOP_EVENTS.wardrobe, () =>
+      this.host.wardrobeFromDesktop(),
+    );
+    await onEvent<null>(DESKTOP_EVENTS.dizzy, () =>
+      this.host.dizzyFromDesktop(),
+    );
     // The window's page (re)loaded: it knows nothing yet.
     await onEvent<null>(DESKTOP_EVENTS.ready, () => {
       this.pushed = "";
@@ -122,7 +141,12 @@ export class DesktopLink {
 
   /** Whether Mochi can be picked up from the island right now. */
   canPickUp(): boolean {
-    return this.supported && !State.paused && !State.mochiOnDesktop && this.controller.phase === "home";
+    return (
+      this.supported &&
+      !State.paused &&
+      !State.mochiOnDesktop &&
+      this.controller.phase === "home"
+    );
   }
 
   /** (x, y): the pointer, island-window coordinates. */
@@ -159,12 +183,19 @@ export class DesktopLink {
     void Bridge.desktopCarryEnd(x, y);
   }
 
-  private onDropped(from: "island" | "desktop", home: boolean, context: WindowContext | null) {
+  private onDropped(
+    from: "island" | "desktop",
+    home: boolean,
+    context: WindowContext | null,
+  ) {
     if (context) {
       // Rust flies him back to his spot; the window goes to the chat (DesktopMochi.swift).
       State.windowContext = context;
       Sound.play("approve");
-      void emitToWindow(WINDOW, DESKTOP_EVENTS.emote, { emote: "happy", duration: 0.6 });
+      void emitToWindow(WINDOW, DESKTOP_EVENTS.emote, {
+        emote: "happy",
+        duration: 0.6,
+      });
       this.host.askAboutWindow();
     } else if (from === "island") {
       this.carrying = false;
@@ -191,7 +222,9 @@ export class DesktopLink {
   private push() {
     const snapshot: DesktopSnapshot = {
       state: State.effectiveState,
-      outfit: State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.mochiOutfit)),
+      outfit:
+        State.wardrobePreview ??
+        this.seasons.get(parseOutfit(State.settings.mochiOutfit)),
       soundEnabled: State.settings.soundEnabled,
       soundVolume: State.settings.soundVolume,
       moodTarget: this.moodTarget,

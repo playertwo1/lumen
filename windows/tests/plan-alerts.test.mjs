@@ -20,10 +20,21 @@ const NOW = Date.UTC(2026, 10, 24, 15, 0, 0);
 const RESET_5H = NOW + 3 * 3600_000;
 const RESET_7D = NOW + 5 * 86_400_000;
 
-function makeUsage(fiveUsedPct, sevenUsedPct, reset5 = RESET_5H, reset7 = RESET_7D) {
+function makeUsage(
+  fiveUsedPct,
+  sevenUsedPct,
+  reset5 = RESET_5H,
+  reset7 = RESET_7D,
+) {
   return {
-    fiveHour: fiveUsedPct == null ? undefined : { usedPct: fiveUsedPct, resetsAt: reset5 },
-    sevenDay: sevenUsedPct == null ? undefined : { usedPct: sevenUsedPct, resetsAt: reset7 },
+    fiveHour:
+      fiveUsedPct == null
+        ? undefined
+        : { usedPct: fiveUsedPct, resetsAt: reset5 },
+    sevenDay:
+      sevenUsedPct == null
+        ? undefined
+        : { usedPct: sevenUsedPct, resetsAt: reset7 },
     updatedAt: NOW,
   };
 }
@@ -50,10 +61,18 @@ test("patamares de cota restante (50, 40, 30, 20, 10) e cores crescentes de urg�
   assert.equal(quotaThresholdForRemaining(0), 10);
   assert.equal(quotaThresholdForRemaining(Number.NaN), null);
 
-  const styles = [...QUOTA_THRESHOLDS_ASC].reverse().map((t) => quotaThresholdStyle(t));
-  assert.deepEqual(styles.map((s) => s.level), [1, 2, 3, 4, 5]);
+  const styles = [...QUOTA_THRESHOLDS_ASC]
+    .reverse()
+    .map((t) => quotaThresholdStyle(t));
+  assert.deepEqual(
+    styles.map((s) => s.level),
+    [1, 2, 3, 4, 5],
+  );
   assert.equal(new Set(styles.map((s) => s.color)).size, 5);
-  assert.deepEqual(styles.map((s) => s.urgent), [false, false, false, true, true]);
+  assert.deepEqual(
+    styles.map((s) => s.urgent),
+    [false, false, false, true, true],
+  );
 });
 
 test("rastreia 5h e semana separadamente para Claude, Codex e Antigravity", () => {
@@ -96,11 +115,19 @@ test("evita repetição no mesmo ciclo e emite apenas o patamar mais urgente em 
   assert.equal(first[0].remainingPct, 15);
 
   // Oscilação leve no resetsAt (+45 s) e restante 18% não dispara novamente.
-  const repeat = tracker.evaluate("codex", makeUsage(82, null, RESET_5H + 45_000), NOW);
+  const repeat = tracker.evaluate(
+    "codex",
+    makeUsage(82, null, RESET_5H + 45_000),
+    NOW,
+  );
   assert.equal(repeat.length, 0);
 
   // Ao cruzar para 9% restantes (91% usado), dispara o patamar crítico de 10%.
-  const critical = tracker.evaluate("codex", makeUsage(91, null, RESET_5H + 45_000), NOW);
+  const critical = tracker.evaluate(
+    "codex",
+    makeUsage(91, null, RESET_5H + 45_000),
+    NOW,
+  );
   assert.equal(critical.length, 1);
   assert.equal(critical[0].threshold, 10);
   assert.equal(critical[0].style.level, 5);
@@ -110,10 +137,16 @@ test("evita repetição no mesmo ciclo e emite apenas o patamar mais urgente em 
 test("reinicia o histórico quando a janela expira ou muda de ciclo de reset", () => {
   const tracker = new PlanThresholdTracker();
 
-  assert.equal(tracker.evaluate("claude", makeUsage(90, null, RESET_5H), NOW).length, 1);
+  assert.equal(
+    tracker.evaluate("claude", makeUsage(90, null, RESET_5H), NOW).length,
+    1,
+  );
 
   // Janela expirada (resetsAt <= now) zera estado e não dispara.
-  assert.equal(tracker.evaluate("claude", makeUsage(90, null, NOW - 1000), NOW).length, 0);
+  assert.equal(
+    tracker.evaluate("claude", makeUsage(90, null, NOW - 1000), NOW).length,
+    0,
+  );
 
   // Novo ciclo de reset permite alertar novamente a partir de 50%.
   const nextReset = RESET_5H + 5 * 3600_000;
@@ -157,14 +190,20 @@ test("evaluateAndDispatchPlanAlerts envia para ilha e Windows Toast e respeita p
 
   // Desligado nas configurações: não dispara sink nem toast.
   State.settings.planThresholdAlerts = false;
-  assert.equal(evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length, 0);
+  assert.equal(
+    evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length,
+    0,
+  );
   assert.equal(delivered.length, 1);
   assert.equal(sent("plan_alert_toast_show").length, 1);
 
   // Pausado: também suprime.
   State.settings.planThresholdAlerts = true;
   State.paused = true;
-  assert.equal(evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length, 0);
+  assert.equal(
+    evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length,
+    0,
+  );
   assert.equal(delivered.length, 1);
   assert.equal(sent("plan_alert_toast_show").length, 1);
 });

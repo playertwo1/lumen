@@ -2,7 +2,14 @@
 // Mirrors IslandRootView.swift + IslandWindowController.swift.
 
 import { Tracked, Spring, clamp } from "../core/anim";
-import { Bridge, IS_TAURI, TasksBridge, onDragDrop, type DragDropPayload, type VitalsReading } from "../core/bridge";
+import {
+  Bridge,
+  IS_TAURI,
+  TasksBridge,
+  onDragDrop,
+  type DragDropPayload,
+  type VitalsReading,
+} from "../core/bridge";
 import {
   compactCenter,
   effectiveMailUnread,
@@ -11,14 +18,33 @@ import {
   type CompactNotice,
 } from "../core/compact";
 import {
-  CLOSED_BOT_D, CLOSED_H, closedContent, closedIsland, closedWidth, type ClosedContent,
+  CLOSED_BOT_D,
+  CLOSED_H,
+  closedContent,
+  closedIsland,
+  closedWidth,
+  type ClosedContent,
 } from "../core/closed";
 import {
-  COMPACT_W, EXPANDED_CORNER, EXPANDED_W, NOTCH_H, NOTCH_W, PANEL_H, PANEL_W,
-  ROUNDED_CORNER, VIEW_LAYOUTS, botGlowColor, botGlowOpacity, botPosition, chatPromptHeight,
-  compactWidth, islandSize,
+  COMPACT_W,
+  EXPANDED_CORNER,
+  EXPANDED_W,
+  NOTCH_H,
+  NOTCH_W,
+  PANEL_H,
+  PANEL_W,
+  ROUNDED_CORNER,
+  VIEW_LAYOUTS,
+  botGlowColor,
+  botGlowOpacity,
+  botPosition,
+  chatPromptHeight,
+  compactWidth,
+  islandSize,
   QUESTION_PICKER_H,
-  type BotEmoteName, type IslandMode, type IslandViewName,
+  type BotEmoteName,
+  type IslandMode,
+  type IslandViewName,
 } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State, type AgentTask } from "../core/state";
@@ -27,12 +53,27 @@ import { popAllowed } from "../core/music";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
-import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
+import {
+  BotEngine,
+  hexToRGB,
+  keepsCharacterPalette,
+} from "../lumen/compass-engine";
 import { CALM, type MochiMood } from "../mochi/mood";
-import { describeVitals, isVitalsHover, moodFromVitals, pluggedInWhileLow, shouldReadVitals } from "../mochi/vitals";
+import {
+  describeVitals,
+  isVitalsHover,
+  moodFromVitals,
+  pluggedInWhileLow,
+  shouldReadVitals,
+} from "../mochi/vitals";
 import { currentWorkTired, rememberIdle } from "../mochi/work-streak";
 import { Greeting } from "../mochi/greeting";
-import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import {
+  createMiniBot,
+  pruneMiniBots,
+  syncMiniBotStates,
+  tickMiniBots,
+} from "../mochi/minibots";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
 import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
@@ -40,16 +81,37 @@ import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
 import { language, N_, t, tl } from "../i18n/i18n";
 import {
-  claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen,
-  refreshAgyPlanUsage, refreshCodexPlanUsage,
+  claudeCompactPillVisible,
+  closePlanCard,
+  openPlanColor,
+  planCardOpen,
+  refreshAgyPlanUsage,
+  refreshCodexPlanUsage,
 } from "../views/usage";
-import { buildHeader, buildViews, type ViewActions, type ViewHost, type ViewRegistry } from "../views/views";
+import {
+  buildHeader,
+  buildViews,
+  type ViewActions,
+  type ViewHost,
+  type ViewRegistry,
+} from "../views/views";
 import { h, informativeCanvas, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
-import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
-import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
+import {
+  buildSessionDropList,
+  type SessionDropList,
+} from "../views/session-drop";
+import {
+  DROP_TEXT_RIGHT_WITH_LIST,
+  dropTargetAt,
+  dropTargets,
+} from "../core/launch";
 import { IslandStateMachine } from "./fsm";
-import { setActiveTaskReminder, type TaskReminderPayload, type TodoItem } from "../core/tasks";
+import {
+  setActiveTaskReminder,
+  type TaskReminderPayload,
+  type TodoItem,
+} from "../core/tasks";
 import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
@@ -80,7 +142,8 @@ const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 /** The window a session runs in; sessions from the Claude desktop app live there, not in a terminal. */
 function openSessionWindow(task: AgentTask | null | undefined) {
   if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
-  else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null);
+  else
+    void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null);
 }
 
 /** Extra canvas on each side of Mochi, for the witch hat's brim and the Santa hat's tip. */
@@ -99,12 +162,17 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
 ]);
 
 /** The three views the drop sequence owns; leaving them stops the engine. */
-const UPLOAD_VIEWS: ReadonlySet<IslandViewName> = new Set(["upload", "uploading", "choose"]);
+const UPLOAD_VIEWS: ReadonlySet<IslandViewName> = new Set([
+  "upload",
+  "uploading",
+  "choose",
+]);
 
 /** Seconds between the drop and the moment the progress bar starts filling. */
 const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
 
-const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
+const modeOrder = (m: IslandMode) =>
+  m === "hidden" ? 0 : m === "compact" ? 1 : 2;
 
 const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   overview: N_("Overview"),
@@ -362,9 +430,14 @@ export class Island {
         // after looking at another pill brings the card up again.
         const req = State.pendingApproval;
         const task = State.focusTask;
-        if (req?.pillId === id) this.setView(req.questions ? "question" : "approval");
+        if (req?.pillId === id)
+          this.setView(req.questions ? "question" : "approval");
         // Settings → General → Clicking an agent opens its window.
-        else if (State.settings.clickOpensWindow && task && (task.sessionId || task.id === CLAUDE_DESKTOP_ID)) {
+        else if (
+          State.settings.clickOpensWindow &&
+          task &&
+          (task.sessionId || task.id === CLAUDE_DESKTOP_ID)
+        ) {
           openSessionWindow(task);
         }
       },
@@ -396,7 +469,8 @@ export class Island {
           );
         } else if (task.id === "integration_n8n") void Bridge.openN8n();
         // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
-        else if (task.id === "integration_whatsapp") void Bridge.whatsappOpenApp();
+        else if (task.id === "integration_whatsapp")
+          void Bridge.whatsappOpenApp();
         else if (task.id === "integration_gitea") void Bridge.openGitea();
         else if (MUSIC_IDS.includes(task.id)) void Bridge.spotifyOpen();
         else if (urls[task.id]) void Bridge.openUrl(urls[task.id]);
@@ -409,7 +483,12 @@ export class Island {
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
         const effective =
-          d === "always" && !(req.coucouKind === "mochi_tool" && req.allowAlways === true && req.mochiRisk !== "high")
+          d === "always" &&
+          !(
+            req.coucouKind === "mochi_tool" &&
+            req.allowAlways === true &&
+            req.mochiRisk !== "high"
+          )
             ? "allow"
             : d;
         Sound.play(effective === "deny" ? "blip" : "approve");
@@ -471,7 +550,8 @@ export class Island {
       keyboard: (on) => {
         // The chat and launch views manage the keyboard on their own.
         if (on) void Bridge.focusWindow(true);
-        else if (!TYPING_VIEWS.has(State.view) && State.mode === "expanded") void Bridge.focusWindow(false);
+        else if (!TYPING_VIEWS.has(State.view) && State.mode === "expanded")
+          void Bridge.focusWindow(false);
       },
       launched: () => {
         Sound.play("send");
@@ -490,7 +570,12 @@ export class Island {
           this.fsm.cancelTimers();
         } else {
           this.fsm.pinned = State.isPinned || State.pendingApproval != null;
-          if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
+          if (
+            !this.fsm.pinned &&
+            !this.wasInIsland &&
+            this.fsm.state === "home"
+          )
+            this.fsm.mouseLeft();
         }
       },
     };
@@ -501,16 +586,30 @@ export class Island {
     this.wakeStrip = h("div", { id: "wake-strip" });
     this.closedDot = h("span", { class: "dot" });
     this.closedText = h("span", { class: "text" });
-    this.closedEl = h("div", { id: "island-closed" }, this.closedDot, this.closedText);
+    this.closedEl = h(
+      "div",
+      { id: "island-closed" },
+      this.closedDot,
+      this.closedText,
+    );
     this.botGlow = h("div", { id: "bot-glow" });
-    this.botCanvas = informativeCanvas(tl("Lumen companion"), { id: "bot-canvas" });
-    this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), { id: "greeting-canvas" });
+    this.botCanvas = informativeCanvas(tl("Lumen companion"), {
+      id: "bot-canvas",
+    });
+    this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), {
+      id: "greeting-canvas",
+    });
     this.miniGrid = h("div", { id: "mini-grid" });
     this.clockEl = h("div", { id: "island-clock" });
     this.countdown = h("div", { id: "countdown" });
     this.vitalsDot = h("span", { class: "dot" });
     this.vitalsText = h("span", {});
-    this.vitalsLine = h("div", { id: "vitals-line" }, this.vitalsDot, this.vitalsText);
+    this.vitalsLine = h(
+      "div",
+      { id: "vitals-line" },
+      this.vitalsDot,
+      this.vitalsText,
+    );
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -531,7 +630,10 @@ export class Island {
       this.compactPlanLabel,
     );
     this.compactCenterDot = h("span", { class: "compact-center-dot" });
-    this.compactCenterNote = h("span", { class: "compact-center-note", text: "♪" });
+    this.compactCenterNote = h("span", {
+      class: "compact-center-note",
+      text: "♪",
+    });
     this.compactCenterText = h("span", { class: "compact-center-text" });
     this.compactCenterChevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
     this.compactCenterChevron.classList.add("compact-center-chevron");
@@ -561,7 +663,10 @@ export class Island {
     this.viewsEl = h("main", { id: "views" });
     this.header = buildHeader(actions, this.viewsEl);
     this.views = buildViews(actions, () => this.animateGeometry(false));
-    this.viewHeading = h("h1", { class: "sr-only", text: t(ISLAND_VIEW_TITLES[State.view]) });
+    this.viewHeading = h("h1", {
+      class: "sr-only",
+      text: t(ISLAND_VIEW_TITLES[State.view]),
+    });
     this.viewsEl.append(this.viewHeading);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
@@ -571,7 +676,11 @@ export class Island {
       ask: () => {
         if (!State.droppedFileReady) return;
         State.promptContext = State.droppedFile
-          ? { kind: "file", name: State.droppedFile.name, path: State.droppedFile.path }
+          ? {
+              kind: "file",
+              name: State.droppedFile.name,
+              path: State.droppedFile.path,
+            }
           : null;
         this.setView("prompt");
       },
@@ -699,7 +808,11 @@ export class Island {
 
   /** True while the drop sequence owns the island body. */
   private get uploadActive(): boolean {
-    return State.mode === "expanded" && UploadSeq.isActive && UPLOAD_VIEWS.has(State.view);
+    return (
+      State.mode === "expanded" &&
+      UploadSeq.isActive &&
+      UPLOAD_VIEWS.has(State.view)
+    );
   }
 
   /** Navigating out of the drop flow ends the sequence, as on macOS. */
@@ -726,11 +839,13 @@ export class Island {
     State.lastActivity = performance.now();
     this.fsm.userInteracted();
     const s = State.settings;
-    const pillEnabled = provider === "agy"
-      ? s.showAntigravityPlanInNotch
-      : provider === "codex"
-        ? s.showCodexPlanInNotch
-        : s.planRelayInstalled && (s.showPlanInNotch || s.showPlanInCompactIsland);
+    const pillEnabled =
+      provider === "agy"
+        ? s.showAntigravityPlanInNotch
+        : provider === "codex"
+          ? s.showCodexPlanInNotch
+          : s.planRelayInstalled &&
+            (s.showPlanInNotch || s.showPlanInCompactIsland);
 
     if (pillEnabled) {
       State.planDetailIsCodex = provider === "codex";
@@ -744,11 +859,12 @@ export class Island {
       return;
     }
 
-    const fallbackPill = provider === "codex"
-      ? "agent_codex"
-      : provider === "agy"
-        ? "agent_antigravity"
-        : "integration_claude";
+    const fallbackPill =
+      provider === "codex"
+        ? "agent_codex"
+        : provider === "agy"
+          ? "agent_antigravity"
+          : "integration_claude";
     if (State.tasks.some((task) => task.id === fallbackPill)) {
       State.setFocus(fallbackPill);
     }
@@ -816,7 +932,14 @@ export class Island {
 
   /** A new Coucou waits and Mochi has nothing else to say (he is blue). */
   private updateHintOn(): boolean {
-    return !State.paused && showsUpdateHint(Updates.waiting(), State.effectiveState, State.pendingApproval != null);
+    return (
+      !State.paused &&
+      showsUpdateHint(
+        Updates.waiting(),
+        State.effectiveState,
+        State.pendingApproval != null,
+      )
+    );
   }
 
   /**
@@ -847,8 +970,13 @@ export class Island {
   toggleWardrobe() {
     if (State.paused || State.mode === "hidden") return;
     // The greeting and the drop sequence draw a Mochi of their own.
-    if (State.mode === "expanded" && (State.view === "greeting" || this.uploadActive)) return;
-    if (State.mode === "expanded" && State.view === "wardrobe") this.setView(State.defaultView());
+    if (
+      State.mode === "expanded" &&
+      (State.view === "greeting" || this.uploadActive)
+    )
+      return;
+    if (State.mode === "expanded" && State.view === "wardrobe")
+      this.setView(State.defaultView());
     else this.setView("wardrobe");
   }
 
@@ -889,7 +1017,9 @@ export class Island {
   }
 
   noteCreated() {
-    const compass = this.engine as BotEngine & { triggerNoteWrite?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerNoteWrite?: (duration?: number) => void;
+    };
     if (compass.triggerNoteWrite) compass.triggerNoteWrite();
     else this.engine.triggerEmote("happy", 1.2);
     this.pushCompactNotice("Nota salva", "#34D399");
@@ -900,7 +1030,9 @@ export class Island {
     this.activeTaskReminderId = payload.id;
     setActiveTaskReminder(payload);
     this.alert("taskReminder");
-    const compass = this.engine as BotEngine & { triggerTaskReminder?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerTaskReminder?: (duration?: number) => void;
+    };
     if (compass.triggerTaskReminder) compass.triggerTaskReminder();
     else this.engine.triggerEmote("happy", 1.5);
     this.ensureRunning();
@@ -918,7 +1050,9 @@ export class Island {
   }
 
   taskSnoozed() {
-    const compass = this.engine as BotEngine & { triggerTaskSnooze?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerTaskSnooze?: (duration?: number) => void;
+    };
     if (compass.triggerTaskSnooze) compass.triggerTaskSnooze();
     else this.engine.triggerEmote("happy", 1.1);
     this.pushCompactNotice("Lembrete adiado 10m", "#F5A524");
@@ -926,7 +1060,9 @@ export class Island {
   }
 
   taskCompleted() {
-    const compass = this.engine as BotEngine & { triggerTaskCheck?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerTaskCheck?: (duration?: number) => void;
+    };
     if (compass.triggerTaskCheck) compass.triggerTaskCheck();
     else this.engine.triggerEmote("happy", 1.2);
     Sound.play("approve");
@@ -935,7 +1071,9 @@ export class Island {
   }
 
   mailInboxSummarized() {
-    const compass = this.engine as BotEngine & { triggerMailInboxSummary?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerMailInboxSummary?: (duration?: number) => void;
+    };
     if (compass.triggerMailInboxSummary) compass.triggerMailInboxSummary();
     else this.engine.triggerEmote("happy", 1.4);
     this.pushCompactNotice("Resumo de e-mails pronto", "#38BDF8", {
@@ -946,14 +1084,18 @@ export class Island {
   }
 
   taskSyncState(state: "saved" | "synced") {
-    const compass = this.engine as BotEngine & { triggerTaskSync?: (state: "saved" | "synced", duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerTaskSync?: (state: "saved" | "synced", duration?: number) => void;
+    };
     if (compass.triggerTaskSync) compass.triggerTaskSync(state);
     else this.engine.triggerEmote(state === "synced" ? "happy" : "wink", 1.2);
     this.ensureRunning();
   }
 
   cloudBackup() {
-    const compass = this.engine as BotEngine & { triggerCloudBackup?: (duration?: number) => void };
+    const compass = this.engine as BotEngine & {
+      triggerCloudBackup?: (duration?: number) => void;
+    };
     if (compass.triggerCloudBackup) compass.triggerCloudBackup();
     else this.engine.triggerEmote("happy", 1.4);
     this.pushCompactNotice("Backup concluído", "#38BDF8");
@@ -988,9 +1130,17 @@ export class Island {
       this.silentReveal = false;
     }
     if (abriu) return;
-    const minutes = Math.max(1, Math.ceil((event.startMs - Date.now()) / 60_000));
+    const minutes = Math.max(
+      1,
+      Math.ceil((event.startMs - Date.now()) / 60_000),
+    );
     if (State.mode === "hidden") this.revealSilently();
-    this.pushCompactNotice(`Em ${minutes} min · ${event.title}`, "#F5A524", { kind: "view", view: "agenda" }, 12_000);
+    this.pushCompactNotice(
+      `Em ${minutes} min · ${event.title}`,
+      "#F5A524",
+      { kind: "view", view: "agenda" },
+      12_000,
+    );
     this.ensureRunning();
   }
 
@@ -1037,7 +1187,8 @@ export class Island {
     ttlMs = 7000,
     urgent = false,
   ) {
-    if (this.compactNoticeTimer != null) window.clearTimeout(this.compactNoticeTimer);
+    if (this.compactNoticeTimer != null)
+      window.clearTimeout(this.compactNoticeTimer);
     this.activePlanAlert = null;
     this.compactNotice = {
       text,
@@ -1096,7 +1247,9 @@ export class Island {
   flyOutOrHome() {
     // The greeting and the drop sequence draw a Mochi of their own: he stays
     // for them, as he does for a drag (canDragOut).
-    const busy = State.mode === "expanded" && (State.view === "greeting" || this.uploadActive);
+    const busy =
+      State.mode === "expanded" &&
+      (State.view === "greeting" || this.uploadActive);
     if (busy && !State.mochiOnDesktop) return;
     this.desktop.flyOutOrHome();
   }
@@ -1109,7 +1262,8 @@ export class Island {
   // ── File drop ───────────────────────────────────────────────────────────────
 
   private onDragDrop(e: DragDropPayload) {
-    if (e.type !== "over") void Bridge.log(`drag ${e.type} ${e.paths?.length ?? 0} file(s)`);
+    if (e.type !== "over")
+      void Bridge.log(`drag ${e.type} ${e.paths?.length ?? 0} file(s)`);
     if (State.paused) return;
     if (this.dragLeaveTimer != null && e.type !== "leave") {
       window.clearTimeout(this.dragLeaveTimer);
@@ -1120,7 +1274,10 @@ export class Island {
     if (e.position && e.type !== "leave") {
       const dpr = window.devicePixelRatio || 1;
       const rect = this.islandRect();
-      this.updateDropTarget(e.position.x / dpr - rect.x, e.position.y / dpr - rect.y);
+      this.updateDropTarget(
+        e.position.x / dpr - rect.x,
+        e.position.y / dpr - rect.y,
+      );
     }
     switch (e.type) {
       case "enter":
@@ -1143,7 +1300,8 @@ export class Island {
         // if the drop occurred outside or the drag was aborted.
         UploadSeq.exitZone();
         State.notify();
-        if (this.dragLeaveTimer != null) window.clearTimeout(this.dragLeaveTimer);
+        if (this.dragLeaveTimer != null)
+          window.clearTimeout(this.dragLeaveTimer);
         this.dragLeaveTimer = window.setTimeout(() => {
           this.dragLeaveTimer = null;
           if (!State.fileDragOver && State.view === "upload") {
@@ -1179,7 +1337,10 @@ export class Island {
 
   /** The session pill under the pointer on the drop card (island points), if any. */
   private updateDropTarget(x: number, y: number) {
-    const targets = State.view === "upload" && State.fileDragOver && !UploadSeq.dropped ? dropTargets(State.tasks) : [];
+    const targets =
+      State.view === "upload" && State.fileDragOver && !UploadSeq.dropped
+        ? dropTargets(State.tasks)
+        : [];
     const i = targets.length > 0 ? dropTargetAt(x, y, targets.length) : null;
     State.dropSessionTarget = i == null ? null : targets[i].id;
   }
@@ -1197,7 +1358,11 @@ export class Island {
     this.collapse();
     if (!task?.sessionId) return;
     void Bridge.log(`drop: ${paths.length} file(s) into ${task.name}`);
-    void Bridge.dropIntoSession(task.sessionId, task.sessionCwd ?? null, paths).then((outcome) => {
+    void Bridge.dropIntoSession(
+      task.sessionId,
+      task.sessionCwd ?? null,
+      paths,
+    ).then((outcome) => {
       if (outcome === "pasted") {
         Sound.play("send");
         this.engine.triggerEmote("happy");
@@ -1205,7 +1370,12 @@ export class Island {
       }
       Sound.play("error");
       if (outcome !== "copied") return;
-      this.showNote(t("Copied: paste it into the session's terminal."), 4000, "alert", () => this.collapse());
+      this.showNote(
+        t("Copied: paste it into the session's terminal."),
+        4000,
+        "alert",
+        () => this.collapse(),
+      );
     });
   }
 
@@ -1241,7 +1411,11 @@ export class Island {
         if (State.droppedFile?.path !== path) return;
         State.droppedFile = { name: file.name, path: file.path };
         State.droppedFileReady = true;
-        State.promptContext = { kind: "file", name: file.name, path: file.path };
+        State.promptContext = {
+          kind: "file",
+          name: file.name,
+          path: file.path,
+        };
         State.notify();
       })
       .catch((err) => {
@@ -1249,7 +1423,9 @@ export class Island {
         State.droppedFileReady = false;
         UploadSeq.deactivate();
         this.engine.animateMorph(0);
-        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () => this.setView(State.defaultView()));
+        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
+          this.setView(State.defaultView()),
+        );
         Sound.play("error");
       });
   }
@@ -1277,7 +1453,9 @@ export class Island {
       State.noteMessage = String(err).replace(/^Error:\s*/, "");
       Sound.play("error");
     }
-    this.showNote(State.noteMessage, 2400, "view", () => this.setView(State.defaultView()));
+    this.showNote(State.noteMessage, 2400, "view", () =>
+      this.setView(State.defaultView()),
+    );
   }
 
   /**
@@ -1285,7 +1463,12 @@ export class Island {
    * cancels the older one, and a note replaced by another view is left alone
    * (closing it would reopen a folded island or replace a view opened since).
    */
-  private showNote(message: string, ms: number, how: "alert" | "view", close: () => void) {
+  private showNote(
+    message: string,
+    ms: number,
+    how: "alert" | "view",
+    close: () => void,
+  ) {
     State.noteMessage = message;
     if (how === "alert") this.alert("note");
     else this.setView("note");
@@ -1337,26 +1520,34 @@ export class Island {
 
   private getCompactCenterItem(now = new Date()): CompactCenterItem | null {
     const track = Spotify.state.track;
-    const mail = State.tasks.some((t) => t.id === MAIL_ID) && State.isKept(MAIL_ID)
-      ? State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined
-      : undefined;
+    const mail =
+      State.tasks.some((t) => t.id === MAIL_ID) && State.isKept(MAIL_ID)
+        ? (State.integrations[MAIL_ID]?.data as
+            | Partial<MailCardData>
+            | undefined)
+        : undefined;
     const rawMailUnread = typeof mail?.unread === "number" ? mail.unread : 0;
-    const mailUnread = effectiveMailUnread(rawMailUnread, State.mailUnreadDismissedAt);
+    const mailUnread = effectiveMailUnread(
+      rawMailUnread,
+      State.mailUnreadDismissedAt,
+    );
     const pending = State.pendingApproval
       ? {
           pillName:
             State.pendingApproval.coucouKind === "mochi_tool"
               ? "Lumen"
-              : State.tasks.find((t) => t.id === State.pendingApproval?.pillId)?.name,
+              : State.tasks.find((t) => t.id === State.pendingApproval?.pillId)
+                  ?.name,
           questions: State.pendingApproval.questions,
         }
       : null;
-    const wa = WhatsApp.view.on
-      && WhatsApp.view.link.state === "connected"
-      && State.settings.activeIntegrations.includes(WHATSAPP_ID)
-      && State.tasks.some((t) => t.id === WHATSAPP_ID)
-      ? WhatsApp.view
-      : null;
+    const wa =
+      WhatsApp.view.on &&
+      WhatsApp.view.link.state === "connected" &&
+      State.settings.activeIntegrations.includes(WHATSAPP_ID) &&
+      State.tasks.some((t) => t.id === WHATSAPP_ID)
+        ? WhatsApp.view
+        : null;
     return compactCenter({
       now,
       pendingApproval: pending,
@@ -1364,9 +1555,15 @@ export class Island {
       whatsapp: wa,
       mailUnread,
       todos: this.compactTodos,
-      music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
+      music:
+        State.spotifyPlaying && track
+          ? { title: track.title, artist: track.artist }
+          : null,
       event: IlhaInfo.compactLine(now.getTime()),
-      weather: IlhaInfo.weatherOn && IlhaInfo.weather ? weatherLine(IlhaInfo.weather, now.getTime()) : null,
+      weather:
+        IlhaInfo.weatherOn && IlhaInfo.weather
+          ? weatherLine(IlhaInfo.weather, now.getTime())
+          : null,
     });
   }
 
@@ -1440,12 +1637,16 @@ export class Island {
 
   /** Without Rust (a browser on a dev server) there is no display to ask: the viewport stands in. */
   private fallbackPainelSize(): { w: number; h: number } {
-    return bigShape({ width: window.innerWidth || PANEL_W, height: window.innerHeight || PANEL_H });
+    return bigShape({
+      width: window.innerWidth || PANEL_W,
+      height: window.innerHeight || PANEL_H,
+    });
   }
 
   /** Click on the character of an open island: grow into the big panel, or shrink back. */
   async togglePainel() {
-    if (State.mode === "expanded" && State.view === "painel") this.closePainel();
+    if (State.mode === "expanded" && State.view === "painel")
+      this.closePainel();
     else await this.openPainel();
   }
 
@@ -1455,7 +1656,13 @@ export class Island {
    * drop sequence draw a Mochi of their own.
    */
   async openPainel() {
-    if (State.mode !== "expanded" || State.view === "greeting" || State.view === "painel" || this.uploadActive) return;
+    if (
+      State.mode !== "expanded" ||
+      State.view === "greeting" ||
+      State.view === "painel" ||
+      this.uploadActive
+    )
+      return;
     Sound.resume();
     // Reopening within PAINEL_SHRINK_MS of a close: the shrink timer must not fire while Rust grows the window.
     if (this.painelRestoreTimer != null) {
@@ -1475,7 +1682,9 @@ export class Island {
       return;
     }
     this.windowBig = grown.ok;
-    this.painelSize = grown.ok ? { w: grown.value.width, h: grown.value.height } : this.fallbackPainelSize();
+    this.painelSize = grown.ok
+      ? { w: grown.value.width, h: grown.value.height }
+      : this.fallbackPainelSize();
     if (this.painelRestoreTimer != null) {
       window.clearTimeout(this.painelRestoreTimer);
       this.painelRestoreTimer = null;
@@ -1498,7 +1707,8 @@ export class Island {
     // Como na referência de movimento: o corpo encolhe direto até o notch (a janela volta ao tamanho
     // depois da animação, ver syncPainelWindow). Um cartão à espera só é dobrado, nunca descartado.
     this.painelPinned = false;
-    this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.fsm.pinned =
+      State.isPinned || State.pendingApproval != null || this.holdingOpen;
     this.collapse();
     State.view = State.defaultView();
   }
@@ -1512,7 +1722,8 @@ export class Island {
     if (State.mode !== "expanded" || State.view !== "painel") return;
     State.lastActivity = performance.now();
     this.painelPinned = false;
-    this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.fsm.pinned =
+      State.isPinned || State.pendingApproval != null || this.holdingOpen;
     this.fsm.forceHome();
     this.expand("prompt");
   }
@@ -1547,13 +1758,23 @@ export class Island {
     }
     if (this.painelPinned) {
       this.painelPinned = false;
-      this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
-      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
+      this.fsm.pinned =
+        State.isPinned || State.pendingApproval != null || this.holdingOpen;
+      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home")
+        this.fsm.mouseLeft();
     }
-    if (this.windowBig && this.painelRestoreTimer == null && !this.painelOpening) {
+    if (
+      this.windowBig &&
+      this.painelRestoreTimer == null &&
+      !this.painelOpening
+    ) {
       this.painelRestoreTimer = window.setTimeout(() => {
         this.painelRestoreTimer = null;
-        if (this.painelOpening || (State.mode === "expanded" && State.view === "painel")) return;
+        if (
+          this.painelOpening ||
+          (State.mode === "expanded" && State.view === "painel")
+        )
+          return;
         this.windowBig = false;
         void PainelBridge.collapse();
       }, PAINEL_SHRINK_MS);
@@ -1565,7 +1786,8 @@ export class Island {
       return { w: this.closedW, h: CLOSED_H, r: 10 };
     }
     if (State.mode === "compact") {
-      const hasCenter = this.getCompactCenterItem() != null || State.settings.showClock;
+      const hasCenter =
+        this.getCompactCenterItem() != null || State.settings.showClock;
       const otherCount = State.otherTasks.slice(0, 4).length;
       const hasPlanGauge = claudeCompactPillVisible();
       return {
@@ -1579,10 +1801,19 @@ export class Island {
       return { w: big.w, h: big.h, r: PAINEL_CORNER };
     }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
-    if (State.mode === "expanded" && State.view === "question" && State.pendingApproval?.questions) {
+    if (
+      State.mode === "expanded" &&
+      State.view === "question" &&
+      State.pendingApproval?.questions
+    ) {
       h = QUESTION_PICKER_H;
     }
-    if (State.mode === "expanded" && State.view === "overview" && State.focusTask?.id === MAIL_ID && !planCardOpen()) {
+    if (
+      State.mode === "expanded" &&
+      State.view === "overview" &&
+      State.focusTask?.id === MAIL_ID &&
+      !planCardOpen()
+    ) {
       h = 260;
     }
     const r = State.mode === "expanded" ? EXPANDED_CORNER : ROUNDED_CORNER;
@@ -1647,7 +1878,11 @@ export class Island {
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
     const rect = { x: (viewportW - w) / 2, y: 0, w, h: hh };
     const p = this.pushedRect;
-    if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5) {
+    if (
+      Math.abs(p.x - rect.x) > 0.5 ||
+      Math.abs(p.w - rect.w) > 0.5 ||
+      Math.abs(p.h - rect.h) > 0.5
+    ) {
       this.pushedRect = rect;
       void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
     }
@@ -1696,22 +1931,32 @@ export class Island {
   private scheduleClosedLife() {
     if (this.closedLife != null) window.clearTimeout(this.closedLife);
     this.closedLife = null;
-    if (State.mode !== "hidden" || closedIsland(State.settings.closedIsland) !== "mochi") {
+    if (
+      State.mode !== "hidden" ||
+      closedIsland(State.settings.closedIsland) !== "mochi"
+    ) {
       this.closedLook = { x: 0, y: 0 };
       return;
     }
-    this.closedLife = window.setTimeout(() => {
-      this.closedLife = null;
-      if (State.mode !== "hidden" || State.paused) return this.scheduleClosedLife();
-      if (Math.random() < 0.55) {
-        this.engine.blink();
-      } else {
-        this.closedLook = { x: (Math.random() * 2 - 1) * 0.8, y: (Math.random() * 2 - 1) * 0.3 };
-      }
-      this.closedAwakeUntil = performance.now() + 700;
-      this.ensureRunning();
-      this.scheduleClosedLife();
-    }, 2500 + Math.random() * 3500);
+    this.closedLife = window.setTimeout(
+      () => {
+        this.closedLife = null;
+        if (State.mode !== "hidden" || State.paused)
+          return this.scheduleClosedLife();
+        if (Math.random() < 0.55) {
+          this.engine.blink();
+        } else {
+          this.closedLook = {
+            x: (Math.random() * 2 - 1) * 0.8,
+            y: (Math.random() * 2 - 1) * 0.3,
+          };
+        }
+        this.closedAwakeUntil = performance.now() + 700;
+        this.ensureRunning();
+        this.scheduleClosedLife();
+      },
+      2500 + Math.random() * 3500,
+    );
   }
 
   /** The pointer is on the folded window (Rust's `closed-hover`): the island wakes. */
@@ -1723,8 +1968,15 @@ export class Island {
 
   /** Tells Rust the folded window's size: the closed island's, or none (the strip). */
   private sendCollapsedSize(force = false) {
-    const size = this.closedShows ? { w: this.closedW, h: CLOSED_H } : { w: 0, h: 0 };
-    if (!force && size.w === this.collapsedTo.w && size.h === this.collapsedTo.h) return;
+    const size = this.closedShows
+      ? { w: this.closedW, h: CLOSED_H }
+      : { w: 0, h: 0 };
+    if (
+      !force &&
+      size.w === this.collapsedTo.w &&
+      size.h === this.collapsedTo.h
+    )
+      return;
     this.collapsedTo = size;
     if (size.w > 0) void Bridge.setCollapsed(true, size.w, size.h);
     else void Bridge.setCollapsed(true);
@@ -1738,15 +1990,21 @@ export class Island {
   private updateClosed() {
     const style = closedIsland(State.settings.closedIsland);
     const track = Spotify.state.track;
-    const content: ClosedContent | null = State.mode === "hidden" || this.collapsed
-      ? closedContent(style, {
-        now: new Date(),
-        locale: language(),
-        planUsage: State.planUsage,
-        music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
-      })
-      : null;
-    const key = content ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}` : style;
+    const content: ClosedContent | null =
+      State.mode === "hidden" || this.collapsed
+        ? closedContent(style, {
+            now: new Date(),
+            locale: language(),
+            planUsage: State.planUsage,
+            music:
+              State.spotifyPlaying && track
+                ? { title: track.title, artist: track.artist }
+                : null,
+          })
+        : null;
+    const key = content
+      ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}`
+      : style;
     const shown = State.mode === "hidden" && this.closedShows;
     this.closedEl.classList.toggle("on", shown && content != null);
     if (key === this.closedKey) return;
@@ -1797,8 +2055,17 @@ export class Island {
       if (e.button === 0 && this.isBotHit(e.clientX, e.clientY)) {
         this.botPress = { x: e.clientX, y: e.clientY };
         // Only on the island that was already open: a click that opens it is just that.
-        this.botPressOnOpenIsland = State.mode === "expanded" && State.view !== "greeting" && !this.uploadActive;
-      } else if (e.button === 0 && State.view !== "painel" && !(e.target as HTMLElement).closest?.("button, input, textarea, select, a, [contenteditable]")) {
+        this.botPressOnOpenIsland =
+          State.mode === "expanded" &&
+          State.view !== "greeting" &&
+          !this.uploadActive;
+      } else if (
+        e.button === 0 &&
+        State.view !== "painel" &&
+        !(e.target as HTMLElement).closest?.(
+          "button, input, textarea, select, a, [contenteditable]",
+        )
+      ) {
         // Anywhere else on the island may become a drag of the island itself.
         this.islandPress = { x: e.clientX, y: e.clientY };
       }
@@ -1834,7 +2101,10 @@ export class Island {
       if (grab && !this.islandDragging) {
         if (!(e.buttons & 1)) {
           this.islandPress = null;
-        } else if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > ISLAND_DRAG_THRESHOLD) {
+        } else if (
+          Math.hypot(e.clientX - grab.x, e.clientY - grab.y) >
+          ISLAND_DRAG_THRESHOLD
+        ) {
           this.islandDragging = true;
           // Where the pointer is now: a press on the compact island opened it, so the window moved.
           void Bridge.islandDragStart(e.clientX, e.clientY);
@@ -1847,7 +2117,10 @@ export class Island {
         this.botPress = null;
         return;
       }
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= DRAG_THRESHOLD) return;
+      if (
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) <= DRAG_THRESHOLD
+      )
+        return;
       this.botPress = null;
       if (!this.canDragOut()) return;
       this.cancelBotHover();
@@ -1855,7 +2128,11 @@ export class Island {
     });
     window.addEventListener("mouseup", (e) => {
       // A click on Mochi that never became a drag: the big panel (src-tauri/src/painel/mod.rs).
-      const clickedBot = this.botPress !== null && this.botPressOnOpenIsland && e.button === 0 && !this.desktop.carrying;
+      const clickedBot =
+        this.botPress !== null &&
+        this.botPressOnOpenIsland &&
+        e.button === 0 &&
+        !this.desktop.carrying;
       this.botPressOnOpenIsland = false;
       this.botPress = null;
       if (clickedBot) void this.togglePainel();
@@ -1867,8 +2144,14 @@ export class Island {
           c.stopPropagation();
           c.preventDefault();
         };
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+        window.addEventListener("click", swallow, {
+          capture: true,
+          once: true,
+        });
+        setTimeout(
+          () => window.removeEventListener("click", swallow, { capture: true }),
+          0,
+        );
         void Bridge.islandDragEnd();
       }
       if (this.desktop.carrying) this.desktop.carryEnd(e.clientX, e.clientY);
@@ -1904,7 +2187,9 @@ export class Island {
    * reported as a cursor far away, which is what the poll would have said.
    */
   followPageCursor() {
-    window.addEventListener("mousemove", (e) => this.onCursor(e.clientX, e.clientY));
+    window.addEventListener("mousemove", (e) =>
+      this.onCursor(e.clientX, e.clientY),
+    );
     window.addEventListener("mouseout", (e) => {
       if (e.relatedTarget == null) this.onCursor(-10_000, -10_000);
     });
@@ -1940,8 +2225,10 @@ export class Island {
     }
 
     const inIsland =
-      x >= rect.x - HIT_MARGIN && x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN && y <= rect.y + rect.h + HIT_MARGIN;
+      x >= rect.x - HIT_MARGIN &&
+      x <= rect.x + rect.w + HIT_MARGIN &&
+      y >= rect.y - HIT_MARGIN &&
+      y <= rect.y + rect.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -1957,7 +2244,10 @@ export class Island {
     }
 
     // Bot hover → love
-    const overBot = State.mode === "expanded" && State.stateOverride == null && this.isBotHit(x, y);
+    const overBot =
+      State.mode === "expanded" &&
+      State.stateOverride == null &&
+      this.isBotHit(x, y);
     if (overBot && !this.botHovering) this.botHoverIn(x, y);
     if (!overBot && this.botHovering) this.cancelBotHover();
     this.botHovering = overBot;
@@ -1979,7 +2269,10 @@ export class Island {
     if (State.mode === "hidden" || !this.desktop.canPickUp()) return false;
     // In the big panel the character is the way back: a click closes it, he is not picked up.
     if (State.mode === "expanded" && State.view === "painel") return false;
-    return !(State.mode === "expanded" && (State.view === "greeting" || this.uploadActive));
+    return !(
+      State.mode === "expanded" &&
+      (State.view === "greeting" || this.uploadActive)
+    );
   }
 
   private isBotHit(x: number, y: number): boolean {
@@ -2020,8 +2313,13 @@ export class Island {
   }
 
   private shouldSampleVitals() {
-    return State.os === "windows" && shouldReadVitals(
-      State.settings.mochiReactsToPc, State.mode, State.mochiOnDesktop,
+    return (
+      State.os === "windows" &&
+      shouldReadVitals(
+        State.settings.mochiReactsToPc,
+        State.mode,
+        State.mochiOnDesktop,
+      )
     );
   }
 
@@ -2037,7 +2335,10 @@ export class Island {
       return;
     }
     if (this.vitalsTimer == null) {
-      this.vitalsTimer = window.setTimeout(() => void this.sampleVitals(), 3000);
+      this.vitalsTimer = window.setTimeout(
+        () => void this.sampleVitals(),
+        3000,
+      );
     }
   }
 
@@ -2060,7 +2361,10 @@ export class Island {
       this.previousBattery = reading.battery;
       rememberIdle(reading.idleSeconds);
       const result = moodFromVitals(
-        reading, this.busySamples, this.heatBaseline, currentWorkTired(Date.now(), reading.idleSeconds),
+        reading,
+        this.busySamples,
+        this.heatBaseline,
+        currentWorkTired(Date.now(), reading.idleSeconds),
       );
       this.busySamples = result.busySamples;
       this.heatBaseline = result.baseline;
@@ -2069,14 +2373,23 @@ export class Island {
     }
     this.syncVitalsLine();
     if (this.shouldSampleVitals()) {
-      this.vitalsTimer = window.setTimeout(() => void this.sampleVitals(), 3000);
+      this.vitalsTimer = window.setTimeout(
+        () => void this.sampleVitals(),
+        3000,
+      );
     }
   }
 
   private setVitalsMood(mood: MochiMood) {
     const old = this.vitalsMood;
-    if (old.busy === mood.busy && old.hot === mood.hot && old.full === mood.full &&
-        old.tired === mood.tired && old.asleep === mood.asleep) return;
+    if (
+      old.busy === mood.busy &&
+      old.hot === mood.hot &&
+      old.full === mood.full &&
+      old.tired === mood.tired &&
+      old.asleep === mood.asleep
+    )
+      return;
     this.vitalsMood = mood;
     this.engine.moodTarget = mood;
     this.desktop.setMoodTarget(mood);
@@ -2084,13 +2397,22 @@ export class Island {
   }
 
   private syncVitalsLine() {
-    const show = this.vitalsHovering && State.mode !== "hidden" && this.vitalsSummary != null;
-    const text = show ? this.vitalsSummary ?? "" : "";
-    if (this.vitalsText.textContent !== text) this.vitalsText.textContent = text;
+    const show =
+      this.vitalsHovering &&
+      State.mode !== "hidden" &&
+      this.vitalsSummary != null;
+    const text = show ? (this.vitalsSummary ?? "") : "";
+    if (this.vitalsText.textContent !== text)
+      this.vitalsText.textContent = text;
     this.vitalsLine.classList.toggle("on", show);
-    this.vitalsDot.style.backgroundColor = this.vitalsMood.hot > 0 ? "#FF6B4A"
-      : this.vitalsMood.busy > 0 ? "#3B9EFF"
-        : this.vitalsMood.full > 0 ? "#A78BFA" : "#F5A524";
+    this.vitalsDot.style.backgroundColor =
+      this.vitalsMood.hot > 0
+        ? "#FF6B4A"
+        : this.vitalsMood.busy > 0
+          ? "#3B9EFF"
+          : this.vitalsMood.full > 0
+            ? "#A78BFA"
+            : "#F5A524";
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */
@@ -2100,14 +2422,19 @@ export class Island {
     this.engine.setState("dizzy");
     Sound.play("dizzy");
     this.alert("confused");
-    if (this.confusedRecovery != null) window.clearTimeout(this.confusedRecovery);
+    if (this.confusedRecovery != null)
+      window.clearTimeout(this.confusedRecovery);
     this.confusedRecovery = window.setTimeout(() => {
       this.confusedRecovery = null;
       State.stateOverride = null;
       this.engine.setState(State.effectiveState);
       if (State.view === "confused") {
         const fallback = State.defaultView();
-        this.setView(this.prevViewBeforeConfused === "confused" ? fallback : this.prevViewBeforeConfused);
+        this.setView(
+          this.prevViewBeforeConfused === "confused"
+            ? fallback
+            : this.prevViewBeforeConfused,
+        );
       }
       this.engine.triggerEmote("happy");
     }, 3300);
@@ -2125,7 +2452,10 @@ export class Island {
 
   private idleWake: ReturnType<typeof setTimeout> | null = null;
   private clearIdleWake() {
-    if (this.idleWake !== null) { clearTimeout(this.idleWake); this.idleWake = null; }
+    if (this.idleWake !== null) {
+      clearTimeout(this.idleWake);
+      this.idleWake = null;
+    }
   }
 
   private frame = (nowMs: number) => {
@@ -2148,7 +2478,8 @@ export class Island {
     this.botCy.step(dt);
     this.botSize.step(dt);
 
-    const greetingActive = State.mode === "expanded" && State.view === "greeting";
+    const greetingActive =
+      State.mode === "expanded" && State.view === "greeting";
     if (greetingActive) {
       const gctx = this.greetingCanvas.getContext("2d");
       if (gctx) {
@@ -2168,9 +2499,16 @@ export class Island {
 
     const uploadActive = this.uploadActive;
     // A file over the drop card: the sessions it could go to, on the right.
-    const listing = uploadActive && State.view === "upload" && State.fileDragOver && !UploadSeq.dropped;
+    const listing =
+      uploadActive &&
+      State.view === "upload" &&
+      State.fileDragOver &&
+      !UploadSeq.dropped;
     this.sessionDrop.sync(listing);
-    this.uploadCanvas.textRight = listing && dropTargets(State.tasks).length > 0 ? DROP_TEXT_RIGHT_WITH_LIST : this.uploadCanvas.defaultTextRight;
+    this.uploadCanvas.textRight =
+      listing && dropTargets(State.tasks).length > 0
+        ? DROP_TEXT_RIGHT_WITH_LIST
+        : this.uploadCanvas.defaultTextRight;
     if (uploadActive) this.uploadCanvas.draw(UploadSeq.frame(), nowMs / 1000);
     this.uploadCanvas.el.classList.toggle("on", uploadActive);
     this.viewsEl.classList.toggle("hidden-by-upload", uploadActive);
@@ -2189,16 +2527,29 @@ export class Island {
     // spends most of its life in. Geometry still has to finish retracting.
     const settling =
       this.width.animating || this.height.animating || this.radius.animating;
-    const botMoving = !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
+    const botMoving =
+      !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
     // Closed, only the folding — and Mochi reaching his place in the closed island.
-    const awake = State.mode !== "hidden" && (settling ||
-      !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-      greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating);
-    const idlePending = State.mode !== "hidden" && this.engine.idleAnimationPending && this.botCanvas.style.opacity === "1";
+    const awake =
+      State.mode !== "hidden" &&
+      (settling ||
+        !this.botCx.settled ||
+        !this.botCy.settled ||
+        !this.botSize.settled ||
+        greetingActive ||
+        this.engine.busy ||
+        UploadSeq.isActive ||
+        viewAnimating);
+    const idlePending =
+      State.mode !== "hidden" &&
+      this.engine.idleAnimationPending &&
+      this.botCanvas.style.opacity === "1";
     const plan = framePlan({
       hidden: State.mode === "hidden",
-      hiddenBusy: settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
-        (botMoving || nowMs < this.closedAwakeUntil)),
+      hiddenBusy:
+        settling ||
+        (closedIsland(State.settings.closedIsland) === "mochi" &&
+          (botMoving || nowMs < this.closedAwakeUntil)),
       awake,
       idlePending,
       nextIdleIn: this.engine.nextIdleActionIn(),
@@ -2221,23 +2572,44 @@ export class Island {
   };
 
   private updateBotTargets() {
-    let p = botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
+    let p = botPosition(
+      State.mode,
+      State.view,
+      this.height.value,
+      State.uploadProgress,
+    );
     // The closed island with Mochi in it, as on a Mac without a notch.
-    if (State.mode === "hidden" && closedIsland(State.settings.closedIsland) === "mochi") {
-      p = { cx: this.width.value / 2, cy: this.height.value / 2, diameter: CLOSED_BOT_D, opacity: 1 };
+    if (
+      State.mode === "hidden" &&
+      closedIsland(State.settings.closedIsland) === "mochi"
+    ) {
+      p = {
+        cx: this.width.value / 2,
+        cy: this.height.value / 2,
+        diameter: CLOSED_BOT_D,
+        opacity: 1,
+      };
     }
     this.botCx.target = p.cx;
     this.botCy.target = p.cy;
     this.botSize.target = p.diameter / 0.6;
 
-    const greetingActive = State.mode === "expanded" && State.view === "greeting";
+    const greetingActive =
+      State.mode === "expanded" && State.view === "greeting";
     // The drop canvas draws its own Mochi; two of them would overlap. Out on the
     // desktop, he isn't here at all.
     const away = State.mochiOnDesktop;
-    const visible = p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
+    const visible =
+      p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
 
-    if (State.mode === "expanded" && State.view !== "uploading" && !greetingActive && !this.uploadActive && !away) {
+    if (
+      State.mode === "expanded" &&
+      State.view !== "uploading" &&
+      !greetingActive &&
+      !this.uploadActive &&
+      !away
+    ) {
       const d = p.diameter;
       const color = botGlowColor(State.effectiveState);
       this.botGlow.style.display = "block";
@@ -2304,19 +2676,24 @@ export class Island {
     // the wardrobe is open (BotCanvasView.showOutfit, macOS).
     // In the wardrobe the hovered outfit swaps in at once, without the drop-in.
     const inWardrobe = State.mode === "expanded" && State.view === "wardrobe";
-    const mainFocused = State.focusId == null || State.focusId === State.mainPillId;
+    const mainFocused =
+      State.focusId == null || State.focusId === State.mainPillId;
     const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
-    const outfit = State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.mochiOutfit));
+    const outfit =
+      State.wardrobePreview ??
+      this.seasons.get(parseOutfit(State.settings.mochiOutfit));
     this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
-    this.engine.setDancing(islandDances({
-      music: State.spotifyPlaying,
-      state: State.effectiveState,
-      mode: State.mode,
-      view: State.view,
-      focusId: State.focusTask?.id,
-    }));
+    this.engine.setDancing(
+      islandDances({
+        music: State.spotifyPlaying,
+        state: State.effectiveState,
+        mode: State.mode,
+        view: State.view,
+        focusId: State.focusTask?.id,
+      }),
+    );
 
     this.engine.update(dt);
     // Cleared in device pixels, the whole canvas. At a fractional scale (150 %)
@@ -2358,7 +2735,9 @@ export class Island {
     const windowS = Math.min(10, autoClose * 0.6);
     const remaining = (dueAt - nowMs) / 1000;
     this.countdown.style.width =
-      remaining < windowS ? `${Math.max(0, clamp(remaining / windowS, 0, 1) * 160)}px` : "0px";
+      remaining < windowS
+        ? `${Math.max(0, clamp(remaining / windowS, 0, 1) * 160)}px`
+        : "0px";
   }
 
   // ── DOM sync ────────────────────────────────────────────────────────────────
@@ -2389,7 +2768,8 @@ export class Island {
     const target = State.view;
     const viewChanged = this.lastSyncedView !== target;
     if (viewChanged) {
-      const wasChat = this.lastSyncedView != null && TYPING_VIEWS.has(this.lastSyncedView);
+      const wasChat =
+        this.lastSyncedView != null && TYPING_VIEWS.has(this.lastSyncedView);
       this.lastSyncedView = target;
       if (TYPING_VIEWS.has(target)) {
         void Bridge.focusWindow(true);
@@ -2401,7 +2781,8 @@ export class Island {
     if (target === "greeting") {
       this.viewRequestToken++;
       this.pendingView = null;
-      for (const [, v] of this.views.mounted()) v.el.classList.toggle("on", false);
+      for (const [, v] of this.views.mounted())
+        v.el.classList.toggle("on", false);
       return;
     }
 
@@ -2417,17 +2798,20 @@ export class Island {
     if (this.pendingView === target) return;
     const token = ++this.viewRequestToken;
     this.pendingView = target;
-    void this.views.ensure(target).then((loaded) => {
-      if (token !== this.viewRequestToken || State.view !== target) return;
-      this.pendingView = null;
-      if (!loaded) return;
-      this.showMountedView(target, loaded);
-      this.scheduleTypingFocus(target);
-      this.ensureRunning();
-    }).catch((err) => {
-      if (token === this.viewRequestToken) this.pendingView = null;
-      void Bridge.log(`view load failed (${target}): ${String(err)}`);
-    });
+    void this.views
+      .ensure(target)
+      .then((loaded) => {
+        if (token !== this.viewRequestToken || State.view !== target) return;
+        this.pendingView = null;
+        if (!loaded) return;
+        this.showMountedView(target, loaded);
+        this.scheduleTypingFocus(target);
+        this.ensureRunning();
+      })
+      .catch((err) => {
+        if (token === this.viewRequestToken) this.pendingView = null;
+        void Bridge.log(`view load failed (${target}): ${String(err)}`);
+      });
   }
 
   private syncDom() {
@@ -2440,7 +2824,8 @@ export class Island {
     this.contentEl.style.opacity = live ? "1" : "0";
     // While the drop sequence owns the body its buttons are painted on the canvas
     // underneath, so only the header may keep taking clicks up here.
-    this.contentEl.style.pointerEvents = live && !this.uploadActive ? "auto" : "none";
+    this.contentEl.style.pointerEvents =
+      live && !this.uploadActive ? "auto" : "none";
     this.header.el.style.pointerEvents = live ? "auto" : "none";
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
@@ -2448,7 +2833,8 @@ export class Island {
     if (this.greetingShown && !greetingActive) this.greeting.leave();
     this.greetingShown = greetingActive;
     // A wardrobe try-on never outlives the wardrobe.
-    if (State.wardrobePreview && !(expanded && State.view === "wardrobe")) State.wardrobePreview = null;
+    if (State.wardrobePreview && !(expanded && State.view === "wardrobe"))
+      State.wardrobePreview = null;
 
     this.header.sync();
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
@@ -2482,7 +2868,8 @@ export class Island {
       const pct = dominantPct(State.planUsage);
       const color = planColor(pct);
       this.compactPlan.style.setProperty("--plan", color);
-      this.compactPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
+      this.compactPlanLabel.textContent =
+        pct != null ? `${Math.round(pct)}%` : "—";
     }
 
     // Compact contextual center (Modo 2A ocioso vs centro vivo sob demanda)
@@ -2499,37 +2886,62 @@ export class Island {
     hasPlanGauge = claudeCompactPillVisible(),
     now = new Date(),
   ): CompactCenterItem | null {
-    const centerItem = State.mode === "compact" ? this.getCompactCenterItem(now) : null;
+    const centerItem =
+      State.mode === "compact" ? this.getCompactCenterItem(now) : null;
     this.compactCenterAction = centerItem?.action ?? null;
-    const isPlanNotice = centerItem?.kind === "notice" && centerItem.action?.kind === "plan" && centerItem.dot != null;
+    const isPlanNotice =
+      centerItem?.kind === "notice" &&
+      centerItem.action?.kind === "plan" &&
+      centerItem.dot != null;
     this.compactCenterEl.classList.toggle("on", centerItem != null);
-    this.compactCenterEl.classList.toggle("urgent", Boolean(centerItem?.urgent));
+    this.compactCenterEl.classList.toggle(
+      "urgent",
+      Boolean(centerItem?.urgent),
+    );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
     if (isPlanNotice && centerItem?.dot) {
-      this.compactCenterEl.style.setProperty?.("--notice-color", centerItem.dot);
-    } else if (typeof this.compactCenterEl.style.removeProperty === "function") {
+      this.compactCenterEl.style.setProperty?.(
+        "--notice-color",
+        centerItem.dot,
+      );
+    } else if (
+      typeof this.compactCenterEl.style.removeProperty === "function"
+    ) {
       this.compactCenterEl.style.removeProperty("--notice-color");
     }
     this.positionCompactCenter();
     this.compactCenterEl.style.pointerEvents = centerItem ? "auto" : "none";
     this.compactCenterEl.tabIndex = centerItem ? 0 : -1;
-    const opensInbox = centerItem?.kind === "whatsapp" || centerItem?.kind === "mail";
+    const opensInbox =
+      centerItem?.kind === "whatsapp" || centerItem?.kind === "mail";
     this.compactCenterChevron.style.display = opensInbox ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
-      this.compactCenterEl.style.right = otherCount > 0
-        ? (hasPlanGauge ? "112px" : "62px")
-        : (hasPlanGauge ? "74px" : "20px");
+      this.compactCenterEl.style.right =
+        otherCount > 0
+          ? hasPlanGauge
+            ? "112px"
+            : "62px"
+          : hasPlanGauge
+            ? "74px"
+            : "20px";
       this.compactCenterText.textContent = centerItem.text;
-      const inbox = centerItem.kind === "whatsapp" ? "Abrir conversas" : "Abrir caixa de entrada";
+      const inbox =
+        centerItem.kind === "whatsapp"
+          ? "Abrir conversas"
+          : "Abrir caixa de entrada";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}`
         : isPlanNotice
           ? `Abrir detalhes de uso · ${centerItem.text}`
           : centerItem.text;
-      this.compactCenterEl.setAttribute("aria-label", this.compactCenterEl.title);
+      this.compactCenterEl.setAttribute(
+        "aria-label",
+        this.compactCenterEl.title,
+      );
       this.compactCenterDot.style.display = centerItem.dot ? "" : "none";
-      if (centerItem.dot) this.compactCenterDot.style.background = centerItem.dot;
+      if (centerItem.dot)
+        this.compactCenterDot.style.background = centerItem.dot;
       this.compactCenterNote.style.display = centerItem.note ? "" : "none";
     } else {
       this.compactCenterText.textContent = "";
@@ -2552,13 +2964,22 @@ export class Island {
   private updateClock(hasContextualCenter?: boolean) {
     this.syncClockTimer();
     this.updateClosed();
-    const resolvedCenter = hasContextualCenter ?? (this.syncCompactCenter() != null);
-    const on = State.mode === "compact" && State.settings.showClock && !resolvedCenter;
+    const resolvedCenter =
+      hasContextualCenter ?? this.syncCompactCenter() != null;
+    const on =
+      State.mode === "compact" && State.settings.showClock && !resolvedCenter;
     this.clockEl.style.opacity = on ? "1" : "0";
     if (!on) return;
     const now = new Date();
-    const date = now.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
-    const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const date = now.toLocaleDateString([], {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+    const time = now.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
     const text = `${date}  ${time}`;
     if (this.clockEl.textContent !== text) this.clockEl.textContent = text;
   }

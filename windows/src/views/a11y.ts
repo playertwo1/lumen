@@ -4,13 +4,18 @@
 function isHiddenOrInert(el: HTMLElement): boolean {
   if (el.hidden || el.getAttribute("hidden") !== null) return true;
   if (el.getAttribute("aria-hidden") === "true") return true;
-  if ((el as { inert?: boolean }).inert || el.getAttribute("inert") !== null) return true;
-  if (el.style?.display === "none" || el.style?.visibility === "hidden") return true;
+  if ((el as { inert?: boolean }).inert || el.getAttribute("inert") !== null)
+    return true;
+  if (el.style?.display === "none" || el.style?.visibility === "hidden")
+    return true;
   return false;
 }
 
 function isDisabled(el: HTMLElement): boolean {
-  return Boolean((el as HTMLButtonElement).disabled) || el.getAttribute("disabled") !== null;
+  return (
+    Boolean((el as HTMLButtonElement).disabled) ||
+    el.getAttribute("disabled") !== null
+  );
 }
 
 function isFocusable(el: HTMLElement): boolean {
@@ -55,7 +60,10 @@ export interface TrapFocusOptions {
  * Traps Tab/Shift+Tab keyboard focus inside `container` and optionally handles Escape.
  * Returns a cleanup function that removes the listener.
  */
-export function trapFocus(container: HTMLElement, opts: TrapFocusOptions = {}): () => void {
+export function trapFocus(
+  container: HTMLElement,
+  opts: TrapFocusOptions = {},
+): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && opts.onEscape) {
       e.preventDefault();
@@ -67,7 +75,8 @@ export function trapFocus(container: HTMLElement, opts: TrapFocusOptions = {}): 
     const focusables = getFocusable(container);
     if (focusables.length === 0) {
       e.preventDefault();
-      if (container.getAttribute("tabindex") === null) container.setAttribute("tabindex", "-1");
+      if (container.getAttribute("tabindex") === null)
+        container.setAttribute("tabindex", "-1");
       container.focus();
       return;
     }
@@ -130,7 +139,9 @@ export interface TablistHandle<K extends string = string> {
  * Wires ARIA tablist/tab/tabpanel attributes, roving tabindex, and
  * ArrowLeft / ArrowRight / Home / End keyboard navigation.
  */
-export function wireTablist<K extends string>(opts: WireTablistOptions<K>): TablistHandle<K> {
+export function wireTablist<K extends string>(
+  opts: WireTablistOptions<K>,
+): TablistHandle<K> {
   const { tablist, tabs, panel } = opts;
   tablist.setAttribute("role", "tablist");
   if (opts.label) tablist.setAttribute("aria-label", opts.label);
@@ -152,7 +163,8 @@ export function wireTablist<K extends string>(opts: WireTablistOptions<K>): Tabl
     item.tab.addEventListener("keydown", (e: KeyboardEvent) => {
       let nextIndex = -1;
       if (e.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
-      else if (e.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (e.key === "ArrowLeft")
+        nextIndex = (index - 1 + tabs.length) % tabs.length;
       else if (e.key === "Home") nextIndex = 0;
       else if (e.key === "End") nextIndex = tabs.length - 1;
       if (nextIndex === -1) return;
@@ -174,7 +186,8 @@ export function wireTablist<K extends string>(opts: WireTablistOptions<K>): Tabl
 
   function sync(active: K | null) {
     currentActive = active;
-    const hasMatch = active !== null && tabs.some((item) => item.key === active);
+    const hasMatch =
+      active !== null && tabs.some((item) => item.key === active);
     let activeId: string | null = null;
 
     tabs.forEach((item, index) => {

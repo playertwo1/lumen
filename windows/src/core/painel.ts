@@ -14,8 +14,21 @@ import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
-export type PainelArea = "dia" | "quadro" | "whatsapp" | "email" | "agentes" | "github";
-export const AREAS: PainelArea[] = ["dia", "quadro", "whatsapp", "email", "agentes", "github"];
+export type PainelArea =
+  | "dia"
+  | "quadro"
+  | "whatsapp"
+  | "email"
+  | "agentes"
+  | "github";
+export const AREAS: PainelArea[] = [
+  "dia",
+  "quadro",
+  "whatsapp",
+  "email",
+  "agentes",
+  "github",
+];
 
 /** O que o painel mostra do quadro: conversas, e-mails e sessões delegadas nas colunas abertas (`is_shown_kind` no Rust). */
 export const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
@@ -38,8 +51,14 @@ export interface BigSize {
  * O tamanho da forma numa área de trabalho de `monitor` px lógicos (o monitor sem a barra de tarefas;
  * no navegador de desenvolvimento, sem Rust, a janela). O app usa `island::big_size`, a mesma conta.
  */
-export function bigShape(monitor: { width: number; height: number }): { w: number; h: number } {
-  return { w: Math.round(monitor.width * BIG_W_SHARE), h: Math.round(monitor.height * BIG_H_SHARE) };
+export function bigShape(monitor: { width: number; height: number }): {
+  w: number;
+  h: number;
+} {
+  return {
+    w: Math.round(monitor.width * BIG_W_SHARE),
+    h: Math.round(monitor.height * BIG_H_SHARE),
+  };
 }
 
 // ── WhatsApp e e-mail ──
@@ -77,7 +96,8 @@ export interface MediaEntry {
 
 /** Revoga todos os object URLs e esvazia o cache (o painel escondido não guarda mídia). */
 export function dropMedia(cache: Map<string, MediaEntry>): void {
-  for (const entry of cache.values()) if (entry.url) URL.revokeObjectURL(entry.url);
+  for (const entry of cache.values())
+    if (entry.url) URL.revokeObjectURL(entry.url);
   cache.clear();
 }
 
@@ -116,45 +136,83 @@ export const LIVE_MESSAGES = 50;
 
 /** Minúsculas e sem acento, para a busca por nome. */
 export function foldSearch(text: string): string {
-  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .trim();
 }
 
 /** A mais recente primeiro; empate pelo nome, para a ordem não pular entre leituras. */
 export function sortChats(rows: readonly PanelChatRow[]): PanelChatRow[] {
-  return [...rows].sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
+  return [...rows].sort(
+    (a, b) =>
+      b.lastActivity - a.lastActivity ||
+      a.name.localeCompare(b.name, "pt-BR") ||
+      a.id.localeCompare(b.id),
+  );
 }
 
 /** A busca do topo da lista: filtra pelo nome (sem acento nem maiúsculas) ou pelos dígitos do número. */
-export function filterChats(rows: readonly PanelChatRow[], query: string): PanelChatRow[] {
+export function filterChats(
+  rows: readonly PanelChatRow[],
+  query: string,
+): PanelChatRow[] {
   const q = foldSearch(query);
   if (!q) return [...rows];
   const digits = q.replace(/\D/g, "");
-  return rows.filter((r) => foldSearch(r.name).includes(q) || (digits.length >= 3 && r.id.split("@")[0].includes(digits)));
+  return rows.filter(
+    (r) =>
+      foldSearch(r.name).includes(q) ||
+      (digits.length >= 3 && r.id.split("@")[0].includes(digits)),
+  );
 }
 
 /** As conversas que o cartão pequeno já tinha (`view.conversations`) no formato da lista, para quando a lista do gateway não vem. */
-export function rowsFromView(conversations: readonly WaConversation[]): PanelChatRow[] {
-  return conversations.map((c) => ({ id: c.id, name: c.name, isGroup: c.isGroup, lastActivity: c.lastActivity, unread: c.unread, last: c.messages[c.messages.length - 1] ?? null }));
+export function rowsFromView(
+  conversations: readonly WaConversation[],
+): PanelChatRow[] {
+  return conversations.map((c) => ({
+    id: c.id,
+    name: c.name,
+    isGroup: c.isGroup,
+    lastActivity: c.lastActivity,
+    unread: c.unread,
+    last: c.messages[c.messages.length - 1] ?? null,
+  }));
 }
 
 /**
  * A lista do gateway com o que o cartão pequeno já recebeu pelo webhook: se a conversa dele é mais
  * nova (mensagem que chegou depois da última leitura), vale a dele; conversa que a lista ainda não tem entra.
  */
-export function mergeLive(rows: readonly PanelChatRow[], conversations: readonly WaConversation[]): PanelChatRow[] {
+export function mergeLive(
+  rows: readonly PanelChatRow[],
+  conversations: readonly WaConversation[],
+): PanelChatRow[] {
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const c of conversations) {
     const fresh = rowsFromView([c])[0];
     const old = byId.get(c.id);
     if (!old) byId.set(c.id, fresh);
-    else if (fresh.lastActivity >= old.lastActivity) byId.set(c.id, { ...old, unread: fresh.unread, lastActivity: fresh.lastActivity, last: fresh.last ?? old.last });
+    else if (fresh.lastActivity >= old.lastActivity)
+      byId.set(c.id, {
+        ...old,
+        unread: fresh.unread,
+        lastActivity: fresh.lastActivity,
+        last: fresh.last ?? old.last,
+      });
     else byId.set(c.id, { ...old, unread: fresh.unread });
   }
   return [...byId.values()];
 }
 
 /** As mensagens de duas leituras juntas, sem repetir o id, as mais antigas primeiro, as últimas `keep`. */
-export function mergeMessages(a: readonly WaMessage[], b: readonly WaMessage[], keep: number): WaMessage[] {
+export function mergeMessages(
+  a: readonly WaMessage[],
+  b: readonly WaMessage[],
+  keep: number,
+): WaMessage[] {
   const byId = new Map<string, WaMessage>();
   for (const m of [...a, ...b]) byId.set(m.id, byId.get(m.id) ?? m);
   return [...byId.values()].sort((x, y) => x.date - y.date).slice(-keep);
@@ -182,7 +240,11 @@ export function dayLabel(ts: number, now: number = Date.now()): string {
   if (ago <= 0) return t("Today");
   if (ago === 1) return t("Yesterday");
   if (ago < 7) return weekdayShort(new Date(ts).getDay());
-  return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return new Date(ts).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
 }
 
 /** A hora da linha da lista: "14:32" hoje, "Ontem", o dia da semana ou "05/12/26". */
@@ -192,12 +254,19 @@ export function chatTime(ts: number, now: number = Date.now()): string {
   if (ago <= 0) return clock(ts);
   if (ago === 1) return t("Yesterday");
   if (ago < 7) return weekdayShort(new Date(ts).getDay());
-  return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  return new Date(ts).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+  });
 }
 
 /** "14:32": a hora dentro da bolha. */
 export function clock(ts: number): string {
-  return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return new Date(ts).toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export interface DayGroup {
@@ -207,7 +276,10 @@ export interface DayGroup {
 }
 
 /** As mensagens (as mais antigas primeiro) agrupadas por dia, cada grupo com o seu separador. */
-export function groupByDay(messages: readonly WaMessage[], now: number = Date.now()): DayGroup[] {
+export function groupByDay(
+  messages: readonly WaMessage[],
+  now: number = Date.now(),
+): DayGroup[] {
   const groups: DayGroup[] = [];
   for (const m of messages) {
     const key = dayKey(m.date);
@@ -219,34 +291,55 @@ export function groupByDay(messages: readonly WaMessage[], now: number = Date.no
 }
 
 /** Em grupo, a mensagem de outra pessoa mostra o nome de quem escreveu, só quando muda o autor em sequência. */
-export function showsAuthor(messages: readonly WaMessage[], index: number, isGroup: boolean): boolean {
+export function showsAuthor(
+  messages: readonly WaMessage[],
+  index: number,
+  isGroup: boolean,
+): boolean {
   const m = messages[index];
   if (!isGroup || m.fromMe) return false;
   const before = messages[index - 1];
-  return !before || before.fromMe || before.sender !== m.sender || dayKey(before.date) !== dayKey(m.date);
+  return (
+    !before ||
+    before.fromMe ||
+    before.sender !== m.sender ||
+    dayKey(before.date) !== dayKey(m.date)
+  );
 }
 
 /** Uma cor estável para o nome de quem escreve no grupo (a mesma pessoa, a mesma cor). */
 export function authorHue(sender: string): number {
   let h = 0;
-  for (let i = 0; i < sender.length; i++) h = (h * 31 + sender.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < sender.length; i++)
+    h = (h * 31 + sender.charCodeAt(i)) >>> 0;
   return h % 360;
 }
 
 /** A foto e o áudio de uma mensagem ao vivo sabem ser mostrados; o resto fica como rótulo. */
-export function liveMediaKind(m: WaMessage): "image" | "sticker" | "audio" | "voice" | null {
+export function liveMediaKind(
+  m: WaMessage,
+): "image" | "sticker" | "audio" | "voice" | null {
   const k = m.media.kind;
-  return k === "image" || k === "sticker" || k === "audio" || k === "voice" ? k : null;
+  return k === "image" || k === "sticker" || k === "audio" || k === "voice"
+    ? k
+    : null;
 }
 
 /** A conversa ao vivo no formato que o desenho da conversa usa (as de `view.conversations` já têm todos os campos). */
-export function asConversation(c: PanelConversation | WaConversation): PanelConversation {
+export function asConversation(
+  c: PanelConversation | WaConversation,
+): PanelConversation {
   return { id: c.id, name: c.name, isGroup: c.isGroup, messages: c.messages };
 }
 
 /** Um valor devolvido pelo Rust que é uma lista de conversas de verdade (um comando que não respondeu devolve nada). */
 export function isChatList(value: unknown): value is PanelChatRow[] {
-  return Array.isArray(value) && value.every((r) => r && typeof r.id === "string" && typeof r.name === "string");
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (r) => r && typeof r.id === "string" && typeof r.name === "string",
+    )
+  );
 }
 
 export function isConversation(value: unknown): value is PanelConversation {
@@ -262,11 +355,15 @@ export interface MailBody {
 export type MailState = "ok" | "semMailCraft" | "semConta" | "semTriagem";
 
 export function whatsappCards(board: KanbanBoard | null): KanbanCard[] {
-  return (board?.cards ?? []).filter((c) => c.kind === "conversa" && OPEN_COLUMNS.includes(c.column));
+  return (board?.cards ?? []).filter(
+    (c) => c.kind === "conversa" && OPEN_COLUMNS.includes(c.column),
+  );
 }
 
 export function mailCards(board: KanbanBoard | null): KanbanCard[] {
-  return (board?.cards ?? []).filter((c) => c.kind === "email" && c.mail && OPEN_COLUMNS.includes(c.column));
+  return (board?.cards ?? []).filter(
+    (c) => c.kind === "email" && c.mail && OPEN_COLUMNS.includes(c.column),
+  );
 }
 
 /**
@@ -274,14 +371,23 @@ export function mailCards(board: KanbanBoard | null): KanbanCard[] {
  * não), menos as que já têm cartão no quadro (o cartão traz o rascunho e aparece uma vez só). Vale com
  * ou sem ligação; só some com o WhatsApp desligado, quando o cartão pequeno também não aparece.
  */
-export function liveChats(view: WaIslandView | null | undefined, cards: readonly KanbanCard[]): WaConversation[] {
+export function liveChats(
+  view: WaIslandView | null | undefined,
+  cards: readonly KanbanCard[],
+): WaConversation[] {
   if (!view?.on) return [];
-  const known = new Set(cards.map((c) => c.title.trim().toLocaleLowerCase("pt-BR")));
-  return view.conversations.filter((c) => !known.has(c.name.trim().toLocaleLowerCase("pt-BR")));
+  const known = new Set(
+    cards.map((c) => c.title.trim().toLocaleLowerCase("pt-BR")),
+  );
+  return view.conversations.filter(
+    (c) => !known.has(c.name.trim().toLocaleLowerCase("pt-BR")),
+  );
 }
 
 /** O aviso quando a ligação do WhatsApp não está conectada (as conversas e o Enviar ficam por conta dele). */
-export function whatsappLinkWarning(view: WaIslandView | null | undefined): string | null {
+export function whatsappLinkWarning(
+  view: WaIslandView | null | undefined,
+): string | null {
   if (!view?.on || view.link.state === "connected") return null;
   return "O WhatsApp está desconectado: estas mensagens podem estar desatualizadas.";
 }
@@ -290,12 +396,25 @@ export function whatsappLinkWarning(view: WaIslandView | null | undefined): stri
  * Os e-mails não lidos da caixa (o que a pílula "E-mail · N não lidos" conta) que ainda não têm
  * cartão no quadro, do mais novo ao mais antigo.
  */
-export function unreadMails(data: Partial<MailCardData> | null | undefined, cards: readonly KanbanCard[]): MailMessage[] {
+export function unreadMails(
+  data: Partial<MailCardData> | null | undefined,
+  cards: readonly KanbanCard[],
+): MailMessage[] {
   const messages = Array.isArray(data?.messages) ? data.messages : [];
-  const key = (sender: string, subject: string) => `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
-  const known = new Set(cards.filter((c) => c.mail).map((c) => key(c.mail!.sender, c.mail!.subject)));
+  const key = (sender: string, subject: string) =>
+    `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
+  const known = new Set(
+    cards
+      .filter((c) => c.mail)
+      .map((c) => key(c.mail!.sender, c.mail!.subject)),
+  );
   return messages
-    .filter((m) => m.unread && !known.has(key(m.senderName, m.subject)) && !known.has(key(m.address, m.subject)))
+    .filter(
+      (m) =>
+        m.unread &&
+        !known.has(key(m.senderName, m.subject)) &&
+        !known.has(key(m.address, m.subject)),
+    )
     .sort((a, b) => b.date - a.date);
 }
 
@@ -305,24 +424,39 @@ export const LIVE_PREFIX = "live:";
 /** A frase de "desligado" da área de WhatsApp, ou `null` quando há conversas ou a cópia está aberta. */
 export function whatsappNote(board: KanbanBoard | null): string | null {
   if (!board) return null;
-  if (!board.available) return t("Turn on “Read my personal WhatsApp” in Settings to see your conversations here.");
-  if (whatsappCards(board).length === 0) return t("No conversation is waiting for you.");
+  if (!board.available)
+    return t(
+      "Turn on “Read my personal WhatsApp” in Settings to see your conversations here.",
+    );
+  if (whatsappCards(board).length === 0)
+    return t("No conversation is waiting for you.");
   return null;
 }
 
 /** A frase da área de e-mail quando não há e-mails, e por quê. `null` quando tudo está certo. */
-export function mailAreaNote(state: MailState | null, board: KanbanBoard | null): string | null {
+export function mailAreaNote(
+  state: MailState | null,
+  board: KanbanBoard | null,
+): string | null {
   switch (state) {
     case null:
       return null;
     case "semMailCraft":
-      return t("E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.");
+      return t(
+        "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.",
+      );
     case "semConta":
-      return t("Choose your personal e-mail account to bring e-mails to the board.");
+      return t(
+        "Choose your personal e-mail account to bring e-mails to the board.",
+      );
     case "semTriagem":
-      return t("Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.");
+      return t(
+        "Run the triage on the Mail page so Lumen can bring e-mails and propose cleanups.",
+      );
     case "ok":
-      return mailCards(board).length === 0 ? t("No e-mail is waiting for you.") : null;
+      return mailCards(board).length === 0
+        ? t("No e-mail is waiting for you.")
+        : null;
   }
 }
 
@@ -331,23 +465,36 @@ export function messageTime(ts: number, now: number = Date.now()): string {
   const date = new Date(ts);
   return new Date(now).toDateString() === date.toDateString()
     ? date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    : date.toLocaleString("pt-BR", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
 }
 
 /** "Hoje, 09:24" ou "05/12, 09:24": a data de um e-mail. */
 export function mailDate(ts: number, now: number = Date.now()): string {
   const date = new Date(ts);
-  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  if (new Date(now).toDateString() === date.toDateString()) return `Hoje, ${time}`;
+  const time = date.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (new Date(now).toDateString() === date.toDateString())
+    return `Hoje, ${time}`;
   return `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, ${time}`;
 }
 
 /** As iniciais de um nome para o círculo do remetente: "Clara Fontes" → "CF". */
 export function initials(name: string): string {
-  const words = name.replace(/<[^>]*>/g, " ").split(/[\s@._-]+/).filter(Boolean);
+  const words = name
+    .replace(/<[^>]*>/g, " ")
+    .split(/[\s@._-]+/)
+    .filter(Boolean);
   if (words.length === 0) return "?";
   const first = words[0][0] ?? "";
-  const last = words.length > 1 ? (words[words.length - 1][0] ?? "") : (words[0][1] ?? "");
+  const last =
+    words.length > 1 ? (words[words.length - 1][0] ?? "") : (words[0][1] ?? "");
   return (first + last).toLocaleUpperCase("pt-BR");
 }
 
@@ -362,10 +509,14 @@ export interface SummarySection {
 /** Divide o Markdown do resumo da caixa nas seções dos títulos `##`. */
 export function summarySections(markdown: string): SummarySection[] {
   const sections: SummarySection[] = [];
-  let current: { title: string | null; lines: string[] } = { title: null, lines: [] };
+  let current: { title: string | null; lines: string[] } = {
+    title: null,
+    lines: [],
+  };
   const flush = () => {
     const body = current.lines.join("\n").trim();
-    if (current.title !== null || body) sections.push({ title: current.title, body });
+    if (current.title !== null || body)
+      sections.push({ title: current.title, body });
   };
   for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
     const heading = /^#{1,6}\s+(.*\S)\s*$/.exec(line);
@@ -391,9 +542,16 @@ export function triageTag(item: ClassifiedMail): TriageTag {
 }
 
 export type TriageFilter = "todas" | "importantes" | "revisar";
-export const TRIAGE_FILTERS: TriageFilter[] = ["todas", "importantes", "revisar"];
+export const TRIAGE_FILTERS: TriageFilter[] = [
+  "todas",
+  "importantes",
+  "revisar",
+];
 
-export function triageRows(items: readonly ClassifiedMail[], filter: TriageFilter): ClassifiedMail[] {
+export function triageRows(
+  items: readonly ClassifiedMail[],
+  filter: TriageFilter,
+): ClassifiedMail[] {
   if (filter === "todas") return [...items];
   const want: TriageTag = filter === "importantes" ? "importante" : "revisar";
   return items.filter((i) => triageTag(i) === want);
@@ -455,12 +613,17 @@ function folderName(path: string | null | undefined): string | null {
 function stepText(step: string, steps: readonly string[]): string | null {
   if (!isDiffStep(step)) return step;
   const diff = parseDiffStep(step);
-  return diff ? t("Edited {file}", { file: diff.filename }) : (lastTextStep(steps) ?? null);
+  return diff
+    ? t("Edited {file}", { file: diff.filename })
+    : (lastTextStep(steps) ?? null);
 }
 
 /** Os últimos passos em palavras, cada um com a hora em que a ilha o recebeu (null sem hora alinhada). */
 function activityOf(task: AgentTask): { text: string; at: number | null }[] {
-  const times = task.stepTimes && task.stepTimes.length === task.steps.length ? task.stepTimes : null;
+  const times =
+    task.stepTimes && task.stepTimes.length === task.steps.length
+      ? task.stepTimes
+      : null;
   const from = Math.max(0, task.steps.length - ACTIVITY_STEPS);
   const out: { text: string; at: number | null }[] = [];
   for (let i = from; i < task.steps.length; i++) {
@@ -480,15 +643,26 @@ function doingOf(task: AgentTask): string | null {
  * ficam de fora; um pill sem sessão e sem atividade também. Quem espera um cartão da ilha vem com
  * `waiting`. Só dados que a ilha já tem; nada novo é lido.
  */
-export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | null, queue: readonly ApprovalInfo[]): AgentRow[] {
+export function agentRows(
+  tasks: readonly AgentTask[],
+  pending: ApprovalInfo | null,
+  queue: readonly ApprovalInfo[],
+): AgentRow[] {
   const waitingFor = (id: string): ApprovalInfo | undefined =>
-    pending && pending.pillId === id ? pending : queue.find((q) => q.pillId === id);
+    pending && pending.pillId === id
+      ? pending
+      : queue.find((q) => q.pillId === id);
   const rows: AgentRow[] = [];
   for (const task of tasks) {
     // Serviços e IAs do chat (GitHub, Spotify, Mail…) têm a fonte "n8n"; só os agentes de código têm sessão.
     if (task.source === "n8n") continue;
     const ask = waitingFor(task.id);
-    const active = task.state !== "idle" || task.steps.length > 0 || !!task.sessionId || !!ask || !!task.finalLine;
+    const active =
+      task.state !== "idle" ||
+      task.steps.length > 0 ||
+      !!task.sessionId ||
+      !!ask ||
+      !!task.finalLine;
     if (!active) continue;
     const activity = activityOf(task);
     rows.push({
@@ -506,7 +680,11 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
       activityTimes: activity.map((a) => a.at),
       endedAt: task.track?.turnEndAt ?? null,
       title: task.track?.title ?? null,
-      mood: sessionMood({ state: ask ? (ask.questions ? "question" : "approval") : task.state, waiting: !!ask, track: task.track }),
+      mood: sessionMood({
+        state: ask ? (ask.questions ? "question" : "approval") : task.state,
+        waiting: !!ask,
+        track: task.track,
+      }),
     });
   }
   return rows;
@@ -515,21 +693,33 @@ export function agentRows(tasks: readonly AgentTask[], pending: ApprovalInfo | n
 /** O estado do agente em palavras. */
 export function stateLabel(state: string): string {
   switch (state) {
-    case "working": return t("Working…");
-    case "thinking": return t("Thinking…");
-    case "searching": return t("Searching…");
-    case "approval": return t("Waiting for your approval");
-    case "question": return t("Asking you a question");
-    case "error": return t("Error");
-    case "finished": return t("Finished running");
-    case "ratelimit": return t("Rate limit reached");
-    case "sleeping": return t("Sleeping");
-    default: return t("Idle");
+    case "working":
+      return t("Working…");
+    case "thinking":
+      return t("Thinking…");
+    case "searching":
+      return t("Searching…");
+    case "approval":
+      return t("Waiting for your approval");
+    case "question":
+      return t("Asking you a question");
+    case "error":
+      return t("Error");
+    case "finished":
+      return t("Finished running");
+    case "ratelimit":
+      return t("Rate limit reached");
+    case "sleeping":
+      return t("Sleeping");
+    default:
+      return t("Idle");
   }
 }
 
 /** Trabalhando, aguardando você, terminou, erro ou parado. */
-export function sessionStatus(row: Pick<AgentRow, "state" | "waiting">): SessionStatus {
+export function sessionStatus(
+  row: Pick<AgentRow, "state" | "waiting">,
+): SessionStatus {
   if (row.waiting) return "waiting";
   switch (row.state) {
     case "working":
@@ -552,22 +742,41 @@ export function sessionStatus(row: Pick<AgentRow, "state" | "waiting">): Session
 /** A palavra curta do estado, a da lista de sessões. */
 export function statusLabel(status: SessionStatus): string {
   switch (status) {
-    case "working": return t("Working");
-    case "waiting": return t("Waiting");
-    case "ended": return t("Ended");
-    case "error": return t("Error");
-    case "idle": return t("Idle");
+    case "working":
+      return t("Working");
+    case "waiting":
+      return t("Waiting");
+    case "ended":
+      return t("Ended");
+    case "error":
+      return t("Error");
+    case "idle":
+      return t("Idle");
   }
 }
 
 /** Quem espera o dono primeiro, depois quem está trabalhando, depois o resto; a ordem da ilha dentro de cada grupo. */
 export function sortRows(rows: readonly AgentRow[]): AgentRow[] {
-  const rank = (r: AgentRow) => (r.waiting ? 0 : r.state === "working" || r.state === "thinking" || r.state === "searching" ? 1 : 2);
-  return rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r);
+  const rank = (r: AgentRow) =>
+    r.waiting
+      ? 0
+      : r.state === "working" ||
+          r.state === "thinking" ||
+          r.state === "searching"
+        ? 1
+        : 2;
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
+    .map((x) => x.r);
 }
 
 export function agentsNote(rows: readonly AgentRow[]): string | null {
-  return rows.length === 0 ? t("No agent is working right now. Sessions of Claude Code, Codex and the others show up here as soon as they start.") : null;
+  return rows.length === 0
+    ? t(
+        "No agent is working right now. Sessions of Claude Code, Codex and the others show up here as soon as they start.",
+      )
+    : null;
 }
 
 // ── Ponte com o Rust ──
@@ -588,10 +797,14 @@ export function mailGroup(ts: number, now: number = Date.now()): MailGroupId {
 /** O nome do grupo de e-mails na lista. */
 export function mailGroupLabel(id: MailGroupId): string {
   switch (id) {
-    case "hoje": return t("Today");
-    case "ontem": return t("Yesterday");
-    case "semana": return t("This week");
-    case "antigas": return t("Older");
+    case "hoje":
+      return t("Today");
+    case "ontem":
+      return t("Yesterday");
+    case "semana":
+      return t("This week");
+    case "antigas":
+      return t("Older");
   }
 }
 
@@ -601,8 +814,15 @@ export interface MailGroup<T> {
 }
 
 /** Os itens do mais novo ao mais antigo, agrupados pelo grupo de data; só saem os grupos que têm algum item. */
-export function groupMails<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): MailGroup<T>[] {
-  const groups: MailGroup<T>[] = MAIL_GROUP_ORDER.map((id) => ({ id, items: [] }));
+export function groupMails<T>(
+  items: readonly T[],
+  at: (item: T) => number,
+  now: number = Date.now(),
+): MailGroup<T>[] {
+  const groups: MailGroup<T>[] = MAIL_GROUP_ORDER.map((id) => ({
+    id,
+    items: [],
+  }));
   for (const item of [...items].sort((a, b) => at(b) - at(a))) {
     groups[MAIL_GROUP_ORDER.indexOf(mailGroup(at(item), now))].items.push(item);
   }
@@ -610,7 +830,11 @@ export function groupMails<T>(items: readonly T[], at: (item: T) => number, now:
 }
 
 /** Os itens (na ordem dada) com o separador do dia de cada um: o mesmo corte de `groupByDay`, para qualquer item com hora. */
-export function groupByDayAt<T>(items: readonly T[], at: (item: T) => number, now: number = Date.now()): { key: string; label: string; items: T[] }[] {
+export function groupByDayAt<T>(
+  items: readonly T[],
+  at: (item: T) => number,
+  now: number = Date.now(),
+): { key: string; label: string; items: T[] }[] {
   const groups: { key: string; label: string; items: T[] }[] = [];
   for (const item of items) {
     const key = dayKey(at(item));
@@ -623,15 +847,28 @@ export function groupByDayAt<T>(items: readonly T[], at: (item: T) => number, no
 
 /** O filtro da lista de e-mails: todos, só os não lidos, ou as etiquetas da triagem (importantes e revisar). */
 export type MailFilter = "todas" | "naoLidas" | "importantes" | "revisar";
-export const MAIL_FILTERS: MailFilter[] = ["todas", "naoLidas", "importantes", "revisar"];
+export const MAIL_FILTERS: MailFilter[] = [
+  "todas",
+  "naoLidas",
+  "importantes",
+  "revisar",
+];
 
 /** Se um e-mail passa pelo filtro: `unread` é a leitura da caixa, `tag` a etiqueta da triagem (ou null). */
-export function keepMail(filter: MailFilter, unread: boolean, tag: TriageTag | null): boolean {
+export function keepMail(
+  filter: MailFilter,
+  unread: boolean,
+  tag: TriageTag | null,
+): boolean {
   switch (filter) {
-    case "todas": return true;
-    case "naoLidas": return unread;
-    case "importantes": return tag === "importante";
-    case "revisar": return tag === "revisar";
+    case "todas":
+      return true;
+    case "naoLidas":
+      return unread;
+    case "importantes":
+      return tag === "importante";
+    case "revisar":
+      return tag === "revisar";
   }
 }
 
@@ -641,8 +878,15 @@ export function mailKey(sender: string, subject: string): string {
 }
 
 /** A etiqueta da triagem de cada e-mail, pela chave de `mailKey`. */
-export function tagsByMail(items: readonly ClassifiedMail[]): Map<string, TriageTag> {
-  return new Map(items.map((item) => [mailKey(senderName(item.message), item.message.subject), triageTag(item)]));
+export function tagsByMail(
+  items: readonly ClassifiedMail[],
+): Map<string, TriageTag> {
+  return new Map(
+    items.map((item) => [
+      mailKey(senderName(item.message), item.message.subject),
+      triageTag(item),
+    ]),
+  );
 }
 
 /** Os contadores da faixa Hoje: conversas esperando você (cartões que pedem resposta e não lidas da ligação), e-mails não lidos, agentes que precisam de você e tarefas de hoje (atrasadas e de hoje). */
@@ -653,8 +897,19 @@ export interface HojeCounts {
   tarefas: number;
 }
 
-export function hojeCounts(waiting: number, unreadChats: number, unreadMails: number, needing: number, tasks = 0): HojeCounts {
-  return { conversas: waiting + unreadChats, emails: unreadMails, agentes: needing, tarefas: tasks };
+export function hojeCounts(
+  waiting: number,
+  unreadChats: number,
+  unreadMails: number,
+  needing: number,
+  tasks = 0,
+): HojeCounts {
+  return {
+    conversas: waiting + unreadChats,
+    emails: unreadMails,
+    agentes: needing,
+    tarefas: tasks,
+  };
 }
 
 export type PainelResult<T> = AskResult<T>;
@@ -667,27 +922,41 @@ export const PainelBridge = {
   /** A ilha já encolheu: a janela volta ao tamanho de sempre. */
   collapse: () => ask<void>("painel_recolher"),
   board: () => ask<KanbanBoard>("painel_board"),
-  messages: (card: KanbanCard) => ask<PanelMessages>("painel_messages", { id: card.id }),
+  messages: (card: KanbanCard) =>
+    ask<PanelMessages>("painel_messages", { id: card.id }),
   /** A foto ou o áudio de uma mensagem da cópia (só leitura, só com a ponte pessoal); nada é gravado em disco. */
-  waMedia: (card: KanbanCard, messageId: string) => ask<PanelMedia>("painel_wa_media", { id: card.id, messageId }),
+  waMedia: (card: KanbanCard, messageId: string) =>
+    ask<PanelMedia>("painel_wa_media", { id: card.id, messageId }),
   /** Todas as conversas do WhatsApp (até 100), da ligação ao vivo. */
   waChats: () => ask<PanelChatRow[]>("painel_wa_chats"),
   /** A conversa ao vivo, lida de novo do gateway (as últimas 50 mensagens). */
-  waConversation: (chat: string) => ask<PanelConversation>("painel_wa_conversation", { chat }),
+  waConversation: (chat: string) =>
+    ask<PanelConversation>("painel_wa_conversation", { chat }),
   /** A foto ou o áudio de uma mensagem da conversa ao vivo (só leitura); o chat e o tipo vêm da caixa do Rust. */
-  waLiveMedia: (chat: string, messageId: string) => ask<PanelMedia>("painel_wa_live_media", { chat, messageId }),
+  waLiveMedia: (chat: string, messageId: string) =>
+    ask<PanelMedia>("painel_wa_live_media", { chat, messageId }),
   /** "Gerar resposta": só o texto sugerido; nada é enviado. */
   waGenerate: (chat: string) => ask<string>("painel_wa_generate", { chat }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
-  approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("painel_approve", { id: card.id, token: card.moveToken, text }),
+  approve: (card: KanbanCard, text: string) =>
+    ask<KanbanBoard>("painel_approve", {
+      id: card.id,
+      token: card.moveToken,
+      text,
+    }),
   /** "Mover para…" na aba Quadro: o mesmo token de uso único do Hub; devolve o quadro com os tokens novos. */
-  move: (card: KanbanCard, to: KanbanColumn) => ask<KanbanBoard>("painel_move", { id: card.id, token: card.moveToken, to }),
+  move: (card: KanbanCard, to: KanbanColumn) =>
+    ask<KanbanBoard>("painel_move", { id: card.id, token: card.moveToken, to }),
   mailState: () => ask<MailState>("painel_mail_state"),
-  mailDetail: (card: KanbanCard) => ask<MailBody>("painel_mail_detail", { id: card.id }),
+  mailDetail: (card: KanbanCard) =>
+    ask<MailBody>("painel_mail_detail", { id: card.id }),
   /** Abre o rascunho de resposta no MailCraft (ou no Outlook). Nada é enviado. */
-  mailReply: (card: KanbanCard) => ask<void>("painel_mail_reply", { id: card.id }),
-  mailOpen: (card: KanbanCard) => ask<void>("painel_mail_open", { id: card.id }),
+  mailReply: (card: KanbanCard) =>
+    ask<void>("painel_mail_reply", { id: card.id }),
+  mailOpen: (card: KanbanCard) =>
+    ask<void>("painel_mail_open", { id: card.id }),
   /** Move o e-mail para Excluídos do MailCraft (reversível). */
-  mailDelete: (card: KanbanCard) => ask<void>("painel_mail_delete", { id: card.id }),
+  mailDelete: (card: KanbanCard) =>
+    ask<void>("painel_mail_delete", { id: card.id }),
   mailUndelete: () => ask<void>("painel_mail_desfazer"),
 };

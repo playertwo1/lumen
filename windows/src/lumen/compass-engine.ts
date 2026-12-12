@@ -17,10 +17,30 @@ import type { Outfit } from "../mochi/wardrobe";
 import { Sound } from "../core/sound";
 
 export type RGB = readonly [number, number, number];
-export type EyeShape = "pill" | "wide" | "dot" | "line" | "flat" | "happy" | "closed" | "spiral" | "heart" | "star" | "tired" | "wink" | "cup";
+export type EyeShape =
+  | "pill"
+  | "wide"
+  | "dot"
+  | "line"
+  | "flat"
+  | "happy"
+  | "closed"
+  | "spiral"
+  | "heart"
+  | "star"
+  | "tired"
+  | "wink"
+  | "cup";
 export type BadgeKind = "dots" | "bang" | "question" | "dot" | "arrow";
-export interface Badge { kind: BadgeKind; color: RGB }
-export type TweenKey = readonly [target: number, durationMs: number, ease: (t: number) => number];
+export interface Badge {
+  kind: BadgeKind;
+  color: RGB;
+}
+export type TweenKey = readonly [
+  target: number,
+  durationMs: number,
+  ease: (t: number) => number,
+];
 export type LumenCharacter =
   | "claude"
   | "claude-desktop"
@@ -37,9 +57,29 @@ export type LumenCharacter =
   | "whatsapp"
   | "generic";
 
-type MouthShape = "smile" | "wideSmile" | "frown" | "o" | "flat" | "pant" | "sleep";
-interface StateConfig { color: RGB; badge: Badge | null; eyes: EyeShape; mouth: MouthShape; tilt: number; gaze: readonly [number, number] }
-interface FaceLayout { eyeLeftX: number; eyeRightX: number; eyeY: number; mouthX: number; mouthY: number }
+type MouthShape =
+  | "smile"
+  | "wideSmile"
+  | "frown"
+  | "o"
+  | "flat"
+  | "pant"
+  | "sleep";
+interface StateConfig {
+  color: RGB;
+  badge: Badge | null;
+  eyes: EyeShape;
+  mouth: MouthShape;
+  tilt: number;
+  gaze: readonly [number, number];
+}
+interface FaceLayout {
+  eyeLeftX: number;
+  eyeRightX: number;
+  eyeY: number;
+  mouthX: number;
+  mouthY: number;
+}
 
 const INK: RGB = [0.149, 0.133, 0.294];
 const SAND: RGB = [0.957, 0.91, 0.788];
@@ -120,59 +160,177 @@ const CHARACTER_COLOR: Record<LumenCharacter, RGB> = {
   whatsapp: WHATSAPP_GREEN,
   generic: SAND,
 };
-const SIGNATURE_PALETTE_CHARACTERS: ReadonlySet<LumenCharacter> = new Set(["claude", "claude-desktop", "codex", "antigravity"]);
-export function keepsCharacterPalette(character: LumenCharacter) { return SIGNATURE_PALETTE_CHARACTERS.has(character); }
+const SIGNATURE_PALETTE_CHARACTERS: ReadonlySet<LumenCharacter> = new Set([
+  "claude",
+  "claude-desktop",
+  "codex",
+  "antigravity",
+]);
+export function keepsCharacterPalette(character: LumenCharacter) {
+  return SIGNATURE_PALETTE_CHARACTERS.has(character);
+}
 
 const CHARACTER_FACE: Record<LumenCharacter, FaceLayout> = {
   claude: { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
-  "claude-desktop": { eyeLeftX: 37, eyeRightX: 59, eyeY: 48, mouthX: 48, mouthY: 62 },
+  "claude-desktop": {
+    eyeLeftX: 37,
+    eyeRightX: 59,
+    eyeY: 48,
+    mouthX: 48,
+    mouthY: 62,
+  },
   codex: { eyeLeftX: 36, eyeRightX: 60, eyeY: 51, mouthX: 48, mouthY: 64 },
   chatgpt: { eyeLeftX: 36, eyeRightX: 58, eyeY: 44, mouthX: 47, mouthY: 57 },
-  antigravity: { eyeLeftX: 38, eyeRightX: 58, eyeY: 39, mouthX: 48, mouthY: 50 },
+  antigravity: {
+    eyeLeftX: 38,
+    eyeRightX: 58,
+    eyeY: 39,
+    mouthX: 48,
+    mouthY: 50,
+  },
   gemini: { eyeLeftX: 37, eyeRightX: 59, eyeY: 34, mouthX: 48, mouthY: 46 },
   opencode: { eyeLeftX: 37, eyeRightX: 59, eyeY: 41, mouthX: 48, mouthY: 52 },
   grok: { eyeLeftX: 37, eyeRightX: 59, eyeY: 46, mouthX: 48, mouthY: 59 },
   hermes: { eyeLeftX: 37, eyeRightX: 59, eyeY: 46, mouthX: 48, mouthY: 59 },
   orca: { eyeLeftX: 37, eyeRightX: 59, eyeY: 49, mouthX: 48, mouthY: 62 },
-  "youtube-music": { eyeLeftX: 38, eyeRightX: 58, eyeY: 46, mouthX: 48, mouthY: 59 },
+  "youtube-music": {
+    eyeLeftX: 38,
+    eyeRightX: 58,
+    eyeY: 46,
+    mouthX: 48,
+    mouthY: 59,
+  },
   mail: { eyeLeftX: 37, eyeRightX: 59, eyeY: 54, mouthX: 48, mouthY: 66 },
   whatsapp: { eyeLeftX: 32, eyeRightX: 54, eyeY: 49, mouthX: 43, mouthY: 67 },
   generic: { eyeLeftX: 38, eyeRightX: 58, eyeY: 44, mouthX: 48, mouthY: 57 },
 };
 
-const rgbCss = (color: RGB, alpha = 1) => `rgba(${Math.round(color[0] * 255)},${Math.round(color[1] * 255)},${Math.round(color[2] * 255)},${alpha})`;
+const rgbCss = (color: RGB, alpha = 1) =>
+  `rgba(${Math.round(color[0] * 255)},${Math.round(color[1] * 255)},${Math.round(color[2] * 255)},${alpha})`;
 const EMOTE_EYE: Record<BotEmoteName, EyeShape> = {
-  love: "heart", surprised: "wide", proud: "star", wink: "wink", yawn: "tired", happy: "happy", annoyed: "line",
+  love: "heart",
+  surprised: "wide",
+  proud: "star",
+  wink: "wink",
+  yawn: "tired",
+  happy: "happy",
+  annoyed: "line",
 };
 
 export const BOT_STATES: Record<BotStateName, StateConfig> = {
-  idle: { color: SAND, badge: null, eyes: "pill", mouth: "smile", tilt: 0, gaze: [0, 0] },
-  working: { color: TEAL, badge: null, eyes: "pill", mouth: "smile", tilt: 0.055, gaze: [0, 1.5] },
-  thinking: { color: TEAL, badge: { kind: "dots", color: SAND }, eyes: "pill", mouth: "flat", tilt: 0, gaze: [1.8, -2.5] },
-  searching: { color: TEAL, badge: { kind: "dots", color: GLASS_TINT }, eyes: "pill", mouth: "smile", tilt: 0, gaze: [3, -0.5] },
-  approval: { color: TEAL, badge: { kind: "bang", color: APPROVAL_AMBER }, eyes: "wide", mouth: "smile", tilt: 0, gaze: [0.5, -1] },
-  question: { color: TEAL, badge: { kind: "question", color: SAND }, eyes: "pill", mouth: "o", tilt: -0.05, gaze: [1.5, -1.5] },
-  error: { color: TEAL, badge: { kind: "bang", color: ERROR_RED }, eyes: "flat", mouth: "frown", tilt: 0, gaze: [0, 1.5] },
-  finished: { color: TEAL, badge: { kind: "dot", color: DONE_GREEN }, eyes: "happy", mouth: "wideSmile", tilt: 0, gaze: [0, 0] },
-  ratelimit: { color: TEAL, badge: { kind: "dot", color: LIGHT_BLUE }, eyes: "tired", mouth: "pant", tilt: -0.045, gaze: [0, 2] },
-  sleeping: { color: TEAL, badge: null, eyes: "closed", mouth: "sleep", tilt: 0.03, gaze: [0, 0] },
-  dizzy: { color: TEAL, badge: null, eyes: "spiral", mouth: "frown", tilt: 0.05, gaze: [0, 0] },
+  idle: {
+    color: SAND,
+    badge: null,
+    eyes: "pill",
+    mouth: "smile",
+    tilt: 0,
+    gaze: [0, 0],
+  },
+  working: {
+    color: TEAL,
+    badge: null,
+    eyes: "pill",
+    mouth: "smile",
+    tilt: 0.055,
+    gaze: [0, 1.5],
+  },
+  thinking: {
+    color: TEAL,
+    badge: { kind: "dots", color: SAND },
+    eyes: "pill",
+    mouth: "flat",
+    tilt: 0,
+    gaze: [1.8, -2.5],
+  },
+  searching: {
+    color: TEAL,
+    badge: { kind: "dots", color: GLASS_TINT },
+    eyes: "pill",
+    mouth: "smile",
+    tilt: 0,
+    gaze: [3, -0.5],
+  },
+  approval: {
+    color: TEAL,
+    badge: { kind: "bang", color: APPROVAL_AMBER },
+    eyes: "wide",
+    mouth: "smile",
+    tilt: 0,
+    gaze: [0.5, -1],
+  },
+  question: {
+    color: TEAL,
+    badge: { kind: "question", color: SAND },
+    eyes: "pill",
+    mouth: "o",
+    tilt: -0.05,
+    gaze: [1.5, -1.5],
+  },
+  error: {
+    color: TEAL,
+    badge: { kind: "bang", color: ERROR_RED },
+    eyes: "flat",
+    mouth: "frown",
+    tilt: 0,
+    gaze: [0, 1.5],
+  },
+  finished: {
+    color: TEAL,
+    badge: { kind: "dot", color: DONE_GREEN },
+    eyes: "happy",
+    mouth: "wideSmile",
+    tilt: 0,
+    gaze: [0, 0],
+  },
+  ratelimit: {
+    color: TEAL,
+    badge: { kind: "dot", color: LIGHT_BLUE },
+    eyes: "tired",
+    mouth: "pant",
+    tilt: -0.045,
+    gaze: [0, 2],
+  },
+  sleeping: {
+    color: TEAL,
+    badge: null,
+    eyes: "closed",
+    mouth: "sleep",
+    tilt: 0.03,
+    gaze: [0, 0],
+  },
+  dizzy: {
+    color: TEAL,
+    badge: null,
+    eyes: "spiral",
+    mouth: "frown",
+    tilt: 0.05,
+    gaze: [0, 0],
+  },
 };
 
 export const STATE_SOUND: Partial<Record<BotStateName, string>> = {
-  working: "work", thinking: "think", searching: "search", approval: "approval",
-  question: "question", error: "error", finished: "finish", ratelimit: "rate",
-  sleeping: "sleep", dizzy: "dizzy",
+  working: "work",
+  thinking: "think",
+  searching: "search",
+  approval: "approval",
+  question: "question",
+  error: "error",
+  finished: "finish",
+  ratelimit: "rate",
+  sleeping: "sleep",
+  dizzy: "dizzy",
 };
 
 export function hexToRGB(hex: string): RGB {
   const h = hex.replace("#", "");
   const full = h.length === 3 ? [...h].map((c) => c + c).join("") : h;
   const n = Number.parseInt(full, 16);
-  return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-export function characterForAgent(agentId: string | null | undefined): LumenCharacter {
+export function characterForAgent(
+  agentId: string | null | undefined,
+): LumenCharacter {
   return (agentId && AGENT_CHARACTER_MAP[agentId]) || "generic";
 }
 
@@ -183,11 +341,21 @@ export function stepDanceLevel(level: number, dancing: boolean, dt: number) {
 
 export function danceTransform(seconds: number, level: number, radius: number) {
   const wave = Math.sin(seconds * Math.PI * 2) * level;
-  return { dx: 0, dy: -radius * 0.08 * Math.max(0, wave), rotate: wave * 0.05, sx: 1 + Math.abs(wave) * 0.04, sy: 1 - Math.abs(wave) * 0.035 };
+  return {
+    dx: 0,
+    dy: -radius * 0.08 * Math.max(0, wave),
+    rotate: wave * 0.05,
+    sx: 1 + Math.abs(wave) * 0.04,
+    sy: 1 - Math.abs(wave) * 0.035,
+  };
 }
 
 function reducedMotion() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 type ParticleKind = "heart" | "star" | "spark" | "sweat" | "z";
@@ -202,16 +370,42 @@ interface Particle {
   size: number;
 }
 type EnvelopeStep = readonly [durationSec: number, target: number];
-export type IdleAction = "yawn" | "stretch" | "look" | "double-blink" | "sneeze" | "nap" | "whistle" | "scratch" | "hop" | "thought" | "hiccup" | "read" | "compile";
+export type IdleAction =
+  | "yawn"
+  | "stretch"
+  | "look"
+  | "double-blink"
+  | "sneeze"
+  | "nap"
+  | "whistle"
+  | "scratch"
+  | "hop"
+  | "thought"
+  | "hiccup"
+  | "read"
+  | "compile";
 const IDLE_ACTIONS: Record<IdleAction, { duration: number; eyes: EyeShape }> = {
-  yawn: { duration: 1.35, eyes: "tired" }, stretch: { duration: 1.1, eyes: "happy" }, look: { duration: 1.3, eyes: "pill" },
-  "double-blink": { duration: 0.6, eyes: "pill" }, sneeze: { duration: 0.9, eyes: "closed" }, nap: { duration: 2.1, eyes: "tired" },
-  whistle: { duration: 1.25, eyes: "happy" }, scratch: { duration: 1.1, eyes: "pill" }, hop: { duration: 0.7, eyes: "happy" },
-  thought: { duration: 1.4, eyes: "wide" }, hiccup: { duration: 0.65, eyes: "wide" }, read: { duration: 1.6, eyes: "pill" }, compile: { duration: 1.8, eyes: "pill" },
+  yawn: { duration: 1.35, eyes: "tired" },
+  stretch: { duration: 1.1, eyes: "happy" },
+  look: { duration: 1.3, eyes: "pill" },
+  "double-blink": { duration: 0.6, eyes: "pill" },
+  sneeze: { duration: 0.9, eyes: "closed" },
+  nap: { duration: 2.1, eyes: "tired" },
+  whistle: { duration: 1.25, eyes: "happy" },
+  scratch: { duration: 1.1, eyes: "pill" },
+  hop: { duration: 0.7, eyes: "happy" },
+  thought: { duration: 1.4, eyes: "wide" },
+  hiccup: { duration: 0.65, eyes: "wide" },
+  read: { duration: 1.6, eyes: "pill" },
+  compile: { duration: 1.8, eyes: "pill" },
 };
 
 /** Evaluates a smoothstepped piecewise keyframe curve starting from `initial`. */
-function evalEnvelope(age: number, initial: number, steps: ReadonlyArray<EnvelopeStep>): number {
+function evalEnvelope(
+  age: number,
+  initial: number,
+  steps: ReadonlyArray<EnvelopeStep>,
+): number {
   if (age <= 0) return initial;
   let elapsed = 0;
   let from = initial;
@@ -227,13 +421,33 @@ function evalEnvelope(age: number, initial: number, steps: ReadonlyArray<Envelop
   return from;
 }
 
-const envelopeDuration = (steps: ReadonlyArray<EnvelopeStep>) => steps.reduce((sum, [dur]) => sum + dur, 0);
+const envelopeDuration = (steps: ReadonlyArray<EnvelopeStep>) =>
+  steps.reduce((sum, [dur]) => sum + dur, 0);
 
-const BLINK_STEPS: ReadonlyArray<EnvelopeStep> = [[0.07, 0.06], [0.13, 1]];
-const SQUASH_SY: ReadonlyArray<EnvelopeStep> = [[0.07, 0.78], [0.13, 1.1], [0.17, 1]];
-const SQUASH_SX: ReadonlyArray<EnvelopeStep> = [[0.07, 1.16], [0.13, 0.95], [0.17, 1]];
-const ERROR_SHAKE: ReadonlyArray<EnvelopeStep> = [[0.05, 0.08], [0.07, -0.08], [0.07, 0.05], [0.09, 0]];
-const BADGE_POP: ReadonlyArray<EnvelopeStep> = [[0.18, 1.14], [0.1, 1]];
+const BLINK_STEPS: ReadonlyArray<EnvelopeStep> = [
+  [0.07, 0.06],
+  [0.13, 1],
+];
+const SQUASH_SY: ReadonlyArray<EnvelopeStep> = [
+  [0.07, 0.78],
+  [0.13, 1.1],
+  [0.17, 1],
+];
+const SQUASH_SX: ReadonlyArray<EnvelopeStep> = [
+  [0.07, 1.16],
+  [0.13, 0.95],
+  [0.17, 1],
+];
+const ERROR_SHAKE: ReadonlyArray<EnvelopeStep> = [
+  [0.05, 0.08],
+  [0.07, -0.08],
+  [0.07, 0.05],
+  [0.09, 0],
+];
+const BADGE_POP: ReadonlyArray<EnvelopeStep> = [
+  [0.18, 1.14],
+  [0.1, 1],
+];
 /** How long the previous state's accent (monitor, lupa, bubble…) shrinks away when the state changes. */
 const ACCENT_EXIT_SECONDS = 0.14;
 /** The old state's loop pose fades out at this rate (1/s) instead of snapping to the new state's. */
@@ -241,10 +455,20 @@ const POSE_CARRY_RATE = 13;
 /** Gaze and tilt of the new state are reached at this rate (1/s). */
 const FACE_EASE_RATE = 16;
 const ACTIVE_LOOP_STATES: ReadonlySet<BotStateName> = new Set([
-  "working", "thinking", "searching", "approval", "ratelimit", "sleeping", "dizzy",
+  "working",
+  "thinking",
+  "searching",
+  "approval",
+  "ratelimit",
+  "sleeping",
+  "dizzy",
 ]);
 const MOOD_ACTIVE_STATES: ReadonlySet<BotStateName> = new Set([
-  "idle", "working", "thinking", "searching", "finished",
+  "idle",
+  "working",
+  "thinking",
+  "searching",
+  "finished",
 ]);
 const CALM_STATES: ReadonlySet<BotStateName> = new Set(["idle", "finished"]);
 
@@ -254,7 +478,14 @@ function easeToward(value: number, target: number, k: number) {
   return Math.abs(target - next) < 0.001 ? target : next;
 }
 
-function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+function roundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
   const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
@@ -279,17 +510,32 @@ function shadowOf(ctx: CanvasRenderingContext2D) {
 }
 
 /** Raises every contour width to `minUnits` for one draw; browsers only, tests use a recording stub. */
-function withStrokeFloor(ctx: CanvasRenderingContext2D, minUnits: number, paint: () => void) {
-  const accessor = typeof CanvasRenderingContext2D === "undefined"
-    ? undefined
-    : Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, "lineWidth");
-  if (!accessor?.set || !accessor.get || minUnits <= 3) { paint(); return; }
+function withStrokeFloor(
+  ctx: CanvasRenderingContext2D,
+  minUnits: number,
+  paint: () => void,
+) {
+  const accessor =
+    typeof CanvasRenderingContext2D === "undefined"
+      ? undefined
+      : Object.getOwnPropertyDescriptor(
+          CanvasRenderingContext2D.prototype,
+          "lineWidth",
+        );
+  if (!accessor?.set || !accessor.get || minUnits <= 3) {
+    paint();
+    return;
+  }
   Object.defineProperty(ctx, "lineWidth", {
     configurable: true,
     get: () => accessor.get!.call(ctx),
     set: (v: number) => accessor.set!.call(ctx, Math.max(v, minUnits)),
   });
-  try { paint(); } finally { delete (ctx as unknown as { lineWidth?: number }).lineWidth; }
+  try {
+    paint();
+  } finally {
+    delete (ctx as unknown as { lineWidth?: number }).lineWidth;
+  }
 }
 
 function paintOutlinedShape(
@@ -311,7 +557,17 @@ function paintOutlinedShape(
   ctx.stroke();
 }
 
-function curve(ctx: CanvasRenderingContext2D, x1: number, y1: number, cx: number, cy: number, x2: number, y2: number, width = 3, color = INK) {
+function curve(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  x2: number,
+  y2: number,
+  width = 3,
+  color = INK,
+) {
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.quadraticCurveTo(cx, cy, x2, y2);
@@ -321,21 +577,47 @@ function curve(ctx: CanvasRenderingContext2D, x1: number, y1: number, cx: number
   ctx.stroke();
 }
 
-function heart(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: RGB) {
+function heart(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: RGB,
+) {
   ctx.beginPath();
   ctx.moveTo(x, y + size * 0.35);
-  ctx.bezierCurveTo(x - size, y - size * 0.2, x - size * 0.45, y - size, x, y - size * 0.45);
-  ctx.bezierCurveTo(x + size * 0.45, y - size, x + size, y - size * 0.2, x, y + size * 0.35);
+  ctx.bezierCurveTo(
+    x - size,
+    y - size * 0.2,
+    x - size * 0.45,
+    y - size,
+    x,
+    y - size * 0.45,
+  );
+  ctx.bezierCurveTo(
+    x + size * 0.45,
+    y - size,
+    x + size,
+    y - size * 0.2,
+    x,
+    y + size * 0.35,
+  );
   ctx.closePath();
   ctx.fillStyle = rgbCss(color);
   ctx.fill();
 }
 
-function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: RGB) {
+function star(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  color: RGB,
+) {
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
     const radius = i % 2 ? r * 0.48 : r;
-    const angle = -Math.PI / 2 + i * Math.PI / 5;
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
     const px = x + Math.cos(angle) * radius;
     const py = y + Math.sin(angle) * radius;
     if (i === 0) ctx.moveTo(px, py);
@@ -350,19 +632,32 @@ export class CompassEngine {
   isMini = false;
   bodyColor: RGB | null = null;
   moodTarget: MochiMood = { ...CALM };
-  moodBusy = 0; moodHot = 0; moodFull = 0; moodTired = 0;
+  moodBusy = 0;
+  moodHot = 0;
+  moodFull = 0;
+  moodTired = 0;
   moodDrops: MoodDrop[] = [];
-  physDx = 0; physDy = 0;
+  physDx = 0;
+  physDy = 0;
   state: BotStateName = "idle";
   cfg: StateConfig = BOT_STATES.idle;
   badge: Badge | null = null;
   badgeS = 0;
   isDancing = false;
   dancingLevel = 0;
-  lookX = 0; lookY = 0;
-  morph = 0; slotH = 0; slotHTarget = 0; slotHVel = 0;
-  tgEs = 1; es = 1;
-  tilt = 0; roll = 0; ox = 0; oy = 0; particleOverhang = 0;
+  lookX = 0;
+  lookY = 0;
+  morph = 0;
+  slotH = 0;
+  slotHTarget = 0;
+  slotHVel = 0;
+  tgEs = 1;
+  es = 1;
+  tilt = 0;
+  roll = 0;
+  ox = 0;
+  oy = 0;
+  particleOverhang = 0;
   eyeOverride: EyeShape | null = null;
   eyeOverrideUntil = 0;
   permanentEye: EyeShape | null = null;
@@ -411,7 +706,11 @@ export class CompassEngine {
   private lastStatePose = { ox: 0, oy: 0, tilt: 0, sx: 0, sy: 0 };
   private accentS = 1;
   private accentPopStart = -1;
-  private leaving: { state: BotStateName; start: number; stateStart: number } | null = null;
+  private leaving: {
+    state: BotStateName;
+    start: number;
+    stateStart: number;
+  } | null = null;
   private gulpStart = -1;
   private gulpChewStarted = false;
   private pendingSparkAt = -1;
@@ -479,7 +778,10 @@ export class CompassEngine {
     if (!force && !reducedMotion()) {
       this.carry = { ...this.lastStatePose };
       this.carryStart = this.elapsed;
-      this.leaving = prev === "idle" ? null : { state: prev, start: this.elapsed, stateStart: prevStateStart };
+      this.leaving =
+        prev === "idle"
+          ? null
+          : { state: prev, start: this.elapsed, stateStart: prevStateStart };
       this.accentS = 0.05;
       this.accentPopStart = this.elapsed;
       this.markBusyFor(0.4);
@@ -491,9 +793,20 @@ export class CompassEngine {
       this.accentS = 1;
       this.accentPopStart = -1;
     }
-    this.setBadge(this.showsUpdateHint && this.updateHint ? { kind: "arrow", color: this.updateHint } : this.cfg.badge, !force);
+    this.setBadge(
+      this.showsUpdateHint && this.updateHint
+        ? { kind: "arrow", color: this.updateHint }
+        : this.cfg.badge,
+      !force,
+    );
     this.pendingSparkAt = -1;
-    if (force && (next === "idle" || next === "error" || next === "question" || next === "finished")) {
+    if (
+      force &&
+      (next === "idle" ||
+        next === "error" ||
+        next === "question" ||
+        next === "finished")
+    ) {
       return;
     }
     switch (next) {
@@ -529,7 +842,12 @@ export class CompassEngine {
       this.setBadge(color ? { kind: "arrow", color } : this.cfg.badge, false);
     }
   }
-  get showsUpdateHint() { return this.updateHint != null && (this.state === "idle" || this.state === "sleeping"); }
+  get showsUpdateHint() {
+    return (
+      this.updateHint != null &&
+      (this.state === "idle" || this.state === "sleeping")
+    );
+  }
   setBadge(badge: Badge | null, animate = false) {
     this.badge = badge;
     if (!badge) {
@@ -608,7 +926,9 @@ export class CompassEngine {
         break;
     }
   }
-  setDancing(dancing: boolean) { this.isDancing = dancing; }
+  setDancing(dancing: boolean) {
+    this.isDancing = dancing;
+  }
   /** P3: gesto curto de anotar numa caderneta quando uma nota ou ideia é criada. */
   triggerNoteWrite(duration = 1.45) {
     if (reducedMotion()) {
@@ -710,18 +1030,18 @@ export class CompassEngine {
   }
   get busy() {
     if (reducedMotion()) return false;
-    const moodActive = !this.isMini && (
-      !isCalm(this.moodTarget) ||
-      this.moodDrops.length > 0 ||
-      this.moodBusy + this.moodHot + this.moodFull + this.moodTired > 0.01 ||
-      !this.moodHop.landed
-    );
-    const springMoving = !CALM_STATES.has(this.state) && (
-      Math.abs(this.physDx) > 0.005 ||
-      Math.abs(this.physDy) > 0.005 ||
-      Math.abs(this.physVx) > 0.01 ||
-      Math.abs(this.physVy) > 0.01
-    );
+    const moodActive =
+      !this.isMini &&
+      (!isCalm(this.moodTarget) ||
+        this.moodDrops.length > 0 ||
+        this.moodBusy + this.moodHot + this.moodFull + this.moodTired > 0.01 ||
+        !this.moodHop.landed);
+    const springMoving =
+      !CALM_STATES.has(this.state) &&
+      (Math.abs(this.physDx) > 0.005 ||
+        Math.abs(this.physDy) > 0.005 ||
+        Math.abs(this.physVx) > 0.01 ||
+        Math.abs(this.physVy) > 0.01);
     const outfitChanging = this.outfit !== this.outfitTarget;
     return (
       ACTIVE_LOOP_STATES.has(this.state) ||
@@ -750,9 +1070,13 @@ export class CompassEngine {
     );
   }
   /** Visible idle characters need the host's existing frame loop to reach their next action. */
-  get idleAnimationPending() { return !reducedMotion() && CALM_STATES.has(this.state); }
+  get idleAnimationPending() {
+    return !reducedMotion() && CALM_STATES.has(this.state);
+  }
   /** An idle action is playing right now (the host needs frames until it ends). */
-  get idleActionRunning() { return this.idleAction !== null; }
+  get idleActionRunning() {
+    return this.idleAction !== null;
+  }
   /**
    * Seconds of engine time until the next idle action starts: 0 while one is
    * playing, Infinity with reduced motion or outside the calm states. Between
@@ -761,13 +1085,23 @@ export class CompassEngine {
   nextIdleActionIn(): number {
     if (!this.idleAnimationPending) return Infinity;
     if (this.idleAction !== null) return 0;
-    return Math.max(0, this.idleNextAt - this.elapsed, this.busyUntil - this.elapsed);
+    return Math.max(
+      0,
+      this.idleNextAt - this.elapsed,
+      this.busyUntil - this.elapsed,
+    );
   }
   /** The host slept through the wait (no frames, so `elapsed` did not move): the action is due now. */
-  wakeIdleAction() { this.idleNextAt = this.elapsed; }
+  wakeIdleAction() {
+    this.idleNextAt = this.elapsed;
+  }
 
   blink() {
-    if (this.blinkStart >= 0 && this.elapsed - this.blinkStart < envelopeDuration(BLINK_STEPS)) return;
+    if (
+      this.blinkStart >= 0 &&
+      this.elapsed - this.blinkStart < envelopeDuration(BLINK_STEPS)
+    )
+      return;
     this.blinkStart = this.elapsed;
     this.markBusyFor(envelopeDuration(BLINK_STEPS));
   }
@@ -815,7 +1149,10 @@ export class CompassEngine {
     Sound.play("greet");
   }
   interruptGreet() {
-    if (this.emote === "happy") { this.emote = null; this.emoteUntil = 0; }
+    if (this.emote === "happy") {
+      this.emote = null;
+      this.emoteUntil = 0;
+    }
     this.waveStart = -1;
     this.waveDuration = 0;
   }
@@ -829,19 +1166,33 @@ export class CompassEngine {
         type,
         x: (isZ ? 76 : 74) + spread * 14,
         y: isSweat ? 16 + i * 2 : 18 - i * 1.5,
-        vx: isZ ? 6 + Math.abs(spread) * 4 : isSweat ? (spread < 0 ? -7 : 7) : spread * 16,
+        vx: isZ
+          ? 6 + Math.abs(spread) * 4
+          : isSweat
+            ? spread < 0
+              ? -7
+              : 7
+            : spread * 16,
         vy: isSweat ? 15 + i * 2 : -(14 + Math.abs(spread) * 6),
         age: -i * 0.08,
         life: isSweat ? 0.78 : 1.05,
         size: isZ ? 6.5 : 3.4,
       });
     }
-    if (this.particles.length > 12) this.particles.splice(0, this.particles.length - 12);
+    if (this.particles.length > 12)
+      this.particles.splice(0, this.particles.length - 12);
     if (n > 0) this.markBusyFor(1.2);
   }
-  animateMorph(target: number) { this.morph = Math.max(0, Math.min(1, target)); }
-  resetMorph() { this.animateMorph(0); this.slotHTarget = 0; }
-  anim(_prop: string, _keys: TweenKey[], onComplete?: () => void) { onComplete?.(); }
+  animateMorph(target: number) {
+    this.morph = Math.max(0, Math.min(1, target));
+  }
+  resetMorph() {
+    this.animateMorph(0);
+    this.slotHTarget = 0;
+  }
+  anim(_prop: string, _keys: TweenKey[], onComplete?: () => void) {
+    onComplete?.();
+  }
 
   update(dt: number) {
     const step = Math.max(0, Math.min(0.1, dt));
@@ -885,19 +1236,34 @@ export class CompassEngine {
     this.updateIdleBehavior(false);
     const faceK = 1 - Math.exp(-step * FACE_EASE_RATE);
     this.tiltBase = easeToward(this.tiltBase, this.cfg.tilt, faceK);
-    this.gazeBase = [easeToward(this.gazeBase[0], this.cfg.gaze[0], faceK), easeToward(this.gazeBase[1], this.cfg.gaze[1], faceK)];
-    if (this.leaving && this.elapsed - this.leaving.start >= ACCENT_EXIT_SECONDS) this.leaving = null;
+    this.gazeBase = [
+      easeToward(this.gazeBase[0], this.cfg.gaze[0], faceK),
+      easeToward(this.gazeBase[1], this.cfg.gaze[1], faceK),
+    ];
+    if (
+      this.leaving &&
+      this.elapsed - this.leaving.start >= ACCENT_EXIT_SECONDS
+    )
+      this.leaving = null;
     if (this.accentPopStart >= 0) {
       const age = this.elapsed - this.accentPopStart;
       this.accentS = evalEnvelope(age, 0.05, BADGE_POP);
-      if (age >= envelopeDuration(BADGE_POP)) { this.accentS = 1; this.accentPopStart = -1; }
+      if (age >= envelopeDuration(BADGE_POP)) {
+        this.accentS = 1;
+        this.accentPopStart = -1;
+      }
     }
     this.dancingLevel = stepDanceLevel(this.dancingLevel, this.isDancing, step);
     this.es += (this.tgEs - this.es) * (1 - Math.exp(-step * 9));
     this.slotH += (this.slotHTarget - this.slotH) * (1 - Math.exp(-step * 16));
-    if (this.outfit !== this.outfitTarget || Math.abs((this.outfitTarget === "none" ? 0 : 1) - this.outfitPresence) > 0.005) {
+    if (
+      this.outfit !== this.outfitTarget ||
+      Math.abs((this.outfitTarget === "none" ? 0 : 1) - this.outfitPresence) >
+        0.005
+    ) {
       const targetPresence = this.outfitTarget === "none" ? 0 : 1;
-      this.outfitPresence += (targetPresence - this.outfitPresence) * (1 - Math.exp(-step * 14));
+      this.outfitPresence +=
+        (targetPresence - this.outfitPresence) * (1 - Math.exp(-step * 14));
       if (Math.abs(targetPresence - this.outfitPresence) <= 0.01) {
         this.outfitPresence = targetPresence;
         this.outfit = this.outfitTarget;
@@ -923,16 +1289,25 @@ export class CompassEngine {
     }
 
     if (this.rollDuration > 0) {
-      const p = Math.min(1, (this.elapsed - this.rollStart) / this.rollDuration);
-      this.roll = this.rollTurns * Math.PI * 2 * (1 - Math.pow(1 - p, 3));
-      if (p >= 1) { this.roll = 0; this.rollDuration = 0; }
+      const p = Math.min(
+        1,
+        (this.elapsed - this.rollStart) / this.rollDuration,
+      );
+      this.roll = this.rollTurns * Math.PI * 2 * (1 - (1 - p) ** 3);
+      if (p >= 1) {
+        this.roll = 0;
+        this.rollDuration = 0;
+      }
     }
 
     // One-shot gesture envelopes
     if (this.blinkStart >= 0) {
       const age = this.elapsed - this.blinkStart;
       this.eyeOpen = evalEnvelope(age, 1, BLINK_STEPS);
-      if (age >= envelopeDuration(BLINK_STEPS)) { this.blinkStart = -1; this.eyeOpen = 1; }
+      if (age >= envelopeDuration(BLINK_STEPS)) {
+        this.blinkStart = -1;
+        this.eyeOpen = 1;
+      }
     } else {
       this.eyeOpen = 1;
     }
@@ -961,7 +1336,10 @@ export class CompassEngine {
     let gestureOy = 0;
     if (this.hopStart >= 0) {
       const age = this.elapsed - this.hopStart;
-      const steps: ReadonlyArray<EnvelopeStep> = [[0.14, this.hopAmp], [0.28, 0]];
+      const steps: ReadonlyArray<EnvelopeStep> = [
+        [0.14, this.hopAmp],
+        [0.28, 0],
+      ];
       gestureOy = evalEnvelope(age, 0, steps);
       if (age >= 0.42) this.hopStart = -1;
     }
@@ -972,7 +1350,9 @@ export class CompassEngine {
       if (age >= this.waveDuration) {
         this.waveStart = -1;
       } else {
-        const envelope = Math.sin(Math.PI * Math.min(1, age / this.waveDuration));
+        const envelope = Math.sin(
+          Math.PI * Math.min(1, age / this.waveDuration),
+        );
         gestureTilt = Math.sin(age * 9.5) * 0.09 * envelope;
       }
     }
@@ -980,33 +1360,57 @@ export class CompassEngine {
     if (this.badgePopStart >= 0) {
       const age = this.elapsed - this.badgePopStart;
       this.badgeS = evalEnvelope(age, 0.05, BADGE_POP);
-      if (age >= envelopeDuration(BADGE_POP)) { this.badgePopStart = -1; this.badgeS = this.badge ? 1 : 0; }
+      if (age >= envelopeDuration(BADGE_POP)) {
+        this.badgePopStart = -1;
+        this.badgeS = this.badge ? 1 : 0;
+      }
     }
-    if (this.noteWriteStart >= 0 && this.elapsed >= this.noteWriteStart + this.noteWriteDuration) {
+    if (
+      this.noteWriteStart >= 0 &&
+      this.elapsed >= this.noteWriteStart + this.noteWriteDuration
+    ) {
       this.noteWriteStart = -1;
       this.noteWriteDuration = 0;
     }
-    if (this.taskBellStart >= 0 && this.elapsed >= this.taskBellStart + this.taskBellDuration) {
+    if (
+      this.taskBellStart >= 0 &&
+      this.elapsed >= this.taskBellStart + this.taskBellDuration
+    ) {
       this.taskBellStart = -1;
       this.taskBellDuration = 0;
     }
-    if (this.taskSnoozeStart >= 0 && this.elapsed >= this.taskSnoozeStart + this.taskSnoozeDuration) {
+    if (
+      this.taskSnoozeStart >= 0 &&
+      this.elapsed >= this.taskSnoozeStart + this.taskSnoozeDuration
+    ) {
       this.taskSnoozeStart = -1;
       this.taskSnoozeDuration = 0;
     }
-    if (this.taskCheckStart >= 0 && this.elapsed >= this.taskCheckStart + this.taskCheckDuration) {
+    if (
+      this.taskCheckStart >= 0 &&
+      this.elapsed >= this.taskCheckStart + this.taskCheckDuration
+    ) {
       this.taskCheckStart = -1;
       this.taskCheckDuration = 0;
     }
-    if (this.mailInHandStart >= 0 && this.elapsed >= this.mailInHandStart + this.mailInHandDuration) {
+    if (
+      this.mailInHandStart >= 0 &&
+      this.elapsed >= this.mailInHandStart + this.mailInHandDuration
+    ) {
       this.mailInHandStart = -1;
       this.mailInHandDuration = 0;
     }
-    if (this.taskSyncStart >= 0 && this.elapsed >= this.taskSyncStart + this.taskSyncDuration) {
+    if (
+      this.taskSyncStart >= 0 &&
+      this.elapsed >= this.taskSyncStart + this.taskSyncDuration
+    ) {
       this.taskSyncStart = -1;
       this.taskSyncDuration = 0;
     }
-    if (this.cloudBackupStart >= 0 && this.elapsed >= this.cloudBackupStart + this.cloudBackupDuration) {
+    if (
+      this.cloudBackupStart >= 0 &&
+      this.elapsed >= this.cloudBackupStart + this.cloudBackupDuration
+    ) {
       this.cloudBackupStart = -1;
       this.cloudBackupDuration = 0;
     }
@@ -1062,7 +1466,9 @@ export class CompassEngine {
     }
 
     if (this.carryStart >= 0) {
-      const fade = Math.exp(-(this.elapsed - this.carryStart) * POSE_CARRY_RATE);
+      const fade = Math.exp(
+        -(this.elapsed - this.carryStart) * POSE_CARRY_RATE,
+      );
       if (fade < 0.01) this.carryStart = -1;
       else {
         stateOx += this.carry.ox * fade;
@@ -1072,32 +1478,81 @@ export class CompassEngine {
         stateSy += this.carry.sy * fade;
       }
     }
-    this.lastStatePose = { ox: stateOx, oy: stateOy, tilt: stateTilt, sx: stateSx - 1, sy: stateSy - 1 };
+    this.lastStatePose = {
+      ox: stateOx,
+      oy: stateOy,
+      tilt: stateTilt,
+      sx: stateSx - 1,
+      sy: stateSy - 1,
+    };
 
     if (this.idleAction) {
       const age = this.elapsed - this.idleActionStart;
       switch (this.idleAction) {
         case "stretch":
-          gestureSy *= evalEnvelope(age, 1, [[0.38, 1.19], [0.24, 1.15], [0.18, 0.89], [0.28, 1]]);
+          gestureSy *= evalEnvelope(age, 1, [
+            [0.38, 1.19],
+            [0.24, 1.15],
+            [0.18, 0.89],
+            [0.28, 1],
+          ]);
           gestureSx *= 1 - (gestureSy - 1) * 0.65;
           break;
         case "sneeze":
-          gestureSy *= evalEnvelope(age, 1, [[0.29, 1.14], [0.1, 0.79], [0.24, 1.08], [0.25, 1]]);
-          gestureOy += evalEnvelope(age, 0, [[0.32, 0.04], [0.14, -0.21], [0.42, 0]]);
-          gestureOx += Math.sin(age * 55) * evalEnvelope(age, 0, [[0.28, 0.02], [0.14, 0.09], [0.25, 0]]);
+          gestureSy *= evalEnvelope(age, 1, [
+            [0.29, 1.14],
+            [0.1, 0.79],
+            [0.24, 1.08],
+            [0.25, 1],
+          ]);
+          gestureOy += evalEnvelope(age, 0, [
+            [0.32, 0.04],
+            [0.14, -0.21],
+            [0.42, 0],
+          ]);
+          gestureOx +=
+            Math.sin(age * 55) *
+            evalEnvelope(age, 0, [
+              [0.28, 0.02],
+              [0.14, 0.09],
+              [0.25, 0],
+            ]);
           break;
         case "nap":
-          gestureTilt += evalEnvelope(age, 0, [[0.5, 0.2], [0.7, 0.2], [0.14, -0.13], [0.5, 0]]);
-          gestureOy += evalEnvelope(age, 0, [[0.5, 0.13], [0.7, 0.13], [0.14, -0.14], [0.5, 0]]);
+          gestureTilt += evalEnvelope(age, 0, [
+            [0.5, 0.2],
+            [0.7, 0.2],
+            [0.14, -0.13],
+            [0.5, 0],
+          ]);
+          gestureOy += evalEnvelope(age, 0, [
+            [0.5, 0.13],
+            [0.7, 0.13],
+            [0.14, -0.14],
+            [0.5, 0],
+          ]);
           break;
         case "look":
-          gestureTilt += evalEnvelope(age, 0, [[0.35, -0.12], [0.45, 0.12], [0.45, 0]]);
+          gestureTilt += evalEnvelope(age, 0, [
+            [0.35, -0.12],
+            [0.45, 0.12],
+            [0.45, 0],
+          ]);
           break;
         case "thought":
-          gestureTilt += evalEnvelope(age, 0, [[0.32, -0.16], [0.61, -0.16], [0.45, 0]]);
+          gestureTilt += evalEnvelope(age, 0, [
+            [0.32, -0.16],
+            [0.61, -0.16],
+            [0.45, 0],
+          ]);
           break;
         case "hiccup":
-          gestureOy += evalEnvelope(age, 0, [[0.09, -0.13], [0.18, 0], [0.08, -0.09], [0.27, 0]]);
+          gestureOy += evalEnvelope(age, 0, [
+            [0.09, -0.13],
+            [0.18, 0],
+            [0.08, -0.09],
+            [0.27, 0],
+          ]);
           break;
       }
     }
@@ -1138,43 +1593,82 @@ export class CompassEngine {
     this.idleActionDuration = IDLE_ACTIONS[selected].duration;
     this.markBusyFor(this.idleActionDuration);
     if (reducedMotion()) {
-      this.idleExpression = selected === "double-blink" || selected === "sneeze" ? "closed" : IDLE_ACTIONS[selected].eyes;
-      this.idleExpressionUntil = this.elapsed + Math.min(1.2, this.idleActionDuration);
+      this.idleExpression =
+        selected === "double-blink" || selected === "sneeze"
+          ? "closed"
+          : IDLE_ACTIONS[selected].eyes;
+      this.idleExpressionUntil =
+        this.elapsed + Math.min(1.2, this.idleActionDuration);
       this.blink();
       return true;
     }
     switch (selected) {
-      case "yawn": this.triggerEmote("yawn", 1.25); break;
-      case "stretch": break;
-      case "look": break;
-      case "double-blink": this.blink(); this.idleSecondBlinkAt = this.elapsed + 0.28; break;
-      case "sneeze": break;
-      case "nap": this.idleExpression = "tired"; this.idleExpressionUntil = this.elapsed + 1.35; break;
-      case "whistle": break;
-      case "scratch": this.waveStart = this.elapsed; this.waveDuration = 0.75; break;
-      case "hop": this.startHop(-0.14); this.squash(); break;
-      case "thought": break;
-      case "hiccup": break;
-      case "read": this.lookX = -0.7; break;
-      case "compile": break;
+      case "yawn":
+        this.triggerEmote("yawn", 1.25);
+        break;
+      case "stretch":
+        break;
+      case "look":
+        break;
+      case "double-blink":
+        this.blink();
+        this.idleSecondBlinkAt = this.elapsed + 0.28;
+        break;
+      case "sneeze":
+        break;
+      case "nap":
+        this.idleExpression = "tired";
+        this.idleExpressionUntil = this.elapsed + 1.35;
+        break;
+      case "whistle":
+        break;
+      case "scratch":
+        this.waveStart = this.elapsed;
+        this.waveDuration = 0.75;
+        break;
+      case "hop":
+        this.startHop(-0.14);
+        this.squash();
+        break;
+      case "thought":
+        break;
+      case "hiccup":
+        break;
+      case "read":
+        this.lookX = -0.7;
+        break;
+      case "compile":
+        break;
     }
     return true;
   }
 
   private pickIdleAction(): IdleAction {
-    const favorites: Partial<Record<LumenCharacter, IdleAction>> = { claude: "read", "claude-desktop": "read", codex: "compile" };
+    const favorites: Partial<Record<LumenCharacter, IdleAction>> = {
+      claude: "read",
+      "claude-desktop": "read",
+      codex: "compile",
+    };
     const options = Object.keys(IDLE_ACTIONS) as IdleAction[];
     const choices = options.filter((item) => item !== this.idlePreviousAction);
     const favorite = favorites[this.character];
-    const total = choices.reduce((sum, item) => sum + (item === favorite ? 3 : 1), 0);
+    const total = choices.reduce(
+      (sum, item) => sum + (item === favorite ? 3 : 1),
+      0,
+    );
     let pick = Math.random() * total;
-    for (const item of choices) { pick -= item === favorite ? 3 : 1; if (pick < 0) return item; }
+    for (const item of choices) {
+      pick -= item === favorite ? 3 : 1;
+      if (pick < 0) return item;
+    }
     return choices[0] ?? "look";
   }
 
   private updateIdleBehavior(reduced: boolean) {
     if (!CALM_STATES.has(this.state)) {
-      this.idleAction = null; this.idleActionStart = -1; this.idleExpression = null;
+      this.idleAction = null;
+      this.idleActionStart = -1;
+      this.idleExpression = null;
       this.idleSecondBlinkAt = -1;
       return;
     }
@@ -1182,13 +1676,26 @@ export class CompassEngine {
       this.triggerIdleAction();
       this.idleNextAt = this.elapsed + 8 + Math.random() * 12;
     }
-    if (this.idleSecondBlinkAt >= 0 && this.elapsed >= this.idleSecondBlinkAt) { this.idleSecondBlinkAt = -1; this.blink(); }
-    if (this.idleActionStart >= 0 && this.elapsed >= this.idleActionStart + this.idleActionDuration) {
-      this.idleAction = null; this.idleActionStart = -1;
-      this.idleExpression = null; this.lookX = this.lookY = 0;
+    if (this.idleSecondBlinkAt >= 0 && this.elapsed >= this.idleSecondBlinkAt) {
+      this.idleSecondBlinkAt = -1;
+      this.blink();
     }
-    if (reduced && this.idleExpressionUntil > 0 && this.elapsed >= this.idleExpressionUntil) {
-      this.idleExpression = null; this.idleExpressionUntil = 0;
+    if (
+      this.idleActionStart >= 0 &&
+      this.elapsed >= this.idleActionStart + this.idleActionDuration
+    ) {
+      this.idleAction = null;
+      this.idleActionStart = -1;
+      this.idleExpression = null;
+      this.lookX = this.lookY = 0;
+    }
+    if (
+      reduced &&
+      this.idleExpressionUntil > 0 &&
+      this.elapsed >= this.idleExpressionUntil
+    ) {
+      this.idleExpression = null;
+      this.idleExpressionUntil = 0;
     }
   }
 
@@ -1204,7 +1711,10 @@ export class CompassEngine {
       this.animSx *= 1 - Math.sin(t * 2.2) * 0.022;
     }
     if (this.elapsed >= this.miniLookNext) {
-      this.miniLook = { x: -0.85 + Math.random() * 1.7, y: -0.5 + Math.random() * 0.9 };
+      this.miniLook = {
+        x: -0.85 + Math.random() * 1.7,
+        y: -0.5 + Math.random() * 0.9,
+      };
       this.miniLookNext = this.elapsed + 0.7 + Math.random() * 1.4;
     }
     if (this.permanentEmote && this.elapsed >= this.miniNextBehavior) {
@@ -1236,7 +1746,7 @@ export class CompassEngine {
     const shows = MOOD_ACTIVE_STATES.has(this.state);
     const calm = CALM_STATES.has(this.state);
     const target = this.moodTarget;
-    const k = 1 - Math.pow(0.25, step);
+    const k = 1 - 0.25 ** step;
     this.moodBusy = this.easeLevel(this.moodBusy, shows ? target.busy : 0, k);
     this.moodHot = this.easeLevel(this.moodHot, shows ? target.hot : 0, k);
     this.moodFull = this.easeLevel(this.moodFull, shows ? target.full : 0, k);
@@ -1251,26 +1761,40 @@ export class CompassEngine {
 
     if (this.moodBusy > 0.02 || !this.moodHop.landed) {
       let hop = this.moodHop;
-      const p = hop.duration > 0 ? Math.min(1, (this.elapsed - hop.start) / hop.duration) : 1;
+      const p =
+        hop.duration > 0
+          ? Math.min(1, (this.elapsed - hop.start) / hop.duration)
+          : 1;
       if (p >= 1) {
         if (!hop.landed) {
           hop.landed = true;
           this.squash();
         }
-        if (this.moodBusy > 0.02 && this.elapsed >= hop.start + hop.duration + hop.rest) {
+        if (
+          this.moodBusy > 0.02 &&
+          this.elapsed >= hop.start + hop.duration + hop.rest
+        ) {
           this.moodHop = hop = nextHop(hop, this.moodBusy, this.elapsed);
         }
       }
-      const q = Math.min(1, hop.duration > 0 ? (this.elapsed - hop.start) / hop.duration : 1);
+      const q = Math.min(
+        1,
+        hop.duration > 0 ? (this.elapsed - hop.start) / hop.duration : 1,
+      );
       const { x, lift, dir } = hopAt(hop, q);
       const amount = Math.min(1, this.moodBusy * 1.4);
       this.ox += x * amount;
       this.oy -= lift * amount;
-      if (!hop.landed) this.animTilt += dir * 0.12 * Math.sin(Math.PI * q) * amount;
+      if (!hop.landed)
+        this.animTilt += dir * 0.12 * Math.sin(Math.PI * q) * amount;
       const tremble = Math.min(1, this.moodBusy * 1.3);
-      this.stressTremble = tremble > 0.01
-        ? { x: Math.sin(this.elapsed * 63) * 0.012 * tremble, y: Math.cos(this.elapsed * 51) * 0.01 * tremble }
-        : { x: 0, y: 0 };
+      this.stressTremble =
+        tremble > 0.01
+          ? {
+              x: Math.sin(this.elapsed * 63) * 0.012 * tremble,
+              y: Math.cos(this.elapsed * 51) * 0.01 * tremble,
+            }
+          : { x: 0, y: 0 };
       this.ox += this.stressTremble.x;
       this.oy += this.stressTremble.y;
     } else {
@@ -1317,17 +1841,27 @@ export class CompassEngine {
     const dRoll = this.roll - this.prevRoll;
     const rollVel = Math.abs(dRoll) > Math.PI ? 0 : dRoll / step;
     const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
-    const tDx = clamp1(-oxVel * 0.45 - this.lookX * 0.35 - this.animTilt * 2 + rollVel * 0.12);
+    const tDx = clamp1(
+      -oxVel * 0.45 - this.lookX * 0.35 - this.animTilt * 2 + rollVel * 0.12,
+    );
     const tDy = clamp1(oyVel * 0.5 + this.lookY * 0.25);
     this.physVx += (60 * (tDx - this.physDx) - 9 * this.physVx) * step;
     this.physVy += (60 * (tDy - this.physDy) - 9 * this.physVy) * step;
     this.physDx = clamp1(this.physDx + this.physVx * step);
     this.physDy = clamp1(this.physDy + this.physVy * step);
-    if (Math.abs(tDx) < 0.002 && Math.abs(this.physDx) < 0.004 && Math.abs(this.physVx) < 0.01) {
+    if (
+      Math.abs(tDx) < 0.002 &&
+      Math.abs(this.physDx) < 0.004 &&
+      Math.abs(this.physVx) < 0.01
+    ) {
       this.physDx = 0;
       this.physVx = 0;
     }
-    if (Math.abs(tDy) < 0.002 && Math.abs(this.physDy) < 0.004 && Math.abs(this.physVy) < 0.01) {
+    if (
+      Math.abs(tDy) < 0.002 &&
+      Math.abs(this.physDy) < 0.004 &&
+      Math.abs(this.physVy) < 0.01
+    ) {
       this.physDy = 0;
       this.physVy = 0;
     }
@@ -1351,65 +1885,141 @@ export class CompassEngine {
   draw(ctx: CanvasRenderingContext2D, width: number, height: number) {
     // The caller's transform is the pixel ratio; the character then draws at `width / 96` of it (and a bit less in the bar).
     const dpr = Math.max(1, ctx.getTransform?.()?.a ?? 1);
-    const unit = (width / 96) * (!this.isMini && this.particleOverhang > 0 && width <= 36 ? 0.88 : 1);
+    const unit =
+      (width / 96) *
+      (!this.isMini && this.particleOverhang > 0 && width <= 36 ? 0.88 : 1);
     deviceUnit = dpr * unit;
-    withStrokeFloor(ctx, MIN_STROKE_CSS / unit, () => this.paintCharacter(ctx, width, height));
+    withStrokeFloor(ctx, MIN_STROKE_CSS / unit, () =>
+      this.paintCharacter(ctx, width, height),
+    );
   }
 
-  private paintCharacter(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  private paintCharacter(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ) {
     const cfg = this.cfg ?? BOT_STATES.idle;
     const reduced = reducedMotion();
-    const emote = !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
+    const emote =
+      !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
     const idleAge = this.elapsed - this.idleActionStart;
-    const idleEyes: EyeShape | null = this.idleAction === "compile"
-      ? (idleAge >= 1.1 ? "happy" : "pill")
-      : this.idleAction === "nap" && !reduced
-      ? (idleAge < 0.42 ? "tired" : idleAge < 1.2 ? "closed" : idleAge < 1.57 ? "wide" : null)
-      : this.idleAction === "sneeze" && !reduced && idleAge < 0.52 ? "closed" : null;
-    const eyes = idleEyes ?? (this.idleExpression && this.elapsed < this.idleExpressionUntil ? this.idleExpression : this.elapsed < this.eyeOverrideUntil && this.eyeOverride ? this.eyeOverride :
-      emote ? EMOTE_EYE[emote] : activeMoodEye ?? cfg.eyes);
+    const idleEyes: EyeShape | null =
+      this.idleAction === "compile"
+        ? idleAge >= 1.1
+          ? "happy"
+          : "pill"
+        : this.idleAction === "nap" && !reduced
+          ? idleAge < 0.42
+            ? "tired"
+            : idleAge < 1.2
+              ? "closed"
+              : idleAge < 1.57
+                ? "wide"
+                : null
+          : this.idleAction === "sneeze" && !reduced && idleAge < 0.52
+            ? "closed"
+            : null;
+    const eyes =
+      idleEyes ??
+      (this.idleExpression && this.elapsed < this.idleExpressionUntil
+        ? this.idleExpression
+        : this.elapsed < this.eyeOverrideUntil && this.eyeOverride
+          ? this.eyeOverride
+          : emote
+            ? EMOTE_EYE[emote]
+            : (activeMoodEye ?? cfg.eyes));
     const eyeOpen = reduced ? 1 : this.eyeOpen;
-    const sleepingEyes = this.state === "sleeping" || activeMoodEye === "closed";
-    const mouth: MouthShape = this.idleAction === "whistle" || this.idleAction === "hiccup" || (this.idleAction === "sneeze" && idleAge < 0.55) ? "o" : emote === "surprised" || emote === "yawn" || (reduced && this.idleAction === "yawn" && this.elapsed < this.idleExpressionUntil) ? "o" :
-      emote === "happy" || emote === "proud" ? "wideSmile" :
-      emote === "annoyed" ? "flat" : cfg.mouth;
+    const sleepingEyes =
+      this.state === "sleeping" || activeMoodEye === "closed";
+    const mouth: MouthShape =
+      this.idleAction === "whistle" ||
+      this.idleAction === "hiccup" ||
+      (this.idleAction === "sneeze" && idleAge < 0.55)
+        ? "o"
+        : emote === "surprised" ||
+            emote === "yawn" ||
+            (reduced &&
+              this.idleAction === "yawn" &&
+              this.elapsed < this.idleExpressionUntil)
+          ? "o"
+          : emote === "happy" || emote === "proud"
+            ? "wideSmile"
+            : emote === "annoyed"
+              ? "flat"
+              : cfg.mouth;
     const scale = width / 96;
     const sx = reduced ? 1 : this.animSx;
     const sy = reduced ? 1 : this.animSy;
     const baseGaze = reduced ? cfg.gaze : this.gazeBase;
-    const stateTilt = (reduced ? cfg.tilt : this.tiltBase) + (reduced ? 0 : this.animTilt);
+    const stateTilt =
+      (reduced ? cfg.tilt : this.tiltBase) + (reduced ? 0 : this.animTilt);
 
     const compact = this.isMini || width <= 42;
     // Em barra compacta/fechada com overhang, reduz levemente a escala para manter cabeça e destaques dentro do recorte vertical.
-    const barFit = !this.isMini && this.particleOverhang > 0 && width <= 36 ? 0.88 : 1;
+    const barFit =
+      !this.isMini && this.particleOverhang > 0 && width <= 36 ? 0.88 : 1;
 
     ctx.save();
-    ctx.translate((width - 96 * scale) / 2, (height - 96 * scale + this.particleOverhang) / 2);
+    ctx.translate(
+      (width - 96 * scale) / 2,
+      (height - 96 * scale + this.particleOverhang) / 2,
+    );
     ctx.scale(scale, scale);
 
     ctx.save();
-    ctx.translate(48 + (reduced ? 0 : this.ox * 32), 49 + (reduced ? 0 : this.oy * 32));
+    ctx.translate(
+      48 + (reduced ? 0 : this.ox * 32),
+      49 + (reduced ? 0 : this.oy * 32),
+    );
     ctx.rotate(stateTilt + this.tilt + this.roll);
     ctx.scale(sx * this.es * barFit, sy * this.es * barFit);
     ctx.translate(-48, -49);
 
     const fill = this.bodyColor ?? CHARACTER_COLOR[this.character];
     const face = CHARACTER_FACE[this.character];
-    const motionTime = reduced ? 0 : Math.max(0, this.elapsed - this.stateStart);
-    const miniGaze = !reduced && this.isMini && this.lookX === 0 && this.lookY === 0 ? this.miniLook : null;
-    const gaze: readonly [number, number] = !reduced && this.idleAction === "thought"
-      ? [2.8, -3.4]
-      : !reduced && this.idleAction === "look"
-        ? [evalEnvelope(idleAge, 0, [[0.35, -4], [0.45, 4], [0.45, 0]]), 0]
-        : !reduced && this.idleAction === "read"
-          ? [Math.sin(idleAge * 6) * 2.8, 2]
-      : !reduced && this.state === "searching"
-      ? [Math.cos(motionTime * 2.6) * 2.8 + this.lookX * 0.8, -0.5 - this.lookY * 0.8]
-      : !reduced && this.state === "thinking"
-        ? [baseGaze[0] + Math.sin(motionTime * 2.1) * 0.9 + this.lookX * 1.4, baseGaze[1] + Math.cos(motionTime * 1.7) * 0.4 - this.lookY * 1.4]
-        : [baseGaze[0] + (miniGaze ? miniGaze.x : this.lookX) * 2, baseGaze[1] - (miniGaze ? miniGaze.y : this.lookY) * 2];
-    const spiralPhase = !reduced && this.state === "dizzy" ? motionTime * 4.5 : 0;
+    const motionTime = reduced
+      ? 0
+      : Math.max(0, this.elapsed - this.stateStart);
+    const miniGaze =
+      !reduced && this.isMini && this.lookX === 0 && this.lookY === 0
+        ? this.miniLook
+        : null;
+    const gaze: readonly [number, number] =
+      !reduced && this.idleAction === "thought"
+        ? [2.8, -3.4]
+        : !reduced && this.idleAction === "look"
+          ? [
+              evalEnvelope(idleAge, 0, [
+                [0.35, -4],
+                [0.45, 4],
+                [0.45, 0],
+              ]),
+              0,
+            ]
+          : !reduced && this.idleAction === "read"
+            ? [Math.sin(idleAge * 6) * 2.8, 2]
+            : !reduced && this.state === "searching"
+              ? [
+                  Math.cos(motionTime * 2.6) * 2.8 + this.lookX * 0.8,
+                  -0.5 - this.lookY * 0.8,
+                ]
+              : !reduced && this.state === "thinking"
+                ? [
+                    baseGaze[0] +
+                      Math.sin(motionTime * 2.1) * 0.9 +
+                      this.lookX * 1.4,
+                    baseGaze[1] +
+                      Math.cos(motionTime * 1.7) * 0.4 -
+                      this.lookY * 1.4,
+                  ]
+                : [
+                    baseGaze[0] + (miniGaze ? miniGaze.x : this.lookX) * 2,
+                    baseGaze[1] - (miniGaze ? miniGaze.y : this.lookY) * 2,
+                  ];
+    const spiralPhase =
+      !reduced && this.state === "dizzy" ? motionTime * 4.5 : 0;
 
     this.drawCharacter(ctx, fill, reduced);
     if (!reduced && !this.isMini && this.moodHot > 0.01 && this.morph < 0.5) {
@@ -1421,47 +2031,105 @@ export class CompassEngine {
       ctx.arc(48, 52, 30, 0, Math.PI * 2);
       ctx.fill();
     }
-    const isClaude = this.character === "claude" || this.character === "claude-desktop";
+    const isClaude =
+      this.character === "claude" || this.character === "claude-desktop";
     const quietClaudeFace = isClaude && eyes === "pill" && mouth === "smile";
     if (quietClaudeFace) {
       ctx.fillStyle = rgbCss(INK);
       const height = Math.max(2, 11 * eyeOpen);
       for (const x of [33, 63]) {
-        roundedRect(ctx, x + gaze[0] - 2.7, 47 + gaze[1] - height / 2, 5.4, height, 0.8);
+        roundedRect(
+          ctx,
+          x + gaze[0] - 2.7,
+          47 + gaze[1] - height / 2,
+          5.4,
+          height,
+          0.8,
+        );
         ctx.fill();
       }
     } else if (this.character === "codex" && this.state === "working") {
       const phase = reduced ? 0 : motionTime * 5;
       curve(ctx, 33, 57, 37, 51, 41, 45, 5, MEMORY_VIOLET);
       curve(ctx, 54, 52, 59, 52, 64, 52, 5, MEMORY_VIOLET);
-      if (Math.cos(phase) > 0) curve(ctx, 59, 47, 59, 52, 59, 57, 4, MEMORY_VIOLET);
+      if (Math.cos(phase) > 0)
+        curve(ctx, 59, 47, 59, 52, 59, 57, 4, MEMORY_VIOLET);
     } else {
-    this.drawEyes(ctx, eyes, gaze, sleepingEyes, face, spiralPhase, eyeOpen, compact);
+      this.drawEyes(
+        ctx,
+        eyes,
+        gaze,
+        sleepingEyes,
+        face,
+        spiralPhase,
+        eyeOpen,
+        compact,
+      );
     }
-    if ((this.character === "codex" || (isClaude && !quietClaudeFace)) && !compact) this.drawBlush(ctx, face);
-    if (!quietClaudeFace || this.morph > 0.1 || this.isChewing) this.drawMouth(ctx, mouth, face, compact);
-    if (!reduced && this.idleAction && (!compact || this.idleAction === "thought" || this.idleAction === "compile")) this.drawIdleDetail(ctx, idleAge);
+    if (
+      (this.character === "codex" || (isClaude && !quietClaudeFace)) &&
+      !compact
+    )
+      this.drawBlush(ctx, face);
+    if (!quietClaudeFace || this.morph > 0.1 || this.isChewing)
+      this.drawMouth(ctx, mouth, face, compact);
+    if (
+      !reduced &&
+      this.idleAction &&
+      (!compact ||
+        this.idleAction === "thought" ||
+        this.idleAction === "compile")
+    )
+      this.drawIdleDetail(ctx, idleAge);
     this.drawStateAccent(ctx, motionTime, compact);
     if (!reduced) this.drawLeavingAccent(ctx, compact);
-    if (!reduced && this.noteWriteStart >= 0 && this.elapsed < this.noteWriteStart + this.noteWriteDuration) {
+    if (
+      !reduced &&
+      this.noteWriteStart >= 0 &&
+      this.elapsed < this.noteWriteStart + this.noteWriteDuration
+    ) {
       this.drawNoteWriteGesture(ctx, compact);
     }
-    if (!reduced && this.taskBellStart >= 0 && this.elapsed < this.taskBellStart + this.taskBellDuration) {
+    if (
+      !reduced &&
+      this.taskBellStart >= 0 &&
+      this.elapsed < this.taskBellStart + this.taskBellDuration
+    ) {
       this.drawTaskBellGesture(ctx, compact);
     }
-    if (!reduced && this.taskSnoozeStart >= 0 && this.elapsed < this.taskSnoozeStart + this.taskSnoozeDuration) {
+    if (
+      !reduced &&
+      this.taskSnoozeStart >= 0 &&
+      this.elapsed < this.taskSnoozeStart + this.taskSnoozeDuration
+    ) {
       this.drawTaskSnoozeGesture(ctx, compact);
     }
-    if (!reduced && this.taskCheckStart >= 0 && this.elapsed < this.taskCheckStart + this.taskCheckDuration) {
+    if (
+      !reduced &&
+      this.taskCheckStart >= 0 &&
+      this.elapsed < this.taskCheckStart + this.taskCheckDuration
+    ) {
       this.drawTaskCheckGesture(ctx, compact);
     }
-    if (!reduced && this.mailInHandStart >= 0 && this.elapsed < this.mailInHandStart + this.mailInHandDuration) {
+    if (
+      !reduced &&
+      this.mailInHandStart >= 0 &&
+      this.elapsed < this.mailInHandStart + this.mailInHandDuration
+    ) {
       this.drawMailInHandGesture(ctx, compact);
     }
-    if (!reduced && this.taskSyncStart >= 0 && this.elapsed < this.taskSyncStart + this.taskSyncDuration) {
+    if (
+      !reduced &&
+      this.taskSyncStart >= 0 &&
+      this.elapsed < this.taskSyncStart + this.taskSyncDuration
+    ) {
       this.drawTaskSyncGesture(ctx, compact);
     }
-    if (!reduced && this.cloudBackupStart >= 0 && this.elapsed < this.cloudBackupStart + this.cloudBackupDuration) {
+    if (
+      !reduced &&
+      this.cloudBackupStart >= 0 &&
+      this.elapsed < this.cloudBackupStart + this.cloudBackupDuration
+    ) {
       this.drawCloudBackupGesture(ctx, compact);
     }
     if (!reduced && this.particles.length > 0) this.drawParticles(ctx);
@@ -1476,8 +2144,17 @@ export class CompassEngine {
       const age = this.elapsed - drop.born;
       if (age < 0) continue;
       const at = dropAt(drop, age);
-      const alpha = drop.alpha * Math.min(1, age / 0.06) * Math.min(1, Math.max(0, (1.05 - at.y) / 0.25));
-      this.drawSweatDrop(ctx, 48 + at.x * 28, 49 + at.y * 28, drop.size * 3.6, alpha);
+      const alpha =
+        drop.alpha *
+        Math.min(1, age / 0.06) *
+        Math.min(1, Math.max(0, (1.05 - at.y) / 0.25));
+      this.drawSweatDrop(
+        ctx,
+        48 + at.x * 28,
+        49 + at.y * 28,
+        drop.size * 3.6,
+        alpha,
+      );
     }
     if (this.moodFull > 0.15) {
       this.drawMemoryGauge(ctx, this.moodFull);
@@ -1492,7 +2169,9 @@ export class CompassEngine {
         const wave = heatWave(i, this.elapsed, 48, 49, 28, 30);
         ctx.globalAlpha = strength * wave.opacity;
         ctx.beginPath();
-        wave.points.forEach(([px, py], idx) => (idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        wave.points.forEach(([px, py], idx) =>
+          idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py),
+        );
         ctx.stroke();
       }
       ctx.restore();
@@ -1502,7 +2181,9 @@ export class CompassEngine {
   private drawMemoryGauge(ctx: CanvasRenderingContext2D, level: number) {
     const alpha = Math.min(1, (level - 0.15) / 0.25);
     const critical = level > 0.72;
-    const pulse = critical ? 0.55 + 0.45 * Math.abs(Math.sin(this.elapsed * 5.2)) : 1;
+    const pulse = critical
+      ? 0.55 + 0.45 * Math.abs(Math.sin(this.elapsed * 5.2))
+      : 1;
     ctx.save();
     ctx.globalAlpha *= alpha;
 
@@ -1511,9 +2192,15 @@ export class CompassEngine {
     ctx.lineCap = "round";
     for (const px of [7.5, 13.5, 19.5]) {
       ctx.strokeStyle = rgbCss(SAND);
-      ctx.beginPath(); ctx.moveTo(px, 6.5); ctx.lineTo(px, 9.5); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px, 6.5);
+      ctx.lineTo(px, 9.5);
+      ctx.stroke();
       ctx.strokeStyle = rgbCss(APPROVAL_AMBER);
-      ctx.beginPath(); ctx.moveTo(px, 22.5); ctx.lineTo(px, 26); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px, 22.5);
+      ctx.lineTo(px, 26);
+      ctx.stroke();
     }
 
     roundedRect(ctx, 3.5, 9.5, 20, 13, 2.8);
@@ -1528,7 +2215,8 @@ export class CompassEngine {
     for (let i = 0; i < activeBars; i++) {
       const bx = 6 + i * 4.1;
       const isLast = i === 3;
-      ctx.fillStyle = isLast && critical ? rgbCss(ERROR_RED, pulse) : rgbCss(MEMORY_VIOLET);
+      ctx.fillStyle =
+        isLast && critical ? rgbCss(ERROR_RED, pulse) : rgbCss(MEMORY_VIOLET);
       roundedRect(ctx, bx, 12, 2.9, 8, 0.8);
       ctx.fill();
     }
@@ -1545,7 +2233,11 @@ export class CompassEngine {
     ctx.restore();
   }
 
-  private drawCharacter(ctx: CanvasRenderingContext2D, fill: RGB, reduced: boolean) {
+  private drawCharacter(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    reduced: boolean,
+  ) {
     const lagX = reduced ? 0 : this.physDx;
     const lagY = reduced ? 0 : this.physDy;
     switch (this.character) {
@@ -1594,41 +2286,61 @@ export class CompassEngine {
 
   private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagY = 0) {
     for (const [index, x] of [25, 36, 53, 64].entries()) {
-      const step = this.state === "working" && !reducedMotion()
-        ? Math.sin(this.elapsed * 10 + index * Math.PI) * 1.5 : 0;
+      const step =
+        this.state === "working" && !reducedMotion()
+          ? Math.sin(this.elapsed * 10 + index * Math.PI) * 1.5
+          : 0;
       roundedRect(ctx, x, 66 + lagY + step, 7, 13, 1.4);
       paintOutlinedShape(ctx, fill);
     }
     ctx.beginPath();
-    ctx.moveTo(24, 28); ctx.lineTo(70, 28);
+    ctx.moveTo(24, 28);
+    ctx.lineTo(70, 28);
     ctx.quadraticCurveTo(76, 28, 76, 34);
-    ctx.lineTo(76, 43); ctx.lineTo(85, 43); ctx.lineTo(85, 54);
-    ctx.lineTo(76, 54); ctx.lineTo(72, 65);
+    ctx.lineTo(76, 43);
+    ctx.lineTo(85, 43);
+    ctx.lineTo(85, 54);
+    ctx.lineTo(76, 54);
+    ctx.lineTo(72, 65);
     ctx.quadraticCurveTo(70, 69, 63, 69);
-    ctx.lineTo(31, 69); ctx.quadraticCurveTo(24, 69, 22, 65);
-    ctx.lineTo(19, 54); ctx.lineTo(10, 54); ctx.lineTo(10, 43);
-    ctx.lineTo(19, 43); ctx.lineTo(19, 30); ctx.quadraticCurveTo(19, 28, 24, 28);
+    ctx.lineTo(31, 69);
+    ctx.quadraticCurveTo(24, 69, 22, 65);
+    ctx.lineTo(19, 54);
+    ctx.lineTo(10, 54);
+    ctx.lineTo(10, 43);
+    ctx.lineTo(19, 43);
+    ctx.lineTo(19, 30);
+    ctx.quadraticCurveTo(19, 28, 24, 28);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
     if (this.isMini || this.idleAction !== "read") return;
     const page = reducedMotion() ? 0 : Math.sin(this.elapsed * 8) * 5;
     ctx.beginPath();
-    ctx.moveTo(28, 70); ctx.quadraticCurveTo(40, 64 + page, 48, 72);
+    ctx.moveTo(28, 70);
+    ctx.quadraticCurveTo(40, 64 + page, 48, 72);
     ctx.quadraticCurveTo(58, 64 - page, 68, 70);
-    ctx.lineTo(67, 84); ctx.quadraticCurveTo(56, 79, 48, 87);
-    ctx.quadraticCurveTo(39, 79, 29, 84); ctx.closePath();
+    ctx.lineTo(67, 84);
+    ctx.quadraticCurveTo(56, 79, 48, 87);
+    ctx.quadraticCurveTo(39, 79, 29, 84);
+    ctx.closePath();
     paintOutlinedShape(ctx, SAND);
     curve(ctx, 48, 73, 47, 78, 48, 84, 1.7, INK);
   }
 
-  private drawCodex(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawCodex(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     ctx.beginPath();
     ctx.moveTo(23, 76);
     ctx.bezierCurveTo(3, 75, 6, 43, 24, 43);
     ctx.bezierCurveTo(16, 24, 38, 16, 47, 28);
     ctx.bezierCurveTo(55, 10, 80, 20, 76, 43);
     ctx.bezierCurveTo(95, 44, 94, 75, 75, 77);
-    ctx.quadraticCurveTo(49, 86, 23, 76); ctx.closePath();
+    ctx.quadraticCurveTo(49, 86, 23, 76);
+    ctx.closePath();
     paintOutlinedShape(ctx, fill);
     if (this.isMini) return;
     roundedRect(ctx, 29, 74, 39, 13, 4);
@@ -1638,18 +2350,31 @@ export class CompassEngine {
     ctx.fillText(this.state === "finished" ? "OK" : ">_", 40, 84);
     for (const side of [-1, 1]) {
       const compiling = this.idleAction === "compile";
-      const compilingDone = compiling && this.elapsed - this.idleActionStart >= 1.1;
-      const tapping = (this.state === "working" || (compiling && !compilingDone)) && !reducedMotion();
+      const compilingDone =
+        compiling && this.elapsed - this.idleActionStart >= 1.1;
+      const tapping =
+        (this.state === "working" || (compiling && !compilingDone)) &&
+        !reducedMotion();
       const tap = tapping ? Math.sin(this.elapsed * 15 + side * 1.5) * 3 : 0;
-      const y = this.state === "finished" || (compilingDone && !reducedMotion()) ? 54 : 74 + tap;
-      ctx.beginPath(); ctx.arc(48 + side * 22 + lagX, y + lagY, 5, 0, Math.PI * 2);
+      const y =
+        this.state === "finished" || (compilingDone && !reducedMotion())
+          ? 54
+          : 74 + tap;
+      ctx.beginPath();
+      ctx.arc(48 + side * 22 + lagX, y + lagY, 5, 0, Math.PI * 2);
       paintOutlinedShape(ctx, SAND);
     }
   }
 
   private drawBlush(ctx: CanvasRenderingContext2D, face: FaceLayout) {
-    ctx.save(); ctx.globalAlpha = 0.42; ctx.fillStyle = rgbCss(BLUSH);
-    for (const x of [face.eyeLeftX - 5, face.eyeRightX + 5]) { ctx.beginPath(); ctx.arc(x, face.eyeY + 10, 3.2, 0, Math.PI * 2); ctx.fill(); }
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = rgbCss(BLUSH);
+    for (const x of [face.eyeLeftX - 5, face.eyeRightX + 5]) {
+      ctx.beginPath();
+      ctx.arc(x, face.eyeY + 10, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -1657,21 +2382,35 @@ export class CompassEngine {
     if (this.idleAction === "thought") {
       ctx.save();
       ctx.translate(77, 19 - Math.min(4, age * 8));
-      const appear = evalEnvelope(age, 0.55, [[0.22, 1.12], [0.14, 1], [0.76, 1], [0.28, 0.55]]);
+      const appear = evalEnvelope(age, 0.55, [
+        [0.22, 1.12],
+        [0.14, 1],
+        [0.76, 1],
+        [0.28, 0.55],
+      ]);
       ctx.scale(appear, appear);
       roundedRect(ctx, -14, -9, 28, 16, 7);
       paintOutlinedShape(ctx, SAND);
       ctx.fillStyle = rgbCss(INK);
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
-        ctx.arc(-7 + i * 7, -1, Math.floor(age * 5) % 3 === i ? 2.15 : 1.5, 0, Math.PI * 2);
+        ctx.arc(
+          -7 + i * 7,
+          -1,
+          Math.floor(age * 5) % 3 === i ? 2.15 : 1.5,
+          0,
+          Math.PI * 2,
+        );
         ctx.fill();
       }
       ctx.restore();
     } else if (this.idleAction === "whistle") {
-      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 12px system-ui"; ctx.fillText("♪", 68, 31 - age * 16);
+      ctx.fillStyle = rgbCss(SAND);
+      ctx.font = "bold 12px system-ui";
+      ctx.fillText("♪", 68, 31 - age * 16);
     } else if (this.idleAction === "nap" && age > 0.48 && age < 1.2) {
-      ctx.fillStyle = rgbCss(SAND); ctx.font = "bold 11px system-ui";
+      ctx.fillStyle = rgbCss(SAND);
+      ctx.font = "bold 11px system-ui";
       ctx.fillText("z", 73 + age * 4, 33 - age * 13);
     } else if (this.idleAction === "compile") {
       const done = age >= 1.1;
@@ -1681,9 +2420,14 @@ export class CompassEngine {
       paintOutlinedShape(ctx, INK);
       if (done) {
         ctx.beginPath();
-        ctx.moveTo(-6, 0); ctx.lineTo(-2, 4); ctx.lineTo(7, -4);
-        ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
-        ctx.strokeStyle = rgbCss(DONE_GREEN); ctx.stroke();
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(-2, 4);
+        ctx.lineTo(7, -4);
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = rgbCss(DONE_GREEN);
+        ctx.stroke();
       } else {
         for (let i = 0; i < 4; i++) {
           roundedRect(ctx, -12 + i * 6, -2.5, 4.5, 5, 1);
@@ -1693,8 +2437,14 @@ export class CompassEngine {
       }
       ctx.restore();
     } else if (this.idleAction === "read") {
-      ctx.strokeStyle = "rgba(20,18,45,.22)"; ctx.lineWidth = 1.5;
-      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(34, 31 + i * 4); ctx.lineTo(62, 31 + i * 4); ctx.stroke(); }
+      ctx.strokeStyle = "rgba(20,18,45,.22)";
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(34, 31 + i * 4);
+        ctx.lineTo(62, 31 + i * 4);
+        ctx.stroke();
+      }
     }
   }
 
@@ -1707,17 +2457,31 @@ export class CompassEngine {
     paintOutlinedShape(ctx, fill);
   }
 
-  private drawAntigravity(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0, elapsed = 0) {
+  private drawAntigravity(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+    elapsed = 0,
+  ) {
     // Original floating comet creature: puffed crown, swept fins and a soft split tail.
     // The orbital stones carry the agent's gravity theme without drawing a product logo.
     ctx.beginPath();
-    ctx.moveTo(29, 23); ctx.lineTo(67, 23);
+    ctx.moveTo(29, 23);
+    ctx.lineTo(67, 23);
     ctx.quadraticCurveTo(77, 23, 78, 36);
-    ctx.lineTo(82, 57); ctx.quadraticCurveTo(80, 70, 68, 71);
-    ctx.lineTo(68, 79); ctx.lineTo(58, 79); ctx.lineTo(55, 72);
-    ctx.lineTo(39, 72); ctx.lineTo(36, 79); ctx.lineTo(26, 79);
-    ctx.lineTo(26, 70); ctx.quadraticCurveTo(13, 68, 14, 55);
-    ctx.lineTo(17, 36); ctx.quadraticCurveTo(19, 23, 29, 23);
+    ctx.lineTo(82, 57);
+    ctx.quadraticCurveTo(80, 70, 68, 71);
+    ctx.lineTo(68, 79);
+    ctx.lineTo(58, 79);
+    ctx.lineTo(55, 72);
+    ctx.lineTo(39, 72);
+    ctx.lineTo(36, 79);
+    ctx.lineTo(26, 79);
+    ctx.lineTo(26, 70);
+    ctx.quadraticCurveTo(13, 68, 14, 55);
+    ctx.lineTo(17, 36);
+    ctx.quadraticCurveTo(19, 23, 29, 23);
     ctx.closePath();
 
     if (this.showsUpdateHint) {
@@ -1760,32 +2524,68 @@ export class CompassEngine {
     }
 
     const compact = this.isMini;
-    const phase = this.state === "working" ? elapsed * 3.8 : this.state === "finished" ? elapsed * 5.2 : this.state === "thinking" ? elapsed * 1.7 : elapsed * 0.9;
+    const phase =
+      this.state === "working"
+        ? elapsed * 3.8
+        : this.state === "finished"
+          ? elapsed * 5.2
+          : this.state === "thinking"
+            ? elapsed * 1.7
+            : elapsed * 0.9;
     const orbColor: RGB = this.showsUpdateHint ? fill : [0.306, 0.714, 1];
     if (!compact) {
-      ctx.save(); ctx.translate(48 + lagX * 0.4, 48 + lagY * 0.4); ctx.rotate(phase * 0.18);
-      ctx.beginPath(); ctx.ellipse(0, 0, 39, 23, -0.22, 0, Math.PI * 2);
-      ctx.strokeStyle = rgbCss(SAND, this.state === "idle" ? 0.4 : 0.68); ctx.lineWidth = 1.4; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.restore();
+      ctx.save();
+      ctx.translate(48 + lagX * 0.4, 48 + lagY * 0.4);
+      ctx.rotate(phase * 0.18);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 39, 23, -0.22, 0, Math.PI * 2);
+      ctx.strokeStyle = rgbCss(SAND, this.state === "idle" ? 0.4 : 0.68);
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 4]);
+      ctx.stroke();
+      ctx.restore();
     }
-    for (const [idx, radius, color] of [[0, 39, orbColor], [1, 43, SAND], [2, 34, [0.984, 0.749, 0.141] as RGB]] as const) {
+    for (const [idx, radius, color] of [
+      [0, 39, orbColor],
+      [1, 43, SAND],
+      [2, 34, [0.984, 0.749, 0.141] as RGB],
+    ] as const) {
       if (compact && idx > 1) continue;
-      const angle = phase + idx * Math.PI * 2 / 3;
+      const angle = phase + (idx * Math.PI * 2) / 3;
       const bx = 48 + Math.cos(angle) * radius;
       const by = 48 + Math.sin(angle) * 24;
       ctx.beginPath();
-      ctx.arc(bx + lagX * 2.2, by + lagY * 2.4, idx === 2 ? 3.1 : 4.3, 0, Math.PI * 2);
+      ctx.arc(
+        bx + lagX * 2.2,
+        by + lagY * 2.4,
+        idx === 2 ? 3.1 : 4.3,
+        0,
+        Math.PI * 2,
+      );
       paintOutlinedShape(ctx, color);
       if (this.state === "finished" && !compact) {
-        ctx.beginPath(); ctx.arc(bx, by, 6 + Math.sin(elapsed * 9 + idx) * 1.5, 0, Math.PI * 2);
-        ctx.strokeStyle = rgbCss(color, 0.38); ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bx, by, 6 + Math.sin(elapsed * 9 + idx) * 1.5, 0, Math.PI * 2);
+        ctx.strokeStyle = rgbCss(color, 0.38);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
       }
     }
     // A little floating pearl is the face's anchor and bobs independently from the shell.
     if (!compact) {
-      const bob = this.state === "working" ? Math.sin(elapsed * 7) * 1.5 : this.state === "finished" ? -2 : Math.sin(elapsed * 2.4) * 0.8;
-      ctx.beginPath(); ctx.arc(48 + lagX * 0.7, 70 + lagY + bob, 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = rgbCss(SAND, 0.82); ctx.fill();
-      ctx.strokeStyle = rgbCss(INK, 0.7); ctx.lineWidth = 1.4; ctx.stroke();
+      const bob =
+        this.state === "working"
+          ? Math.sin(elapsed * 7) * 1.5
+          : this.state === "finished"
+            ? -2
+            : Math.sin(elapsed * 2.4) * 0.8;
+      ctx.beginPath();
+      ctx.arc(48 + lagX * 0.7, 70 + lagY + bob, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = rgbCss(SAND, 0.82);
+      ctx.fill();
+      ctx.strokeStyle = rgbCss(INK, 0.7);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
     }
   }
 
@@ -1824,7 +2624,12 @@ export class CompassEngine {
     ctx.stroke();
   }
 
-  private drawGrok(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawGrok(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     // Anel orbital diagonal ao fundo (lê em 22 px sem invadir a área do crachá no topo direito)
     ctx.save();
     ctx.translate(48 + lagX * 0.7, 49 + lagY * 0.7);
@@ -1868,7 +2673,12 @@ export class CompassEngine {
     paintOutlinedShape(ctx, GLASS_TINT);
   }
 
-  private drawHermes(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawHermes(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     // Asas laterais estilizadas ancoradas atrás do corpo, com leve inércia secundária
     for (const side of [-1, 1] as const) {
       const rootX = side < 0 ? 26 : 70;
@@ -1876,10 +2686,30 @@ export class CompassEngine {
       const tipLagY = lagY * 1.6;
       ctx.beginPath();
       ctx.moveTo(rootX, 40);
-      ctx.quadraticCurveTo(48 + side * 33 + tipLagX, 31 + tipLagY, 48 + side * 40 + tipLagX, 40 + tipLagY);
-      ctx.quadraticCurveTo(48 + side * 35 + tipLagX * 0.85, 45.5 + tipLagY * 0.85, 48 + side * 31 + tipLagX * 0.75, 48 + tipLagY * 0.75);
-      ctx.quadraticCurveTo(48 + side * 36 + tipLagX * 0.8, 52 + tipLagY * 0.8, 48 + side * 28 + tipLagX * 0.6, 57 + tipLagY * 0.6);
-      ctx.quadraticCurveTo(48 + side * 30 + tipLagX * 0.5, 61 + tipLagY * 0.5, rootX, 61);
+      ctx.quadraticCurveTo(
+        48 + side * 33 + tipLagX,
+        31 + tipLagY,
+        48 + side * 40 + tipLagX,
+        40 + tipLagY,
+      );
+      ctx.quadraticCurveTo(
+        48 + side * 35 + tipLagX * 0.85,
+        45.5 + tipLagY * 0.85,
+        48 + side * 31 + tipLagX * 0.75,
+        48 + tipLagY * 0.75,
+      );
+      ctx.quadraticCurveTo(
+        48 + side * 36 + tipLagX * 0.8,
+        52 + tipLagY * 0.8,
+        48 + side * 28 + tipLagX * 0.6,
+        57 + tipLagY * 0.6,
+      );
+      ctx.quadraticCurveTo(
+        48 + side * 30 + tipLagX * 0.5,
+        61 + tipLagY * 0.5,
+        rootX,
+        61,
+      );
       ctx.closePath();
       paintOutlinedShape(ctx, SAND);
     }
@@ -1891,21 +2721,51 @@ export class CompassEngine {
     // Crista frontal de mensageiro em areia com leve inércia
     ctx.beginPath();
     ctx.moveTo(35 + lagX * 0.6, 21 + lagY * 0.4);
-    ctx.quadraticCurveTo(48 + lagX * 0.8, 9 + lagY * 0.6, 61 + lagX * 0.6, 21 + lagY * 0.4);
-    ctx.quadraticCurveTo(48 + lagX * 0.5, 25 + lagY * 0.4, 35 + lagX * 0.6, 21 + lagY * 0.4);
+    ctx.quadraticCurveTo(
+      48 + lagX * 0.8,
+      9 + lagY * 0.6,
+      61 + lagX * 0.6,
+      21 + lagY * 0.4,
+    );
+    ctx.quadraticCurveTo(
+      48 + lagX * 0.5,
+      25 + lagY * 0.4,
+      35 + lagX * 0.6,
+      21 + lagY * 0.4,
+    );
     ctx.closePath();
     paintOutlinedShape(ctx, SAND);
   }
 
-  private drawOrca(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawOrca(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     // Cauda de orca à esquerda com inércia secundária (remete à curva do ícone oficial do Orca)
     const tailLagX = lagX * 1.4;
     const tailLagY = lagY * 1.4;
     ctx.beginPath();
     ctx.moveTo(24, 62);
-    ctx.quadraticCurveTo(15 + tailLagX * 0.6, 56 + tailLagY * 0.6, 8 + tailLagX, 49 + tailLagY);
-    ctx.quadraticCurveTo(13 + tailLagX * 0.85, 58 + tailLagY * 0.85, 16 + tailLagX * 0.75, 62 + tailLagY * 0.75);
-    ctx.quadraticCurveTo(12 + tailLagX * 0.8, 67 + tailLagY * 0.8, 9 + tailLagX * 0.9, 74 + tailLagY * 0.9);
+    ctx.quadraticCurveTo(
+      15 + tailLagX * 0.6,
+      56 + tailLagY * 0.6,
+      8 + tailLagX,
+      49 + tailLagY,
+    );
+    ctx.quadraticCurveTo(
+      13 + tailLagX * 0.85,
+      58 + tailLagY * 0.85,
+      16 + tailLagX * 0.75,
+      62 + tailLagY * 0.75,
+    );
+    ctx.quadraticCurveTo(
+      12 + tailLagX * 0.8,
+      67 + tailLagY * 0.8,
+      9 + tailLagX * 0.9,
+      74 + tailLagY * 0.9,
+    );
     ctx.quadraticCurveTo(17 + tailLagX * 0.5, 73 + tailLagY * 0.5, 25, 72);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
@@ -1913,7 +2773,12 @@ export class CompassEngine {
     // Nadadeira peitoral direita equilibrando a silhueta fora da zona de crachás
     ctx.beginPath();
     ctx.moveTo(73, 56);
-    ctx.quadraticCurveTo(84 + lagX * 1.1, 61 + lagY * 1.1, 82 + lagX * 1.1, 70 + lagY * 1.1);
+    ctx.quadraticCurveTo(
+      84 + lagX * 1.1,
+      61 + lagY * 1.1,
+      82 + lagX * 1.1,
+      70 + lagY * 1.1,
+    );
     ctx.quadraticCurveTo(77 + lagX * 0.6, 73 + lagY * 0.6, 71, 71);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
@@ -1923,7 +2788,12 @@ export class CompassEngine {
     const finLagY = lagY * 0.8;
     ctx.beginPath();
     ctx.moveTo(35, 23);
-    ctx.quadraticCurveTo(37 + finLagX * 0.4, 15 + finLagY * 0.4, 34 + finLagX, 8 + finLagY);
+    ctx.quadraticCurveTo(
+      37 + finLagX * 0.4,
+      15 + finLagY * 0.4,
+      34 + finLagX,
+      8 + finLagY,
+    );
     ctx.quadraticCurveTo(44 + finLagX * 0.7, 9 + finLagY * 0.5, 51, 21);
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
@@ -1956,7 +2826,10 @@ export class CompassEngine {
     ctx.restore();
 
     // Manchas ovais características da orca (evocam o oval branco característico do ícone do Orca)
-    for (const [cx, cy, rot] of [[32.5, 28.5, -0.38], [63.5, 28.5, 0.38]] as const) {
+    for (const [cx, cy, rot] of [
+      [32.5, 28.5, -0.38],
+      [63.5, 28.5, 0.38],
+    ] as const) {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(rot);
@@ -1974,7 +2847,12 @@ export class CompassEngine {
     ctx.stroke();
   }
 
-  private drawYouTubeMusic(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawYouTubeMusic(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     ctx.beginPath();
     ctx.arc(48, 43, 30, Math.PI, 0, false);
     ctx.arc(48, 43, 24.5, 0, Math.PI, true);
@@ -2005,7 +2883,12 @@ export class CompassEngine {
     paintOutlinedShape(ctx, SAND);
   }
 
-  private drawWhatsApp(ctx: CanvasRenderingContext2D, fill: RGB, lagX = 0, lagY = 0) {
+  private drawWhatsApp(
+    ctx: CanvasRenderingContext2D,
+    fill: RGB,
+    lagX = 0,
+    lagY = 0,
+  ) {
     const bx = lagX * 0.9;
     const by = lagY * 0.9;
 
@@ -2086,7 +2969,11 @@ export class CompassEngine {
     ctx.strokeStyle = rgbCss(INK, 0.3);
     ctx.lineWidth = 2.4;
     ctx.lineCap = "round";
-    for (const [x1, y, x2] of [[28.5, 19.5, 51], [28.5, 24.5, 44], [28.5, 69.5, 67.5]] as const) {
+    for (const [x1, y, x2] of [
+      [28.5, 19.5, 51],
+      [28.5, 24.5, 44],
+      [28.5, 69.5, 67.5],
+    ] as const) {
       ctx.beginPath();
       ctx.moveTo(x1, y);
       ctx.lineTo(x2, y);
@@ -2106,9 +2993,20 @@ export class CompassEngine {
     compact = false,
   ) {
     const [gx, gy] = gaze;
-    const signatureScale = this.character === "claude" || this.character === "claude-desktop" || this.character === "codex" || this.character === "antigravity" ? 1.1 : 1;
+    const signatureScale =
+      this.character === "claude" ||
+      this.character === "claude-desktop" ||
+      this.character === "codex" ||
+      this.character === "antigravity"
+        ? 1.1
+        : 1;
     const eyeScale = compact ? 1.24 : signatureScale;
-    const ink = this.character === "codex" ? MEMORY_VIOLET : this.character === "whatsapp" ? WHATSAPP_INK : INK;
+    const ink =
+      this.character === "codex"
+        ? MEMORY_VIOLET
+        : this.character === "whatsapp"
+          ? WHATSAPP_INK
+          : INK;
     const cream = this.character === "whatsapp" ? WHATSAPP_CREAM : SAND;
     for (const side of [-1, 1]) {
       const x = side < 0 ? face.eyeLeftX : face.eyeRightX;
@@ -2120,10 +3018,33 @@ export class CompassEngine {
         ctx.scale(eyeScale, eyeScale);
         ctx.translate(-x, -y);
       }
-      if (eye === "heart") { heart(ctx, x, y, 5.4, BLUSH); ctx.restore(); continue; }
-      if (eye === "star") { star(ctx, x, y, 5.3, cream); ctx.restore(); continue; }
-      if (eye === "closed" || eye === "happy" || (sleeping && eye === "pill") || eyeOpen < 0.16) {
-        curve(ctx, x - 5, y, x, y + (eye === "happy" ? -6 : 4), x + 5, y, 3.3, ink);
+      if (eye === "heart") {
+        heart(ctx, x, y, 5.4, BLUSH);
+        ctx.restore();
+        continue;
+      }
+      if (eye === "star") {
+        star(ctx, x, y, 5.3, cream);
+        ctx.restore();
+        continue;
+      }
+      if (
+        eye === "closed" ||
+        eye === "happy" ||
+        (sleeping && eye === "pill") ||
+        eyeOpen < 0.16
+      ) {
+        curve(
+          ctx,
+          x - 5,
+          y,
+          x,
+          y + (eye === "happy" ? -6 : 4),
+          x + 5,
+          y,
+          3.3,
+          ink,
+        );
         ctx.restore();
         continue;
       }
@@ -2145,8 +3066,29 @@ export class CompassEngine {
         continue;
       }
       if (eye === "line" || eye === "flat") {
-        curve(ctx, x - 5, y, x, y + (eye === "line" ? 0.5 : 1.5), x + 5, y, 3.3, ink);
-        if (eye === "flat") curve(ctx, x + 5 * side, y - 6.5, x, y - 4.5, x - 4 * side, y - 3, 2.3, ink);
+        curve(
+          ctx,
+          x - 5,
+          y,
+          x,
+          y + (eye === "line" ? 0.5 : 1.5),
+          x + 5,
+          y,
+          3.3,
+          ink,
+        );
+        if (eye === "flat")
+          curve(
+            ctx,
+            x + 5 * side,
+            y - 6.5,
+            x,
+            y - 4.5,
+            x - 4 * side,
+            y - 3,
+            2.3,
+            ink,
+          );
         ctx.restore();
         continue;
       }
@@ -2165,21 +3107,44 @@ export class CompassEngine {
           ctx.fill();
         }
       } else {
-        curve(ctx, x + 5.5 * side, y - 2.2, x, y - 4, x - 4.5 * side, y - 5.8, 2.5, ink);
+        curve(
+          ctx,
+          x + 5.5 * side,
+          y - 2.2,
+          x,
+          y - 4,
+          x - 4.5 * side,
+          y - 5.8,
+          2.5,
+          ink,
+        );
         curve(ctx, x - 4.5, y + 4.8, x, y + 6.3, x + 4.5, y + 4.8, 1.8, ink);
       }
       ctx.restore();
     }
   }
 
-  private drawMouth(ctx: CanvasRenderingContext2D, shape: MouthShape, face: FaceLayout, compact = false) {
+  private drawMouth(
+    ctx: CanvasRenderingContext2D,
+    shape: MouthShape,
+    face: FaceLayout,
+    compact = false,
+  ) {
     const mx = face.mouthX;
     const y = face.mouthY;
     const strokeBoost = compact ? 1.24 : 1;
     const ink = this.character === "whatsapp" ? WHATSAPP_INK : INK;
     if (this.morph > 0.1 || this.slotH > 0.08) {
       ctx.beginPath();
-      ctx.ellipse(mx, y + 2, 7 + 4 * this.morph, 2.5 + this.slotH * 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        mx,
+        y + 2,
+        7 + 4 * this.morph,
+        2.5 + this.slotH * 10,
+        0,
+        0,
+        Math.PI * 2,
+      );
       ctx.fillStyle = rgbCss(ink);
       ctx.fill();
       return;
@@ -2187,19 +3152,43 @@ export class CompassEngine {
     if (this.isChewing) {
       const pinch = Math.abs(Math.sin(this.elapsed * 16));
       ctx.beginPath();
-      ctx.ellipse(mx, y + 1, 5.5 - pinch * 1.2, 1.5 + pinch * 2.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        mx,
+        y + 1,
+        5.5 - pinch * 1.2,
+        1.5 + pinch * 2.2,
+        0,
+        0,
+        Math.PI * 2,
+      );
       ctx.fillStyle = rgbCss(ink);
       ctx.fill();
       return;
     }
     if (shape === "o" || shape === "sleep") {
       ctx.beginPath();
-      ctx.ellipse(mx, y, (shape === "sleep" ? 2.4 : 3.5) * (compact ? 1.15 : 1), (shape === "sleep" ? 2.6 : 4.5) * (compact ? 1.15 : 1), 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        mx,
+        y,
+        (shape === "sleep" ? 2.4 : 3.5) * (compact ? 1.15 : 1),
+        (shape === "sleep" ? 2.6 : 4.5) * (compact ? 1.15 : 1),
+        0,
+        0,
+        Math.PI * 2,
+      );
       ctx.fillStyle = rgbCss(ink);
       ctx.fill();
     } else if (shape === "pant") {
       ctx.beginPath();
-      ctx.ellipse(mx, y + 1.5, 5.4 * (compact ? 1.12 : 1), 4.1 * (compact ? 1.12 : 1), 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        mx,
+        y + 1.5,
+        5.4 * (compact ? 1.12 : 1),
+        4.1 * (compact ? 1.12 : 1),
+        0,
+        0,
+        Math.PI * 2,
+      );
       ctx.fillStyle = rgbCss(ink);
       ctx.fill();
       ctx.beginPath();
@@ -2207,22 +3196,53 @@ export class CompassEngine {
       ctx.fillStyle = rgbCss(BLUSH);
       ctx.fill();
     } else if (shape === "frown") {
-      curve(ctx, mx - 7, y + 3, mx, y - 4, mx + 7, y + 3, 3.2 * strokeBoost, ink);
+      curve(
+        ctx,
+        mx - 7,
+        y + 3,
+        mx,
+        y - 4,
+        mx + 7,
+        y + 3,
+        3.2 * strokeBoost,
+        ink,
+      );
     } else if (shape === "flat") {
       curve(ctx, mx - 5, y, mx, y + 0.5, mx + 5, y, 3 * strokeBoost, ink);
     } else {
       const half = shape === "wideSmile" ? 10 : 7;
       const depth = shape === "wideSmile" ? 10 : 7;
-      curve(ctx, mx - half, y - 1, mx, y + depth, mx + half, y - 1, (shape === "wideSmile" ? 3.6 : 3.2) * strokeBoost, ink);
+      curve(
+        ctx,
+        mx - half,
+        y - 1,
+        mx,
+        y + depth,
+        mx + half,
+        y - 1,
+        (shape === "wideSmile" ? 3.6 : 3.2) * strokeBoost,
+        ink,
+      );
     }
   }
 
-  private drawSweatDrop(ctx: CanvasRenderingContext2D, tipX: number, tipY: number, scale = 1, alpha = 1) {
+  private drawSweatDrop(
+    ctx: CanvasRenderingContext2D,
+    tipX: number,
+    tipY: number,
+    scale = 1,
+    alpha = 1,
+  ) {
     ctx.save();
     ctx.globalAlpha *= alpha;
     ctx.beginPath();
     ctx.moveTo(tipX, tipY);
-    ctx.quadraticCurveTo(tipX - 6 * scale, tipY + 9 * scale, tipX, tipY + 12 * scale);
+    ctx.quadraticCurveTo(
+      tipX - 6 * scale,
+      tipY + 9 * scale,
+      tipX,
+      tipY + 12 * scale,
+    );
     ctx.quadraticCurveTo(tipX + 6 * scale, tipY + 9 * scale, tipX, tipY);
     ctx.closePath();
     ctx.fillStyle = rgbCss(LIGHT_BLUE);
@@ -2241,9 +3261,16 @@ export class CompassEngine {
     customDrops?: ReadonlyArray<readonly [number, number, number]>,
     dropTravel = 7,
   ) {
-    const drops: ReadonlyArray<readonly [number, number, number]> = customDrops ?? (multiple
-      ? [[81, 17, 0.95], [65, 9, 0.8], [24, 21, 0.85], [34, 9, 0.7]]
-      : [[81, 17, 1]]);
+    const drops: ReadonlyArray<readonly [number, number, number]> =
+      customDrops ??
+      (multiple
+        ? [
+            [81, 17, 0.95],
+            [65, 9, 0.8],
+            [24, 21, 0.85],
+            [34, 9, 0.7],
+          ]
+        : [[81, 17, 1]]);
     drops.forEach(([x, y, scale], idx) => {
       if (motionTime <= 0) {
         this.drawSweatDrop(ctx, x, y, scale);
@@ -2251,7 +3278,13 @@ export class CompassEngine {
       }
       const p = (motionTime * 0.95 + idx * 0.27) % 1;
       const alpha = p < 0.78 ? 1 : 1 - (p - 0.78) / 0.22;
-      this.drawSweatDrop(ctx, x, y + p * dropTravel, scale * (0.9 + p * 0.15), alpha);
+      this.drawSweatDrop(
+        ctx,
+        x,
+        y + p * dropTravel,
+        scale * (0.9 + p * 0.15),
+        alpha,
+      );
     });
   }
 
@@ -2277,11 +3310,20 @@ export class CompassEngine {
     ctx.fill();
   }
 
-  private drawSleepZ(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, alpha = 1) {
+  private drawSleepZ(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    size: number,
+    alpha = 1,
+  ) {
     const h = size * 0.5;
     ctx.save();
     ctx.globalAlpha *= alpha;
-    for (const [color, width] of [[INK, size * 0.5], [LIGHT_BLUE, size * 0.24]] as const) {
+    for (const [color, width] of [
+      [INK, size * 0.5],
+      [LIGHT_BLUE, size * 0.24],
+    ] as const) {
       ctx.beginPath();
       ctx.moveTo(cx - h, cy - h);
       ctx.lineTo(cx + h, cy - h);
@@ -2296,7 +3338,13 @@ export class CompassEngine {
     ctx.restore();
   }
 
-  private drawScaledAccent(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, drawFn: () => void) {
+  private drawScaledAccent(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    s: number,
+    drawFn: () => void,
+  ) {
     if (s <= 0.01) return;
     ctx.save();
     if (Math.abs(s - 1) > 0.005) {
@@ -2308,7 +3356,11 @@ export class CompassEngine {
     ctx.restore();
   }
 
-  private drawWorkingDesk(ctx: CanvasRenderingContext2D, motionTime: number, popScale: number) {
+  private drawWorkingDesk(
+    ctx: CanvasRenderingContext2D,
+    motionTime: number,
+    popScale: number,
+  ) {
     // Mini monitor/terminal no canto superior direito com linhas de código animadas
     this.drawScaledAccent(ctx, 77, 15, popScale, () => {
       roundedRect(ctx, 61, 4, 32, 20, 4.5);
@@ -2322,15 +3374,23 @@ export class CompassEngine {
       ctx.fillStyle = rgbCss(INK);
       ctx.fill();
 
-      const line1W = motionTime > 0 ? 10 + Math.abs(Math.sin(motionTime * 4.5)) * 9 : 14;
-      const line2W = motionTime > 0 ? 7 + Math.abs(Math.cos(motionTime * 3.8)) * 8 : 11;
+      const line1W =
+        motionTime > 0 ? 10 + Math.abs(Math.sin(motionTime * 4.5)) * 9 : 14;
+      const line2W =
+        motionTime > 0 ? 7 + Math.abs(Math.cos(motionTime * 3.8)) * 8 : 11;
       const cursorOn = motionTime <= 0 || Math.sin(motionTime * 8) > -0.2;
       ctx.lineCap = "round";
       ctx.lineWidth = 2.2;
       ctx.strokeStyle = rgbCss(TEAL);
-      ctx.beginPath(); ctx.moveTo(66.5, 10.5); ctx.lineTo(66.5 + line1W, 10.5); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(66.5, 10.5);
+      ctx.lineTo(66.5 + line1W, 10.5);
+      ctx.stroke();
       ctx.strokeStyle = rgbCss(SAND);
-      ctx.beginPath(); ctx.moveTo(66.5, 14.2); ctx.lineTo(66.5 + line2W, 14.2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(66.5, 14.2);
+      ctx.lineTo(66.5 + line2W, 14.2);
+      ctx.stroke();
       if (cursorOn) {
         roundedRect(ctx, 66.5, 16.8, 5, 2.2, 0.8);
         ctx.fillStyle = rgbCss(APPROVAL_AMBER);
@@ -2340,8 +3400,10 @@ export class CompassEngine {
       ctx.strokeStyle = rgbCss(INK);
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(77, 24); ctx.lineTo(77, 27.5);
-      ctx.moveTo(71.5, 27.5); ctx.lineTo(82.5, 27.5);
+      ctx.moveTo(77, 24);
+      ctx.lineTo(77, 27.5);
+      ctx.moveTo(71.5, 27.5);
+      ctx.lineTo(82.5, 27.5);
       ctx.stroke();
     });
 
@@ -2350,13 +3412,20 @@ export class CompassEngine {
     roundedRect(ctx, 15, 75, 62, 18, 4);
     paintOutlinedShape(ctx, SAND);
     ctx.fillStyle = rgbCss(INK);
-    for (const [row, count] of [[0, 10], [1, 9]] as const) {
+    for (const [row, count] of [
+      [0, 10],
+      [1, 9],
+    ] as const) {
       for (let i = 0; i < count; i++) {
         roundedRect(ctx, 19 + row * 2.6 + i * 5.4, 78 + row * 4.5, 4, 3, 0.7);
         ctx.fill();
       }
     }
-    for (const [x, width] of [[20, 7], [31, 29], [64, 7]] as const) {
+    for (const [x, width] of [
+      [20, 7],
+      [31, 29],
+      [64, 7],
+    ] as const) {
       roundedRect(ctx, x, 87, width, 3, 0.8);
       ctx.fill();
     }
@@ -2373,7 +3442,10 @@ export class CompassEngine {
     curve(ctx, 83, 78, 86, 78, 89, 78, 1.5, INK);
     curve(ctx, 83, 82, 86, 82, 89, 82, 1.5, INK);
 
-    for (const [hx, dy] of [[25, leftTap], [67, rightTap]] as const) {
+    for (const [hx, dy] of [
+      [25, leftTap],
+      [67, rightTap],
+    ] as const) {
       ctx.beginPath();
       ctx.arc(hx, 76 + dy, 3.2, 0, Math.PI * 2);
       ctx.fillStyle = rgbCss(SAND);
@@ -2384,7 +3456,11 @@ export class CompassEngine {
     }
   }
 
-  private drawCompactStateAccent(ctx: CanvasRenderingContext2D, motionTime: number, popScale: number) {
+  private drawCompactStateAccent(
+    ctx: CanvasRenderingContext2D,
+    motionTime: number,
+    popScale: number,
+  ) {
     if (this.showsUpdateHint) {
       this.drawScaledAccent(ctx, 82, 20, this.badgeS || 1, () => {
         roundedRect(ctx, 74, 13, 16, 14, 3.5);
@@ -2409,11 +3485,15 @@ export class CompassEngine {
           roundedRect(ctx, 61, 15, 26, 15, 2.5);
           ctx.fillStyle = rgbCss(INK);
           ctx.fill();
-          const lineW = motionTime > 0 ? 11 + Math.abs(Math.sin(motionTime * 4.5)) * 8 : 15;
+          const lineW =
+            motionTime > 0 ? 11 + Math.abs(Math.sin(motionTime * 4.5)) * 8 : 15;
           ctx.lineCap = "round";
           ctx.lineWidth = 3;
           ctx.strokeStyle = rgbCss(TEAL);
-          ctx.beginPath(); ctx.moveTo(64, 19.5); ctx.lineTo(64 + lineW, 19.5); ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(64, 19.5);
+          ctx.lineTo(64 + lineW, 19.5);
+          ctx.stroke();
           if (motionTime <= 0 || Math.sin(motionTime * 8) > -0.2) {
             roundedRect(ctx, 64, 23.8, 9, 3.2, 1.2);
             ctx.fillStyle = rgbCss(APPROVAL_AMBER);
@@ -2431,7 +3511,10 @@ export class CompassEngine {
         roundedRect(ctx, 34, 76.4, 28, 3.2, 1.4);
         ctx.fillStyle = rgbCss(INK);
         ctx.fill();
-        for (const [hx, dy] of [[26, leftTap], [70, rightTap]] as const) {
+        for (const [hx, dy] of [
+          [26, leftTap],
+          [70, rightTap],
+        ] as const) {
           ctx.beginPath();
           ctx.arc(hx, 78 + dy, 3.5, 0, Math.PI * 2);
           ctx.fillStyle = rgbCss(SAND);
@@ -2451,14 +3534,22 @@ export class CompassEngine {
           ctx.lineWidth = 2.8;
           ctx.stroke();
           [68, 76, 84].forEach((dx, idx) => {
-            const wave = motionTime > 0 ? Math.max(0, Math.sin(motionTime * 5.2 - idx * 0.9)) : 0;
+            const wave =
+              motionTime > 0
+                ? Math.max(0, Math.sin(motionTime * 5.2 - idx * 0.9))
+                : 0;
             ctx.beginPath();
             ctx.arc(dx, 21.5 - wave * 2.2, 2.0 + wave * 0.45, 0, Math.PI * 2);
             ctx.fillStyle = rgbCss(INK);
             ctx.fill();
           });
-          ctx.beginPath(); ctx.arc(58, 34.5, 2.6, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(SAND); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.1; ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(58, 34.5, 2.6, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(SAND);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.1;
+          ctx.stroke();
         });
         break;
       }
@@ -2467,40 +3558,78 @@ export class CompassEngine {
         const dy = motionTime > 0 ? Math.sin(motionTime * 5.2) * 0.9 : 0;
         ctx.save();
         ctx.translate(dx, dy);
-        for (const [color, width] of [[INK, 5.6], [SAND, 2.6]] as const) {
-          ctx.beginPath(); ctx.moveTo(83, 29); ctx.lineTo(90, 36);
-          ctx.strokeStyle = rgbCss(color); ctx.lineWidth = width; ctx.lineCap = "round"; ctx.stroke();
+        for (const [color, width] of [
+          [INK, 5.6],
+          [SAND, 2.6],
+        ] as const) {
+          ctx.beginPath();
+          ctx.moveTo(83, 29);
+          ctx.lineTo(90, 36);
+          ctx.strokeStyle = rgbCss(color);
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.stroke();
         }
-        ctx.beginPath(); ctx.arc(76, 22, 10, 0, Math.PI * 2);
-        ctx.fillStyle = rgbCss(GLASS_TINT); ctx.fill();
-        ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3.1; ctx.stroke();
-        ctx.beginPath(); ctx.arc(76, 22, 6, -Math.PI * 0.85, -Math.PI * 0.25);
-        ctx.strokeStyle = rgbCss(CLAUDE_WHITE); ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(76, 22, 10, 0, Math.PI * 2);
+        ctx.fillStyle = rgbCss(GLASS_TINT);
+        ctx.fill();
+        ctx.strokeStyle = rgbCss(INK);
+        ctx.lineWidth = 3.1;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(76, 22, 6, -Math.PI * 0.85, -Math.PI * 0.25);
+        ctx.strokeStyle = rgbCss(CLAUDE_WHITE);
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = "round";
+        ctx.stroke();
         ctx.restore();
         break;
       }
       case "approval": {
-        const pulse = motionTime > 0 ? 1 + Math.sin(motionTime * 6.5) * 0.08 : 1;
+        const pulse =
+          motionTime > 0 ? 1 + Math.sin(motionTime * 6.5) * 0.08 : 1;
         this.drawScaledAccent(ctx, 76, 23, popScale * pulse, () => {
-          const arcOut = motionTime > 0 ? (0.5 + 0.5 * Math.sin(motionTime * 6.5)) * 1.4 : 0;
-          for (const [ax, cx] of [[61.5 - arcOut, 57.5 - arcOut], [90.5 + arcOut, 94.5 + arcOut]] as const) {
+          const arcOut =
+            motionTime > 0 ? (0.5 + 0.5 * Math.sin(motionTime * 6.5)) * 1.4 : 0;
+          for (const [ax, cx] of [
+            [61.5 - arcOut, 57.5 - arcOut],
+            [90.5 + arcOut, 94.5 + arcOut],
+          ] as const) {
             curve(ctx, ax, 15.5, cx, 23, ax, 30.5, 2.8);
           }
-          ctx.beginPath(); ctx.arc(76, 23, 12, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(APPROVAL_AMBER); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.9; ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(76, 23, 12, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(APPROVAL_AMBER);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.9;
+          ctx.stroke();
           this.drawExclamation(ctx, 76, 16, 29.2, INK, 3.5, 2);
         });
         break;
       }
       case "question": {
         this.drawScaledAccent(ctx, 76, 23, popScale, () => {
-          ctx.beginPath(); ctx.arc(76, 23, 12, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(SAND); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.9; ctx.stroke();
-          ctx.beginPath(); ctx.arc(76, 19.3, 3.6, -Math.PI * 0.95, Math.PI * 0.35); ctx.lineTo(76, 24.4);
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 3.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
-          ctx.beginPath(); ctx.arc(76, 29.4, 2, 0, Math.PI * 2); ctx.fillStyle = rgbCss(INK); ctx.fill();
+          ctx.beginPath();
+          ctx.arc(76, 23, 12, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(SAND);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.9;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(76, 19.3, 3.6, -Math.PI * 0.95, Math.PI * 0.35);
+          ctx.lineTo(76, 24.4);
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(76, 29.4, 2, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(INK);
+          ctx.fill();
         });
         break;
       }
@@ -2511,35 +3640,70 @@ export class CompassEngine {
           ctx.lineTo(90, 34);
           ctx.lineTo(62, 34);
           ctx.closePath();
-          ctx.fillStyle = rgbCss(ERROR_RED); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.9; ctx.lineJoin = "round"; ctx.stroke();
+          ctx.fillStyle = rgbCss(ERROR_RED);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.9;
+          ctx.lineJoin = "round";
+          ctx.stroke();
           this.drawExclamation(ctx, 76, 17.8, 29.8, CLAUDE_WHITE, 3.3, 1.9);
         });
         break;
       }
       case "finished": {
         this.drawScaledAccent(ctx, 76, 23, popScale, () => {
-          ctx.beginPath(); ctx.arc(76, 23, 12, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(DONE_GREEN); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.9; ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(69.5, 23.2); ctx.lineTo(74.2, 27.8); ctx.lineTo(82.8, 18.2);
-          ctx.strokeStyle = rgbCss(CLAUDE_WHITE); ctx.lineWidth = 3.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(76, 23, 12, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(DONE_GREEN);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.9;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(69.5, 23.2);
+          ctx.lineTo(74.2, 27.8);
+          ctx.lineTo(82.8, 18.2);
+          ctx.strokeStyle = rgbCss(CLAUDE_WHITE);
+          ctx.lineWidth = 3.6;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
         });
         break;
       }
       case "ratelimit":
-        this.drawSweat(ctx, true, motionTime, [[79, 19, 1.1], [63, 13, 0.95], [27, 21, 1]], 5);
+        this.drawSweat(
+          ctx,
+          true,
+          motionTime,
+          [
+            [79, 19, 1.1],
+            [63, 13, 0.95],
+            [27, 21, 1],
+          ],
+          5,
+        );
         break;
       case "sleeping": {
-        const anchors: ReadonlyArray<readonly [number, number, number]> = [[68, 29, 7.2], [80.5, 18, 9.8]];
+        const anchors: ReadonlyArray<readonly [number, number, number]> = [
+          [68, 29, 7.2],
+          [80.5, 18, 9.8],
+        ];
         anchors.forEach(([cx, cy, size], idx) => {
           if (motionTime <= 0) {
             this.drawSleepZ(ctx, cx, cy, size);
             return;
           }
           const phase = (motionTime * 0.45 + idx * 0.4) % 1;
-          const alpha = phase < 0.15 ? phase / 0.15 : phase > 0.78 ? (1 - phase) / 0.22 : 1;
-          this.drawSleepZ(ctx, cx + phase * 2.5, cy - phase * 3.5, size * (0.9 + phase * 0.18), Math.max(0.25, alpha));
+          const alpha =
+            phase < 0.15 ? phase / 0.15 : phase > 0.78 ? (1 - phase) / 0.22 : 1;
+          this.drawSleepZ(
+            ctx,
+            cx + phase * 2.5,
+            cy - phase * 3.5,
+            size * (0.9 + phase * 0.18),
+            Math.max(0.25, alpha),
+          );
         });
         break;
       }
@@ -2556,11 +3720,25 @@ export class CompassEngine {
     this.state = leaving.state;
     ctx.save();
     ctx.globalAlpha *= left;
-    try { this.drawStateAccent(ctx, this.elapsed - leaving.stateStart, compact, 0.55 + 0.45 * left); }
-    finally { ctx.restore(); this.state = now; }
+    try {
+      this.drawStateAccent(
+        ctx,
+        this.elapsed - leaving.stateStart,
+        compact,
+        0.55 + 0.45 * left,
+      );
+    } finally {
+      ctx.restore();
+      this.state = now;
+    }
   }
 
-  private drawStateAccent(ctx: CanvasRenderingContext2D, motionTime = 0, compact = false, scale?: number) {
+  private drawStateAccent(
+    ctx: CanvasRenderingContext2D,
+    motionTime = 0,
+    compact = false,
+    scale?: number,
+  ) {
     const popScale = scale ?? (this.badgeS > 0 ? this.badgeS : this.accentS);
     if (compact) {
       this.drawCompactStateAccent(ctx, motionTime, popScale);
@@ -2592,15 +3770,26 @@ export class CompassEngine {
           ctx.lineWidth = 2.4;
           ctx.stroke();
           [73.5, 79.5, 85.5].forEach((dx, idx) => {
-            const wave = motionTime > 0 ? Math.max(0, Math.sin(motionTime * 5.2 - idx * 0.9)) : 0;
+            const wave =
+              motionTime > 0
+                ? Math.max(0, Math.sin(motionTime * 5.2 - idx * 0.9))
+                : 0;
             ctx.beginPath();
             ctx.arc(dx, 13 - wave * 2.1, 1.4 + wave * 0.45, 0, Math.PI * 2);
             ctx.fillStyle = rgbCss(INK);
             ctx.fill();
           });
-          for (const [x, y, r] of [[65, 24, 2.4], [59.5, 29.5, 1.5]] as const) {
-            ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fillStyle = rgbCss(SAND); ctx.fill(); ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 1.8; ctx.stroke();
+          for (const [x, y, r] of [
+            [65, 24, 2.4],
+            [59.5, 29.5, 1.5],
+          ] as const) {
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = rgbCss(SAND);
+            ctx.fill();
+            ctx.strokeStyle = rgbCss(INK);
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
           }
         });
         break;
@@ -2610,44 +3799,90 @@ export class CompassEngine {
         const dy = motionTime > 0 ? Math.sin(motionTime * 5.2) * 1.1 : 0;
         ctx.save();
         ctx.translate(dx, dy);
-        for (const [color, width] of [[INK, 5.2], [SAND, 2.4]] as const) {
-          ctx.beginPath(); ctx.moveTo(83.5, 20); ctx.lineTo(91.5, 28);
-          ctx.strokeStyle = rgbCss(color); ctx.lineWidth = width; ctx.lineCap = "round"; ctx.stroke();
+        for (const [color, width] of [
+          [INK, 5.2],
+          [SAND, 2.4],
+        ] as const) {
+          ctx.beginPath();
+          ctx.moveTo(83.5, 20);
+          ctx.lineTo(91.5, 28);
+          ctx.strokeStyle = rgbCss(color);
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.stroke();
         }
-        ctx.beginPath(); ctx.arc(77, 13.5, 9, 0, Math.PI * 2);
-        ctx.fillStyle = rgbCss(GLASS_TINT); ctx.fill();
-        ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.8; ctx.stroke();
-        ctx.beginPath(); ctx.arc(77, 13.5, 5.5, -Math.PI * 0.85, -Math.PI * 0.25);
-        ctx.strokeStyle = rgbCss(CLAUDE_WHITE); ctx.lineWidth = 1.9; ctx.lineCap = "round"; ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(77, 13.5, 9, 0, Math.PI * 2);
+        ctx.fillStyle = rgbCss(GLASS_TINT);
+        ctx.fill();
+        ctx.strokeStyle = rgbCss(INK);
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(77, 13.5, 5.5, -Math.PI * 0.85, -Math.PI * 0.25);
+        ctx.strokeStyle = rgbCss(CLAUDE_WHITE);
+        ctx.lineWidth = 1.9;
+        ctx.lineCap = "round";
+        ctx.stroke();
         ctx.restore();
         break;
       }
       case "approval": {
-        const pulse = motionTime > 0 ? 1 + Math.sin(motionTime * 6.5) * 0.08 : 1;
+        const pulse =
+          motionTime > 0 ? 1 + Math.sin(motionTime * 6.5) * 0.08 : 1;
         this.drawScaledAccent(ctx, 78, 16, popScale * pulse, () => {
-          const arcOut = motionTime > 0 ? (0.5 + 0.5 * Math.sin(motionTime * 6.5)) * 1.6 : 0;
-          for (const [ax, cx] of [[64.5 - arcOut, 60.5 - arcOut], [91.5 + arcOut, 95 + arcOut]] as const) {
+          const arcOut =
+            motionTime > 0 ? (0.5 + 0.5 * Math.sin(motionTime * 6.5)) * 1.6 : 0;
+          for (const [ax, cx] of [
+            [64.5 - arcOut, 60.5 - arcOut],
+            [91.5 + arcOut, 95 + arcOut],
+          ] as const) {
             curve(ctx, ax, 8.5, cx, 15.5, ax, 22.5, 2.6);
           }
-          for (const [x1, y1, x2, y2] of [[68, 5, 70.5, 8], [88, 5, 85.5, 8]] as const) {
-            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-            ctx.strokeStyle = rgbCss(APPROVAL_AMBER); ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke();
+          for (const [x1, y1, x2, y2] of [
+            [68, 5, 70.5, 8],
+            [88, 5, 85.5, 8],
+          ] as const) {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = rgbCss(APPROVAL_AMBER);
+            ctx.lineWidth = 2.6;
+            ctx.lineCap = "round";
+            ctx.stroke();
           }
-          ctx.beginPath(); ctx.arc(78, 16, 11.5, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(APPROVAL_AMBER); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.6; ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(78, 16, 11.5, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(APPROVAL_AMBER);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
           this.drawExclamation(ctx, 78, 9.5, 21.5, INK);
         });
         break;
       }
       case "question": {
         this.drawScaledAccent(ctx, 79, 15, popScale, () => {
-          ctx.beginPath(); ctx.arc(79, 15, 10.8, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(SAND); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.6; ctx.stroke();
-          ctx.beginPath(); ctx.arc(79, 11.8, 3.2, -Math.PI * 0.95, Math.PI * 0.35); ctx.lineTo(79, 16.5);
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.7; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
-          ctx.beginPath(); ctx.arc(79, 20.8, 1.6, 0, Math.PI * 2); ctx.fillStyle = rgbCss(INK); ctx.fill();
+          ctx.beginPath();
+          ctx.arc(79, 15, 10.8, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(SAND);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(79, 11.8, 3.2, -Math.PI * 0.95, Math.PI * 0.35);
+          ctx.lineTo(79, 16.5);
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.7;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(79, 20.8, 1.6, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(INK);
+          ctx.fill();
         });
         break;
       }
@@ -2658,19 +3893,34 @@ export class CompassEngine {
           ctx.lineTo(91.5, 25.5);
           ctx.lineTo(66.5, 25.5);
           ctx.closePath();
-          ctx.fillStyle = rgbCss(ERROR_RED); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.6; ctx.lineJoin = "round"; ctx.stroke();
+          ctx.fillStyle = rgbCss(ERROR_RED);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.6;
+          ctx.lineJoin = "round";
+          ctx.stroke();
           this.drawExclamation(ctx, 79, 11, 21.8, CLAUDE_WHITE);
         });
         break;
       }
       case "finished": {
         this.drawScaledAccent(ctx, 79, 15.5, popScale, () => {
-          ctx.beginPath(); ctx.arc(79, 15.5, 10.5, 0, Math.PI * 2);
-          ctx.fillStyle = rgbCss(DONE_GREEN); ctx.fill();
-          ctx.strokeStyle = rgbCss(INK); ctx.lineWidth = 2.6; ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(73.5, 15.8); ctx.lineTo(77.3, 19.6); ctx.lineTo(84.8, 11.4);
-          ctx.strokeStyle = rgbCss(CLAUDE_WHITE); ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(79, 15.5, 10.5, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(DONE_GREEN);
+          ctx.fill();
+          ctx.strokeStyle = rgbCss(INK);
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(73.5, 15.8);
+          ctx.lineTo(77.3, 19.6);
+          ctx.lineTo(84.8, 11.4);
+          ctx.strokeStyle = rgbCss(CLAUDE_WHITE);
+          ctx.lineWidth = 3;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
           star(ctx, 64, 7.5, 3.4, SAND);
           star(ctx, 90, 28, 2.8, SAND);
         });
@@ -2680,15 +3930,26 @@ export class CompassEngine {
         this.drawSweat(ctx, true, motionTime);
         break;
       case "sleeping": {
-        const anchors: ReadonlyArray<readonly [number, number, number]> = [[68, 25.5, 5.2], [76.5, 16, 7.2], [86.5, 6.5, 9]];
+        const anchors: ReadonlyArray<readonly [number, number, number]> = [
+          [68, 25.5, 5.2],
+          [76.5, 16, 7.2],
+          [86.5, 6.5, 9],
+        ];
         anchors.forEach(([cx, cy, size], idx) => {
           if (motionTime <= 0) {
             this.drawSleepZ(ctx, cx, cy, size);
             return;
           }
           const phase = (motionTime * 0.45 + idx * 0.33) % 1;
-          const alpha = phase < 0.15 ? phase / 0.15 : phase > 0.78 ? (1 - phase) / 0.22 : 1;
-          this.drawSleepZ(ctx, cx + phase * 3.5, cy - phase * 6.5, size * (0.85 + phase * 0.25), Math.max(0.25, alpha));
+          const alpha =
+            phase < 0.15 ? phase / 0.15 : phase > 0.78 ? (1 - phase) / 0.22 : 1;
+          this.drawSleepZ(
+            ctx,
+            cx + phase * 3.5,
+            cy - phase * 6.5,
+            size * (0.85 + phase * 0.25),
+            Math.max(0.25, alpha),
+          );
         });
         break;
       }
@@ -2704,16 +3965,24 @@ export class CompassEngine {
       ctx.save();
       ctx.globalAlpha *= alpha;
       if (p.type === "heart") heart(ctx, p.x, p.y, size, BLUSH);
-      else if (p.type === "star" || p.type === "spark") star(ctx, p.x, p.y, size, SAND);
-      else if (p.type === "sweat") this.drawSweatDrop(ctx, p.x, p.y, 0.75, alpha);
+      else if (p.type === "star" || p.type === "spark")
+        star(ctx, p.x, p.y, size, SAND);
+      else if (p.type === "sweat")
+        this.drawSweatDrop(ctx, p.x, p.y, 0.75, alpha);
       else this.drawSleepZ(ctx, p.x, p.y, size, alpha);
       ctx.restore();
     }
   }
 
-  private drawNoteWriteGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
+  private drawNoteWriteGesture(
+    ctx: CanvasRenderingContext2D,
+    compact: boolean,
+  ) {
     const dur = Math.max(0.2, this.noteWriteDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.noteWriteStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.noteWriteStart) / dur),
+    );
     const pop = Math.min(1, p / 0.14);
     const fade = p > 0.84 ? Math.max(0, (1 - p) / 0.16) : 1;
     const x = compact ? 63 : 66;
@@ -2736,14 +4005,19 @@ export class CompassEngine {
       ctx.fill();
 
       const linesDone = Math.min(3, Math.floor(p * 3.4));
-      const partial = (p * 3.4) - linesDone;
+      const partial = p * 3.4 - linesDone;
       let penX = x + 6;
       let penY = y + 10.5;
       ctx.strokeStyle = rgbCss(INK);
       ctx.lineWidth = 2;
       ctx.lineCap = "round";
       for (let i = 0; i < 3; i++) {
-        const frac = i < linesDone ? 1 : i === linesDone ? Math.min(1, Math.max(0.15, partial)) : 0;
+        const frac =
+          i < linesDone
+            ? 1
+            : i === linesDone
+              ? Math.min(1, Math.max(0.15, partial))
+              : 0;
         if (frac <= 0) continue;
         const ly = y + 10.5 + i * 4.5;
         const lx1 = x + 4.5;
@@ -2790,7 +4064,10 @@ export class CompassEngine {
 
   private drawTaskBellGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
     const dur = Math.max(0.2, this.taskBellDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.taskBellStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.taskBellStart) / dur),
+    );
     const pop = Math.min(1, p / 0.14);
     const fade = p > 0.85 ? Math.max(0, (1 - p) / 0.15) : 1;
     const cx = compact ? 74 : 77;
@@ -2813,17 +4090,29 @@ export class CompassEngine {
       ctx.lineCap = "round";
       for (const side of [-1, 1]) {
         ctx.beginPath();
-        ctx.arc(cx + side * (r + 3), cy - 2, 4 + chime * 2, side > 0 ? -0.7 : Math.PI - 0.7, side > 0 ? 0.7 : Math.PI + 0.7);
+        ctx.arc(
+          cx + side * (r + 3),
+          cy - 2,
+          4 + chime * 2,
+          side > 0 ? -0.7 : Math.PI - 0.7,
+          side > 0 ? 0.7 : Math.PI + 0.7,
+        );
         ctx.stroke();
       }
     });
     ctx.restore();
   }
 
-  private drawTaskSnoozeGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
+  private drawTaskSnoozeGesture(
+    ctx: CanvasRenderingContext2D,
+    compact: boolean,
+  ) {
     const dur = Math.max(0.2, this.taskSnoozeDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.taskSnoozeStart) / dur));
-    const ease = 1 - Math.pow(1 - Math.min(1, p / 0.65), 2);
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.taskSnoozeStart) / dur),
+    );
+    const ease = 1 - (1 - Math.min(1, p / 0.65)) ** 2;
     const fade = p > 0.8 ? Math.max(0, (1 - p) / 0.2) : 1;
     const cx = (compact ? 67 : 70) + ease * 10;
     const cy = compact ? 27 : 29;
@@ -2848,9 +4137,15 @@ export class CompassEngine {
     ctx.restore();
   }
 
-  private drawTaskCheckGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
+  private drawTaskCheckGesture(
+    ctx: CanvasRenderingContext2D,
+    compact: boolean,
+  ) {
     const dur = Math.max(0.2, this.taskCheckDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.taskCheckStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.taskCheckStart) / dur),
+    );
     const pop = Math.min(1, p / 0.16);
     const fade = p > 0.82 ? Math.max(0, (1 - p) / 0.18) : 1;
     const drawP = Math.min(1, Math.max(0, (p - 0.08) / 0.36));
@@ -2895,15 +4190,22 @@ export class CompassEngine {
   }
 
   /** Desenha uma carta pousando de cima para a mão aberta (somente recebimento/resumo). */
-  private drawMailInHandGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
+  private drawMailInHandGesture(
+    ctx: CanvasRenderingContext2D,
+    compact: boolean,
+  ) {
     const dur = Math.max(0.3, this.mailInHandDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.mailInHandStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.mailInHandStart) / dur),
+    );
     const pop = Math.min(1, p / 0.14);
     const fade = p > 0.84 ? Math.max(0, (1 - p) / 0.16) : 1;
     // Trajetória exclusivamente descendente até repousar na palma da mão (0 -> 0.58), sem impulso de saída.
     const dropK = Math.min(1, p / 0.58);
-    const ease = 1 - Math.pow(1 - dropK, 3);
-    const settle = p > 0.58 && p < 0.78 ? Math.sin(((p - 0.58) / 0.2) * Math.PI) * 1.1 : 0;
+    const ease = 1 - (1 - dropK) ** 3;
+    const settle =
+      p > 0.58 && p < 0.78 ? Math.sin(((p - 0.58) / 0.2) * Math.PI) * 1.1 : 0;
 
     const hx = compact ? 74 : 74;
     const hy = compact ? 33 : 66;
@@ -2917,7 +4219,15 @@ export class CompassEngine {
     this.drawScaledAccent(ctx, hx, hy - 6, 0.78 + pop * 0.22, () => {
       // Palma aberta acolhendo o envelope por baixo.
       ctx.beginPath();
-      ctx.ellipse(hx, hy, compact ? 10 : 12, compact ? 4.2 : 4.8, -0.08, 0, Math.PI * 2);
+      ctx.ellipse(
+        hx,
+        hy,
+        compact ? 10 : 12,
+        compact ? 4.2 : 4.8,
+        -0.08,
+        0,
+        Math.PI * 2,
+      );
       ctx.fillStyle = rgbCss(SAND);
       ctx.fill();
       ctx.strokeStyle = rgbCss(INK);
@@ -2954,7 +4264,10 @@ export class CompassEngine {
   /** P3 (L6): dois pontos orbitais representando PC e Segunda Mente (celular). */
   private drawTaskSyncGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
     const dur = Math.max(0.3, this.taskSyncDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.taskSyncStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.taskSyncStart) / dur),
+    );
     const pop = Math.min(1, p / 0.15);
     const fade = p > 0.82 ? Math.max(0, (1 - p) / 0.18) : 1;
     const cx = compact ? 74 : 76;
@@ -2965,7 +4278,9 @@ export class CompassEngine {
     ctx.globalAlpha *= fade;
     this.drawScaledAccent(ctx, cx, cy, 0.72 + pop * 0.28, () => {
       const baseDist = compact ? 9 : 11;
-      const angle = isSynced ? p * Math.PI * 1.5 : Math.sin(p * Math.PI * 2) * 0.4;
+      const angle = isSynced
+        ? p * Math.PI * 1.5
+        : Math.sin(p * Math.PI * 2) * 0.4;
       const converge = isSynced ? Math.sin(p * Math.PI) * 3 : 0;
       const dist = Math.max(4, baseDist - converge);
 
@@ -3013,9 +4328,15 @@ export class CompassEngine {
   }
 
   /** P3 (L7): pequena nuvem guardando uma caixinha ao concluir backup no Google Drive. */
-  private drawCloudBackupGesture(ctx: CanvasRenderingContext2D, compact: boolean) {
+  private drawCloudBackupGesture(
+    ctx: CanvasRenderingContext2D,
+    compact: boolean,
+  ) {
     const dur = Math.max(0.5, this.cloudBackupDuration);
-    const p = Math.min(1, Math.max(0, (this.elapsed - this.cloudBackupStart) / dur));
+    const p = Math.min(
+      1,
+      Math.max(0, (this.elapsed - this.cloudBackupStart) / dur),
+    );
     const pop = Math.min(1, p / 0.16);
     const fade = p > 0.84 ? Math.max(0, (1 - p) / 0.16) : 1;
     const cx = compact ? 75 : 77;
@@ -3029,7 +4350,10 @@ export class CompassEngine {
 
       const tuck = Math.min(1, Math.max(0, (p - 0.12) / 0.56));
       const glowAlpha = (p > 0.5 ? 0.3 : 0.16) * pop;
-      ctx.fillStyle = p > 0.62 ? `rgba(52, 211, 153, ${glowAlpha})` : `rgba(96, 165, 250, ${glowAlpha})`;
+      ctx.fillStyle =
+        p > 0.62
+          ? `rgba(52, 211, 153, ${glowAlpha})`
+          : `rgba(96, 165, 250, ${glowAlpha})`;
       ctx.beginPath();
       ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
       ctx.fill();
@@ -3047,7 +4371,7 @@ export class CompassEngine {
       ctx.stroke();
 
       // Caixinha entrando suavemente na nuvem
-      const easedTuck = 1 - Math.pow(1 - tuck, 2.2);
+      const easedTuck = 1 - (1 - tuck) ** 2.2;
       const boxY = 8.4 - easedTuck * 8.0;
       const boxScale = 1 - easedTuck * 0.28;
       ctx.save();

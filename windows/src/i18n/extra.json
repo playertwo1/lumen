@@ -10458,6 +10458,7 @@
     },
     "Question": {
       "zh-Hans": "问题", "hi": "प्रश्न", "es": "Pregunta", "ar": "سؤال", "fr": "Question", "bn": "প্রশ্ন", "pt-BR": "Pergunta", "ru": "Вопрос", "id": "Pertanyaan", "de": "Frage", "tr": "Soru", "ko": "질문", "ja": "質問"
+    },
     "Pages": {
       "zh-Hans": "页面",
       "hi": "पृष्ठ",
@@ -10472,6 +10473,7 @@
       "tr": "Sayfalar",
       "ko": "페이지",
       "ja": "ページ"
+    },
     "Try again": {
       "zh-Hans": "重试", "hi": "फिर से कोशिश करें", "es": "Intentar de nuevo", "ar": "حاول مرة أخرى", "fr": "Réessayer", "bn": "আবার চেষ্টা করুন", "pt-BR": "Tentar novamente", "ru": "Попробовать снова", "id": "Coba lagi", "de": "Erneut versuchen", "tr": "Tekrar dene", "ko": "다시 시도", "ja": "もう一度試す"
     },

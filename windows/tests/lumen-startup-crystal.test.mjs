@@ -8,13 +8,17 @@ import { readFileSync, existsSync } from "node:fs";
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 test("the Windows launch greeting is the crystal, never the compass", () => {
-  assert.match(read("vite.config.ts"), /src\/mochi\/greeting"\)\) return resolve\(__dirname, "src\/lumen\/greeting\.ts"\)/);
+  assert.match(
+    read("vite.config.ts"),
+    /src\/mochi\/greeting"\)\) return resolve\(__dirname, "src\/lumen\/greeting\.ts"\)/,
+  );
   const greeting = read("src/lumen/greeting.ts");
   assert.doesNotMatch(greeting, /compass/i);
   assert.match(greeting, /lumen-crystal\.gif/);
   assert.match(greeting, /lumen-crystal\.png/);
   assert.match(greeting, /prefers-reduced-motion: reduce/);
-  for (const f of ["lumen-crystal.gif", "lumen-crystal.png"]) assert.ok(existsSync(new URL(`../public/${f}`, import.meta.url)));
+  for (const f of ["lumen-crystal.gif", "lumen-crystal.png"])
+    assert.ok(existsSync(new URL(`../public/${f}`, import.meta.url)));
 });
 
 test("the original Coucou greeting does not know about Lumen", () => {

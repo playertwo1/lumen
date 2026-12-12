@@ -26,24 +26,62 @@ const waConv = (over = {}) => ({
   id: "5500000000009@s.whatsapp.net",
   name: "Carla Sintetica",
   isGroup: false,
-  messages: [{ id: "w1", chat: "c", sender: "s", senderName: "Carla Sintetica", text: "Chego às 18h?", media: { kind: "none" }, date: 1_700_000_000_000, fromMe: false, mentionsMe: false }],
+  messages: [
+    {
+      id: "w1",
+      chat: "c",
+      sender: "s",
+      senderName: "Carla Sintetica",
+      text: "Chego às 18h?",
+      media: { kind: "none" },
+      date: 1_700_000_000_000,
+      fromMe: false,
+      mentionsMe: false,
+    },
+  ],
   unread: 1,
   lastActivity: 1_700_000_000_000,
   ...over,
 });
-const waView = (conversations) => ({ on: true, link: { state: "connected" }, conversations, unread: 1, sending: false, sendError: null, down: false });
+const waView = (conversations) => ({
+  on: true,
+  link: { state: "connected" },
+  conversations,
+  unread: 1,
+  sending: false,
+  sendError: null,
+  down: false,
+});
 const card = (id, title) => ({
-  id, kind: "conversa", column: "precisa", title, group: false, summary: "x", summaryParts: [{ kind: "text", text: "x" }],
-  sources: [], draft: "", draftExpiresAt: 0, receipt: null, lastTs: 1, status: "ready", moveToken: "t", mail: null,
+  id,
+  kind: "conversa",
+  column: "precisa",
+  title,
+  group: false,
+  summary: "x",
+  summaryParts: [{ kind: "text", text: "x" }],
+  sources: [],
+  draft: "",
+  draftExpiresAt: 0,
+  receipt: null,
+  lastTs: 1,
+  status: "ready",
+  moveToken: "t",
+  mail: null,
 });
 
 const mounted = [];
 function mount() {
-  const painel = buildPainel({ closePainel() {}, decide() {}, showCardFor() {} });
+  const painel = buildPainel({
+    closePainel() {},
+    decide() {},
+    showCardFor() {},
+  });
   mounted.push(painel);
   return { painel, page: painel.el };
 }
-const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+const button = (page, label) =>
+  page.find("button").find((b) => b.textContent === label);
 
 function cleanup(t) {
   const before = WhatsApp.view;
@@ -56,9 +94,15 @@ function cleanup(t) {
   });
 }
 
-
 const PNG = "iVBORw0KGgo="; // só o cabeçalho: o painel não decodifica a imagem
-const msg = (id, media, text) => ({ id, fromMe: false, from: "Carla Sintetica", text, ts: 1_700_000_000_000 + Number(id.slice(1)), media });
+const msg = (id, media, text) => ({
+  id,
+  fromMe: false,
+  from: "Carla Sintetica",
+  text,
+  ts: 1_700_000_000_000 + Number(id.slice(1)),
+  media,
+});
 const ID = "0123456789abcdef";
 
 function setup(t, messages, media) {
@@ -81,7 +125,12 @@ function setup(t, messages, media) {
   const waits = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "painel_board") return { available: true, brain: "ok", cards: [card(ID, "Carla Sintetica")] };
+    if (cmd === "painel_board")
+      return {
+        available: true,
+        brain: "ok",
+        cards: [card(ID, "Carla Sintetica")],
+      };
     if (cmd === "painel_mail_state") return "ok";
     if (cmd === "painel_messages") {
       calls.messages++;
@@ -107,12 +156,26 @@ function setup(t, messages, media) {
 }
 
 test("a foto vira <img> na bolha, o áudio vira <audio>, e a legenda fica embaixo", async (t) => {
-  const { calls, release } = setup(t, [msg("m1", "image", "Olha isso"), msg("m2", "voice", "[áudio]"), msg("m3", "", "só texto")], (id) =>
-    id === "m1" ? { mime: "image/png", base64: PNG } : { mime: "audio/ogg", base64: "T2dnUw==" });
+  const { calls, release } = setup(
+    t,
+    [
+      msg("m1", "image", "Olha isso"),
+      msg("m2", "voice", "[áudio]"),
+      msg("m3", "", "só texto"),
+    ],
+    (id) =>
+      id === "m1"
+        ? { mime: "image/png", base64: PNG }
+        : { mime: "audio/ogg", base64: "T2dnUw==" },
+  );
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  assert.match(page.textContent, /Olha isso/, "antes de carregar, o texto de sempre");
+  assert.match(
+    page.textContent,
+    /Olha isso/,
+    "antes de carregar, o texto de sempre",
+  );
   assert.match(page.textContent, /\[áudio\]/);
   await release();
   await release();
@@ -124,14 +187,27 @@ test("a foto vira <img> na bolha, o áudio vira <audio>, e a legenda fica embaix
   assert.equal(audio.getAttribute("preload"), "none");
   assert.equal(audio.getAttribute("controls"), "");
   assert.match(page.textContent, /Olha isso/, "a legenda continua embaixo");
-  assert.doesNotMatch(page.textContent, /\[áudio\]/, "o rótulo sozinho não se repete");
+  assert.doesNotMatch(
+    page.textContent,
+    /\[áudio\]/,
+    "o rótulo sozinho não se repete",
+  );
   assert.match(page.textContent, /só texto/);
-  assert.deepEqual(calls.media.sort(), ["m1", "m2"], "mensagem de texto não pede mídia");
+  assert.deepEqual(
+    calls.media.sort(),
+    ["m1", "m2"],
+    "mensagem de texto não pede mídia",
+  );
 });
 
 test("no máximo 2 downloads ao mesmo tempo e a mídia já baixada não é pedida de novo", async (t) => {
-  const many = ["m1", "m2", "m3", "m4", "m5"].map((id) => msg(id, "image", "[imagem]"));
-  const { calls, release } = setup(t, many, () => ({ mime: "image/png", base64: PNG }));
+  const many = ["m1", "m2", "m3", "m4", "m5"].map((id) =>
+    msg(id, "image", "[imagem]"),
+  );
+  const { calls, release } = setup(t, many, () => ({
+    mime: "image/png",
+    base64: PNG,
+  }));
   mock.timers.enable({ apis: ["setInterval"] });
   const { painel, page } = mount();
   painel.setShown(true);
@@ -150,15 +226,25 @@ test("no máximo 2 downloads ao mesmo tempo e a mídia já baixada não é pedid
 });
 
 test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cache", async (t) => {
-  const { urls, calls, release } = setup(t, [msg("m1", "image", "[imagem]"), msg("m2", "sticker", "[figurinha]")], (id) =>
-    id === "m1" ? { mime: "image/png", base64: PNG } : new Error("ponte fora"));
+  const { urls, calls, release } = setup(
+    t,
+    [msg("m1", "image", "[imagem]"), msg("m2", "sticker", "[figurinha]")],
+    (id) =>
+      id === "m1"
+        ? { mime: "image/png", base64: PNG }
+        : new Error("ponte fora"),
+  );
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
   await release();
   await release();
   assert.equal(page.find("img").length, 1, "só a que carregou");
-  assert.match(page.textContent, /\[figurinha\]/, "a que falhou fica com o rótulo");
+  assert.match(
+    page.textContent,
+    /\[figurinha\]/,
+    "a que falhou fica com o rótulo",
+  );
   assert.equal(urls.made.length, 1);
   painel.setShown(false);
   assert.deepEqual(urls.revoked, urls.made, "todo URL foi revogado");
@@ -171,7 +257,10 @@ test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cach
 });
 
 test("uma resposta de mídia que chega depois de esconder o painel não cria URL", async (t) => {
-  const { urls, release } = setup(t, [msg("m1", "image", "[imagem]")], () => ({ mime: "image/png", base64: PNG }));
+  const { urls, release } = setup(t, [msg("m1", "image", "[imagem]")], () => ({
+    mime: "image/png",
+    base64: PNG,
+  }));
   const { painel } = mount();
   painel.setShown(true);
   await flush();

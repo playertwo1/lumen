@@ -61,18 +61,41 @@ function makeRow(interactive: boolean): Row {
     // than the row on that line instead of dropping it below the row.
     style: `position:absolute;top:0;left:0;right:0;color:${DIM}`,
   });
-  const body = h("span", { style: "position:relative;flex:1 1 auto;min-width:0" }, shimmer, dim);
+  const body = h(
+    "span",
+    { style: "position:relative;flex:1 1 auto;min-width:0" },
+    shimmer,
+    dim,
+  );
   const plus = h("span", { class: "plus" });
   const minus = h("span", { class: "minus" });
   const counts = h("span", { class: "tick-count" }, plus, minus);
   const el = h(
     "button",
     { type: "button", class: "ticker-row", tabindex: "-1" },
-    h("span", { class: "tick-icon", style: "position:relative" }, chevron, check),
+    h(
+      "span",
+      { class: "tick-icon", style: "position:relative" },
+      chevron,
+      check,
+    ),
     body,
   ) as HTMLButtonElement;
   el.disabled = true;
-  return { el, interactive, chevron, check, body, shimmer, dim, counts, plus, minus, text: "", diff: null };
+  return {
+    el,
+    interactive,
+    chevron,
+    check,
+    body,
+    shimmer,
+    dim,
+    counts,
+    plus,
+    minus,
+    text: "",
+    diff: null,
+  };
 }
 
 function setText(row: Row, text: string) {
@@ -115,7 +138,13 @@ function setText(row: Row, text: string) {
  * (dim, shifted up-left and scaled down) — same crossfades as the Swift view.
  * `still` is the finished look: static text, ✓ only, nothing animating.
  */
-function place(row: Row, y: number, phase: number, opacity: number, still: boolean) {
+function place(
+  row: Row,
+  y: number,
+  phase: number,
+  opacity: number,
+  still: boolean,
+) {
   const scale = 1 - phase * (1 - COMPLETED_SCALE);
   row.el.style.transform = `translate(${-phase * 10}px, ${y}px) scale(${scale})`;
   row.el.style.opacity = String(opacity);
@@ -176,7 +205,8 @@ export class Ticker {
     // Where the newest step sits in the whole session, not in `steps`: that
     // list is capped at 20, and counting inside it made the ticker stop for
     // good at the twentieth step of a session.
-    const newest = steps.length === 0 ? -1 : (task?.stepSeq ?? steps.length - 1);
+    const newest =
+      steps.length === 0 ? -1 : (task?.stepSeq ?? steps.length - 1);
 
     const still = !!task?.finalLine;
     if (still !== this.still) {

@@ -39,7 +39,9 @@ export function applyMusic(next: MusicState) {
 function syncPillName() {
   const task = State.tasks.find((x) => x.id === PLAYER_ID);
   if (!task) return;
-  const name = Music.state.title || (pillDefinition(PLAYER_ID)?.name ?? "Player de música");
+  const name =
+    Music.state.title ||
+    (pillDefinition(PLAYER_ID)?.name ?? "Player de música");
   if (task.name !== name) task.name = name;
 }
 
@@ -59,18 +61,30 @@ let asking = "";
  */
 function ensureLyrics() {
   const s = Music.state;
-  if (!State.settings.showLyrics || !s.running || !s.title || !musicCardVisible()) return;
+  if (
+    !State.settings.showLyrics ||
+    !s.running ||
+    !s.title ||
+    !musicCardVisible()
+  )
+    return;
   const key = lyricsKey(s);
   if (Music.lyrics.key === key && (Music.lyrics.done || asking === key)) return;
-  if (Music.lyrics.key !== key) Music.lyrics = { key, lines: null, done: false };
+  if (Music.lyrics.key !== key)
+    Music.lyrics = { key, lines: null, done: false };
   asking = key;
   void Bridge.musicLyrics(s.artist, s.title, s.album, s.duration)
     .then((found) => {
       if (lyricsKey(Music.state) !== key) return;
-      Music.lyrics = { key, lines: found && found.lines.length > 0 ? found.lines : null, done: true };
+      Music.lyrics = {
+        key,
+        lines: found && found.lines.length > 0 ? found.lines : null,
+        done: true,
+      };
     })
     .catch(() => {
-      if (lyricsKey(Music.state) === key) Music.lyrics = { key, lines: null, done: true };
+      if (lyricsKey(Music.state) === key)
+        Music.lyrics = { key, lines: null, done: true };
     })
     .finally(() => {
       if (asking === key) asking = "";

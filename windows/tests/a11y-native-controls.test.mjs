@@ -5,12 +5,18 @@ import { sent } from "./tauri.mjs";
 
 installFakeDom();
 
-const { AccessibleSlider, h, scrollableRegion } = await import("../src/views/dom.ts");
+const { AccessibleSlider, h, scrollableRegion } = await import(
+  "../src/views/dom.ts"
+);
 const { buildPill } = await import("../src/views/pills.ts");
-const { buildSpotifyCard, buildSpotifyPill } = await import("../src/views/spotify.ts");
+const { buildSpotifyCard, buildSpotifyPill } = await import(
+  "../src/views/spotify.ts"
+);
 const { buildMusicCard } = await import("../src/views/music.ts");
 const { buildWhatsAppCard } = await import("../src/views/whatsapp.ts");
-const { githubDetail, githubPulseCard } = await import("../src/views/github.ts");
+const { githubDetail, githubPulseCard } = await import(
+  "../src/views/github.ts"
+);
 const { Ticker } = await import("../src/views/ticker.ts");
 const { buildDiffCard } = await import("../src/views/diff.ts");
 const { renderDiff } = await import("../src/settings/parts.ts");
@@ -37,7 +43,15 @@ function hasNestedInteractive(el) {
 test("buildPill renders a native <button type='button'> and activates on click", () => {
   let picked = 0;
   const pill = buildPill(
-    { id: "agent_codex", name: "Codex", color: "#34D399", state: "working", source: "agent", isIntegration: false, steps: [] },
+    {
+      id: "agent_codex",
+      name: "Codex",
+      color: "#34D399",
+      state: "working",
+      source: "agent",
+      isIntegration: false,
+      steps: [],
+    },
     () => picked++,
   );
   assert.equal(pill.tagName, "BUTTON");
@@ -50,7 +64,15 @@ test("buildPill renders a native <button type='button'> and activates on click",
 
 test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on focusin", () => {
   let tapped = 0;
-  const task = { id: "integration_spotify", name: "Spotify", color: "#1DB954", state: "idle", source: "n8n", isIntegration: true, steps: [] };
+  const task = {
+    id: "integration_spotify",
+    name: "Spotify",
+    color: "#1DB954",
+    state: "idle",
+    source: "n8n",
+    isIntegration: true,
+    steps: [],
+  };
   Spotify.state = {
     installed: true,
     running: true,
@@ -60,7 +82,14 @@ test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on
     repeat: false,
     position: 10,
     positionAt: Date.now(),
-    track: { id: "t1", title: "Track", artist: "Artist", album: "Album", duration: 180, artworkUrl: null },
+    track: {
+      id: "t1",
+      title: "Track",
+      artist: "Artist",
+      album: "Album",
+      duration: 180,
+      artworkUrl: null,
+    },
   };
   const pill = buildSpotifyPill(task, () => tapped++);
   assert.equal(pill.el.tagName, "DIV");
@@ -76,7 +105,8 @@ test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on
   mainBtn.fire("focusin");
   assert.equal(pill.el.classList.contains("controls"), true);
 
-  const [playBtn, nextBtn] = pill.el.querySelector(".np-pill-controls").children;
+  const [playBtn, nextBtn] =
+    pill.el.querySelector(".np-pill-controls").children;
   assert.equal(playBtn.tagName, "BUTTON");
   assert.equal(playBtn.getAttribute("type"), "button");
   assert.equal(nextBtn.tagName, "BUTTON");
@@ -153,7 +183,14 @@ test("Spotify and Music cards use AccessibleSlider and native artwork button", (
     repeat: false,
     position: 30,
     positionAt: Date.now(),
-    track: { id: "t1", title: "Song", artist: "Art", album: "Alb", duration: 200, artworkUrl: null },
+    track: {
+      id: "t1",
+      title: "Song",
+      artist: "Art",
+      album: "Alb",
+      duration: 200,
+      artworkUrl: null,
+    },
   };
   const sp = buildSpotifyCard();
   sp.sync();
@@ -203,11 +240,24 @@ test("WhatsApp ignore button is an un-nested sibling button and scrollable regio
         isGroup: false,
         unread: 1,
         lastActivity: Date.now(),
-        messages: [{ id: "m1", chat: "123@s.whatsapp.net", fromMe: false, text: "Oi", media: { kind: "text" }, timestamp: Date.now() }],
+        messages: [
+          {
+            id: "m1",
+            chat: "123@s.whatsapp.net",
+            fromMe: false,
+            text: "Oi",
+            media: { kind: "text" },
+            timestamp: Date.now(),
+          },
+        ],
       },
     ],
   };
-  const card = buildWhatsAppCard({ openSettings() {}, keyboard() {}, holdOpen() {} });
+  const card = buildWhatsAppCard({
+    openSettings() {},
+    keyboard() {},
+    holdOpen() {},
+  });
   card.sync();
   const rowsContainer = card.el.querySelector(".wa-rows");
   assert.equal(rowsContainer.getAttribute("tabindex"), "0");
@@ -233,7 +283,9 @@ test("GitHub heatmap cells are native buttons with accessible names", () => {
   const card = githubPulseCard(pulse, null, activity, () => {});
   card.querySelector(".gh-spark").fire("click");
   const detail = githubDetail(pulse, null, activity, () => {});
-  const cells = detail.find("BUTTON").filter((b) => b.classList.contains("gh-cell"));
+  const cells = detail
+    .find("BUTTON")
+    .filter((b) => b.classList.contains("gh-cell"));
   assert.equal(cells.length, 1);
   assert.equal(cells[0].getAttribute("type"), "button");
   assert.ok(cells[0].getAttribute("aria-label")?.includes("3"));
@@ -278,7 +330,14 @@ test("scrollableRegion sets tabindex, role, and live aria-label across views and
 
   document.createDocumentFragment = () => h("div", {});
   const diffCard = buildDiffCard(
-    { id: 1, path: "src/index.ts", added: 1, removed: 0, tooLarge: false, hunks: [{ lines: [{ kind: "added", text: "hi" }] }] },
+    {
+      id: 1,
+      path: "src/index.ts",
+      added: 1,
+      removed: 0,
+      tooLarge: false,
+      hunks: [{ lines: [{ kind: "added", text: "hi" }] }],
+    },
     { dismiss() {}, open() {} },
   );
   const diffLines = diffCard.querySelector(".diff-lines");

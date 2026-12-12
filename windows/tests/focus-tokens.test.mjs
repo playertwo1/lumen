@@ -39,13 +39,24 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
   assert.match(css, /--focus-ring-offset:\s*\d+px\s*;/);
   assert.match(css, /--focus-ring-separator:\s*#[0-9a-fA-F]{6}\s*;/);
 
-  assert.match(css, /:focus-visible\s*\{[\s\S]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/);
-  assert.match(css, /:focus-visible\s*\{[\s\S]*outline-offset:\s*var\(--focus-ring-offset\)/);
-  assert.match(css, /:focus-visible\s*\{[\s\S]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/);
+  assert.match(
+    css,
+    /:focus-visible\s*\{[\s\S]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/,
+  );
+  assert.match(
+    css,
+    /:focus-visible\s*\{[\s\S]*outline-offset:\s*var\(--focus-ring-offset\)/,
+  );
+  assert.match(
+    css,
+    /:focus-visible\s*\{[\s\S]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/,
+  );
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
 
   const ringColor = css.match(/--focus-ring-color:\s*(#[0-9a-fA-F]{6})/)?.[1];
-  const sepColor = css.match(/--focus-ring-separator:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  const sepColor = css.match(
+    /--focus-ring-separator:\s*(#[0-9a-fA-F]{6})/,
+  )?.[1];
   assert.ok(ringColor && sepColor);
 
   // Outer ring against dark card surfaces (#141518, #18191c, #1f2024, #0b0c0e).
@@ -117,7 +128,9 @@ test("no interactive control has unguarded outline: none or outline: 0 across th
       const selector = match[1].trim();
       const body = match[2];
       if (/outline\s*:\s*(none|0)\b/i.test(body)) {
-        const isAllowed = allowedSelectors.some((allowed) => selector.includes(allowed));
+        const isAllowed = allowedSelectors.some((allowed) =>
+          selector.includes(allowed),
+        );
         assert.ok(
           isAllowed,
           `Unexpected outline suppression in ${file} on selector: ${selector}`,

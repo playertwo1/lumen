@@ -4,8 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DIFF_MAX_LINES, buildFileDiff, fileName, fromEdit, fromNew, isDiffStep, lastTextStep,
-  makeDiffStep, parseDiffStep, toOneLine,
+  DIFF_MAX_LINES,
+  buildFileDiff,
+  fileName,
+  fromEdit,
+  fromNew,
+  isDiffStep,
+  lastTextStep,
+  makeDiffStep,
+  parseDiffStep,
+  toOneLine,
 } from "../src/core/diff.ts";
 
 const allLines = (d) => d.hunks.flatMap((h) => h.lines);
@@ -57,7 +65,11 @@ test("fromEdit — two separate edits of a MultiEdit", () => {
 });
 
 test("tooLarge past 200 KB: counts only, no hunks", () => {
-  const d = fromEdit("x".repeat(150 * 1024), "y".repeat(60 * 1024), "/big.swift");
+  const d = fromEdit(
+    "x".repeat(150 * 1024),
+    "y".repeat(60 * 1024),
+    "/big.swift",
+  );
   assert.equal(d.tooLarge, true);
   assert.deepEqual(d.hunks, []);
   assert.equal(d.added, 1);
@@ -65,7 +77,11 @@ test("tooLarge past 200 KB: counts only, no hunks", () => {
 });
 
 test("the 200 KB guard counts UTF-8 bytes, not characters", () => {
-  const d = fromEdit("é".repeat(60 * 1024), "è".repeat(60 * 1024), "/accents.txt");
+  const d = fromEdit(
+    "é".repeat(60 * 1024),
+    "è".repeat(60 * 1024),
+    "/accents.txt",
+  );
   assert.equal(d.tooLarge, true);
 });
 
@@ -84,7 +100,11 @@ test("no trailing newline", () => {
 test("3 lines of context around a change", () => {
   const lines = Array.from({ length: 10 }, (_, i) => `line${i + 1}`);
   const changed = lines.map((l, i) => (i === 4 ? "changed" : l));
-  const d = fromEdit(`${lines.join("\n")}\n`, `${changed.join("\n")}\n`, "/ctx.swift");
+  const d = fromEdit(
+    `${lines.join("\n")}\n`,
+    `${changed.join("\n")}\n`,
+    "/ctx.swift",
+  );
   assert.equal(d.added, 1);
   assert.equal(d.removed, 1);
   assert.equal(d.hunks.length, 1);
@@ -121,7 +141,12 @@ test("fromNew — too large keeps the line count", () => {
 test("makeDiffStep / parseDiffStep round-trip", () => {
   const s = makeDiffStep("foo.swift", 3, 1, 7);
   assert.ok(isDiffStep(s));
-  assert.deepEqual(parseDiffStep(s), { filename: "foo.swift", added: 3, removed: 1, diffId: 7 });
+  assert.deepEqual(parseDiffStep(s), {
+    filename: "foo.swift",
+    added: 3,
+    removed: 1,
+    diffId: 7,
+  });
   assert.equal(parseDiffStep(makeDiffStep("bar.ts", 0, 2, 42))?.diffId, 42);
   assert.equal(isDiffStep("Edit foo.swift"), false);
   assert.equal(parseDiffStep("Edit foo.swift"), null);
@@ -131,24 +156,35 @@ test("makeDiffStep / parseDiffStep round-trip", () => {
 });
 
 test("lastTextStep skips diff markers", () => {
-  assert.equal(lastTextStep(["Reads · a.ts", makeDiffStep("a.ts", 1, 0, 1)]), "Reads · a.ts");
+  assert.equal(
+    lastTextStep(["Reads · a.ts", makeDiffStep("a.ts", 1, 0, 1)]),
+    "Reads · a.ts",
+  );
   assert.equal(lastTextStep([makeDiffStep("a.ts", 1, 0, 1)]), undefined);
   assert.equal(lastTextStep([]), undefined);
 });
 
 test("toOneLine", () => {
-  assert.equal(toOneLine("line one\nline two\nline three"), "line one line two line three");
+  assert.equal(
+    toOneLine("line one\nline two\nline three"),
+    "line one line two line three",
+  );
   assert.equal(toOneLine("**hello** world"), "hello world");
   assert.equal(toOneLine("## My Title\nsome text"), "My Title some text");
   assert.equal(toOneLine(""), "");
   assert.ok(toOneLine("x ".repeat(200), 10).length <= 10);
   assert.equal(toOneLine("First para.\n\nSecond para."), "First para.");
   assert.equal(
-    toOneLine("Done. Single commit 450a657 on github-pulse.\n\n---\n\nFiles touched (7)…"),
+    toOneLine(
+      "Done. Single commit 450a657 on github-pulse.\n\n---\n\nFiles touched (7)…",
+    ),
     "Done. Single commit 450a657 on github-pulse.",
   );
   assert.equal(toOneLine("Summary line.\n***\nMore details."), "Summary line.");
-  assert.equal(toOneLine("Result:\n| Col1 | Col2 |\n|---|---|\n| A | B |"), "Result:");
+  assert.equal(
+    toOneLine("Result:\n| Col1 | Col2 |\n|---|---|\n| A | B |"),
+    "Result:",
+  );
   assert.equal(toOneLine("- item one\n- item two"), "item one item two");
   assert.equal(toOneLine("* first\n* second"), "first second");
   assert.equal(toOneLine("1. step one\n2. step two"), "step one step two");
@@ -158,14 +194,34 @@ test("toOneLine", () => {
 });
 
 test("buildFileDiff — Edit", () => {
-  const d = buildFileDiff("Edit", { file_path: "C:\\p\\a.ts", old_string: "a\nb", new_string: "a\nc\nd" });
+  const d = buildFileDiff("Edit", {
+    file_path: "C:\\p\\a.ts",
+    old_string: "a\nb",
+    new_string: "a\nc\nd",
+  });
   assert.equal(fileName(d.path), "a.ts");
   assert.deepEqual([d.added, d.removed, d.isNewFile], [2, 1, false]);
   // Nothing changed, nothing given, or not a string: no diff.
-  assert.equal(buildFileDiff("Edit", { file_path: "/a", old_string: "x", new_string: "x" }), null);
-  assert.equal(buildFileDiff("Edit", { file_path: "/a", old_string: "", new_string: "" }), null);
-  assert.equal(buildFileDiff("Edit", { old_string: "x", new_string: "y" }), null);
-  assert.equal(buildFileDiff("Edit", { file_path: "/a", old_string: 1, new_string: "y" }), null);
+  assert.equal(
+    buildFileDiff("Edit", {
+      file_path: "/a",
+      old_string: "x",
+      new_string: "x",
+    }),
+    null,
+  );
+  assert.equal(
+    buildFileDiff("Edit", { file_path: "/a", old_string: "", new_string: "" }),
+    null,
+  );
+  assert.equal(
+    buildFileDiff("Edit", { old_string: "x", new_string: "y" }),
+    null,
+  );
+  assert.equal(
+    buildFileDiff("Edit", { file_path: "/a", old_string: 1, new_string: "y" }),
+    null,
+  );
 });
 
 test("buildFileDiff — MultiEdit sums its edits", () => {
@@ -179,14 +235,23 @@ test("buildFileDiff — MultiEdit sums its edits", () => {
     ],
   });
   assert.deepEqual([d.added, d.removed, d.hunks.length], [3, 2, 2]);
-  assert.equal(buildFileDiff("MultiEdit", { file_path: "/p/m.kt", edits: [] }), null);
+  assert.equal(
+    buildFileDiff("MultiEdit", { file_path: "/p/m.kt", edits: [] }),
+    null,
+  );
   assert.equal(buildFileDiff("MultiEdit", { file_path: "/p/m.kt" }), null);
 });
 
 test("buildFileDiff — Write and other tools", () => {
-  const d = buildFileDiff("Write", { file_path: "/p/n.md", content: "# Hi\n\nThere\n" });
+  const d = buildFileDiff("Write", {
+    file_path: "/p/n.md",
+    content: "# Hi\n\nThere\n",
+  });
   assert.deepEqual([d.added, d.removed, d.isNewFile], [3, 0, true]);
-  assert.equal(buildFileDiff("Write", { file_path: "/p/n.md", content: "" }), null);
+  assert.equal(
+    buildFileDiff("Write", { file_path: "/p/n.md", content: "" }),
+    null,
+  );
   assert.equal(buildFileDiff("Bash", { command: "ls" }), null);
   assert.equal(buildFileDiff("Read", { file_path: "/p/n.md" }), null);
 });

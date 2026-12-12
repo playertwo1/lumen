@@ -30,7 +30,11 @@ const originalInvoke = internals.invoke;
 const here = dirname(fileURLToPath(import.meta.url));
 const PAINEL_CSS = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
 
-const liveMsg = (n = 1, name = "Clara Fontes", subject = "Materiais da oficina") => ({
+const liveMsg = (
+  n = 1,
+  name = "Clara Fontes",
+  subject = "Materiais da oficina",
+) => ({
   entryId: `live-${n}`,
   storeId: "mailcraft",
   account: "pessoal@sintetico.test",
@@ -47,7 +51,10 @@ function setupMail(handlers = {}) {
   const sent = [];
   internals.invoke = async (cmd, args) => {
     sent.push([cmd, args]);
-    if (cmd in handlers) return typeof handlers[cmd] === "function" ? handlers[cmd](args) : handlers[cmd];
+    if (cmd in handlers)
+      return typeof handlers[cmd] === "function"
+        ? handlers[cmd](args)
+        : handlers[cmd];
     switch (cmd) {
       case "painel_quadro":
         return { available: true, brain: "ok", mailPersonal: true, cards: [] };
@@ -95,11 +102,20 @@ function mountPanel(t) {
 function setLiveMail(messages) {
   State.integrations.integration_mail = {
     id: "integration_mail",
-    data: { running: true, windows: true, backend: "mailcraft", unread: messages.length, messages, shown: messages.length, maxShown: 10 },
+    data: {
+      running: true,
+      windows: true,
+      backend: "mailcraft",
+      unread: messages.length,
+      messages,
+      shown: messages.length,
+      maxShown: 10,
+    },
   };
 }
 
-const button = (page, label) => page.find("button").find((b) => b.textContent.trim() === label);
+const button = (page, label) =>
+  page.find("button").find((b) => b.textContent.trim() === label);
 
 test("MailBridge.openChecked repassa reply=false por padrão e reply=true quando pedido, propagando erros", async (t) => {
   t.after(() => {
@@ -109,7 +125,8 @@ test("MailBridge.openChecked repassa reply=false por padrão e reply=true quando
   const calls = [];
   internals.invoke = async (cmd, args) => {
     calls.push([cmd, args]);
-    if (args?.reply) throw new Error("MailCraft não está aberto com --control.");
+    if (args?.reply)
+      throw new Error("MailCraft não está aberto com --control.");
   };
 
   await MailBridge.openChecked(m);
@@ -137,7 +154,9 @@ test("replyLiveMail usa openChecked(m, true), mostra erro real na falha e sucess
   painel.select("email");
   await flush();
 
-  const row = page.find(".pn-row").find((r) => r.textContent.includes("Lia Valverde"));
+  const row = page
+    .find(".pn-row")
+    .find((r) => r.textContent.includes("Lia Valverde"));
   assert.ok(row, "linha do e-mail ao vivo deve aparecer");
   row.fire("click");
   await flush();
@@ -154,12 +173,18 @@ test("replyLiveMail usa openChecked(m, true), mostra erro real na falha e sucess
   const flash = page.find(".pn-flash")[0];
   assert.ok(flash.classList.contains("on"), "flash deve estar visível no erro");
   assert.match(flash.textContent, /MailCraft offline\./);
-  assert.ok(!flash.textContent.includes("Rascunho de resposta aberto"), "não pode anunciar sucesso quando falhou");
+  assert.ok(
+    !flash.textContent.includes("Rascunho de resposta aberto"),
+    "não pode anunciar sucesso quando falhou",
+  );
 
   shouldFail = false;
   replyBtn.fire("click");
   await flush();
-  assert.match(flash.textContent, /Rascunho de resposta aberto\. Nada foi enviado\./);
+  assert.match(
+    flash.textContent,
+    /Rascunho de resposta aberto\. Nada foi enviado\./,
+  );
 
   painel.setShown(false);
 });
@@ -201,7 +226,11 @@ test("summaryView exibe alerta .pn-error com botão Tentar novamente na falha, r
   retryBtn.fire("click");
   await flush();
   assert.equal(calls, 2);
-  assert.equal(page.find(".pn-error").length, 0, "erro deve sumir após retry bem-sucedido");
+  assert.equal(
+    page.find(".pn-error").length,
+    0,
+    "erro deve sumir após retry bem-sucedido",
+  );
   assert.match(page.textContent, /Mensagens analisadas: 1/);
 
   // Nova falha seguida de Voltar à caixa limpa summaryError.
@@ -233,7 +262,8 @@ test("triageView exibe alerta .pn-error com retry na falha e renderiza layout em
             message: m,
             category: "importante",
             recommend: "ler",
-            reason: "Prazo nesta semana para envio dos materiais da oficina com confirmação pendente.",
+            reason:
+              "Prazo nesta semana para envio dos materiais da oficina com confirmação pendente.",
           },
         ],
       };
@@ -284,25 +314,41 @@ test("triageView exibe alerta .pn-error com retry na falha e renderiza layout em
 test("painel.css mantém .pn-flash no fluxo, empilha .pn-triage-why na linha 2 e faz wrap em .pn-senders", () => {
   const flashBlock = PAINEL_CSS.match(/\.pn-flash\s*\{[^}]*\}/)?.[0] ?? "";
   assert.ok(flashBlock.length > 0, "bloco .pn-flash deve existir");
-  assert.ok(!/position\s*:\s*absolute/.test(flashBlock), ".pn-flash não deve usar position: absolute");
+  assert.ok(
+    !/position\s*:\s*absolute/.test(flashBlock),
+    ".pn-flash não deve usar position: absolute",
+  );
   assert.match(flashBlock, /flex-shrink\s*:\s*0/);
-  assert.ok(!/\.pn-flash\s*\{\s*top\s*:/.test(PAINEL_CSS), "regra estreita absoluta de .pn-flash deve ter sido removida");
+  assert.ok(
+    !/\.pn-flash\s*\{\s*top\s*:/.test(PAINEL_CSS),
+    "regra estreita absoluta de .pn-flash deve ter sido removida",
+  );
 
-  const flashOnBlock = PAINEL_CSS.match(/\.pn-flash\.on\s*\{[^}]*\}/)?.[0] ?? "";
+  const flashOnBlock =
+    PAINEL_CSS.match(/\.pn-flash\.on\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(flashOnBlock, /display\s*:\s*flex/);
   assert.match(flashOnBlock, /padding\s*:/);
 
-  const triageRowBlock = PAINEL_CSS.match(/\.pn-triage-row\s*\{[^}]*\}/)?.[0] ?? "";
+  const triageRowBlock =
+    PAINEL_CSS.match(/\.pn-triage-row\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(triageRowBlock, /grid-template-rows\s*:\s*auto\s+auto/);
 
-  const triageWhyBlock = PAINEL_CSS.match(/\.pn-triage-why\s*\{[^}]*\}/)?.[0] ?? "";
+  const triageWhyBlock =
+    PAINEL_CSS.match(/\.pn-triage-why\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(triageWhyBlock, /grid-column\s*:\s*2\s*\/\s*-1/);
   assert.match(triageWhyBlock, /grid-row\s*:\s*2/);
-  assert.ok(!/white-space\s*:\s*nowrap/.test(triageWhyBlock), ".pn-triage-why não deve truncar em uma linha");
-  assert.ok(!/text-overflow\s*:\s*ellipsis/.test(triageWhyBlock), ".pn-triage-why não deve usar reticências");
+  assert.ok(
+    !/white-space\s*:\s*nowrap/.test(triageWhyBlock),
+    ".pn-triage-why não deve truncar em uma linha",
+  );
+  assert.ok(
+    !/text-overflow\s*:\s*ellipsis/.test(triageWhyBlock),
+    ".pn-triage-why não deve usar reticências",
+  );
 
   const sendersBlock = PAINEL_CSS.match(/\.pn-senders\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(sendersBlock, /flex-wrap\s*:\s*wrap/);
-  const sendersChipBlock = PAINEL_CSS.match(/\.pn-senders\s+\.pn-chip\s*\{[^}]*\}/)?.[0] ?? "";
+  const sendersChipBlock =
+    PAINEL_CSS.match(/\.pn-senders\s+\.pn-chip\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(sendersChipBlock, /white-space\s*:\s*nowrap/);
 });

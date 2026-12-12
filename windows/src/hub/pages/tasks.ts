@@ -224,9 +224,15 @@ function createScheduleFields(
   const timeChipsRow = h("div", { class: "tasks-chip-row" });
   const timeButtons = new Map<string, HTMLButtonElement>();
 
-  const datePopoverSlot = h("div", { class: "tasks-picker-slot", hidden: true });
+  const datePopoverSlot = h("div", {
+    class: "tasks-picker-slot",
+    hidden: true,
+  });
   setElementHidden(datePopoverSlot, true);
-  const timePopoverSlot = h("div", { class: "tasks-picker-slot", hidden: true });
+  const timePopoverSlot = h("div", {
+    class: "tasks-picker-slot",
+    hidden: true,
+  });
   setElementHidden(timePopoverSlot, true);
 
   function snapshotValues(): ScheduleFieldValues {
@@ -328,7 +334,11 @@ function createScheduleFields(
     calendarBtn.setAttribute("aria-expanded", "false");
     clockBtn.setAttribute("aria-expanded", "false");
     addPresetBtn.setAttribute("aria-expanded", "false");
-    if (restoreFocus && lastTriggerBtn && lastTriggerBtn.isConnected !== false) {
+    if (
+      restoreFocus &&
+      lastTriggerBtn &&
+      lastTriggerBtn.isConnected !== false
+    ) {
       lastTriggerBtn.focus();
     }
     lastTriggerBtn = null;
@@ -354,9 +364,10 @@ function createScheduleFields(
   }
 
   function scrollSlotInsideInspector(slot: HTMLElement) {
-    const body = typeof el.closest === "function"
-      ? (el.closest(".tasks-inspector-body") as HTMLElement | null)
-      : null;
+    const body =
+      typeof el.closest === "function"
+        ? (el.closest(".tasks-inspector-body") as HTMLElement | null)
+        : null;
     if (!body) return;
     requestAnimationFrame(() => {
       const slotBottom = slot.offsetTop + slot.offsetHeight;
@@ -407,7 +418,10 @@ function createScheduleFields(
     scrollSlotInsideInspector(timePopoverSlot);
   }
 
-  function togglePicker(kind: "calendar" | "time" | "preset", trigger: HTMLButtonElement) {
+  function togglePicker(
+    kind: "calendar" | "time" | "preset",
+    trigger: HTMLButtonElement,
+  ) {
     if (activePicker === kind) {
       closePopover(false);
       return;
@@ -421,7 +435,8 @@ function createScheduleFields(
 
   function syncUI() {
     for (const [k, btn] of dateButtons) {
-      const active = k === "none" ? dueDate === null : dueDate === dateForShortcut(k);
+      const active =
+        k === "none" ? dueDate === null : dueDate === dateForShortcut(k);
       btn.classList.toggle("on", active);
       btn.setAttribute("aria-pressed", String(active));
     }
@@ -434,12 +449,18 @@ function createScheduleFields(
     const calLabel = formatCalendarButtonLabel(dueDate);
     calendarBtnLabel.textContent = calLabel;
     calendarBtn.classList.toggle("on", dueDate !== null);
-    calendarBtn.setAttribute("aria-label", dueDate ? `Abrir calendário (${calLabel})` : "Abrir calendário");
+    calendarBtn.setAttribute(
+      "aria-label",
+      dueDate ? `Abrir calendário (${calLabel})` : "Abrir calendário",
+    );
 
     const clkLabel = formatClockButtonLabel(dueTime);
     clockBtnLabel.textContent = clkLabel;
     clockBtn.classList.toggle("on", dueTime !== null);
-    clockBtn.setAttribute("aria-label", dueTime ? `Abrir relógio (${clkLabel})` : "Abrir relógio");
+    clockBtn.setAttribute(
+      "aria-label",
+      dueTime ? `Abrir relógio (${clkLabel})` : "Abrir relógio",
+    );
 
     const alertDisabled = !dueDate || !dueTime;
     alertSelect.disabled = alertDisabled;
@@ -515,7 +536,12 @@ function createScheduleFields(
     h(
       "div",
       { class: "tasks-inspector-grid" },
-      h("label", { class: "tasks-field-stack" }, h("span", { class: "tasks-field-label", text: "Prioridade" }), prioSelect),
+      h(
+        "label",
+        { class: "tasks-field-stack" },
+        h("span", { class: "tasks-field-label", text: "Prioridade" }),
+        prioSelect,
+      ),
       h(
         "label",
         { class: "tasks-field-stack" },
@@ -550,7 +576,10 @@ function createScheduleFields(
   };
 }
 
-export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promise<void> {
+export async function tasksPage(
+  container: HTMLElement,
+  _ctx: HubContext,
+): Promise<void> {
   activeCleanup?.();
   activeCleanup = null;
 
@@ -564,7 +593,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
   let activeSubmit: (() => void) | null = null;
-  let lastInvokerKey: { kind: "capture" } | { kind: "edit"; taskId: string } | null = null;
+  let lastInvokerKey:
+    | { kind: "capture" }
+    | { kind: "edit"; taskId: string }
+    | null = null;
   let undoItem: TodoItem | null = null;
   let statusError = "";
   let busy = false;
@@ -590,17 +622,45 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   }) as HTMLInputElement;
   searchInput.value = query;
 
-  const proposeBtn = button("Propor", () => void handleProposeText(), "primary");
-  const micBtn = button(recording ? "Concluir voz" : "Ditar", () => void handleToggleVoice());
+  const proposeBtn = button(
+    "Propor",
+    () => void handleProposeText(),
+    "primary",
+  );
+  const micBtn = button(
+    recording ? "Concluir voz" : "Ditar",
+    () => void handleToggleVoice(),
+  );
 
-  const syncBar = h("div", { class: "tasks-sync-bar", role: "status", "aria-live": "polite" });
-  const errorBanner = h("div", { class: "tasks-banner warn", role: "alert", hidden: true });
-  const statusBanner = h("div", { class: "tasks-banner info", role: "status", "aria-live": "polite", hidden: true });
+  const syncBar = h("div", {
+    class: "tasks-sync-bar",
+    role: "status",
+    "aria-live": "polite",
+  });
+  const errorBanner = h("div", {
+    class: "tasks-banner warn",
+    role: "alert",
+    hidden: true,
+  });
+  const statusBanner = h("div", {
+    class: "tasks-banner info",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
+  });
   const undoSlot = h("div", { role: "status", "aria-live": "polite" });
   const filterSlot = h("div");
   const listSlot = h("div", { class: "tasks-sections" });
-  const inspectorSlot = h("aside", { class: "tasks-inspector", "aria-label": t("Task details"), hidden: true, tabindex: "-1" });
-  const googleSlot = h("section", { class: "tasks-google-panel", hidden: true });
+  const inspectorSlot = h("aside", {
+    class: "tasks-inspector",
+    "aria-label": t("Task details"),
+    hidden: true,
+    tabindex: "-1",
+  });
+  const googleSlot = h("section", {
+    class: "tasks-google-panel",
+    hidden: true,
+  });
   const workspaceEl = h("div", { class: "tasks-workspace" });
   let syncNowBtn: HTMLButtonElement | null = null;
   let googleStatus: GoogleStatus | null = null;
@@ -615,7 +675,9 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     const zone = ev.timeZone ? ` · ${ev.timeZone}` : "";
     if (ev.allDay) {
       const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(ev.start);
-      return day ? `${day[3]}/${day[2]} · Dia inteiro${zone}` : `${ev.start} · Dia inteiro${zone}`;
+      return day
+        ? `${day[3]}/${day[2]} · Dia inteiro${zone}`
+        : `${ev.start} · Dia inteiro${zone}`;
     }
     const clock = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(ev.start);
     if (!clock) return `${ev.start}${zone}`;
@@ -631,12 +693,23 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     setElementHidden(googleSlot, false);
 
     const headBadge = googleStatus.connected
-      ? h("span", { class: "tasks-sync-pill synced", text: googleStatus.email ?? "Google conectado" })
-      : h("span", { class: "tasks-sync-pill local", text: "Google desconectado" });
+      ? h("span", {
+          class: "tasks-sync-pill synced",
+          text: googleStatus.email ?? "Google conectado",
+        })
+      : h("span", {
+          class: "tasks-sync-pill local",
+          text: "Google desconectado",
+        });
     const head = h(
       "div",
       { class: "tasks-google-head" },
-      h("div", { class: "tasks-google-title-wrap" }, h("h2", { text: "Google Calendar e Backup" }), headBadge),
+      h(
+        "div",
+        { class: "tasks-google-title-wrap" },
+        h("h2", { text: "Google Calendar e Backup" }),
+        headBadge,
+      ),
     );
 
     if (!googleStatus.connected) {
@@ -653,27 +726,33 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     }
 
     const actions = h("div", { class: "tasks-google-actions" });
-    const refreshEventsBtn = button("Atualizar agenda", () => void refreshGoogleState());
+    const refreshEventsBtn = button(
+      "Atualizar agenda",
+      () => void refreshGoogleState(),
+    );
     refreshEventsBtn.disabled = googleBusy;
-    const backupBtn = button(googleBusy ? "Sincronizando…" : "Fazer backup agora", () => {
-      void (async () => {
-        googleBusy = true;
-        googleErr = "";
-        googleNotice = "";
-        googleConfirmRestore = false;
-        renderGooglePanel();
-        try {
-          const res = await GoogleBridge.backupNow();
-          googleStatus = await GoogleBridge.status();
-          googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
-        } catch (err) {
-          googleErr = String(err).replace(/^Error:\s*/, "");
-        } finally {
-          googleBusy = false;
+    const backupBtn = button(
+      googleBusy ? "Sincronizando…" : "Fazer backup agora",
+      () => {
+        void (async () => {
+          googleBusy = true;
+          googleErr = "";
+          googleNotice = "";
+          googleConfirmRestore = false;
           renderGooglePanel();
-        }
-      })();
-    });
+          try {
+            const res = await GoogleBridge.backupNow();
+            googleStatus = await GoogleBridge.status();
+            googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
+          } catch (err) {
+            googleErr = String(err).replace(/^Error:\s*/, "");
+          } finally {
+            googleBusy = false;
+            renderGooglePanel();
+          }
+        })();
+      },
+    );
     backupBtn.disabled = googleBusy;
 
     const restoreBtn = button("Restaurar backup", () => {
@@ -697,23 +776,48 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     const eventsWrap = h("div", { class: "tasks-google-events" });
     const agendaState = googleAgenda?.state ?? "offline";
     const calendarLabel = `Agenda ${googleAgenda?.calendarName || "principal"}`;
-    eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: calendarLabel }));
+    eventsWrap.append(
+      h("div", { class: "tasks-privacy-caption", text: calendarLabel }),
+    );
     if (agendaState === "reconnect") {
-      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Reconecte o Google Agenda." }));
+      eventsWrap.append(
+        h("div", {
+          class: "tasks-privacy-caption",
+          text: "Reconecte o Google Agenda.",
+        }),
+      );
     } else if (agendaState === "offline" && googleEvents.length === 0) {
-      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem conexão com o Google Agenda." }));
+      eventsWrap.append(
+        h("div", {
+          class: "tasks-privacy-caption",
+          text: "Sem conexão com o Google Agenda.",
+        }),
+      );
     } else if (googleEvents.length === 0) {
-      eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem eventos no calendário principal." }));
+      eventsWrap.append(
+        h("div", {
+          class: "tasks-privacy-caption",
+          text: "Sem eventos no calendário principal.",
+        }),
+      );
     } else {
       if (agendaState === "offline") {
-        eventsWrap.append(h("div", { class: "tasks-privacy-caption", text: "Sem conexão. Mostrando a última agenda salva neste computador." }));
+        eventsWrap.append(
+          h("div", {
+            class: "tasks-privacy-caption",
+            text: "Sem conexão. Mostrando a última agenda salva neste computador.",
+          }),
+        );
       }
       for (const ev of googleEvents) {
         eventsWrap.append(
           h(
             "div",
             { class: "tasks-google-event-row" },
-            h("span", { class: "tasks-google-event-time", text: formatCalendarTime(ev) }),
+            h("span", {
+              class: "tasks-google-event-time",
+              text: formatCalendarTime(ev),
+            }),
             h("span", { class: "tasks-google-event-name", text: ev.summary }),
           ),
         );
@@ -763,8 +867,12 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       );
     }
 
-    const noticeEl = googleNotice ? h("div", { class: "tasks-banner info", text: googleNotice }) : null;
-    const errEl = googleErr ? h("div", { class: "tasks-banner warn", text: googleErr }) : null;
+    const noticeEl = googleNotice
+      ? h("div", { class: "tasks-banner info", text: googleNotice })
+      : null;
+    const errEl = googleErr
+      ? h("div", { class: "tasks-banner warn", text: googleErr })
+      : null;
     googleSlot.append(head, metaRow, eventsWrap);
     if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
     if (noticeEl) googleSlot.append(noticeEl);
@@ -778,9 +886,11 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       if (st.connected) {
         try {
           googleAgenda = await GoogleBridge.agendaSnapshot();
-          googleEvents = googleAgenda.state === "reconnect" || googleAgenda.state === "not_connected"
-            ? []
-            : googleAgenda.events;
+          googleEvents =
+            googleAgenda.state === "reconnect" ||
+            googleAgenda.state === "not_connected"
+              ? []
+              : googleAgenda.events;
         } catch {
           googleAgenda = {
             state: "offline",
@@ -805,7 +915,8 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   }
 
   function updateCaptureButtons() {
-    proposeBtn.disabled = busy || recording || (captureInput.value ?? "").trim().length === 0;
+    proposeBtn.disabled =
+      busy || recording || (captureInput.value ?? "").trim().length === 0;
     micBtn.textContent = recording ? "Concluir voz" : "Ditar";
     micBtn.classList.toggle("primary", recording);
     micBtn.disabled = busy;
@@ -849,7 +960,12 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     }
 
     if (sync?.paired) {
-      syncNowBtn = button(syncing ? "Sincronizando…" : "Sincronizar agora", () => void handleSyncNow(), "", true);
+      syncNowBtn = button(
+        syncing ? "Sincronizando…" : "Sincronizar agora",
+        () => void handleSyncNow(),
+        "",
+        true,
+      );
       syncNowBtn.classList.add("tasks-sync-now-btn");
       syncNowBtn.setAttribute("data-testid", "tasks-sync-now");
       syncNowBtn.disabled = syncing || busy;
@@ -862,8 +978,13 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         h(
           "div",
           { class: "tasks-sync-status" },
-          h("span", { class: pillClass, text: isSynced ? "Sincronizado" : "Salvo neste PC" }),
-          detailText ? h("span", { class: "tasks-sync-detail", text: detailText }) : null,
+          h("span", {
+            class: pillClass,
+            text: isSynced ? "Sincronizado" : "Salvo neste PC",
+          }),
+          detailText
+            ? h("span", { class: "tasks-sync-detail", text: detailText })
+            : null,
         ),
         syncNowBtn,
       ),
@@ -885,7 +1006,9 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       );
     }
     if (notices.length > 0) {
-      syncBar.append(h("div", { class: "tasks-sync-notice", text: notices.join(" · ") }));
+      syncBar.append(
+        h("div", { class: "tasks-sync-notice", text: notices.join(" · ") }),
+      );
     }
   }
 
@@ -893,10 +1016,14 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     renderSyncBar();
     const notes: string[] = [];
     if (snap.quarantined_file) {
-      notes.push(`Arquivo todo.json corrompido movido para quarentena: ${snap.quarantined_file}.`);
+      notes.push(
+        `Arquivo todo.json corrompido movido para quarentena: ${snap.quarantined_file}.`,
+      );
     }
     if (!snap.windows_notifications_available) {
-      notes.push("Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.");
+      notes.push(
+        "Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.",
+      );
     }
     statusBanner.textContent = notes.join(" ");
     setElementHidden(statusBanner, notes.length === 0);
@@ -911,16 +1038,28 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         "div",
         { class: "tasks-undo-bar" },
         h("span", { text: `Tarefa removida: "${removed.text}"` }),
-        button("Desfazer", () => void restoreRemoved(removed.id), "primary", true),
-        button("Fechar", () => {
-          undoItem = null;
-          renderUndo();
-        }, "", true),
+        button(
+          "Desfazer",
+          () => void restoreRemoved(removed.id),
+          "primary",
+          true,
+        ),
+        button(
+          "Fechar",
+          () => {
+            undoItem = null;
+            renderUndo();
+          },
+          "",
+          true,
+        ),
       ),
     );
   }
 
-  async function saveTimePreset(minutes: number): Promise<TodoShortcutSettings> {
+  async function saveTimePreset(
+    minutes: number,
+  ): Promise<TodoShortcutSettings> {
     const base = snap.shortcuts ?? { ...DEFAULT_SHORTCUT_SETTINGS };
     const existing = base.time_shortcuts_minutes ?? [];
     if (existing.includes(minutes)) return base;
@@ -933,9 +1072,13 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     return saved;
   }
 
-  async function removeTimePreset(minutes: number): Promise<TodoShortcutSettings> {
+  async function removeTimePreset(
+    minutes: number,
+  ): Promise<TodoShortcutSettings> {
     const base = snap.shortcuts ?? { ...DEFAULT_SHORTCUT_SETTINGS };
-    const nextList = (base.time_shortcuts_minutes ?? []).filter((m) => m !== minutes);
+    const nextList = (base.time_shortcuts_minutes ?? []).filter(
+      (m) => m !== minutes,
+    );
     const saved = await TasksBridge.saveShortcutSettings({
       ...base,
       time_shortcuts_minutes: nextList,
@@ -965,7 +1108,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     }
   }
 
-  function buildProposalInspector(proposal: TodoProposal, key: string): HTMLElement[] {
+  function buildProposalInspector(
+    proposal: TodoProposal,
+    key: string,
+  ): HTMLElement[] {
     let saving = false;
     const ambHints: string[] = [];
     if (proposal.date_state === "ambiguous") {
@@ -983,10 +1129,18 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       );
     }
 
-    const errBox = h("div", { class: "tasks-banner warn", role: "alert", hidden: true });
+    const errBox = h("div", {
+      class: "tasks-banner warn",
+      role: "alert",
+      hidden: true,
+    });
     setElementHidden(errBox, true);
 
-    const confirmBtn = button("Confirmar tarefa", () => void submitProposal(), "primary");
+    const confirmBtn = button(
+      "Confirmar tarefa",
+      () => void submitProposal(),
+      "primary",
+    );
     const discardBtn = button("Descartar", () => closeInspector(true));
 
     function syncSubmitState(titleValue: string) {
@@ -999,8 +1153,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         ? activeDraft
         : {
             title: proposal.title,
-            dueDate: proposal.date_state === "explicit" ? proposal.due_date : null,
-            dueTime: proposal.time_state === "explicit" ? proposal.due_time : null,
+            dueDate:
+              proposal.date_state === "explicit" ? proposal.due_date : null,
+            dueTime:
+              proposal.time_state === "explicit" ? proposal.due_time : null,
             priority: proposal.priority ?? "normal",
             alertMinutes: snap.shortcuts.default_alert_minutes,
             recurrenceFreq: "",
@@ -1058,26 +1214,44 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
 
     syncSubmitState(initialValues.title);
 
-    const closeBtn = h("button", {
-      type: "button",
-      class: "hub-icon",
-      title: "Descartar proposta",
-      "aria-label": "Descartar proposta",
-      onclick: () => closeInspector(true),
-    }, icon("x"));
+    const closeBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-icon",
+        title: "Descartar proposta",
+        "aria-label": "Descartar proposta",
+        onclick: () => closeInspector(true),
+      },
+      icon("x"),
+    );
 
-    const body = scrollableRegion(h(
-      "div",
-      { class: "tasks-inspector-body" },
-      ambHints.length > 0
-        ? h("div", { class: "tasks-inspector-alert", text: ambHints.join(" · ") })
-        : h("div", { class: "tasks-privacy-caption", text: "Revise dia, horário e prioridade antes de gravar." }),
-      fields.el,
-      errBox,
-    ), "Detalhes da proposta");
+    const body = scrollableRegion(
+      h(
+        "div",
+        { class: "tasks-inspector-body" },
+        ambHints.length > 0
+          ? h("div", {
+              class: "tasks-inspector-alert",
+              text: ambHints.join(" · "),
+            })
+          : h("div", {
+              class: "tasks-privacy-caption",
+              text: "Revise dia, horário e prioridade antes de gravar.",
+            }),
+        fields.el,
+        errBox,
+      ),
+      "Detalhes da proposta",
+    );
 
     return [
-      h("div", { class: "tasks-inspector-head" }, h("h2", { text: "Confirmar proposta" }), closeBtn),
+      h(
+        "div",
+        { class: "tasks-inspector-head" },
+        h("h2", { text: "Confirmar proposta" }),
+        closeBtn,
+      ),
       body,
       h("div", { class: "tasks-inspector-actions" }, discardBtn, confirmBtn),
     ];
@@ -1085,15 +1259,32 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
 
   function buildEditInspector(item: TodoItem, key: string): HTMLElement[] {
     let saving = false;
-    const errBox = h("div", { class: "tasks-banner warn", role: "alert", hidden: true });
+    const errBox = h("div", {
+      class: "tasks-banner warn",
+      role: "alert",
+      hidden: true,
+    });
     setElementHidden(errBox, true);
 
-    const saveBtn = button("Salvar alterações", () => void submitEdit(), "primary");
+    const saveBtn = button(
+      "Salvar alterações",
+      () => void submitEdit(),
+      "primary",
+    );
     const cancelBtn = button("Cancelar", () => closeInspector(true));
-    const deleteBtn = button("Excluir", () => void handleDelete(item.id), "danger");
+    const deleteBtn = button(
+      "Excluir",
+      () => void handleDelete(item.id),
+      "danger",
+    );
     deleteBtn.classList.add("tasks-inspector-delete");
     const previewBtn = item.due_date
-      ? button("Testar aviso", () => void runMutation(() => TasksBridge.previewReminder(item.id)), "", true)
+      ? button(
+          "Testar aviso",
+          () => void runMutation(() => TasksBridge.previewReminder(item.id)),
+          "",
+          true,
+        )
       : null;
 
     function syncSaveState(titleValue: string) {
@@ -1200,37 +1391,61 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
               const subCb = h("input", {
                 type: "checkbox",
                 "aria-label": `Subtarefa ${sub.text}`,
-                onchange: () => void runMutation(() => TasksBridge.toggleSubtask(item.id, sub.id)),
+                onchange: () =>
+                  void runMutation(() =>
+                    TasksBridge.toggleSubtask(item.id, sub.id),
+                  ),
               }) as HTMLInputElement;
               subCb.checked = sub.done;
               const removeBtn = button(
                 "×",
-                () => void runMutation(() => TasksBridge.removeSubtask(item.id, sub.id)),
+                () =>
+                  void runMutation(() =>
+                    TasksBridge.removeSubtask(item.id, sub.id),
+                  ),
                 "",
                 true,
               );
-              removeBtn.setAttribute("aria-label", `Remover subtarefa ${sub.text}`);
+              removeBtn.setAttribute(
+                "aria-label",
+                `Remover subtarefa ${sub.text}`,
+              );
               return h(
                 "div",
                 { class: sub.done ? "tasks-subtask done" : "tasks-subtask" },
-                h("label", { class: "tasks-subtask-label" }, subCb, h("span", { text: sub.text })),
+                h(
+                  "label",
+                  { class: "tasks-subtask-label" },
+                  subCb,
+                  h("span", { text: sub.text }),
+                ),
                 removeBtn,
               );
             }),
           )
         : null;
 
-    const closeBtn = h("button", {
-      type: "button",
-      class: "hub-icon",
-      title: "Fechar editor",
-      "aria-label": "Fechar editor",
-      onclick: () => closeInspector(true),
-    }, icon("x"));
+    const closeBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-icon",
+        title: "Fechar editor",
+        "aria-label": "Fechar editor",
+        onclick: () => closeInspector(true),
+      },
+      icon("x"),
+    );
 
-    const calStatusMsg = h("div", { class: "tasks-privacy-caption", hidden: true });
+    const calStatusMsg = h("div", {
+      class: "tasks-privacy-caption",
+      hidden: true,
+    });
     setElementHidden(calStatusMsg, true);
-    const calConfirmHost = h("div", { class: "tasks-calendar-confirm-host", hidden: true });
+    const calConfirmHost = h("div", {
+      class: "tasks-calendar-confirm-host",
+      hidden: true,
+    });
     setElementHidden(calConfirmHost, true);
 
     const openCalPreviewBtn = googleStatus?.connected
@@ -1239,13 +1454,18 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
           setElementHidden(errBox, true);
           const live = fields.getValues();
           if (!live.dueDate) {
-            errBox.textContent = "Defina uma data acima antes de enviar ao Google Calendar.";
+            errBox.textContent =
+              "Defina uma data acima antes de enviar ao Google Calendar.";
             setElementHidden(errBox, false);
             return;
           }
-          const durationSelect = h("select", { class: "hub-input tasks-cal-duration" }) as HTMLSelectElement;
+          const durationSelect = h("select", {
+            class: "hub-input tasks-cal-duration",
+          }) as HTMLSelectElement;
           for (const mins of [15, 30, 60, 90]) {
-            durationSelect.append(h("option", { value: String(mins), text: `${mins} min` }));
+            durationSelect.append(
+              h("option", { value: String(mins), text: `${mins} min` }),
+            );
           }
           durationSelect.value = "30";
 
@@ -1294,7 +1514,12 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
           );
           if (live.dueTime) {
             calConfirmHost.append(
-              h("div", { class: "tasks-google-actions" }, h("span", { class: "tasks-field-label", text: "Duração" }), durationSelect),
+              h(
+                "div",
+                { class: "tasks-google-actions" },
+                h("span", { class: "tasks-field-label", text: "Duração" }),
+                durationSelect,
+              ),
             );
           }
           calConfirmHost.append(
@@ -1324,33 +1549,50 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         )
       : null;
 
-    const body = scrollableRegion(h(
-      "div",
-      { class: "tasks-inspector-body" },
-      fields.el,
-      previewBtn
-        ? h(
-            "div",
-            { class: "tasks-inspector-test-row" },
-            h("span", { class: "tasks-privacy-caption", text: "Testar como o lembrete aparece na Ilha." }),
-            previewBtn,
-          )
-        : null,
+    const body = scrollableRegion(
       h(
         "div",
-        { class: "tasks-inspector-section" },
-        h("span", { class: "tasks-field-label", text: "Subtarefas" }),
-        subtasksList,
-        h("div", { class: "tasks-subtask-add" }, subInput, addSubBtn),
+        { class: "tasks-inspector-body" },
+        fields.el,
+        previewBtn
+          ? h(
+              "div",
+              { class: "tasks-inspector-test-row" },
+              h("span", {
+                class: "tasks-privacy-caption",
+                text: "Testar como o lembrete aparece na Ilha.",
+              }),
+              previewBtn,
+            )
+          : null,
+        h(
+          "div",
+          { class: "tasks-inspector-section" },
+          h("span", { class: "tasks-field-label", text: "Subtarefas" }),
+          subtasksList,
+          h("div", { class: "tasks-subtask-add" }, subInput, addSubBtn),
+        ),
+        calendarSection,
+        errBox,
       ),
-      calendarSection,
-      errBox,
-    ), "Detalhes da tarefa");
+      "Detalhes da tarefa",
+    );
 
     return [
-      h("div", { class: "tasks-inspector-head" }, h("h2", { text: "Editar tarefa" }), closeBtn),
+      h(
+        "div",
+        { class: "tasks-inspector-head" },
+        h("h2", { text: "Editar tarefa" }),
+        closeBtn,
+      ),
       body,
-      h("div", { class: "tasks-inspector-actions" }, deleteBtn, cancelBtn, saveBtn),
+      h(
+        "div",
+        { class: "tasks-inspector-actions" },
+        deleteBtn,
+        cancelBtn,
+        saveBtn,
+      ),
     ];
   }
 
@@ -1360,7 +1602,8 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     activeSubmit = null;
     const editingItem =
       !draftProposal && editingId
-        ? snap.items.find((it) => it.id === editingId && !it.deleted_at) ?? null
+        ? (snap.items.find((it) => it.id === editingId && !it.deleted_at) ??
+          null)
         : null;
     if (editingId && !editingItem && !draftProposal) {
       editingId = null;
@@ -1381,7 +1624,9 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     inspectorSlot.append(...children);
 
     if (focusField) {
-      const firstInput = inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null;
+      const firstInput = inspectorSlot.querySelector(
+        ".hub-input",
+      ) as HTMLInputElement | null;
       firstInput?.focus();
     }
   }
@@ -1392,7 +1637,8 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       type: "checkbox",
       class: "tasks-checkbox",
       "aria-label": `Concluir ${item.text}`,
-      onchange: () => void runMutation(() => TasksBridge.toggleDone(item.id, !item.done)),
+      onchange: () =>
+        void runMutation(() => TasksBridge.toggleDone(item.id, !item.done)),
     }) as HTMLInputElement;
     check.checked = item.done;
 
@@ -1407,7 +1653,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       : null;
 
     // Quiet Row Rule + L6.3: só sinaliza na linha itens efetivamente pendentes de envio/sincronia.
-    const showPendingSync = Boolean(snap.sync?.paired && (snap.sync.unsynced_item_ids ?? []).includes(item.id));
+    const showPendingSync = Boolean(
+      snap.sync?.paired &&
+        (snap.sync.unsynced_item_ids ?? []).includes(item.id),
+    );
     const syncPill = showPendingSync
       ? h("span", {
           class: "tasks-chip-pill tasks-item-sync local",
@@ -1423,12 +1672,17 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       dueText ? h("span", { text: dueText }) : null,
       subSummary ? h("span", { text: subSummary }) : null,
       recText ? h("span", { class: "tasks-chip-pill", text: recText }) : null,
-      item.snoozed_until ? h("span", { class: "tasks-chip-pill snoozed", text: "Adiada" }) : null,
+      item.snoozed_until
+        ? h("span", { class: "tasks-chip-pill snoozed", text: "Adiada" })
+        : null,
       prioBadge,
       syncPill,
     ].filter(Boolean);
 
-    const meta = metaParts.length > 0 ? h("div", { class: "tasks-item-meta" }, ...metaParts) : null;
+    const meta =
+      metaParts.length > 0
+        ? h("div", { class: "tasks-item-meta" }, ...metaParts)
+        : null;
 
     const editBtn = button(
       isEditing ? "Fechar" : "Editar",
@@ -1452,7 +1706,12 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       "div",
       { class: "tasks-item-actions" },
       !item.done && item.due_date
-        ? button("+10m", () => void runMutation(() => TasksBridge.snooze(item.id, 10)), "", true)
+        ? button(
+            "+10m",
+            () => void runMutation(() => TasksBridge.snooze(item.id, 10)),
+            "",
+            true,
+          )
         : null,
       editBtn,
       button("Excluir", () => void handleDelete(item.id), "danger", true),
@@ -1463,23 +1722,37 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       const subCb = h("input", {
         type: "checkbox",
         "aria-label": `Subtarefa ${sub.text}`,
-        onchange: () => void runMutation(() => TasksBridge.toggleSubtask(item.id, sub.id)),
+        onchange: () =>
+          void runMutation(() => TasksBridge.toggleSubtask(item.id, sub.id)),
       }) as HTMLInputElement;
       subCb.checked = sub.done;
-      const removeSubBtn = button("×", () => void runMutation(() => TasksBridge.removeSubtask(item.id, sub.id)), "", true);
+      const removeSubBtn = button(
+        "×",
+        () =>
+          void runMutation(() => TasksBridge.removeSubtask(item.id, sub.id)),
+        "",
+        true,
+      );
       removeSubBtn.setAttribute("aria-label", `Remover subtarefa ${sub.text}`);
       subtaskRows.append(
         h(
           "div",
           { class: sub.done ? "tasks-subtask done" : "tasks-subtask" },
-          h("label", { class: "tasks-subtask-label" }, subCb, h("span", { text: sub.text })),
+          h(
+            "label",
+            { class: "tasks-subtask-label" },
+            subCb,
+            h("span", { text: sub.text }),
+          ),
           removeSubBtn,
         ),
       );
     }
 
     const conflicts = (snap.sync?.conflicts ?? []).filter(
-      (c) => c.entity_id === item.id && (!c.conflict_state || c.conflict_state === "pending_review"),
+      (c) =>
+        c.entity_id === item.id &&
+        (!c.conflict_state || c.conflict_state === "pending_review"),
     );
     const conflictNodes = conflicts.map((c) => {
       let resolving = false;
@@ -1488,14 +1761,27 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         resolving = true;
         keepLocalBtn.disabled = true;
         useRemoteBtn.disabled = true;
-        void runMutation(() => TasksBridge.resolveConflict(c.id, choice), true).finally(() => {
+        void runMutation(
+          () => TasksBridge.resolveConflict(c.id, choice),
+          true,
+        ).finally(() => {
           resolving = false;
           keepLocalBtn.disabled = false;
           useRemoteBtn.disabled = false;
         });
       };
-      const keepLocalBtn = button("Manter texto deste PC", () => resolve("local"), "", true);
-      const useRemoteBtn = button("Usar texto do celular", () => resolve("remote"), "primary", true);
+      const keepLocalBtn = button(
+        "Manter texto deste PC",
+        () => resolve("local"),
+        "",
+        true,
+      );
+      const useRemoteBtn = button(
+        "Usar texto do celular",
+        () => resolve("remote"),
+        "primary",
+        true,
+      );
       return h(
         "div",
         { class: "tasks-conflict-card", "data-conflict-id": c.id },
@@ -1506,10 +1792,21 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         h(
           "div",
           { class: "tasks-conflict-options" },
-          h("div", { class: "tasks-conflict-line", text: `Neste PC: ${c.local_text}` }),
-          h("div", { class: "tasks-conflict-line", text: `No celular: ${c.remote_text}` }),
+          h("div", {
+            class: "tasks-conflict-line",
+            text: `Neste PC: ${c.local_text}`,
+          }),
+          h("div", {
+            class: "tasks-conflict-line",
+            text: `No celular: ${c.remote_text}`,
+          }),
         ),
-        h("div", { class: "tasks-conflict-actions" }, keepLocalBtn, useRemoteBtn),
+        h(
+          "div",
+          { class: "tasks-conflict-actions" },
+          keepLocalBtn,
+          useRemoteBtn,
+        ),
       );
     });
 
@@ -1521,7 +1818,9 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
           item.done ? "done" : "",
           isEditing ? "editing" : "",
           focusTaskId === item.id ? "focused" : "",
-        ].filter(Boolean).join(" "),
+        ]
+          .filter(Boolean)
+          .join(" "),
         "data-task-id": item.id,
       },
       h(
@@ -1556,12 +1855,13 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     ];
 
     const visibleSections = sections.filter((s) =>
-      filter === "all"
-        ? s.items.length > 0
-        : s.key === filter,
+      filter === "all" ? s.items.length > 0 : s.key === filter,
     );
 
-    if (visibleSections.length === 0 || visibleSections.every((s) => s.items.length === 0)) {
+    if (
+      visibleSections.length === 0 ||
+      visibleSections.every((s) => s.items.length === 0)
+    ) {
       listSlot.append(
         h(
           "div",
@@ -1585,17 +1885,30 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
           h(
             "div",
             { class: "tasks-section-head" },
-            h("h2", { class: `hub-label tasks-sec-title ${sec.key}`, text: `${sec.title} (${sec.items.length})` }),
+            h("h2", {
+              class: `hub-label tasks-sec-title ${sec.key}`,
+              text: `${sec.title} (${sec.items.length})`,
+            }),
           ),
-          h("div", { class: "hub-card tasks-group-card" }, ...sec.items.map(renderTaskCard)),
+          h(
+            "div",
+            { class: "hub-card tasks-group-card" },
+            ...sec.items.map(renderTaskCard),
+          ),
         ),
       );
     }
 
     if (focusTaskId) {
       const target = listSlot.querySelector(`[data-task-id="${focusTaskId}"]`);
-      if (target && typeof (target as HTMLElement).scrollIntoView === "function") {
-        (target as HTMLElement).scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (
+        target &&
+        typeof (target as HTMLElement).scrollIntoView === "function"
+      ) {
+        (target as HTMLElement).scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
       }
     }
   }
@@ -1637,7 +1950,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     applySnapshot(await TasksBridge.state());
   }
 
-  async function runMutation(op: () => Promise<unknown>, appliesSnapshot = false) {
+  async function runMutation(
+    op: () => Promise<unknown>,
+    appliesSnapshot = false,
+  ) {
     statusError = "";
     try {
       const result = await op();
@@ -1761,31 +2077,32 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     renderList();
   });
 
-  const searchWrap = h("div", { class: "tasks-search-wrap" }, icon("search"), searchInput);
+  const searchWrap = h(
+    "div",
+    { class: "tasks-search-wrap" },
+    icon("search"),
+    searchInput,
+  );
   const mainCol = h(
     "div",
     { class: "tasks-main" },
     undoSlot,
-    h(
-      "div",
-      { class: "tasks-toolbar" },
-      filterSlot,
-      searchWrap,
-    ),
+    h("div", { class: "tasks-toolbar" }, filterSlot, searchWrap),
     listSlot,
     googleSlot,
   );
   workspaceEl.append(mainCol, inspectorSlot);
 
-  const pageHeader = typeof _ctx?.hero === "function"
-    ? _ctx.hero(
-        "tasks",
-        "Tarefas",
-        "Captura rápida, prazos claros e sincronia com a Segunda Mente.",
-        [],
-        true,
-      )
-    : h("header", { class: "tasks-page-head" }, h("h1", { text: "Tarefas" }));
+  const pageHeader =
+    typeof _ctx?.hero === "function"
+      ? _ctx.hero(
+          "tasks",
+          "Tarefas",
+          "Captura rápida, prazos claros e sincronia com a Segunda Mente.",
+          [],
+          true,
+        )
+      : h("header", { class: "tasks-page-head" }, h("h1", { text: "Tarefas" }));
 
   clear(container);
   container.append(
@@ -1806,13 +2123,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         h(
           "div",
           { class: "tasks-capture-meta" },
-          h(
-            "div",
-            {
-              class: "tasks-privacy-caption",
-              text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
-            },
-          ),
+          h("div", {
+            class: "tasks-privacy-caption",
+            text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
+          }),
           syncBar,
         ),
         errorBanner,
@@ -1842,7 +2156,10 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     }
   });
   const offDismiss = await onEvent<string>("task-dismiss", () => void reload());
-  const offGoogleBackup = await onEvent("google-backup-completed", () => void refreshGoogleState());
+  const offGoogleBackup = await onEvent(
+    "google-backup-completed",
+    () => void refreshGoogleState(),
+  );
   void refreshGoogleState();
   activeCleanup = () => {
     offChanged();
@@ -1851,8 +2168,9 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     offDismiss();
     offGoogleBackup();
   };
-  if (_ctx) _ctx.onLeave = () => {
-    activeCleanup?.();
-    activeCleanup = null;
-  };
+  if (_ctx)
+    _ctx.onLeave = () => {
+      activeCleanup?.();
+      activeCleanup = null;
+    };
 }

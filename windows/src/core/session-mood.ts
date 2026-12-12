@@ -38,7 +38,10 @@ export const MOOD_LABEL: Record<SessionMood, string> = {
 };
 
 /** Tools that stop the turn until you answer, whether or not a permission asks for them. */
-export const BLOCKING_TOOLS: ReadonlySet<string> = new Set(["AskUserQuestion", "ExitPlanMode"]);
+export const BLOCKING_TOOLS: ReadonlySet<string> = new Set([
+  "AskUserQuestion",
+  "ExitPlanMode",
+]);
 
 /** A background task that has not reported back in this long no longer counts as running. */
 export const BACKGROUND_STALE_MS = 30 * 60_000;
@@ -55,15 +58,28 @@ export interface MoodInput {
 }
 
 /** True while a background task the agent started is believed to be running. */
-export function hasBackgroundWork(track: SessionTrack | null | undefined, now: number): boolean {
-  return !!track && (track.backgroundTasks ?? 0) > 0 && now - (track.backgroundAt ?? 0) < BACKGROUND_STALE_MS;
+export function hasBackgroundWork(
+  track: SessionTrack | null | undefined,
+  now: number,
+): boolean {
+  return (
+    !!track &&
+    (track.backgroundTasks ?? 0) > 0 &&
+    now - (track.backgroundAt ?? 0) < BACKGROUND_STALE_MS
+  );
 }
 
 /** The session's state for its row; null when it has nothing to say (idle, error, rate limit). */
 export function sessionMood(input: MoodInput): SessionMood | null {
   const { state, track } = input;
   const now = input.now ?? Date.now();
-  if (input.waiting || state === "approval" || state === "question" || track?.needsTool) return "needs";
+  if (
+    input.waiting ||
+    state === "approval" ||
+    state === "question" ||
+    track?.needsTool
+  )
+    return "needs";
   if (WORKING_STATES.has(state) || track?.compacting) return "working";
   if (state === "error" || state === "ratelimit") return null;
   if (state === "finished" || track?.turnEnd) {
@@ -76,7 +92,10 @@ export function sessionMood(input: MoodInput): SessionMood | null {
 }
 
 /** A Bash call that left a command running in the background. */
-export function startsBackgroundTask(tool: string | undefined, input: Record<string, unknown> | undefined): boolean {
+export function startsBackgroundTask(
+  tool: string | undefined,
+  input: Record<string, unknown> | undefined,
+): boolean {
   return tool === "Bash" && input?.run_in_background === true;
 }
 

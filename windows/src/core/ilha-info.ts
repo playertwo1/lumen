@@ -77,25 +77,45 @@ export function dedupeEvents(events: IslandEvent[]): IslandEvent[] {
   const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
   const kept: IslandEvent[] = [];
   for (const event of events) {
-    const twin = kept.findIndex((e) => e.startMs === event.startMs && e.endMs === event.endMs && e.allDay === event.allDay && norm(e.title) === norm(event.title));
+    const twin = kept.findIndex(
+      (e) =>
+        e.startMs === event.startMs &&
+        e.endMs === event.endMs &&
+        e.allDay === event.allDay &&
+        norm(e.title) === norm(event.title),
+    );
     if (twin < 0) kept.push(event);
     else if (!kept[twin].link && event.link) kept[twin] = event;
   }
-  return kept.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.id.localeCompare(b.id));
+  return kept.sort(
+    (a, b) =>
+      a.startMs - b.startMs || a.endMs - b.endMs || a.id.localeCompare(b.id),
+  );
 }
 
 /** Os compromissos com hora que ainda não acabaram, do mais próximo ao mais distante. */
-export function pendingEvents(events: IslandEvent[], nowMs: number): IslandEvent[] {
-  return events.filter((e) => !e.allDay && e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+export function pendingEvents(
+  events: IslandEvent[],
+  nowMs: number,
+): IslandEvent[] {
+  return events
+    .filter((e) => !e.allDay && e.endMs > nowMs)
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 }
 
 /** O próximo compromisso (ou o que está acontecendo agora). */
-export function nextEvent(events: IslandEvent[], nowMs: number): IslandEvent | null {
+export function nextEvent(
+  events: IslandEvent[],
+  nowMs: number,
+): IslandEvent | null {
   return pendingEvents(events, nowMs)[0] ?? null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
 /** "Agora", "Em 15 min", "Em 1 h 20" ou o horário. */
 export function countdown(startMs: number, nowMs: number): string {
@@ -103,28 +123,50 @@ export function countdown(startMs: number, nowMs: number): string {
   if (diff <= 0) return "Agora";
   const minutes = Math.ceil(diff / MIN);
   if (minutes < 60) return `Em ${minutes} min`;
-  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  const hours = Math.floor(minutes / 60),
+    rest = minutes % 60;
   if (hours < 6) return rest ? `Em ${hours} h ${rest}` : `Em ${hours} h`;
   return `às ${clock(startMs)}`;
 }
 
 /** A linha do compacto: "Em 15 min · Reunião X". `null` quando não há nada próximo. */
-export function compactEventLine(events: IslandEvent[], nowMs: number): { text: string; soon: boolean; event: IslandEvent } | null {
+export function compactEventLine(
+  events: IslandEvent[],
+  nowMs: number,
+): { text: string; soon: boolean; event: IslandEvent } | null {
   const event = nextEvent(events, nowMs);
   if (!event) return null;
   const diff = event.startMs - nowMs;
   if (diff > COMPACT_WINDOW_MIN * MIN) return null;
   if (diff < -STARTED_GRACE_MIN * MIN) return null;
-  return { text: `${countdown(event.startMs, nowMs)} · ${event.title}`, soon: diff <= HEADS_UP_MIN * MIN, event };
+  return {
+    text: `${countdown(event.startMs, nowMs)} · ${event.title}`,
+    soon: diff <= HEADS_UP_MIN * MIN,
+    event,
+  };
 }
 
 /** O compromisso que entrou na janela de 10 min e ainda não foi avisado. */
-export function dueHeadsUp(events: IslandEvent[], nowMs: number, notified: ReadonlySet<string>): IslandEvent | null {
-  return pendingEvents(events, nowMs).find((e) => e.startMs > nowMs && e.startMs - nowMs <= HEADS_UP_MIN * MIN && !notified.has(e.id)) ?? null;
+export function dueHeadsUp(
+  events: IslandEvent[],
+  nowMs: number,
+  notified: ReadonlySet<string>,
+): IslandEvent | null {
+  return (
+    pendingEvents(events, nowMs).find(
+      (e) =>
+        e.startMs > nowMs &&
+        e.startMs - nowMs <= HEADS_UP_MIN * MIN &&
+        !notified.has(e.id),
+    ) ?? null
+  );
 }
 
 /** O próximo instante em que algo muda (10 min antes ou o começo), para um único `setTimeout`. */
-export function nextBoundary(events: IslandEvent[], nowMs: number): number | null {
+export function nextBoundary(
+  events: IslandEvent[],
+  nowMs: number,
+): number | null {
   let best: number | null = null;
   for (const e of events) {
     if (e.allDay) continue;
@@ -137,7 +179,9 @@ export function nextBoundary(events: IslandEvent[], nowMs: number): number | nul
 
 /** Nenhuma agenda conectada (todas as fontes "não conectada"): a ilha mostra só "Conectar agenda". */
 export function nothingConnected(sources: IslandSource[]): boolean {
-  return sources.length === 0 || sources.every((s) => s.state === "not_connected");
+  return (
+    sources.length === 0 || sources.every((s) => s.state === "not_connected")
+  );
 }
 
 /** Os compromissos de um dia local, com hora primeiro e dia inteiro depois. */
@@ -151,7 +195,9 @@ export function eventsOnDay(events: IslandEvent[], day: Date): IslandEvent[] {
       const last = new Date(Math.max(e.startMs, e.endMs - 1));
       return dayKey(start) <= key && key <= dayKey(last);
     })
-    .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startMs - b.startMs);
+    .sort(
+      (a, b) => Number(b.allDay) - Number(a.allDay) || a.startMs - b.startMs,
+    );
 }
 
 /** O horário de um compromisso na lista: "14:30" ou "Dia inteiro". */
@@ -163,42 +209,82 @@ export function eventTime(e: IslandEvent): string {
 export function dayHeading(day: Date, now: Date): string {
   const key = dayKey(day);
   if (key === dayKey(now)) return "Hoje";
-  if (key === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))) return "Amanhã";
-  return capitalizeFirst(day.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" }));
+  if (
+    key ===
+    dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+  )
+    return "Amanhã";
+  return capitalizeFirst(
+    day.toLocaleDateString("pt-BR", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    }),
+  );
 }
 
 /** Só a primeira letra maiúscula ("dezembro de 2026" → "Dezembro de 2026"); o CSS capitalize punha "De". */
 export function capitalizeFirst(text: string): string {
-  return text ? text.charAt(0).toLocaleUpperCase("pt-BR") + text.slice(1) : text;
+  return text
+    ? text.charAt(0).toLocaleUpperCase("pt-BR") + text.slice(1)
+    : text;
 }
 
 /** O título do mês no calendário da ilha: "Dezembro de 2026". */
 export function monthTitle(month: Date): string {
-  return capitalizeFirst(month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }));
+  return capitalizeFirst(
+    month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }),
+  );
 }
 
 /** O dia escolhido na lista: "Sábado, 12 de dezembro". */
 export function longDayTitle(day: Date): string {
-  return capitalizeFirst(day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+  return capitalizeFirst(
+    day.toLocaleDateString("pt-BR", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }),
+  );
 }
 
 /** Os nomes dos dias da grade, de segunda a domingo: "Seg", "Ter", … (sem o ponto da abreviação). */
 export function weekdayLabels(): string[] {
   return Array.from({ length: 7 }, (_, i) =>
-    capitalizeFirst(new Date(2024, 0, 1 + i).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3)));
+    capitalizeFirst(
+      new Date(2024, 0, 1 + i)
+        .toLocaleDateString("pt-BR", { weekday: "short" })
+        .replace(".", "")
+        .slice(0, 3),
+    ),
+  );
 }
 
 /** Só as semanas que têm dia do mês (4 a 6), para a grade caber na altura da ilha. */
 export function monthWeeks(days: readonly Date[], month: Date): Date[] {
   let weeks = Math.ceil(days.length / 7);
-  while (weeks > 0 && days.slice((weeks - 1) * 7, weeks * 7).every((d) => d.getMonth() !== month.getMonth())) weeks--;
+  while (
+    weeks > 0 &&
+    days
+      .slice((weeks - 1) * 7, weeks * 7)
+      .every((d) => d.getMonth() !== month.getMonth())
+  )
+    weeks--;
   return days.slice(0, weeks * 7);
 }
 
 // ── Pura: clima ──
 
 const WEATHER_EMOJI: Record<string, string> = {
-  sol: "☀️", lua: "🌙", parcial: "⛅", nublado: "☁️", neblina: "🌫️", garoa: "🌦️", chuva: "🌧️", neve: "❄️", tempestade: "⛈️",
+  sol: "☀️",
+  lua: "🌙",
+  parcial: "⛅",
+  nublado: "☁️",
+  neblina: "🌫️",
+  garoa: "🌦️",
+  chuva: "🌧️",
+  neve: "❄️",
+  tempestade: "⛈️",
 };
 
 export function weatherEmoji(icon: string): string {
@@ -230,12 +316,17 @@ export function weatherLine(weather: Weather, nowMs: number): string {
 // ── Ponte com o Rust ──
 
 export const IlhaBridge = {
-  agenda: (fromMs: number, toMs: number): Promise<AskResult<IslandAgenda>> => ask<IslandAgenda>("agenda_island", { fromMs, toMs }),
-  join: (url: string): Promise<AskResult<null>> => ask<null>("agenda_join", { url }),
+  agenda: (fromMs: number, toMs: number): Promise<AskResult<IslandAgenda>> =>
+    ask<IslandAgenda>("agenda_island", { fromMs, toMs }),
+  join: (url: string): Promise<AskResult<null>> =>
+    ask<null>("agenda_join", { url }),
   weatherConfig: () => ask<WeatherConfig>("clima_estado"),
-  weatherSearch: (query: string) => ask<WeatherCity[]>("clima_buscar", { query }),
-  weatherChoose: (city: WeatherCity, unit?: "c" | "f") => ask<WeatherConfig>("clima_escolher", { city, unit: unit ?? null }),
-  weatherUnit: (unit: "c" | "f") => ask<WeatherConfig>("clima_unidade", { unit }),
+  weatherSearch: (query: string) =>
+    ask<WeatherCity[]>("clima_buscar", { query }),
+  weatherChoose: (city: WeatherCity, unit?: "c" | "f") =>
+    ask<WeatherConfig>("clima_escolher", { city, unit: unit ?? null }),
+  weatherUnit: (unit: "c" | "f") =>
+    ask<WeatherConfig>("clima_unidade", { unit }),
   weatherOff: () => ask<WeatherConfig>("clima_desligar"),
   weather: () => ask<Weather | null>("clima_ler"),
 };
@@ -265,7 +356,10 @@ export const IlhaInfo = {
   tickTimer: null as number | null,
   boundaryTimer: null as number | null,
   loading: false,
-  months: new Map<string, { at: number; events: IslandEvent[]; sources: IslandSource[] }>(),
+  months: new Map<
+    string,
+    { at: number; events: IslandEvent[]; sources: IslandSource[] }
+  >(),
 
   onChange(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -278,12 +372,19 @@ export const IlhaInfo = {
   /** Lê hoje e os próximos dias (e o clima, se ligado). `force` ignora o intervalo de 5 min. */
   async refresh(force = false): Promise<void> {
     const now = Date.now();
-    if (this.loading || (!force && this.loaded && now - this.loadedAt < REFRESH_MS)) return;
+    if (
+      this.loading ||
+      (!force && this.loaded && now - this.loadedAt < REFRESH_MS)
+    )
+      return;
     this.loading = true;
     try {
       const start = new Date(now);
       start.setHours(0, 0, 0, 0);
-      const result = await IlhaBridge.agenda(start.getTime(), start.getTime() + LOOKAHEAD_DAYS * 24 * 3_600_000);
+      const result = await IlhaBridge.agenda(
+        start.getTime(),
+        start.getTime() + LOOKAHEAD_DAYS * 24 * 3_600_000,
+      );
       if (result.ok && result.value && Array.isArray(result.value.events)) {
         this.events = dedupeEvents(result.value.events);
         this.sources = result.value.sources;
@@ -318,15 +419,22 @@ export const IlhaInfo = {
   },
 
   /** O mês inteiro (a grade): todas as agendas, guardado por 5 min. */
-  async month(first: Date): Promise<{ events: IslandEvent[]; sources: IslandSource[] } | null> {
+  async month(
+    first: Date,
+  ): Promise<{ events: IslandEvent[]; sources: IslandSource[] } | null> {
     const key = dayKey(first).slice(0, 7);
     const hit = this.months.get(key);
     if (hit && Date.now() - hit.at < REFRESH_MS) return hit;
     const from = new Date(first.getFullYear(), first.getMonth(), 1).getTime();
     const to = new Date(first.getFullYear(), first.getMonth() + 1, 1).getTime();
     const result = await IlhaBridge.agenda(from, to);
-    if (!result.ok || !result.value || !Array.isArray(result.value.events)) return null;
-    const entry = { at: Date.now(), events: dedupeEvents(result.value.events), sources: result.value.sources };
+    if (!result.ok || !result.value || !Array.isArray(result.value.events))
+      return null;
+    const entry = {
+      at: Date.now(),
+      events: dedupeEvents(result.value.events),
+      sources: result.value.sources,
+    };
     this.months.set(key, entry);
     return entry;
   },
@@ -346,7 +454,10 @@ export const IlhaInfo = {
   syncTick(): void {
     const need = this.visible && (this.events.length > 0 || this.weatherOn);
     if (!need) {
-      if (this.tickTimer != null) { window.clearInterval(this.tickTimer); this.tickTimer = null; }
+      if (this.tickTimer != null) {
+        window.clearInterval(this.tickTimer);
+        this.tickTimer = null;
+      }
       return;
     }
     if (this.tickTimer != null) return;
@@ -360,18 +471,25 @@ export const IlhaInfo = {
   },
 
   async maybeRefreshWeather(): Promise<void> {
-    if (this.weatherOn && Date.now() - this.weatherLoadedAt >= 30 * MIN) await this.refreshWeather();
+    if (this.weatherOn && Date.now() - this.weatherLoadedAt >= 30 * MIN)
+      await this.refreshWeather();
   },
 
   /** Um único `setTimeout` para o próximo limite; escondida, a ilha não tem outro relógio. */
   schedule(): void {
-    if (this.boundaryTimer != null) { window.clearTimeout(this.boundaryTimer); this.boundaryTimer = null; }
+    if (this.boundaryTimer != null) {
+      window.clearTimeout(this.boundaryTimer);
+      this.boundaryTimer = null;
+    }
     const at = nextBoundary(this.events, Date.now());
     if (at == null) return;
-    this.boundaryTimer = window.setTimeout(() => {
-      this.boundaryTimer = null;
-      void this.onBoundary();
-    }, Math.max(1000, at - Date.now() + 500));
+    this.boundaryTimer = window.setTimeout(
+      () => {
+        this.boundaryTimer = null;
+        void this.onBoundary();
+      },
+      Math.max(1000, at - Date.now() + 500),
+    );
   },
 
   async onBoundary(): Promise<void> {
@@ -389,7 +507,9 @@ export const IlhaInfo = {
   },
 
   /** O compacto: a linha do próximo compromisso, ou `null`. */
-  compactLine(nowMs = Date.now()): { text: string; soon: boolean; event: IslandEvent } | null {
+  compactLine(
+    nowMs = Date.now(),
+  ): { text: string; soon: boolean; event: IslandEvent } | null {
     return compactEventLine(this.events, nowMs);
   },
 };

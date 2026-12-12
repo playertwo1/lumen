@@ -4,5 +4,13 @@ design/** linguist-documentation
 android/gradlew text eol=lf
 android/**/*.sh text eol=lf
 android/**/*.mjs text eol=lf
+android/relay/**/*.ts text eol=lf
+android/relay/**/*.js text eol=lf
 android/relay/test-vectors*.json text eol=lf
+windows/**/*.ts text eol=lf
+windows/**/*.mjs text eol=lf
+windows/**/*.js text eol=lf
+relay/**/*.ts text eol=lf
+relay/**/*.mjs text eol=lf
+relay/**/*.js text eol=lf
 .githooks/* text eol=lf

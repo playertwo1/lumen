@@ -7,26 +7,40 @@
 // island/spotify.ts. A click changes the page's copy at once and Spotify
 // confirms it, as the Mac's controller does.
 
-import { AccessibleSlider, h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask } from "../core/state";
 import {
-  SPOTIFY_GREEN, YTM_ID, Spotify, musicId, currentArtwork, isAd, spotifyPosition, volumeLevel, withPlaying,
+  SPOTIFY_GREEN,
+  YTM_ID,
+  Spotify,
+  musicId,
+  currentArtwork,
+  isAd,
+  spotifyPosition,
+  volumeLevel,
+  withPlaying,
   type SpotifyTrack,
 } from "../core/spotify";
 import {
-  NowPlayingBar, buildNowPlayingHeader, buildNowPlayingPlayButton, createNowPlayingActions,
-  createNowPlayingProgress, nowPlayingIconButton, syncNowPlayingArtwork,
+  NowPlayingBar,
+  buildNowPlayingHeader,
+  buildNowPlayingPlayButton,
+  createNowPlayingActions,
+  createNowPlayingProgress,
+  nowPlayingIconButton,
+  syncNowPlayingArtwork,
 } from "./now-playing";
 import { createMiniBot } from "../mochi/minibots";
 import { pillDefinition } from "../core/pills";
-import { N_, t, tl } from "../i18n/i18n";
-
+import { N_, t } from "../i18n/i18n";
 
 function lighter(hex: string, amount: number): string {
   const v = parseInt(hex.replace("#", ""), 16);
-  const c = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) => Math.min(255, Math.round(x + amount * 255)));
+  const c = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) =>
+    Math.min(255, Math.round(x + amount * 255)),
+  );
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
@@ -89,7 +103,11 @@ export interface SpotifyPillHost {
 }
 
 /** MusicControlButton: a 20 px round button in the pill's colour. */
-function pillButton(color: string, icon: string, onClick: () => void): HTMLButtonElement {
+function pillButton(
+  color: string,
+  icon: string,
+  onClick: () => void,
+): HTMLButtonElement {
   const b = h("button", { type: "button", class: "np-pill-btn" }, svg(icon, 8));
   b.style.borderColor = `${color}24`;
   b.addEventListener("click", (e) => {
@@ -116,13 +134,25 @@ function pillButton(color: string, icon: string, onClick: () => void): HTMLButto
  * Spotify plays, and play/pause + next on hover or keyboard focus when a track
  * is loaded — kept as sibling buttons inside a non-interactive container.
  */
-export function buildSpotifyPill(task: AgentTask, onTap: () => void): SpotifyPillHost {
+export function buildSpotifyPill(
+  task: AgentTask,
+  onTap: () => void,
+): SpotifyPillHost {
   const color = task.color;
   const mini = createMiniBot(task, 24, () => State.spotifyPlaying);
   const label = h("span", { class: "lbl", text: task.name });
-  const mainBtn = h("button", { type: "button", class: "np-pill-main", onclick: onTap }, mini, label);
+  const mainBtn = h(
+    "button",
+    { type: "button", class: "np-pill-main", onclick: onTap },
+    mini,
+    label,
+  );
   const playBtn = pillButton(color, ICONS.play, togglePlay);
-  const nextBtn = pillButton(color, ICONS.forward, () => void Bridge.spotifyControl("next"));
+  const nextBtn = pillButton(
+    color,
+    ICONS.forward,
+    () => void Bridge.spotifyControl("next"),
+  );
   const controls = h("div", { class: "np-pill-controls" }, playBtn, nextBtn);
   const pill = h("div", { class: "pill np-pill" }, mainBtn, controls);
   pill.style.borderColor = `${color}24`;
@@ -210,8 +240,11 @@ export function buildSpotifyCard(): SpotifyCardHost {
     getPosition: (nowMs) => spotifyPosition(Spotify.state, nowMs),
     onSeek: seek,
     shouldTick: () =>
-      Spotify.state.playing && showing === "playing" && el.isConnected &&
-      State.mode === "expanded" && State.view === "overview",
+      Spotify.state.playing &&
+      showing === "playing" &&
+      el.isConnected &&
+      State.mode === "expanded" &&
+      State.view === "overview",
   });
 
   const shuffle = nowPlayingIconButton(
@@ -244,23 +277,42 @@ export function buildSpotifyCard(): SpotifyCardHost {
     green,
     (f) => setVolume(f * 100),
     (f) => setVolume(f * 100),
+    {
+      label: t("Volume"),
+      max: 100,
+      formatValue: (_fraction, value) => t("Volume {0}%", { 0: value }),
+    },
   );
   const volumeBox = h("div", { class: "np-volume" }, volIcon, volume.el);
-  const controls = h("div", { class: "np-controls" },
+  const controls = h(
+    "div",
+    { class: "np-controls" },
     h("div", { class: "np-buttons" }, shuffle, prev, play.el, next, repeat),
     h("div", { class: "grow" }),
     volumeBox,
   );
-  const playingEl = h("div", { class: "np-card" }, head.el, progress.el, controls);
+  const playingEl = h(
+    "div",
+    { class: "np-card" },
+    head.el,
+    progress.el,
+    controls,
+  );
 
   // Idle: the same layout as the other idle cards.
   const idleDot = dot("#22C55E", 5);
   const idleText = h("span");
-  const idleAction = h("button", { type: "button", class: "link-btn", style: `color:${green}d9` });
+  const idleAction = h("button", {
+    type: "button",
+    class: "link-btn",
+    style: `color:${green}d9`,
+  });
   idleAction.addEventListener("click", () => void Bridge.spotifyOpen());
   const idleSub = h("span");
   const idleName = h("b", { text: "Spotify" });
-  const idleEl = h("div", { class: "int-card" },
+  const idleEl = h(
+    "div",
+    { class: "int-card" },
     h("div", { class: "int-head" }, dot(green, 7), idleName, idleSub),
     h("div", { class: "int-status" }, idleDot, idleText),
     h("div", { class: "int-actions" }, idleAction),
@@ -278,8 +330,15 @@ export function buildSpotifyCard(): SpotifyCardHost {
       head.title.textContent = t("Advertisement");
     }
     const youtube = musicId(State.settings.activeIntegrations) === YTM_ID;
-    head.art.title = youtube ? t("Open {name}", { name: "YouTube Music" })
-      : track.album ? t("{0} — open Spotify", { 0: track.album }) : t("Open Spotify");
+    head.art.title = youtube
+      ? t("Open {name}", { name: "YouTube Music" })
+      : track.album
+        ? t("{0} — open Spotify", { 0: track.album })
+        : t("Open Spotify");
+    head.art.setAttribute(
+      "aria-label",
+      t("Open {name}", { name: youtube ? "YouTube Music" : "Spotify" }),
+    );
     syncNowPlayingArtwork(head.art, head.artImg, currentArtwork(s));
 
     progress.bar.enabled = !isAd(track) && track.duration > 0;
@@ -299,7 +358,13 @@ export function buildSpotifyCard(): SpotifyCardHost {
     if (level !== volIconLevel) {
       volIconLevel = level;
       clear(volIcon);
-      volIcon.append(svg([ICONS.volume0, ICONS.volume1, ICONS.volume2, ICONS.volume3][level], 10, { stroke: 2.2 }));
+      volIcon.append(
+        svg(
+          [ICONS.volume0, ICONS.volume1, ICONS.volume2, ICONS.volume3][level],
+          10,
+          { stroke: 2.2 },
+        ),
+      );
     }
     volume.set(s.volume / 100);
     volumeBox.title = t("Volume {0}%", { 0: s.volume });
@@ -312,8 +377,14 @@ export function buildSpotifyCard(): SpotifyCardHost {
     idleName.textContent = name;
     const installed = Spotify.state.installed || Spotify.state.running;
     idleDot.style.background = installed ? "#22C55E" : "#F4505E";
-    idleText.textContent = installed ? t("Not playing") : t("Spotify not installed");
-    idleAction.textContent = youtube ? t("Open {name}", { name }) : installed ? t("Open Spotify") : t("Get Spotify");
+    idleText.textContent = installed
+      ? t("Not playing")
+      : t("Spotify not installed");
+    idleAction.textContent = youtube
+      ? t("Open {name}", { name })
+      : installed
+        ? t("Open Spotify")
+        : t("Get Spotify");
     idleSub.textContent = t(def?.subtitle ?? N_("Integration"));
   }
 

@@ -3,7 +3,12 @@
 // it works with the toggle off), and "Install X" once a new version is out.
 
 import { Bridge } from "../core/bridge";
-import { NO_UPDATE, checkFeedback, isBusy, type UpdateStatus } from "../core/update";
+import {
+  NO_UPDATE,
+  checkFeedback,
+  isBusy,
+  type UpdateStatus,
+} from "../core/update";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 import { registerUpdatesListener } from "./update-slot";
@@ -18,7 +23,8 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   let status: UpdateStatus = { ...NO_UPDATE, current: version };
   const sw = toggle(false, (on) => void Bridge.updateSetConsent(on));
   const install = h("button", {
-    onclick: () => void (status.canInstall ? Bridge.updateShow() : Bridge.updateOpenPage()),
+    onclick: () =>
+      void (status.canInstall ? Bridge.updateShow() : Bridge.updateOpenPage()),
   }) as HTMLButtonElement;
   const check = h("button", {
     text: t("Check now"),
@@ -45,10 +51,17 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     }
     check.disabled = status.check === "checking" || isBusy(status.phase);
     feedback.textContent = checkFeedback(status, t);
-    footer.textContent = status.platform === "linux"
-      ? t("Coucou looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.")
-      : t("Coucou looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.");
-    current.textContent = t("You have {version}", { version: status.current || version });
+    footer.textContent =
+      status.platform === "linux"
+        ? t(
+            "Coucou looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.",
+          )
+        : t(
+            "Coucou looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.",
+          );
+    current.textContent = t("You have {version}", {
+      version: status.current || version,
+    });
   }
 
   updatesListener = (fresh) => {
@@ -61,9 +74,15 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   });
   draw();
 
-  const consentHint = h("span", { class: "hint", text: t("Tell me when a new version is out") });
+  const consentHint = h("span", {
+    class: "hint",
+    text: t("Tell me when a new version is out"),
+  });
   return [
-    labeledRow(t("Updates"), sw, { describedBy: consentHint, extra: [consentHint] }),
+    labeledRow(t("Updates"), sw, {
+      describedBy: consentHint,
+      extra: [consentHint],
+    }),
     h("div", { class: "row" }, h("label", {}), install, check, feedback),
     h("div", { class: "row" }, h("label", {}), footer),
     h("div", { class: "row" }, h("label", {}), current),

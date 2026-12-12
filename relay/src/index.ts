@@ -9,14 +9,16 @@
 // be used to send arbitrary notifications.
 
 export interface Env {
-  APNS_KEY: string;      // contents of the AuthKey_XXXX.p8 file (secret)
-  APNS_KEY_ID: string;   // the key's ID (secret)
+  APNS_KEY: string; // contents of the AuthKey_XXXX.p8 file (secret)
+  APNS_KEY_ID: string; // the key's ID (secret)
   APNS_TEAM_ID: string;
   APNS_TOPIC: string;
   /** Set with `wrangler secret put ACCESS_KEY`. Never in git. Unset: every push request is refused (fail closed). */
   ACCESS_KEY?: string;
   /** Optional Workers Rate Limiting binding: requests per source address. */
-  PUSH_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  PUSH_LIMIT?: {
+    limit(options: { key: string }): Promise<{ success: boolean }>;
+  };
 }
 
 type Event = "start" | "update" | "end";
@@ -27,14 +29,21 @@ interface RelayRequest {
   event: Event;
   state: Record<string, unknown>;
   urgent?: boolean;
-  dismissAfter?: number;   // "end" only: seconds the final state stays on the Lock Screen
+  dismissAfter?: number; // "end" only: seconds the final state stays on the Lock Screen
 }
 
 const MAX_BODY_BYTES = 4096;
 const APNS_TIMEOUT_MS = 8000;
 const MIN_ACCESS_KEY_LENGTH = 16;
 
-const STATE_STRINGS = ["pillId", "agent", "color", "state", "statusText", "tone"] as const;
+const STATE_STRINGS = [
+  "pillId",
+  "agent",
+  "color",
+  "state",
+  "statusText",
+  "tone",
+] as const;
 const STATE_NUMBERS = ["stepIndex", "stepCount", "others"] as const;
 
 export default {
@@ -52,7 +61,9 @@ export default {
         return text(429, "rate limited");
       }
     }
-    if (!(await accessKeyOk(env.ACCESS_KEY, request.headers.get("Authorization")))) {
+    if (
+      !(await accessKeyOk(env.ACCESS_KEY, request.headers.get("Authorization")))
+    ) {
       return text(401, "unauthorized");
     }
     // Cheap early reject, but the header can be missing (chunked) or wrong,
@@ -75,7 +86,10 @@ export default {
     if (problem) return text(400, problem);
 
     const payload = buildPayload(body);
-    const host = body.env === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
+    const host =
+      body.env === "production"
+        ? "api.push.apple.com"
+        : "api.sandbox.push.apple.com";
     const jwt = await providerToken(env);
     let apns: Response;
     try {
@@ -100,17 +114,22 @@ export default {
     // Apple's reason in the body (e.g. BadDeviceToken), which the Mac reads.
     const reason = await apns.text();
     // Apple says our cached provider token is too old: sign a fresh one next time.
-    if (apns.status === 403 && reason.includes("ExpiredProviderToken")) cached = null;
+    if (apns.status === 403 && reason.includes("ExpiredProviderToken"))
+      cached = null;
     return new Response(reason || "{}", {
       status: apns.status === 410 ? 410 : 502,
-      headers: { "content-type": "application/json", "x-apns-status": String(apns.status) },
+      headers: {
+        "content-type": "application/json",
+        "x-apns-status": String(apns.status),
+      },
     });
   },
 };
 
 function validate(body: RelayRequest): string | null {
   if (typeof body !== "object" || body === null) return "body";
-  if (typeof body.token !== "string" || !/^[0-9a-f]{32,400}$/i.test(body.token)) return "token";
+  if (typeof body.token !== "string" || !/^[0-9a-f]{32,400}$/i.test(body.token))
+    return "token";
   if (body.env !== "development" && body.env !== "production") return "env";
   if (!["start", "update", "end"].includes(body.event)) return "event";
   if (typeof body.state !== "object" || body.state === null) return "state";
@@ -120,17 +139,39 @@ function validate(body: RelayRequest): string | null {
   }
   for (const key of STATE_NUMBERS) {
     const value = body.state[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 999) return `state.${key}`;
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > 999
+    )
+      return `state.${key}`;
   }
   const since = body.state["since"];
-  if (since !== undefined && since !== null &&
-      (typeof since !== "number" || !Number.isInteger(since) || since < 1_600_000_000 || since > 4_000_000_000)) return "state.since";
+  if (
+    since !== undefined &&
+    since !== null &&
+    (typeof since !== "number" ||
+      !Number.isInteger(since) ||
+      since < 1_600_000_000 ||
+      since > 4_000_000_000)
+  )
+    return "state.since";
   const approval = body.state["approval"];
-  if (approval !== undefined && approval !== null &&
-      (typeof approval !== "string" || !/^[0-9a-f]{64}$/.test(approval))) return "state.approval";
-  if (body.dismissAfter !== undefined &&
-      (typeof body.dismissAfter !== "number" || !Number.isInteger(body.dismissAfter) ||
-       body.dismissAfter < 0 || body.dismissAfter > 4 * 3600)) return "dismissAfter";
+  if (
+    approval !== undefined &&
+    approval !== null &&
+    (typeof approval !== "string" || !/^[0-9a-f]{64}$/.test(approval))
+  )
+    return "state.approval";
+  if (
+    body.dismissAfter !== undefined &&
+    (typeof body.dismissAfter !== "number" ||
+      !Number.isInteger(body.dismissAfter) ||
+      body.dismissAfter < 0 ||
+      body.dismissAfter > 4 * 3600)
+  )
+    return "dismissAfter";
   return null;
 }
 
@@ -138,11 +179,14 @@ function buildPayload(body: RelayRequest) {
   const now = Math.floor(Date.now() / 1000);
   // Only the known fields, so nothing else rides along.
   const state: Record<string, unknown> = {};
-  for (const key of [...STATE_STRINGS, ...STATE_NUMBERS]) state[key] = body.state[key];
+  for (const key of [...STATE_STRINGS, ...STATE_NUMBERS])
+    state[key] = body.state[key];
   // When Mochi left for the iPhone: the activity counts the time from it.
-  if (typeof body.state["since"] === "number") state["since"] = body.state["since"];
+  if (typeof body.state["since"] === "number")
+    state["since"] = body.state["since"];
   // The pending command's fingerprint (a hash), for Allow / Deny on the Lock Screen.
-  if (typeof body.state["approval"] === "string") state["approval"] = body.state["approval"];
+  if (typeof body.state["approval"] === "string")
+    state["approval"] = body.state["approval"];
 
   const aps: Record<string, unknown> = {
     timestamp: now,
@@ -155,13 +199,19 @@ function buildPayload(body: RelayRequest) {
     aps["attributes-type"] = "MochiActivityAttributes";
     aps["attributes"] = {};
     // iOS requires an alert to start a Live Activity from a push.
-    aps["alert"] = { title: "Coucou", body: `${state.agent} · ${state.statusText}` };
+    aps["alert"] = {
+      title: "Coucou",
+      body: `${state.agent} · ${state.statusText}`,
+    };
   }
   if (body.event === "update" && body.urgent) {
     // Waiting for your OK or a question: the Dynamic Island opens and the
     // Lock Screen lights up, with Allow / Deny right there. No sound: the
     // approval notification already makes one.
-    aps["alert"] = { title: String(state.agent), body: String(state.statusText) };
+    aps["alert"] = {
+      title: String(state.agent),
+      body: String(state.statusText),
+    };
   }
   if (body.event === "end") {
     aps["dismissal-date"] = now + (body.dismissAfter ?? 0);
@@ -175,9 +225,16 @@ let cached: { jwt: string; issuedAt: number; keyId: string } | null = null;
 
 async function providerToken(env: Env): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  if (cached && cached.keyId === env.APNS_KEY_ID && now - cached.issuedAt < 50 * 60) return cached.jwt;
+  if (
+    cached &&
+    cached.keyId === env.APNS_KEY_ID &&
+    now - cached.issuedAt < 50 * 60
+  )
+    return cached.jwt;
 
-  const header = base64url(JSON.stringify({ alg: "ES256", kid: env.APNS_KEY_ID }));
+  const header = base64url(
+    JSON.stringify({ alg: "ES256", kid: env.APNS_KEY_ID }),
+  );
   const claims = base64url(JSON.stringify({ iss: env.APNS_TEAM_ID, iat: now }));
   const key = await crypto.subtle.importKey(
     "pkcs8",
@@ -203,14 +260,21 @@ function pemToDer(pem: string): ArrayBuffer {
 }
 
 function base64url(input: string | Uint8Array): string {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const bytes =
+    typeof input === "string" ? new TextEncoder().encode(input) : input;
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function text(status: number, message: string): Response {
-  return new Response(message, { status, headers: { "content-type": "text/plain" } });
+  return new Response(message, {
+    status,
+    headers: { "content-type": "text/plain" },
+  });
 }
 
 /** The access key from `Authorization: Bearer …`, or null. */
@@ -220,7 +284,9 @@ function bearer(header: string | null): string | null {
 }
 
 async function sha256(data: string): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)));
+  return new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)),
+  );
 }
 
 /** Constant-time equality of the SHA-256 digests of two strings (their lengths are not revealed). */
@@ -232,8 +298,12 @@ async function sameSecret(a: string, b: string): Promise<boolean> {
 }
 
 /** Is this request's access key the configured one? Fails closed when none is configured (or it is too short). */
-async function accessKeyOk(configured: string | undefined, header: string | null): Promise<boolean> {
+async function accessKeyOk(
+  configured: string | undefined,
+  header: string | null,
+): Promise<boolean> {
   const sent = bearer(header);
-  if (!configured || configured.length < MIN_ACCESS_KEY_LENGTH || !sent) return false;
+  if (!configured || configured.length < MIN_ACCESS_KEY_LENGTH || !sent)
+    return false;
   return sameSecret(sent, configured);
 }

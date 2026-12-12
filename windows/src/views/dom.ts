@@ -2,7 +2,10 @@
 
 import { Msg, onLanguageChange } from "../i18n/i18n";
 
-export type Attrs = Record<string, string | number | boolean | EventListener | Msg | undefined>;
+export type Attrs = Record<
+  string,
+  string | number | boolean | EventListener | Msg | undefined
+>;
 export type Child = Node | string | Msg | null | undefined | false;
 
 // ── Text that follows the language ────────────────────────────────────────────
@@ -26,7 +29,8 @@ const bindings = new Set<Binding>();
 let sincePrune = 0;
 
 function read(node: Node, attr: string): string | null {
-  if (attr === "text") return node.nodeType === 3 ? (node as Text).data : node.textContent;
+  if (attr === "text")
+    return node.nodeType === 3 ? (node as Text).data : node.textContent;
   return (node as Element).getAttribute(attr);
 }
 
@@ -142,12 +146,18 @@ export function clear(el: Element) {
 }
 
 /** Creates an informative <canvas> with role="img" and a localized aria-label. */
-export function informativeCanvas(label: string | Msg, attrs: Attrs = {}): HTMLCanvasElement {
+export function informativeCanvas(
+  label: string | Msg,
+  attrs: Attrs = {},
+): HTMLCanvasElement {
   return h("canvas", { ...attrs, role: "img", "aria-label": label });
 }
 
 /** Applies role="img" and a localized aria-label to an existing informative <canvas>. */
-export function labelCanvas(canvas: HTMLCanvasElement, label: string | Msg): HTMLCanvasElement {
+export function labelCanvas(
+  canvas: HTMLCanvasElement,
+  label: string | Msg,
+): HTMLCanvasElement {
   canvas.setAttribute("role", "img");
   if (label instanceof Msg) {
     const text = String(label);
@@ -176,9 +186,12 @@ export function dot(color: string, size = 7): HTMLElement {
  * Marks a read-only scrollable container as keyboard-focusable with an accessible
  * region name (WCAG 2.1.1 Keyboard, ARIA14, axe scrollable-region-focusable).
  */
-export function scrollableRegion<T extends HTMLElement>(el: T, label: string | Msg): T {
+export function scrollableRegion<T extends HTMLElement>(
+  el: T,
+  label: string | Msg,
+): T {
   el.setAttribute("tabindex", "0");
-  el.setAttribute("role", "region");
+  if (el.getAttribute("role") == null) el.setAttribute("role", "region");
   if (label instanceof Msg) {
     const text = String(label);
     write(el, "aria-label", text);
@@ -382,7 +395,10 @@ export class AccessibleSlider {
     const value = Math.round(this.min + this.fraction * (this.max - this.min));
     this.el.setAttribute("aria-valuenow", String(value));
     if (this.formatValue) {
-      this.el.setAttribute("aria-valuetext", this.formatValue(this.fraction, value));
+      this.el.setAttribute(
+        "aria-valuetext",
+        this.formatValue(this.fraction, value),
+      );
     }
   }
 

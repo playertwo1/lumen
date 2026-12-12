@@ -13,7 +13,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const settingsCss = readFileSync(resolve(here, "../src/settings/settings.css"), "utf8");
+const settingsCss = readFileSync(
+  resolve(here, "../src/settings/settings.css"),
+  "utf8",
+);
 const hubCss = readFileSync(resolve(here, "../src/hub/hub.css"), "utf8");
 
 /** Strip block comments so regex checks only inspect active CSS. */
@@ -52,6 +55,11 @@ function extractSelectors(css) {
       if (i >= clean.length || clean[i] === "}") {
         i++;
         return;
+      }
+      if (clean.startsWith("@import", i)) {
+        const end = clean.indexOf(";", i);
+        i = end < 0 ? clean.length : end + 1;
+        continue;
       }
       const start = i;
       while (i < clean.length && clean[i] !== "{" && clean[i] !== "}") i++;
@@ -116,7 +124,14 @@ test("settings.css keeps only color-scheme: dark on :root and moves legacy custo
 
   const settingsRootMatch = clean.match(/#settings-root\s*\{([^}]*)\}/);
   assert.ok(settingsRootMatch, "expected #settings-root block in settings.css");
-  for (const token of ["--ink", "--dim", "--bg", "--card", "--hairline", "--green"]) {
+  for (const token of [
+    "--ink",
+    "--dim",
+    "--bg",
+    "--card",
+    "--hairline",
+    "--green",
+  ]) {
     assert.ok(
       settingsRootMatch[1].includes(`${token}:`),
       `expected ${token} to be defined on #settings-root`,
@@ -148,9 +163,14 @@ test("settings.css uses 10px control radius and copper-amber accent on .switch.o
   assert.ok(selectMatch, "expected #settings-root select rule");
   assert.match(selectMatch[1], /border-radius\s*:\s*10px/);
 
-  const switchOnMatch = clean.match(/#settings-root\s+\.switch\.on\s*\{([^}]*)\}/);
+  const switchOnMatch = clean.match(
+    /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
+  );
   assert.ok(switchOnMatch, "expected #settings-root .switch.on rule");
-  assert.match(switchOnMatch[1], /background\s*:\s*var\(--hub-accent,\s*#E99A3D\)/i);
+  assert.match(
+    switchOnMatch[1],
+    /background\s*:\s*var\(--hub-accent,\s*#E99A3D\)/i,
+  );
 });
 
 test("hub.css restores global [hidden] hiding and removes #settings-root-only [hidden]", () => {
@@ -169,13 +189,21 @@ test("hub.css restores global [hidden] hiding and removes #settings-root-only [h
 
 test("hub.css aligns embedded settings toggles to the right and colors .switch.on with --hub-accent", () => {
   const clean = stripComments(hubCss);
-  const switchOnMatch = clean.match(/\.hub-page\s+#settings-root\s+button\.switch\.on\s*\{([^}]*)\}/);
-  assert.ok(switchOnMatch, "expected .hub-page #settings-root button.switch.on rule");
+  const switchOnMatch = clean.match(
+    /\.hub-page\s+#settings-root\s+button\.switch\.on\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    switchOnMatch,
+    "expected .hub-page #settings-root button.switch.on rule",
+  );
   assert.match(switchOnMatch[1], /background\s*:\s*var\(--hub-accent\)/);
   assert.doesNotMatch(switchOnMatch[1], /var\(--hub-green\)/);
 
   const labelRule = clean.match(
     /\.hub-page\s+#settings-root\s+\.row\s*>\s*label(?::not\(:empty\))?\s*\{[^}]*margin-inline-end\s*:\s*auto/,
   );
-  assert.ok(labelRule, "expected settings row label to push trailing controls to the inline end");
+  assert.ok(
+    labelRule,
+    "expected settings row label to push trailing controls to the inline end",
+  );
 });

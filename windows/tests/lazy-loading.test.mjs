@@ -9,7 +9,10 @@ import { internals } from "./tauri.mjs";
 
 const windowsRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 const dom = installFakeDom();
 globalThis.HTMLElement ??= class {};
@@ -30,7 +33,8 @@ document.removeEventListener ??= () => {};
 const { State } = await import("../src/core/state.ts");
 const { Island } = await import("../src/island/island.ts");
 const { FLOW_PAGE_RENDERERS } = await import("../src/hub/pages.ts");
-const { notifyUpdatesListener, registerUpdatesListener, resetUpdatesSlot } = await import("../src/settings/update-slot.ts");
+const { notifyUpdatesListener, registerUpdatesListener, resetUpdatesSlot } =
+  await import("../src/settings/update-slot.ts");
 const { searchSettings } = await import("../src/hub/search.ts");
 
 async function flush(turns = 12) {
@@ -57,7 +61,10 @@ test("Island mounts at most 1 view in #views at startup and lazily mounts/reuses
   const prevMode = State.mode;
   const prevView = State.view;
   const prevInvoke = internals.invoke;
-  internals.metadata = { currentWindow: { label: "main" }, currentWebview: { label: "main" } };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
   internals.invoke = () => Promise.resolve(null);
   const stepFrame = makeFrameDriver();
   try {
@@ -67,15 +74,20 @@ test("Island mounts at most 1 view in #views at startup and lazily mounts/reuses
     const island = new Island(root);
     const viewsEl = root.querySelector("#views");
     assert.ok(viewsEl, "#views container must exist");
-    assert.equal(viewsEl.children.length, 0, "before first sync #views has 0 mounted children");
+    const mountedViews = () => viewsEl.querySelectorAll(".view").length;
+    assert.equal(
+      mountedViews(),
+      0,
+      "before first sync no content view is mounted",
+    );
 
     stepFrame();
     assert.ok(
-      viewsEl.children.length <= 1,
-      `expected at most 1 mounted child under #views at startup, got ${viewsEl.children.length}`,
+      mountedViews() <= 1,
+      `expected at most 1 mounted view at startup, got ${mountedViews()}`,
     );
 
-    const initialCount = viewsEl.children.length;
+    const initialCount = mountedViews();
     State.mode = "expanded";
     island.setView("update");
     stepFrame();
@@ -83,19 +95,29 @@ test("Island mounts at most 1 view in #views at startup and lazily mounts/reuses
     await new Promise((r) => setImmediate(r));
     await flush(20);
 
-    assert.equal(viewsEl.children.length, initialCount + 1, "opening update mounts it lazily once");
-    const updateEl = viewsEl.children.find((child) => child.classList.contains("on"));
+    assert.equal(
+      mountedViews(),
+      initialCount + 1,
+      "opening update mounts it lazily once",
+    );
+    const updateEl = viewsEl.children.find((child) =>
+      child.classList.contains("on"),
+    );
     assert.ok(updateEl, "update view should be active (.on)");
 
     // Switch back to overview (mounts overview), then reopen update: must reuse the cached DOM node.
     island.setView("overview");
     stepFrame();
     assert.equal(updateEl.classList.contains("on"), false);
-    const countAfterOverview = viewsEl.children.length;
+    const countAfterOverview = mountedViews();
 
     island.setView("update");
     stepFrame();
-    assert.equal(viewsEl.children.length, countAfterOverview, "reopening update must reuse cached ViewHost");
+    assert.equal(
+      mountedViews(),
+      countAfterOverview,
+      "reopening update must reuse cached ViewHost",
+    );
     assert.equal(updateEl.classList.contains("on"), true);
   } finally {
     globalThis.requestAnimationFrame = prevRaf;
@@ -111,7 +133,10 @@ test("rapid view switching drops superseded async view loads via monotonic reque
   const prevMode = State.mode;
   const prevView = State.view;
   const prevInvoke = internals.invoke;
-  internals.metadata = { currentWindow: { label: "main" }, currentWebview: { label: "main" } };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
   internals.invoke = () => Promise.resolve(null);
   const stepFrame = makeFrameDriver();
   try {
@@ -130,20 +155,32 @@ test("rapid view switching drops superseded async view loads via monotonic reque
     let slowFocused = 0;
     const slowHost = {
       el: slowEl,
-      sync() { slowSynced += 1; },
-      focus() { slowFocused += 1; },
+      sync() {
+        slowSynced += 1;
+      },
+      focus() {
+        slowFocused += 1;
+      },
     };
     const origEnsure = island.views.ensure;
     island.views.ensure = (name) => {
       if (name === "recap") {
-        return new Promise((resolve) => { resolveSlow = () => resolve(slowHost); });
+        return new Promise((resolve) => {
+          resolveSlow = () => resolve(slowHost);
+        });
       }
       return origEnsure(name);
     };
 
     island.setView("recap");
     stepFrame();
-    assert.equal(typeof resolveSlow, "function", "recap async load should have started");
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(
+      typeof resolveSlow,
+      "function",
+      "recap async load should have started",
+    );
 
     // Immediately switch to a synchronous view before recap resolves.
     island.setView("settings");
@@ -154,8 +191,15 @@ test("rapid view switching drops superseded async view loads via monotonic reque
     assert.equal(State.view, "settings");
     assert.equal(slowSynced, 0, "superseded async view must not sync");
     assert.equal(slowFocused, 0, "superseded async view must not focus");
-    assert.equal(slowEl.classList.contains("on"), false, "superseded async view must not become active");
-    assert.ok(!viewsEl.children.includes(slowEl), "superseded async view must not be mounted into #views");
+    assert.equal(
+      slowEl.classList.contains("on"),
+      false,
+      "superseded async view must not become active",
+    );
+    assert.ok(
+      !viewsEl.children.includes(slowEl),
+      "superseded async view must not be mounted into #views",
+    );
   } finally {
     globalThis.requestAnimationFrame = prevRaf;
     internals.invoke = prevInvoke;
@@ -170,7 +214,10 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
   const prevMode = State.mode;
   const prevView = State.view;
   const prevInvoke = internals.invoke;
-  internals.metadata = { currentWindow: { label: "main" }, currentWebview: { label: "main" } };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
   internals.invoke = () => Promise.resolve(null);
   const stepFrame = makeFrameDriver();
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -187,15 +234,20 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
     const promptHost = {
       el: promptEl,
       sync() {},
-      focus() { focused += 1; },
-      command(cmd) { commands.push(cmd); },
+      focus() {
+        focused += 1;
+      },
+      command(cmd) {
+        commands.push(cmd);
+      },
     };
     let resolvePrompt;
-    let cachedPrompt = undefined;
+    let cachedPrompt;
     const origGet = island.views.get;
     const origEnsure = island.views.ensure;
     const origMounted = island.views.mounted;
-    island.views.get = (name) => (name === "prompt" ? cachedPrompt : origGet(name));
+    island.views.get = (name) =>
+      name === "prompt" ? cachedPrompt : origGet(name);
     island.views.ensure = (name) => {
       if (name === "prompt") {
         return new Promise((resolve) => {
@@ -214,7 +266,11 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
 
     island.setView("prompt");
     stepFrame();
-    assert.equal(typeof resolvePrompt, "function", "prompt async load should have started");
+    assert.equal(
+      typeof resolvePrompt,
+      "function",
+      "prompt async load should have started",
+    );
     assert.equal(focused, 0, "focus waits for async mount");
     resolvePrompt();
     await flush(10);
@@ -223,7 +279,11 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
     assert.equal(promptEl.classList.contains("on"), true);
 
     island.viewCommand("open");
-    assert.deepEqual(commands, ["open"], "viewCommand reaches mounted async view");
+    assert.deepEqual(
+      commands,
+      ["open"],
+      "viewCommand reaches mounted async view",
+    );
   } finally {
     mock.timers.reset();
     globalThis.requestAnimationFrame = prevRaf;
@@ -236,24 +296,68 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
 
 test("hub/pages.ts has no static imports of ./pages/* and FLOW_PAGE_RENDERERS covers all 23 Flow pages", () => {
   const src = readFileSync(resolve(windowsRoot, "src/hub/pages.ts"), "utf8");
-  assert.doesNotMatch(src, /^import\s+(?!type\b).*from\s+["']\.\/pages\//m, "hub/pages.ts must not statically import Flow pages");
-  assert.match(src, /import\(["']\.\/pages\/kanban["']\)/, "hub/pages.ts must dynamically import Flow pages");
+  assert.doesNotMatch(
+    src,
+    /^import\s+(?!type\b).*from\s+["']\.\/pages\//m,
+    "hub/pages.ts must not statically import Flow pages",
+  );
+  assert.match(
+    src,
+    /import\(["']\.\/pages\/kanban["']\)/,
+    "hub/pages.ts must dynamically import Flow pages",
+  );
 
   const expectedPages = [
-    "dictation", "notes", "tasks", "insights", "dictionary", "snippets", "styles", "flowsettings",
-    "voice", "mailOverview", "mailRules", "mailBanned", "mailVIP", "actionCards", "kanban",
-    "agenda", "avisos", "vigia", "rotinas", "ajudantes", "computador", "navegacaoWeb", "clima",
+    "dictation",
+    "notes",
+    "tasks",
+    "insights",
+    "dictionary",
+    "snippets",
+    "styles",
+    "flowsettings",
+    "voice",
+    "mailOverview",
+    "mailRules",
+    "mailBanned",
+    "mailVIP",
+    "actionCards",
+    "kanban",
+    "agenda",
+    "avisos",
+    "vigia",
+    "rotinas",
+    "ajudantes",
+    "computador",
+    "navegacaoWeb",
+    "clima",
   ];
   for (const id of expectedPages) {
-    assert.equal(typeof FLOW_PAGE_RENDERERS[id], "function", `FLOW_PAGE_RENDERERS.${id} must be a function`);
+    assert.equal(
+      typeof FLOW_PAGE_RENDERERS[id],
+      "function",
+      `FLOW_PAGE_RENDERERS.${id} must be a function`,
+    );
   }
 });
 
 test("views.ts and settings/main.ts have no static imports of code-split feature modules", () => {
-  const viewsSrc = readFileSync(resolve(windowsRoot, "src/views/views.ts"), "utf8");
+  const viewsSrc = readFileSync(
+    resolve(windowsRoot, "src/views/views.ts"),
+    "utf8",
+  );
   const splitViews = [
-    "../painel/painel", "./chat", "./upload", "./recap", "./wardrobe",
-    "./update", "./whatsnew", "./launch", "./area-transferencia", "./agenda-ilha", "./tasks",
+    "../painel/painel",
+    "./chat",
+    "./upload",
+    "./recap",
+    "./wardrobe",
+    "./update",
+    "./whatsnew",
+    "./launch",
+    "./area-transferencia",
+    "./agenda-ilha",
+    "./tasks",
   ];
   for (const mod of splitViews) {
     const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -264,10 +368,23 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
     );
   }
 
-  const settingsSrc = readFileSync(resolve(windowsRoot, "src/settings/main.ts"), "utf8");
+  const settingsSrc = readFileSync(
+    resolve(windowsRoot, "src/settings/main.ts"),
+    "utf8",
+  );
   const splitSettings = [
-    "./phone", "./whatsapp", "./whatsapp-pessoal", "./agents", "./orca", "./mcp",
-    "./chatgpt", "./github-conta", "./avisos-windows", "./claude-models", "./backup", "./updates",
+    "./phone",
+    "./whatsapp",
+    "./whatsapp-pessoal",
+    "./agents",
+    "./orca",
+    "./mcp",
+    "./chatgpt",
+    "./github-conta",
+    "./avisos-windows",
+    "./claude-models",
+    "./backup",
+    "./updates",
   ];
   for (const mod of splitSettings) {
     const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -282,13 +399,25 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
 test("update-slot delivers update-status events both before and after general page loads", () => {
   resetUpdatesSlot();
   const received = [];
-  const earlyStatus = { current: "0.8.4", latest: null, consent: true, check: "idle", phase: "idle", canInstall: false, platform: "windows" };
+  const earlyStatus = {
+    current: "0.8.4",
+    latest: null,
+    consent: true,
+    check: "idle",
+    phase: "idle",
+    canInstall: false,
+    platform: "windows",
+  };
   const laterStatus = { ...earlyStatus, check: "checking" };
 
   // Event arrives before general page loads and registers its listener.
   notifyUpdatesListener(earlyStatus);
   registerUpdatesListener((s) => received.push(s));
-  assert.deepEqual(received, [earlyStatus], "replays buffered status when listener registers");
+  assert.deepEqual(
+    received,
+    [earlyStatus],
+    "replays buffered status when listener registers",
+  );
 
   // Subsequent events flow live.
   notifyUpdatesListener(laterStatus);
@@ -297,8 +426,18 @@ test("update-slot delivers update-status events both before and after general pa
 });
 
 test("hub/search.ts searches across pages without importing page modules", () => {
-  const searchSrc = readFileSync(resolve(windowsRoot, "src/hub/search.ts"), "utf8");
-  assert.doesNotMatch(searchSrc, /from\s+["']\.\/pages\//, "search.ts must not import page modules");
+  const searchSrc = readFileSync(
+    resolve(windowsRoot, "src/hub/search.ts"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    searchSrc,
+    /from\s+["']\.\/pages\//,
+    "search.ts must not import page modules",
+  );
   const hits = searchSettings("dictation", (page) => page);
-  assert.ok(hits.length > 0, "searchSettings returns matches across unvisited pages");
+  assert.ok(
+    hits.length > 0,
+    "searchSettings returns matches across unvisited pages",
+  );
 });

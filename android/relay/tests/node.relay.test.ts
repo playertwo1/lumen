@@ -1,7 +1,17 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { startRelay } from "../tools/dev-relay.ts";
-import { ACCESS, behaviour, offer, proofOf, randomRoom, type Conn, type Harness, type Msg, type Options } from "./behaviour.ts";
+import {
+  ACCESS,
+  behaviour,
+  offer,
+  proofOf,
+  randomRoom,
+  type Conn,
+  type Harness,
+  type Msg,
+  type Options,
+} from "./behaviour.ts";
 
 let relay: Awaited<ReturnType<typeof startRelay>>;
 
@@ -14,13 +24,20 @@ function wrap(ws: WebSocket): Conn {
   };
   ws.on("message", (data, isBinary) => {
     const buf = Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]);
-    push(isBinary ? { kind: "binary", data: new Uint8Array(buf) } : { kind: "text", data: buf.toString() });
+    push(
+      isBinary
+        ? { kind: "binary", data: new Uint8Array(buf) }
+        : { kind: "text", data: buf.toString() },
+    );
   });
-  ws.on("close", (code, reason) => push({ kind: "close", code, reason: reason.toString() }));
+  ws.on("close", (code, reason) =>
+    push({ kind: "close", code, reason: reason.toString() }),
+  );
   const next = async (timeoutMs = 1500): Promise<Msg> => {
     const until = Date.now() + timeoutMs;
     while (queue.length === 0) {
-      if (Date.now() > until) throw new Error("timed out waiting for a message");
+      if (Date.now() > until)
+        throw new Error("timed out waiting for a message");
       await new Promise<void>((r) => {
         wake = r;
         setTimeout(r, 25);
@@ -48,7 +65,8 @@ const harness = async (): Promise<Harness> => {
   const base = `127.0.0.1:${relay.port}`;
   return {
     async http(path, method = "GET", init) {
-      const body = init?.body instanceof Uint8Array ? Buffer.from(init.body) : init?.body;
+      const body =
+        init?.body instanceof Uint8Array ? Buffer.from(init.body) : init?.body;
       const r = await fetch(`http://${base}${path}`, {
         method,
         headers: init?.headers,
@@ -61,7 +79,16 @@ const harness = async (): Promise<Harness> => {
       const headers: Record<string, string> = {};
       if (o.key !== null) headers.Authorization = `Bearer ${o.key ?? ACCESS}`;
       return new Promise((resolve) => {
-        const ws = new WebSocket(`ws://${base}/v1/room/${room}?role=${role}`, protocols ? protocols.split(",").map((s) => s.trim()).filter(Boolean) : [], { headers });
+        const ws = new WebSocket(
+          `ws://${base}/v1/room/${room}?role=${role}`,
+          protocols
+            ? protocols
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+          { headers },
+        );
         ws.on("unexpected-response", (_req, res) => {
           resolve({ refused: res.statusCode ?? 0 });
           ws.terminate();
@@ -86,8 +113,15 @@ describe("Node twin only", () => {
       for (let i = 0; i < 5; i++) {
         statuses.push(
           await new Promise<number>((resolve) => {
-            const ws = new WebSocket(`ws://127.0.0.1:${r.port}/v1/room/${randomRoom()}?role=pc`, ["coucou.v1", `coucou.join.${proofOf(1)}`], { headers: { Authorization: "Bearer wrong-wrong-wrong-wrong" } });
-            ws.on("unexpected-response", (_q, res) => (resolve(res.statusCode ?? 0), ws.terminate()));
+            const ws = new WebSocket(
+              `ws://127.0.0.1:${r.port}/v1/room/${randomRoom()}?role=pc`,
+              ["coucou.v1", `coucou.join.${proofOf(1)}`],
+              { headers: { Authorization: "Bearer wrong-wrong-wrong-wrong" } },
+            );
+            ws.on(
+              "unexpected-response",
+              (_q, res) => (resolve(res.statusCode ?? 0), ws.terminate()),
+            );
             ws.on("error", () => {});
           }),
         );
@@ -101,7 +135,11 @@ describe("Node twin only", () => {
   it("leaves no room behind when everyone has left", async () => {
     const r = await startRelay({ accessKey: ACCESS });
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${r.port}/v1/room/${randomRoom()}?role=pc`, ["coucou.v1", `coucou.join.${proofOf(1)}`], { headers: { Authorization: `Bearer ${ACCESS}` } });
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${r.port}/v1/room/${randomRoom()}?role=pc`,
+        ["coucou.v1", `coucou.join.${proofOf(1)}`],
+        { headers: { Authorization: `Bearer ${ACCESS}` } },
+      );
       await new Promise((res) => ws.on("open", res));
       expect(r.rooms()).toBe(1);
       ws.close();

@@ -6,8 +6,16 @@ import { t } from "../../i18n/i18n";
 import { FlowBridge, type FlowStats, type Totals } from "../../core/flow";
 import { Bridge } from "../../core/bridge";
 import {
-  AGENTS_WITHOUT_HISTORY, DEFAULT_HISTORY_FILTER, HISTORY_STATES, filterAgentHistory, groupAgentHistoryByProject, nextHistoryExpiry,
-  type AgentUsageSnapshot, type HistoryFilter, type HistorySession, type HistoryState,
+  AGENTS_WITHOUT_HISTORY,
+  DEFAULT_HISTORY_FILTER,
+  HISTORY_STATES,
+  filterAgentHistory,
+  groupAgentHistoryByProject,
+  nextHistoryExpiry,
+  type AgentUsageSnapshot,
+  type HistoryFilter,
+  type HistorySession,
+  type HistoryState,
 } from "../../core/agent-usage";
 import type { HubContext } from "../shell";
 import { emptyState } from "../hero";
@@ -17,111 +25,263 @@ type Period = "week" | "month" | "all";
 
 function duration(minutes: number): string {
   const m = Math.round(minutes);
-  if (m >= 60) return t("{0} h {1}", { 0: Math.floor(m / 60), 1: String(m % 60).padStart(2, "0") });
+  if (m >= 60)
+    return t("{0} h {1}", {
+      0: Math.floor(m / 60),
+      1: String(m % 60).padStart(2, "0"),
+    });
   return t("{0} min", { 0: m });
 }
 
 export async function insightsPage(page: HTMLElement, ctx: HubContext) {
-  const [stats, agentUsage]: [FlowStats | null, AgentUsageSnapshot | null] = await Promise.all([
-    FlowBridge.stats(),
-    Bridge.agentUsageRead(),
-  ] as const);
+  const [stats, agentUsage]: [FlowStats | null, AgentUsageSnapshot | null] =
+    await Promise.all([FlowBridge.stats(), Bridge.agentUsageRead()] as const);
   let period: Period = "month";
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:14px" });
-  body.dataset.anchor = "flow.insights";
-  const picker = segmented<Period>([["week", t("Week")], ["month", t("Month")], ["all", t("All")]], period, (p) => {
-    period = p;
-    draw();
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:14px",
   });
-  page.append(ctx.hero("insights", t("Statistics"), t("What you dictated, how fast, and where."), [picker]), body);
+  body.dataset.anchor = "flow.insights";
+  const picker = segmented<Period>(
+    [
+      ["week", t("Week")],
+      ["month", t("Month")],
+      ["all", t("All")],
+    ],
+    period,
+    (p) => {
+      period = p;
+      draw();
+    },
+  );
+  page.append(
+    ctx.hero(
+      "insights",
+      t("Statistics"),
+      t("What you dictated, how fast, and where."),
+      [picker],
+    ),
+    body,
+  );
 
   function stat(labelText: string, value: string, sub: string | null) {
-    const el = h("div", { class: "hub-stat" }, h("div", { class: "label", text: labelText }), h("b", { text: value }));
+    const el = h(
+      "div",
+      { class: "hub-stat" },
+      h("div", { class: "label", text: labelText }),
+      h("b", { text: value }),
+    );
     if (sub) el.append(h("div", { class: "sub", text: sub }));
     return el;
   }
 
   function draw() {
     clear(body);
-    const totals: Totals = stats?.[period] ?? { words: 0, seconds: 0, dictations: 0, wordsPerMinute: 0, minutesSaved: 0 };
-    body.append(h("div", { class: "hub-stat-row" },
-      stat(t("Words dictated"), shortCount(totals.words), null),
-      stat(t("Time saved"), duration(totals.minutesSaved), t("vs typing at 45 words/min")),
-      stat(t("Speed"), number(totals.wordsPerMinute), t("words/min")),
-      stat(t("Dictations"), number(totals.dictations), null),
-    ));
+    const totals: Totals = stats?.[period] ?? {
+      words: 0,
+      seconds: 0,
+      dictations: 0,
+      wordsPerMinute: 0,
+      minutesSaved: 0,
+    };
+    body.append(
+      h(
+        "div",
+        { class: "hub-stat-row" },
+        stat(t("Words dictated"), shortCount(totals.words), null),
+        stat(
+          t("Time saved"),
+          duration(totals.minutesSaved),
+          t("vs typing at 45 words/min"),
+        ),
+        stat(t("Speed"), number(totals.wordsPerMinute), t("words/min")),
+        stat(t("Dictations"), number(totals.dictations), null),
+      ),
+    );
 
     // Words per day, the last 30 days (or 7).
     const days = (stats?.daily ?? []).slice(period === "week" ? -7 : -30);
     const max = Math.max(1, ...days.map(([, w]) => w));
     const bars = h("div", { class: "hub-bars" });
     for (const [key, words] of days) {
-      const bar = h("i", { class: words === 0 ? "zero" : "", title: `${key} · ${number(words)}` });
+      const bar = h("i", {
+        class: words === 0 ? "zero" : "",
+        title: `${key} · ${number(words)}`,
+      });
       bar.style.height = `${Math.max(words === 0 ? 0 : 3, (words / max) * 100)}%`;
       bars.append(bar);
     }
     const axis = h("div", { class: "hub-axis" });
     days.forEach(([key], i) => {
-      if (i % (period === "week" ? 1 : 5) === 0 || i === days.length - 1) axis.append(h("span", { text: String(Number(key.split("-")[2])) }));
+      if (i % (period === "week" ? 1 : 5) === 0 || i === days.length - 1)
+        axis.append(h("span", { text: String(Number(key.split("-")[2])) }));
     });
-    const chart = h("div", { class: "hub-card" }, h("div", { class: "title", style: "font:700 14px var(--font)", text: t("Words per day") }), bars, axis);
+    const chart = h(
+      "div",
+      { class: "hub-card" },
+      h("div", {
+        class: "title",
+        style: "font:700 14px var(--font)",
+        text: t("Words per day"),
+      }),
+      bars,
+      axis,
+    );
 
-    const apps = Object.entries(stats?.apps ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const apps = Object.entries(stats?.apps ?? {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8);
     const total = apps.reduce((s, [, w]) => s + w, 0);
-    const appsCard = h("div", { class: "hub-card" }, h("div", { class: "title", style: "font:700 14px var(--font)", text: t("Where you dictate") }));
+    const appsCard = h(
+      "div",
+      { class: "hub-card" },
+      h("div", {
+        class: "title",
+        style: "font:700 14px var(--font)",
+        text: t("Where you dictate"),
+      }),
+    );
     if (apps.length === 0) {
-      appsCard.append(emptyState(t("Dictate in an app and it shows here."), "idle"));
+      appsCard.append(
+        emptyState(t("Dictate in an app and it shows here."), "idle"),
+      );
     } else {
       for (const [name, words] of apps) {
         const share = total > 0 ? words / total : 0;
-        appsCard.append(h("div", { class: "hub-app-bar" },
-          h("div", { class: "top" }, h("b", { text: name, style: "font-weight:500" }), h("span", { text: `${Math.round(share * 100)} %` })),
-          h("div", { class: "track" }, h("i", { style: `width:${Math.max(2, share * 100)}%` })),
-        ));
+        appsCard.append(
+          h(
+            "div",
+            { class: "hub-app-bar" },
+            h(
+              "div",
+              { class: "top" },
+              h("b", { text: name, style: "font-weight:500" }),
+              h("span", { text: `${Math.round(share * 100)} %` }),
+            ),
+            h(
+              "div",
+              { class: "track" },
+              h("i", { style: `width:${Math.max(2, share * 100)}%` }),
+            ),
+          ),
+        );
       }
     }
     body.append(h("div", { class: "hub-chart-row" }, chart, appsCard));
     body.append(agentUsageCard(agentUsage));
-    body.append(h("div", { class: "hub-note", text: t("Counted on this computer, never sent anywhere.") }));
+    body.append(
+      h("div", {
+        class: "hub-note",
+        text: t("Counted on this computer, never sent anywhere."),
+      }),
+    );
   }
   draw();
 }
 
 export function agentUsageCard(usage: AgentUsageSnapshot | null): HTMLElement {
-  const card = h("div", { class: "hub-card" },
-    h("div", { class: "title", style: "font:700 14px var(--font)", text: t("Agent usage") }),
+  const card = h(
+    "div",
+    { class: "hub-card" },
+    h("div", {
+      class: "title",
+      style: "font:700 14px var(--font)",
+      text: t("Agent usage"),
+    }),
     h("div", { class: "hub-note", text: t("Cost unavailable") }),
   );
-  if (usage?.partial) card.append(h("div", { class: "hub-note", text: t("Incomplete local history; totals may be missing.") }));
+  if (usage?.partial)
+    card.append(
+      h("div", {
+        class: "hub-note",
+        text: t("Incomplete local history; totals may be missing."),
+      }),
+    );
   if (!usage?.sourceAvailable || usage.sessions.length === 0) {
     card.append(emptyState(t("No Codex usage records found."), "idle"));
   } else {
-    const row = (label: string, value: string) => h("div", { class: "hub-app-bar" },
-      h("div", { class: "top" }, h("b", { text: label, style: "font-weight:500" }), h("span", { text: value })),
-    );
-    const daily = h("div", { class: "hub-chart-row" },
-      h("div", { class: "hub-card" },
-        h("div", { class: "title", style: "font:700 13px var(--font)", text: t("By day") }),
-        ...usage.daily.slice(-7).map((day) => row(day.date, number(day.tokens) + " " + t("Tokens"))),
+    const row = (label: string, value: string) =>
+      h(
+        "div",
+        { class: "hub-app-bar" },
+        h(
+          "div",
+          { class: "top" },
+          h("b", { text: label, style: "font-weight:500" }),
+          h("span", { text: value }),
+        ),
+      );
+    const daily = h(
+      "div",
+      { class: "hub-chart-row" },
+      h(
+        "div",
+        { class: "hub-card" },
+        h("div", {
+          class: "title",
+          style: "font:700 13px var(--font)",
+          text: t("By day"),
+        }),
+        ...usage.daily
+          .slice(-7)
+          .map((day) => row(day.date, number(day.tokens) + " " + t("Tokens"))),
       ),
-      h("div", { class: "hub-card" },
-        h("div", { class: "title", style: "font:700 13px var(--font)", text: t("By project") }),
-        ...usage.projects.slice(0, 8).map((project) => row(project.project, number(project.tokens) + " " + t("Tokens"))),
+      h(
+        "div",
+        { class: "hub-card" },
+        h("div", {
+          class: "title",
+          style: "font:700 13px var(--font)",
+          text: t("By project"),
+        }),
+        ...usage.projects
+          .slice(0, 8)
+          .map((project) =>
+            row(project.project, number(project.tokens) + " " + t("Tokens")),
+          ),
       ),
     );
-    const sessions = h("div", { class: "hub-card" },
-      h("div", { class: "title", style: "font:700 13px var(--font)", text: t("Recent sessions") }),
-      ...usage.sessions.slice(0, 8).map((session) => row(
-        session.date + " · " + (session.project ?? t("Unknown project")),
-        number(session.tokens) + " " + t("Tokens") + " · " + t("Cost unavailable"),
-      )),
+    const sessions = h(
+      "div",
+      { class: "hub-card" },
+      h("div", {
+        class: "title",
+        style: "font:700 13px var(--font)",
+        text: t("Recent sessions"),
+      }),
+      ...usage.sessions
+        .slice(0, 8)
+        .map((session) =>
+          row(
+            session.date + " · " + (session.project ?? t("Unknown project")),
+            number(session.tokens) +
+              " " +
+              t("Tokens") +
+              " · " +
+              t("Cost unavailable"),
+          ),
+        ),
     );
-    card.append(daily, sessions, sessionHistoryCard(usage.history, (sessionId) => Bridge.openCodexSession(sessionId)));
+    card.append(
+      daily,
+      sessions,
+      sessionHistoryCard(usage.history, (sessionId) =>
+        Bridge.openCodexSession(sessionId),
+      ),
+    );
   }
   for (const agent of ["Claude", "Antigravity", "Hermes"]) {
-    card.append(h("div", { class: "hub-app-bar" },
-      h("div", { class: "top" }, h("b", { text: agent, style: "font-weight:500" }), h("span", { text: t("Unavailable") })),
-    ));
+    card.append(
+      h(
+        "div",
+        { class: "hub-app-bar" },
+        h(
+          "div",
+          { class: "top" },
+          h("b", { text: agent, style: "font-weight:500" }),
+          h("span", { text: t("Unavailable") }),
+        ),
+      ),
+    );
   }
   return card;
 }
@@ -139,25 +299,48 @@ const AGENT_NAMES: Record<string, string> = { codex: "Codex" };
 function sessionTime(session: HistorySession): string {
   const ms = session.lastActiveAt ? Date.parse(session.lastActiveAt) : NaN;
   if (!Number.isFinite(ms)) return t("Unknown time");
-  return new Date(ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleString([], {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function sessionHistoryCard(
   sessions: HistorySession[],
   onOpen: (sessionId: string) => Promise<boolean>,
   now: () => number = Date.now,
-  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = {
+  timers: {
+    set: (fn: () => void, ms: number) => unknown;
+    clear: (id: unknown) => void;
+  } = {
     set: (fn, ms) => setTimeout(fn, ms),
     clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   },
 ): HTMLElement {
   const filter: HistoryFilter = { ...DEFAULT_HISTORY_FILTER };
-  const search = h("input", { class: "hub-input", type: "search", placeholder: t("Search"), "aria-label": t("Search") }) as HTMLInputElement;
-  const controls = h("div", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" });
-  const results = h("div", { style: "display:flex;flex-direction:column;gap:8px" });
+  const search = h("input", {
+    class: "hub-input",
+    type: "search",
+    placeholder: t("Search"),
+    "aria-label": t("Search"),
+  }) as HTMLInputElement;
+  const controls = h("div", {
+    style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center",
+  });
+  const results = h("div", {
+    style: "display:flex;flex-direction:column;gap:8px",
+  });
   const status = h("div", { class: "hub-note", hidden: true });
-  const card = h("div", { class: "hub-card" },
-    h("div", { class: "title", style: "font:700 13px var(--font)", text: t("Recent sessions") }),
+  const card = h(
+    "div",
+    { class: "hub-card" },
+    h("div", {
+      class: "title",
+      style: "font:700 13px var(--font)",
+      text: t("Recent sessions"),
+    }),
     search,
     controls,
     results,
@@ -169,21 +352,57 @@ export function sessionHistoryCard(
     const agentOptions: [string, string][] = [
       ["all", t("All agents")],
       ...Object.entries(AGENT_NAMES),
-      ...AGENTS_WITHOUT_HISTORY.map((name): [string, string] => [name.toLocaleLowerCase(), t("{agent} · no local history", { agent: name })]),
+      ...AGENTS_WITHOUT_HISTORY.map((name): [string, string] => [
+        name.toLocaleLowerCase(),
+        t("{agent} · no local history", { agent: name }),
+      ]),
     ];
-    const agent = select<string>(agentOptions, filter.agent, (value) => { filter.agent = value; draw(); });
-    agent.setAttribute("aria-label", t("Filter by agent"));
-    const stateOptions: [string, string][] = [["all", t("All states")], ...HISTORY_STATES.map((state): [string, string] => [state, STATE_LABELS[state]()])];
-    const state = select<string>(stateOptions, filter.state, (value) => { filter.state = value as HistoryFilter["state"]; draw(); });
-    state.setAttribute("aria-label", t("Filter by state"));
-    const windowPicker = segmented<HistoryFilter["window"]>([["day", t("Last 24 h")], ["all", t("All time")]], filter.window, (value) => { filter.window = value; draw(); }, t("Recent sessions"));
-    controls.append(agent, state, windowPicker, button(t("Clear filters"), () => {
-      Object.assign(filter, DEFAULT_HISTORY_FILTER);
-      search.value = "";
-      drawControls();
+    const agent = select<string>(agentOptions, filter.agent, (value) => {
+      filter.agent = value;
       draw();
-      search.focus();
-    }, "", true));
+    });
+    agent.setAttribute("aria-label", t("Filter by agent"));
+    const stateOptions: [string, string][] = [
+      ["all", t("All states")],
+      ...HISTORY_STATES.map((state): [string, string] => [
+        state,
+        STATE_LABELS[state](),
+      ]),
+    ];
+    const state = select<string>(stateOptions, filter.state, (value) => {
+      filter.state = value as HistoryFilter["state"];
+      draw();
+    });
+    state.setAttribute("aria-label", t("Filter by state"));
+    const windowPicker = segmented<HistoryFilter["window"]>(
+      [
+        ["day", t("Last 24 h")],
+        ["all", t("All time")],
+      ],
+      filter.window,
+      (value) => {
+        filter.window = value;
+        draw();
+      },
+      t("Recent sessions"),
+    );
+    controls.append(
+      agent,
+      state,
+      windowPicker,
+      button(
+        t("Clear filters"),
+        () => {
+          Object.assign(filter, DEFAULT_HISTORY_FILTER);
+          search.value = "";
+          drawControls();
+          draw();
+          search.focus();
+        },
+        "",
+        true,
+      ),
+    );
   }
 
   let expiry: unknown = null;
@@ -193,11 +412,14 @@ export function sessionHistoryCard(
     if (filter.window !== "day") return;
     const wait = nextHistoryExpiry(visible, now());
     if (wait === null) return;
-    expiry = timers.set(() => {
-      expiry = null;
-      if ((card as { isConnected?: boolean }).isConnected === false) return;
-      draw();
-    }, Math.min(wait, 2_147_483_647));
+    expiry = timers.set(
+      () => {
+        expiry = null;
+        if ((card as { isConnected?: boolean }).isConnected === false) return;
+        draw();
+      },
+      Math.min(wait, 2_147_483_647),
+    );
   }
 
   function draw() {
@@ -205,38 +427,82 @@ export function sessionHistoryCard(
     expiry = null;
     filter.query = search.value;
     clear(results);
-    const { sessions: matches, hidden } = filterAgentHistory(sessions, filter, now());
+    const { sessions: matches, hidden } = filterAgentHistory(
+      sessions,
+      filter,
+      now(),
+    );
     if (matches.length === 0) {
-      const noHistory = AGENTS_WITHOUT_HISTORY.find((name) => name.toLocaleLowerCase() === filter.agent);
-      results.append(h("div", {
-        class: "hub-note",
-        text: noHistory ? t("{agent} has no local history on this computer.", { agent: noHistory }) : t("No sessions found."),
-      }));
+      const noHistory = AGENTS_WITHOUT_HISTORY.find(
+        (name) => name.toLocaleLowerCase() === filter.agent,
+      );
+      results.append(
+        h("div", {
+          class: "hub-note",
+          text: noHistory
+            ? t("{agent} has no local history on this computer.", {
+                agent: noHistory,
+              })
+            : t("No sessions found."),
+        }),
+      );
     }
     for (const group of groupAgentHistoryByProject(matches)) {
       const project = group.project ?? t("Project not identified");
-      const list = h("div", { role: "group", "aria-label": project, style: "display:flex;flex-direction:column;gap:4px" },
-        h("div", { class: "title", style: "font:600 13px var(--font)", text: `${project} · ${group.sessions.length}` }));
+      const list = h(
+        "div",
+        {
+          role: "group",
+          "aria-label": project,
+          style: "display:flex;flex-direction:column;gap:4px",
+        },
+        h("div", {
+          class: "title",
+          style: "font:600 13px var(--font)",
+          text: `${project} · ${group.sessions.length}`,
+        }),
+      );
       for (const session of group.sessions) {
-        const open = button(t("Open {name}", { name: project }), () => {
-          open.disabled = true;
-          void onOpen(session.sessionId).then((ok) => {
-            status.textContent = ok ? "" : t("Could not open session.");
-            status.hidden = ok;
-          }).catch(() => {
-            status.textContent = t("Could not open session.");
-            status.hidden = false;
-          }).finally(() => { open.disabled = false; });
-        }, "", true);
-        list.append(row(`${sessionTime(session)} · ${STATE_LABELS[session.state]?.() ?? t("Unknown state")} · ${AGENT_NAMES[session.agent] ?? session.agent}`, null, open));
+        const open = button(
+          t("Open {name}", { name: project }),
+          () => {
+            open.disabled = true;
+            void onOpen(session.sessionId)
+              .then((ok) => {
+                status.textContent = ok ? "" : t("Could not open session.");
+                status.hidden = ok;
+              })
+              .catch(() => {
+                status.textContent = t("Could not open session.");
+                status.hidden = false;
+              })
+              .finally(() => {
+                open.disabled = false;
+              });
+          },
+          "",
+          true,
+        );
+        list.append(
+          row(
+            `${sessionTime(session)} · ${STATE_LABELS[session.state]?.() ?? t("Unknown state")} · ${AGENT_NAMES[session.agent] ?? session.agent}`,
+            null,
+            open,
+          ),
+        );
       }
       results.append(list);
     }
     if (hidden > 0) {
-      results.append(h("div", {
-        class: "hub-note",
-        text: t("Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.", { count: hidden }),
-      }));
+      results.append(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.",
+            { count: hidden },
+          ),
+        }),
+      );
     }
     scheduleExpiry(matches);
   }

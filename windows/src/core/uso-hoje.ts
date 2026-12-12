@@ -33,7 +33,8 @@ export function formatUsd(value: number): string {
 /** "950", "12 mil", "1,2 mi". */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.round(n));
-  if (n < 1_000_000) return `${Math.round(n / 1000).toLocaleString("pt-BR")} mil`;
+  if (n < 1_000_000)
+    return `${Math.round(n / 1000).toLocaleString("pt-BR")} mil`;
   const millions = n / 1_000_000;
   return `${millions.toLocaleString("pt-BR", { maximumFractionDigits: millions < 10 ? 1 : 0 })} mi`;
 }
@@ -48,7 +49,12 @@ export function modelLabel(model: string): string {
   }
   if (name.startsWith("gpt-")) {
     const [version, ...rest] = name.slice(4).split("-");
-    return [`GPT-${version}`, ...rest.filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1))].join(" ");
+    return [
+      `GPT-${version}`,
+      ...rest
+        .filter(Boolean)
+        .map((part) => part[0].toUpperCase() + part.slice(1)),
+    ].join(" ");
   }
   return model;
 }
@@ -61,7 +67,10 @@ export interface AgentToday {
 }
 
 /** O que cabe ao agente do cartão aberto. */
-export function forAgent(today: TodayUsage, agent: "claude" | "codex"): AgentToday {
+export function forAgent(
+  today: TodayUsage,
+  agent: "claude" | "codex",
+): AgentToday {
   const models = today.models.filter((m) => m.agent === agent);
   return {
     totalTokens: models.reduce((sum, m) => sum + m.totalTokens, 0),
@@ -78,8 +87,14 @@ export function todayLine(usage: AgentToday): string {
 }
 
 /** Uma linha do detalhe por modelo. */
-export function modelRowText(row: ModelUsageRow): { name: string; value: string } {
-  return { name: modelLabel(row.model), value: `${formatTokens(row.totalTokens)} tokens · ${row.costUsd == null ? "sem preço" : `~${formatUsd(row.costUsd)}`}` };
+export function modelRowText(row: ModelUsageRow): {
+  name: string;
+  value: string;
+} {
+  return {
+    name: modelLabel(row.model),
+    value: `${formatTokens(row.totalTokens)} tokens · ${row.costUsd == null ? "sem preço" : `~${formatUsd(row.costUsd)}`}`,
+  };
 }
 
 const REFRESH_MS = 60_000;
@@ -92,7 +107,11 @@ export const UsoHoje = {
 
   /** Lê o que foi acrescentado desde a última vez. Chamado quando o cartão de uso abre. */
   async load(force = false): Promise<boolean> {
-    if (this.loading || (!force && this.today && Date.now() - this.loadedAt < REFRESH_MS)) return false;
+    if (
+      this.loading ||
+      (!force && this.today && Date.now() - this.loadedAt < REFRESH_MS)
+    )
+      return false;
     this.loading = true;
     try {
       const result = await ask<TodayUsage>("usage_today");

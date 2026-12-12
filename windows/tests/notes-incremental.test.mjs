@@ -23,7 +23,15 @@ const mkNote = (id, overrides = {}) => ({
   start: Date.now() - 10_000,
   status: "ready",
   speakers: [{ id: "me", name: "Eu", color: 0, isMe: true }],
-  lines: [{ id: `${id}-l1`, speaker: "me", start: 0, end: 1, text: `Linha inicial ${id}` }],
+  lines: [
+    {
+      id: `${id}-l1`,
+      speaker: "me",
+      start: 0,
+      end: 1,
+      text: `Linha inicial ${id}`,
+    },
+  ],
   summary: "",
   keyPoints: [],
   todos: [],
@@ -60,7 +68,11 @@ async function mountNotes(t, initialState, initialPersonas, handlers = {}) {
     return originalInvoke(cmd, args);
   });
   const page = root();
-  const ctx = { hero: () => root(), navigate: () => {}, status: { models: { parakeet: { state: "ready" } } } };
+  const ctx = {
+    hero: () => root(),
+    navigate: () => {},
+    status: { models: { parakeet: { state: "ready" } } },
+  };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
   await flush();
@@ -74,12 +86,28 @@ test("notes-changed com ID chama notes_get uma vez, personas_state zero vezes e 
   const now = Date.now();
   const n1 = mkNote("n1", { title: "Nota selecionada", start: now });
   const n2 = mkNote("n2", { title: "Nota secundária", start: now - 5_000 });
-  let updatedN2 = { ...n2, title: "Nota secundária atualizada", comments: [{ id: "c1", characterId: "clara", characterName: "Clara", authorKind: "persona", content: "Comentário", createdAt: now }] };
+  const updatedN2 = {
+    ...n2,
+    title: "Nota secundária atualizada",
+    comments: [
+      {
+        id: "c1",
+        characterId: "clara",
+        characterName: "Clara",
+        authorKind: "persona",
+        content: "Comentário",
+        createdAt: now,
+      },
+    ],
+  };
 
   const { page, invoked, clearInvoked } = await mountNotes(
     t,
     { notes: [n1, n2], recording: null, working: [] },
-    { personas: [mkPersona("clara", "Clara", true)], settings: { enableCharacterComment: true, maxCommentCharacters: 5 } },
+    {
+      personas: [mkPersona("clara", "Clara", true)],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
     {
       notes_get: ({ id }) => ({
         note: id === "n2" ? structuredClone(updatedN2) : structuredClone(n1),
@@ -129,7 +157,10 @@ test("notes-changed com string vazia dispara notes_state completo e reconcilia a
   const { page, invoked, clearInvoked } = await mountNotes(
     t,
     serverState,
-    { personas: [], settings: { enableCharacterComment: true, maxCommentCharacters: 5 } },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
     {
       notes_state: () => structuredClone(serverState),
     },
@@ -138,7 +169,10 @@ test("notes-changed com string vazia dispara notes_state completo e reconcilia a
 
   serverState = {
     notes: [
-      mkNote("n-restored", { title: "Nota restaurada do backup", start: now + 1000 }),
+      mkNote("n-restored", {
+        title: "Nota restaurada do backup",
+        start: now + 1000,
+      }),
       mkNote("n1", { title: "Atualizada do disco", start: now }),
     ],
     recording: null,
@@ -155,7 +189,10 @@ test("notes-changed com string vazia dispara notes_state completo e reconcilia a
   const items = page.find(".hub-note-item");
   assert.equal(items.length, 2);
   assert.match(items[0].textContent, /Nota restaurada do backup/);
-  assert.match(page.querySelector(".hub-note-detail").textContent, /Atualizada do disco/);
+  assert.match(
+    page.querySelector(".hub-note-detail").textContent,
+    /Atualizada do disco/,
+  );
 });
 
 test("personas-changed chama apenas personas_state sem buscar notas e preserva inputs da barra lateral", async (t) => {
@@ -178,14 +215,23 @@ test("personas-changed chama apenas personas_state sem buscar notas e preserva i
   assert.equal(document.activeElement, quickText);
 
   serverPersonas = {
-    personas: [mkPersona("clara", "Clara", true), mkPersona("leo", "Léo", true)],
+    personas: [
+      mkPersona("clara", "Clara", true),
+      mkPersona("leo", "Léo", true),
+    ],
     settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
   };
   emit("personas-changed", null);
   await flush();
 
-  assert.deepEqual(invoked.map(([cmd]) => cmd), ["personas_state"]);
-  assert.match(page.querySelector(".notes-personas-nav").textContent, /Personas \(2 ativas\)/);
+  assert.deepEqual(
+    invoked.map(([cmd]) => cmd),
+    ["personas_state"],
+  );
+  assert.match(
+    page.querySelector(".notes-personas-nav").textContent,
+    /Personas \(2 ativas\)/,
+  );
   assert.equal(page.querySelector(".notes-quick-text"), quickText);
   assert.equal(document.activeElement, quickText);
 });
@@ -196,16 +242,31 @@ test("gravação ao vivo anexa novas linhas .hub-line sem substituir as existent
     title: "Ideia ao vivo",
     start: now,
     status: "recording",
-    lines: [{ id: "l1", speaker: "me", start: 1, end: 2, text: "Reunião amanhã às 10h" }],
+    lines: [
+      {
+        id: "l1",
+        speaker: "me",
+        start: 1,
+        end: 2,
+        text: "Reunião amanhã às 10h",
+      },
+    ],
   });
 
   const detectCalls = [];
   const { page, invoked, clearInvoked } = await mountNotes(
     t,
     { notes: [liveNote], recording: "rec-1", working: [] },
-    { personas: [], settings: { enableCharacterComment: true, maxCommentCharacters: 5 } },
     {
-      notes_get: () => ({ note: structuredClone(liveNote), recording: "rec-1", working: [] }),
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
+    {
+      notes_get: () => ({
+        note: structuredClone(liveNote),
+        recording: "rec-1",
+        working: [],
+      }),
       agenda_detect: ({ texts }) => {
         detectCalls.push(texts);
         return texts.map((txt) => /amanhã|sexta/i.test(txt));
@@ -232,21 +293,43 @@ test("gravação ao vivo anexa novas linhas .hub-line sem substituir as existent
     ...liveNote,
     lines: [
       ...liveNote.lines,
-      { id: "l2", speaker: "me", start: 4, end: 6, text: "Sem data nesta frase" },
+      {
+        id: "l2",
+        speaker: "me",
+        start: 4,
+        end: 6,
+        text: "Sem data nesta frase",
+      },
     ],
   };
   emit("notes-changed", "rec-1");
   await flush();
 
-  assert.equal(document.activeElement, quickText, "foco em quickText deve permanecer intacto");
+  assert.equal(
+    document.activeElement,
+    quickText,
+    "foco em quickText deve permanecer intacto",
+  );
   assert.equal(page.querySelector(".notes-quick-text"), quickText);
-  assert.equal(page.querySelector(".notes-doc-sheet"), docSheetBefore, "detail sheet não deve ser recriada");
+  assert.equal(
+    page.querySelector(".notes-doc-sheet"),
+    docSheetBefore,
+    "detail sheet não deve ser recriada",
+  );
   assert.equal(invoked.filter(([cmd]) => cmd === "personas_state").length, 0);
-  assert.deepEqual(detectCalls, [["Sem data nesta frase"]], "agenda_detect deve ser chamado só para a linha nova");
+  assert.deepEqual(
+    detectCalls,
+    [["Sem data nesta frase"]],
+    "agenda_detect deve ser chamado só para a linha nova",
+  );
 
   const linesAfter2 = page.find(".hub-line");
   assert.equal(linesAfter2.length, 2);
-  assert.equal(linesAfter2[0], initialLines[0], "nó .hub-line existente não pode ser substituído");
+  assert.equal(
+    linesAfter2[0],
+    initialLines[0],
+    "nó .hub-line existente não pode ser substituído",
+  );
   assert.match(linesAfter2[1].textContent, /Sem data nesta frase/);
 
   // Focus search input, emit another chunk with line l3 (with date) and an earlier out-of-order line l1b.
@@ -256,22 +339,44 @@ test("gravação ao vivo anexa novas linhas .hub-line sem substituir as existent
     ...liveNote,
     lines: [
       liveNote.lines[0],
-      { id: "l1b", speaker: "me", start: 3, end: 3.5, text: "Detalhe intermediário" },
+      {
+        id: "l1b",
+        speaker: "me",
+        start: 3,
+        end: 3.5,
+        text: "Detalhe intermediário",
+      },
       liveNote.lines[1],
-      { id: "l3", speaker: "me", start: 8, end: 9, text: "Call na sexta às 15h" },
+      {
+        id: "l3",
+        speaker: "me",
+        start: 8,
+        end: 9,
+        text: "Call na sexta às 15h",
+      },
     ],
   };
   emit("notes-changed", "rec-1");
   await flush();
 
-  assert.equal(document.activeElement, searchInput, "foco em search deve permanecer intacto");
+  assert.equal(
+    document.activeElement,
+    searchInput,
+    "foco em search deve permanecer intacto",
+  );
   assert.equal(page.querySelector(".notes-search-input"), searchInput);
-  assert.deepEqual(detectCalls, [["Detalhe intermediário", "Call na sexta às 15h"]]);
+  assert.deepEqual(detectCalls, [
+    ["Detalhe intermediário", "Call na sexta às 15h"],
+  ]);
 
   const linesAfter4 = page.find(".hub-line");
   assert.equal(linesAfter4.length, 4);
   assert.equal(linesAfter4[0], initialLines[0], "l1 continua o mesmo nó DOM");
-  assert.equal(linesAfter4[2], linesAfter2[1], "l2 continua o mesmo nó DOM mesmo com inserção anterior");
+  assert.equal(
+    linesAfter4[2],
+    linesAfter2[1],
+    "l2 continua o mesmo nó DOM mesmo com inserção anterior",
+  );
   assert.match(linesAfter4[3].textContent, /Virar evento/);
 
   // Emitting another update with identical lines must not call agenda_detect at all.
@@ -286,17 +391,30 @@ test("notes-changed concorrentes coalescem e resposta antiga de notes_get não s
   const n1 = mkNote("n1", { title: "v0", start: now });
   const resolvers = [];
   let version = 0;
-  let fullState = { notes: [mkNote("n1", { title: "v-full", start: now })], recording: null, working: [] };
+  const fullState = {
+    notes: [mkNote("n1", { title: "v-full", start: now })],
+    recording: null,
+    working: [],
+  };
 
   const { page, invoked, clearInvoked } = await mountNotes(
     t,
     { notes: [n1], recording: null, working: [] },
-    { personas: [], settings: { enableCharacterComment: true, maxCommentCharacters: 5 } },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
     {
       notes_get: () =>
         new Promise((resolve) => {
           const v = ++version;
-          resolvers.push(() => resolve({ note: mkNote("n1", { title: `v${v}`, start: now }), recording: null, working: [] }));
+          resolvers.push(() =>
+            resolve({
+              note: mkNote("n1", { title: `v${v}`, start: now }),
+              recording: null,
+              working: [],
+            }),
+          );
         }),
       notes_state: () => structuredClone(fullState),
     },
@@ -311,7 +429,11 @@ test("notes-changed concorrentes coalescem e resposta antiga de notes_get não s
 
   resolvers.shift()();
   await flush();
-  assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 2, "deve coalescer em exatamente um follow-up");
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_get").length,
+    2,
+    "deve coalescer em exatamente um follow-up",
+  );
 
   // Now while the 2nd notes_get is still in flight, a full reload ("") arrives and completes first.
   emit("notes-changed", "");
@@ -332,7 +454,10 @@ test("exclusão via notes_get retornando note: null remove da lista e só redese
   const { page } = await mountNotes(
     t,
     { notes: [n1, n2], recording: null, working: [] },
-    { personas: [], settings: { enableCharacterComment: true, maxCommentCharacters: 5 } },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
     {
       notes_get: () => ({ note: null, recording: null, working: [] }),
     },

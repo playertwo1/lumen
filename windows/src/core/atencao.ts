@@ -10,14 +10,21 @@
 export type FonteAtencao = "windows" | "whatsapp" | "mail";
 
 /** Por que a ilha está calada; `null` quando pode aparecer. */
-export type Silencio = "bloqueada" | "tela-cheia" | "apresentacao" | "nao-perturbe" | null;
+export type Silencio =
+  | "bloqueada"
+  | "tela-cheia"
+  | "apresentacao"
+  | "nao-perturbe"
+  | null;
 
 export interface EstadoSilencio {
   locked: boolean;
   busy: "tela-cheia" | "apresentacao" | "nao-perturbe" | null;
 }
 
-export function silencioDe(estado: EstadoSilencio | null | undefined): Silencio {
+export function silencioDe(
+  estado: EstadoSilencio | null | undefined,
+): Silencio {
   if (!estado) return null;
   if (estado.locked) return "bloqueada";
   return estado.busy ?? null;
@@ -63,7 +70,10 @@ export class FilaAtencao<T> {
   private readonly intervalo: number;
   private readonly maximo: number;
 
-  constructor(intervaloMs: number = INTERVALO_PADRAO_MS, maximo: number = FILA_MAXIMA) {
+  constructor(
+    intervaloMs: number = INTERVALO_PADRAO_MS,
+    maximo: number = FILA_MAXIMA,
+  ) {
     this.intervalo = intervaloMs;
     this.maximo = maximo;
   }
@@ -73,13 +83,20 @@ export class FilaAtencao<T> {
    * aparição e, se não passou, é absorvido (fica na lista do app, sem nova aparição). Com `limitar` falso
    * (fontes que já controlam o próprio ritmo) o intervalo não se aplica, mas a aparição conta para as outras fontes.
    */
-  oferecer(item: ItemAtencao<T>, silencio: Silencio, agora: number, limitar = true): Decisao {
+  oferecer(
+    item: ItemAtencao<T>,
+    silencio: Silencio,
+    agora: number,
+    limitar = true,
+  ): Decisao {
     if (silencio !== null) {
       this.itens.push(item);
-      if (this.itens.length > this.maximo) this.itens.splice(0, this.itens.length - this.maximo);
+      if (this.itens.length > this.maximo)
+        this.itens.splice(0, this.itens.length - this.maximo);
       return "fila";
     }
-    if (limitar && agora - this.ultimaAparicao < this.intervalo) return "absorvido";
+    if (limitar && agora - this.ultimaAparicao < this.intervalo)
+      return "absorvido";
     this.ultimaAparicao = agora;
     return "mostrar";
   }
@@ -98,7 +115,10 @@ export class FilaAtencao<T> {
     const itens = this.itens;
     this.itens = [];
     this.ultimaAparicao = agora;
-    const mapa = new Map<string, { grupo: GrupoAtencao; ultimo: ItemAtencao<T> }>();
+    const mapa = new Map<
+      string,
+      { grupo: GrupoAtencao; ultimo: ItemAtencao<T> }
+    >();
     for (const item of itens) {
       const chave = `${item.fonte}|${item.app}|${item.conversa}`;
       const achado = mapa.get(chave);
@@ -110,7 +130,13 @@ export class FilaAtencao<T> {
         }
       } else {
         mapa.set(chave, {
-          grupo: { fonte: item.fonte, app: item.app, conversa: item.conversa, total: 1, ultimo: item.quando },
+          grupo: {
+            fonte: item.fonte,
+            app: item.app,
+            conversa: item.conversa,
+            total: 1,
+            ultimo: item.quando,
+          },
           ultimo: item,
         });
       }
@@ -119,7 +145,10 @@ export class FilaAtencao<T> {
     return {
       total: itens.length,
       // Mais recente primeiro; em empate, o que chegou depois na fila vem antes.
-      grupos: todos.map((x, i) => ({ g: x.grupo, i })).sort((a, b) => b.g.ultimo - a.g.ultimo || b.i - a.i).map((x) => x.g),
+      grupos: todos
+        .map((x, i) => ({ g: x.grupo, i }))
+        .sort((a, b) => b.g.ultimo - a.g.ultimo || b.i - a.i)
+        .map((x) => x.g),
       ultimos: todos.map((x) => x.ultimo).sort((a, b) => a.quando - b.quando),
     };
   }
@@ -131,11 +160,14 @@ export class FilaAtencao<T> {
 }
 
 export function resumoTitulo(total: number): string {
-  return total === 1 ? "Enquanto você estava fora: 1 aviso" : `Enquanto você estava fora: ${total} avisos`;
+  return total === 1
+    ? "Enquanto você estava fora: 1 aviso"
+    : `Enquanto você estava fora: ${total} avisos`;
 }
 
 export function grupoLinha(g: GrupoAtencao): string {
-  const quem = g.conversa && g.conversa !== g.app ? `${g.app}, ${g.conversa}` : g.app;
+  const quem =
+    g.conversa && g.conversa !== g.app ? `${g.app}, ${g.conversa}` : g.app;
   return g.total === 1 ? quem : `${quem}: ${g.total}`;
 }
 

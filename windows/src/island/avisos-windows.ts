@@ -6,7 +6,12 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  AVISOS_WINDOWS_ID, AvisosWindows, conversaDoAviso, type AvisoWindows, type AvisosIslandView, type AvisosPillEvent,
+  AVISOS_WINDOWS_ID,
+  AvisosWindows,
+  conversaDoAviso,
+  type AvisoWindows,
+  type AvisosIslandView,
+  type AvisosPillEvent,
 } from "../core/avisos-windows";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
@@ -21,7 +26,10 @@ function task() {
 
 export function registerAvisosWindowsHandlers(island: AtencaoHost) {
   void onEvent<AvisosIslandView>("avisos-windows", applyAvisos);
-  void onEvent<AvisosPillEvent>("avisos-windows-pill", (e) => void handleNotice(island, e));
+  void onEvent<AvisosPillEvent>(
+    "avisos-windows-pill",
+    (e) => void handleNotice(island, e),
+  );
   void Bridge.avisosWindowsIsland().then((view) => {
     if (view) applyAvisos(view);
   });

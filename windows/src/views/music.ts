@@ -7,12 +7,21 @@ import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import {
-  Music, PLAYER_ID, currentCover, lyricWindow, musicPosition, withMusicPlaying,
+  Music,
+  PLAYER_ID,
+  currentCover,
+  lyricWindow,
+  musicPosition,
+  withMusicPlaying,
 } from "../core/music";
 import { pillDefinition } from "../core/pills";
 import {
-  buildNowPlayingHeader, buildNowPlayingPlayButton, createNowPlayingActions,
-  createNowPlayingProgress, nowPlayingIconButton, syncNowPlayingArtwork,
+  buildNowPlayingHeader,
+  buildNowPlayingPlayButton,
+  createNowPlayingActions,
+  createNowPlayingProgress,
+  nowPlayingIconButton,
+  syncNowPlayingArtwork,
 } from "./now-playing";
 
 export interface MusicCardHost {
@@ -22,7 +31,11 @@ export interface MusicCardHost {
 
 /** O cartão está na tela: ilha aberta, visão geral, pílula do player em foco. */
 export function musicCardVisible(): boolean {
-  return State.mode === "expanded" && State.view === "overview" && State.focusTask?.id === PLAYER_ID;
+  return (
+    State.mode === "expanded" &&
+    State.view === "overview" &&
+    State.focusTask?.id === PLAYER_ID
+  );
 }
 
 const { togglePlay, seek } = createNowPlayingActions({
@@ -59,8 +72,14 @@ export function buildMusicCard(): MusicCardHost {
     { title: "Próxima", color: "#C5C8CD" },
   );
   const play = buildNowPlayingPlayButton(togglePlay);
-  const letra = h("button", { class: "np-letra", text: "Letra", onclick: toggleLyrics });
-  const controls = h("div", { class: "np-controls" },
+  const letra = h("button", {
+    class: "np-letra",
+    text: "Letra",
+    onclick: toggleLyrics,
+  });
+  const controls = h(
+    "div",
+    { class: "np-controls" },
     h("div", { class: "np-buttons" }, prev, play.el, next),
     h("div", { class: "grow" }),
     letra,
@@ -70,12 +89,20 @@ export function buildMusicCard(): MusicCardHost {
     const on = State.settings.showLyrics;
     lyric.style.display = on ? "" : "none";
     letra.classList.toggle("on", on);
-    letra.title = on ? "Esconder a letra" : "Mostrar a letra (busca na LRCLIB, sem chave)";
+    letra.title = on
+      ? "Esconder a letra"
+      : "Mostrar a letra (busca na LRCLIB, sem chave)";
     letra.style.color = on ? accent : "#6B7079";
     if (!on) return;
     const lines = Music.lyrics.lines;
     const { current } = lyricWindow(lines, pos);
-    const text = current || (lines ? "" : Music.lyrics.done ? "Sem letra sincronizada para esta faixa" : "Buscando a letra…");
+    const text =
+      current ||
+      (lines
+        ? ""
+        : Music.lyrics.done
+          ? "Sem letra sincronizada para esta faixa"
+          : "Buscando a letra…");
     if (lyric.textContent !== text) lyric.textContent = text;
     lyric.classList.toggle("muted", !current);
   }
@@ -86,15 +113,39 @@ export function buildMusicCard(): MusicCardHost {
     getPosition: (nowMs) => musicPosition(Music.state, nowMs),
     onSeek: seek,
     onPosition: paintLyric,
-    shouldTick: () => Music.state.playing && showing === "playing" && el.isConnected && musicCardVisible(),
+    shouldTick: () =>
+      Music.state.playing &&
+      showing === "playing" &&
+      el.isConnected &&
+      musicCardVisible(),
   });
 
-  const playingEl = h("div", { class: "np-card" }, head.el, lyric, progress.el, controls);
+  const playingEl = h(
+    "div",
+    { class: "np-card" },
+    head.el,
+    lyric,
+    progress.el,
+    controls,
+  );
 
-  const idleEl = h("div", { class: "int-card" },
-    h("div", { class: "int-head" }, dot(accent, 7), h("b", { text: "Player de música" })),
-    h("div", { class: "int-status" }, dot("#22C55E", 5),
-      h("span", { text: "Nada tocando. Toque algo no navegador, no Apple Music, no VLC ou em outro player." })),
+  const idleEl = h(
+    "div",
+    { class: "int-card" },
+    h(
+      "div",
+      { class: "int-head" },
+      dot(accent, 7),
+      h("b", { text: "Player de música" }),
+    ),
+    h(
+      "div",
+      { class: "int-status" },
+      dot("#22C55E", 5),
+      h("span", {
+        text: "Nada tocando. Toque algo no navegador, no Apple Music, no VLC ou em outro player.",
+      }),
+    ),
   );
 
   function toggleLyrics() {

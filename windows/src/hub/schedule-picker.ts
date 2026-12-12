@@ -29,7 +29,10 @@ function parseIsoParts(iso: string | null): { year: number; month: number } {
   return { year: now.getFullYear(), month: now.getMonth() };
 }
 
-function parseClockParts(hhmm: string | null): { hour: number; minute: number } {
+function parseClockParts(hhmm: string | null): {
+  hour: number;
+  minute: number;
+} {
   if (isValidClockTime(hhmm)) {
     const [hNum, mNum] = hhmm.split(":").map(Number);
     return { hour: hNum, minute: mNum };
@@ -43,7 +46,9 @@ export interface CalendarPopoverOptions {
   onClose: () => void;
 }
 
-export function createCalendarPopover(opts: CalendarPopoverOptions): HTMLElement {
+export function createCalendarPopover(
+  opts: CalendarPopoverOptions,
+): HTMLElement {
   const initial = parseIsoParts(opts.initialDate);
   let viewYear = initial.year;
   let viewMonth = initial.month;
@@ -210,12 +215,16 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     class: "tasks-picker-popover tasks-clock-popover",
     role: "dialog",
     "aria-modal": "true",
-    "aria-label": opts.mode === "preset" ? "Criar horário predefinido" : "Relógio para escolher horário",
+    "aria-label":
+      opts.mode === "preset"
+        ? "Criar horário predefinido"
+        : "Relógio para escolher horário",
   });
 
   const headTitle = h("span", {
     class: "tasks-picker-title",
-    text: opts.mode === "preset" ? "Novo horário predefinido" : "Escolher horário",
+    text:
+      opts.mode === "preset" ? "Novo horário predefinido" : "Escolher horário",
   });
 
   const closeBtn = h(
@@ -298,20 +307,29 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     const handX = DIAL_CENTER + Math.cos(angleRad) * DIAL_RADIUS;
     const handY = DIAL_CENTER + Math.sin(angleRad) * DIAL_RADIUS;
 
-    const handLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    const handLine = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "line",
+    );
     handLine.setAttribute("x1", String(DIAL_CENTER));
     handLine.setAttribute("y1", String(DIAL_CENTER));
     handLine.setAttribute("x2", handX.toFixed(1));
     handLine.setAttribute("y2", handY.toFixed(1));
     handLine.setAttribute("class", "tasks-clock-hand");
 
-    const centerDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    const centerDot = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "circle",
+    );
     centerDot.setAttribute("cx", String(DIAL_CENTER));
     centerDot.setAttribute("cy", String(DIAL_CENTER));
     centerDot.setAttribute("r", "4");
     centerDot.setAttribute("class", "tasks-clock-center-dot");
 
-    const tipDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    const tipDot = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "circle",
+    );
     tipDot.setAttribute("cx", handX.toFixed(1));
     tipDot.setAttribute("cy", handY.toFixed(1));
     tipDot.setAttribute("r", "16");
@@ -322,8 +340,10 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
 
     for (let i = 0; i < 12; i++) {
       const slotRad = ((i * 30 - 90) * Math.PI) / 180;
-      const xPct = ((DIAL_CENTER + Math.cos(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
-      const yPct = ((DIAL_CENTER + Math.sin(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
+      const xPct =
+        ((DIAL_CENTER + Math.cos(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
+      const yPct =
+        ((DIAL_CENTER + Math.sin(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
 
       if (step === "hour") {
         const valHour = period === "am" ? i : i + 12;
@@ -393,7 +413,12 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       list.append(pill);
     }
     if (presetList.length === 0) {
-      list.append(h("span", { class: "tasks-privacy-caption", text: "Nenhum atalho salvo." }));
+      list.append(
+        h("span", {
+          class: "tasks-privacy-caption",
+          text: "Nenhum atalho salvo.",
+        }),
+      );
     }
     presetsWrap.append(list);
   }

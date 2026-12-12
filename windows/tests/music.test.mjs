@@ -6,7 +6,15 @@ import assert from "node:assert/strict";
 import { sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  IDLE_MUSIC, Music, PLAYER_ID, currentCover, currentLineIndex, lyricWindow, lyricsKey, musicPosition, popAllowed,
+  IDLE_MUSIC,
+  Music,
+  PLAYER_ID,
+  currentCover,
+  currentLineIndex,
+  lyricWindow,
+  lyricsKey,
+  musicPosition,
+  popAllowed,
   withMusicPlaying,
 } from "../src/core/music.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
@@ -38,7 +46,10 @@ test("sem letra, nenhuma linha está em cena", () => {
 });
 
 test("a janela da letra dá a linha atual e a próxima com texto, pulando pausas", () => {
-  assert.deepEqual(lyricWindow(LINES, 11), { current: "segunda", next: "quarta" });
+  assert.deepEqual(lyricWindow(LINES, 11), {
+    current: "segunda",
+    next: "quarta",
+  });
   assert.deepEqual(lyricWindow(LINES, 17), { current: "", next: "quarta" });
   assert.deepEqual(lyricWindow(LINES, 25), { current: "quarta", next: "" });
   // Antes da primeira linha: nada em cena, e a primeira é a próxima.
@@ -47,7 +58,14 @@ test("a janela da letra dá a linha atual e a próxima com texto, pulando pausas
 });
 
 test("a posição anda desde o aviso do Windows só enquanto toca e para no fim da faixa", () => {
-  const s = { ...IDLE_MUSIC, running: true, duration: 100, position: 40, positionAt: 1_000_000, playing: true };
+  const s = {
+    ...IDLE_MUSIC,
+    running: true,
+    duration: 100,
+    position: 40,
+    positionAt: 1_000_000,
+    playing: true,
+  };
   assert.equal(musicPosition(s, 1_000_000), 40);
   assert.equal(musicPosition(s, 1_005_000), 45);
   assert.equal(musicPosition(s, 1_200_000), 100);
@@ -57,9 +75,19 @@ test("a posição anda desde o aviso do Windows só enquanto toca e para no fim 
 });
 
 test("tocar/pausar congela e religa o relógio onde ele está", () => {
-  const s = { ...IDLE_MUSIC, running: true, duration: 100, position: 10, positionAt: 0, playing: true };
+  const s = {
+    ...IDLE_MUSIC,
+    running: true,
+    duration: 100,
+    position: 10,
+    positionAt: 0,
+    playing: true,
+  };
   const paused = withMusicPlaying(s, false, 5_000);
-  assert.deepEqual([paused.playing, paused.position, paused.positionAt], [false, 15, 5_000]);
+  assert.deepEqual(
+    [paused.playing, paused.position, paused.positionAt],
+    [false, 15, 5_000],
+  );
   assert.equal(musicPosition(paused, 60_000), 15);
   const again = withMusicPlaying(paused, true, 60_000);
   assert.equal(musicPosition(again, 62_000), 17);
@@ -67,15 +95,28 @@ test("tocar/pausar congela e religa o relógio onde ele está", () => {
 });
 
 test("a chave da letra ignora caixa e espaços e muda com a faixa", () => {
-  const a = { ...IDLE_MUSIC, artist: " Artista ", title: "Faixa", duration: 200.2 };
-  const b = { ...IDLE_MUSIC, artist: "artista", title: "FAIXA ", duration: 199.8 };
+  const a = {
+    ...IDLE_MUSIC,
+    artist: " Artista ",
+    title: "Faixa",
+    duration: 200.2,
+  };
+  const b = {
+    ...IDLE_MUSIC,
+    artist: "artista",
+    title: "FAIXA ",
+    duration: 199.8,
+  };
   assert.equal(lyricsKey(a), lyricsKey(b));
   assert.notEqual(lyricsKey(a), lyricsKey({ ...a, title: "Outra" }));
 });
 
 test("a capa só vale para a faixa a que pertence", () => {
   Music.artwork = { artKey: "k1", dataUrl: "data:image/png;base64,AA" };
-  assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "k1" }), "data:image/png;base64,AA");
+  assert.equal(
+    currentCover({ ...IDLE_MUSIC, artKey: "k1" }),
+    "data:image/png;base64,AA",
+  );
   assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "k2" }), null);
   assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "" }), null);
   Music.artwork = null;
@@ -90,7 +131,17 @@ test("só avisos importantes: permissões e perguntas passam; o que abre sozinho
   assert.equal(popAllowed(true, "question"), true);
   assert.equal(popAllowed(true, "overview"), true);
   assert.equal(popAllowed(true, "prompt"), true);
-  for (const view of ["finished", "error", "confused", "update", "recap", "whatsNew", "taskReminder", "mail", "note"]) {
+  for (const view of [
+    "finished",
+    "error",
+    "confused",
+    "update",
+    "recap",
+    "whatsNew",
+    "taskReminder",
+    "mail",
+    "note",
+  ]) {
     assert.equal(popAllowed(true, view), false, view);
   }
   // Revelar o compacto sozinho (null) também espera.
@@ -142,7 +193,11 @@ const playingMusic = (over = {}) => ({
 beforeEach(() => {
   resetCalls();
   State.os = "windows";
-  State.settings = { ...DEFAULT_SETTINGS, activeIntegrations: [PLAYER_ID], showLyrics: true };
+  State.settings = {
+    ...DEFAULT_SETTINGS,
+    activeIntegrations: [PLAYER_ID],
+    showLyrics: true,
+  };
   State.tasks = [];
   State.focusId = null;
   State.mode = "hidden";
@@ -162,7 +217,10 @@ test("buildMusicCard alterna entre ocioso e tocando, com controles otimistas e d
   card.sync();
   assert.ok(card.el.textContent.includes("Tempo Perdido"));
   assert.ok(card.el.textContent.includes("Legião Urbana · VLC"));
-  assert.ok(card.el.textContent.includes("0:10") && card.el.textContent.includes("-1:30"));
+  assert.ok(
+    card.el.textContent.includes("0:10") &&
+      card.el.textContent.includes("-1:30"),
+  );
 
   const [prev, play, next] = card.el.querySelector("np-buttons").children;
   assert.equal(prev.getAttribute("title"), "Anterior");
@@ -217,7 +275,14 @@ test("buildMusicCard: arrastar a barra atualiza tempo e letra ao vivo e envia se
   const elapsed = card.el.querySelector("np-time.elapsed");
   const remaining = card.el.querySelector("np-time.remaining");
   const lyric = card.el.querySelector("np-lyric");
-  bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 10, right: 200, bottom: 10 });
+  bar.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 200,
+    height: 10,
+    right: 200,
+    bottom: 10,
+  });
 
   // Arrasta para 25% (10 s → "segunda") e depois 50% (20 s → "quarta").
   bar.fire("pointerdown", { button: 0, clientX: 50, pointerId: 1 });
@@ -234,7 +299,9 @@ test("buildMusicCard: arrastar a barra atualiza tempo e letra ao vivo e envia se
   const before = sent("music_control").length;
   bar.fire("pointerup", { clientX: 100 });
   assert.equal(bar.classList.contains("active"), false);
-  assert.deepEqual(sent("music_control").slice(before), [{ action: "seek", value: 20 }]);
+  assert.deepEqual(sent("music_control").slice(before), [
+    { action: "seek", value: 20 },
+  ]);
   assert.equal(Music.state.position, 20);
 
   // Sem duração, a barra fica desabilitada e não faz seek.
@@ -250,7 +317,12 @@ test("buildMusicCard: timer de 500 ms só roda visível e limpa ao pausar, escon
   const timers = stubTimers();
   const card = buildMusicCard();
   try {
-    Music.state = playingMusic({ playing: true, duration: 100, position: 10, positionAt: Date.now() });
+    Music.state = playingMusic({
+      playing: true,
+      duration: 100,
+      position: 10,
+      positionAt: Date.now(),
+    });
     State.mode = "expanded";
     State.view = "overview";
     State.setFocus(PLAYER_ID);

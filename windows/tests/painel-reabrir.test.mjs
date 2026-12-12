@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 const dom = installFakeDom();
 globalThis.HTMLElement ??= class {};
@@ -36,13 +39,18 @@ test("fechar e reabrir o painel em 300 ms termina com a janela grande", async ()
   const defaultInvoke = internals.invoke;
   const log = [];
   let expands = 0;
-  internals.metadata = { currentWindow: { label: "main" }, currentWebview: { label: "main" } };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
   // A 1ª abertura responde na hora; a reabertura só responde 600 ms depois (setTimeout falso).
   internals.invoke = (cmd) => {
     if (cmd === "painel_expandir") {
       log.push(cmd);
       const demora = expands++ === 0 ? 0 : 600;
-      return new Promise((resolve) => setTimeout(() => resolve({ width: 900, height: 600 }), demora));
+      return new Promise((resolve) =>
+        setTimeout(() => resolve({ width: 900, height: 600 }), demora),
+      );
     }
     if (cmd === "painel_recolher") log.push(cmd);
     return Promise.resolve(null);
@@ -74,7 +82,11 @@ test("fechar e reabrir o painel em 300 ms termina com a janela grande", async ()
     await flush();
 
     assert.equal(State.view, "painel");
-    assert.equal(log.at(-1), "painel_expandir", `a janela tem de terminar grande, mas o log foi ${log.join(",")}`);
+    assert.equal(
+      log.at(-1),
+      "painel_expandir",
+      `a janela tem de terminar grande, mas o log foi ${log.join(",")}`,
+    );
     assert.equal(log.filter((c) => c === "painel_recolher").length, 0);
   } finally {
     mock.timers.reset();

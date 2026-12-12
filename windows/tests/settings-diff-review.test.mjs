@@ -15,7 +15,9 @@ document.documentElement = { dir: "ltr", lang: "en", dataset: {} };
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { h } = await import("../src/views/dom.ts");
-const { errorText, reviewDiffChange } = await import("../src/settings/parts.ts");
+const { errorText, reviewDiffChange } = await import(
+  "../src/settings/parts.ts"
+);
 
 beforeEach(() => {
   setLanguage("en");
@@ -46,7 +48,9 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
       throw new Error("settings.json is malformed");
     },
     apply: async () => "",
-    onCancel: () => { cancelled += 1; },
+    onCancel: () => {
+      cancelled += 1;
+    },
     onApplied: () => {},
     backupText: (b) => b,
     confirmLabel: "Back up and write",
@@ -57,7 +61,9 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
   assert.ok(notice);
   assert.equal(notice.textContent, "settings.json is malformed");
 
-  const backBtn = container.find("button").find((b) => b.textContent === "Back");
+  const backBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back");
   assert.ok(backBtn);
   backBtn.fire("click");
   assert.equal(cancelled, 1);
@@ -74,7 +80,9 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
       throw new Error("unreadable ~/.gemini/settings.json");
     },
     apply: async () => "",
-    onCancel: () => { geminiCancelled += 1; },
+    onCancel: () => {
+      geminiCancelled += 1;
+    },
     onApplied: () => {},
     backupText: (b) => b,
     confirmLabel: "Back up and write",
@@ -84,7 +92,10 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
   });
 
   assert.equal(clearedDuringPreview, true);
-  assert.equal(box.querySelector(".notice.err")?.textContent, "unreadable ~/.gemini/settings.json");
+  assert.equal(
+    box.querySelector(".notice.err")?.textContent,
+    "unreadable ~/.gemini/settings.json",
+  );
   const cancelBtn = box.find("button").find((b) => b.textContent === "Cancel");
   assert.ok(cancelBtn);
   cancelBtn.fire("click");
@@ -124,7 +135,9 @@ test("reviewDiffChange renders diff preview and cancels without applying", async
       applied += 1;
       return "";
     },
-    onCancel: () => { cancelled += 1; },
+    onCancel: () => {
+      cancelled += 1;
+    },
     onApplied: () => {},
     hint: "Review exact change",
     backupText: (b) => `Backup -> ${b}`,
@@ -138,13 +151,20 @@ test("reviewDiffChange renders diff preview and cancels without applying", async
   assert.equal(diff.find(".ctx").length, 1);
   assert.equal(diff.find(".del").length, 1);
   assert.equal(diff.find(".add").length, 1);
-  assert.equal(container.find(".path")[0]?.textContent, "Backup -> /tmp/settings.json.bak");
+  assert.equal(
+    container.find(".path")[0]?.textContent,
+    "Backup -> /tmp/settings.json.bak",
+  );
 
-  const confirmBtn = container.find("button").find((b) => b.textContent === "Back up and remove");
+  const confirmBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back up and remove");
   assert.ok(confirmBtn);
   assert.equal(confirmBtn.className, "danger");
 
-  const cancelBtn = container.find("button").find((b) => b.textContent === "Cancel");
+  const cancelBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Cancel");
   assert.ok(cancelBtn);
   cancelBtn.fire("click");
   assert.equal(cancelled, 1);
@@ -171,7 +191,9 @@ test("reviewDiffChange applies with fingerprint, shows notice, and refreshes aft
       });
     },
     onCancel: () => {},
-    onApplied: () => { onAppliedCalls += 1; },
+    onApplied: () => {
+      onAppliedCalls += 1;
+    },
     hint: "This will update settings.json",
     backupText: (b) => `Backup -> ${b}`,
     confirmLabel: "Back up and write",
@@ -179,7 +201,9 @@ test("reviewDiffChange applies with fingerprint, shows notice, and refreshes aft
     doneText: (backups) => `Done (${backups})`,
   });
 
-  const confirmBtn = container.find("button").find((b) => b.textContent === "Back up and write");
+  const confirmBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
 
@@ -190,7 +214,10 @@ test("reviewDiffChange applies with fingerprint, shows notice, and refreshes aft
   resolveApply("/tmp/settings.json.bak");
   await settle();
 
-  assert.equal(container.querySelector(".notice.ok")?.textContent, "Done (/tmp/settings.json.bak)");
+  assert.equal(
+    container.querySelector(".notice.ok")?.textContent,
+    "Done (/tmp/settings.json.bak)",
+  );
   assert.equal(onAppliedCalls, 0);
 
   mock.timers.tick(2599);
@@ -217,14 +244,18 @@ test("reviewDiffChange applies immediately without notice when doneText is omitt
       return "";
     },
     onCancel: () => {},
-    onApplied: async () => { onAppliedCalls += 1; },
+    onApplied: async () => {
+      onAppliedCalls += 1;
+    },
     backupText: (b) => (b ? `Backup -> ${b}` : "No existing file"),
     confirmLabel: "Back up and write",
     confirmClass: "primary",
   });
 
   assert.equal(container.find(".hint").length, 0);
-  const confirmBtn = container.find("button").find((b) => b.textContent === "Back up and write");
+  const confirmBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await settle();
@@ -253,14 +284,18 @@ test("reviewDiffChange re-enables confirm on apply error, keeps diff, and allows
       return "/tmp/file.bak";
     },
     onCancel: () => {},
-    onApplied: () => { onAppliedCalls += 1; },
+    onApplied: () => {
+      onAppliedCalls += 1;
+    },
     backupText: (b) => b,
     confirmLabel: "Back up and write",
     confirmClass: "primary",
     doneText: (b) => `Saved ${b}`,
   });
 
-  const confirmBtn = container.find("button").find((b) => b.textContent === "Back up and write");
+  const confirmBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
   assert.ok(confirmBtn);
 
   confirmBtn.fire("click");
@@ -268,14 +303,20 @@ test("reviewDiffChange re-enables confirm on apply error, keeps diff, and allows
 
   assert.equal(confirmBtn.disabled, false);
   assert.equal(container.find(".diff").length, 1);
-  assert.equal(container.querySelector(".notice.err")?.textContent, "Could not write: file changed since preview");
+  assert.equal(
+    container.querySelector(".notice.err")?.textContent,
+    "Could not write: file changed since preview",
+  );
 
   // Retry succeeds.
   confirmBtn.fire("click");
   await settle();
 
   assert.equal(attempts, 2);
-  assert.equal(container.querySelector(".notice.ok")?.textContent, "Saved /tmp/file.bak");
+  assert.equal(
+    container.querySelector(".notice.ok")?.textContent,
+    "Saved /tmp/file.bak",
+  );
   mock.timers.tick(2600);
   assert.equal(onAppliedCalls, 1);
 });
@@ -301,11 +342,16 @@ test("reviewDiffChange supports custom formatApplyError", async () => {
     formatApplyError: errorText,
   });
 
-  const confirmBtn = container.find("button").find((b) => b.textContent === "Back up and write");
+  const confirmBtn = container
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await settle();
 
   assert.equal(confirmBtn.disabled, false);
-  assert.equal(container.querySelector(".notice.err")?.textContent, "disk full");
+  assert.equal(
+    container.querySelector(".notice.err")?.textContent,
+    "disk full",
+  );
 });

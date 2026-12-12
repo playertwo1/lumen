@@ -9,7 +9,10 @@ import { Island } from "./island/island";
 import { IlhaInfo } from "./core/ilha-info";
 import { registerHookHandlers } from "./island/hooks";
 import { registerPhoneLink } from "./island/phone-link";
-import { registerIntegrationHandlers, refreshConfigured } from "./island/integrations";
+import {
+  registerIntegrationHandlers,
+  refreshConfigured,
+} from "./island/integrations";
 import { registerShortcutHandlers } from "./island/shortcuts";
 import { registerVoiceHandlers } from "./island/voice";
 import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
@@ -27,7 +30,14 @@ import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
 import { WhatsNew } from "./whats-new/controller";
-import { PRODUCT_NAME, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t } from "./i18n/i18n";
+import {
+  PRODUCT_NAME,
+  onLanguageChange,
+  resolveLanguage,
+  setLanguage,
+  systemLanguages,
+  t,
+} from "./i18n/i18n";
 
 /** Keeps the Island window title in sync with the active UI language. */
 function updateTitle() {
@@ -59,7 +69,8 @@ async function main() {
 
   const island = new Island(root);
   // The dev previews (dev/*.html) drive the island from the console.
-  if (import.meta.env.DEV) Object.assign(window, { __island: island, __state: State });
+  if (import.meta.env.DEV)
+    Object.assign(window, { __island: island, __state: State });
 
   const boot = await Bridge.boot();
   if (boot) {
@@ -81,8 +92,12 @@ async function main() {
   if (boot && !boot.cursorPoll) island.followPageCursor();
   await island.desktop.init();
 
-  await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) => island.onCursor(x, y));
-  await onEvent<boolean>("pointer-inside", (inside) => island.setPointerInside(inside));
+  await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) =>
+    island.onCursor(x, y),
+  );
+  await onEvent<boolean>("pointer-inside", (inside) =>
+    island.setPointerInside(inside),
+  );
   await onEvent<null>("closed-hover", () => island.wakeFromClosed());
 
   /** Pause has to reach Rust too, or the pollers keep calling out. */
@@ -141,11 +156,15 @@ async function main() {
   const watchRatio = () => {
     window
       .matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
-      .addEventListener?.("change", () => {
-        watchRatio();
-        void checkZoom();
-        island.ensureRunning();
-      }, { once: true });
+      .addEventListener?.(
+        "change",
+        () => {
+          watchRatio();
+          void checkZoom();
+          island.ensureRunning();
+        },
+        { once: true },
+      );
   };
   watchRatio();
 
@@ -154,10 +173,13 @@ async function main() {
     (e) => {
       if (e.ctrlKey) e.preventDefault();
     },
-    { passive: false }
+    { passive: false },
   );
   window.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && (e.key === "+" || e.key === "-" || e.key === "=" || e.key === "0")) {
+    if (
+      e.ctrlKey &&
+      (e.key === "+" || e.key === "-" || e.key === "=" || e.key === "0")
+    ) {
       e.preventDefault();
     }
   });
@@ -249,19 +271,31 @@ async function main() {
   IlhaInfo.headsUp = (event) => island.eventHeadsUp(event);
   window.setTimeout(() => void IlhaInfo.refresh(), 3000);
   void island.refreshTasks();
-  await onEvent<TaskReminderPayload>("task-reminder", (payload) => island.taskReminder(payload));
+  await onEvent<TaskReminderPayload>("task-reminder", (payload) =>
+    island.taskReminder(payload),
+  );
   await onEvent<string>("task-snoozed", () => island.taskSnoozed());
   await onEvent<string>("task-completed", () => island.taskCompleted());
   await onEvent<string>("task-dismiss", (taskId) => island.taskDismiss(taskId));
-  await onEvent<"saved" | "synced" | { state?: string }>("task-sync-state", (payload) => {
-    const rawState = typeof payload === "string" ? payload : payload?.state;
-    const state = rawState === "synced" ? "synced" : "saved";
-    island.taskSyncState(state);
-  });
+  await onEvent<"saved" | "synced" | { state?: string }>(
+    "task-sync-state",
+    (payload) => {
+      const rawState = typeof payload === "string" ? payload : payload?.state;
+      const state = rawState === "synced" ? "synced" : "saved";
+      island.taskSyncState(state);
+    },
+  );
   await onEvent("google-backup-completed", () => island.cloudBackup());
-  await onEvent<{ count?: number; unread?: number }>("mail-inbox-summarized", () => island.mailInboxSummarized());
-  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => State.applyMochiRunState(payload));
-  await onEvent<boolean>("mochi-paused", (on) => State.applyPaused(Boolean(on)));
+  await onEvent<{ count?: number; unread?: number }>(
+    "mail-inbox-summarized",
+    () => island.mailInboxSummarized(),
+  );
+  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) =>
+    State.applyMochiRunState(payload),
+  );
+  await onEvent<boolean>("mochi-paused", (on) =>
+    State.applyPaused(Boolean(on)),
+  );
   registerPlanAlertSink((alert) => island.pushPlanAlert(alert));
   startPlanAlertPolling();
   await onEvent<PlanProvider>("plan-toast-open", (provider) => {
@@ -271,8 +305,19 @@ async function main() {
   await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
     if (State.paused) return;
     // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
-    if (notice.waiting > 0 && notice.others === 0 && (await Falas.cutucarConversa(island, notice.waiting))) return;
-    island.pushCompactNotice(islandText(notice), "#38BDF8", null, 9000, notice.waiting > 0);
+    if (
+      notice.waiting > 0 &&
+      notice.others === 0 &&
+      (await Falas.cutucarConversa(island, notice.waiting))
+    )
+      return;
+    island.pushCompactNotice(
+      islandText(notice),
+      "#38BDF8",
+      null,
+      9000,
+      notice.waiting > 0,
+    );
   });
 
   island.launch();

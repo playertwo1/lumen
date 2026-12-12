@@ -25,19 +25,60 @@ const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
 
 const TODAY = new Date();
-const at = (days, hour = 10, minute = 0) => new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() - days, hour, minute).getTime();
-const msg = (id, date, over = {}) => ({ id, chat: "c", sender: "s1", senderName: "Carla Sintetica", text: `texto ${id}`, media: { kind: "none" }, date, fromMe: false, mentionsMe: false, ...over });
-const row = (id, name, lastActivity, over = {}) => ({ id, name, isGroup: false, lastActivity, unread: 0, last: null, ...over });
+const at = (days, hour = 10, minute = 0) =>
+  new Date(
+    TODAY.getFullYear(),
+    TODAY.getMonth(),
+    TODAY.getDate() - days,
+    hour,
+    minute,
+  ).getTime();
+const msg = (id, date, over = {}) => ({
+  id,
+  chat: "c",
+  sender: "s1",
+  senderName: "Carla Sintetica",
+  text: `texto ${id}`,
+  media: { kind: "none" },
+  date,
+  fromMe: false,
+  mentionsMe: false,
+  ...over,
+});
+const row = (id, name, lastActivity, over = {}) => ({
+  id,
+  name,
+  isGroup: false,
+  lastActivity,
+  unread: 0,
+  last: null,
+  ...over,
+});
 
 const mounted = [];
 function mount() {
-  const painel = buildPainel({ closePainel() {}, decide() {}, showCardFor() {} });
+  const painel = buildPainel({
+    closePainel() {},
+    decide() {},
+    showCardFor() {},
+  });
   mounted.push(painel);
   return { painel, page: painel.el };
 }
-const button = (page, label) => page.find("button").find((b) => b.textContent === label);
+const button = (page, label) =>
+  page.find("button").find((b) => b.textContent === label);
 const flashText = (page) => page.find(".pn-flash")[0]?.textContent ?? "";
-const waView = (conversations, over = {}) => ({ on: true, link: { state: "connected" }, conversations, unread: 0, sending: false, sendError: null, down: false, silencedUntil: 0, ...over });
+const waView = (conversations, over = {}) => ({
+  on: true,
+  link: { state: "connected" },
+  conversations,
+  unread: 0,
+  sending: false,
+  sendError: null,
+  down: false,
+  silencedUntil: 0,
+  ...over,
+});
 
 function setup(t, handlers = {}) {
   const before = WhatsApp.view;
@@ -50,7 +91,8 @@ function setup(t, handlers = {}) {
     if (cmd.startsWith("plugin:")) return undefined;
     sent.push([cmd, args]);
     if (handlers[cmd]) return handlers[cmd](args);
-    if (cmd === "painel_board") return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
     if (cmd === "painel_mail_state") return "ok";
     return undefined;
   };
@@ -66,10 +108,16 @@ function setup(t, handlers = {}) {
   return sent;
 }
 
-const sentOf = (sent, cmd) => sent.filter(([name]) => name === cmd).map(([, args]) => args);
+const sentOf = (sent, cmd) =>
+  sent.filter(([name]) => name === cmd).map(([, args]) => args);
 
 const ANA = "5500000000001@s.whatsapp.net";
-const CHATS = [row(ANA, "Ana Sintetica", at(0, 9), { unread: 1, last: msg("l1", at(0, 9), { text: "Chego às 18h?" }) })];
+const CHATS = [
+  row(ANA, "Ana Sintetica", at(0, 9), {
+    unread: 1,
+    last: msg("l1", at(0, 9), { text: "Chego às 18h?" }),
+  }),
+];
 
 test("a barra Não perturbe aparece desligada, e ao abrir mostra as quatro durações", async (t) => {
   setup(t, { painel_wa_chats: () => CHATS });
@@ -83,8 +131,12 @@ test("a barra Não perturbe aparece desligada, e ao abrir mostra as quatro dura�
   assert.equal(button(page, "Desligar"), undefined, "desligado: sem Desligar");
   toggle.fire("click");
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  for (const label of ["1 hora", "8 horas", "Até amanhã", "Até eu reativar"]) assert.ok(button(page, label), label);
-  assert.match(page.textContent, /As mensagens continuam chegando e ficam como não lidas; nada toca nem aparece na ilha até o fim\./);
+  for (const label of ["1 hora", "8 horas", "Até amanhã", "Até eu reativar"])
+    assert.ok(button(page, label), label);
+  assert.match(
+    page.textContent,
+    /As mensagens continuam chegando e ficam como não lidas; nada toca nem aparece na ilha até o fim\./,
+  );
 });
 
 test("sem conversa nenhuma a barra Não perturbe continua à vista", async (t) => {
@@ -108,7 +160,10 @@ test("escolher 1 hora envia o silêncio até daqui a uma hora, avisa e o Desfaze
   const [args] = sentOf(sent, "whatsapp_set_silence");
   assert.ok(args, "o comando de silêncio saiu");
   assert.ok(args.until > before, "até um horário no futuro");
-  assert.ok(Math.abs(args.until - (before + 60 * 60 * 1000)) < 5000, "uma hora");
+  assert.ok(
+    Math.abs(args.until - (before + 60 * 60 * 1000)) < 5000,
+    "uma hora",
+  );
   assert.match(flashText(page), /Não perturbe ligado\./);
   assert.ok(button(page, "Desfazer"), "o aviso traz o Desfazer");
   button(page, "Desfazer").fire("click");
@@ -117,20 +172,31 @@ test("escolher 1 hora envia o silêncio até daqui a uma hora, avisa e o Desfaze
 
 test("com o silêncio ligado a barra mostra até quando, e o Desligar envia até 0", async (t) => {
   const sent = setup(t, { painel_wa_chats: () => CHATS });
-  WhatsApp.view = waView([], { silencedUntil: Date.now() + 2 * 60 * 60 * 1000 });
+  WhatsApp.view = waView([], {
+    silencedUntil: Date.now() + 2 * 60 * 60 * 1000,
+  });
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
   assert.match(page.textContent, /Silenciado até \d{2}:\d{2}/);
-  assert.equal(button(page, "Não perturbe"), undefined, "ligado: no lugar do botão, o rótulo");
+  assert.equal(
+    button(page, "Não perturbe"),
+    undefined,
+    "ligado: no lugar do botão, o rótulo",
+  );
   button(page, "Desligar").fire("click");
   assert.deepEqual(sentOf(sent, "whatsapp_set_silence").at(-1), { until: 0 });
   assert.match(flashText(page), /Não perturbe desligado\./);
 });
 
 test("com uma conversa silenciada aparece Silenciadas (1) e Reativar a devolve pelo id", async (t) => {
-  const IGNORED = [{ id: "5500000000003@s.whatsapp.net", name: "Pessoa Teste" }];
-  const sent = setup(t, { painel_wa_chats: () => CHATS, whatsapp_ignored: () => IGNORED });
+  const IGNORED = [
+    { id: "5500000000003@s.whatsapp.net", name: "Pessoa Teste" },
+  ];
+  const sent = setup(t, {
+    painel_wa_chats: () => CHATS,
+    whatsapp_ignored: () => IGNORED,
+  });
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
@@ -143,9 +209,14 @@ test("com uma conversa silenciada aparece Silenciadas (1) e Reativar a devolve p
   assert.match(page.textContent, /Pessoa Teste/);
   button(page, "Reativar").fire("click");
   await flush();
-  assert.deepEqual(sentOf(sent, "whatsapp_unignore"), [{ chat: "5500000000003@s.whatsapp.net" }]);
+  assert.deepEqual(sentOf(sent, "whatsapp_unignore"), [
+    { chat: "5500000000003@s.whatsapp.net" },
+  ]);
   assert.match(flashText(page), /Conversa reativada\./);
-  assert.ok(sentOf(sent, "whatsapp_ignored").length >= 2, "a lista das silenciadas é lida de novo");
+  assert.ok(
+    sentOf(sent, "whatsapp_ignored").length >= 2,
+    "a lista das silenciadas é lida de novo",
+  );
 });
 
 test("com whatsapp_ignored devolvendo null nada quebra: sem o bloco de silenciadas, a barra e a lista continuam", async (t) => {
@@ -164,7 +235,12 @@ test("Silenciar conversa pede a confirmação, e o aviso desfaz pelo whatsapp_un
   const thread = [msg("a1", at(0, 9), { text: "Oi" })];
   const sent = setup(t, {
     painel_wa_chats: () => CHATS,
-    painel_wa_conversation: ({ chat }) => ({ id: chat, name: "Ana Sintetica", isGroup: false, messages: thread }),
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: "Ana Sintetica",
+      isGroup: false,
+      messages: thread,
+    }),
   });
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
@@ -174,11 +250,18 @@ test("Silenciar conversa pede a confirmação, e o aviso desfaz pelo whatsapp_un
   // O primeiro clique só arma (o rótulo passa a "Confirmar: silenciar"); o segundo, no mesmo botão, confirma.
   const ignore = button(page, "Silenciar conversa");
   ignore.fire("click");
-  assert.equal(sentOf(sent, "whatsapp_ignore").length, 0, "o primeiro clique só arma");
+  assert.equal(
+    sentOf(sent, "whatsapp_ignore").length,
+    0,
+    "o primeiro clique só arma",
+  );
   ignore.fire("click");
   await flush();
   assert.deepEqual(sentOf(sent, "whatsapp_ignore"), [{ chat: ANA }]);
-  assert.match(flashText(page), /Conversa silenciada: não aparece nem avisa mais\./);
+  assert.match(
+    flashText(page),
+    /Conversa silenciada: não aparece nem avisa mais\./,
+  );
   button(page, "Desfazer").fire("click");
   await flush();
   assert.deepEqual(sentOf(sent, "whatsapp_unignore"), [{ chat: ANA }]);

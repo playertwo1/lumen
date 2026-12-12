@@ -8,38 +8,81 @@ import { reviewDiffChange, statusDot } from "./parts";
 import { t } from "../i18n/i18n";
 
 const TEXT = {
-  get title() { return t("Local MCP tools (Lumen)"); },
-  get intro() {
-    return t("Expose Lumen tools to your local CLIs over an authenticated loopback MCP bridge. Preview the exact diff and backup path before anything is written.");
+  get title() {
+    return t("Local MCP tools (Lumen)");
   },
-  get none() { return t("Coucou could not check local MCP registrations."); },
-  get registered() { return t("Registered"); },
-  get outdated() { return t("Registered with another path"); },
-  get cliFound() { return t("CLI found — ready to register"); },
-  get cliNotFound() { return t("CLI not detected — config will be prepared anyway"); },
-  get install() { return t("Install…"); },
-  get update() { return t("Update…"); },
-  get reinstall() { return t("Reinstall…"); },
-  get remove() { return t("Remove…"); },
-  get relayMissing() { return t("The relay isn't installed yet. Restart Coucou."); },
-  previewInstall: (name: string) => t("This is exactly what changes for {name}. Nothing else is touched.", { name }),
-  get previewRemove() { return t("This removes Coucou's entries only. Everything else stays."); },
-  backup: (to: string) => (to ? t("Backup → {path}", { path: to }) : t("No existing file — nothing to back up.")),
-  get confirmInstall() { return t("Back up and write"); },
-  get confirmRemove() { return t("Back up and remove"); },
-  done: (backups: string) => (
+  get intro() {
+    return t(
+      "Expose Lumen tools to your local CLIs over an authenticated loopback MCP bridge. Preview the exact diff and backup path before anything is written.",
+    );
+  },
+  get none() {
+    return t("Coucou could not check local MCP registrations.");
+  },
+  get registered() {
+    return t("Registered");
+  },
+  get outdated() {
+    return t("Registered with another path");
+  },
+  get cliFound() {
+    return t("CLI found — ready to register");
+  },
+  get cliNotFound() {
+    return t("CLI not detected — config will be prepared anyway");
+  },
+  get install() {
+    return t("Install…");
+  },
+  get update() {
+    return t("Update…");
+  },
+  get reinstall() {
+    return t("Reinstall…");
+  },
+  get remove() {
+    return t("Remove…");
+  },
+  get relayMissing() {
+    return t("The relay isn't installed yet. Restart Coucou.");
+  },
+  previewInstall: (name: string) =>
+    t("This is exactly what changes for {name}. Nothing else is touched.", {
+      name,
+    }),
+  get previewRemove() {
+    return t("This removes Coucou's entries only. Everything else stays.");
+  },
+  backup: (to: string) =>
+    to
+      ? t("Backup → {path}", { path: to })
+      : t("No existing file — nothing to back up."),
+  get confirmInstall() {
+    return t("Back up and write");
+  },
+  get confirmRemove() {
+    return t("Back up and remove");
+  },
+  done: (backups: string) =>
     backups
-      ? t("Done. Previous version saved as {paths}.", { paths: backups.split("\n").join(", ") })
-      : t("Done.")
-  ),
+      ? t("Done. Previous version saved as {paths}.", {
+          paths: backups.split("\n").join(", "),
+        })
+      : t("Done."),
 };
 
-export function mcpSection(list: McpAgentStatus[] | null, hookReady = true): HTMLElement {
-  const blocks = h("div", { style: "display:flex;flex-direction:column;gap:14px" });
+export function mcpSection(
+  list: McpAgentStatus[] | null,
+  hookReady = true,
+): HTMLElement {
+  const blocks = h("div", {
+    style: "display:flex;flex-direction:column;gap:14px",
+  });
   if (!list || list.length === 0) {
     blocks.append(h("div", { class: "hint", text: TEXT.none }));
   }
-  for (const status of list ?? []) blocks.append(mcpAgentBlock(status, hookReady));
+  for (const status of list ?? [])
+    blocks.append(mcpAgentBlock(status, hookReady));
   return h(
     "section",
     {},
@@ -49,14 +92,26 @@ export function mcpSection(list: McpAgentStatus[] | null, hookReady = true): HTM
   );
 }
 
-function mcpAgentBlock(initial: McpAgentStatus, hookReady: boolean): HTMLElement {
+function mcpAgentBlock(
+  initial: McpAgentStatus,
+  hookReady: boolean,
+): HTMLElement {
   let status = initial;
   const head = h("div", { class: "row" });
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
-  const block = h("div", { style: "display:flex;flex-direction:column;gap:8px" }, head, body);
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
+  const block = h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:8px" },
+    head,
+    body,
+  );
 
   async function refresh() {
-    const fresh = (await MochiBridge.mcpStatus().catch(() => null))?.find((a) => a.id === status.id);
+    const fresh = (await MochiBridge.mcpStatus().catch(() => null))?.find(
+      (a) => a.id === status.id,
+    );
     if (fresh) status = fresh;
     draw();
   }
@@ -112,7 +167,8 @@ function mcpAgentBlock(initial: McpAgentStatus, hookReady: boolean): HTMLElement
     return reviewDiffChange({
       container: body,
       preview: () => MochiBridge.mcpPreview(status.id, install),
-      apply: (fingerprint) => MochiBridge.mcpApply(status.id, install, fingerprint),
+      apply: (fingerprint) =>
+        MochiBridge.mcpApply(status.id, install, fingerprint),
       onCancel: draw,
       onApplied: () => void refresh(),
       hint: install ? TEXT.previewInstall(status.name) : TEXT.previewRemove,

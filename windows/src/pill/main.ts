@@ -7,11 +7,23 @@
 
 import "./pill.css";
 import { Bridge, onEvent } from "../core/bridge";
-import { CommandButtons, FlowBridge, clock, type CommandButton, type PillState } from "../core/flow";
+import {
+  CommandButtons,
+  FlowBridge,
+  clock,
+  type CommandButton,
+  type PillState,
+} from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
-import { PRODUCT_NAME, resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
+import {
+  PRODUCT_NAME,
+  resolveLanguage,
+  setLanguage,
+  systemLanguages,
+  t,
+} from "../i18n/i18n";
 import { icon as svgIcon, keyLabel } from "../hub/ui";
 import { decorativeCanvas } from "../views/dom";
 import { livePreviewCard } from "./live-preview";
@@ -23,8 +35,18 @@ const RESTING_THICKNESS = 8;
 const OPEN_THICKNESS = 34;
 const BANDS = 9;
 
-let state: PillState = { phase: "idle", edge: "bottom", key: "right_ctrl", noteStartedAt: null, announcement: null, enabled: false, voice: null };
-let platform: "windows" | "linux" = navigator.userAgent.includes("Windows") ? "windows" : "linux";
+let state: PillState = {
+  phase: "idle",
+  edge: "bottom",
+  key: "right_ctrl",
+  noteStartedAt: null,
+  announcement: null,
+  enabled: false,
+  voice: null,
+};
+let platform: "windows" | "linux" = navigator.userAgent.includes("Windows")
+  ? "windows"
+  : "linux";
 let hovered = false;
 /** The toolbar shows the command buttons instead of the dictation ones (M2b). */
 let commandsOpen = false;
@@ -37,7 +59,11 @@ const target = new Array<number>(BANDS).fill(0);
 
 const root = document.getElementById("pill")!;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls = "",
+  text = "",
+): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text) e.textContent = text;
@@ -60,7 +86,15 @@ function mochiSlot(): HTMLElement {
 
 // ── Looks ─────────────────────────────────────────────────────────────────────
 
-type Look = "resting" | "toolbar" | "commands" | "note" | "live" | "handsFree" | "message" | "voice";
+type Look =
+  | "resting"
+  | "toolbar"
+  | "commands"
+  | "note"
+  | "live"
+  | "handsFree"
+  | "message"
+  | "voice";
 
 function look(): Look {
   switch (state.phase) {
@@ -103,7 +137,9 @@ function measure(text: string): number {
 }
 
 function openLength(l: Look): number {
-  const hours = state.noteStartedAt ? Date.now() - state.noteStartedAt >= 3_600_000 : false;
+  const hours = state.noteStartedAt
+    ? Date.now() - state.noteStartedAt >= 3_600_000
+    : false;
   switch (l) {
     // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 3: 150).
     case "toolbar":
@@ -123,8 +159,18 @@ function openLength(l: Look): number {
   }
 }
 
-function pillButton(icon: string, tip: string, action: () => void, opts: { small?: boolean; filled?: boolean } = {}): HTMLElement {
-  const b = el("button", ["pbtn", opts.small ? "small" : "", opts.filled ? "filled" : ""].filter(Boolean).join(" "));
+function pillButton(
+  icon: string,
+  tip: string,
+  action: () => void,
+  opts: { small?: boolean; filled?: boolean } = {},
+): HTMLElement {
+  const b = el(
+    "button",
+    ["pbtn", opts.small ? "small" : "", opts.filled ? "filled" : ""]
+      .filter(Boolean)
+      .join(" "),
+  );
   b.append(svgIcon(icon));
   b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -146,14 +192,18 @@ function pillButton(icon: string, tip: string, action: () => void, opts: { small
 
 /** A command button: still hoverable when off, so its tip can say why. */
 function commandButton(b: CommandButton): HTMLElement {
-  const btn = pillButton(b.icon, b.available ? t(b.label) : `${t(b.label)} · ${b.reason ?? ""}`, () => {
-    if (!b.available || btn.classList.contains("busy")) return;
-    btn.classList.add("busy");
-    void CommandButtons.run(b.id).then((r) => {
-      btn.classList.remove("busy");
-      flash(r ? r.text : t("Commands"));
-    });
-  });
+  const btn = pillButton(
+    b.icon,
+    b.available ? t(b.label) : `${t(b.label)} · ${b.reason ?? ""}`,
+    () => {
+      if (!b.available || btn.classList.contains("busy")) return;
+      btn.classList.add("busy");
+      void CommandButtons.run(b.id).then((r) => {
+        btn.classList.remove("busy");
+        flash(r ? r.text : t("Commands"));
+      });
+    },
+  );
   btn.classList.toggle("off", !b.available);
   btn.setAttribute("aria-disabled", String(!b.available));
   btn.setAttribute("aria-label", t(b.label));
@@ -192,7 +242,9 @@ for (let i = 0; i < BANDS; i++) barsEl.append(el("i"));
 function noteClock(): HTMLElement {
   const span = el("span", "clock");
   span.dataset.clock = "1";
-  span.textContent = clock((Date.now() - (state.noteStartedAt ?? Date.now())) / 1000);
+  span.textContent = clock(
+    (Date.now() - (state.noteStartedAt ?? Date.now())) / 1000,
+  );
   return span;
 }
 
@@ -206,9 +258,21 @@ function content(l: Look): HTMLElement {
       m.style.margin = vertical() ? "0 0 5px" : "0 5px 0 0";
       c.append(
         m,
-        pillButton("mic", t("Dictate · {0}", { 0: key }), () => void FlowBridge.pillAction("dictate")),
-        pillButton("record", t("Record a call"), () => void FlowBridge.pillAction("note")),
-        pillButton("window", t("Open Coucou"), () => void FlowBridge.pillAction("hub")),
+        pillButton(
+          "mic",
+          t("Dictate · {0}", { 0: key }),
+          () => void FlowBridge.pillAction("dictate"),
+        ),
+        pillButton(
+          "record",
+          t("Record a call"),
+          () => void FlowBridge.pillAction("note"),
+        ),
+        pillButton(
+          "window",
+          t("Open Coucou"),
+          () => void FlowBridge.pillAction("hub"),
+        ),
         pillButton("bolt", t("Commands"), () => void openCommands()),
       );
       break;
@@ -217,22 +281,40 @@ function content(l: Look): HTMLElement {
       c.style.gap = "4px";
       const m = mochiSlot();
       m.style.margin = vertical() ? "0 0 5px" : "0 5px 0 0";
-      c.append(m, pillButton("chevronLeft", t("Back"), () => setCommands(false)));
+      c.append(
+        m,
+        pillButton("chevronLeft", t("Back"), () => setCommands(false)),
+      );
       for (const b of commandButtons) c.append(commandButton(b));
       break;
     }
     case "handsFree":
       c.append(
-        pillButton("x", t("Cancel"), () => void FlowBridge.pillAction("cancel"), { small: true }),
+        pillButton(
+          "x",
+          t("Cancel"),
+          () => void FlowBridge.pillAction("cancel"),
+          { small: true },
+        ),
         barsEl,
-        pillButton("check", t("Paste · or press {0}", { 0: key }), () => void FlowBridge.pillAction("finish"), { small: true, filled: true }),
+        pillButton(
+          "check",
+          t("Paste · or press {0}", { 0: key }),
+          () => void FlowBridge.pillAction("finish"),
+          { small: true, filled: true },
+        ),
       );
       break;
     case "message":
       if (vertical()) {
         const icon = el("span");
         icon.append(svgIcon(state.phase === "failed" ? "mic" : "copy"));
-        icon.querySelector("svg")!.setAttribute("style", "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2");
+        icon
+          .querySelector("svg")!
+          .setAttribute(
+            "style",
+            "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2",
+          );
         c.append(mochiSlot(), icon);
       } else {
         c.append(mochiSlot(), el("span", "message", messageText() ?? ""));
@@ -261,19 +343,33 @@ function bubble(): HTMLElement | null {
   if (a) {
     const b = el("div", "bubble announce");
     const icon = el("span", "icon");
-    const name = { mic: "mic", lock: "lock", clipboard: "copy", download: "download", check: "check", error: "x" }[a.icon] ?? "check";
+    const name =
+      {
+        mic: "mic",
+        lock: "lock",
+        clipboard: "copy",
+        download: "download",
+        check: "check",
+        error: "x",
+      }[a.icon] ?? "check";
     icon.append(svgIcon(name));
     icon.style.color = a.tint;
     b.append(icon, el("span", "text", a.text));
     if (a.action) {
       const act = el("button", "act", a.action);
-      act.addEventListener("click", () => void FlowBridge.pillAction("announcement", a.id));
+      act.addEventListener(
+        "click",
+        () => void FlowBridge.pillAction("announcement", a.id),
+      );
       b.append(act);
     }
     const close = el("button", "close");
     close.title = t("Close");
     close.append(svgIcon("x"));
-    close.addEventListener("click", () => void FlowBridge.pillAction("dismiss", a.id));
+    close.addEventListener(
+      "click",
+      () => void FlowBridge.pillAction("dismiss", a.id),
+    );
     b.append(close);
     return b;
   }
@@ -307,7 +403,9 @@ function syncAnnouncements() {
     const key = `${state.phase}|${msg}`;
     if (key !== lastAnnouncedMessage) {
       lastAnnouncedMessage = key;
-      announce(msg, { politeness: state.phase === "failed" ? "assertive" : "polite" });
+      announce(msg, {
+        politeness: state.phase === "failed" ? "assertive" : "polite",
+      });
     }
   } else {
     lastAnnouncedMessage = "";
@@ -318,7 +416,9 @@ function syncAnnouncements() {
     const key = `${a.id}|${a.text}`;
     if (key !== lastAnnouncedBanner) {
       lastAnnouncedBanner = key;
-      announce(a.text, { politeness: a.icon === "error" ? "assertive" : "polite" });
+      announce(a.text, {
+        politeness: a.icon === "error" ? "assertive" : "polite",
+      });
     }
   } else {
     lastAnnouncedBanner = "";
@@ -384,7 +484,10 @@ function render() {
   for (const old of root.querySelectorAll(".bubble")) old.remove();
   for (const old of root.querySelectorAll(".live-decoration")) old.remove();
   const preview = livePreviewCard(state);
-  const bird = platform === "windows" ? listeningMascot(state.mascot, state.phase, state.edge) : null;
+  const bird =
+    platform === "windows"
+      ? listeningMascot(state.mascot, state.phase, state.edge)
+      : null;
   if (preview || bird) {
     const decoration = el("div", "live-decoration");
     if (bird) decoration.append(bird);
@@ -397,7 +500,11 @@ function render() {
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
-  mochi.setState(state.phase === "thinking" || state.voice?.phase === "thinking" ? "thinking" : "idle");
+  mochi.setState(
+    state.phase === "thinking" || state.voice?.phase === "thinking"
+      ? "thinking"
+      : "idle",
+  );
   wake();
   // Where the mouse is taken, once the sizes have settled.
   setTimeout(reportHot, 60);
@@ -466,7 +573,9 @@ function setHovered(inside: boolean) {
 }
 
 document.addEventListener("pointermove", (e) => {
-  const overPill = capsule?.contains(e.target as Node) || (e.target as HTMLElement)?.closest?.(".bubble");
+  const overPill =
+    capsule?.contains(e.target as Node) ||
+    (e.target as HTMLElement)?.closest?.(".bubble");
   const near = capsule ? distanceTo(capsule, e.clientX, e.clientY) < 14 : false;
   setHovered(Boolean(overPill || near));
 });
@@ -490,7 +599,12 @@ root.addEventListener("pointerdown", (e) => {
   press = { x: e.clientX, y: e.clientY, id: e.pointerId };
 });
 document.addEventListener("pointermove", (e) => {
-  if (!press || dragging || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+  if (
+    !press ||
+    dragging ||
+    Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6
+  )
+    return;
   dragging = true;
   try {
     root.setPointerCapture(press.id);
@@ -532,19 +646,30 @@ function animating(): boolean {
 /** Where dot `i` goes: the voice, a slow wave while thinking, a lively one while Coucou speaks. */
 function dotGoal(now: number, i: number): number {
   // Reduced motion: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
-  if (reducedMotion() && state.phase !== "listening" && state.phase !== "locked") {
+  if (
+    reducedMotion() &&
+    state.phase !== "listening" &&
+    state.phase !== "locked"
+  ) {
     const v = state.voice?.phase;
     if (state.phase === "thinking" || v === "thinking") return 0.3;
     if (v === "speaking") return speaking ? 0.3 : 0.05;
     if (v === "listening") return 0.1;
   }
-  if (state.phase === "thinking") return 0.25 + 0.25 * Math.sin(now / 160 - i * 0.7);
+  if (state.phase === "thinking")
+    return 0.25 + 0.25 * Math.sin(now / 160 - i * 0.7);
   if (state.phase === "listening" || state.phase === "locked") return target[i];
   switch (state.voice?.phase) {
     case "thinking":
       return 0.25 + 0.25 * Math.sin(now / 160 - i * 0.7);
     case "speaking":
-      return speaking ? 0.2 + 0.35 * Math.abs(Math.sin(now / 110 + i * 1.3) * Math.sin(now / 270 - i * 0.6)) : 0.05;
+      return speaking
+        ? 0.2 +
+            0.35 *
+              Math.abs(
+                Math.sin(now / 110 + i * 1.3) * Math.sin(now / 270 - i * 0.6),
+              )
+        : 0.05;
     case "listening":
       // The voice command sends the microphone's bands: the dots follow the voice over a slow wave.
       return Math.max(target[i], 0.08 + 0.08 * Math.sin(now / 400 - i * 0.5));
@@ -586,10 +711,14 @@ function tick(now: number) {
     }
   }
   const c = root.querySelector<HTMLElement>("[data-clock]");
-  if (c && state.noteStartedAt) c.textContent = clock((Date.now() - state.noteStartedAt) / 1000);
+  if (c && state.noteStartedAt)
+    c.textContent = clock((Date.now() - state.noteStartedAt) / 1000);
   if (animating()) {
     // A call alone: one frame a second is enough for its clock.
-    const still = reducedMotion() && state.phase !== "listening" && state.phase !== "locked";
+    const still =
+      reducedMotion() &&
+      state.phase !== "listening" &&
+      state.phase !== "locked";
     if ((l === "note" && !hovered) || still) setTimeout(() => wake(), 1000);
     else frame = requestAnimationFrame(tick);
   }
@@ -616,18 +745,38 @@ interface Say {
 let speaking = false;
 
 /** The system's voice in the answer's language, a woman's or a man's when the system says. */
-function systemVoice(lang: string | null, gender: string): SpeechSynthesisVoice | null {
+function systemVoice(
+  lang: string | null,
+  gender: string,
+): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices() ?? [];
   const want = (lang ?? navigator.language).toLowerCase();
   const short = want.split("-")[0];
-  const inLang = voices.filter((v) => v.lang.toLowerCase() === want).concat(voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === short && v.lang.toLowerCase() !== want));
-  const female = /(female|woman|zira|hortense|julie|denise|aria|jenny|samantha|amelie|eloise)/i;
+  const inLang = voices
+    .filter((v) => v.lang.toLowerCase() === want)
+    .concat(
+      voices.filter(
+        (v) =>
+          v.lang.toLowerCase().split(/[-_]/)[0] === short &&
+          v.lang.toLowerCase() !== want,
+      ),
+    );
+  const female =
+    /(female|woman|zira|hortense|julie|denise|aria|jenny|samantha|amelie|eloise)/i;
   const male = /(male|man\b|david|paul|guy|henri|claude|mark|thomas)/i;
-  const pick = inLang.find((v) => (gender === "male" ? male.test(v.name) && !female.test(v.name) : female.test(v.name)));
+  const pick = inLang.find((v) =>
+    gender === "male"
+      ? male.test(v.name) && !female.test(v.name)
+      : female.test(v.name),
+  );
   return pick ?? inLang[0] ?? null;
 }
 
-async function sayWithSystem(text: string, lang: string | null, gender: string): Promise<void> {
+async function sayWithSystem(
+  text: string,
+  lang: string | null,
+  gender: string,
+): Promise<void> {
   const synth = window.speechSynthesis;
   if (synth && synth.getVoices().length === 0) {
     await new Promise<void>((r) => {
@@ -681,7 +830,8 @@ async function say(s: Say) {
   speaking = true;
   wake();
   try {
-    if (!(s.audio && (await sayMp3(s.audio)))) await sayWithSystem(s.text, s.lang, s.gender);
+    if (!(s.audio && (await sayMp3(s.audio))))
+      await sayWithSystem(s.text, s.lang, s.gender);
   } finally {
     speaking = false;
     void FlowBridge.voiceDone(s.id);
@@ -703,14 +853,24 @@ async function main() {
   state = (await FlowBridge.pillState()) ?? state;
   // Escondida: dictation still works, the pill never shows (Rust keeps the window hidden too).
   const shows = (s: PillState) =>
-    s.edge !== "hidden" && (s.enabled || s.noteStartedAt !== null || s.announcement !== null || s.voice !== null || !!s.micOpen || s.phase !== "idle");
+    s.edge !== "hidden" &&
+    (s.enabled ||
+      s.noteStartedAt !== null ||
+      s.announcement !== null ||
+      s.voice !== null ||
+      !!s.micOpen ||
+      s.phase !== "idle");
   visible = shows(state);
   render();
   void onEvent<PillState>("pill-state", (s) => {
     const wasHearing = state.voice?.phase === "listening";
     state = s;
     visible = shows(s);
-    if (s.phase === "listening" || (s.voice?.phase === "listening" && !wasHearing)) target.fill(0);
+    if (
+      s.phase === "listening" ||
+      (s.voice?.phase === "listening" && !wasHearing)
+    )
+      target.fill(0);
     render();
   });
   void onEvent<number[]>("pill-bands", (bands) => {

@@ -86,10 +86,13 @@ export type RotinasResult<T> = AskResult<T>;
 export const RotinasBridge = {
   view: () => ask<RotinasView>("rotinas_view"),
   save: (entrada: Entrada) => ask<RotinasView>("rotinas_salvar", { entrada }),
-  approve: (id: string, impressao: string) => ask<RotinasView>("rotinas_aprovar", { id, impressao }),
+  approve: (id: string, impressao: string) =>
+    ask<RotinasView>("rotinas_aprovar", { id, impressao }),
   remove: (id: string) => ask<RotinasView>("rotinas_apagar", { id }),
-  approveProposal: (id: string) => ask<RotinasView>("rotinas_proposta_aprovar", { id }),
-  dismissProposal: (id: string) => ask<RotinasView>("rotinas_proposta_descartar", { id }),
+  approveProposal: (id: string) =>
+    ask<RotinasView>("rotinas_proposta_aprovar", { id }),
+  dismissProposal: (id: string) =>
+    ask<RotinasView>("rotinas_proposta_descartar", { id }),
   run: (id: string) => ask<string>("rotinas_rodar", { id }),
 };
 
@@ -112,12 +115,17 @@ const dois = (n: number) => String(n).padStart(2, "0");
 export function horarioLabel(h: Horario | null): string {
   if (!h) return "";
   const hora = `${dois(h.hora)}:${dois(h.minuto)}`;
-  if (h.em) return `Uma vez, em ${h.em.split("-").reverse().join("/")} às ${hora}`;
+  if (h.em)
+    return `Uma vez, em ${h.em.split("-").reverse().join("/")} às ${hora}`;
   if (h.dias && h.dias.length > 0) {
-    const nomes = [...h.dias].sort((a, b) => a - b).map((i) => ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"][i] ?? "?");
+    const nomes = [...h.dias]
+      .sort((a, b) => a - b)
+      .map((i) => ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"][i] ?? "?");
     return `${nomes.join(", ")} às ${hora}${h.ate ? ` até ${h.ate}` : ""}`;
   }
-  return h.ate ? t("{time} until {date}", { time: hora, date: h.ate }) : t("Every day at {time}", { time: hora });
+  return h.ate
+    ? t("{time} until {date}", { time: hora, date: h.ate })
+    : t("Every day at {time}", { time: hora });
 }
 
 /** O estado que o dono vê na lista. */
@@ -132,9 +140,14 @@ export function argumentosTexto(args: Record<string, unknown>): string {
 }
 
 /** Lê os passos do formulário (uma linha por passo: `ferramenta {json}`); devolve o texto do erro se não der. */
-export function lerPassos(texto: string): { ok: true; passos: Entrada["passos"] } | { ok: false; error: string } {
+export function lerPassos(
+  texto: string,
+): { ok: true; passos: Entrada["passos"] } | { ok: false; error: string } {
   const passos: Entrada["passos"] = [];
-  const linhas = texto.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const linhas = texto
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
   for (const [i, linha] of linhas.entries()) {
     const corte = linha.search(/\s|\{/);
     const ferramenta = corte < 0 ? linha : linha.slice(0, corte);
@@ -143,10 +156,16 @@ export function lerPassos(texto: string): { ok: true; passos: Entrada["passos"] 
     if (resto !== "") {
       try {
         const v: unknown = JSON.parse(resto);
-        if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
+        if (v === null || typeof v !== "object" || Array.isArray(v))
+          throw new Error("not an object");
         argumentos = v as Record<string, unknown>;
       } catch {
-        return { ok: false, error: t("Step {n}: the arguments are not valid JSON", { n: String(i + 1) }) };
+        return {
+          ok: false,
+          error: t("Step {n}: the arguments are not valid JSON", {
+            n: String(i + 1),
+          }),
+        };
       }
     }
     passos.push({ ferramenta, argumentos });

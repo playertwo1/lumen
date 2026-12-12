@@ -10,11 +10,31 @@ import { h, svg, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import {
-  CI_COLORS, GH_STRINGS, GRID_WEEKS, activityHeader, actionsUrl, ciWord, contributionColor,
-  formatCount, lastDays, lastWeeks, mainCISummary, myPRsValue, profileUrl, safeGitHubUrl,
-  sectionTitle, shortRepo, weekColumn, worstCI,
-  type ContributionDay, type GitHubActivity, type GitHubPR, type GitHubPulse, type GitHubRepoCI,
-  type GitHubSection, type GitHubStats,
+  CI_COLORS,
+  GH_STRINGS,
+  GRID_WEEKS,
+  activityHeader,
+  actionsUrl,
+  ciWord,
+  contributionColor,
+  formatCount,
+  lastDays,
+  lastWeeks,
+  mainCISummary,
+  myPRsValue,
+  profileUrl,
+  safeGitHubUrl,
+  sectionTitle,
+  shortRepo,
+  weekColumn,
+  worstCI,
+  type ContributionDay,
+  type GitHubActivity,
+  type GitHubPR,
+  type GitHubPulse,
+  type GitHubRepoCI,
+  type GitHubSection,
+  type GitHubStats,
 } from "../core/github";
 
 const GITHUB_RED = "#F4505E";
@@ -29,8 +49,14 @@ export interface ForgeCardOptions {
 const openSections = new Map<string, GitHubSection>();
 
 function open(url: string, forge: ForgeCardOptions) {
-  if (forge.provider === "gitlab") { void Bridge.openGitLabUrl(url); return; }
-  if (forge.provider === "gitea") { void Bridge.openGiteaUrl(url); return; }
+  if (forge.provider === "gitlab") {
+    void Bridge.openGitLabUrl(url);
+    return;
+  }
+  if (forge.provider === "gitea") {
+    void Bridge.openGiteaUrl(url);
+    return;
+  }
   const safe = safeGitHubUrl(url);
   if (safe) void Bridge.openUrl(safe);
 }
@@ -44,7 +70,13 @@ function miniRow(activity: GitHubActivity): HTMLElement {
   return row;
 }
 
-function statButton(icon: SVGSVGElement, color: string, label: string, value: string, onClick: () => void): HTMLElement {
+function statButton(
+  icon: SVGSVGElement,
+  color: string,
+  label: string,
+  value: string,
+  onClick: () => void,
+): HTMLElement {
   return h(
     "button",
     { class: "int-stat gh-stat", onclick: onClick },
@@ -66,14 +98,25 @@ export function githubPulseCard(
   const forge = options;
   const show = (section: GitHubSection) => {
     openSections.set(forge.provider ?? "github", section);
-    if (forge.refreshId) void Bridge.refreshIntegration(forge.refreshId); else void Bridge.githubRefresh(section === "activity" ? "activity" : "pulse");
+    if (forge.refreshId) void Bridge.refreshIntegration(forge.refreshId);
+    else
+      void Bridge.githubRefresh(section === "activity" ? "activity" : "pulse");
     openDetail();
   };
 
-  const head = h("div", { class: "int-head" }, dot(forge.color, 7), h("b", { text: forge.title }));
+  const head = h(
+    "div",
+    { class: "int-head" },
+    dot(forge.color, 7),
+    h("b", { text: forge.title }),
+  );
   if (stats || activity) {
-    const spark = h("button", { class: "gh-spark", onclick: () => show("activity") });
-    if (stats) spark.append(h("span", { text: `★ ${formatCount(stats.totalStars)}` }));
+    const spark = h("button", {
+      class: "gh-spark",
+      onclick: () => show("activity"),
+    });
+    if (stats)
+      spark.append(h("span", { text: `★ ${formatCount(stats.totalStars)}` }));
     if (activity) spark.append(miniRow(activity));
     head.append(spark);
   } else {
@@ -91,12 +134,27 @@ export function githubPulseCard(
     h(
       "div",
       { class: "int-stats gh-rows" },
-      statButton(svg(ICONS.pull, 10, { stroke: 2.2 }), prColor, GH_STRINGS.myPRs, myPRsValue(pulse.myPRs),
-        () => show("myPRs")),
-      statButton(svg(ICONS.eye, 10, { stroke: 2.2 }), reviews > 0 ? "#8AB4F8" : "#6B7079", GH_STRINGS.toReview,
-        String(reviews), () => show("toReview")),
-      statButton(svg(main.failing ? ICONS.octagonX : ICONS.seal, 10, { evenOdd: true }), main.color,
-        GH_STRINGS.mainCI, main.value, () => show("mainCI")),
+      statButton(
+        svg(ICONS.pull, 10, { stroke: 2.2 }),
+        prColor,
+        GH_STRINGS.myPRs,
+        myPRsValue(pulse.myPRs),
+        () => show("myPRs"),
+      ),
+      statButton(
+        svg(ICONS.eye, 10, { stroke: 2.2 }),
+        reviews > 0 ? "#8AB4F8" : "#6B7079",
+        GH_STRINGS.toReview,
+        String(reviews),
+        () => show("toReview"),
+      ),
+      statButton(
+        svg(main.failing ? ICONS.octagonX : ICONS.seal, 10, { evenOdd: true }),
+        main.color,
+        GH_STRINGS.mainCI,
+        main.value,
+        () => show("mainCI"),
+      ),
     ),
   );
 }
@@ -121,30 +179,51 @@ function ciDot(ci: GitHubPR["ci"]): HTMLElement {
 /** What each list row opens: its click, and Ctrl+O when it is highlighted. */
 const rowOpens = new WeakMap<Element, () => void>();
 
-function row(onOpen: () => void, ...children: (HTMLElement | null)[]): HTMLElement {
+function row(
+  onOpen: () => void,
+  ...children: (HTMLElement | null)[]
+): HTMLElement {
   const el = h("button", { class: "gh-row", onclick: onOpen }, ...children);
   rowOpens.set(el, onOpen);
   return el;
 }
 
-function prRow(pr: GitHubPR, showCI: boolean, forge: ForgeCardOptions): HTMLElement {
+function prRow(
+  pr: GitHubPR,
+  showCI: boolean,
+  forge: ForgeCardOptions,
+): HTMLElement {
   return row(
     () => open(pr.url, forge),
     showCI ? ciDot(pr.ci) : h("i", { class: "gh-gap" }),
     h("span", { class: "gh-ref", text: `${shortRepo(pr.repo)}#${pr.number}` }),
     h("span", { class: "gh-title", text: pr.title }),
-    pr.isDraft ? h("span", { class: "gh-draft", text: GH_STRINGS.draft }) : null,
+    pr.isDraft
+      ? h("span", { class: "gh-draft", text: GH_STRINGS.draft })
+      : null,
   );
 }
 
 function repoRow(repo: GitHubRepoCI, forge: ForgeCardOptions): HTMLElement {
   const word = ciWord(repo.ci);
   return row(
-    () => open(forge.provider && forge.provider !== "github" ? repo.url : actionsUrl(repo.url), forge),
+    () =>
+      open(
+        forge.provider && forge.provider !== "github"
+          ? repo.url
+          : actionsUrl(repo.url),
+        forge,
+      ),
     ciDot(repo.ci),
     h("span", { class: "gh-ref", text: shortRepo(repo.repo) }),
     h("span", { class: "gh-title", text: repo.branch }),
-    word ? h("span", { class: "gh-word", style: `color:${CI_COLORS[repo.ci]}`, text: word }) : null,
+    word
+      ? h("span", {
+          class: "gh-word",
+          style: `color:${CI_COLORS[repo.ci]}`,
+          text: word,
+        })
+      : null,
   );
 }
 
@@ -161,9 +240,14 @@ export function listRows(root: HTMLElement): HTMLElement[] {
  * `reveal`: the highlight just moved, so its row scrolls into the three the
  * list shows.
  */
-export function highlightRow(rows: readonly HTMLElement[], selection: number | null, reveal: boolean) {
+export function highlightRow(
+  rows: readonly HTMLElement[],
+  selection: number | null,
+  reveal: boolean,
+) {
   rows.forEach((el, i) => el.classList.toggle("selected", i === selection));
-  if (reveal && selection != null) rows[selection]?.scrollIntoView({ block: "nearest" });
+  if (reveal && selection != null)
+    rows[selection]?.scrollIntoView({ block: "nearest" });
 }
 
 /** Ctrl+O: does what a click on the row does. */
@@ -171,20 +255,35 @@ export function openRow(el: HTMLElement | undefined) {
   if (el) rowOpens.get(el)?.();
 }
 
-function listDetail(section: Exclude<GitHubSection, "activity">, pulse: GitHubPulse, onBack: () => void, forge: ForgeCardOptions): HTMLElement {
+function listDetail(
+  section: Exclude<GitHubSection, "activity">,
+  pulse: GitHubPulse,
+  onBack: () => void,
+  forge: ForgeCardOptions,
+): HTMLElement {
   const rows: HTMLElement[] =
     section === "mainCI"
       ? pulse.mainCI.map((repo) => repoRow(repo, forge))
-      : (section === "myPRs" ? pulse.myPRs : pulse.toReview).map((pr) => prRow(pr, section === "myPRs", forge));
+      : (section === "myPRs" ? pulse.myPRs : pulse.toReview).map((pr) =>
+          prRow(pr, section === "myPRs", forge),
+        );
   const body =
     rows.length === 0
       ? h("div", { class: "gh-empty", text: GH_STRINGS.nothingHere })
-      : h("div", { class: rows.length > 3 ? "gh-list fade" : "gh-list" }, ...rows);
+      : h(
+          "div",
+          { class: rows.length > 3 ? "gh-list fade" : "gh-list" },
+          ...rows,
+        );
 
   return h(
     "div",
     { class: "int-card" },
-    h("div", { class: "gh-detail-head" }, backButton(sectionTitle(section), onBack)),
+    h(
+      "div",
+      { class: "gh-detail-head" },
+      backButton(sectionTitle(section), onBack),
+    ),
     body,
   );
 }
@@ -210,11 +309,20 @@ function activityDetail(
     right.textContent = activityHeader(activity, stats, day);
   };
 
-  const head = h("div", { class: "gh-detail-head" }, backButton(GH_STRINGS.activity, onBack));
+  const head = h(
+    "div",
+    { class: "gh-detail-head" },
+    backButton(GH_STRINGS.activity, onBack),
+  );
   if (activity) head.append(right);
 
   if (!activity) {
-    return h("div", { class: "int-card" }, head, h("div", { class: "gh-empty", text: GH_STRINGS.loading }));
+    return h(
+      "div",
+      { class: "int-card" },
+      head,
+      h("div", { class: "gh-empty", text: GH_STRINGS.loading }),
+    );
   }
 
   const grid = h("div", { class: "gh-grid" });
@@ -222,7 +330,9 @@ function activityDetail(
     const column = h("div", { class: "gh-week" });
     for (const day of weekColumn(week)) {
       if (!day) {
-        column.append(h("i", { class: "gh-cell empty", "aria-hidden": "true" }));
+        column.append(
+          h("i", { class: "gh-cell empty", "aria-hidden": "true" }),
+        );
         continue;
       }
       const dayLabel = activityHeader(activity, stats, day);
@@ -237,7 +347,9 @@ function activityDetail(
       cell.addEventListener("mouseleave", () => show(null));
       cell.addEventListener("focus", () => show(day));
       cell.addEventListener("blur", () => show(null));
-      cell.addEventListener("click", () => show(picked?.date === day.date ? null : day));
+      cell.addEventListener("click", () =>
+        show(picked?.date === day.date ? null : day),
+      );
       column.append(cell);
     }
     grid.append(column);

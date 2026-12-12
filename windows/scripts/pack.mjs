@@ -2,7 +2,14 @@
 // windows/release/, with the names they ship under. Used by `npm run pack` and
 // by the release workflows, so both produce exactly the same file names.
 
-import { readFileSync, mkdirSync, copyFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import {
+  readFileSync,
+  mkdirSync,
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +17,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bundleRoot = join(root, "target", "release", "bundle");
 const outDir = join(root, "release");
 
-const { version } = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"));
+const { version } = JSON.parse(
+  readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"),
+);
 
 // What each platform ships: where Tauri puts it, how to recognise it, and the
 // names it is published under (the rolling name, when there is one, always
@@ -34,10 +43,21 @@ const PACKAGES = {
     {
       dir: "appimage",
       suffix: ".AppImage",
-      names: [`Coucou-Linux-${version}-${arch}.AppImage`, `Coucou-Linux-${arch}.AppImage`],
+      names: [
+        `Coucou-Linux-${version}-${arch}.AppImage`,
+        `Coucou-Linux-${arch}.AppImage`,
+      ],
     },
-    { dir: "deb", suffix: ".deb", names: [`Coucou-Linux-${version}-${debArch}.deb`] },
-    { dir: "rpm", suffix: ".rpm", names: [`Coucou-Linux-${version}-${arch}.rpm`] },
+    {
+      dir: "deb",
+      suffix: ".deb",
+      names: [`Coucou-Linux-${version}-${debArch}.deb`],
+    },
+    {
+      dir: "rpm",
+      suffix: ".rpm",
+      names: [`Coucou-Linux-${version}-${arch}.rpm`],
+    },
   ],
 };
 
@@ -86,7 +106,9 @@ function newest(dir, suffix) {
 for (const { dir, suffix, names } of packages) {
   const built = newest(join(bundleRoot, dir), suffix);
   if (!built) {
-    console.error(`No *${suffix} in ${join(bundleRoot, dir)} — run \`npm run tauri build\` first.`);
+    console.error(
+      `No *${suffix} in ${join(bundleRoot, dir)} — run \`npm run tauri build\` first.`,
+    );
     process.exit(1);
   }
   for (const name of names) {

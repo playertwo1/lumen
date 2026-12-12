@@ -1,5 +1,5 @@
-@import "../tokens.css";
 @import "../focus-tokens.css";
+@import "../tokens.css";
 @import "../core/targets.css";
 
 /* Settings window — same palette as the island, laid out as a normal window. */
@@ -14,7 +14,6 @@
 }
 
 body.settings-window {
-body.settings-window {
   background: var(--hub-void, #0b0c0e);
   color: var(--hub-text, #f5f6f8);
   font: 400 13px/1.45 var(--font, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif);
@@ -22,7 +21,6 @@ body.settings-window {
   min-height: 100vh;
 }
 
-#settings-root {
 #settings-root {
   --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Microsoft YaHei UI",
     "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
@@ -181,7 +179,7 @@ body.settings-window {
   cursor: pointer;
 }
 
-input[type="range"]::-webkit-slider-runnable-track {
+#settings-root input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: var(--control-track-off);
@@ -214,7 +212,6 @@ input[type="range"]::-webkit-slider-runnable-track {
 
 #settings-root input:focus,
 #settings-root select:focus {
-  outline: none;
   border-color: rgba(255, 255, 255, 0.28);
 }
 

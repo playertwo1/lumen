@@ -23,9 +23,16 @@ export interface CompactNotice {
 
 export interface CompactInputs {
   now: Date;
-  pendingApproval: { pillName?: string; agent?: string; questions?: unknown } | null;
+  pendingApproval: {
+    pillName?: string;
+    agent?: string;
+    questions?: unknown;
+  } | null;
   notice: CompactNotice | null;
-  whatsapp: { unread: number; conversations: { name: string; unread: number }[] } | null;
+  whatsapp: {
+    unread: number;
+    conversations: { name: string; unread: number }[];
+  } | null;
   mailUnread: number;
   todos: TodoItem[];
   music: { title: string; artist: string } | null;
@@ -36,7 +43,15 @@ export interface CompactInputs {
 }
 
 export interface CompactCenterItem {
-  kind: "approval" | "notice" | "whatsapp" | "mail" | "task" | "music" | "event" | "weather";
+  kind:
+    | "approval"
+    | "notice"
+    | "whatsapp"
+    | "mail"
+    | "task"
+    | "music"
+    | "event"
+    | "weather";
   text: string;
   dot: string | null;
   note: boolean;
@@ -68,7 +83,10 @@ function parseTodoDueMs(item: TodoItem): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function nextRelevantTodo(todos: TodoItem[], now: Date): { item: TodoItem; overdue: boolean } | null {
+function nextRelevantTodo(
+  todos: TodoItem[],
+  now: Date,
+): { item: TodoItem; overdue: boolean } | null {
   const nowMs = now.getTime();
   const todayKey = localDateKey(now);
   let best: { item: TodoItem; dueMs: number; overdue: boolean } | null = null;
@@ -98,10 +116,15 @@ function nextRelevantTodo(todos: TodoItem[], now: Date): { item: TodoItem; overd
  * Ao limpar notificações em `dismissedAt`, os avisos já acumulados somem
  * sem alterar as mensagens no servidor; novos e-mails acima da marca voltam a aparecer.
  */
-export function effectiveMailUnread(rawUnread: number, dismissedAt: number | null): number {
-  const safeRaw = Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0;
+export function effectiveMailUnread(
+  rawUnread: number,
+  dismissedAt: number | null,
+): number {
+  const safeRaw =
+    Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0;
   if (safeRaw === 0) return 0;
-  if (dismissedAt == null || !Number.isFinite(dismissedAt) || dismissedAt < 0) return safeRaw;
+  if (dismissedAt == null || !Number.isFinite(dismissedAt) || dismissedAt < 0)
+    return safeRaw;
   return safeRaw <= dismissedAt ? 0 : safeRaw - dismissedAt;
 }
 
@@ -113,7 +136,11 @@ export function focusTargetLabel(
 ): string {
   switch (taskId) {
     case "integration_mail":
-      return mailBackend === "outlook" ? "Abrir Outlook" : mailBackend === "nativo" ? "Abrir e-mail no navegador" : "Abrir MailCraft";
+      return mailBackend === "outlook"
+        ? "Abrir Outlook"
+        : mailBackend === "nativo"
+          ? "Abrir e-mail no navegador"
+          : "Abrir MailCraft";
     case "agent_codex":
       return "Abrir Codex";
     case "agent_antigravity":
@@ -136,8 +163,14 @@ export function focusTargetLabel(
  */
 export function compactCenter(input: CompactInputs): CompactCenterItem | null {
   if (input.pendingApproval) {
-    const who = (input.pendingApproval.pillName || input.pendingApproval.agent || "").trim();
-    const kindLabel = input.pendingApproval.questions ? "Pergunta" : "Aprovação";
+    const who = (
+      input.pendingApproval.pillName ||
+      input.pendingApproval.agent ||
+      ""
+    ).trim();
+    const kindLabel = input.pendingApproval.questions
+      ? "Pergunta"
+      : "Aprovação";
     return {
       kind: "approval",
       text: who ? `${kindLabel} · ${who}` : `${kindLabel} pendente`,
@@ -149,7 +182,11 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
   }
 
   const nowMs = input.now.getTime();
-  if (input.notice && input.notice.expiresAt > nowMs && input.notice.text.trim()) {
+  if (
+    input.notice &&
+    input.notice.expiresAt > nowMs &&
+    input.notice.text.trim()
+  ) {
     return {
       kind: "notice",
       text: input.notice.text.trim(),
@@ -161,7 +198,9 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
   }
 
   if (input.whatsapp && input.whatsapp.unread > 0) {
-    const unreadConvs = input.whatsapp.conversations.filter((c) => c.unread > 0);
+    const unreadConvs = input.whatsapp.conversations.filter(
+      (c) => c.unread > 0,
+    );
     let text: string;
     if (unreadConvs.length === 1) {
       const c = unreadConvs[0];
@@ -206,7 +245,9 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     const { item, overdue } = nextTask;
     return {
       kind: "task",
-      text: overdue ? `Atrasada · ${item.text}` : `${item.due_time} · ${item.text}`,
+      text: overdue
+        ? `Atrasada · ${item.text}`
+        : `${item.due_time} · ${item.text}`,
       dot: overdue ? "#F5A524" : "#22D3EE",
       note: false,
       urgent: overdue,
@@ -217,7 +258,9 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
   if (input.music && input.music.title) {
     return {
       kind: "music",
-      text: input.music.artist ? `${input.music.title} · ${input.music.artist}` : input.music.title,
+      text: input.music.artist
+        ? `${input.music.title} · ${input.music.artist}`
+        : input.music.title,
       dot: null,
       note: true,
       urgent: false,

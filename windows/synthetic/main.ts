@@ -20,15 +20,20 @@ const host = window as unknown as {
   };
 };
 host.__answers = {
-  approval_decision: (args: { requestId: string; decision: string }) => fixtures.decide(args),
+  approval_decision: (args: { requestId: string; decision: string }) =>
+    fixtures.decide(args),
   git_status: (args: { path: string }) => fixtures.gitStatus(args.path),
   git_diff: (args: { path: string }) => fixtures.gitDiff(args.path),
   vitals_read: () => fixtures.vitals,
-  fit_zoom: false, custom_sounds: [], agent_hooks_status: {},
+  fit_zoom: false,
+  custom_sounds: [],
+  agent_hooks_status: {},
   desktop_info: { mode: "off" },
 };
 await import("../dev/tauri-mock");
-host.__answers.launch_agents = ["claude", "codex", "antigravity", "hermes"].map((agent) => ({ agent, available: true }));
+host.__answers.launch_agents = ["claude", "codex", "antigravity", "hermes"].map(
+  (agent) => ({ agent, available: true }),
+);
 host.__answers.launch_session = () => ({ ok: false, error: "synthetic" });
 const { Launch } = await import("../src/core/launch");
 Launch.projects = ["C:\\Synthetic\\Coucou"];
@@ -43,7 +48,14 @@ const { agentUsageCard } = await import("../src/hub/pages/insights");
 const { syntheticAgentUsage } = await import("../src/core/agent-usage");
 
 setLanguage("pt-BR");
-State.settings = { ...DEFAULT_SETTINGS, language: "pt-BR", activeIntegrations: ["integration_git"], soundEnabled: false, autostart: false, hooksInstalled: false };
+State.settings = {
+  ...DEFAULT_SETTINGS,
+  language: "pt-BR",
+  activeIntegrations: ["integration_git"],
+  soundEnabled: false,
+  autostart: false,
+  hooksInstalled: false,
+};
 State.loadIntegrationTasks();
 Sound.enabled = false;
 const root = document.getElementById("root")!;
@@ -52,7 +64,9 @@ island.applySettings();
 State.upsertWorkspacePill("integration_claude", "Jardim", "synthetic://Jardim");
 State.setFocus("integration_claude");
 registerHookHandlers(island);
-registerShortcutHandlers(island, () => { State.paused = false; });
+registerShortcutHandlers(island, () => {
+  State.paused = false;
+});
 island.followPageCursor();
 island.fsm.pinned = true;
 island.fsm.forceHome();
@@ -81,8 +95,13 @@ const testLocalRun = () => {
     tool_input: { command: "npm test" },
   };
   host.__emit("hook", { ...invocation, hook_event_name: "PreToolUse" });
-  host.__emit("hook", { ...invocation, hook_event_name: "PostToolUse", coucou_run_status: 0 });
-  runStatus.textContent = "Somente dados sintéticos · npm test · resultado fictício";
+  host.__emit("hook", {
+    ...invocation,
+    hook_event_name: "PostToolUse",
+    coucou_run_status: 0,
+  });
+  runStatus.textContent =
+    "Somente dados sintéticos · npm test · resultado fictício";
 };
 function button(text: string, action: () => void) {
   const button = document.createElement("button");
@@ -101,16 +120,40 @@ const fullscreenButton = button(enterFullscreenText, () => {
   syncFullscreen();
 });
 const syncFullscreen = () => {
-  const visible = syncSyntheticFullscreenVisibility(root, fullscreenScenario, fixtures.fullscreen.window, [fixtures.fullscreen.monitor], State.pendingApproval != null);
-  fullscreenButton.textContent = fullscreenScenario ? exitFullscreenText : enterFullscreenText;
+  const visible = syncSyntheticFullscreenVisibility(
+    root,
+    fullscreenScenario,
+    fixtures.fullscreen.window,
+    [fixtures.fullscreen.monitor],
+    State.pendingApproval != null,
+  );
+  fullscreenButton.textContent = fullscreenScenario
+    ? exitFullscreenText
+    : enterFullscreenText;
   fullscreenButton.setAttribute("aria-pressed", String(fullscreenScenario));
-  fullscreenStatus.textContent = visible ? fullscreenInactiveText : fullscreenActiveText;
+  fullscreenStatus.textContent = visible
+    ? fullscreenInactiveText
+    : fullscreenActiveText;
 };
-controls.append(label, button(t("New agent session"), () => host.__emit("shortcut", "newSession")), button("Enviar só no teste", () => document.querySelector<HTMLButtonElement>(".launch-send")?.click()), button("Simular npm test", testLocalRun), button(t("Test permission"), request), button(t("Test Git pill"), () => State.setFocus("integration_git")), fullscreenButton, button(t("Reset test data"), () => {
-  localStorage.clear();
-  sessionStorage.clear();
-  location.reload();
-}), status, runStatus, fullscreenStatus);
+controls.append(
+  label,
+  button(t("New agent session"), () => host.__emit("shortcut", "newSession")),
+  button("Enviar só no teste", () =>
+    document.querySelector<HTMLButtonElement>(".launch-send")?.click(),
+  ),
+  button("Simular npm test", testLocalRun),
+  button(t("Test permission"), request),
+  button(t("Test Git pill"), () => State.setFocus("integration_git")),
+  fullscreenButton,
+  button(t("Reset test data"), () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    location.reload();
+  }),
+  status,
+  runStatus,
+  fullscreenStatus,
+);
 const usagePanel = document.createElement("div");
 usagePanel.hidden = true;
 usagePanel.id = "synthetic-agent-usage";
@@ -123,7 +166,9 @@ document.body.append(usagePanel);
 State.subscribe(() => {
   syncFullscreen();
   const last = fixtures.decisions.at(-1);
-  status.textContent = last ? `${t("Synthetic data only")} · ${last.requestId} · ${last.decision === "allow" ? t("Allow") : t("Deny")}` : "";
+  status.textContent = last
+    ? `${t("Synthetic data only")} · ${last.requestId} · ${last.decision === "allow" ? t("Allow") : t("Deny")}`
+    : "";
 });
 syncFullscreen();
 host.__synthetic = {
