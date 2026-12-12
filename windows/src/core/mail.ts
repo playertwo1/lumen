@@ -135,7 +135,23 @@ export interface PlanRun {
   stepCount: number;
 }
 
-export type MailBackend = "mailcraft" | "outlook";
+/** `nativo`: contas conectadas direto pelo provedor (Outlook pela Microsoft Graph), sem o MailCraft. */
+export type MailBackend = "mailcraft" | "outlook" | "nativo";
+
+/** Uma conta conectada. Os tokens ficam no Credential Manager; aqui só o que a tela mostra. */
+export interface MailConta {
+  id: string;
+  provedor: "outlook";
+  email: string;
+  nome: string;
+  conectadaEm: number;
+}
+
+export interface MailContasEstado {
+  contas: MailConta[];
+  /** Início do ID do aplicativo da Microsoft já salvo, ou null. */
+  msClientId: string | null;
+}
 export type MailCraftMode = "control" | "mcp";
 
 export interface MailCraftConfig {
@@ -213,6 +229,16 @@ export const MailBridge = {
   openChecked: async (message: MailMessage): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     await invoke<void>("mail_open", { message, reply: false });
+  },
+  contas: () => call<MailContasEstado>("mail_contas"),
+  /** Abre o login da Microsoft no navegador; o erro chega à tela. `clientId` vazio usa o já salvo. */
+  conectarOutlook: async (clientId: string | null): Promise<MailConta> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<MailConta>("mail_conectar_outlook", { clientId });
+  },
+  desconectar: async (id: string): Promise<MailContasEstado> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<MailContasEstado>("mail_desconectar", { id });
   },
   configGet: () => call<MailCraftConfig>("mail_config_get"),
   configSet: (config: MailCraftConfig) => call<MailCraftConfig>("mail_config_set", { config }),
