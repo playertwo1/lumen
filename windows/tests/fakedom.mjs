@@ -98,6 +98,15 @@ class FakeElement {
     for (const node of added) node.parentNode = this;
     this.childNodes.unshift(...added);
   }
+  insertBefore(node, ref) {
+    const n = typeof node === "string" ? new FakeText(node) : node;
+    if (n.parentNode) n.parentNode.removeChild(n);
+    n.parentNode = this;
+    const idx = ref ? this.childNodes.indexOf(ref) : -1;
+    if (idx === -1) this.childNodes.push(n);
+    else this.childNodes.splice(idx, 0, n);
+    return n;
+  }
   replaceChildren(...nodes) {
     // As in a real DOM, the old children no longer have a parent.
     for (const old of this.childNodes) old.parentNode = null;

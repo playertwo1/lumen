@@ -1555,6 +1555,22 @@ pub struct NotesState {
     working: Vec<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteSnapshot {
+    note: Option<Note>,
+    recording: Option<String>,
+    working: Vec<String>,
+}
+
+fn snapshot_note(notes: &[Note], id: &str, recording: Option<String>, working: Vec<String>) -> NoteSnapshot {
+    NoteSnapshot {
+        note: notes.iter().find(|n| n.id == id).cloned(),
+        recording,
+        working,
+    }
+}
+
 #[tauri::command]
 pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
     NotesState {
@@ -1562,6 +1578,14 @@ pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
         recording: taker.recording.lock_or_recover().as_ref().map(|r| r.id.clone()),
         working: taker.working.lock_or_recover().clone(),
     }
+}
+
+#[tauri::command]
+pub fn notes_get(taker: State<Arc<NoteTaker>>, id: String) -> NoteSnapshot {
+    let notes = taker.notes.lock_or_recover();
+    let recording = taker.recording.lock_or_recover().as_ref().map(|r| r.id.clone());
+    let working = taker.working.lock_or_recover().clone();
+    snapshot_note(&notes, &id, recording, working)
 }
 
 /// The "Note an idea" shortcut: start the one-voice note, or stop it.
@@ -2475,6 +2499,81 @@ mod baseline_tests {
             );
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn notes_get_snapshot_returns_single_note_or_none() {
+        let notes = vec![synthetic(1), synthetic(2), synthetic(3)];
+        let target_id = notes[1].id.clone();
+        let rec_id = notes[0].id.clone();
+        let work_id = notes[2].id.clone();
+        let found = snapshot_note(&notes, &target_id, Some(rec_id.clone()), vec![work_id.clone()]);
+        assert_eq!(found.note.as_ref().map(|n| n.id.as_str()), Some(target_id.as_str()));
+        assert_eq!(found.recording.as_deref(), Some(rec_id.as_str()));
+        assert_eq!(found.working, vec![work_id]);
+
+        let missing = snapshot_note(&notes, "deleted-id", None, vec![]);
+        assert!(missing.note.is_none());
+        assert!(missing.recording.is_none());
+        assert!(missing.working.is_empty());
+
+        let json: serde_json::Value = serde_json::to_value(&missing).unwrap();
+        assert_eq!(json["note"], serde_json::Value::Null);
+        assert_eq!(json["recording"], serde_json::Value::Null);
+        assert_eq!(json["working"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn notes_get_vs_notes_state_100_1000_5000() {
+        let mut get_bytes_by_n = Vec::new();
+        let mut state_bytes_by_n = Vec::new();
+        for n in [100usize, 1000, 5000] {
+            let mut notes: Vec<Note> = (0..n).map(synthetic).collect();
+            notes.sort_by(|a, b| b.start.cmp(&a.start));
+            let target_id = notes[n / 2].id.clone();
+
+            let mut state_times = Vec::new();
+            let mut state_bytes = 0usize;
+            for _ in 0..10 {
+                let t = Instant::now();
+                let payload = NotesState {
+                    notes: notes.clone(),
+                    recording: Some(target_id.clone()),
+                    working: vec![],
+                };
+                let json = serde_json::to_string(&payload).unwrap();
+                state_bytes = json.len();
+                state_times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            let mut get_times = Vec::new();
+            let mut get_bytes = 0usize;
+            for _ in 0..50 {
+                let t = Instant::now();
+                let payload = snapshot_note(&notes, &target_id, Some(target_id.clone()), vec![]);
+                let json = serde_json::to_string(&payload).unwrap();
+                get_bytes = json.len();
+                get_times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            state_bytes_by_n.push(state_bytes);
+            get_bytes_by_n.push(get_bytes);
+            println!(
+                "BENCH n={n}: notes_state bytes={state_bytes} p50={:.2}ms p95={:.2}ms | notes_get bytes={get_bytes} p50={:.4}ms p95={:.4}ms",
+                pct(&mut state_times.clone(), 0.5),
+                pct(&mut state_times, 0.95),
+                pct(&mut get_times.clone(), 0.5),
+                pct(&mut get_times, 0.95),
+            );
+        }
+
+        // notes_get payload stays O(1) across 100 -> 1,000 -> 5,000 notes (only minor digit-length variance),
+        // while notes_state grows roughly 50x from 100 to 5,000 notes.
+        let min_get = *get_bytes_by_n.iter().min().unwrap();
+        let max_get = *get_bytes_by_n.iter().max().unwrap();
+        assert!(max_get - min_get < 128, "notes_get payload should stay O(1): {get_bytes_by_n:?}");
+        assert!(state_bytes_by_n[2] > state_bytes_by_n[0] * 40, "notes_state grows linearly: {state_bytes_by_n:?}");
+        assert!(get_bytes_by_n[2] * 1000 < state_bytes_by_n[2], "notes_get should be >1000x smaller at N=5000");
     }
 }
 

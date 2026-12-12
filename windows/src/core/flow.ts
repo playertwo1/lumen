@@ -281,6 +281,12 @@ export interface NotesState {
   working: string[];
 }
 
+export interface NoteSnapshot {
+  note: Note | null;
+  recording: string | null;
+  working: string[];
+}
+
 export interface Announcement {
   id: number;
   icon: string;
@@ -363,6 +369,7 @@ export const FlowBridge = {
   modelsDiagnostic: () => call<string | null>("flow_models_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
+  note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
   startNote: () => callOrThrow<string>("notes_start"),
   stopNote: () => call<void>("notes_stop"),
   createTextNote: (title: string | null, text: string) => callOrThrow<Note>("notes_create_text", { title, text }),
