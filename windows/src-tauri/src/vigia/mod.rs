@@ -323,8 +323,10 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 }
 
 /// A ilha e o toast: só contagens e frases fixas.
+#[cfg_attr(not(windows), allow(unused_variables))]
 fn announce(app: &AppHandle, total: usize, summary: bool, alerts: usize, disabled: usize, before: usize) {
     let _ = app.emit_to("island", "proativo-aviso", IslandNotice { waiting: 0, others: total });
+    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         let (title, body) = toast_text(summary, alerts, disabled, before);
         crate::permission_notifications::show_aviso(&toasts, title, body);

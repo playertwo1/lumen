@@ -113,6 +113,7 @@ fn deliver(app: &AppHandle, out: &Released) {
     let _ = app.emit("proativo-changed", ());
     // J7.2: o mesmo aviso, na mesma dose, no chat "Mensagem para você mesmo" (se o dono ligou).
     crate::chat_proprio::notify_avisos(waiting, others);
+    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         let (title, body) = toast_text(waiting, others);
         crate::permission_notifications::show_aviso(&toasts, title, body);
