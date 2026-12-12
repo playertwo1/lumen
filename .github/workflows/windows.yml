@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/tags/windows-v') && 'release' || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 # Publishing is on: Microsoft reviewed the Defender false positive
@@ -236,6 +236,8 @@ jobs:
           Baixe ``Lumen-Windows-$v.msi`` (Windows Installer) ou ``Lumen-Windows-$v-setup.exe`` e execute.
           O instalador não tem assinatura digital; o Windows SmartScreen pode exibir um aviso. Nesse caso, clique em
           **Mais informações → Executar mesmo assim**.
+
+          Para verificar a integridade do download, compare o hash com ``SHA256SUMS`` usando ``Get-FileHash Lumen-Windows-$v.msi -Algorithm SHA256`` (ou ``sha256sum -c SHA256SUMS --ignore-missing``) e confira a proveniência do build com ``gh attestation verify Lumen-Windows-$v.msi --repo ${{ github.repository }}``.
           "@
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac

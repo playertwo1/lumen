@@ -96,6 +96,7 @@ ALLOWED_USERNAMES = {
     "owner",
     "public",
     "default",
+    "all",
     "all users",
     "settings.json",
     "%username%",
