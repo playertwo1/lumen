@@ -217,7 +217,9 @@ pub fn decode_wav(bytes: &[u8]) -> Option<Vec<f32>> {
         .chunks_exact(2 * channels as usize)
         .map(|frame| {
             frame
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
                 .sum::<f32>()
                 / channels as f32
@@ -313,7 +315,9 @@ fn decode_with_ffmpeg(ffmpeg: &Path, tmp_dir: &Path, bytes: &[u8]) -> Result<Vec
     }
     Ok(output
         .stdout
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
         .collect())
 }

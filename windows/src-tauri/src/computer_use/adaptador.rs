@@ -93,6 +93,7 @@ impl Entrega {
 
 impl ErroAdaptador {
     /// Uma recusa sem `disposition` (como a da 1.3.x).
+    #[allow(dead_code)]
     pub fn recusou(codigo: &str) -> Self {
         Self::Recusou(codigo.to_string(), Entrega::Desconhecida)
     }

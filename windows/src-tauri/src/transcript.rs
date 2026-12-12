@@ -341,7 +341,7 @@ pub fn codex_thread_name(index: &Path, session: &str) -> Option<String> {
         .filter_map(|l| record(l))
         .filter(|r| word(r, "id") == Some(session))
         .filter_map(|r| word(&r, "thread_name").and_then(clean_title))
-        .last()
+        .next_back()
 }
 
 #[cfg(test)]

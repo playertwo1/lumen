@@ -1206,7 +1206,7 @@ mod chat_tests {
                     "{m}"
                 );
             }
-            assert!(DONE_TEXT_MAX < 64 * 1024);
+            const { assert!(DONE_TEXT_MAX < 64 * 1024) };
         });
     }
 

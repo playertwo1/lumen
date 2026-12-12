@@ -210,8 +210,8 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>, partial: &mut bool) {
 }
 
 fn project_name(cwd: &str) -> Option<String> {
-    cwd.trim_end_matches(|c| c == '\\' || c == '/')
-        .rsplit(|c| c == '\\' || c == '/')
+    cwd.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
         .next()
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
@@ -335,7 +335,7 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
         let session = sessions.entry(id).or_default();
         if file_last_active
             .as_ref()
-            .is_some_and(|date| session.last_active.as_ref().map_or(true, |old| date > old))
+            .is_some_and(|date| session.last_active.as_ref().is_none_or(|old| date > old))
         {
             session.last_active = file_last_active;
         }
@@ -343,7 +343,7 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
             session
                 .project
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
         }) {
             session.project = file_project;
         }
@@ -351,7 +351,7 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
             session
                 .model
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
         }) {
             session.model = file_model;
         }
@@ -472,7 +472,7 @@ fn turn_state(
 }
 
 fn note_latest(slot: &mut Option<String>, timestamp: &str) {
-    if slot.as_deref().map_or(true, |current| timestamp > current) {
+    if slot.as_deref().is_none_or(|current| timestamp > current) {
         *slot = Some(timestamp.to_owned());
     }
 }

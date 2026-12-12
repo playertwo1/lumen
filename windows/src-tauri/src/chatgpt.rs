@@ -1752,6 +1752,7 @@ fn parse_sse_line(line: &str) -> Option<Result<SseEvent, String>> {
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn complete_oneshot_with_endpoints(
     store: &impl CredentialStore,
     meta_client: &reqwest::Client,
@@ -1785,6 +1786,7 @@ async fn complete_oneshot_with_endpoints(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn request_responses_text(
     store: &impl CredentialStore,
     meta_client: &reqwest::Client,
@@ -1919,6 +1921,7 @@ async fn request_responses_text(
     Ok(answer)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_with_endpoints(
     store: &impl CredentialStore,
     meta_client: &reqwest::Client,

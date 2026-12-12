@@ -91,6 +91,7 @@ impl History {
     }
 
     /// Newest first, in the order they were last copied.
+    #[allow(dead_code)]
     pub fn items(&self) -> &[Item] {
         &self.items
     }

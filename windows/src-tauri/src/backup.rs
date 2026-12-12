@@ -344,6 +344,7 @@ pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
 }
 
 /// Grava cada arquivo por um temporário e uma troca.
+#[allow(dead_code)]
 pub fn write_files(
     config_dir: &Path,
     files: &[(String, Value, Option<Value>)],
@@ -354,6 +355,7 @@ pub fn write_files(
     })
 }
 
+#[allow(dead_code)]
 fn write_files_with<F>(
     config_dir: &Path,
     files: &[(String, Value, Option<Value>)],
@@ -383,11 +385,13 @@ where
     Ok(written)
 }
 
+type FileSnapshots = Vec<(String, Option<Vec<u8>>)>;
+
 /// Snapshot every target before writing; a failed read aborts before any mutation.
 fn snapshot_files(
     config_dir: &Path,
     files: &[(String, Value, Option<Value>)],
-) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+) -> Result<FileSnapshots, String> {
     files
         .iter()
         .filter(|(name, _, _)| is_allowed(name))
@@ -405,7 +409,7 @@ fn snapshot_files(
 fn snapshot_error(
     config_dir: &Path,
     files: &[(String, Value, Option<Value>)],
-) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+) -> Result<FileSnapshots, String> {
     snapshot_files(config_dir, files)
 }
 

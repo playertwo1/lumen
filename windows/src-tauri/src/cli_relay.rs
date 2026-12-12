@@ -765,8 +765,7 @@ fn last_line(bytes: &[u8]) -> String {
     clean
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .last()
+        .rfind(|l| !l.is_empty())
         .unwrap_or("")
         .to_string()
 }

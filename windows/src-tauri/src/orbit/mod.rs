@@ -584,6 +584,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn the_first_click_asks_then_always_allow_stops_asking() {
         let _g = serial();
         let fake = fake_with_items();
@@ -678,6 +679,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn creating_through_the_registry_checks_the_result_and_reports_duplicates() {
         let _g = serial();
         let fake = fake_with_items();
@@ -706,6 +708,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn orbit_down_leaves_the_agenda_source_not_connected_and_the_rest_working() {
         let _g = serial();
         let fake = fake_with_items();

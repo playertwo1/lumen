@@ -273,18 +273,16 @@ fn find_ambiguous_date(folded: &str) -> Option<&'static str> {
             return Some(phrase);
         }
     }
-    for day in [
+    [
         "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo",
-    ] {
-        if contains_word(folded, day) {
-            return Some(day);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|&day| contains_word(folded, day))
+    .map(|v| v as _)
 }
 
 fn find_ambiguous_time(folded: &str) -> Option<&'static str> {
-    for phrase in [
+    [
         "de manha",
         "pela manha",
         "a tarde",
@@ -293,12 +291,10 @@ fn find_ambiguous_time(folded: &str) -> Option<&'static str> {
         "de noite",
         "mais tarde",
         "logo",
-    ] {
-        if folded.contains(phrase) {
-            return Some(phrase);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|&phrase| folded.contains(phrase))
+    .map(|v| v as _)
 }
 
 fn find_explicit_time(folded: &str) -> Option<String> {

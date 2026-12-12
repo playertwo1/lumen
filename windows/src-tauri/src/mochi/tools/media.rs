@@ -209,8 +209,8 @@ impl MidiaBackend for SemPlayer {
 pub(crate) fn session_present() -> bool {
     let _com = crate::mochi::tools::audio::win::Com::init();
     // Guarda o resultado antes do COM sair de escopo, como em `audio::output_present`.
-    let presente = win::Os.atual().is_some();
-    presente
+
+    win::Os.atual().is_some()
 }
 
 #[cfg(not(all(windows, not(test))))]

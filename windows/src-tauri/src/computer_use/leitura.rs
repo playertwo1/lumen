@@ -87,10 +87,7 @@ pub(super) fn protegido(no: &Value) -> bool {
     ["is_password", "password", "protected"]
         .iter()
         .any(|k| no.get(*k).and_then(Value::as_bool) == Some(true))
-        || no
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|n| tem(n))
+        || no.get("name").and_then(Value::as_str).is_some_and(tem)
 }
 
 fn limpo(no: &Value, campo: &str) -> Option<String> {

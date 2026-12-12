@@ -950,6 +950,7 @@ fn capture_paste(path: String) -> bool {
 /// One chat turn with the provider picked in the chat view. API keys and any
 /// file bytes stay on the Rust side.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn chat_send(
     app: AppHandle,
     shared: State<'_, Shared>,

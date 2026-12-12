@@ -179,7 +179,7 @@ pub fn scan(
     mut token_for: impl FnMut(&str) -> String,
 ) -> Vec<Proposal> {
     let mut sorted: Vec<&Candidate> = candidates.iter().collect();
-    sorted.sort_by(|a, b| b.ts.cmp(&a.ts));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.ts));
     let mut per_group: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for c in sorted {

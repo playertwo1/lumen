@@ -372,13 +372,13 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
     let names: HashMap<String, String> = store
         .chat_ids()
         .into_iter()
-        .filter_map(|c| {
+        .map(|c| {
             let name = store
                 .chat(&c)
                 .map(|x| x.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
-            Some((kanban::card_id(&c), name))
+            (kanban::card_id(&c), name)
         })
         .collect();
     let mut chats: Vec<ChatView> = names

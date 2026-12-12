@@ -48,6 +48,7 @@ pub enum Acao {
 
 impl Acao {
     /// Todas as ações que existem. Acrescentar uma variante sem passar por aqui quebra o teste.
+    #[allow(dead_code)]
     pub const TODAS: [Acao; 3] = [Acao::ComentarPr, Acao::ComentarIssue, Acao::PrRascunho];
 
     pub fn id(self) -> &'static str {
@@ -166,6 +167,7 @@ impl Contador {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct Pedido {
     pub repo: String,
     pub acao: Acao,
@@ -173,12 +175,14 @@ pub struct Pedido {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Resultado {
     Publicado,
     Rascunho(Motivo),
 }
 
 /// O que toca o GitHub e a ilha. Em produção (J12.6) é o `gh` do dono e o cartão de clique.
+#[allow(dead_code)]
 pub trait Portas {
     fn publicar(&self, pedido: &Pedido) -> Result<(), String>;
     fn guardar_rascunho(&self, pedido: &Pedido, motivo: Motivo) -> Result<(), String>;
@@ -186,6 +190,7 @@ pub trait Portas {
 
 /// O único caminho de saída de um ajudante: decide e entrega a uma das duas portas. Só conta no dia
 /// o que foi mesmo publicado (falha ao publicar não gasta o limite e nada fica pela metade).
+#[allow(dead_code)]
 pub fn despachar(
     portas: &dyn Portas,
     contador: &mut Contador,

@@ -364,7 +364,7 @@ async fn gitea_actions_ci(
     let target = runs.iter().find(|r| {
         r.get("head_branch")
             .and_then(Value::as_str)
-            .map_or(true, |b| b.eq_ignore_ascii_case(branch))
+            .is_none_or(|b| b.eq_ignore_ascii_case(branch))
     })?;
 
     let status = target.get("status").and_then(Value::as_str);

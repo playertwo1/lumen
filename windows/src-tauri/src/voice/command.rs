@@ -277,8 +277,8 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
         all.len() as f32 / speech::SAMPLE_RATE as f32,
         heard.is_some()
     ));
-    let heard = heard.or_else(|| (peak >= 0.02).then_some(all));
-    heard
+
+    heard.or_else(|| (peak >= 0.02).then_some(all))
 }
 
 /// O mesmo caminho do botão de comando (`mochi_button_run`), com os argumentos já montados.

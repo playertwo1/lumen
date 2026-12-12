@@ -688,7 +688,7 @@ pub fn plan(store: &Store, memory: &Memory, now: i64, limit: usize) -> Vec<Job> 
             },
         ));
     }
-    jobs.sort_by(|a, b| b.0.cmp(&a.0));
+    jobs.sort_by_key(|a| std::cmp::Reverse(a.0));
     jobs.into_iter().take(limit).map(|(_, j)| j).collect()
 }
 

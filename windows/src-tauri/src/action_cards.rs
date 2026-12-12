@@ -94,6 +94,7 @@ pub fn can_transition(from: CardState, to: CardState) -> bool {
 
 /// O que um cartão que sobrou na memória de uma execução anterior vira depois de um reinício.
 /// Nada é retomado: quem esperava expira, quem estava permitido ou executando fica indeterminado.
+#[allow(dead_code)]
 pub fn state_after_restart(state: CardState) -> CardState {
     match state {
         CardState::Proposed | CardState::Awaiting => CardState::Expired,
@@ -440,7 +441,7 @@ impl ActionCardStore {
                 inner
                     .cards
                     .get(id)
-                    .map_or(true, |r| r.view.state.is_terminal())
+                    .is_none_or(|r| r.view.state.is_terminal())
             }) else {
                 break;
             };

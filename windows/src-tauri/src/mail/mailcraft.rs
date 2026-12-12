@@ -364,6 +364,7 @@ pub fn new_nonce() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+#[allow(dead_code)]
 pub fn compute_proof(key: &str, nonce: &str) -> String {
     let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
     let msg = format!("{LABEL}{nonce}");
@@ -384,7 +385,7 @@ pub fn verify_challenge_proof(key: &str, nonce: &str, given_hex: &str) -> bool {
 }
 
 fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.is_ascii() || s.len() % 2 != 0 {
+    if !s.is_ascii() || !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
@@ -833,6 +834,7 @@ fn mcp_exit_message(tail: &Mutex<String>) -> String {
 
 // ── Fachada unificada Control / MCP ──────────────────────────────────────────
 
+#[allow(clippy::large_enum_variant)]
 enum Transport {
     Control(ControlSession),
     Mcp {
@@ -1120,7 +1122,7 @@ async fn list_messages_meta_with_key_dir(
         })
         .unwrap_or_else(|| "MailCraft".to_string());
 
-    let bounded_limit = limit.max(1).min(200);
+    let bounded_limit = limit.clamp(1, 200);
     let inbox_targets = if folder.eq_ignore_ascii_case("inbox") {
         folders_val
             .as_ref()
@@ -1193,7 +1195,7 @@ async fn list_messages_meta_with_key_dir(
     } else if matches!(filter, Filter::Flagged) {
         msgs.retain(|m| m.flagged);
     }
-    msgs.sort_by(|a, b| b.date.cmp(&a.date));
+    msgs.sort_by_key(|a| std::cmp::Reverse(a.date));
     msgs.truncate(bounded_limit);
     let unread_from_folders = folders_val
         .as_ref()

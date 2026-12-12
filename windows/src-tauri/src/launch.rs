@@ -131,9 +131,7 @@ fn npm_entrypoint(shim: &Path) -> Option<PathBuf> {
             .trim_start_matches('\\')
             .trim_start_matches('/');
         if !relative.to_ascii_lowercase().starts_with("node_modules\\")
-            || relative
-                .split(|c| c == '\\' || c == '/')
-                .any(|part| part == "..")
+            || relative.split(['\\', '/']).any(|part| part == "..")
         {
             continue;
         }

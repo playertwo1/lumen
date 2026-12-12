@@ -1397,8 +1397,10 @@ mod tests {
             .map(|i| {
                 let path = file.clone();
                 std::thread::spawn(move || {
-                    let mut s = Settings::default();
-                    s.sound_volume = (i as f64) * 0.05;
+                    let s = Settings {
+                        sound_volume: (i as f64) * 0.05,
+                        ..Default::default()
+                    };
                     save_to(&path, &s)
                 })
             })

@@ -104,6 +104,7 @@ impl Config {
 }
 
 /// Executa sem cartão? Só com "Nunca"; "Aprovar o plano uma vez" depende de uma aprovação recente (`acao.rs`).
+#[allow(dead_code)]
 pub fn aprova_sempre(c: &Config) -> bool {
     c.ligado && c.aprovacao == Aprovacao::Nunca
 }

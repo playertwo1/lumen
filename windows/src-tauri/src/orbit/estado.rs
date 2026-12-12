@@ -310,6 +310,7 @@ impl From<OrbitError> for WriteError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     /// Gravado e conferido na releitura.
     Done,

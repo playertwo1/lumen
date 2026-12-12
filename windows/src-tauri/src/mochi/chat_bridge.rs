@@ -1319,9 +1319,11 @@ mod tests {
         (temp, rt)
     }
 
+    type SeenRequest = (usize, String, Vec<(String, String)>);
+
     struct ScriptedModel {
         replies: VecDeque<Result<String, String>>,
-        seen_requests: Vec<(usize, String, Vec<(String, String)>)>,
+        seen_requests: Vec<SeenRequest>,
     }
 
     impl ScriptedModel {

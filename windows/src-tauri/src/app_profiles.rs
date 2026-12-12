@@ -320,9 +320,7 @@ mod real {
             match start_thread() {
                 Some(thread) => INNER.lock().unwrap().thread = Some(thread),
                 None => {
-                    crate::log::line(
-                        "perfis por app: o gancho de janela da frente não ligou".to_string(),
-                    );
+                    crate::log::line("perfis por app: o gancho de janela da frente não ligou");
                     return;
                 }
             }

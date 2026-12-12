@@ -296,7 +296,7 @@ fn clipboard_png() -> Option<Vec<u8>> {
 #[cfg(windows)]
 pub(crate) fn put_png(bytes: &[u8]) -> bool {
     use windows::core::w;
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
@@ -307,7 +307,7 @@ pub(crate) fn put_png(bytes: &[u8]) -> bool {
         }
         let _ = EmptyClipboard();
         let format = RegisterClipboardFormatW(w!("PNG"));
-        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or(HGLOBAL::default());
+        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or_default();
         let ptr = GlobalLock(global);
         let ok = if ptr.is_null() {
             false
@@ -445,7 +445,7 @@ fn prune(dir: &Path, keep: usize) {
                 .then_some((time, path))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in files.into_iter().skip(keep) {
         let _ = std::fs::remove_file(path);
     }

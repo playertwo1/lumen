@@ -741,6 +741,7 @@ pub fn desfecho_da_ferramenta(rel: Relatorio) -> Result<Value, ToolError> {
 }
 
 /// A execução, com tudo injetado (os testes usam adaptador falso).
+#[allow(clippy::too_many_arguments)]
 pub fn rodar(
     pedido: &Pedido,
     config: &dyn Fn() -> Config,

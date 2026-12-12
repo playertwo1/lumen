@@ -164,7 +164,7 @@ pub fn read_codex_rollout_quota(sessions_dir: &Path, now_sec: u64) -> CodexQuota
     let mut files = Vec::new();
     collect_jsonl_files(sessions_dir, &mut files);
     // Sort descending by mtime
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     if files.len() > 256 {
         files.truncate(256);
     }

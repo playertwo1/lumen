@@ -670,6 +670,7 @@ pub struct SyncCycleOutcome {
     pub status_changed: bool,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledItem {
     Poison {
         seq: u64,
@@ -1757,9 +1758,7 @@ fn collect_subtask_order(
 
         let (first_slice, second_slice) = if r_existing == b_existing && l_existing != b_existing {
             (local, remote)
-        } else if l_existing == b_existing && r_existing != b_existing {
-            (remote, local)
-        } else if remote_wins {
+        } else if (l_existing == b_existing && r_existing != b_existing) || remote_wins {
             (remote, local)
         } else {
             (local, remote)

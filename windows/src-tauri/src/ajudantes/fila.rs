@@ -452,10 +452,12 @@ impl Fila {
         self.cartoes.iter().rev().cloned().collect()
     }
 
+    #[allow(dead_code)]
     pub fn tem(&self, repo: &str, numero: u64, ajudante: Ajudante) -> bool {
         self.id_de(repo, numero, ajudante).is_some()
     }
 
+    #[allow(dead_code)]
     pub fn esperando(&self) -> usize {
         self.cartoes
             .iter()

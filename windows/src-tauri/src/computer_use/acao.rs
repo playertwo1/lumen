@@ -687,7 +687,7 @@ fn achar<'a>(elems: &'a [Elem], alvo: &Alvo) -> Achado<'a> {
     let papel_ok = |e: &Elem| {
         alvo.papel
             .as_deref()
-            .map_or(true, |p| papel_normal(p) == papel_normal(&e.papel))
+            .is_none_or(|p| papel_normal(p) == papel_normal(&e.papel))
     };
     let candidatos: Vec<&Elem> = elems.iter().filter(|e| papel_ok(e)).collect();
     let por_nome: Vec<&Elem> = match alvo.nome.as_deref() {
@@ -1474,6 +1474,7 @@ fn erro_de_adaptador(e: ErroAdaptador) -> ToolError {
 }
 
 /// A execução, com tudo injetado (os testes usam adaptador falso). Mapeia o relatório para o resultado da ferramenta.
+#[allow(clippy::too_many_arguments)]
 pub fn rodar(
     pedido: &Pedido,
     config: &dyn Fn() -> Config,
@@ -1553,6 +1554,7 @@ fn auditar(app: &AppHandle, linha: &str) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rodar_com(
     pedido: &Pedido,
     config: &dyn Fn() -> Config,

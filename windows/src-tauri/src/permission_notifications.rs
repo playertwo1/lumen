@@ -255,7 +255,7 @@ fn run(
 ) -> windows::core::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
-    let _identity = register_identity()?;
+    register_identity()?;
     let registration = Registration::new(tx)?;
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?;
     available.store(true, Ordering::Relaxed);
@@ -973,7 +973,9 @@ impl Drop for Apartment {
 
 fn decode_reg_string(bytes: &[u8]) -> Option<String> {
     let units: Vec<_> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
         .collect();
     let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());

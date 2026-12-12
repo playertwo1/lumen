@@ -570,7 +570,9 @@ pub fn read_wav(path: &Path) -> std::io::Result<Vec<f32>> {
         ));
     }
     Ok(bytes[44..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
         .collect())
 }
@@ -605,7 +607,7 @@ pub fn quiet_voice_gain(samples: &[f32]) -> Option<f32> {
     }
     let mut rms: Vec<f32> = Vec::new();
     let mut peaks: Vec<f32> = Vec::new();
-    for frame in samples.chunks_exact(BOOST_FRAME) {
+    for frame in samples.as_chunks::<BOOST_FRAME>().0 {
         let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
         if level >= BOOST_FLOOR_RMS {
             rms.push(level);

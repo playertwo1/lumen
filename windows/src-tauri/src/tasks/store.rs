@@ -930,6 +930,7 @@ mod tests {
 
         // Depois que o problema passa, a mesma operação conclui uma vez.
         let mut perms = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         fs::set_permissions(&path, perms).unwrap();
         store.create(new_task("B", None), now).unwrap();

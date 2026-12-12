@@ -924,7 +924,7 @@ pub fn epoch_ms(v: Option<&Value>) -> Option<i64> {
         Value::String(s) => s.trim().parse::<f64>().ok()?,
         _ => return None,
     };
-    (secs > 0.0).then(|| (secs * 1000.0) as i64)
+    (secs > 0.0).then_some((secs * 1000.0) as i64)
 }
 
 /// The ISO 8601 form GOWA's `start_time` takes (UTC, seconds).

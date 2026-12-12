@@ -45,12 +45,16 @@ struct AuthRequest {
     token: String,
 }
 
+#[cfg(test)]
+type ApprovalRequesterFactory =
+    Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>;
+
 #[derive(Clone)]
 enum McpRequesterSource {
     App(AppHandle),
     Custom(Arc<dyn ApprovalRequester>),
     #[cfg(test)]
-    Factory(Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>),
+    Factory(ApprovalRequesterFactory),
 }
 
 struct McpActiveRunGuard<'a> {
@@ -111,7 +115,7 @@ impl McpServerHandle {
     #[cfg(test)]
     pub(crate) async fn start_with_requester_factory(
         runtime: MochiRuntime,
-        factory: Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>,
+        factory: ApprovalRequesterFactory,
         endpoint_path: PathBuf,
     ) -> Result<Self, String> {
         Self::start_with_source(runtime, McpRequesterSource::Factory(factory), endpoint_path).await
@@ -1175,15 +1179,14 @@ mod tests {
 
         let pending_for_factory = Arc::clone(&pending);
         let waiting_for_factory = Arc::clone(&waiting_tx);
-        let factory: Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync> =
-            Arc::new(move |rt, run_id| {
-                Arc::new(McpPendingRequester {
-                    pending: Arc::clone(&pending_for_factory),
-                    runtime: rt.clone(),
-                    run_id,
-                    waiting_tx: Arc::clone(&waiting_for_factory),
-                })
-            });
+        let factory: ApprovalRequesterFactory = Arc::new(move |rt, run_id| {
+            Arc::new(McpPendingRequester {
+                pending: Arc::clone(&pending_for_factory),
+                runtime: rt.clone(),
+                run_id,
+                waiting_tx: Arc::clone(&waiting_for_factory),
+            })
+        });
 
         let handle = McpServerHandle::start_with_requester_factory(
             runtime.clone(),

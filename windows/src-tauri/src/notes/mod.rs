@@ -225,7 +225,7 @@ pub fn recentes_para_anexo(app: &AppHandle, n: usize) -> Vec<(String, String, us
         return Vec::new();
     };
     let mut notas = taker.notes.lock_or_recover().clone();
-    notas.sort_by(|a, b| b.start.cmp(&a.start));
+    notas.sort_by_key(|a| std::cmp::Reverse(a.start));
     notas
         .iter()
         .filter(|n| n.status == Status::Ready)
@@ -285,7 +285,7 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
             }
         }
     }
-    loaded.sort_by(|a, b| b.start.cmp(&a.start));
+    loaded.sort_by_key(|a| std::cmp::Reverse(a.start));
     *taker.notes.lock_or_recover() = loaded;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
     Ok(())
@@ -428,7 +428,7 @@ pub fn setup(app: &AppHandle) {
             }
         }
     }
-    notes.sort_by(|a, b| b.start.cmp(&a.start));
+    notes.sort_by_key(|a| std::cmp::Reverse(a.start));
     // A call left recording or being written when Coucou last quit: written now.
     let unfinished: Vec<String> = notes
         .iter()
@@ -1049,7 +1049,7 @@ pub fn markdown(note: &Note) -> String {
         out += "\n";
     }
     if !note.comments.is_empty() {
-        out += &format!("\n## Comentários das personas\n\n");
+        out += "\n## Comentários das personas\n\n";
         for comment in &note.comments {
             out += &format!(
                 "- **{}**: {}\n",
@@ -1856,7 +1856,7 @@ pub fn carry_task_links(old: &[Todo], mut new: Vec<Todo>) -> Vec<Todo> {
 
 /// "Virar tarefa": cria uma tarefa por item, no máximo. Um item que já tem `task_id` só devolve a nota.
 fn virar_tarefa(
-    notes: &mut Vec<Note>,
+    notes: &mut [Note],
     id: &str,
     todo_id: &str,
     create: impl FnOnce(String) -> Result<String, String>,
@@ -2533,6 +2533,7 @@ mod persistence_failure_tests {
         assert_eq!(temps, 0);
 
         let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         std::fs::set_permissions(&path, perms).unwrap();
         persist_note(&dir, &note("n1", "novo")).unwrap();
@@ -2822,7 +2823,7 @@ mod baseline_tests {
                 let text = std::fs::read_to_string(entry.path().join("note.json")).unwrap();
                 notes.push(serde_json::from_str::<Note>(&text).unwrap());
             }
-            notes.sort_by(|a, b| b.start.cmp(&a.start));
+            notes.sort_by_key(|a| std::cmp::Reverse(a.start));
             let load_ms = t.elapsed().as_secs_f64() * 1000.0;
             assert_eq!(notes.len(), n);
 
@@ -2869,9 +2870,9 @@ mod baseline_tests {
 
             // Uma mudança de revisão (gravação atômica de uma nota).
             let mut review = Vec::new();
-            for i in 0..30 {
+            for note in notes.iter().take(30) {
                 let t = Instant::now();
-                persist_note(&root.join(&notes[i].id), &notes[i]).unwrap();
+                persist_note(&root.join(&note.id), note).unwrap();
                 review.push(t.elapsed().as_secs_f64() * 1000.0);
             }
 

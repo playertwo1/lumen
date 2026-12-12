@@ -431,7 +431,7 @@ fn luhn(digitos: &[u32]) -> bool {
             }
         })
         .sum();
-    soma % 10 == 0
+    soma.is_multiple_of(10)
 }
 
 /// O texto traz um número de cartão (13 a 19 dígitos, com espaço ou traço, que passa no teste de Luhn).
@@ -462,7 +462,7 @@ pub fn parece_cartao(texto: &str) -> bool {
 /// Botão que envia dados ou fecha uma compra. `agir_na_pagina` não o clica: o envio é do `enviar_formulario`.
 pub fn nome_de_envio(nome: &str) -> bool {
     let l = nome.to_lowercase();
-    if [
+    [
         "place order",
         "sign up",
         "check out",
@@ -495,10 +495,7 @@ pub fn nome_de_envio(nome: &str) -> bool {
                 .iter()
                 .any(|w| w == p || (p.len() >= 5 && w.starts_with(p)))
         }
-    }) {
-        return true;
-    }
-    false
+    })
 }
 
 pub fn parece_envio(e: &Elem) -> bool {

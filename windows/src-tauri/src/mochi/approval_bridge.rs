@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
 
-use crate::pipe::{self, Pending, Reply, ACK_TIMEOUT, DECISION_TIMEOUT};
+#[cfg(test)]
+use crate::pipe::Pending;
+use crate::pipe::{self, Reply, ACK_TIMEOUT, DECISION_TIMEOUT};
 
 use super::permissions::{
     ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, UserApprovalReply,

@@ -367,6 +367,7 @@ pub fn painel_move(
 }
 
 /// Só cartões de conversa e de e-mail têm tela no painel; o resto do quadro (tarefa, promessa) fica no Hub.
+#[allow(dead_code)]
 pub fn is_shown_kind(kind: CardKind, column: Column) -> bool {
     matches!(kind, CardKind::Conversation | CardKind::Email)
         && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)

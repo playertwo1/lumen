@@ -637,10 +637,10 @@ fn on_tick() {
         if c.link != LinkState::Connected {
             // Every 5 s while linking (QR, gateway coming up); every 30 s once the gateway has
             // been down for a minute.
-            (!(c.failures > 12 && c.tick % 6 != 0), false)
+            (!(c.failures > 12 && !c.tick.is_multiple_of(6)), false)
         } else {
             // Every minute: still linked? Every 20 s: new messages, unless the webhook delivers.
-            (c.tick % 12 == 0, c.tick % 4 == 0)
+            (c.tick.is_multiple_of(12), c.tick.is_multiple_of(4))
         }
     };
     if refresh_now {

@@ -297,7 +297,7 @@ pub async fn poll(app: &AppHandle) {
         Ok(v) => {
             let listing: outlook::Listing = serde_json::from_value(v).unwrap_or_default();
             let mut all = listing.messages;
-            all.sort_by(|a, b| b.date.cmp(&a.date));
+            all.sort_by_key(|a| std::cmp::Reverse(a.date));
             {
                 let mut r = rt();
                 r.last_unread = listing.unread;
@@ -460,7 +460,7 @@ pub async fn mail_search(query: String, filter: Filter) -> Result<Vec<Message>, 
     let mut list = serde_json::from_value::<outlook::Listing>(v)
         .unwrap_or_default()
         .messages;
-    list.sort_by(|a, b| b.date.cmp(&a.date));
+    list.sort_by_key(|a| std::cmp::Reverse(a.date));
     list.truncate(MAX_SHOWN);
     Ok(list)
 }
@@ -1372,7 +1372,7 @@ pub async fn decorate(query: &str) -> String {
         }
         Err(e) => return format!("{query}\n\n<mail>Coucou could not read Outlook ({e}).</mail>"),
     };
-    list.sort_by(|a, b| b.date.cmp(&a.date));
+    list.sort_by_key(|a| std::cmp::Reverse(a.date));
     list.truncate(40);
     rt().numbered = list
         .iter()
@@ -1755,7 +1755,7 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
         (first, run.my_address.clone().ok_or("no address")?)
     };
     let script = outlook::send_script(
-        &[me.clone()],
+        std::slice::from_ref(&me),
         &[],
         &format!("[Test] {}", first.subject),
         &first.body,

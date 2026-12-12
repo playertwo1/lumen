@@ -724,6 +724,7 @@ impl Pending {
         rx
     }
 
+    #[allow(dead_code)]
     pub(crate) fn insert_external_for_test(
         &self,
         request_id: String,

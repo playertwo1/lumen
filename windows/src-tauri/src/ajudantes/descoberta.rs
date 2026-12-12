@@ -190,6 +190,7 @@ impl Tratados {
         }
     }
 
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.chaves.len()
     }
@@ -812,6 +813,6 @@ mod tests {
 
     #[test]
     fn o_intervalo_respeita_o_minimo_do_vigia() {
-        assert!(INTERVALO_MS >= 60_000);
+        const { assert!(INTERVALO_MS >= 60_000) };
     }
 }

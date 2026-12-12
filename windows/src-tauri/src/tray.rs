@@ -172,7 +172,7 @@ const UPDATE_BLUE: [f32; 3] = [59.0, 130.0, 246.0];
 /// shading, the dark outline and eyes stay as they are, transparency untouched.
 pub fn tint_blue(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for p in rgba.chunks_exact(4) {
+    for p in rgba.as_chunks::<4>().0 {
         let light = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0;
         // 0 for the outline and eyes, 1 for the white body.
         let body = ((light - 0.35) / 0.65).clamp(0.0, 1.0);

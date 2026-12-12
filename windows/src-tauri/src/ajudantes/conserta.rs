@@ -456,7 +456,7 @@ mod tests {
                 let bruto = if self.sem_mudanca {
                     String::new()
                 } else {
-                    format!(":100644 100644 a b M\0src/a.rs\0")
+                    ":100644 100644 a b M\0src/a.rs\0".to_string()
                 };
                 return Ok(Saida {
                     codigo: Some(0),

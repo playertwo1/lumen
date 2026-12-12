@@ -71,6 +71,7 @@ enum Marker {
     },
     /// O texto acaba no meio do marcador.
     Cut,
+    #[allow(clippy::enum_variant_names)]
     NotAMarker,
 }
 

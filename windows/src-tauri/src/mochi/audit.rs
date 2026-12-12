@@ -377,8 +377,7 @@ fn match_path_span(rest: &str, prev: Option<char>) -> Option<usize> {
     }
 
     // 2) Caminho UNC \\server\share\...
-    if rest.starts_with("\\\\") {
-        let after = &rest[2..];
+    if let Some(after) = rest.strip_prefix("\\\\") {
         let first = after.chars().next()?;
         if !first.is_whitespace()
             && !matches!(first, '\\' | '/' | '"' | '\'' | '<' | '>' | ')' | ']')
@@ -433,8 +432,7 @@ fn match_path_span(rest: &str, prev: Option<char>) -> Option<usize> {
     }
 
     // 5) Caminhos POSIX pessoais/raiz (/home/..., /Users/..., /root/..., ~/..., /var/folders/..., /tmp/..., /mnt/<drive>/...)
-    if rest.starts_with("/mnt/") {
-        let after_mnt = &rest["/mnt/".len()..];
+    if let Some(after_mnt) = rest.strip_prefix("/mnt/") {
         let mut chars = after_mnt.chars();
         if let (Some(drive), Some('/')) = (chars.next(), chars.next()) {
             if drive.is_ascii_alphabetic() {
@@ -660,8 +658,7 @@ fn has_secret_prefix(rest: &str) -> Option<usize> {
     ];
 
     for (prefix, min_tail, allow_dots) in PREFIXES {
-        if rest.starts_with(prefix) {
-            let tail = &rest[prefix.len()..];
+        if let Some(tail) = rest.strip_prefix(prefix) {
             let mut end = prefix.len();
             for (idx, ch) in tail.char_indices() {
                 let valid = if *allow_dots {

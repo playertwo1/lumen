@@ -1467,7 +1467,7 @@ pub fn content_hash(title: &str, body: &str) -> String {
         .trim()
         .as_bytes()
         .iter()
-        .chain([b'\n'].iter())
+        .chain(b"\n".iter())
         .chain(body.trim().as_bytes())
     {
         hash ^= *b as u64;
@@ -1578,18 +1578,14 @@ pub fn resolve_reply_target_character<'a>(
     let mut current_id = reply_to_id?;
     let mut visited = HashSet::new();
     while visited.insert(current_id.to_string()) {
-        let Some(comment) = comments.iter().find(|c| c.id == current_id) else {
-            return None;
-        };
+        let comment = comments.iter().find(|c| c.id == current_id)?;
         if comment.author_kind != "user" {
             return active
                 .iter()
                 .copied()
                 .find(|p| p.id == comment.character_id);
         }
-        let Some(parent) = comment.reply_to_id.as_deref() else {
-            return None;
-        };
+        let parent = comment.reply_to_id.as_deref()?;
         current_id = parent;
     }
     None
@@ -2566,6 +2562,7 @@ Reaja ao conteúdo, concorde, discorde, provoque, questione ou responda diretame
     system
 }
 
+#[allow(dead_code)]
 pub fn build_comment_prompt(
     persona: &PersonaProfile,
     note_title: &str,
@@ -2770,6 +2767,7 @@ pub fn parse_group_comment_output(
     })
 }
 
+#[allow(dead_code)]
 pub fn parse_comment_output(raw: &str, force_reply: bool) -> Option<String> {
     parse_group_comment_output(raw, &[], &[], force_reply).map(|parsed| parsed.content)
 }
@@ -3224,7 +3222,7 @@ mod tests {
     fn store_roundtrip_and_skip_parsing() {
         let dir = temp_personas_dir("roundtrip");
         let a = synthetic_persona("clara", "Clara", true, &["notas"], None);
-        save_personas_in(&dir, &[a.clone()]).unwrap();
+        save_personas_in(&dir, std::slice::from_ref(&a)).unwrap();
         save_comment_settings_in(
             &dir,
             &CommentSettings {

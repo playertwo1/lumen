@@ -127,10 +127,14 @@ pub fn decode_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     match info.color_type {
         png::ColorType::Rgba => rgba.extend_from_slice(data),
         png::ColorType::Rgb => data
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .for_each(|p| rgba.extend_from_slice(&[p[0], p[1], p[2], 255])),
         png::ColorType::GrayscaleAlpha => data
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .for_each(|p| rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
         png::ColorType::Grayscale => data
             .iter()
@@ -194,8 +198,7 @@ mod tests {
     use super::*;
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
-        std::iter::repeat(rgba)
-            .take((w * h) as usize)
+        std::iter::repeat_n(rgba, (w * h) as usize)
             .flatten()
             .collect()
     }
@@ -229,7 +232,11 @@ mod tests {
     fn shrinking_keeps_the_ratio_and_averages() {
         let (small, w, h) = shrink(&solid(400, 200, [100, 0, 0, 255]), 400, 200, 96);
         assert_eq!((w, h), (96, 48));
-        assert!(small.chunks_exact(4).all(|p| p == [100, 0, 0, 255]));
+        assert!(small
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p == &[100, 0, 0, 255]));
         let (same, w, h) = shrink(&solid(10, 10, [1, 1, 1, 255]), 10, 10, 96);
         assert_eq!((w, h, same.len()), (10, 10, 400));
     }

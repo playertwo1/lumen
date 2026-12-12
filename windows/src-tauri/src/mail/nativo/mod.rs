@@ -368,7 +368,7 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
         Filter::Today => out.messages.retain(|m| m.date >= corte),
         _ => {}
     }
-    out.messages.sort_by(|a, b| b.date.cmp(&a.date));
+    out.messages.sort_by_key(|a| std::cmp::Reverse(a.date));
     out.messages.truncate(limite);
     out.unread = nao_lidas;
     out.total_reported = out.total_reported.max(out.messages.len());

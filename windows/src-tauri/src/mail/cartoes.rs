@@ -113,7 +113,7 @@ pub fn build(items: &[Item], km: &KanbanMail, tokens: &mut HashMap<String, Strin
             }),
         });
     }
-    cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
+    cards.sort_by_key(|a| std::cmp::Reverse(a.last_ts));
     let alive: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
     tokens.retain(|id, _| !is_mail_id(id) || alive.contains(&id.as_str()));
     cards

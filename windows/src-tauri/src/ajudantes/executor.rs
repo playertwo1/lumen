@@ -792,7 +792,8 @@ mod tests {
     #[test]
     fn pedido_ruim_nao_chega_a_abrir_processo() {
         let fake = Fake::default();
-        let ruins: Vec<Box<dyn Fn(&mut Pedido)>> = vec![
+        type PedidoMutator = Box<dyn Fn(&mut Pedido)>;
+        let ruins: Vec<PedidoMutator> = vec![
             Box::new(|p| p.repo = "dono/repo;x".into()),
             Box::new(|p| p.referencia = "--upload-pack=x".into()),
             Box::new(|p| p.referencia = "a/../b".into()),

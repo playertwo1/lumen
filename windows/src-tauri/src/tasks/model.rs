@@ -530,6 +530,7 @@ pub fn today_date_string(now_ms: i64, zone: &str) -> String {
     format_date(y, m, d)
 }
 
+#[allow(dead_code)]
 pub fn date_for_shortcut(shortcut: TodoDateShortcut, now_ms: i64, zone: &str) -> String {
     let (y, m, d, _, _) = local_parts_at(now_ms, zone);
     let today_days = days_from_civil(y, m, d);
@@ -676,6 +677,7 @@ pub fn fold_pt(value: &str) -> String {
         .collect()
 }
 
+#[allow(dead_code)]
 pub fn search_todos<'a>(items: &'a [TodoItem], query: &str) -> Vec<&'a TodoItem> {
     let needle = fold_pt(query);
     if needle.is_empty() {

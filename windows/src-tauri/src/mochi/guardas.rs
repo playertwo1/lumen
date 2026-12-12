@@ -174,6 +174,7 @@ impl Guardas {
         (self.rodadas > teto).then_some(Parada::Rodadas)
     }
 
+    #[allow(dead_code)]
     pub fn rodadas(&self) -> usize {
         self.rodadas
     }
@@ -218,6 +219,7 @@ impl Prazo {
         }
     }
 
+    #[allow(dead_code)]
     pub fn total(&self) -> Duration {
         self.total
     }

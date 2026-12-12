@@ -623,6 +623,7 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process(
     app: &AppHandle,
     flow: &Arc<Flow>,

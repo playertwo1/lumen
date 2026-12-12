@@ -118,7 +118,7 @@ pub fn planejar(args: &Value) -> Result<Pedido, ToolError> {
             .and_then(Value::as_str)
             .ok_or_else(|| invalido("falta o nome do arquivo"))?,
     )
-    .map_err(|m| ToolError::PermissionDenied(m))?;
+    .map_err(ToolError::PermissionDenied)?;
     Ok(Pedido {
         alvo,
         nome_do_link: texto(link.get("nome"), MAX_NOME, "nome do link")?,

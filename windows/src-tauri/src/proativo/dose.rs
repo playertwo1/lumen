@@ -63,6 +63,7 @@ pub struct Release {
 }
 
 impl Release {
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.now.is_empty() && self.group.is_empty()
     }

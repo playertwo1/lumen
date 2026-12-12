@@ -142,7 +142,7 @@ pub fn contains_word(haystack: &str, needle: &str) -> bool {
     if n.contains('@') || n.contains('.') {
         return h.contains(&n);
     }
-    let edge = |c: Option<char>| c.map_or(true, |c| !c.is_alphanumeric());
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
     let mut start = 0;
     while let Some(pos) = h[start..].find(&n) {
         let at = start + pos;

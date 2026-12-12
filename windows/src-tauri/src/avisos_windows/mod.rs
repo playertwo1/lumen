@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use prefs::Prefs;
 use sys::{Acesso, Cru};
 
+#[allow(dead_code)]
 pub const PILL_ID: &str = "integration_avisos_windows";
 const ISLAND_EVENT: &str = "avisos-windows";
 const SETTINGS_EVENT: &str = "avisos-windows-settings";
@@ -180,6 +181,7 @@ enum Msg {
 }
 
 struct Runner {
+    #[allow(dead_code)]
     tx: Sender<Msg>,
     _vigia: Option<sys::Vigia>,
 }
@@ -234,7 +236,7 @@ impl Ctl {
                 covered: is_covered(&a.id, &a.name),
             })
             .collect();
-        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        apps.sort_by_key(|a| a.name.to_lowercase());
         SettingsView {
             enabled: self.prefs.enabled,
             skip_covered: self.prefs.skip_covered,

@@ -49,6 +49,7 @@ impl Kind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn needs_target(self) -> bool {
         matches!(self, Kind::Message | Kind::Mail | Kind::Ci)
     }

@@ -1013,6 +1013,7 @@ mod tests {
                     return;
                 };
                 let seen = seen2.clone();
+                #[allow(clippy::result_large_err)]
                 let callback =
                     move |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
                         let header = |n: &str| {

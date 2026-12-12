@@ -428,7 +428,7 @@ fn pad(line: &[u8]) -> Vec<u8> {
 }
 
 fn unpad(plain: &[u8]) -> Result<Vec<u8>, ChannelError> {
-    if plain.len() < BLOCK || plain.len() % BLOCK != 0 {
+    if plain.len() < BLOCK || !plain.len().is_multiple_of(BLOCK) {
         return Err(ChannelError::BadPadding);
     }
     let n = u32::from_be_bytes(plain[..4].try_into().unwrap()) as usize;
@@ -624,7 +624,7 @@ pub fn pad_mailbox_plaintext(utf8: &[u8]) -> Result<Vec<u8>, MailboxError> {
 /// Unpads a decrypted mailbox block, enforces strict zero padding, and validates UTF-8 JSON.
 #[allow(dead_code)]
 pub fn unpad_mailbox_plaintext(padded: &[u8]) -> Result<String, MailboxError> {
-    if padded.len() < MAILBOX_BLOCK_SIZE || padded.len() % MAILBOX_BLOCK_SIZE != 0 {
+    if padded.len() < MAILBOX_BLOCK_SIZE || !padded.len().is_multiple_of(MAILBOX_BLOCK_SIZE) {
         return Err(MailboxError::TooShort);
     }
     let len = u32::from_be_bytes(padded[..4].try_into().unwrap()) as usize;
@@ -702,7 +702,7 @@ pub fn open_mailbox(
     if ver != MAILBOX_VERSION {
         return Err(MailboxError::BadVersion);
     }
-    if (body.len() - 29) % MAILBOX_BLOCK_SIZE != 0 {
+    if !(body.len() - 29).is_multiple_of(MAILBOX_BLOCK_SIZE) {
         return Err(MailboxError::TooShort);
     }
     let aad_bytes = mailbox_aad(room, to, ver)?;

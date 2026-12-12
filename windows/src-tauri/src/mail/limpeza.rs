@@ -46,7 +46,7 @@ pub fn propose(items: &[Item], km: &KanbanMail) -> Vec<Group> {
         if messages.len() < MIN_GROUP {
             continue;
         }
-        messages.sort_by(|a, b| b.date.cmp(&a.date));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.date));
         out.push(Group { id, messages });
     }
     out
@@ -250,7 +250,7 @@ mod tests {
         let mut items = Vec::new();
         for n in 1..=60 {
             let (account, category, recommend, reason) = match n % 10 {
-                0 | 1 | 2 | 3 => (P, "promocao", "apagar", "oferta"),
+                0..=3 => (P, "promocao", "apagar", "oferta"),
                 4 | 5 => (P, "notificacao", "ler", "aviso automático"),
                 6 => (P, "importante", "manter", "pede resposta"),
                 7 => (P, "conta", "manter", "boleto"),
@@ -395,7 +395,7 @@ mod tests {
         // Esse item não volta nas próximas propostas.
         let mut store = Store::default();
         store.set_personal(Some(P.into()));
-        store.keep_in_inbox(&[kept_out.clone()]);
+        store.keep_in_inbox(std::slice::from_ref(&kept_out));
         let next = propose(&items, &store.kanban);
         assert!(next[0].messages.iter().all(|m| m.entry_id != kept_entry));
         assert_eq!(next[0].messages.len(), promo.messages.len() - 1);

@@ -27,6 +27,7 @@ use crate::whatsapp::resposta::{
 };
 
 /// Quantas instruções o dono pode guardar.
+#[allow(dead_code)]
 pub const MAX_INSTRUCOES: usize = 5;
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;

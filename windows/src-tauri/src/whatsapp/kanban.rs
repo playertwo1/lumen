@@ -333,7 +333,7 @@ pub fn build(
             mail: None,
         });
     }
-    cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
+    cards.sort_by_key(|a| std::cmp::Reverse(a.last_ts));
     let mut per_column: HashMap<&'static str, usize> = HashMap::new();
     cards.retain(|c| {
         let n = per_column.entry(c.column.slug()).or_default();
@@ -443,7 +443,7 @@ pub(crate) fn board() -> Board {
     cards.extend(crate::delegar_quadro::cartoes(
         &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner),
     ));
-    cards.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
+    cards.sort_by_key(|a| std::cmp::Reverse(a.last_ts));
     Board {
         available,
         mail_personal,

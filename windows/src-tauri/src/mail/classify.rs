@@ -217,14 +217,12 @@ fn salvage_partial_objects(slice: &str) -> Vec<Value> {
                 }
                 depth += 1;
             }
-            '}' => {
-                if depth > 0 {
-                    depth -= 1;
-                    if depth == 0 {
-                        if let Some(start) = obj_start.take() {
-                            if let Ok(val) = serde_json::from_str::<Value>(&slice[start..=idx]) {
-                                out.push(val);
-                            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(start) = obj_start.take() {
+                        if let Ok(val) = serde_json::from_str::<Value>(&slice[start..=idx]) {
+                            out.push(val);
                         }
                     }
                 }

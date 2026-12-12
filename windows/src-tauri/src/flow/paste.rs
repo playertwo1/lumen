@@ -145,6 +145,7 @@ pub enum Restore {
 /// Puts `text` on the clipboard and pastes it once, in the app that was in
 /// front (`target`) when the dictation started. The user's clipboard is put
 /// back after a sent paste, unless it changed meanwhile or cannot be restored.
+#[allow(dead_code)]
 pub fn deliver<E: Env>(
     env: &mut E,
     text: &str,

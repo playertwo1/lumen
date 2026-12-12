@@ -156,7 +156,7 @@ pub fn limitar(ferramenta: &str, saida: Value) -> Value {
                 let mut novo = obj.clone();
                 novo.insert(campo.clone(), json!(inicio(texto)));
                 novo.insert("previa".into(), marca("rX", Some(campo), total, n));
-                if serde_json::to_string(&novo).map_or(false, |s| s.len() <= LIMITE) {
+                if serde_json::to_string(&novo).is_ok_and(|s| s.len() <= LIMITE) {
                     let id = guardar(texto.to_string());
                     novo.insert("previa".into(), marca(&id, Some(campo), total, n));
                     return Value::Object(novo);

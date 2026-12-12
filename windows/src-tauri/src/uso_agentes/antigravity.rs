@@ -250,7 +250,7 @@ pub fn classify_stop(payload: &Value) -> StopKind {
         || payload.get("error").is_some_and(|e| {
             !e.is_null()
                 && e != &Value::Bool(false)
-                && e.as_str().map_or(true, |s| !s.trim().is_empty())
+                && e.as_str().is_none_or(|s| !s.trim().is_empty())
         });
 
     match reason.as_deref() {

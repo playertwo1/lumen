@@ -73,7 +73,7 @@ fn busiest(before: &HashMap<u32, u64>, now: &[(u32, String, u64)]) -> Vec<String
             (delta > 0).then_some((delta, name.as_str()))
         })
         .collect();
-    deltas.sort_by(|a, b| b.0.cmp(&a.0));
+    deltas.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut names: Vec<String> = Vec::new();
     for (_, name) in deltas {
         let name = crate::flow::display_name(name);

@@ -377,15 +377,14 @@ mod tests {
         assert_eq!(after["agent-habitat"], before["agent-habitat"]);
         // T3 has its own approval control: no PreToolUse on its accounts.
         assert!(after["coucou"].get("PreToolUse").is_none());
-        for event in ["PostToolUse"] {
-            let cmd = after["coucou"][event][0]["hooks"][0]["command"]
-                .as_str()
-                .unwrap();
-            assert!(
-                cmd.ends_with(&format!("--agent antigravity --account conta-b {event}")),
-                "{cmd}"
-            );
-        }
+        let event = "PostToolUse";
+        let cmd = after["coucou"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            cmd.ends_with(&format!("--agent antigravity --account conta-b {event}")),
+            "{cmd}"
+        );
         for event in ["PreInvocation", "PostInvocation", "Stop"] {
             assert!(after["coucou"][event][0]["command"]
                 .as_str()
