@@ -325,7 +325,11 @@ impl Day {
 
     pub fn from_ordinal(z: i64) -> Day {
         let (y, m, d) = crate::tasks::model::civil_from_days(z);
-        Day { year: y as i32, month: m as u32, day: d as u32 }
+        Day {
+            year: y as i32,
+            month: m as u32,
+            day: d as u32,
+        }
     }
 
     pub fn minus(self, days: i64) -> Day {

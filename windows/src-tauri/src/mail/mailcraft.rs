@@ -620,7 +620,10 @@ impl ControlSession {
             let (method, req_params) = if *command == "app.status" {
                 ("app.status", params.clone())
             } else {
-                ("engine.execute", json!({ "command": command, "params": params }))
+                (
+                    "engine.execute",
+                    json!({ "command": command, "params": params }),
+                )
             };
             let id = self.next_id;
             self.next_id += 1;
@@ -648,7 +651,10 @@ impl ControlSession {
         }
 
         let write_res = tokio::time::timeout(IO_TIMEOUT, async {
-            self.writer.write_all(payload.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.writer
+                .write_all(payload.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
             self.writer.flush().await.map_err(|e| e.to_string())
         })
         .await
@@ -857,7 +863,10 @@ impl McpSession {
         let text = res
             .get("content")
             .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find_map(|c| c.get("text").and_then(Value::as_str)))
+            .and_then(|arr| {
+                arr.iter()
+                    .find_map(|c| c.get("text").and_then(Value::as_str))
+            })
             .unwrap_or("")
             .to_string();
         if is_err {
@@ -919,7 +928,9 @@ impl McpSession {
                 }
             };
             if tool_name == "send_message" || tool_name == "click" || tool_name == "key" {
-                results[slot] = Some(Err(format!("Ferramenta MCP `{tool_name}` bloqueada pelo Lumen.")));
+                results[slot] = Some(Err(format!(
+                    "Ferramenta MCP `{tool_name}` bloqueada pelo Lumen."
+                )));
                 continue;
             }
             let id = self.next_id;
@@ -947,7 +958,10 @@ impl McpSession {
         }
 
         let write_res = tokio::time::timeout(IO_TIMEOUT, async {
-            self.stdin.write_all(payload.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.stdin
+                .write_all(payload.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
             self.stdin.flush().await.map_err(|e| e.to_string())
         })
         .await
@@ -1351,7 +1365,11 @@ pub async fn load_inbox_snapshot(
 ) -> Result<InboxSnapshotData, String> {
     if cfg.is_nativo() {
         let listing = nativo::listar(limit, "", Filter::All).await?;
-        let ids: Vec<String> = listing.messages.iter().map(|m| m.entry_id.clone()).collect();
+        let ids: Vec<String> = listing
+            .messages
+            .iter()
+            .map(|m| m.entry_id.clone())
+            .collect();
         let details = nativo::detalhes(&ids, detail_max_chars).await;
         return Ok(InboxSnapshotData { listing, details });
     }
@@ -1365,20 +1383,28 @@ pub async fn load_inbox_snapshot_with_key_dir(
     key_dir: Option<&Path>,
 ) -> Result<InboxSnapshotData, String> {
     let mut tr = Transport::connect(cfg, key_dir).await?;
-    let listing = match list_messages_meta_on_transport(&mut tr, "inbox", "", limit, Filter::All).await {
-        Ok(l) => l,
-        Err(e) => {
-            tr.close().await;
-            return Err(e);
-        }
-    };
-    let ids: Vec<String> = listing.messages.iter().map(|m| m.entry_id.clone()).collect();
+    let listing =
+        match list_messages_meta_on_transport(&mut tr, "inbox", "", limit, Filter::All).await {
+            Ok(l) => l,
+            Err(e) => {
+                tr.close().await;
+                return Err(e);
+            }
+        };
+    let ids: Vec<String> = listing
+        .messages
+        .iter()
+        .map(|m| m.entry_id.clone())
+        .collect();
     let details = message_details_on_transport(&mut tr, &ids, detail_max_chars).await;
     tr.close().await;
     Ok(InboxSnapshotData { listing, details })
 }
 
-pub async fn list_inbox(cfg: &BackendConfig, limit: usize) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
+pub async fn list_inbox(
+    cfg: &BackendConfig,
+    limit: usize,
+) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
     if cfg.is_nativo() {
         let l = nativo::listar(limit, "", Filter::All).await?;
         return Ok((l.messages, l.unread, l.accounts));
@@ -1539,7 +1565,11 @@ async fn list_messages_meta_on_transport(
                 match res {
                     Ok(v) => {
                         any_ok = true;
-                        let label = if acc_label.is_empty() { &default_label } else { acc_label };
+                        let label = if acc_label.is_empty() {
+                            &default_label
+                        } else {
+                            acc_label
+                        };
                         let parsed = parse_messages(&v, label);
                         let folder_total = v
                             .get("total")
@@ -2807,8 +2837,16 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(connections.load(Ordering::SeqCst), 1, "must open exactly 1 TCP connection");
-        assert_eq!(challenges.load(Ordering::SeqCst), 1, "must run exactly 1 auth.challenge");
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            1,
+            "must open exactly 1 TCP connection"
+        );
+        assert_eq!(
+            challenges.load(Ordering::SeqCst),
+            1,
+            "must run exactly 1 auth.challenge"
+        );
         assert!(
             max_buffered_wave.load(Ordering::SeqCst) > 1,
             "expected pipelined waves of >1 request"
@@ -2816,7 +2854,11 @@ mod tests {
         assert_eq!(snap.listing.accounts.len(), 2);
         assert_eq!(snap.listing.unread, 12);
         assert_eq!(snap.listing.messages.len(), 200);
-        assert_eq!(snap.details.len(), 198, "must return all 198 valid bodies and skip 2 missing IDs");
+        assert_eq!(
+            snap.details.len(),
+            198,
+            "must return all 198 valid bodies and skip 2 missing IDs"
+        );
         assert!(!snap.details.contains_key("50"));
         assert!(!snap.details.contains_key("150"));
         assert_eq!(snap.details["1"].text, "Body for message 1");
@@ -2918,10 +2960,14 @@ sys.exit(1)
                 ("mail.get", json!({ "id": 70 })),
             ])
             .await;
-        assert!(wave3.transport_broken, "must mark transport broken on unexpected MCP exit");
+        assert!(
+            wave3.transport_broken,
+            "must mark transport broken on unexpected MCP exit"
+        );
         let err_msg = wave3.results[0].as_ref().unwrap_err();
         assert!(
-            err_msg.contains("Servidor MCP encerrou") && err_msg.contains("mock mcp crashed intentionally"),
+            err_msg.contains("Servidor MCP encerrou")
+                && err_msg.contains("mock mcp crashed intentionally"),
             "unexpected exit error: {err_msg}"
         );
 
@@ -2943,7 +2989,9 @@ sys.exit(1)
         // Mock server that processes concurrent pipelined requests with a simulated per-request delay.
         let server = tokio::spawn(async move {
             loop {
-                let Ok((socket, _)) = listener.accept().await else { break };
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
                 let _ = socket.set_nodelay(true);
                 let delay = per_call_delay;
                 tokio::spawn(async move {
@@ -2989,14 +3037,16 @@ sys.exit(1)
                                     let folder = v["params"]["params"]["folder"].as_u64().unwrap();
                                     let start = if folder == 11 { 1u64 } else { 101u64 };
                                     let msgs: Vec<Value> = (start..start + 100)
-                                        .map(|id| json!({
-                                            "id": id,
-                                            "from": format!("u{id}@bench.test"),
-                                            "subject": format!("Bench #{id}"),
-                                            "date": "2026-12-01T10:00:00Z",
-                                            "read": true,
-                                            "flag": false
-                                        }))
+                                        .map(|id| {
+                                            json!({
+                                                "id": id,
+                                                "from": format!("u{id}@bench.test"),
+                                                "subject": format!("Bench #{id}"),
+                                                "date": "2026-12-01T10:00:00Z",
+                                                "read": true,
+                                                "flag": false
+                                            })
+                                        })
                                         .collect();
                                     json!({ "id": req_id, "ok": true, "result": { "folder": folder, "total": 100, "rows": 100, "messages": msgs } })
                                 }
@@ -3025,8 +3075,14 @@ sys.exit(1)
         {
             let mut tr1 = Transport::connect(&cfg, Some(&dir)).await.unwrap();
             let _ = tr1.execute("folder.list", json!({})).await.unwrap();
-            let _ = tr1.execute("mail.list", json!({ "folder": 11, "limit": 200 })).await.unwrap();
-            let _ = tr1.execute("mail.list", json!({ "folder": 22, "limit": 200 })).await.unwrap();
+            let _ = tr1
+                .execute("mail.list", json!({ "folder": 11, "limit": 200 }))
+                .await
+                .unwrap();
+            let _ = tr1
+                .execute("mail.list", json!({ "folder": 22, "limit": 200 }))
+                .await
+                .unwrap();
             tr1.close().await;
 
             let mut tr2 = Transport::connect(&cfg, Some(&dir)).await.unwrap();
@@ -3065,13 +3121,28 @@ sys.exit(1)
     fn parse_iso_utc_ms_handles_epoch_leap_days_and_pre_epoch_round_trips() {
         assert_eq!(parse_iso_utc_ms("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso_utc_ms("1969-12-31T00:00:00Z"), Some(-86_400_000));
-        assert_eq!(parse_iso_utc_ms("2000-02-29T00:00:00Z"), Some(951_782_400_000));
-        assert_eq!(parse_iso_utc_ms("2024-02-29T12:34:56Z"), Some(1_709_210_096_000));
+        assert_eq!(
+            parse_iso_utc_ms("2000-02-29T00:00:00Z"),
+            Some(951_782_400_000)
+        );
+        assert_eq!(
+            parse_iso_utc_ms("2024-02-29T12:34:56Z"),
+            Some(1_709_210_096_000)
+        );
 
-        for (y, m, d) in [(1968, 2, 29), (1969, 12, 31), (1970, 1, 1), (2000, 2, 29), (2024, 2, 29)] {
+        for (y, m, d) in [
+            (1968, 2, 29),
+            (1969, 12, 31),
+            (1970, 1, 1),
+            (2000, 2, 29),
+            (2024, 2, 29),
+        ] {
             let iso = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
             let ms = parse_iso_utc_ms(&iso).expect("valid ISO timestamp");
-            assert_eq!(crate::tasks::model::civil_from_days(ms.div_euclid(86_400_000)), (y, m, d));
+            assert_eq!(
+                crate::tasks::model::civil_from_days(ms.div_euclid(86_400_000)),
+                (y, m, d)
+            );
         }
     }
 }

@@ -230,7 +230,8 @@ fn load() -> Config {
 }
 
 fn save(config: &Config) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(config).map_err(|_| "Não foi possível salvar o clima.".to_string())?;
+    let bytes = serde_json::to_vec_pretty(config)
+        .map_err(|_| "Não foi possível salvar o clima.".to_string())?;
     crate::tasks::store::write_atomic(&config_path(), &bytes)
         .map_err(|_| "Não foi possível salvar o clima.".to_string())
 }

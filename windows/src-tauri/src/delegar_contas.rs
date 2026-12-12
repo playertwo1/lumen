@@ -142,7 +142,10 @@ impl Processo for ProcessoReal {
         if out.stdout_truncated {
             return Err("a saída é grande demais".into());
         }
-        Ok(Saida { codigo: out.status.code(), stdout: out.stdout })
+        Ok(Saida {
+            codigo: out.status.code(),
+            stdout: out.stdout,
+        })
     }
 }
 

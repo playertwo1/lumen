@@ -258,7 +258,13 @@ impl Reader {
             }
         }
 
-        (active_paths, RefreshStats { partial, bytes_read })
+        (
+            active_paths,
+            RefreshStats {
+                partial,
+                bytes_read,
+            },
+        )
     }
 
     fn read_in(&mut self, root: &Path) -> (Snapshot, RefreshStats) {
@@ -442,7 +448,10 @@ fn parse_rollout_line(parsed: &mut ParsedFile, raw_line: &str) {
                 if valid_history_id(id) {
                     let path = PathBuf::from(cwd);
                     if path.is_absolute()
-                        && !parsed.session_cwds.iter().any(|(existing, _)| existing == id)
+                        && !parsed
+                            .session_cwds
+                            .iter()
+                            .any(|(existing, _)| existing == id)
                     {
                         parsed.session_cwds.push((id.clone(), path));
                     }
@@ -486,11 +495,9 @@ fn parse_rollout_line(parsed: &mut ParsedFile, raw_line: &str) {
                     _ => "done",
                 };
                 note_latest(&mut parsed.last_event, &timestamp);
-                parsed.marks.push((
-                    timestamp,
-                    payload.turn_id.filter(|id| !id.is_empty()),
-                    mark,
-                ));
+                parsed
+                    .marks
+                    .push((timestamp, payload.turn_id.filter(|id| !id.is_empty()), mark));
             } else {
                 parsed.partial = true;
             }
@@ -747,7 +754,10 @@ pub fn session_directory(session_id: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-fn session_directory_from_texts(session_id: &str, texts: impl IntoIterator<Item = String>) -> Option<PathBuf> {
+fn session_directory_from_texts(
+    session_id: &str,
+    texts: impl IntoIterator<Item = String>,
+) -> Option<PathBuf> {
     for text in texts {
         for line in text.lines() {
             let Ok(line) = serde_json::from_str::<RolloutLine>(line) else {
@@ -1157,7 +1167,10 @@ mod tests {
             r#"{"timestamp":"2026-11-12T23:59:50Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":250}}}}"#,
             "\n",
         );
-        let mut f = fs::OpenOptions::new().append(true).open(&file_path).unwrap();
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(&file_path)
+            .unwrap();
         f.write_all(appended.as_bytes()).unwrap();
         f.flush().unwrap();
 
@@ -1203,7 +1216,10 @@ mod tests {
             r#"{"timestamp":"2026-11-12T10:03:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#,
             "\n",
         );
-        let mut f = fs::OpenOptions::new().append(true).open(&file_path).unwrap();
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(&file_path)
+            .unwrap();
         f.write_all(rest.as_bytes()).unwrap();
         f.flush().unwrap();
 
@@ -1283,7 +1299,10 @@ mod tests {
         let (snap1, _) = reader.read_in(&root);
         assert_eq!(snap1.sessions.len(), 1);
         assert_eq!(reader.files.len(), 1);
-        assert_eq!(reader.session_directory_in(&root, "del-1"), (Some(workdir.clone()), 0));
+        assert_eq!(
+            reader.session_directory_in(&root, "del-1"),
+            (Some(workdir.clone()), 0)
+        );
 
         fs::remove_file(&file_path).unwrap();
         let (snap2, _) = reader.read_in(&root);
@@ -1384,10 +1403,18 @@ mod tests {
         for i in 0..500 {
             let ts = format!("2026-11-13T10:{:02}:{:02}Z", i / 60, i % 60);
             c1.insert((ts.clone(), Some(format!("t{i}")), "start"));
-            c1.insert((ts, Some(format!("t{i}")), if i % 2 == 0 { "done" } else { "error" }));
+            c1.insert((
+                ts,
+                Some(format!("t{i}")),
+                if i % 2 == 0 { "done" } else { "error" },
+            ));
         }
         c1.insert(("2026-11-13T23:59:59Z".into(), Some("tie-a".into()), "done"));
-        c1.insert(("2026-11-13T23:59:59Z".into(), Some("tie-b".into()), "interrupted"));
+        c1.insert((
+            "2026-11-13T23:59:59Z".into(),
+            Some("tie-b".into()),
+            "interrupted",
+        ));
         cases.push(c1);
 
         // Case 2: 500 closed turns + one open turn with no unidentified end -> active.
@@ -1430,13 +1457,29 @@ mod tests {
         // Large marker set (20,000 markers): O(M) completes in milliseconds.
         let mut large = BTreeSet::new();
         for i in 0..10_000 {
-            let ts_start = format!("2026-11-13T{:02}:{:02}:{:02}.{:03}Z", (i / 3600) % 24, (i / 60) % 60, i % 60, 0);
-            let ts_end = format!("2026-11-13T{:02}:{:02}:{:02}.{:03}Z", (i / 3600) % 24, (i / 60) % 60, i % 60, 500);
+            let ts_start = format!(
+                "2026-11-13T{:02}:{:02}:{:02}.{:03}Z",
+                (i / 3600) % 24,
+                (i / 60) % 60,
+                i % 60,
+                0
+            );
+            let ts_end = format!(
+                "2026-11-13T{:02}:{:02}:{:02}.{:03}Z",
+                (i / 3600) % 24,
+                (i / 60) % 60,
+                i % 60,
+                500
+            );
             large.insert((ts_start, Some(format!("turn-{i}")), "start"));
             large.insert((ts_end, Some(format!("turn-{i}")), "done"));
         }
         assert_eq!(turn_state(&large, false), "done");
-        large.insert(("2026-11-14T00:00:00Z".into(), Some("turn-open".into()), "start"));
+        large.insert((
+            "2026-11-14T00:00:00Z".into(),
+            Some("turn-open".into()),
+            "start",
+        ));
         assert_eq!(turn_state(&large, false), "active");
     }
 }

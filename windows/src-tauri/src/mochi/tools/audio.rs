@@ -51,7 +51,9 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability: |ctx| super::require_any_capability(ctx, &["audio_endpoint"], SEM_DISPOSITIVO),
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["audio_endpoint"], SEM_DISPOSITIVO)
+        },
         dry_run,
         execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,

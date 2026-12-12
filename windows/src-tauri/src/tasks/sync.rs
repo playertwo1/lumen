@@ -1116,16 +1116,11 @@ fn apply_pulled_batch(
                     .and_then(|idx| store.all_items().get(idx))
                     .cloned();
                 let in_outbox = outbox_ids.contains(id);
-                let is_unsynced = sync
-                    .state
-                    .item_meta
-                    .get(id)
-                    .is_some_and(|m| m.unsynced);
-                let base_matches_local = sync
-                    .state
-                    .base_copies
-                    .get(id)
-                    .is_some_and(|b| local_opt.as_ref().is_some_and(|l| b.version == l.version));
+                let is_unsynced = sync.state.item_meta.get(id).is_some_and(|m| m.unsynced);
+                let base_matches_local =
+                    sync.state.base_copies.get(id).is_some_and(|b| {
+                        local_opt.as_ref().is_some_and(|l| b.version == l.version)
+                    });
 
                 // J10.7: tarefa que o PC não conhece com envelope de 90 dias ou mais é a de uma
                 // lápide já limpa (ou algo tão velho quanto): não ressuscita.
@@ -3319,7 +3314,9 @@ mod tests {
         local_merge.priority = TodoPriority::Urgent;
         local_merge.version = 2;
         store.upsert_remote(local_merge.clone()).unwrap();
-        sync.state.base_copies.insert("dup-merge".into(), base_merge);
+        sync.state
+            .base_copies
+            .insert("dup-merge".into(), base_merge);
         sync.state.item_meta.insert(
             "dup-merge".into(),
             ItemSyncMeta {
@@ -3336,8 +3333,11 @@ mod tests {
         local_clear.text = "Local stale".into();
         local_clear.version = 2;
         store.upsert_remote(local_clear.clone()).unwrap();
-        sync.state.base_copies.insert("dup-clear".into(), base_clear);
-        sync.enqueue_local_mutation(&local_clear, 1, now - 600_000).unwrap();
+        sync.state
+            .base_copies
+            .insert("dup-clear".into(), base_clear);
+        sync.enqueue_local_mutation(&local_clear, 1, now - 600_000)
+            .unwrap();
 
         let mut remote_merge_1 = sample_item("dup-merge", "Remote text 1", 2);
         remote_merge_1.priority = TodoPriority::Normal;
@@ -3425,14 +3425,24 @@ mod tests {
         let merged = store.find_any("dup-merge").unwrap();
         assert_eq!(merged.priority, TodoPriority::Urgent);
         assert_eq!(merged.text, "Remote text 2");
-        assert!(sync.outbox().iter().any(|e| e.envelope.entity_id == "dup-merge"));
+        assert!(sync
+            .outbox()
+            .iter()
+            .any(|e| e.envelope.entity_id == "dup-merge"));
 
         // Outbox removal respected by second envelope in same batch (fast-forward v3 -> v4)
         let cleared = store.find_any("dup-clear").unwrap();
         assert_eq!(cleared.text, "Remote newer 2");
         assert_eq!(cleared.version, 4);
-        assert!(!sync.outbox().iter().any(|e| e.envelope.entity_id == "dup-clear"));
-        assert!(!sync.state.conflicts.values().any(|c| c.entity_id == "dup-clear"));
+        assert!(!sync
+            .outbox()
+            .iter()
+            .any(|e| e.envelope.entity_id == "dup-clear"));
+        assert!(!sync
+            .state
+            .conflicts
+            .values()
+            .any(|c| c.entity_id == "dup-clear"));
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -3546,7 +3556,10 @@ mod tests {
         let reloaded = TaskStore::load_at(dir.clone());
         assert_eq!(reloaded.all_items().len(), 1050);
         assert_eq!(reloaded.find_any("task-0500").unwrap().text, "Updated 500");
-        assert_eq!(reloaded.find_any("task-1049").unwrap().text, "Inserted 1049");
+        assert_eq!(
+            reloaded.find_any("task-1049").unwrap().text,
+            "Inserted 1049"
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

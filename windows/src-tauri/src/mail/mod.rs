@@ -363,7 +363,11 @@ async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), Str
     let v = outlook::run(source, input, TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
-    let after = v.get("entryId").and_then(Value::as_str).unwrap_or(&m.entry_id).to_string();
+    let after = v
+        .get("entryId")
+        .and_then(Value::as_str)
+        .unwrap_or(&m.entry_id)
+        .to_string();
     let mut r = rt();
     r.store.record(JournalEntry {
         id: new_id(),
@@ -443,10 +447,16 @@ pub async fn mail_search(query: String, filter: Filter) -> Result<Vec<Message>, 
         }
         return mailcraft::search_inbox(&backend, &query, filter, MAX_SHOWN).await;
     }
-    let Some(dasl) = outlook::dasl(&Query::parse(&query), filter) else { return Ok(rt().last.clone()) };
+    let Some(dasl) = outlook::dasl(&Query::parse(&query), filter) else {
+        return Ok(rt().last.clone());
+    };
     let (source, input) = outlook::search_script(&dasl, MAX_SHOWN);
-    let v = outlook::run(source, input, TIMEOUT).await.map_err(|e| e.to_string())?;
-    let mut list = serde_json::from_value::<outlook::Listing>(v).unwrap_or_default().messages;
+    let v = outlook::run(source, input, TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut list = serde_json::from_value::<outlook::Listing>(v)
+        .unwrap_or_default()
+        .messages;
     list.sort_by(|a, b| b.date.cmp(&a.date));
     list.truncate(MAX_SHOWN);
     Ok(list)
@@ -656,7 +666,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             outlook::run(source, input, TIMEOUT)
                 .await
                 .map_err(|e| e.to_string())?;
-            rt().last.iter_mut().filter(|x| x.id() == message.id()).for_each(|x| x.flagged = false);
+            rt().last
+                .iter_mut()
+                .filter(|x| x.id() == message.id())
+                .for_each(|x| x.flagged = false);
         }
         "junk" => perform(&Action::Junk, &message, Reason::Manual).await?,
         "ignore" => {
@@ -1107,7 +1120,14 @@ pub async fn mail_classify(app: AppHandle, limit: Option<usize>) -> Result<Class
         let complete = Arc::new(move |system: String, prompt: String| {
             let chat = Arc::clone(&chat);
             async move {
-                crate::chat::complete_oneshot(&chat, &system, &prompt, 2800, Duration::from_secs(90)).await
+                crate::chat::complete_oneshot(
+                    &chat,
+                    &system,
+                    &prompt,
+                    2800,
+                    Duration::from_secs(90),
+                )
+                .await
             }
         });
         classify_ai_batches(&ask, &facts, &mut verdicts, concurrency, complete).await
@@ -1180,7 +1200,10 @@ pub async fn mail_prepare_draft(
         let placeholder = dir.join("rascunho.txt");
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(&placeholder, body.as_bytes());
-        let (source, input) = outlook::draft_script(&outlook::plain_path(&placeholder.to_string_lossy()), &subject);
+        let (source, input) = outlook::draft_script(
+            &outlook::plain_path(&placeholder.to_string_lossy()),
+            &subject,
+        );
         outlook::run(source, input, TIMEOUT)
             .await
             .map_err(|e| e.to_string())?;
@@ -1376,7 +1399,11 @@ pub async fn decorate(query: &str) -> String {
     }
     let (source, input) = outlook::list_script(20);
     let mut list = match outlook::run(source, input, TIMEOUT).await {
-        Ok(v) => serde_json::from_value::<outlook::Listing>(v).unwrap_or_default().messages,
+        Ok(v) => {
+            serde_json::from_value::<outlook::Listing>(v)
+                .unwrap_or_default()
+                .messages
+        }
         Err(e) => return format!("{query}\n\n<mail>Coucou could not read Outlook ({e}).</mail>"),
     };
     list.sort_by_key(|a| std::cmp::Reverse(a.date));
@@ -1563,7 +1590,10 @@ fn is_safe_attachment_name(name: &str) -> bool {
         return false;
     }
     let mut components = std::path::Path::new(name).components();
-    matches!((components.next(), components.next()), (Some(std::path::Component::Normal(_)), None))
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
 }
 
 fn safe_attachment_paths(dir: &std::path::Path, saved: &Value) -> Vec<String> {
@@ -1784,9 +1814,16 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
             .ok_or("no mail")?;
         (first, run.my_address.clone().ok_or("no address")?)
     };
-    let (source, input) =
-        outlook::send_script(&[me.clone()], &[], &format!("[Test] {}", first.subject), &first.body, &first.attachments);
-    outlook::run(source, input, TIMEOUT).await.map_err(|e| e.to_string())?;
+    let (source, input) = outlook::send_script(
+        &[me.clone()],
+        &[],
+        &format!("[Test] {}", first.subject),
+        &first.body,
+        &first.attachments,
+    );
+    outlook::run(source, input, TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())?;
     if let Some(run) = rt().plans.get_mut(&id) {
         run.test_sent_to = Some(me);
     }
@@ -1876,7 +1913,8 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         step(r.is_ok(), &mut ok, &mut failed);
     }
     for (m, folder) in &run.saves {
-        let (source, input) = outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None);
+        let (source, input) =
+            outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None);
         let r = outlook::run(source, input, TIMEOUT).await;
         step(r.is_ok(), &mut ok, &mut failed);
     }
@@ -1885,7 +1923,13 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         if stopped() || active_backend().is_mailcraft() {
             break;
         }
-        let (source, input) = outlook::send_script(&mail.to, &mail.cc, &mail.subject, &mail.body, &mail.attachments);
+        let (source, input) = outlook::send_script(
+            &mail.to,
+            &mail.cc,
+            &mail.subject,
+            &mail.body,
+            &mail.attachments,
+        );
         let sent = outlook::run(source, input, TIMEOUT).await.is_ok();
         if sent {
             rt().store.record_sent(SentEntry {
@@ -2047,7 +2091,10 @@ mod tests {
             "LPT1.txt",
             "lpt9",
         ] {
-            assert!(!is_safe_attachment_name(invalid), "expected invalid: {invalid:?}");
+            assert!(
+                !is_safe_attachment_name(invalid),
+                "expected invalid: {invalid:?}"
+            );
         }
 
         let dir = std::path::Path::new("/tmp/coucou-test");
@@ -2070,7 +2117,12 @@ mod tests {
         );
     }
 
-    fn synthetic_ask_items(count: usize) -> (Vec<(usize, (Message, Option<mailcraft::DetailData>))>, Vec<Facts>) {
+    fn synthetic_ask_items(
+        count: usize,
+    ) -> (
+        Vec<(usize, (Message, Option<mailcraft::DetailData>))>,
+        Vec<Facts>,
+    ) {
         let mut ask = Vec::with_capacity(count);
         let mut facts = Vec::with_capacity(count);
         for i in 0..count {
@@ -2164,7 +2216,10 @@ mod tests {
 
         assert!(note.is_none());
         let peak = peak_in_flight.load(Ordering::SeqCst);
-        assert!(peak >= 2 && peak <= 3, "expected peak concurrency in 2..=3, got {peak}");
+        assert!(
+            peak >= 2 && peak <= 3,
+            "expected peak concurrency in 2..=3, got {peak}"
+        );
         for (i, v) in verdicts.iter().enumerate() {
             let b = i / CLASSIFY_BATCH_SIZE;
             let local = (i % CLASSIFY_BATCH_SIZE) + 1;
@@ -2260,7 +2315,8 @@ mod tests {
 
         let mut seq_verdicts = vec![None; 100];
         let seq_start = std::time::Instant::now();
-        let seq_note = classify_ai_batches(&ask, &facts, &mut seq_verdicts, 1, Arc::clone(&responder)).await;
+        let seq_note =
+            classify_ai_batches(&ask, &facts, &mut seq_verdicts, 1, Arc::clone(&responder)).await;
         let seq_elapsed = seq_start.elapsed();
 
         let mut par_verdicts = vec![None; 100];
@@ -2270,7 +2326,10 @@ mod tests {
 
         assert!(seq_note.is_none());
         assert!(par_note.is_none());
-        assert_eq!(seq_verdicts, par_verdicts, "parallel verdicts must match sequential order exactly");
+        assert_eq!(
+            seq_verdicts, par_verdicts,
+            "parallel verdicts must match sequential order exactly"
+        );
         eprintln!(
             "mail_classify 4-batch benchmark: sequential={:?}, parallel(4)={:?}, speedup={:.2}x",
             seq_elapsed,

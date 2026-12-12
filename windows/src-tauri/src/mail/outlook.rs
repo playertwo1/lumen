@@ -199,9 +199,15 @@ foreach ($b in (Coucou-Inboxes)) {
 pub fn apply_script(entry_id: &str, store_id: &str, action: &Action) -> (String, Value) {
     let payload = match action {
         Action::Junk => json!({ "entryId": entry_id, "storeId": store_id, "action": "junk" }),
-        Action::Important => json!({ "entryId": entry_id, "storeId": store_id, "action": "important" }),
-        Action::MarkRead => json!({ "entryId": entry_id, "storeId": store_id, "action": "markRead" }),
-        Action::Move(name) => json!({ "entryId": entry_id, "storeId": store_id, "action": "move", "folder": name }),
+        Action::Important => {
+            json!({ "entryId": entry_id, "storeId": store_id, "action": "important" })
+        }
+        Action::MarkRead => {
+            json!({ "entryId": entry_id, "storeId": store_id, "action": "markRead" })
+        }
+        Action::Move(name) => {
+            json!({ "entryId": entry_id, "storeId": store_id, "action": "move", "folder": name })
+        }
     };
     (
         script(
@@ -319,7 +325,12 @@ Write-Output '{"ok":true}'"#,
 }
 
 /// Saves a message's attachments (only `only` when given) in `folder`; prints their names.
-pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, only: Option<&str>) -> (String, Value) {
+pub fn save_attachments_script(
+    entry_id: &str,
+    store_id: &str,
+    folder: &str,
+    only: Option<&str>,
+) -> (String, Value) {
     (
         script(
             r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
@@ -360,7 +371,13 @@ foreach ($a in $i.Attachments) {
 }
 
 /// Sends one message from Outlook (the default account), attachments as file paths.
-pub fn send_script(to: &[String], cc: &[String], subject: &str, body: &str, attachments: &[String]) -> (String, Value) {
+pub fn send_script(
+    to: &[String],
+    cc: &[String],
+    subject: &str,
+    body: &str,
+    attachments: &[String],
+) -> (String, Value) {
     (
         script(
             r#"$m = $ol.CreateItem(0)
@@ -465,7 +482,11 @@ impl Drop for TempScript {
 /// Runs a static script with Windows PowerShell, passing `input` as UTF-8 JSON on stdin,
 /// `timeout` at most.
 #[cfg(windows)]
-pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> Result<Value, RunError> {
+pub async fn run(
+    source: String,
+    input: Value,
+    timeout: std::time::Duration,
+) -> Result<Value, RunError> {
     let payload = serde_json::to_vec(&input).map_err(|e| RunError::Failed(e.to_string()))?;
     tauri::async_runtime::spawn_blocking(move || {
         use crate::platform::subprocess::{run as run_subprocess, RunOptions, SubprocessError};
@@ -480,8 +501,14 @@ pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> 
             .map_err(|e| RunError::Failed(e.to_string()))?;
         drop(file);
         let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&path);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&path);
         let out = run_subprocess(
             cmd,
             RunOptions {
@@ -495,7 +522,9 @@ pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> 
         )
         .map_err(|e| match e {
             SubprocessError::Timeout => RunError::Failed("Outlook did not answer in time".into()),
-            SubprocessError::Spawn(err) | SubprocessError::Wait(err) => RunError::Failed(err.to_string()),
+            SubprocessError::Spawn(err) | SubprocessError::Wait(err) => {
+                RunError::Failed(err.to_string())
+            }
         })?;
         drop(_guard);
         parse_output(
@@ -509,7 +538,11 @@ pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> 
 }
 
 #[cfg(not(windows))]
-pub async fn run(_source: String, _input: Value, _timeout: std::time::Duration) -> Result<Value, RunError> {
+pub async fn run(
+    _source: String,
+    _input: Value,
+    _timeout: std::time::Duration,
+) -> Result<Value, RunError> {
     Err(RunError::Unsupported)
 }
 
@@ -524,10 +557,21 @@ mod tests {
         assert!(s.contains("OpenStandardInput()"));
         assert!(s.contains("ConvertFrom-Json"));
         assert!(s.contains("GetActiveObject('Outlook.Application')"));
-        let gate = s.find("Get-Process -Name OUTLOOK").expect("checks Outlook is open");
-        let attach = s.find("New-Object -ComObject").expect("attaches to a just-opened Outlook");
-        assert!(gate < attach && s.contains("if (-not $open) { throw"), "never starts Outlook");
-        assert!(s.contains("$inputData.perInbox") && s.contains("GetDefaultFolder(6)") && s.contains("ConvertTo-Json"));
+        let gate = s
+            .find("Get-Process -Name OUTLOOK")
+            .expect("checks Outlook is open");
+        let attach = s
+            .find("New-Object -ComObject")
+            .expect("attaches to a just-opened Outlook");
+        assert!(
+            gate < attach && s.contains("if (-not $open) { throw"),
+            "never starts Outlook"
+        );
+        assert!(
+            s.contains("$inputData.perInbox")
+                && s.contains("GetDefaultFolder(6)")
+                && s.contains("ConvertTo-Json")
+        );
         assert_eq!(payload["perInbox"], 12);
     }
 
@@ -548,7 +592,10 @@ mod tests {
         assert!(tricky.contains("'%l''été%'"));
         let (s, payload) = search_script(&tricky, 30);
         assert!(s.contains("Restrict($filter)"));
-        assert!(!s.contains("l'été") && !s.contains("l''été"), "filter must not be interpolated into script");
+        assert!(
+            !s.contains("l'été") && !s.contains("l''été"),
+            "filter must not be interpolated into script"
+        );
         assert_eq!(payload["filter"], tricky);
         assert_eq!(payload["limit"], 30);
     }
@@ -556,9 +603,13 @@ mod tests {
     #[test]
     fn actions_move_flag_and_never_delete() {
         let (junk_s, junk_p) = apply_script("E1", "S1", &Action::Junk);
-        assert!(junk_s.contains("Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)"));
+        assert!(junk_s
+            .contains("Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)"));
         assert!(junk_s.contains("GetDefaultFolder(23)") && junk_s.contains("$new = $m.EntryID"));
-        assert_eq!(junk_p, json!({ "entryId": "E1", "storeId": "S1", "action": "junk" }));
+        assert_eq!(
+            junk_p,
+            json!({ "entryId": "E1", "storeId": "S1", "action": "junk" })
+        );
 
         let (imp_s, imp_p) = apply_script("E", "S", &Action::Important);
         assert!(imp_s.contains("MarkAsTask(4)"));
@@ -566,14 +617,28 @@ mod tests {
 
         let (mv_s, mv_p) = apply_script("E", "S", &Action::Move("Compta".into()));
         assert!(mv_s.contains("Folders.Item($folder)") && mv_s.contains("Folders.Add($folder)"));
-        assert!(!mv_s.contains("Compta"), "folder name must not be interpolated into script");
-        assert_eq!(mv_p, json!({ "entryId": "E", "storeId": "S", "action": "move", "folder": "Compta" }));
+        assert!(
+            !mv_s.contains("Compta"),
+            "folder name must not be interpolated into script"
+        );
+        assert_eq!(
+            mv_p,
+            json!({ "entryId": "E", "storeId": "S", "action": "move", "folder": "Compta" })
+        );
 
-        for a in [Action::Junk, Action::Important, Action::MarkRead, Action::Move("X".into())] {
+        for a in [
+            Action::Junk,
+            Action::Important,
+            Action::MarkRead,
+            Action::Move("X".into()),
+        ] {
             let (asrc, _) = apply_script("E", "S", &a);
             let (usrc, _) = undo_script("E", "S", &a);
             let combined = asrc + &usrc;
-            assert!(!combined.contains(".Delete("), "Coucou never deletes a message");
+            assert!(
+                !combined.contains(".Delete("),
+                "Coucou never deletes a message"
+            );
         }
         let (u_junk_s, u_junk_p) = undo_script("E", "S", &Action::Junk);
         assert!(u_junk_s.contains("Move($st.GetDefaultFolder(6))"));
@@ -602,19 +667,34 @@ mod tests {
         assert_eq!(payload["body"], "Bonjour");
         assert_eq!(payload["attachments"], json!(["C:\\p 1.pdf"]));
 
-        assert_eq!(plain_path(r"\\?\C:\Coucou\inbox\a.pdf"), r"C:\Coucou\inbox\a.pdf");
-        assert_eq!(plain_path(r"\\?\UNC\server\share\a.pdf"), r"\\server\share\a.pdf");
+        assert_eq!(
+            plain_path(r"\\?\C:\Coucou\inbox\a.pdf"),
+            r"C:\Coucou\inbox\a.pdf"
+        );
+        assert_eq!(
+            plain_path(r"\\?\UNC\server\share\a.pdf"),
+            r"\\server\share\a.pdf"
+        );
         assert_eq!(plain_path(r"C:\a.pdf"), r"C:\a.pdf");
         assert_eq!(plain_path(r"\\server\share\a.pdf"), r"\\server\share\a.pdf");
 
-        let (draft_s, draft_p) =
-            draft_script(&plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"), "note d'été 漢字.pdf");
-        assert!(!draft_p["path"].as_str().unwrap().contains(r"\\?\"), "Outlook never gets a verbatim path");
+        let (draft_s, draft_p) = draft_script(
+            &plain_path("\\\\?\\C:\\Coucou\\inbox\\note d'été 漢字.pdf"),
+            "note d'été 漢字.pdf",
+        );
+        assert!(
+            !draft_p["path"].as_str().unwrap().contains(r"\\?\"),
+            "Outlook never gets a verbatim path"
+        );
         assert_eq!(draft_p["subject"], "note d'été 漢字.pdf");
         assert_eq!(draft_p["path"], r"C:\Coucou\inbox\note d'été 漢字.pdf");
         assert!(draft_s.contains("$m.Subject = [string]$inputData.subject"));
         assert!(draft_s.contains("$m.Attachments.Add([string]$inputData.path)"));
-        assert!(draft_s.contains("$m.Display()") && !draft_s.contains(".Send()") && !draft_s.contains("$m.To"));
+        assert!(
+            draft_s.contains("$m.Display()")
+                && !draft_s.contains(".Send()")
+                && !draft_s.contains("$m.To")
+        );
 
         let (r_s, r_p) = open_script("E", "S", Some("Merci"));
         assert!(r_s.contains("$i.Reply()") && r_s.contains("Display()") && !r_s.contains("Send()"));
@@ -637,24 +717,54 @@ mod tests {
 
         let cases: Vec<(&str, (String, Value))> = vec![
             ("search", search_script(evil, 10)),
-            ("apply_move", apply_script(evil, evil, &Action::Move(evil.into()))),
+            (
+                "apply_move",
+                apply_script(evil, evil, &Action::Move(evil.into())),
+            ),
             ("undo", undo_script(evil, evil, &Action::Junk)),
             ("unflag", unflag_script(evil, evil)),
             ("detail", detail_script(evil, evil, 500)),
             ("open", open_script(evil, evil, Some(evil))),
             ("draft", draft_script(evil, evil)),
-            ("save_attachments", save_attachments_script(evil, evil, evil, Some(evil))),
-            ("send", send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec)),
+            (
+                "save_attachments",
+                save_attachments_script(evil, evil, evil, Some(evil)),
+            ),
+            (
+                "send",
+                send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec),
+            ),
         ];
 
         for (name, (src, payload)) in cases {
-            assert!(!src.contains("calc.exe"), "{name}: payload leaked into script");
-            assert!(!src.contains('\u{2018}'), "{name}: U+2018 leaked into script");
-            assert!(!src.contains('\u{2019}'), "{name}: U+2019 leaked into script");
-            assert!(!src.contains('\u{201A}'), "{name}: U+201A leaked into script");
-            assert!(!src.contains('\u{201B}'), "{name}: U+201B leaked into script");
-            assert!(!src.contains("$env:USERNAME"), "{name}: env var leaked into script");
-            assert!(!src.contains("-AsHashtable"), "{name}: must stay compatible with PowerShell 5.1");
+            assert!(
+                !src.contains("calc.exe"),
+                "{name}: payload leaked into script"
+            );
+            assert!(
+                !src.contains('\u{2018}'),
+                "{name}: U+2018 leaked into script"
+            );
+            assert!(
+                !src.contains('\u{2019}'),
+                "{name}: U+2019 leaked into script"
+            );
+            assert!(
+                !src.contains('\u{201A}'),
+                "{name}: U+201A leaked into script"
+            );
+            assert!(
+                !src.contains('\u{201B}'),
+                "{name}: U+201B leaked into script"
+            );
+            assert!(
+                !src.contains("$env:USERNAME"),
+                "{name}: env var leaked into script"
+            );
+            assert!(
+                !src.contains("-AsHashtable"),
+                "{name}: must stay compatible with PowerShell 5.1"
+            );
             // Confirm the untrusted value is preserved verbatim in the serialized JSON payload.
             let serialized = serde_json::to_string(&payload).expect("valid JSON");
             let roundtrip: Value = serde_json::from_str(&serialized).expect("roundtrip JSON");
@@ -666,7 +776,10 @@ mod tests {
         }
 
         // Script bodies must be strictly identical regardless of input values.
-        assert_eq!(draft_script("C:\\a.pdf", "hello").0, draft_script(evil, evil).0);
+        assert_eq!(
+            draft_script("C:\\a.pdf", "hello").0,
+            draft_script(evil, evil).0
+        );
         assert_eq!(search_script("safe", 1).0, search_script(evil, 99).0);
         assert_eq!(
             apply_script("E1", "S1", &Action::Junk).0,
@@ -687,7 +800,9 @@ mod tests {
         assert!(s.contains(r"$leaf -match '[\\/:\x00-\x1F\x7F]'"));
         assert!(s.contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"));
         assert!(s.contains("[System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))"));
-        assert!(s.contains("$dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)"));
+        assert!(s.contains(
+            "$dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)"
+        ));
         assert!(s.contains("$a.SaveAsFile($dest)"));
         assert!(s.contains("$saved += $leaf"));
         assert!(!s.contains("Join-Path $dir $a.FileName"));

@@ -613,7 +613,10 @@ impl Processos for Real {
             SubprocessError::Timeout => "o prazo acabou".into(),
             SubprocessError::Wait(err) => err.to_string(),
         })?;
-        Ok(Saida { codigo: out.status.code(), texto: String::from_utf8_lossy(&out.stdout).into_owned() })
+        Ok(Saida {
+            codigo: out.status.code(),
+            texto: String::from_utf8_lossy(&out.stdout).into_owned(),
+        })
     }
 
     fn ler_arquivo(&self, caminho: &Path, max: usize) -> Result<Vec<u8>, String> {

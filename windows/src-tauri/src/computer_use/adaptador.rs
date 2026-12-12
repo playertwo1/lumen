@@ -504,7 +504,12 @@ impl Processo for ProcessoReal {
     }
 }
 
-fn executar(exe: &Path, args: &[String], entrada: Option<Vec<u8>>, prazo: Duration) -> Result<Saida, String> {
+fn executar(
+    exe: &Path,
+    args: &[String],
+    entrada: Option<Vec<u8>>,
+    prazo: Duration,
+) -> Result<Saida, String> {
     use crate::platform::subprocess::{run, RunOptions, SubprocessError};
     use std::process::Command;
 
@@ -529,7 +534,10 @@ fn executar(exe: &Path, args: &[String], entrada: Option<Vec<u8>>, prazo: Durati
     if out.stdout_truncated {
         return Err("a resposta é grande demais".into());
     }
-    Ok(Saida { codigo: out.status.code(), texto: String::from_utf8_lossy(&out.stdout).into_owned() })
+    Ok(Saida {
+        codigo: out.status.code(),
+        texto: String::from_utf8_lossy(&out.stdout).into_owned(),
+    })
 }
 
 #[cfg(test)]

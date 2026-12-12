@@ -594,8 +594,12 @@ pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> Lau
 }
 
 fn open_codex_session_sync(session_id: &str) -> bool {
-    let Some(folder) = crate::agent_usage::session_directory(session_id) else { return false };
-    let Some(program) = launch_program(LaunchAgent::Codex) else { return false };
+    let Some(folder) = crate::agent_usage::session_directory(session_id) else {
+        return false;
+    };
+    let Some(program) = launch_program(LaunchAgent::Codex) else {
+        return false;
+    };
     let mut args = program.prefix_args;
     args.extend(resume_codex_args(session_id));
     let spawn = Spawn {
@@ -856,7 +860,10 @@ segunda linha 你好";
 
     #[test]
     fn codex_resume_uses_only_a_validated_session_id_as_a_literal_argument() {
-        assert_eq!(resume_codex_args("synthetic-session-1"), s(&["resume", "synthetic-session-1"]));
+        assert_eq!(
+            resume_codex_args("synthetic-session-1"),
+            s(&["resume", "synthetic-session-1"])
+        );
         assert!(!open_codex_session_sync("--help"));
     }
 

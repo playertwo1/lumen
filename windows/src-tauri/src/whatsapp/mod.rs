@@ -1657,12 +1657,22 @@ pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
         let mut cache = panel_cache();
         if let Ok(list) = &listed {
             cache.chats = list.clone();
-            merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS)
-                .into_iter()
-                .filter(|r| r.last.as_ref().is_none_or(|l| l.date + 1000 < r.last_activity))
-                .take(PREVIEWS_PER_CALL)
-                .map(|r| r.id)
-                .collect()
+            merge_rows(
+                &cache.chats,
+                &c.inbox,
+                &cache.previews,
+                &c.filters(),
+                PANEL_CHATS,
+            )
+            .into_iter()
+            .filter(|r| {
+                r.last
+                    .as_ref()
+                    .is_none_or(|l| l.date + 1000 < r.last_activity)
+            })
+            .take(PREVIEWS_PER_CALL)
+            .map(|r| r.id)
+            .collect()
         } else {
             vec![]
         }
@@ -1692,7 +1702,13 @@ pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
             cache.previews.insert(model::normalized(&chat), m);
         }
     }
-    let rows = merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS);
+    let rows = merge_rows(
+        &cache.chats,
+        &c.inbox,
+        &cache.previews,
+        &c.filters(),
+        PANEL_CHATS,
+    );
     if listed.is_err() && rows.is_empty() {
         return Err("Não consegui ler as conversas agora.".into());
     }
@@ -2206,7 +2222,11 @@ mod tests {
     static PANEL_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     fn reset_panel_state(provider: Option<Arc<Provider>>) -> u64 {
@@ -2223,34 +2243,60 @@ mod tests {
     #[test]
     fn panel_chats_fetches_20_previews_concurrently_skips_errors_and_preserves_order() {
         use super::provider::test_support::{concurrent_fake_bridge, MockReply};
-        let _guard = PANEL_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
 
         let chat_count = PREVIEWS_PER_CALL;
         let base_ts = 1_700_000_500i64;
         let chats_json: Vec<String> = (0..chat_count)
             .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i:02}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
             .collect();
-        let chats_body = format!(r#"{{"chats":[{}],"count":{chat_count}}}"#, chats_json.join(","));
+        let chats_body = format!(
+            r#"{{"chats":[{}],"count":{chat_count}}}"#,
+            chats_json.join(",")
+        );
 
         let (base, stats) = concurrent_fake_bridge(move |_method, target| {
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/api/messages") {
-                let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
                 let idx: usize = jid.get(11..13).and_then(|s| s.parse().ok()).unwrap_or(0);
                 // Earlier chats are slower than later chats to verify deterministic row order.
                 let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 2) as u64);
                 if idx == 5 {
-                    return MockReply::Json { status: "500 Internal Server Error", body: r#"{"error":"failed preview"}"#.into(), delay };
+                    return MockReply::Json {
+                        status: "500 Internal Server Error",
+                        body: r#"{"error":"failed preview"}"#.into(),
+                        delay,
+                    };
                 }
                 let ts = base_ts + 100 - idx as i64;
                 let body = format!(
                     r#"{{"messages":[{{"id":"P{idx:02}","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{ts},"type":"text","content_text":"previa {idx:02}","is_from_me":false}}],"count":1}}"#
                 );
-                return MockReply::Json { status: "200 OK", body, delay };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay,
+                };
             }
-            MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
         });
 
         let provider = Arc::new(Provider::new(Kind::Orbit, base, None).unwrap());
@@ -2261,17 +2307,27 @@ mod tests {
         let elapsed = started.elapsed();
 
         let peak = stats.max_in_flight();
-        assert!(peak > 1 && peak <= provider::BATCH_CONCURRENCY, "expected 1 < peak <= {}, got {peak}", provider::BATCH_CONCURRENCY);
+        assert!(
+            peak > 1 && peak <= provider::BATCH_CONCURRENCY,
+            "expected 1 < peak <= {}, got {peak}",
+            provider::BATCH_CONCURRENCY
+        );
         assert_eq!(stats.message_requests(), chat_count);
         // Sequential sum of delays is 20*(20+58)/2 = 780ms; bounded concurrent should finish well under 450ms.
-        assert!(elapsed < Duration::from_millis(450), "expected concurrent speedup, elapsed={elapsed:?}");
+        assert!(
+            elapsed < Duration::from_millis(450),
+            "expected concurrent speedup, elapsed={elapsed:?}"
+        );
         assert_eq!(rows.len(), chat_count);
         for (idx, row) in rows.iter().enumerate() {
             assert_eq!(row.id, format!("55000000000{idx:02}@s.whatsapp.net"));
             if idx == 5 {
                 assert!(row.last.is_none(), "failed preview must be skipped");
             } else {
-                assert_eq!(row.last.as_ref().map(|m| m.id.as_str()), Some(format!("P{idx:02}").as_str()));
+                assert_eq!(
+                    row.last.as_ref().map(|m| m.id.as_str()),
+                    Some(format!("P{idx:02}").as_str())
+                );
             }
         }
         reset_panel_state(None);
@@ -2280,20 +2336,29 @@ mod tests {
     #[test]
     fn panel_chats_does_not_write_stale_previews_when_generation_changes_mid_batch() {
         use super::provider::test_support::{concurrent_fake_bridge, MockReply};
-        let _guard = PANEL_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
 
         let chat_count = 8usize;
         let base_ts = 1_700_000_500i64;
         let chats_json: Vec<String> = (0..chat_count)
             .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i:02}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
             .collect();
-        let chats_body = format!(r#"{{"chats":[{}],"count":{chat_count}}}"#, chats_json.join(","));
+        let chats_body = format!(
+            r#"{{"chats":[{}],"count":{chat_count}}}"#,
+            chats_json.join(",")
+        );
 
         let restarted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let restarted_srv = restarted.clone();
         let (base, _stats) = concurrent_fake_bridge(move |_method, target| {
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/api/messages") {
                 // Simulate a WhatsApp stop/restart while preview requests are in flight.
@@ -2302,13 +2367,26 @@ mod tests {
                     c.generation = c.generation.wrapping_add(1);
                     *panel_cache() = PanelCache::default();
                 }
-                let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
                 let body = format!(
                     r#"{{"messages":[{{"id":"STALE","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"stale","is_from_me":false}}],"count":1}}"#
                 );
-                return MockReply::Json { status: "200 OK", body, delay: Duration::from_millis(20) };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay: Duration::from_millis(20),
+                };
             }
-            MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
         });
 
         let provider = Arc::new(Provider::new(Kind::Orbit, base, None).unwrap());
@@ -2318,7 +2396,10 @@ mod tests {
         assert_eq!(err, "O WhatsApp foi reiniciado. Tente de novo.");
         assert!(restarted.load(std::sync::atomic::Ordering::SeqCst));
         let cache = panel_cache();
-        assert!(cache.previews.is_empty(), "stale previews must never populate reset cache");
+        assert!(
+            cache.previews.is_empty(),
+            "stale previews must never populate reset cache"
+        );
         assert!(cache.chats.is_empty(), "reset cache chats must stay empty");
         drop(cache);
         reset_panel_state(None);
@@ -2327,7 +2408,9 @@ mod tests {
     #[test]
     fn benchmark_all_three_workflows_against_fixed_latency_mock_bridge() {
         use super::provider::test_support::{concurrent_fake_bridge, MockReply};
-        let _guard = PANEL_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
 
         let per_req = Duration::from_millis(20);
         let base_ts = 1_700_000_500i64;
@@ -2338,16 +2421,33 @@ mod tests {
             let chats_body = format!(r#"{{"chats":[{}],"count":{count}}}"#, chats_json.join(","));
             concurrent_fake_bridge(move |_method, target| {
                 if target.starts_with("/api/chats") {
-                    return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                    return MockReply::Json {
+                        status: "200 OK",
+                        body: chats_body.clone(),
+                        delay: Duration::ZERO,
+                    };
                 }
                 if target.starts_with("/api/messages") {
-                    let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                    let jid = target
+                        .split("chat_jid=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .unwrap_or("")
+                        .replace("%40", "@");
                     let body = format!(
                         r#"{{"messages":[{{"id":"BM","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"bench","is_from_me":false}}],"count":1}}"#
                     );
-                    return MockReply::Json { status: "200 OK", body, delay: per_req };
+                    return MockReply::Json {
+                        status: "200 OK",
+                        body,
+                        delay: per_req,
+                    };
                 }
-                MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+                MockReply::Json {
+                    status: "404 Not Found",
+                    body: r#"{"error":"not found"}"#.into(),
+                    delay: Duration::ZERO,
+                }
             })
         };
 
@@ -2356,22 +2456,41 @@ mod tests {
         let p8 = Provider::new(Kind::Orbit, base8, None).unwrap();
         let p8_ref = &p8;
         let seq8 = std::time::Instant::now();
-        let jids8: Vec<String> = (0..8).map(|i| format!("5500000000{i:03}@s.whatsapp.net")).collect();
-        block_on(provider::fetch_bounded(jids8, 1, |j| async move { p8_ref.messages(&j, 10, None).await }, |_| true)).unwrap();
+        let jids8: Vec<String> = (0..8)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids8,
+            1,
+            |j| async move { p8_ref.messages(&j, 10, None).await },
+            |_| true,
+        ))
+        .unwrap();
         let seq8_ms = seq8.elapsed().as_millis();
         let conc8 = std::time::Instant::now();
         let msgs8 = block_on(p8.recent_messages((base_ts - 10) * 1000, None)).unwrap();
         let conc8_ms = conc8.elapsed().as_millis();
         assert_eq!(msgs8.len(), 8);
-        assert!(conc8_ms * 2 < seq8_ms, "8-chat poll speedup too small: seq={seq8_ms}ms conc={conc8_ms}ms");
+        assert!(
+            conc8_ms * 2 < seq8_ms,
+            "8-chat poll speedup too small: seq={seq8_ms}ms conc={conc8_ms}ms"
+        );
 
         // 2. Panel previews: 20 chats (panel_chats)
         let (base20, stats20) = make_bridge(PREVIEWS_PER_CALL);
         let p20 = Arc::new(Provider::new(Kind::Orbit, base20, None).unwrap());
         let p20_ref = &p20;
         let seq20 = std::time::Instant::now();
-        let jids20: Vec<String> = (0..PREVIEWS_PER_CALL).map(|i| format!("5500000000{i:03}@s.whatsapp.net")).collect();
-        block_on(provider::fetch_bounded(jids20, 1, |j| async move { p20_ref.messages(&j, 1, None).await }, |_| false)).unwrap();
+        let jids20: Vec<String> = (0..PREVIEWS_PER_CALL)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids20,
+            1,
+            |j| async move { p20_ref.messages(&j, 1, None).await },
+            |_| false,
+        ))
+        .unwrap();
         let seq20_ms = seq20.elapsed().as_millis();
         reset_panel_state(Some(p20));
         let conc20 = std::time::Instant::now();
@@ -2379,21 +2498,43 @@ mod tests {
         let conc20_ms = conc20.elapsed().as_millis();
         reset_panel_state(None);
         assert_eq!(rows20.len(), PREVIEWS_PER_CALL);
-        assert!(conc20_ms * 2 < seq20_ms, "20-chat panel speedup too small: seq={seq20_ms}ms conc={conc20_ms}ms");
+        assert!(
+            conc20_ms * 2 < seq20_ms,
+            "20-chat panel speedup too small: seq={seq20_ms}ms conc={conc20_ms}ms"
+        );
 
         // 3. Personal bridge sync: 40 chats (pessoal::fetch)
         let (base40, stats40) = make_bridge(40);
         let p40 = Provider::new(Kind::Pessoal, base40, None).unwrap();
         let p40_ref = &p40;
         let seq40 = std::time::Instant::now();
-        let jids40: Vec<String> = (0..40).map(|i| format!("5500000000{i:03}@s.whatsapp.net")).collect();
-        block_on(provider::fetch_bounded(jids40, 1, |j| async move { p40_ref.bridge_messages(&j, 200, None, None).await }, |_| true)).unwrap();
+        let jids40: Vec<String> = (0..40)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids40,
+            1,
+            |j| async move { p40_ref.bridge_messages(&j, 200, None, None).await },
+            |_| true,
+        ))
+        .unwrap();
         let seq40_ms = seq40.elapsed().as_millis();
         let conc40 = std::time::Instant::now();
-        let fetched40 = block_on(pessoal::fetch(&p40, &pessoal::PessoalPrefs::default(), &std::collections::HashMap::new(), &std::collections::HashMap::new(), None, base_ts * 1000)).unwrap();
+        let fetched40 = block_on(pessoal::fetch(
+            &p40,
+            &pessoal::PessoalPrefs::default(),
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            None,
+            base_ts * 1000,
+        ))
+        .unwrap();
         let conc40_ms = conc40.elapsed().as_millis();
         assert_eq!(fetched40.fetched.len(), 40);
-        assert!(conc40_ms * 2 < seq40_ms, "40-chat pessoal speedup too small: seq={seq40_ms}ms conc={conc40_ms}ms");
+        assert!(
+            conc40_ms * 2 < seq40_ms,
+            "40-chat pessoal speedup too small: seq={seq40_ms}ms conc={conc40_ms}ms"
+        );
 
         println!(
             "BENCHMARK (20ms/req, cap={}):\n  recent_messages (8 chats):  seq={}ms -> conc={}ms (peak_in_flight={})\n  panel_chats    (20 chats):  seq={}ms -> conc={}ms (peak_in_flight={})\n  pessoal::fetch (40 chats):  seq={}ms -> conc={}ms (peak_in_flight={})",

@@ -133,8 +133,11 @@ impl StoreSnapshot {
         let sealed = seal(&self.key, &plain).ok_or(StoreError::Io)?;
         let dir = self.path.parent().ok_or(StoreError::Io)?;
         crate::platform::ensure_private_dir(dir).map_err(|_| StoreError::Io)?;
-        let temp = self.path.with_extension(format!("tmp-{}", std::process::id()));
-        let written = std::fs::write(&temp, sealed).and_then(|()| std::fs::rename(&temp, &self.path));
+        let temp = self
+            .path
+            .with_extension(format!("tmp-{}", std::process::id()));
+        let written =
+            std::fs::write(&temp, sealed).and_then(|()| std::fs::rename(&temp, &self.path));
         if written.is_err() {
             let _ = std::fs::remove_file(&temp);
             return Err(StoreError::Io);
@@ -194,7 +197,12 @@ impl Store {
             },
             Err(_) => return Err(StoreError::Io),
         };
-        Ok(Store { path: path.to_path_buf(), key, data, dirty: false })
+        Ok(Store {
+            path: path.to_path_buf(),
+            key,
+            data,
+            dirty: false,
+        })
     }
 
     /// Devolve um snapshot imutável para gravação fora do lock, só quando houve mudança desde o
@@ -204,12 +212,21 @@ impl Store {
             return None;
         }
         self.dirty = false;
-        Some(StoreSnapshot { path: self.path.clone(), key: self.key, data: self.data.clone() })
+        Some(StoreSnapshot {
+            path: self.path.clone(),
+            key: self.key,
+            data: self.data.clone(),
+        })
     }
 
     /// Grava o arquivo inteiro de novo, por um temporário e uma troca (nunca um arquivo pela metade).
     pub fn save(&self) -> Result<(), StoreError> {
-        StoreSnapshot { path: self.path.clone(), key: self.key, data: self.data.clone() }.write()
+        StoreSnapshot {
+            path: self.path.clone(),
+            key: self.key,
+            data: self.data.clone(),
+        }
+        .write()
     }
 
     /// Junta mensagens a uma conversa (as repetidas por id são trocadas), mantém as mais novas e
@@ -717,7 +734,13 @@ mod tests {
 
         // No-ops em conversa inexistente.
         store.note_more(chat, More::default());
-        store.note_more(chat, More { count: 2, unknown: false });
+        store.note_more(
+            chat,
+            More {
+                count: 2,
+                unknown: false,
+            },
+        );
         store.advance_cursor(chat, 500);
         assert!(!store.set_text(chat, "A", "x".into()));
         assert!(!store.delete_chat(chat));
@@ -726,12 +749,20 @@ mod tests {
         assert!(store.take_dirty_snapshot().is_none());
 
         // Inserção de mensagem marca sujo; segundo take devolve None.
-        assert_eq!(store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]), 1);
-        let snap1 = store.take_dirty_snapshot().expect("insert deve marcar dirty");
+        assert_eq!(
+            store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]),
+            1
+        );
+        let snap1 = store
+            .take_dirty_snapshot()
+            .expect("insert deve marcar dirty");
         assert!(store.take_dirty_snapshot().is_none());
 
         // Upsert idêntico não marca sujo.
-        assert_eq!(store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]), 0);
+        assert_eq!(
+            store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]),
+            0
+        );
         assert_eq!(store.upsert(chat, "", vec![]), 0);
         assert!(store.take_dirty_snapshot().is_none());
 
@@ -744,21 +775,55 @@ mod tests {
         snap1.write().unwrap();
         let bytes1 = std::fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&bytes1).contains(SYNTHETIC));
-        assert_eq!(Store::open(&path, KEY).unwrap().chat(chat).unwrap().messages[0].text, SYNTHETIC);
+        assert_eq!(
+            Store::open(&path, KEY)
+                .unwrap()
+                .chat(chat)
+                .unwrap()
+                .messages[0]
+                .text,
+            SYNTHETIC
+        );
 
         snap2.write().unwrap();
         let bytes2 = std::fs::read(&path).unwrap();
         assert_ne!(bytes1[8..8 + NONCE_LEN], bytes2[8..8 + NONCE_LEN]);
-        assert_eq!(Store::open(&path, KEY).unwrap().chat(chat).unwrap().messages[0].text, "editada");
+        assert_eq!(
+            Store::open(&path, KEY)
+                .unwrap()
+                .chat(chat)
+                .unwrap()
+                .messages[0]
+                .text,
+            "editada"
+        );
 
         // note_more: no-op vs mutação real.
         store.note_more(chat, More::default());
         assert!(store.take_dirty_snapshot().is_none());
-        store.note_more(chat, More { count: 3, unknown: false });
+        store.note_more(
+            chat,
+            More {
+                count: 3,
+                unknown: false,
+            },
+        );
         assert!(store.take_dirty_snapshot().is_some());
-        store.note_more(chat, More { count: 0, unknown: true });
+        store.note_more(
+            chat,
+            More {
+                count: 0,
+                unknown: true,
+            },
+        );
         assert!(store.take_dirty_snapshot().is_some());
-        store.note_more(chat, More { count: 0, unknown: true });
+        store.note_more(
+            chat,
+            More {
+                count: 0,
+                unknown: true,
+            },
+        );
         assert!(store.take_dirty_snapshot().is_none());
 
         // advance_cursor: no-op vs avanço real.
@@ -775,7 +840,13 @@ mod tests {
         assert!(store.take_dirty_snapshot().is_some());
 
         // put_item e remove_item: no-op vs mutação real.
-        let item = Item { id: "i1".into(), chat: chat.into(), kind: "promessa".into(), text: "x".into(), ts: 1 };
+        let item = Item {
+            id: "i1".into(),
+            chat: chat.into(),
+            kind: "promessa".into(),
+            text: "x".into(),
+            ts: 1,
+        };
         store.put_item(item.clone());
         assert!(store.take_dirty_snapshot().is_some());
         store.put_item(item);

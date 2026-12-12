@@ -83,8 +83,8 @@ pub use registry::validate_schema;
 use approval_bridge::TauriApprovalRequester;
 use audit::{AuditEntry, AuditLog};
 use permissions::{
-    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionDecision,
-    PermissionEngine, PermissionStatus, PermitToken,
+    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionDecision, PermissionEngine,
+    PermissionStatus, PermitToken,
 };
 #[cfg(test)]
 use permissions::{DefaultDenyRequester, UserApprovalReply};

@@ -75,9 +75,17 @@ fn spawn_reader<R: Read + Send + 'static>(
 /// writes optional `stdin` bytes on a dedicated thread (closing the pipe on completion), drains
 /// `stdout` and optional `stderr` on background threads, and polls `try_wait` until `timeout`.
 pub fn run(mut cmd: Command, opts: RunOptions) -> Result<RunOutput, SubprocessError> {
-    cmd.stdin(if opts.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(if opts.capture_stderr { Stdio::piped() } else { Stdio::null() });
+    cmd.stdin(if opts.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(if opts.capture_stderr {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     crate::platform::no_console(&mut cmd);
 
     let mut child = cmd.spawn().map_err(SubprocessError::Spawn)?;
@@ -202,7 +210,10 @@ mod tests {
         let start = Instant::now();
         let err = run(cmd, opts).expect_err("command should time out");
         assert!(matches!(err, SubprocessError::Timeout));
-        assert!(start.elapsed() < Duration::from_secs(3), "should not wait for child to finish");
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "should not wait for child to finish"
+        );
     }
 
     #[test]

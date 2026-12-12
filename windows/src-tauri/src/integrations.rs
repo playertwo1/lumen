@@ -518,7 +518,12 @@ fn gitlab_ci(raw: Option<&str>) -> CiState {
 /// Gregorian date and Sunday-based weekday for a day counted from 1970-01-01.
 fn civil_day(day: i64) -> (i32, u32, u32, u8) {
     let (year, month, date) = crate::tasks::model::civil_from_days(day);
-    (year as i32, month as u32, date as u32, (day + 4).rem_euclid(7) as u8)
+    (
+        year as i32,
+        month as u32,
+        date as u32,
+        (day + 4).rem_euclid(7) as u8,
+    )
 }
 
 fn gitlab_activity(events: &[Value], fetched_at: u64) -> GitHubActivity {
@@ -1940,7 +1945,10 @@ mod tests {
 
         for day in [leap_1968, -1, 0, leap_2000, leap_2024] {
             let (y, m, d, weekday) = civil_day(day);
-            assert_eq!(crate::tasks::model::days_from_civil(i64::from(y), i64::from(m), i64::from(d)), day);
+            assert_eq!(
+                crate::tasks::model::days_from_civil(i64::from(y), i64::from(m), i64::from(d)),
+                day
+            );
             assert_eq!(weekday, (day + 4).rem_euclid(7) as u8);
         }
     }

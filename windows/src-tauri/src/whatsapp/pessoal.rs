@@ -323,8 +323,19 @@ pub async fn fetch(
     for (jid, name, last_ms) in chats {
         let id = model::normalized(&jid);
         // J7: o chat consigo mesmo é do painel do ajudante: fora da cópia cifrada, do quadro e dos avisos.
-        let reason = if is_own_chat(&id, me) { Reason::NotAChat } else { decide(&id, prefs) };
-        out.rows.push(ChatRow { id: id.clone(), name: name.clone(), group: model::is_group(&id), reason, copied: copied.get(&id).copied().unwrap_or(0), more: More::default() });
+        let reason = if is_own_chat(&id, me) {
+            Reason::NotAChat
+        } else {
+            decide(&id, prefs)
+        };
+        out.rows.push(ChatRow {
+            id: id.clone(),
+            name: name.clone(),
+            group: model::is_group(&id),
+            reason,
+            copied: copied.get(&id).copied().unwrap_or(0),
+            more: More::default(),
+        });
         if !reason.reads() || eligible.len() >= CHATS_PER_CYCLE {
             continue;
         }
@@ -347,10 +358,18 @@ pub async fn fetch(
     )
     .await?;
     for result in results {
-        let Ok((id, name, cursor, messages)) = result else { continue };
+        let Ok((id, name, cursor, messages)) = result else {
+            continue;
+        };
         let newest_ms = messages.iter().map(|m| m.date).max().unwrap_or(0);
         let Windowed { kept, more } = window(messages, now_ms, cursor, ASK);
-        out.fetched.push(Fetched { chat: id, name, messages: kept, more, newest_ms });
+        out.fetched.push(Fetched {
+            chat: id,
+            name,
+            messages: kept,
+            more,
+            newest_ms,
+        });
     }
     Ok(out)
 }
@@ -819,11 +838,18 @@ impl StoreWriter {
             .name("pessoal-store-writer".into())
             .spawn(run)
             .expect("falha ao iniciar escritor do armazenamento pessoal");
-        StoreWriter { shared, thread: Some(handle) }
+        StoreWriter {
+            shared,
+            thread: Some(handle),
+        }
     }
 
     fn enqueue(&self, rev: u64, snapshot: StoreSnapshot) {
-        let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self
+            .shared
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if rev <= slot.latest_rev {
             return;
         }
@@ -834,7 +860,11 @@ impl StoreWriter {
     }
 
     fn flush(&self) {
-        let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self
+            .shared
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if slot.failed && slot.pending.is_some() {
             slot.failed = false;
             slot.retry_gen += 1;
@@ -844,7 +874,11 @@ impl StoreWriter {
         while slot.writing
             || (slot.pending.is_some() && (!slot.failed || slot.handled_retry < target_retry))
         {
-            slot = self.shared.cvar.wait(slot).unwrap_or_else(PoisonError::into_inner);
+            slot = self
+                .shared
+                .cvar
+                .wait(slot)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -852,7 +886,11 @@ impl StoreWriter {
 impl Drop for StoreWriter {
     fn drop(&mut self) {
         {
-            let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut slot = self
+                .shared
+                .slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             slot.closed = true;
             self.shared.cvar.notify_all();
         }
@@ -899,7 +937,11 @@ pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> 
     let (out, pending) = {
         let mut s = st();
         let out = s.store.as_mut().map(f);
-        let pending = if out.is_some() { take_pending_save(&mut s) } else { None };
+        let pending = if out.is_some() {
+            take_pending_save(&mut s)
+        } else {
+            None
+        };
         (out, pending)
     };
     queue_save(pending);
@@ -1089,7 +1131,15 @@ async fn cycle(gen: u64) {
                 s.me.clone(),
             )
         };
-        let result = fetch(&provider, &prefs, &cursors, &copied, me.as_deref(), super::gateway::now_ms()).await;
+        let result = fetch(
+            &provider,
+            &prefs,
+            &cursors,
+            &copied,
+            me.as_deref(),
+            super::gateway::now_ms(),
+        )
+        .await;
         let pending = {
             let mut s = st();
             if s.generation != gen {
@@ -1099,13 +1149,21 @@ async fn cycle(gen: u64) {
                 Ok(fetch) => {
                     // A regra pode ter mudado durante a leitura: só entra o que ela ainda deixa.
                     let current = s.prefs.clone();
-                    let allowed: Vec<Fetched> = fetch.fetched.into_iter().filter(|f| decide(&f.chat, &current).reads()).collect();
+                    let allowed: Vec<Fetched> = fetch
+                        .fetched
+                        .into_iter()
+                        .filter(|f| decide(&f.chat, &current).reads())
+                        .collect();
                     let read = allowed.len();
                     s.rows = fetch.rows;
                     // Os áudios novos (ainda sem cópia) esperam a transcrição, os curtos na frente (J1.6).
                     let jobs: Vec<voz::Job> = {
                         let store = s.store.as_ref();
-                        allowed.iter().flat_map(|f| voz::jobs_from(&f.messages)).filter(|j| !store.is_some_and(|st| st.has_message(&j.chat, &j.id))).collect()
+                        allowed
+                            .iter()
+                            .flat_map(|f| voz::jobs_from(&f.messages))
+                            .filter(|j| !store.is_some_and(|st| st.has_message(&j.chat, &j.id)))
+                            .collect()
                     };
                     let left_out: usize = allowed.iter().map(|f| f.more.count as usize).sum();
                     let added = s.store.as_mut().map_or(0, |store| apply(store, allowed));
@@ -2384,10 +2442,34 @@ mod tests {
         let path = temp("writer-order");
         let mut store = Store::open(&path, KEY).unwrap();
 
-        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M1".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "revisao 1".into(), ts: 1_000, from_me: false, media: String::new() }]);
+        store.upsert(
+            A,
+            "Contato Um",
+            vec![StoredMessage {
+                id: "M1".into(),
+                sender: A.into(),
+                sender_name: "Contato Um".into(),
+                text: "revisao 1".into(),
+                ts: 1_000,
+                from_me: false,
+                media: String::new(),
+            }],
+        );
         let snap1 = store.take_dirty_snapshot().unwrap();
 
-        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M2".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "revisao 2".into(), ts: 2_000, from_me: false, media: String::new() }]);
+        store.upsert(
+            A,
+            "Contato Um",
+            vec![StoredMessage {
+                id: "M2".into(),
+                sender: A.into(),
+                sender_name: "Contato Um".into(),
+                text: "revisao 2".into(),
+                ts: 2_000,
+                from_me: false,
+                media: String::new(),
+            }],
+        );
         let snap2 = store.take_dirty_snapshot().unwrap();
 
         let errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2412,7 +2494,19 @@ mod tests {
     fn writer_retains_failed_snapshot_and_retries_on_flush() {
         let path = temp("writer-retry");
         let mut store = Store::open(&path, KEY).unwrap();
-        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M1".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "persistir depois da falha".into(), ts: 1_000, from_me: false, media: String::new() }]);
+        store.upsert(
+            A,
+            "Contato Um",
+            vec![StoredMessage {
+                id: "M1".into(),
+                sender: A.into(),
+                sender_name: "Contato Um".into(),
+                text: "persistir depois da falha".into(),
+                ts: 1_000,
+                from_me: false,
+                media: String::new(),
+            }],
+        );
         let snap = store.take_dirty_snapshot().unwrap();
 
         // Cria um diretório no caminho destino para forçar falha de rename em `StoreSnapshot::write`.
@@ -2426,14 +2520,20 @@ mod tests {
 
         writer.enqueue(1, snap);
         writer.flush();
-        assert!(errors.load(Ordering::Relaxed) >= 1, "falha de escrita deve chamar audit");
+        assert!(
+            errors.load(Ordering::Relaxed) >= 1,
+            "falha de escrita deve chamar audit"
+        );
 
         // Remove o bloqueio transitório e força flush: o snapshot retido deve ser gravado com sucesso.
         std::fs::remove_dir(&path).unwrap();
         writer.flush();
 
         let reopened = Store::open(&path, KEY).unwrap();
-        assert_eq!(reopened.chat(A).unwrap().messages[0].text, "persistir depois da falha");
+        assert_eq!(
+            reopened.chat(A).unwrap().messages[0].text,
+            "persistir depois da falha"
+        );
     }
 
     #[test]
@@ -2447,7 +2547,9 @@ mod tests {
                     id: format!("M-{c}-{i}"),
                     sender: chat.clone(),
                     sender_name: format!("Contato {c}"),
-                    text: format!("Mensagem sintetica numero {i} da conversa {c} com texto realista"),
+                    text: format!(
+                        "Mensagem sintetica numero {i} da conversa {c} com texto realista"
+                    ),
                     ts: 1_700_000_000_000 + i as i64 * 1000,
                     from_me: i % 2 == 0,
                     media: String::new(),
@@ -2474,7 +2576,10 @@ mod tests {
             take_pending_save(&mut s)
         };
         assert!(idle_pending.is_none(), "ciclo ocioso não deve gravar");
-        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime_before);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            mtime_before
+        );
 
         // Simula ciclos com mutação enquanto uma thread concorrente mede a latência de `with_store`.
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2498,7 +2603,10 @@ mod tests {
 
         for cycle_idx in 0..5 {
             let _ = with_store_saved(|s| {
-                s.advance_cursor("5500000000000@s.whatsapp.net", 1_700_001_000_000 + cycle_idx);
+                s.advance_cursor(
+                    "5500000000000@s.whatsapp.net",
+                    1_700_001_000_000 + cycle_idx,
+                );
             });
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -2516,7 +2624,10 @@ mod tests {
         assert!(samples > 0);
         // Com a escrita fora do lock, o leitor não fica preso na serialização+cifra+disco.
         let reopened = Store::open(&path, KEY).unwrap();
-        assert_eq!(reopened.cursor("5500000000000@s.whatsapp.net"), 1_700_001_000_004);
+        assert_eq!(
+            reopened.cursor("5500000000000@s.whatsapp.net"),
+            1_700_001_000_004
+        );
         assert!(
             max_wait < sync_save_elapsed.saturating_mul(2).max(Duration::from_millis(50)),
             "latência de with_store ({max_wait:?}) alta demais frente ao save síncrono ({sync_save_elapsed:?})"
@@ -2537,35 +2648,72 @@ mod tests {
         let (base, stats) = concurrent_fake_bridge(move |method, target| {
             assert_eq!(method, "GET", "pessoal::fetch must only ever send GET");
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/api/messages") {
-                let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
                 let idx: usize = jid.get(10..13).and_then(|s| s.parse().ok()).unwrap_or(0);
                 // Later chats respond faster than earlier chats to verify bridge-order preservation.
-                let delay = Duration::from_millis(15 + ((CHATS_PER_CYCLE.saturating_sub(idx)) / 2) as u64);
+                let delay =
+                    Duration::from_millis(15 + ((CHATS_PER_CYCLE.saturating_sub(idx)) / 2) as u64);
                 if idx == 3 {
-                    return MockReply::Json { status: "500 Internal Server Error", body: r#"{"error":"refused chat"}"#.into(), delay };
+                    return MockReply::Json {
+                        status: "500 Internal Server Error",
+                        body: r#"{"error":"refused chat"}"#.into(),
+                        delay,
+                    };
                 }
                 let body = format!(
                     r#"{{"messages":[{{"id":"PM{idx:03}","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"msg {idx:03}","is_from_me":false}}]}}"#
                 );
-                return MockReply::Json { status: "200 OK", body, delay };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay,
+                };
             }
-            MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
         });
 
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
         let p = PessoalPrefs::default();
         let started = Instant::now();
-        let res = block_on(fetch(&provider, &p, &HashMap::new(), &HashMap::new(), None, NOW)).unwrap();
+        let res = block_on(fetch(
+            &provider,
+            &p,
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            NOW,
+        ))
+        .unwrap();
         let elapsed = started.elapsed();
 
         let peak = stats.max_in_flight();
-        assert!(peak > 1 && peak <= provider::BATCH_CONCURRENCY, "expected 1 < peak <= {}, got {peak}", provider::BATCH_CONCURRENCY);
+        assert!(
+            peak > 1 && peak <= provider::BATCH_CONCURRENCY,
+            "expected 1 < peak <= {}, got {peak}",
+            provider::BATCH_CONCURRENCY
+        );
         assert_eq!(stats.message_requests(), CHATS_PER_CYCLE);
         // Sequential sum of delays is ~1000ms; bounded concurrent (4x) should finish well under 550ms.
-        assert!(elapsed < Duration::from_millis(550), "expected concurrent speedup, elapsed={elapsed:?}");
+        assert!(
+            elapsed < Duration::from_millis(550),
+            "expected concurrent speedup, elapsed={elapsed:?}"
+        );
         // All 45 rows built in bridge order.
         assert_eq!(res.rows.len(), total_chats);
         for (idx, row) in res.rows.iter().enumerate() {
@@ -2593,17 +2741,39 @@ mod tests {
 
         let (base, stats) = concurrent_fake_bridge(move |_method, target| {
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.contains("5500000000001") {
-                return MockReply::DropConnection { delay: Duration::from_millis(5) };
+                return MockReply::DropConnection {
+                    delay: Duration::from_millis(5),
+                };
             }
-            MockReply::Json { status: "200 OK", body: r#"{"messages":[]}"#.into(), delay: Duration::from_millis(80) }
+            MockReply::Json {
+                status: "200 OK",
+                body: r#"{"messages":[]}"#.into(),
+                delay: Duration::from_millis(80),
+            }
         });
 
         let provider = Provider::new(Kind::Pessoal, base, None).unwrap();
-        let err = block_on(fetch(&provider, &PessoalPrefs::default(), &HashMap::new(), &HashMap::new(), None, NOW)).unwrap_err();
+        let err = block_on(fetch(
+            &provider,
+            &PessoalPrefs::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            NOW,
+        ))
+        .unwrap_err();
         assert_eq!(err, WaError::Unreachable);
-        assert!(stats.message_requests() < chat_count, "expected remaining queued chats to be cancelled, got {}", stats.message_requests());
+        assert!(
+            stats.message_requests() < chat_count,
+            "expected remaining queued chats to be cancelled, got {}",
+            stats.message_requests()
+        );
     }
 }

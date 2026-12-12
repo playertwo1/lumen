@@ -1873,10 +1873,12 @@ mod tests {
             ),
         ]);
 
-        let first = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        let first =
+            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
         assert_eq!(first, MailboxPostOutcome);
 
-        let second = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        let second =
+            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
         assert_eq!(second, MailboxPostOutcome);
 
         server.join().unwrap();
@@ -1998,7 +2000,13 @@ mod tests {
         assert_eq!(ack, MailboxAckResponse);
 
         let stats = mailbox_stats(&target, &creds).unwrap();
-        assert_eq!(stats, MailboxStatsResponse { pending_phone: 4, revoked: false });
+        assert_eq!(
+            stats,
+            MailboxStatsResponse {
+                pending_phone: 4,
+                revoked: false
+            }
+        );
 
         server.join().unwrap();
         let ack_cap = rx.recv().unwrap();
@@ -2116,9 +2124,12 @@ mod tests {
         ]);
 
         block_on(async {
-            let posted = mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
+            let posted =
+                mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
             assert_eq!(posted, MailboxPostOutcome);
-            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50).await.unwrap();
+            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50)
+                .await
+                .unwrap();
             assert_eq!(listed.messages.len(), 1);
             let opened = crypto::open_mailbox(
                 &km,

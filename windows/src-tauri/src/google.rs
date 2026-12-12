@@ -3999,7 +3999,8 @@ mod tests {
         fs::write(personas_src.join("personas.json"), br#"[{"id":"p1"}]"#).unwrap();
         fs::write(cfg_src.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
 
-        let body_padding = "linha de transcrição sintética para teste de responsividade ".repeat(250);
+        let body_padding =
+            "linha de transcrição sintética para teste de responsividade ".repeat(250);
         for i in 0..100 {
             let id = format!("nota-{i:03}");
             let dir = notes_src.join(&id);
@@ -4009,7 +4010,11 @@ mod tests {
                 "title": format!("Reunião {i}"),
                 "transcript": body_padding,
             });
-            fs::write(dir.join("note.json"), serde_json::to_vec(&note_json).unwrap()).unwrap();
+            fs::write(
+                dir.join("note.json"),
+                serde_json::to_vec(&note_json).unwrap(),
+            )
+            .unwrap();
         }
 
         #[derive(Default)]
@@ -4025,7 +4030,8 @@ mod tests {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let ds = ds.clone();
                 tokio::spawn(async move {
-                    let Some((method, target, body_bytes)) = read_http_request(&mut stream).await else {
+                    let Some((method, target, body_bytes)) = read_http_request(&mut stream).await
+                    else {
                         return;
                     };
                     let (status, resp_body): (&str, Vec<u8>) = {
@@ -4041,7 +4047,9 @@ mod tests {
                                 ("200 OK", format!(r#"{{"files":[{{"id":"folder-root","name":"{DRIVE_ROOT_FOLDER}"}}]}}"#).into_bytes())
                             } else if q.contains(DRIVE_DEVICE_FOLDER) {
                                 ("200 OK", format!(r#"{{"files":[{{"id":"folder-dev","name":"{DRIVE_DEVICE_FOLDER}"}}]}}"#).into_bytes())
-                            } else if q.contains(DRIVE_BACKUP_FILENAME) && st.uploaded_json.is_some() {
+                            } else if q.contains(DRIVE_BACKUP_FILENAME)
+                                && st.uploaded_json.is_some()
+                            {
                                 ("200 OK", format!(r#"{{"files":[{{"id":"bak-100","name":"{DRIVE_BACKUP_FILENAME}"}}]}}"#).into_bytes())
                             } else {
                                 ("200 OK", br#"{"files":[]}"#.to_vec())
@@ -4054,7 +4062,9 @@ mod tests {
                             let trimmed = json_part.split("\r\n--").next().unwrap_or(json_part);
                             st.uploaded_json = Some(trimmed.as_bytes().to_vec());
                             ("200 OK", br#"{"id":"bak-100"}"#.to_vec())
-                        } else if method == "GET" && target.starts_with("/drive/v3/files/bak-100?alt=media") {
+                        } else if method == "GET"
+                            && target.starts_with("/drive/v3/files/bak-100?alt=media")
+                        {
                             let mut payload = st.uploaded_json.clone().unwrap();
                             if st.corrupt_on_download {
                                 let txt = String::from_utf8(payload)
@@ -4199,7 +4209,11 @@ mod tests {
         fs::create_dir_all(&notes).unwrap();
         fs::create_dir_all(&personas).unwrap();
         fs::create_dir_all(&cfg).unwrap();
-        fs::write(tasks.join("todo.json"), br#"{"schemaVersion":1,"items":[]}"#).unwrap();
+        fs::write(
+            tasks.join("todo.json"),
+            br#"{"schemaVersion":1,"items":[]}"#,
+        )
+        .unwrap();
 
         let upload_started = Arc::new(tokio::sync::Notify::new());
         let release_upload = Arc::new(tokio::sync::Notify::new());
@@ -4310,19 +4324,17 @@ mod tests {
             drive_upload_url: "http://127.0.0.1:1/upload/drive/v3/files".into(),
             ..Default::default()
         };
-        assert!(
-            run_backup_now(
-                &store,
-                &dead_endpoints,
-                &tasks,
-                &notes,
-                &personas,
-                &cfg,
-                1_763_200_060_000,
-            )
-            .await
-            .is_err()
-        );
+        assert!(run_backup_now(
+            &store,
+            &dead_endpoints,
+            &tasks,
+            &notes,
+            &personas,
+            &cfg,
+            1_763_200_060_000,
+        )
+        .await
+        .is_err());
         assert!(
             !BACKUP_IN_FLIGHT.load(Ordering::Acquire),
             "BACKUP_IN_FLIGHT must reset on error"

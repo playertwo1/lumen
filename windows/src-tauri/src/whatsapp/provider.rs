@@ -46,7 +46,9 @@ where
 
     std::future::poll_fn(|cx| loop {
         while active.len() < cap {
-            let Some((idx, item)) = pending.next() else { break };
+            let Some((idx, item)) = pending.next() else {
+                break;
+            };
             active.push((idx, Box::pin(fetch(item))));
         }
         if active.is_empty() {
@@ -80,7 +82,10 @@ where
     })
     .await?;
 
-    Ok(results.into_iter().map(|r| r.expect("every batch slot filled")).collect())
+    Ok(results
+        .into_iter()
+        .map(|r| r.expect("every batch slot filled"))
+        .collect())
 }
 
 /// A única rota que não é GET e que a ponte pessoal pode chamar (J1.6): `POST /api/media/content`
@@ -683,7 +688,17 @@ impl Provider {
     ) -> Result<Vec<Message>, WaError> {
         let mut out = match self {
             Provider::Gowa { http, device } => {
-                let chats = gowa::chats(&Self::gowa_scoped(http, device, Method::GET, "/chats", &[("limit", "20".into())], None).await?);
+                let chats = gowa::chats(
+                    &Self::gowa_scoped(
+                        http,
+                        device,
+                        Method::GET,
+                        "/chats",
+                        &[("limit", "20".into())],
+                        None,
+                    )
+                    .await?,
+                );
                 // Only the chats that moved since then (newest first from the gateway).
                 let active: Vec<(String, String)> = chats
                     .into_iter()
@@ -699,12 +714,23 @@ impl Provider {
                         let start_time = start_time.clone();
                         async move {
                             let path = format!("/chat/{}/messages", path_component(&jid));
-                            let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("limit", "10".into()), ("start_time", start_time)], None).await?;
+                            let data = Self::gowa_scoped(
+                                http,
+                                device,
+                                Method::GET,
+                                &path,
+                                &[("limit", "10".into()), ("start_time", start_time)],
+                                None,
+                            )
+                            .await?;
                             Ok::<Vec<Message>, WaError>(
                                 gowa::messages(&data, me)
                                     .into_iter()
                                     .map(|mut m| {
-                                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
+                                        if m.chat_name.is_none()
+                                            && !name.is_empty()
+                                            && model::is_group(&jid)
+                                        {
                                             m.chat_name = Some(name.clone());
                                         }
                                         m
@@ -750,14 +776,21 @@ impl Provider {
                     |(jid, name)| {
                         let since_secs = since_secs.clone();
                         async move {
-                            let q = [("chat_jid", jid.clone()), ("limit", "10".into()), ("since", since_secs)];
+                            let q = [
+                                ("chat_jid", jid.clone()),
+                                ("limit", "10".into()),
+                                ("since", since_secs),
+                            ];
                             let (data, code) = http.get("/api/messages", &q).await?;
                             Self::orbit_check(&data, code)?;
                             Ok::<Vec<Message>, WaError>(
                                 gateway::orbit::messages(&data, me)
                                     .into_iter()
                                     .map(|mut m| {
-                                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
+                                        if m.chat_name.is_none()
+                                            && !name.is_empty()
+                                            && model::is_group(&jid)
+                                        {
                                             m.chat_name = Some(name.clone());
                                         }
                                         m
@@ -1181,8 +1214,14 @@ pub(crate) mod test_support {
     use super::parse_base;
 
     pub(crate) enum MockReply {
-        Json { status: &'static str, body: String, delay: Duration },
-        DropConnection { delay: Duration },
+        Json {
+            status: &'static str,
+            body: String,
+            delay: Duration,
+        },
+        DropConnection {
+            delay: Duration,
+        },
     }
 
     pub(crate) struct MockStats {
@@ -1235,7 +1274,8 @@ pub(crate) mod test_support {
                     let mut parts = head.split_whitespace();
                     let method = parts.next().unwrap_or("").to_string();
                     let target = parts.next().unwrap_or("").to_string();
-                    let is_msg_req = target.starts_with("/api/messages") || target.contains("/messages");
+                    let is_msg_req =
+                        target.starts_with("/api/messages") || target.contains("/messages");
                     if is_msg_req {
                         stats.message_requests.fetch_add(1, Ordering::SeqCst);
                         let now = stats.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1243,7 +1283,11 @@ pub(crate) mod test_support {
                     }
                     let reply = handler(&method, &target);
                     match reply {
-                        MockReply::Json { status, body, delay } => {
+                        MockReply::Json {
+                            status,
+                            body,
+                            delay,
+                        } => {
                             if !delay.is_zero() {
                                 std::thread::sleep(delay);
                             }
@@ -1906,7 +1950,11 @@ mod tests {
         ))
         .unwrap_err();
         assert_eq!(err, WaError::Unreachable);
-        assert!(started.load(Ordering::SeqCst) <= BATCH_CONCURRENCY + 1, "started={}", started.load(Ordering::SeqCst));
+        assert!(
+            started.load(Ordering::SeqCst) <= BATCH_CONCURRENCY + 1,
+            "started={}",
+            started.load(Ordering::SeqCst)
+        );
     }
 
     #[test]
@@ -1916,26 +1964,46 @@ mod tests {
         let chats_json: Vec<String> = (0..chat_count)
             .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
             .collect();
-        let chats_body = format!(r#"{{"chats":[{}],"count":{chat_count}}}"#, chats_json.join(","));
+        let chats_body = format!(
+            r#"{{"chats":[{}],"count":{chat_count}}}"#,
+            chats_json.join(",")
+        );
 
         // Every chat returns a message with the SAME timestamp to test stable tie-breaking,
         // and later chats respond faster than earlier chats.
         let (base, stats) = concurrent_fake_bridge(move |method, target| {
             assert_eq!(method, "GET");
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/api/messages") {
-                let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
                 let idx: usize = jid.get(11..13).and_then(|s| s.parse().ok()).unwrap_or(0);
                 // Reverse delay: chat 0 is slowest (55ms), chat 7 is fastest (20ms).
                 let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 5) as u64);
                 let body = format!(
                     r#"{{"messages":[{{"id":"M{idx}","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"oi {idx}","is_from_me":false}}],"count":1}}"#
                 );
-                return MockReply::Json { status: "200 OK", body, delay };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay,
+                };
             }
-            MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
         });
 
         let provider = Provider::new(Kind::Orbit, base.clone(), None).unwrap();
@@ -1944,10 +2012,16 @@ mod tests {
         let elapsed = started.elapsed();
 
         let peak = stats.max_in_flight();
-        assert!(peak > 1 && peak <= BATCH_CONCURRENCY, "expected 1 < peak <= {BATCH_CONCURRENCY}, got {peak}");
+        assert!(
+            peak > 1 && peak <= BATCH_CONCURRENCY,
+            "expected 1 < peak <= {BATCH_CONCURRENCY}, got {peak}"
+        );
         assert_eq!(stats.message_requests(), chat_count);
         // Sequential sum of delays is 20+25+30+35+40+45+50+55 = 300ms.
-        assert!(elapsed < Duration::from_millis(220), "expected concurrent speedup, elapsed={elapsed:?}");
+        assert!(
+            elapsed < Duration::from_millis(220),
+            "expected concurrent speedup, elapsed={elapsed:?}"
+        );
         // Equal-timestamp tie-breaking must match original chat index order M0..M7.
         let ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
@@ -1956,7 +2030,10 @@ mod tests {
         let pessoal = Provider::new(Kind::Pessoal, base, None).unwrap();
         let pessoal_msgs = block_on(pessoal.recent_messages((base_ts - 10) * 1000, None)).unwrap();
         let pessoal_ids: Vec<&str> = pessoal_msgs.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(pessoal_ids, ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
+        assert_eq!(
+            pessoal_ids,
+            ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"]
+        );
     }
 
     #[test]
@@ -1965,25 +2042,48 @@ mod tests {
         let chats_json: Vec<String> = (0..chat_count)
             .map(|i| format!(r#"{{"jid":"1203630000000000{i:02}@g.us","name":"Grupo {i}","last_message_time":"2026-01-02T10:00:00Z"}}"#))
             .collect();
-        let chats_body = format!(r#"{{"code":"SUCCESS","results":{{"data":[{}]}}}}"#, chats_json.join(","));
+        let chats_body = format!(
+            r#"{{"code":"SUCCESS","results":{{"data":[{}]}}}}"#,
+            chats_json.join(",")
+        );
 
         let (base, stats) = concurrent_fake_bridge(move |_method, target| {
             if target.starts_with("/devices") {
-                return MockReply::Json { status: "200 OK", body: GOWA_DEVICES.into(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: GOWA_DEVICES.into(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.starts_with("/chat/") && target.contains("/messages") {
-                let jid = target.trim_start_matches("/chat/").split("/messages").next().unwrap_or("");
+                let jid = target
+                    .trim_start_matches("/chat/")
+                    .split("/messages")
+                    .next()
+                    .unwrap_or("");
                 let idx: usize = jid.get(16..18).and_then(|s| s.parse().ok()).unwrap_or(0);
                 let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 5) as u64);
                 let body = format!(
                     r#"{{"code":"SUCCESS","results":{{"data":[{{"id":"G{idx}","chat_jid":"{jid}","sender_jid":"5500000000001@s.whatsapp.net","timestamp":"2026-01-02T09:00:00Z","content":"msg {idx}","is_from_me":false}}]}}}}"#
                 );
-                return MockReply::Json { status: "200 OK", body, delay };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay,
+                };
             }
-            MockReply::Json { status: "404 Not Found", body: r#"{"code":"NOT_FOUND"}"#.into(), delay: Duration::ZERO }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"code":"NOT_FOUND"}"#.into(),
+                delay: Duration::ZERO,
+            }
         });
 
         let provider = Provider::new(Kind::Gowa, base, None).unwrap();
@@ -2008,17 +2108,33 @@ mod tests {
 
         let (base, stats) = concurrent_fake_bridge(move |_method, target| {
             if target.starts_with("/api/chats") {
-                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
             }
             if target.contains("5500000000001") {
-                return MockReply::Json { status: "500 Internal Server Error", body: r#"{"error":"boom"}"#.into(), delay: Duration::from_millis(5) };
+                return MockReply::Json {
+                    status: "500 Internal Server Error",
+                    body: r#"{"error":"boom"}"#.into(),
+                    delay: Duration::from_millis(5),
+                };
             }
-            MockReply::Json { status: "200 OK", body: r#"{"messages":[],"count":0}"#.into(), delay: Duration::from_millis(60) }
+            MockReply::Json {
+                status: "200 OK",
+                body: r#"{"messages":[],"count":0}"#.into(),
+                delay: Duration::from_millis(60),
+            }
         });
 
         let provider = Provider::new(Kind::Orbit, base, None).unwrap();
         let err = block_on(provider.recent_messages((base_ts - 10) * 1000, None)).unwrap_err();
         assert_eq!(err, WaError::Refused("boom".into()));
-        assert!(stats.message_requests() < 8, "expected remaining queued chats to be cancelled, got {}", stats.message_requests());
+        assert!(
+            stats.message_requests() < 8,
+            "expected remaining queued chats to be cancelled, got {}",
+            stats.message_requests()
+        );
     }
 }

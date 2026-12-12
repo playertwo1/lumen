@@ -165,7 +165,10 @@ pub fn carregar_de(dir: &Path) -> Vec<RepoConfig> {
 
 /// Grava por um temporário e uma troca.
 pub fn salvar_em(dir: &Path, lista: &[RepoConfig]) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&Arquivo { repos: lista.to_vec() }).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&Arquivo {
+        repos: lista.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
     crate::tasks::store::write_atomic(&dir.join(ARQUIVO), &bytes)
 }
 

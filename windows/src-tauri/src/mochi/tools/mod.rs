@@ -53,11 +53,7 @@ fn availability_if(ok: bool, reason: &str) -> Availability {
     }
 }
 
-fn require_any_capability(
-    ctx: &ToolContext,
-    capabilities: &[&str],
-    reason: &str,
-) -> Availability {
+fn require_any_capability(ctx: &ToolContext, capabilities: &[&str], reason: &str) -> Availability {
     availability_if(
         capabilities.iter().any(|cap| ctx.has_capability(cap)),
         reason,
@@ -84,12 +80,7 @@ where
     Box::pin(run_blocking(ctx, run))
 }
 
-fn execute_planned<Op, P, R>(
-    args: Value,
-    ctx: ExecutionContext,
-    plan: P,
-    run: R,
-) -> ToolFuture
+fn execute_planned<Op, P, R>(args: Value, ctx: ExecutionContext, plan: P, run: R) -> ToolFuture
 where
     Op: Send + 'static,
     P: FnOnce(&Value) -> Result<Op, ToolError> + Send + 'static,
@@ -118,10 +109,8 @@ mod tests {
 
     impl TempDir {
         fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "lumen-tools-helpers-{tag}-{}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("lumen-tools-helpers-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)

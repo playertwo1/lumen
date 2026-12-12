@@ -1762,7 +1762,12 @@ pub struct NoteSnapshot {
     working: Vec<String>,
 }
 
-fn snapshot_note(notes: &[Note], id: &str, recording: Option<String>, working: Vec<String>) -> NoteSnapshot {
+fn snapshot_note(
+    notes: &[Note],
+    id: &str,
+    recording: Option<String>,
+    working: Vec<String>,
+) -> NoteSnapshot {
     NoteSnapshot {
         note: notes.iter().find(|n| n.id == id).cloned(),
         recording,
@@ -1786,7 +1791,11 @@ pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
 #[tauri::command]
 pub fn notes_get(taker: State<Arc<NoteTaker>>, id: String) -> NoteSnapshot {
     let notes = taker.notes.lock_or_recover();
-    let recording = taker.recording.lock_or_recover().as_ref().map(|r| r.id.clone());
+    let recording = taker
+        .recording
+        .lock_or_recover()
+        .as_ref()
+        .map(|r| r.id.clone());
     let working = taker.working.lock_or_recover().clone();
     snapshot_note(&notes, &id, recording, working)
 }
@@ -2921,8 +2930,16 @@ mod baseline_tests {
         let target_id = notes[1].id.clone();
         let rec_id = notes[0].id.clone();
         let work_id = notes[2].id.clone();
-        let found = snapshot_note(&notes, &target_id, Some(rec_id.clone()), vec![work_id.clone()]);
-        assert_eq!(found.note.as_ref().map(|n| n.id.as_str()), Some(target_id.as_str()));
+        let found = snapshot_note(
+            &notes,
+            &target_id,
+            Some(rec_id.clone()),
+            vec![work_id.clone()],
+        );
+        assert_eq!(
+            found.note.as_ref().map(|n| n.id.as_str()),
+            Some(target_id.as_str())
+        );
         assert_eq!(found.recording.as_deref(), Some(rec_id.as_str()));
         assert_eq!(found.working, vec![work_id]);
 
@@ -2985,8 +3002,17 @@ mod baseline_tests {
         // while notes_state grows roughly 50x from 100 to 5,000 notes.
         let min_get = *get_bytes_by_n.iter().min().unwrap();
         let max_get = *get_bytes_by_n.iter().max().unwrap();
-        assert!(max_get - min_get < 128, "notes_get payload should stay O(1): {get_bytes_by_n:?}");
-        assert!(state_bytes_by_n[2] > state_bytes_by_n[0] * 40, "notes_state grows linearly: {state_bytes_by_n:?}");
-        assert!(get_bytes_by_n[2] * 1000 < state_bytes_by_n[2], "notes_get should be >1000x smaller at N=5000");
+        assert!(
+            max_get - min_get < 128,
+            "notes_get payload should stay O(1): {get_bytes_by_n:?}"
+        );
+        assert!(
+            state_bytes_by_n[2] > state_bytes_by_n[0] * 40,
+            "notes_state grows linearly: {state_bytes_by_n:?}"
+        );
+        assert!(
+            get_bytes_by_n[2] * 1000 < state_bytes_by_n[2],
+            "notes_get should be >1000x smaller at N=5000"
+        );
     }
 }

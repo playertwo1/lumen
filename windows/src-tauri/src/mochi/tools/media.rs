@@ -67,7 +67,9 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability: |ctx| super::require_any_capability(ctx, &["media_session"], SEM_PLAYER),
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["media_session"], SEM_PLAYER)
+        },
         dry_run,
         execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,

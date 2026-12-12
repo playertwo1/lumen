@@ -61,14 +61,19 @@ impl Executor for Real {
             },
         )
         .map_err(|e| match e {
-            SubprocessError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => ErroExec::NaoEncontrado,
+            SubprocessError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                ErroExec::NaoEncontrado
+            }
             SubprocessError::Timeout => ErroExec::Prazo,
             SubprocessError::Spawn(_) | SubprocessError::Wait(_) => ErroExec::Falha,
         })?;
         let mut texto = String::from_utf8_lossy(&out.stdout).into_owned();
         texto.push('\n');
         texto.push_str(&String::from_utf8_lossy(&out.stderr));
-        Ok(Saida { ok: out.status.success(), texto })
+        Ok(Saida {
+            ok: out.status.success(),
+            texto,
+        })
     }
 }
 
@@ -544,7 +549,10 @@ mod tests {
 
     #[test]
     fn o_gh_roda_sem_janela_e_sem_registrar_o_token() {
-        let fonte = include_str!("github_conta.rs").split("#[cfg(test)]").next().unwrap();
+        let fonte = include_str!("github_conta.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         assert!(fonte.contains("platform::subprocess::run"));
         assert!(!fonte.contains("log::line"));
         assert!(!fonte.contains("println!") && !fonte.contains("eprintln!"));
