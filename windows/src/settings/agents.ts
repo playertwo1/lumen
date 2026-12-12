@@ -4,7 +4,7 @@
 
 import { Bridge, type AgentHookStatus, type AgyApprovalsStatus, type AgyT3Account } from "../core/bridge";
 import { clear, h } from "../views/dom";
-import { renderDiff, statusDot } from "./parts";
+import { errorText, reviewDiffChange, statusDot } from "./parts";
 import { t } from "../i18n/i18n";
 
 /** In the current language (src/i18n); the settings window redraws on a change. */
@@ -37,20 +37,13 @@ const TEXT = {
   backup: (to: string) => (to ? t("Backup → {path}", { path: to }) : t("No existing file — nothing to back up.")),
   get confirmInstall() { return t("Back up and write"); },
   get confirmRemove() { return t("Back up and remove"); },
-  get cancel() { return t("Cancel"); },
-  get back() { return t("Back"); },
   done: (backups: string, note: string) => {
     const saved = backups
       ? t("Done. Previous version saved as {paths}.", { paths: backups.split("\n").join(", ") })
       : t("Done.");
     return `${saved} ${note}`;
   },
-  failed: (err: unknown) => t("Could not write: {error}", { error: errorText(err) }),
 };
-
-function errorText(err: unknown): string {
-  return String(err).replace(/^Error:\s*/, "");
-}
 
 export function agentsSection(list: AgentHookStatus[] | null): HTMLElement {
   const blocks = h("div", { style: "display:flex;flex-direction:column;gap:14px" });
@@ -88,7 +81,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
     const install = h("button", {
       class: "primary",
       text: status.installed ? TEXT.reinstall : TEXT.install,
-      onclick: () => void showPreview(true),
+      onclick: () => void review(true),
     });
     // A hook pointing at a relay that isn't there would break the agent's hooks.
     if (!status.hookReady) {
@@ -108,7 +101,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
       head.append(h("button", {
         class: "danger",
         text: TEXT.uninstall,
-        onclick: () => void showPreview(false),
+        onclick: () => void review(false),
       }));
     }
     body.append(h("span", { class: "path", text: status.path }));
@@ -153,43 +146,19 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
     );
   }
 
-  async function showPreview(install: boolean) {
-    let plan;
-    try {
-      plan = await Bridge.agentHooksPreview(status.id, install);
-    } catch (err) {
-      // An unreadable or unexpected config stops here rather than being
-      // treated as empty and written over.
-      clear(body);
-      body.append(
-        h("div", { class: "notice err", text: errorText(err) }),
-        h("div", { class: "row" }, h("button", { text: TEXT.back, onclick: draw })),
-      );
-      return;
-    }
-    clear(body);
-    body.append(
-      h("div", { class: "hint", text: install ? TEXT.previewInstall(status.name) : TEXT.previewRemove }),
-      renderDiff(plan.diff),
-      h("div", { class: "row" }, h("span", { class: "path", text: TEXT.backup(plan.backup) })),
-    );
-    const confirm = h("button", {
-      class: install ? "primary" : "danger",
-      text: install ? TEXT.confirmInstall : TEXT.confirmRemove,
+  function review(install: boolean) {
+    return reviewDiffChange({
+      container: body,
+      preview: () => Bridge.agentHooksPreview(status.id, install),
+      apply: (fingerprint) => Bridge.agentHooksApply(status.id, install, fingerprint),
+      onCancel: draw,
+      onApplied: () => void refresh(),
+      hint: install ? TEXT.previewInstall(status.name) : TEXT.previewRemove,
+      backupText: TEXT.backup,
+      confirmLabel: install ? TEXT.confirmInstall : TEXT.confirmRemove,
+      confirmClass: install ? "primary" : "danger",
+      doneText: (backups) => TEXT.done(backups, install ? status.note : ""),
     });
-    confirm.addEventListener("click", async () => {
-      confirm.disabled = true;
-      try {
-        const backups = await Bridge.agentHooksApply(status.id, install, plan.fingerprint);
-        clear(body);
-        body.append(h("div", { class: "notice ok", text: TEXT.done(backups, install ? status.note : "") }));
-        window.setTimeout(() => void refresh(), 2600);
-      } catch (err) {
-        confirm.disabled = false;
-        body.append(h("div", { class: "notice err", text: TEXT.failed(err) }));
-      }
-    });
-    body.append(h("div", { class: "row" }, confirm, h("button", { text: TEXT.cancel, onclick: draw })));
   }
 
   draw();
@@ -233,49 +202,27 @@ function t3AccountBlock(initial: AgyT3Account): HTMLElement {
       ),
       h("span", { class: "hint", text: account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled }),
       h("span", { class: "spacer" }),
-      h("button", { class: "primary", text: TEXT.t3Install, onclick: () => void showPreview(true) }),
+      h("button", { class: "primary", text: TEXT.t3Install, onclick: () => void review(true) }),
     );
     if (account.installed) {
-      head.append(h("button", { class: "danger", text: TEXT.t3Remove, onclick: () => void showPreview(false) }));
+      head.append(h("button", { class: "danger", text: TEXT.t3Remove, onclick: () => void review(false) }));
     }
     body.append(h("span", { class: "path", text: account.path }));
   }
 
-  async function showPreview(install: boolean) {
-    let plan;
-    try {
-      plan = await Bridge.agyT3Preview(account.folder, install);
-    } catch (err) {
-      clear(body);
-      body.append(
-        h("div", { class: "notice err", text: errorText(err) }),
-        h("div", { class: "row" }, h("button", { text: TEXT.back, onclick: draw })),
-      );
-      return;
-    }
-    clear(body);
-    body.append(
-      h("div", { class: "hint", text: install ? TEXT.previewInstall(account.name) : TEXT.previewRemove }),
-      renderDiff(plan.diff),
-      h("div", { class: "row" }, h("span", { class: "path", text: TEXT.backup(plan.backup) })),
-    );
-    const confirm = h("button", {
-      class: install ? "primary" : "danger",
-      text: install ? TEXT.confirmInstall : TEXT.confirmRemove,
+  function review(install: boolean) {
+    return reviewDiffChange({
+      container: body,
+      preview: () => Bridge.agyT3Preview(account.folder, install),
+      apply: (fingerprint) => Bridge.agyT3Apply(account.folder, install, fingerprint),
+      onCancel: draw,
+      onApplied: () => void refresh(),
+      hint: install ? TEXT.previewInstall(account.name) : TEXT.previewRemove,
+      backupText: TEXT.backup,
+      confirmLabel: install ? TEXT.confirmInstall : TEXT.confirmRemove,
+      confirmClass: install ? "primary" : "danger",
+      doneText: (backups) => TEXT.done(backups, install ? t("Start a new Antigravity conversation to pick the hooks up.") : ""),
     });
-    confirm.addEventListener("click", async () => {
-      confirm.disabled = true;
-      try {
-        const backups = await Bridge.agyT3Apply(account.folder, install, plan.fingerprint);
-        clear(body);
-        body.append(h("div", { class: "notice ok", text: TEXT.done(backups, install ? t("Start a new Antigravity conversation to pick the hooks up.") : "") }));
-        window.setTimeout(() => void refresh(), 2600);
-      } catch (err) {
-        confirm.disabled = false;
-        body.append(h("div", { class: "notice err", text: TEXT.failed(err) }));
-      }
-    });
-    body.append(h("div", { class: "row" }, confirm, h("button", { text: TEXT.cancel, onclick: draw })));
   }
 
   draw();
