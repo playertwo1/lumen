@@ -7,6 +7,7 @@ import { NO_UPDATE, checkFeedback, isBusy, type UpdateStatus } from "../core/upd
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 import { registerUpdatesListener } from "./update-slot";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -34,8 +35,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   const current = h("span", { class: "hint" });
 
   function draw() {
-    sw.classList.toggle("on", status.consent === true);
-    sw.setAttribute("aria-pressed", String(status.consent === true));
+    setSwitch(sw, status.consent === true);
     const r = status.latest;
     install.style.display = r ? "" : "none";
     if (r) {
@@ -61,12 +61,9 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   });
   draw();
 
+  const consentHint = h("span", { class: "hint", text: t("Tell me when a new version is out") });
   return [
-    h("div", { class: "row" },
-      h("label", { text: t("Updates") }),
-      sw,
-      h("span", { class: "hint", text: t("Tell me when a new version is out") }),
-    ),
+    labeledRow(t("Updates"), sw, { describedBy: consentHint, extra: [consentHint] }),
     h("div", { class: "row" }, h("label", {}), install, check, feedback),
     h("div", { class: "row" }, h("label", {}), footer),
     h("div", { class: "row" }, h("label", {}), current),

@@ -289,9 +289,15 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     type: "text",
     class: "chat-input",
     placeholder: t(STRINGS.placeholderFirst),
+    "aria-label": tl(STRINGS.placeholderFirst),
     spellcheck: "false",
   }) as HTMLInputElement;
-  const send = h("button", { class: "send-btn", title: tl(STRINGS.send) }, svg(ICONS.arrowUp, 11));
+  const send = h("button", {
+    type: "button",
+    class: "send-btn",
+    title: tl(STRINGS.send),
+    "aria-label": tl(STRINGS.send),
+  }, svg(ICONS.arrowUp, 11));
   // J10.8: o clipe só existe no Windows (as tarefas e notas são do Lumen).
   const attach = HOST_OS === "windows" ? attachPicker(() => onHeightChange()) : null;
   const bar = h("div", { class: "chat-bar" }, input, ...(attach ? [attach.button] : []), dictateButton(input), send);
@@ -307,11 +313,17 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   );
   // The Mail switch (classic Outlook, Windows): on, the AI sees the latest messages and may
   // prepare actions on them, which run only after a click on the plan's card.
-  const mailBtn = h("button", { class: "mail-toggle", title: tl("Lets the AI see your latest messages and prepare actions on them. Nothing happens until you click Run.") },
+  const mailBtn = h("button", {
+    type: "button",
+    class: MailChat.on ? "mail-toggle on" : "mail-toggle",
+    "aria-pressed": MailChat.on,
+    title: tl("Lets the AI see your latest messages and prepare actions on them. Nothing happens until you click Run."),
+  },
     h("span", { text: "✉" }), h("span", { text: tl("Mail") }));
   mailBtn.addEventListener("click", () => {
     MailChat.on = !MailChat.on;
     mailBtn.classList.toggle("on", MailChat.on);
+    mailBtn.setAttribute("aria-pressed", String(MailChat.on));
   });
   const modelRow = h("div", { class: "model-row" }, modelBtn);
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
@@ -396,6 +408,8 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     pauseBtn.classList.toggle("on", State.paused);
     pauseBtn.setAttribute("aria-pressed", String(State.paused));
+    mailBtn.classList.toggle("on", MailChat.on);
+    mailBtn.setAttribute("aria-pressed", String(MailChat.on));
   }
 
   pauseBtn.addEventListener("click", () => {

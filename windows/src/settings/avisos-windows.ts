@@ -6,6 +6,7 @@
 import { Bridge, onEvent } from "../core/bridge";
 import { AVISOS_WINDOWS_COLOR, acessoRotulo, podePermitir, type AppAvisos, type AvisosSettingsView } from "../core/avisos-windows";
 import { h } from "../views/dom";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -55,11 +56,6 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
     );
   }
 
-  function setSwitch(el: HTMLElement, on: boolean) {
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-pressed", String(on));
-  }
-
   function draw() {
     const v = view;
     if (!v) return;
@@ -80,8 +76,8 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   }
 
   body.append(
-    h("div", { class: "row" }, h("label", { text: "Mostrar os avisos do Windows na ilha" }), enableSwitch),
-    h("div", { class: "row" }, h("label", { text: "Pular os apps que o Lumen já cobre (WhatsApp e Outlook)" }), skipSwitch),
+    labeledRow("Mostrar os avisos do Windows na ilha", enableSwitch),
+    labeledRow("Pular os apps que o Lumen já cobre (WhatsApp e Outlook)", skipSwitch),
     h("div", { class: "subhead", text: "Apps" }),
     apps,
     h("div", {

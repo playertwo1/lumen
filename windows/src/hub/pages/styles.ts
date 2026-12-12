@@ -102,7 +102,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   page.append(stylesCard);
 
   // "Add an app": the apps with a window right now.
-  const add = h("select", { class: "hub-select" }) as HTMLSelectElement;
+  const add = h("select", { class: "hub-select", "aria-label": t("Add an app") }) as HTMLSelectElement;
   const fillAdd = async () => {
     clear(add);
     add.append(h("option", { value: "", text: `+ ${t("Add an app")}` }));

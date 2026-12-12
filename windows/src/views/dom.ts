@@ -78,7 +78,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
+    if (v == null) continue;
+    if (typeof v === "boolean" && k.startsWith("aria-")) {
+      el.setAttribute(k, v ? "true" : "false");
+      continue;
+    }
+    if (v === false) continue;
     if (v instanceof Msg) {
       const text = String(v);
       write(el, k, text);

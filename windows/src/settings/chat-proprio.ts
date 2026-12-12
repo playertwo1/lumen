@@ -7,6 +7,7 @@ import { chatProprioProblem, isValidPin, pinLine, type ChatProprioView } from ".
 import { h } from "../views/dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -19,7 +20,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
   const pinState = h("div", { class: "hint" });
   const pinInput = h("input", {
     type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "off", spellcheck: "false",
-    placeholder: t("New PIN (4 digits)"), style: "width:130px",
+    placeholder: t("New PIN (4 digits)"), "aria-label": t("New PIN (4 digits)"), style: "width:130px",
   }) as HTMLInputElement;
   const pinBtn = h("button", { class: "primary", text: t("Save PIN") });
   const clearBtn = h("button", { class: "danger", text: t("Remove PIN") });
@@ -59,8 +60,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
   function draw() {
     const v = view;
     if (!v) return;
-    enableSwitch.classList.toggle("on", v.enabled);
-    enableSwitch.setAttribute("aria-pressed", String(v.enabled));
+    setSwitch(enableSwitch, v.enabled);
     body.style.display = v.enabled ? "" : "none";
     const text = chatProprioProblem(v);
     problem.textContent = text;
@@ -93,7 +93,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     { style: "display:flex;flex-direction:column;gap:10px" },
     h("div", { class: "subhead", text: t("“Message yourself” chat") }),
     h("div", { class: "hint", text: t("Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.") }),
-    h("div", { class: "row" }, h("label", { text: t("Use the “Message yourself” chat") }), enableSwitch),
+    labeledRow(t("Use the “Message yourself” chat"), enableSwitch),
     body,
   );
   void Bridge.chatProprioSettings().then((v) => {

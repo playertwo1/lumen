@@ -69,7 +69,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     for (const p of known) options.push([p, nomeDaPasta(p)]);
     const field = select(options, current, (pasta) => {
       void AjudantesBridge.associar(c.repo, pasta || null).then(showFolders);
-    });
+    }, t("Local copy"));
     field.title = current;
     const box = h("div", { class: "av-actions" }, h("span", { text: t("Local copy") }), field);
     const notes = [h("div", { class: "hub-note", text: t("Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.") })];
@@ -110,14 +110,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     card.append(h("div", { class: "av-title", text: c.repo }));
     for (const a of AJUDANTES) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c[a.id], (on) => save(comAjudante(c, a.id, on))), h("span", { text: t(a.nome) })),
+        h("div", { class: "av-actions" }, toggle(c[a.id], (on) => save(comAjudante(c, a.id, on)), t(a.nome)), h("span", { text: t(a.nome) })),
         h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
     if (precisaDePasta(c)) card.append(folderField(c));
     if (algumLigado(c)) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on))), h("span", { text: t("Autonomous") })),
+        h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on)), t("Autonomous")), h("span", { text: t("Autonomous") })),
         h("div", { class: "hub-note", text: t("Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.") }),
       );
     } else {

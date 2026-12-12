@@ -2,7 +2,7 @@
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
 import { h } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { t, type Msg } from "../i18n/i18n";
 import type { FlowKeyId } from "../core/flow";
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
@@ -96,11 +96,48 @@ export function divider(): HTMLElement {
   return h("div", { class: "hub-divider" });
 }
 
+let nextRowId = 0;
+
+function isRowTargetControl(el: Element): boolean {
+  const tag = el.tagName;
+  if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return true;
+  const role = el.getAttribute("role");
+  return role === "switch" || role === "group";
+}
+
+function findFirstUnlabeledControl(node: HTMLElement): HTMLElement | null {
+  if (isRowTargetControl(node)) {
+    return node.getAttribute("aria-label") || node.getAttribute("aria-labelledby") ? null : node;
+  }
+  for (const child of node.children) {
+    const found = findFirstUnlabeledControl(child as HTMLElement);
+    if (found) return found;
+  }
+  return null;
+}
+
 export function row(title: string, detail: string | null, ...trailing: (HTMLElement | null)[]): HTMLElement {
-  const text = h("div", { class: "text" }, h("div", { class: "title", text: title }));
-  if (detail) text.append(h("div", { class: "detail", text: detail }));
+  const rowId = ++nextRowId;
+  const titleId = `hub-row-title-${rowId}`;
+  const detailId = detail ? `hub-row-detail-${rowId}` : null;
+  const text = h("div", { class: "text" }, h("div", { class: "title", id: titleId, text: title }));
+  if (detail && detailId) text.append(h("div", { class: "detail", id: detailId, text: detail }));
   const el = h("div", { class: "hub-row" }, text);
-  for (const t of trailing) if (t) el.append(t);
+  let labeled = false;
+  for (const item of trailing) {
+    if (!item) continue;
+    if (!labeled) {
+      const target = findFirstUnlabeledControl(item);
+      if (target) {
+        target.setAttribute("aria-labelledby", titleId);
+        if (detailId && !target.getAttribute("aria-describedby")) {
+          target.setAttribute("aria-describedby", detailId);
+        }
+        labeled = true;
+      }
+    }
+    el.append(item);
+  }
   return el;
 }
 
@@ -118,19 +155,34 @@ export function button(text: string, onclick: () => void, kind: "" | "primary" |
 }
 
 /** The settings window's switch, so both windows look alike. */
-export function toggle(on: boolean, onChange: (v: boolean) => void): HTMLElement {
-  const el = h("button", { type: "button", class: on ? "switch on" : "switch", "aria-pressed": on });
+export function toggle(on: boolean, onChange: (v: boolean) => void, label?: string | Msg): HTMLElement {
+  const el = h("button", {
+    type: "button",
+    role: "switch",
+    class: on ? "switch on" : "switch",
+    "aria-checked": on,
+    ...(label ? { "aria-label": label } : {}),
+  });
   el.addEventListener("click", () => {
     const next = !el.classList.contains("on");
     el.classList.toggle("on", next);
-    el.setAttribute("aria-pressed", String(next));
+    el.setAttribute("aria-checked", String(next));
     onChange(next);
   });
   return el;
 }
 
-export function segmented<T extends string>(options: [T, string][], value: T, onChange: (v: T) => void): HTMLElement {
-  const el = h("div", { class: "hub-segmented" });
+export function segmented<T extends string>(
+  options: [T, string][],
+  value: T,
+  onChange: (v: T) => void,
+  label?: string | Msg,
+): HTMLElement {
+  const el = h("div", {
+    class: "hub-segmented",
+    role: "group",
+    ...(label ? { "aria-label": label } : {}),
+  });
   for (const [id, text] of options) {
     const active = id === value;
     const b = h("button", { type: "button", class: active ? "on" : "", "aria-pressed": active, text });
@@ -147,8 +199,16 @@ export function segmented<T extends string>(options: [T, string][], value: T, on
   return el;
 }
 
-export function select<T extends string>(options: [T, string][], value: T, onChange: (v: T) => void): HTMLSelectElement {
-  const el = h("select", { class: "hub-select" }) as HTMLSelectElement;
+export function select<T extends string>(
+  options: [T, string][],
+  value: T,
+  onChange: (v: T) => void,
+  label?: string | Msg,
+): HTMLSelectElement {
+  const el = h("select", {
+    class: "hub-select",
+    ...(label ? { "aria-label": label } : {}),
+  }) as HTMLSelectElement;
   for (const [id, text] of options) el.append(h("option", { value: id, text }));
   el.value = value;
   el.addEventListener("change", () => onChange(el.value as T));
