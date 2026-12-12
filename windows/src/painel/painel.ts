@@ -16,6 +16,7 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import { clear, h, svg } from "../views/dom";
+import { wireTablist, type TabItem } from "../views/a11y";
 import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
@@ -406,22 +407,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
-  const body = h("div", { class: "pn-body" });
+  const body = h("div", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", { class: "pn-chat-drawer", role: "dialog", "aria-label": t("Ask Lumen") });
+  /** A foto ampliada mora fora de `body`, em um <dialog> nativo, para refreshes não fecharem nem perderem o foco. */
+  const zoomDialog = h("dialog", { class: "pn-zoom", "aria-label": "Foto" }) as HTMLDialogElement;
+  let zoomTrigger: HTMLElement | null = null;
+  let priorFocus: HTMLElement | null = null;
   let chat: ViewHost | null = null;
   let chatOpen = false;
-  const el = h("div", { class: "view painel" },
-    h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
-      h("div", { class: "pn-top" },
-        h("div", { class: "pn-bot" }),
-        h("div", { class: "pn-center" }, today, tabs, hint),
-        pills,
-      ),
-      flash,
-      h("div", { class: "pn-stage" }, body, chatDrawer),
+  const pn = h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
+    h("div", { class: "pn-top" },
+      h("div", { class: "pn-bot" }),
+      h("div", { class: "pn-center" }, today, tabs, hint),
+      pills,
     ),
+    flash,
+    h("div", { class: "pn-stage" }, body, chatDrawer),
   );
+  const el = h("div", { class: "view painel" }, pn);
 
   // ── Leitura ──
 
@@ -831,6 +835,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawTabs() {
     clear(tabs);
     const counts = shown ? tabCounts() : {};
+    const items: TabItem<PainelArea>[] = [];
     for (const a of AREAS) {
       const count = counts[a];
       const name = AREA_NAMES[a]();
@@ -838,23 +843,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const badge = count && count.n > 0 ? h("span", { class: "pn-tab-badge", text: String(count.n) }) : null;
       const tab = h("button", {
         type: "button",
-        role: "tab",
         class: a === area ? "pn-tab on" : "pn-tab",
-        "aria-selected": a === area ? "true" : "false",
         "aria-label": badge && count ? `${name}, ${count.n} ${count.label}` : name,
         title: badge && count ? `${count.n} ${count.label}` : undefined,
         onclick: () => select(a),
       }, h("span", { text: name }), badge);
-      // Setas trocam de aba (o padrão de uma lista de abas); o foco acompanha.
-      tab.addEventListener("keydown", (e) => {
-        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-        if (step === 0) return;
-        e.preventDefault();
-        select(AREAS[(AREAS.indexOf(a) + step + AREAS.length) % AREAS.length]);
-        focusTab();
-      });
       tabs.append(tab);
+      items.push({ key: a, tab, id: `pn-tab-${a}` });
     }
+    wireTablist<PainelArea>({
+      tablist: tabs,
+      tabs: items,
+      panel: body,
+      panelId: "pn-body",
+      active: area,
+      onSelect: (next) => select(next),
+      focusAfterSelect: focusTab,
+    });
   }
 
   function focusTab() {
@@ -964,11 +969,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         entry.el = h("audio", { class: "pn-audio", controls: true, preload: "none", src: entry.url, "aria-label": "Mensagem de áudio" });
       } else {
         const img = h("img", { class: "pn-photo", src: entry.url, alt: "Foto", decoding: "sync" });
-        img.addEventListener("click", () => {
-          st.zoomKey = key;
-          draw();
+        const btn = h("button", {
+          type: "button",
+          class: "pn-photo-btn",
+          "aria-label": "Foto",
+          onclick: () => openZoom(key, btn),
+        }, img);
+        img.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openZoom(key, btn);
         });
-        entry.el = img;
+        entry.el = btn;
       }
     }
     return entry.el;
@@ -981,17 +992,57 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return bubble;
   }
 
-  /** A foto em tamanho maior: um clique em qualquer lugar fecha. */
-  function zoomView(): HTMLElement | null {
-    const entry = st.zoomKey ? st.media.get(st.zoomKey) : undefined;
-    if (!entry || entry.state !== "ok") return null;
-    const overlay = h("div", { class: "pn-zoom", role: "dialog", "aria-label": "Foto" }, h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }));
-    overlay.addEventListener("click", () => {
-      st.zoomKey = null;
-      draw();
-    });
-    return overlay;
+  function finishZoomClose(restoreFocus: boolean) {
+    st.zoomKey = null;
+    clear(zoomDialog);
+    zoomDialog.remove();
+    const target = zoomTrigger;
+    zoomTrigger = null;
+    if (restoreFocus && target && target.isConnected !== false && typeof target.focus === "function") {
+      target.focus();
+    }
   }
+
+  function closeZoom(restoreFocus = true) {
+    if (!zoomDialog.open && !st.zoomKey && !zoomDialog.parentNode) return;
+    if (!restoreFocus) zoomTrigger = null;
+    if (typeof zoomDialog.close === "function" && zoomDialog.open) {
+      zoomDialog.close();
+    } else {
+      zoomDialog.removeAttribute("open");
+      finishZoomClose(restoreFocus);
+    }
+  }
+
+  /** A foto em tamanho maior em <dialog> nativo: foco no botão fechar, Esc fecha só a foto. */
+  function openZoom(key: string, trigger?: HTMLElement | null) {
+    const entry = st.media.get(key);
+    if (!entry || entry.state !== "ok") return;
+    zoomTrigger = trigger ?? (document.activeElement as HTMLElement | null);
+    st.zoomKey = key;
+    clear(zoomDialog);
+    const closeBtn = h("button", {
+      type: "button",
+      class: "pn-zoom-close",
+      "aria-label": t("Close"),
+      title: t("Close"),
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        closeZoom(true);
+      },
+    }, svg(ICONS.xmark, 16));
+    zoomDialog.append(closeBtn, h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }));
+    if (!zoomDialog.parentNode) pn.append(zoomDialog);
+    if (typeof zoomDialog.showModal === "function") {
+      if (!zoomDialog.open) zoomDialog.showModal();
+    } else {
+      zoomDialog.setAttribute("open", "");
+    }
+    closeBtn.focus();
+  }
+
+  zoomDialog.addEventListener("click", () => closeZoom(true));
+  zoomDialog.addEventListener("close", () => finishZoomClose(true));
 
   /** O texto de uma mensagem ao vivo quando a mídia não aparece (ou a legenda quando aparece). */
   function liveText(m: WaMessage, withMedia: boolean): string {
@@ -1979,15 +2030,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
     // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
     const active = document.activeElement as HTMLElement | null;
+    const keepTabFocus = Boolean(active && tabs.contains(active));
     const keepFocus = bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
     drawTabs();
+    if (keepTabFocus) focusTab();
     drawToday();
     drawPills();
     drawFlash();
     clear(body);
     body.append(area === "dia" ? drawDia() : area === "quadro" ? drawQuadro() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
-    const zoom = area === "whatsapp" ? zoomView() : null;
-    if (zoom) body.append(zoom);
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
@@ -2002,7 +2053,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function select(next: PainelArea) {
     area = next;
-    if (next !== "whatsapp") markOpen(null);
+    if (next !== "whatsapp") {
+      closeZoom(false);
+      markOpen(null);
+    }
     setFlash("");
     st.mailFailed = null;
     st.scrollEnd = true;
@@ -2344,6 +2398,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function setShown(next: boolean) {
     if (shown === next) return;
     shown = next;
+    if (next) {
+      const active = document.activeElement as HTMLElement | null;
+      priorFocus = active && active !== document.body && !el.contains(active) ? active : null;
+    }
     isolate(next);
     if (next) {
       withRows(() => {
@@ -2351,6 +2409,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.scrollEnd = true;
         draw();
       });
+      focusTab();
       startTimer();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
@@ -2360,6 +2419,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
     // abertura começa em Conversas, a aba padrão, e não na última usada.
     area = "whatsapp";
+    closeZoom(false);
     closeChat();
     stopTimer();
     syncLiveTimer();
@@ -2371,11 +2431,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(tabs);
     clear(today);
     clear(flash);
+    const restore = priorFocus;
+    priorFocus = null;
+    if (restore && restore !== document.body && restore.isConnected !== false && typeof restore.focus === "function") {
+      restore.focus();
+    }
   }
 
   // Esc fecha o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !shown) return;
+    // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+    if (st.zoomKey || zoomDialog.open || document.querySelector?.("dialog[open]")) return;
     // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
     if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
     e.stopImmediatePropagation();

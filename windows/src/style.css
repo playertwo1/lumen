@@ -465,9 +465,13 @@ body {
   transition: opacity 0.2s ease-in-out;
 }
 
-.tabs {
+.tabs,
+.tabs-list {
   display: flex;
   gap: 5px;
+}
+
+.tabs {
   padding-left: 14px;
 }
 

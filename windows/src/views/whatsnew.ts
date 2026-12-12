@@ -4,6 +4,7 @@
 // coffee. Same left inset as the other cards, Mochi on the left.
 
 import { h, clear, svg } from "./dom";
+import { trapFocus } from "./a11y";
 import { washRGBA } from "../core/layout";
 import { Updates } from "../island/update";
 import { formatCount, formatDuration } from "../recap/summary";
@@ -36,9 +37,17 @@ function statValue(s: Stat): string {
 }
 
 export function buildWhatsNew(): ViewHost {
+  const titleId = "whatsnew-title";
   const stack = h("div", { class: "stack whatsnew-stack" });
-  const card = h("div", { class: "card wash" }, stack);
+  const card = h("div", {
+    class: "card wash",
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-labelledby": titleId,
+    tabindex: "-1",
+  }, stack);
   card.style.setProperty("--wash", washRGBA("indigo"));
+  trapFocus(card, { autoFocus: false });
   const el = h("div", { class: "view" }, card);
 
   // Rebuilt only when what it shows changes: rebuilding between a mouse-down
@@ -63,7 +72,7 @@ export function buildWhatsNew(): ViewHost {
     }
     const page = releasePage(Updates.status.platform, release.version);
     stack.append(
-      h("div", { class: "title one-line", text: t("You're on Coucou {version}", { version: release.version }) }),
+      h("div", { id: titleId, class: "title one-line", text: t("You're on Coucou {version}", { version: release.version }) }),
       grid,
       h("div", { class: "actions" },
         btn(t("Next"), "primary", () => WhatsNew.next()),
@@ -83,7 +92,7 @@ export function buildWhatsNew(): ViewHost {
         ),
       ));
     }
-    stack.append(h("div", { class: "title one-line", text: t("Your Coucou so far") }));
+    stack.append(h("div", { id: titleId, class: "title one-line", text: t("Your Coucou so far") }));
     if (WhatsNew.stats.length > 0) stack.append(chips);
     const done = () => WhatsNew.done();
     if (!LUMEN_WINDOWS) {
@@ -95,8 +104,13 @@ export function buildWhatsNew(): ViewHost {
     ));
   }
 
+  function focusCard() {
+    card.focus();
+  }
+
   return {
     el,
+    focus: focusCard,
     sync() {
       const next = `${WhatsNew.generation}~${WhatsNew.step}~${language()}`;
       if (next === key) return;
@@ -104,6 +118,7 @@ export function buildWhatsNew(): ViewHost {
       clear(stack);
       if (WhatsNew.step === 1) stepOne();
       else stepTwo();
+      focusCard();
     },
   };
 }
