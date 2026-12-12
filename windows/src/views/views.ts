@@ -14,11 +14,20 @@ import { buildFalaView } from "./fala";
 import type { PainelArea } from "../core/painel";
 import { buildPrompt } from "./chat";
 import { buildChoose, buildUpload, buildUploading } from "./upload";
-import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
+import {
+  renderIntegrationCard,
+  type IntegrationCardHooks,
+} from "./integrations";
 import { highlightRow, listRows, openRow } from "./github";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
 import {
-  PlanCard, agyPillVisible, buildPlanPill, claudePillVisible, codexPillVisible, planCardOpen, refreshAgyPlanUsage,
+  PlanCard,
+  agyPillVisible,
+  buildPlanPill,
+  claudePillVisible,
+  codexPillVisible,
+  planCardOpen,
+  refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "./usage";
 import { buildDiffCard } from "./diff";
@@ -32,8 +41,16 @@ import { buildWhatsNew } from "./whatsnew";
 import { buildLaunch } from "./launch";
 import { buildClipboardView, buildOcrView } from "./area-transferencia";
 import { buildAgendaView } from "./agenda-ilha";
-import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
-import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
+import {
+  buildTaskCaptureView,
+  buildTaskConfirmView,
+  buildTaskReminderView,
+} from "./tasks";
+import {
+  buildSpotifyCard,
+  buildSpotifyPill,
+  type SpotifyPillHost,
+} from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
 import { PLAYER_ID } from "../core/music";
 import { buildMusicCard } from "./music";
@@ -100,7 +117,7 @@ export interface ViewHost {
   /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
-  tick?(nowMs: number): boolean | void;
+  tick?(nowMs: number): boolean | undefined;
   /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
 }
@@ -137,7 +154,11 @@ function agentWho(task: AgentTask | null, label: string): HTMLElement {
   return row;
 }
 
-function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElement {
+function stack(
+  padLeft: number,
+  padRight: number,
+  ...children: Node[]
+): HTMLElement {
   const el = h("div", { class: "stack" }, ...children);
   el.style.padding = `4px ${padRight}px 4px ${padLeft}px`;
   return el;
@@ -146,13 +167,29 @@ function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElem
 // ── Header ────────────────────────────────────────────────────────────────────
 
 export function buildHeader(actions: ViewActions): ViewHost {
-  const tabHome = h("button", { class: "tab", title: tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 17));
-  const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 19));
-  const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 16));
+  const tabHome = h(
+    "button",
+    { class: "tab", title: tl("Overview"), onclick: () => go("overview") },
+    svg(ICONS.house, 17),
+  );
+  const tabChat = h(
+    "button",
+    { class: "tab", title: tl("Ask"), onclick: () => go("prompt") },
+    svg(ICONS.bubbleRound, 19),
+  );
+  const tabDrop = h(
+    "button",
+    { class: "tab", title: tl("Drop"), onclick: () => go("upload") },
+    svg(ICONS.plus, 16),
+  );
   // A new Claude Code session, in a project, from here (Mac: the terminal tab).
   const tabLaunch = h(
     "button",
-    { class: "tab", title: tl("New Claude Code session"), onclick: () => go("launch") },
+    {
+      class: "tab",
+      title: tl("New Claude Code session"),
+      onclick: () => go("launch"),
+    },
     svg(ICONS.terminal, 17, { stroke: 1.7 }),
   );
   // Captura rápida de tarefas direto pela barra superior (apenas ícone no padrão .tab).
@@ -194,7 +231,12 @@ export function buildHeader(actions: ViewActions): ViewHost {
   // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
   const tabAgenda = h(
     "button",
-    { class: "tab", title: tl("Agenda"), "aria-label": tl("Agenda"), onclick: () => go("agenda") },
+    {
+      class: "tab",
+      title: tl("Agenda"),
+      "aria-label": tl("Agenda"),
+      onclick: () => go("agenda"),
+    },
     svg(ICONS.calendarLine, 16, { stroke: 1.7 }),
   );
   // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.
@@ -220,16 +262,34 @@ export function buildHeader(actions: ViewActions): ViewHost {
   );
 
   // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
-  const gearBtn = h("button", { title: tl("Settings"), onclick: () => openHub("general") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
-  const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
+  const gearBtn = h(
+    "button",
+    { title: tl("Settings"), onclick: () => openHub("general") },
+    svg(ICONS.gearLine, 18, { stroke: 1.6 }),
+  );
+  const soundBtn = h(
+    "button",
+    { title: tl("Mute"), onclick: () => actions.toggleSound() },
+    svg(ICONS.speakerLine, 18, { stroke: 1.6 }),
+  );
   // Folds back to the compact island now, without waiting for the timer (the
   // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
-  const closeBtn = h("button", { class: "close", title: tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
+  const closeBtn = h(
+    "button",
+    { class: "close", title: tl("Close"), onclick: () => actions.collapse() },
+    svg(ICONS.xmark, 17),
+  );
   // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
   const claudePill = buildPlanPill("claude");
   const codexPill = buildPlanPill("codex");
   const agyPill = buildPlanPill("agy");
-  const planPills = h("div", { class: "plan-pills" }, claudePill.el, codexPill.el, agyPill.el);
+  const planPills = h(
+    "div",
+    { class: "plan-pills" },
+    claudePill.el,
+    codexPill.el,
+    agyPill.el,
+  );
   let codexShown = false;
   let agyShown = false;
 
@@ -243,11 +303,31 @@ export function buildHeader(actions: ViewActions): ViewHost {
     actions.openSettingsWindow(page);
   }
 
-  const headerActions = h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn);
+  const headerActions = h(
+    "div",
+    { class: "header-actions" },
+    planPills,
+    gearBtn,
+    soundBtn,
+    closeBtn,
+  );
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda, tabNotes, tabMail, tabClipboard, tabOcr),
+    h(
+      "div",
+      { class: "tabs" },
+      tabHome,
+      tabChat,
+      tabDrop,
+      tabLaunch,
+      tabTasks,
+      tabAgenda,
+      tabNotes,
+      tabMail,
+      tabClipboard,
+      tabOcr,
+    ),
     headerActions,
   );
 
@@ -259,15 +339,30 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabChat.classList.toggle("on", v === "prompt");
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
-      tabTasks.classList.toggle("on", v === "taskCapture" || v === "taskConfirm");
+      tabTasks.classList.toggle(
+        "on",
+        v === "taskCapture" || v === "taskConfirm",
+      );
       tabClipboard.classList.toggle("on", v === "clipboard");
       tabOcr.classList.toggle("on", v === "ocr");
       tabAgenda.classList.toggle("on", v === "agenda");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
-      gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
+      gearBtn.append(
+        v === "settings"
+          ? svg(ICONS.gearFill, 18)
+          : svg(ICONS.gearLine, 18, { stroke: 1.6 }),
+      );
       clear(soundBtn);
-      soundBtn.append(svg(State.settings.soundEnabled ? ICONS.speakerLine : ICONS.speakerSlashLine, 18, { stroke: 1.6 }));
+      soundBtn.append(
+        svg(
+          State.settings.soundEnabled
+            ? ICONS.speakerLine
+            : ICONS.speakerSlashLine,
+          18,
+          { stroke: 1.6 },
+        ),
+      );
       closeBtn.style.display = State.pendingApproval ? "none" : "";
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
@@ -285,7 +380,10 @@ export function buildHeader(actions: ViewActions): ViewHost {
     agyPill.el.style.display = agyOn ? "" : "none";
     planPills.classList.toggle("on", claudeOn || codexOn || agyOn);
     // Two or more pills: the right side tightens so it still clears the screen edge.
-    headerActions.classList.toggle("both-plans", [claudeOn, codexOn, agyOn].filter(Boolean).length > 1);
+    headerActions.classList.toggle(
+      "both-plans",
+      [claudeOn, codexOn, agyOn].filter(Boolean).length > 1,
+    );
     if (claudeOn) claudePill.sync();
     if (codexOn) codexPill.sync();
     if (agyOn) agyPill.sync();
@@ -308,26 +406,33 @@ async function paintGoogleAgenda(slot: HTMLElement): Promise<void> {
   try {
     const snap = await GoogleBridge.agendaSnapshot();
     clear(slot);
-    slot.append(googleAgendaCard({
-      state: snap.state,
-      accountEmail: snap.accountEmail,
-      calendarName: snap.calendarName,
-      stale: snap.stale,
-      events: snap.events,
-    }));
+    slot.append(
+      googleAgendaCard({
+        state: snap.state,
+        accountEmail: snap.accountEmail,
+        calendarName: snap.calendarName,
+        stale: snap.stale,
+        events: snap.events,
+      }),
+    );
   } catch {
     clear(slot);
-    slot.append(googleAgendaCard({
-      state: "offline",
-      accountEmail: null,
-      calendarName: "principal",
-      stale: false,
-      events: [],
-    }));
+    slot.append(
+      googleAgendaCard({
+        state: "offline",
+        accountEmail: null,
+        calendarName: "principal",
+        stale: false,
+        events: [],
+      }),
+    );
   }
 }
 
-function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHost {
+function buildOverview(
+  actions: ViewActions,
+  onHeightChange: () => void,
+): ViewHost {
   /** The diff open in the left card (a FileDiff id), as activeDiffId on macOS. */
   let activeDiffId: number | null = null;
   const closeDiff = () => {
@@ -345,7 +450,11 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   const leftBody = h("div", { class: "left-body" });
   const jump = h(
     "button",
-    { class: "icon-btn jump", title: tl("Open"), onclick: () => actions.openTarget() },
+    {
+      class: "icon-btn jump",
+      title: tl("Open"),
+      onclick: () => actions.openTarget(),
+    },
     svg(ICONS.arrowUpRight, 12),
   );
   const left = card(null, leftBody, jump);
@@ -361,7 +470,9 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   const musicCard = buildMusicCard();
   let spotifyPill: SpotifyPillHost | null = null;
   // Coucoudoro's card and pill label too: the clock runs on, the buttons keep their hover.
-  const coucoudoroCard = buildCoucoudoroCard({ keyboard: (on) => actions.keyboard(on) });
+  const coucoudoroCard = buildCoucoudoroCard({
+    keyboard: (on) => actions.keyboard(on),
+  });
   let coucoudoroPill: { sync(): void } | null = null;
   // WhatsApp's card too: its reply field keeps the draft and the keyboard while messages arrive.
   // Mail's card too (classic Outlook): the search field keeps its text and the keyboard.
@@ -372,9 +483,13 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
     holdOpen: (on) => actions.holdOpen(on),
   });
 
-  const avisosCard = buildAvisosWindowsCard({ openSettings: () => actions.openSettingsWindow() });
+  const avisosCard = buildAvisosWindowsCard({
+    openSettings: () => actions.openSettingsWindow(),
+  });
 
-  const el = h("div", { class: "view overview" },
+  const el = h(
+    "div",
+    { class: "view overview" },
     h("div", { class: "left" }, left),
     h("div", { class: "right" }, right),
   );
@@ -382,14 +497,28 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   let pillIds = "";
   let detailOpen = false;
   let lastFocus: string | null = null;
-  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "music" | "whatsapp" | "avisos" | "mail" | "coucoudoro" | null = null;
+  let mode:
+    | "ticker"
+    | "card"
+    | "plan"
+    | "diff"
+    | "spotify"
+    | "music"
+    | "whatsapp"
+    | "avisos"
+    | "mail"
+    | "coucoudoro"
+    | null = null;
   let cardKey = "";
   /** The list row highlighted at the last sync, to scroll only when it moves. */
   let shownSelection: number | null = null;
 
   // Leaving the overview or folding the island closes the diff, as on macOS.
   State.subscribe(() => {
-    if (activeDiffId != null && (State.view !== "overview" || State.mode !== "expanded")) {
+    if (
+      activeDiffId != null &&
+      (State.view !== "overview" || State.mode !== "expanded")
+    ) {
       activeDiffId = null;
     }
   });
@@ -397,7 +526,12 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.key !== "Escape" || activeDiffId == null || State.view !== "overview") return;
+      if (
+        e.key !== "Escape" ||
+        activeDiffId == null ||
+        State.view !== "overview"
+      )
+        return;
       e.stopImmediatePropagation();
       closeDiff();
     },
@@ -484,7 +618,10 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
       syncPlanTimer(planOpen);
 
       // A diff that has since been dropped (cap, expiry, session end) just closes.
-      const diff = task && activeDiffId != null ? State.findDiff(task.id, activeDiffId) : null;
+      const diff =
+        task && activeDiffId != null
+          ? State.findDiff(task.id, activeDiffId)
+          : null;
       if (!diff) activeDiffId = null;
 
       if (planOpen) {
@@ -500,13 +637,15 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           cardKey = key;
           mode = "diff";
           clear(leftBody);
-          leftBody.append(buildDiffCard(diff, {
-            dismiss: () => {
-              actions.blip();
-              closeDiff();
-            },
-            open: (path) => void Bridge.openFileInVSCode(path),
-          }));
+          leftBody.append(
+            buildDiffCard(diff, {
+              dismiss: () => {
+                actions.blip();
+                closeDiff();
+              },
+              open: (path) => void Bridge.openFileInVSCode(path),
+            }),
+          );
         }
       } else if (task && sessionActive) {
         if (mode !== "ticker") {
@@ -524,10 +663,12 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
           h("span", { class: "tool", text: t(sessionSubtitle(task.id)) }),
         );
         if (task.steps.length > 1) {
-          who.append(h("span", {
-            class: "count",
-            text: `${Math.min(task.stepIndex + 1, task.steps.length)}/${task.steps.length}`,
-          }));
+          who.append(
+            h("span", {
+              class: "count",
+              text: `${Math.min(task.stepIndex + 1, task.steps.length)}/${task.steps.length}`,
+            }),
+          );
         }
         ticker.sync(task);
       } else if (task && MUSIC_IDS.includes(task.id)) {
@@ -586,9 +727,16 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
       } else if (task) {
         const info = State.integrations[task.id];
         const key = [
-          language(), task.id, task.color, detailOpen, task.state, task.steps.join("|"),
+          language(),
+          task.id,
+          task.color,
+          detailOpen,
+          task.state,
+          task.steps.join("|"),
           State.lastWorkspaceSessionCwd,
-          info?.loaded, info?.error, info?.configured,
+          info?.loaded,
+          info?.error,
+          info?.configured,
           JSON.stringify(info?.data ?? {}),
         ].join("~");
         if (key !== cardKey) {
@@ -609,8 +757,13 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
         el.classList.toggle("mail-focused", mailFocused);
         onHeightChange();
       }
-      jump.style.display = detailOpen || mode === "plan" || mode === "diff" || mode === "avisos" ? "none" : "";
-      const mailBackend = (State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined)?.backend ?? null;
+      jump.style.display =
+        detailOpen || mode === "plan" || mode === "diff" || mode === "avisos"
+          ? "none"
+          : "";
+      const mailBackend =
+        (State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined)
+          ?.backend ?? null;
       const jumpTitle = focusTargetLabel(task?.id, task?.name, mailBackend);
       if (jump.getAttribute("title") !== jumpTitle) {
         jump.setAttribute("title", jumpTitle);
@@ -620,12 +773,19 @@ function buildOverview(actions: ViewActions, onHeightChange: () => void): ViewHo
       // Ctrl+↓ Ctrl+↑ walk the open GitHub list (cardItemCount / cardSelection).
       const rows = mode === "card" ? listRows(leftBody) : [];
       State.cardItemCount = rows.length;
-      if (State.cardSelection != null && State.cardSelection >= rows.length) State.cardSelection = null;
-      highlightRow(rows, State.cardSelection, State.cardSelection !== shownSelection);
+      if (State.cardSelection != null && State.cardSelection >= rows.length)
+        State.cardSelection = null;
+      highlightRow(
+        rows,
+        State.cardSelection,
+        State.cardSelection !== shownSelection,
+      );
       shownSelection = State.cardSelection;
 
       const others = State.otherTasks.slice(0, 4);
-      const pillKey = others.map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`).join("|");
+      const pillKey = others
+        .map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`)
+        .join("|");
       if (pillKey !== pillIds) {
         pillIds = pillKey;
         clear(pills);
@@ -660,7 +820,9 @@ export function hasSessionTicker(task: AgentTask): boolean {
   // exists while that session does: it keeps the ticker from the first event.
   if (task.source === "agent" && !task.isIntegration) return true;
   const category = pillDefinition(task.id)?.category;
-  const isSession = category === "workspace" || category === "agent" ||
+  const isSession =
+    category === "workspace" ||
+    category === "agent" ||
     (category == null && task.id.startsWith("agent_"));
   return isSession && (task.state !== "idle" || task.steps.length > 0);
 }
@@ -670,12 +832,19 @@ export function hasSessionTicker(task: AgentTask): boolean {
 function buildEmpty(actions: ViewActions): ViewHost {
   const body = h(
     "div",
-    { class: "stack", style: "padding:0 18px 0 118px;flex-direction:row;align-items:center;gap:16px" },
+    {
+      class: "stack",
+      style:
+        "padding:0 18px 0 118px;flex-direction:row;align-items:center;gap:16px",
+    },
     h(
       "div",
       { style: "display:flex;flex-direction:column;gap:5px" },
       h("div", { class: "title", text: tl("Nothing running right now.") }),
-      h("div", { class: "sub", text: tl("Drop a file or window, or ask me anything.") }),
+      h("div", {
+        class: "sub",
+        text: tl("Drop a file or window, or ask me anything."),
+      }),
     ),
     h("div", { class: "grow" }),
     btn(tl("Ask Claude"), "primary", () => actions.setView("prompt")),
@@ -696,7 +865,11 @@ const CLICK_GUARD_MS = 600;
 function foldButton(actions: ViewActions): HTMLElement {
   return h(
     "button",
-    { class: "icon-btn fold", title: tl("Later — keep it waiting"), onclick: () => actions.foldApproval() },
+    {
+      class: "icon-btn fold",
+      title: tl("Later — keep it waiting"),
+      onclick: () => actions.foldApproval(),
+    },
     svg(ICONS.chevronUp, 8, { stroke: 2.4 }),
   );
 }
@@ -711,8 +884,11 @@ function buildApproval(actions: ViewActions): ViewHost {
   const who = h("div");
   const code = h("div", { class: "code" });
   const row = h("div", { class: "actions" });
-  const el = h("div", { class: "view" },
-    card("amber", stack(116, 16, who, code, row), foldButton(actions)));
+  const el = h(
+    "div",
+    { class: "view" },
+    card("amber", stack(116, 16, who, code, row), foldButton(actions)),
+  );
   let rowKey = "";
   // The card pops up under a cursor that was busy with something else: a click
   // meant for the window underneath must not land on Allow. Clicks in the first
@@ -730,7 +906,11 @@ function buildApproval(actions: ViewActions): ViewHost {
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     if (
       d === "always" &&
-      !(pending?.coucouKind === "mochi_tool" && pending.allowAlways === true && pending.mochiRisk !== "high")
+      !(
+        pending?.coucouKind === "mochi_tool" &&
+        pending.allowAlways === true &&
+        pending.mochiRisk !== "high"
+      )
     ) {
       return;
     }
@@ -768,7 +948,8 @@ function buildApproval(actions: ViewActions): ViewHost {
             h("span", { text: `${pending.tool} · ${t(riskKey)}` }),
           ),
         );
-        code.textContent = pending.mochiSummary || pending.command || pending.tool || "…";
+        code.textContent =
+          pending.mochiSummary || pending.command || pending.tool || "…";
       } else {
         who.append(agentWho(State.focusTask, t("needs permission")));
         // The whole point of approving here rather than in the terminal: this line
@@ -782,10 +963,17 @@ function buildApproval(actions: ViewActions): ViewHost {
       // Antigravity waits on the card: a third button hands the command back to its
       // own prompt in the terminal, where its "Always allow" lives (as on the Mac).
       const agy = pending?.pillId === "agent_antigravity";
-      const allowAlways = isMochi && pending?.allowAlways === true && pending?.mochiRisk !== "high";
+      const allowAlways =
+        isMochi &&
+        pending?.allowAlways === true &&
+        pending?.mochiRisk !== "high";
       const key = isMochi
-        ? (allowAlways ? "mochi-medium" : "mochi-high")
-        : (agy ? "agy" : "built");
+        ? allowAlways
+          ? "mochi-medium"
+          : "mochi-high"
+        : agy
+          ? "agy"
+          : "built";
       if (rowKey === key) return;
       rowKey = key;
       clear(row);
@@ -793,8 +981,10 @@ function buildApproval(actions: ViewActions): ViewHost {
         btn(tl("Deny"), "secondary", guarded("deny"), "N"),
         btn(tl("Allow"), "primary", guarded("allow"), "Y"),
       );
-      if (allowAlways) row.append(btn(tl("Always allow"), "secondary", guarded("always")));
-      if (agy) row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+      if (allowAlways)
+        row.append(btn(tl("Always allow"), "secondary", guarded("always")));
+      if (agy)
+        row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
     },
   };
 }
@@ -806,7 +996,11 @@ function buildQuestion(actions: ViewActions): ViewHost {
   const title = h("div", { class: "title question-text" });
   const row = h("div", { class: "actions options" });
   const fold = foldButton(actions);
-  const el = h("div", { class: "view" }, card("cyan", stack(116, 16, who, title, row), fold));
+  const el = h(
+    "div",
+    { class: "view" },
+    card("cyan", stack(116, 16, who, title, row), fold),
+  );
 
   // Where we are in the request on screen: which question, what is answered so
   // far, and what is ticked in a pick-several question.
@@ -838,25 +1032,33 @@ function buildQuestion(actions: ViewActions): ViewHost {
       if (!questions) {
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
-        title.textContent = (task && lastTextStep(task.steps)) ?? t("Claude needs an answer.");
+        title.textContent =
+          (task && lastTextStep(task.steps)) ?? t("Claude needs an answer.");
         if (rowKey !== "terminal") {
           rowKey = "terminal";
           clear(row);
-          row.append(h("div", { class: "sub", text: tl("Answer it in your terminal.") }));
+          row.append(
+            h("div", { class: "sub", text: tl("Answer it in your terminal.") }),
+          );
         }
         return;
       }
 
-      if (State.pendingApproval!.requestId !== requestId) {
-        requestId = State.pendingApproval!.requestId;
+      const approval = State.pendingApproval;
+      if (approval && approval.requestId !== requestId) {
+        requestId = approval.requestId;
         index = 0;
         answers = {};
         picked = new Set();
       }
       const q = questions[Math.min(index, questions.length - 1)];
-      const asking = questions.length > 1
-        ? t("is asking ({index} of {total})", { index: index + 1, total: questions.length })
-        : t("is asking");
+      const asking =
+        questions.length > 1
+          ? t("is asking ({index} of {total})", {
+              index: index + 1,
+              total: questions.length,
+            })
+          : t("is asking");
       who.append(agentWho(State.focusTask, asking));
       title.textContent = q.question;
       title.title = q.question;
@@ -904,21 +1106,36 @@ function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title" });
   const detail = h("div", { class: "detail" });
-  const row = h("div", { class: "actions" },
+  const row = h(
+    "div",
+    { class: "actions" },
     btn(tl("Retry"), "primary", () => actions.setView(State.defaultView())),
     btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
   );
-  const el = h("div", { class: "view" }, card("red", stack(116, 16, who, title, detail, row)));
+  const el = h(
+    "div",
+    { class: "view" },
+    card("red", stack(116, 16, who, title, detail, row)),
+  );
   return {
     el,
     sync() {
       const task = State.focusTask;
       clear(who);
       // agentWho already shows an agent's name: its label is just the kind.
-      const whoLabel = task?.source === "n8n" ? "n8n" : task?.source === "agent" ? t("Agent") : "Claude Code";
+      const whoLabel =
+        task?.source === "n8n"
+          ? "n8n"
+          : task?.source === "agent"
+            ? t("Agent")
+            : "Claude Code";
       who.append(agentWho(task, whoLabel));
-      title.textContent = task?.source === "n8n" ? t("Workflow stopped.") : t("Session stopped on an error.");
-      detail.textContent = (task && lastTextStep(task.steps)) ?? t("No detail available.");
+      title.textContent =
+        task?.source === "n8n"
+          ? t("Workflow stopped.")
+          : t("Session stopped on an error.");
+      detail.textContent =
+        (task && lastTextStep(task.steps)) ?? t("No detail available.");
     },
   };
 }
@@ -928,23 +1145,42 @@ function buildError(actions: ViewActions): ViewHost {
 function buildFinished(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title one-line" });
-  const open = btn(tl("Open terminal"), "primary", () => actions.openTerminal());
-  const row = h("div", { class: "actions" },
+  const open = btn(tl("Open terminal"), "primary", () =>
+    actions.openTerminal(),
+  );
+  const row = h(
+    "div",
+    { class: "actions" },
     open,
     btn(tl("OK"), "secondary", () => actions.collapse()),
   );
-  const el = h("div", { class: "view" }, card("green", stack(116, 16, who, title, row)));
+  const el = h(
+    "div",
+    { class: "view" },
+    card("green", stack(116, 16, who, title, row)),
+  );
   return {
     el,
     sync() {
       clear(who);
       const agent = State.focusTask?.source === "agent";
-      who.append(agentWho(State.focusTask, agent ? t("finished") : t("Claude Code finished")));
+      who.append(
+        agentWho(
+          State.focusTask,
+          agent ? t("finished") : t("Claude Code finished"),
+        ),
+      );
       // The final message, else the last step that is not a diff (FinishedView).
       const task = State.focusTask;
-      title.textContent = task?.finalLine || (task && lastTextStep(task.steps)) || t("Session finished");
+      title.textContent =
+        task?.finalLine ||
+        (task && lastTextStep(task.steps)) ||
+        t("Session finished");
       // Sessions from the Claude desktop app live there, not in a terminal.
-      const label = task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
+      const label =
+        task?.id === "agent_claude-desktop"
+          ? t("Open Claude")
+          : t("Open terminal");
       const span = open.firstElementChild as HTMLElement;
       if (span.textContent !== label) span.textContent = label;
     },
@@ -958,7 +1194,10 @@ function buildConfused(): ViewHost {
     "div",
     { class: "stack", style: "padding:0 18px 0 128px" },
     h("div", { class: "title", text: tl("Too many hits at once.") }),
-    h("div", { class: "sub", text: tl("Give me a sec — back to work in three seconds.") }),
+    h("div", {
+      class: "sub",
+      text: tl("Give me a sec — back to work in three seconds."),
+    }),
   );
   return { el: h("div", { class: "view" }, card("pink", body)), sync() {} };
 }
@@ -967,7 +1206,10 @@ function buildConfused(): ViewHost {
 
 function buildCapture(actions: ViewActions): ViewHost {
   const title = h("div", { class: "title" });
-  const sub = h("div", { class: "sub", text: tl("What do you want to do with it?") });
+  const sub = h("div", {
+    class: "sub",
+    text: tl("What do you want to do with it?"),
+  });
   const file = () => State.captureFile;
   const done = () => {
     State.captureFile = null;
@@ -999,7 +1241,11 @@ function buildCapture(actions: ViewActions): ViewHost {
     onclick: () => {
       const current = file();
       if (!current) return;
-      State.droppedFile = { name: current.name, path: current.path, capture: true };
+      State.droppedFile = {
+        name: current.name,
+        path: current.path,
+        capture: true,
+      };
       State.droppedFileReady = true;
       State.captureFile = null;
       actions.setView("prompt");
@@ -1017,7 +1263,17 @@ function buildCapture(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { class: "view" },
-    h("div", { class: "card" }, h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title, sub, h("div", { class: "actions" }, paste, copy, ask, cancel))),
+    h(
+      "div",
+      { class: "card" },
+      h(
+        "div",
+        { class: "stack", style: "padding:0 18px 0 98px" },
+        title,
+        sub,
+        h("div", { class: "actions" }, paste, copy, ask, cancel),
+      ),
+    ),
   );
   return {
     el,
@@ -1029,7 +1285,14 @@ function buildCapture(actions: ViewActions): ViewHost {
 
 function buildNote(): ViewHost {
   const title = h("div", { class: "title" });
-  const el = h("div", { class: "view" }, card(null, h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title)));
+  const el = h(
+    "div",
+    { class: "view" },
+    card(
+      null,
+      h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title),
+    ),
+  );
   return {
     el,
     sync() {
@@ -1041,10 +1304,17 @@ function buildNote(): ViewHost {
 // ── In-island settings ────────────────────────────────────────────────────────
 
 function buildSettings(actions: ViewActions): ViewHost {
-  const soundSwitch = h("button", { class: "switch", onclick: () => actions.toggleSound() });
+  const soundSwitch = h("button", {
+    class: "switch",
+    onclick: () => actions.toggleSound(),
+  });
   const volume = h("input", {
-    type: "range", min: "0", max: "0.2", step: "0.005",
-    oninput: (e: Event) => actions.setVolume(Number((e.target as HTMLInputElement).value)),
+    type: "range",
+    min: "0",
+    max: "0.2",
+    step: "0.005",
+    oninput: (e: Event) =>
+      actions.setVolume(Number((e.target as HTMLInputElement).value)),
   }) as HTMLInputElement;
   const autoLabel = h("span", {});
   const segButtons = [10, 15, 30].map((s) =>
@@ -1056,7 +1326,13 @@ function buildSettings(actions: ViewActions): ViewHost {
   const rows = h(
     "div",
     { class: "settings-rows" },
-    h("div", { class: "settings-row" }, soundSwitch, h("span", { text: tl("Sound") }), volume),
+    h(
+      "div",
+      { class: "settings-row" },
+      soundSwitch,
+      h("span", { text: tl("Sound") }),
+      volume,
+    ),
     h(
       "div",
       { class: "settings-row" },
@@ -1079,8 +1355,14 @@ function buildSettings(actions: ViewActions): ViewHost {
     ),
   );
 
-  const el = h("div", { class: "view" },
-    card(null, h("div", { class: "stack", style: "padding:14px 16px 14px 84px" }, rows)));
+  const el = h(
+    "div",
+    { class: "view" },
+    card(
+      null,
+      h("div", { class: "stack", style: "padding:14px 16px 14px 84px" }, rows),
+    ),
+  );
 
   return {
     el,
@@ -1089,8 +1371,12 @@ function buildSettings(actions: ViewActions): ViewHost {
       soundSwitch.classList.toggle("on", s.soundEnabled);
       volume.value = String(s.soundVolume);
       volume.style.opacity = s.soundEnabled ? "1" : "0.4";
-      autoLabel.textContent = t("Auto-close · {seconds}s", { seconds: Math.round(s.autoCloseInterval) });
-      segButtons.forEach((b, i) => b.classList.toggle("on", s.autoCloseInterval === [10, 15, 30][i]));
+      autoLabel.textContent = t("Auto-close · {seconds}s", {
+        seconds: Math.round(s.autoCloseInterval),
+      });
+      segButtons.forEach((b, i) => {
+        b.classList.toggle("on", s.autoCloseInterval === [10, 15, 30][i]);
+      });
       clear(claudeBadge);
       claudeBadge.append(
         dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6),
@@ -1149,7 +1435,10 @@ export function buildViews(
   map.set("fala", buildFalaView(actions));
   map.set("painel", buildPainel(actions));
   // Not in the Windows v1: sending a file by email, window attach + web result.
-  map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
+  map.set(
+    "mail",
+    buildPlaceholder(tl("Sending by email isn't in this version."), ""),
+  );
   map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));
   map.set("result", buildPlaceholder(tl("Result"), ""));
   return map;

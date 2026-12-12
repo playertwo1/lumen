@@ -18,35 +18,73 @@
 import MAC from "./strings.json";
 import EXTRA from "./extra.json";
 
-export const LANGUAGE_CODES = ["en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja"] as const;
+export const LANGUAGE_CODES = [
+  "en",
+  "zh-Hans",
+  "hi",
+  "es",
+  "ar",
+  "fr",
+  "bn",
+  "pt-BR",
+  "ru",
+  "id",
+  "de",
+  "tr",
+  "ko",
+  "ja",
+] as const;
 export type Language = (typeof LANGUAGE_CODES)[number];
-export const LUMEN_WINDOWS = typeof __LUMEN_WINDOWS__ !== "undefined" && __LUMEN_WINDOWS__;
+export const LUMEN_WINDOWS =
+  typeof __LUMEN_WINDOWS__ !== "undefined" && __LUMEN_WINDOWS__;
 export const PRODUCT_NAME = LUMEN_WINDOWS ? "Lumen" : "Coucou";
 
-const MOCHI_ARTICLE: Record<string, string> = { do: "da", no: "na", pelo: "pela", ao: "à", um: "uma", num: "numa", o: "a", O: "A" };
+const MOCHI_ARTICLE: Record<string, string> = {
+  do: "da",
+  no: "na",
+  pelo: "pela",
+  ao: "à",
+  um: "uma",
+  num: "numa",
+  o: "a",
+  O: "A",
+};
 
 /** The non-English catalogs remain generated upstream; only the Windows Lumen build relabels legacy copy. */
 export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
   if (!lumen) return text;
   const protectedTokens: string[] = [];
-  let out = text.replace(/coucou-hook(?:\.exe)?|fr\.louisraille\.coucou|[“'\"`]coucou[”'\"`]/g, (token) => {
-    const index = protectedTokens.push(token) - 1;
-    return `\u0000${index}\u0000`;
-  });
-  out = out.replace(/Coucou\s+(?:for|para)\s+Android/gi, "Segunda Mente")
+  let out = text.replace(
+    /coucou-hook(?:\.exe)?|fr\.louisraille\.coucou|[“'\"`]coucou[”'\"`]/g,
+    (token) => {
+      const index = protectedTokens.push(token) - 1;
+      return `\u0000${index}\u0000`;
+    },
+  );
+  out = out
+    .replace(/Coucou\s+(?:for|para)\s+Android/gi, "Segunda Mente")
     .replace(/Coucoudoro/gi, "Foco")
     .replace(/Open the wardrobe/gi, "Abrir detalhes da bússola")
     .replace(/Abrir (?:o )?guarda-roupa/gi, "Abrir detalhes da bússola")
     // Settings › Geral: the Mac comparisons and the Mac's notch, which a PC does not have.
-    .replace(/Um PC não tem notch:\s*(\p{Ll})/gu, (_match, first: string) => first.toUpperCase())
+    .replace(/Um PC não tem notch:\s*(\p{Ll})/gu, (_match, first: string) =>
+      first.toUpperCase(),
+    )
     .replace(/Notch \(no alto, ao centro\)/g, "No alto, ao centro")
     .replace(/\bo notch a mostra\b/g, "a ilha a mostra")
     .replace(/\bMochi,\s*como num Mac sem notch\b/gi, "Mochi")
     // Bússola is feminine: the article before Mochi changes with it.
-    .replace(/\b(do|no|pelo|ao|um|num|o|O) Mochi\b/g, (_match, article: string) => `${MOCHI_ARTICLE[article]} Bússola`)
+    .replace(
+      /\b(do|no|pelo|ao|um|num|o|O) Mochi\b/g,
+      (_match, article: string) => `${MOCHI_ARTICLE[article]} Bússola`,
+    )
     .replace(/\bCoucou\b/gi, "Lumen")
     .replace(/\bMochi\b/gi, "Bússola");
-  return out.replace(/\u0000(\d+)\u0000/g, (_token, index: string) => protectedTokens[Number(index)]);
+  return out.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: restores NUL-delimited placeholder tokens inserted above
+    /\u0000(\d+)\u0000/g,
+    (_token, index: string) => protectedTokens[Number(index)],
+  );
 }
 
 /** The picker's entries, each in its own language, in the Mac's order. */
@@ -66,7 +104,9 @@ const ALL_LANGUAGES: readonly { code: Language; name: string }[] = [
   { code: "ko", name: "한국어" },
   { code: "ja", name: "日本語" },
 ];
-export const LANGUAGES = LUMEN_WINDOWS ? [{ code: "pt-BR", name: "Português (Brasil)" }] as const : ALL_LANGUAGES;
+export const LANGUAGES = LUMEN_WINDOWS
+  ? ([{ code: "pt-BR", name: "Português (Brasil)" }] as const)
+  : ALL_LANGUAGES;
 
 export type Vars = Record<string, string | number>;
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>>;
@@ -75,15 +115,18 @@ type Table = Record<string, Entry>;
 
 /** extra.json wins over the Mac's table where both have a string. */
 const TABLE: Table = {
-  ...((MAC as { strings: Table }).strings),
-  ...((EXTRA as { strings: Table }).strings),
+  ...(MAC as { strings: Table }).strings,
+  ...(EXTRA as { strings: Table }).strings,
 };
 
 let current: Language = LUMEN_WINDOWS ? "pt-BR" : "en";
 const listeners = new Set<(lang: Language) => void>();
 
 export function isLanguage(code: unknown): code is Language {
-  return typeof code === "string" && (LANGUAGE_CODES as readonly string[]).includes(code);
+  return (
+    typeof code === "string" &&
+    (LANGUAGE_CODES as readonly string[]).includes(code)
+  );
 }
 
 /**
@@ -92,11 +135,16 @@ export function isLanguage(code: unknown): code is Language {
  * Brazilian Portuguese, "zh-CN", "zh-SG" and "zh" as Simplified Chinese),
  * else English.
  */
-export function resolveLanguage(picked: string | undefined | null, system: readonly string[] = []): Language {
+export function resolveLanguage(
+  picked: string | undefined | null,
+  system: readonly string[] = [],
+): Language {
   if (LUMEN_WINDOWS) return "pt-BR";
   if (isLanguage(picked)) return picked;
   for (const raw of system) {
-    const tag = String(raw ?? "").replace(/_/g, "-").toLowerCase();
+    const tag = String(raw ?? "")
+      .replace(/_/g, "-")
+      .toLowerCase();
     if (!tag) continue;
     const base = tag.split("-")[0];
     if (base === "zh") {
@@ -115,7 +163,8 @@ export function resolveLanguage(picked: string | undefined | null, system: reado
 export function systemLanguages(): string[] {
   if (typeof navigator === "undefined") return [];
   const list = navigator.languages?.length ? [...navigator.languages] : [];
-  if (navigator.language && !list.includes(navigator.language)) list.push(navigator.language);
+  if (navigator.language && !list.includes(navigator.language))
+    list.push(navigator.language);
   return list;
 }
 
@@ -139,7 +188,9 @@ export function setLanguage(lang: Language): boolean {
 }
 
 /** Called after every language change; returns the unsubscribe. */
-export function onLanguageChange(listener: (lang: Language) => void): () => void {
+export function onLanguageChange(
+  listener: (lang: Language) => void,
+): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -159,7 +210,9 @@ export function applyDocumentLanguage() {
 
 function interpolate(text: string, vars?: Vars): string {
   if (!vars) return text;
-  return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m));
+  return text.replace(/\{(\w+)\}/g, (m, name: string) =>
+    name in vars ? String(vars[name]) : m,
+  );
 }
 
 function pluralRule(lang: Language, count: number): Intl.LDMLPluralRule {
@@ -170,12 +223,21 @@ function pluralRule(lang: Language, count: number): Intl.LDMLPluralRule {
   }
 }
 
-function pickPlural(forms: Plural, lang: Language, count: number): string | undefined {
-  return forms[pluralRule(lang, count)] ?? forms.other ?? Object.values(forms)[0];
+function pickPlural(
+  forms: Plural,
+  lang: Language,
+  count: number,
+): string | undefined {
+  return (
+    forms[pluralRule(lang, count)] ?? forms.other ?? Object.values(forms)[0]
+  );
 }
 
 /** The raw translation of `key` in `lang`, or undefined. */
-export function lookup(key: string, lang: Language = current): string | Plural | undefined {
+export function lookup(
+  key: string,
+  lang: Language = current,
+): string | Plural | undefined {
   if (lang === "en") return undefined;
   return TABLE[key]?.[lang];
 }
@@ -188,7 +250,8 @@ export function t(key: string, vars?: Vars): string {
   const found = lookup(key);
   let text: string;
   if (typeof found === "string") text = found;
-  else if (found) text = pickPlural(found, current, Number(vars?.count ?? 0)) ?? key;
+  else if (found)
+    text = pickPlural(found, current, Number(vars?.count ?? 0)) ?? key;
   else text = key;
   return brandText(interpolate(text, vars));
 }
@@ -198,7 +261,12 @@ export function t(key: string, vars?: Vars): string {
  * with more forms (Russian, Arabic…) pick theirs from the entry keyed by the
  * English plural; `{count}` is filled in.
  */
-export function tn(one: string, other: string, count: number, vars?: Vars): string {
+export function tn(
+  one: string,
+  other: string,
+  count: number,
+  vars?: Vars,
+): string {
   const all = { ...vars, count };
   const found = lookup(other);
   if (found && typeof found !== "string") {
@@ -228,7 +296,9 @@ export function N_<T extends string>(key: T): T {
  * A table of labels whose every read is translated: `labels({ a: N_("Bow") }).a`
  * is "Bow" in English, "Nœud" in French. For tables other modules index into.
  */
-export function labels<K extends string>(keys: Record<K, string>): Record<K, string> {
+export function labels<K extends string>(
+  keys: Record<K, string>,
+): Record<K, string> {
   const out = {} as Record<K, string>;
   for (const k of Object.keys(keys) as K[]) {
     Object.defineProperty(out, k, { enumerable: true, get: () => t(keys[k]) });
@@ -261,12 +331,28 @@ export function tl(key: string, vars?: Vars): Msg {
 // ── Dates ─────────────────────────────────────────────────────────────────────
 // English keeps the Mac's fixed abbreviations; the other languages ask Intl.
 
-const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const EN_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const EN_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function intl(options: Intl.DateTimeFormatOptions, date: Date): string | null {
   try {
-    return new Intl.DateTimeFormat(current, { ...options, timeZone: "UTC" }).format(date);
+    return new Intl.DateTimeFormat(current, {
+      ...options,
+      timeZone: "UTC",
+    }).format(date);
   } catch {
     return null;
   }
@@ -275,20 +361,33 @@ function intl(options: Intl.DateTimeFormatOptions, date: Date): string | null {
 /** "Oct" for 9 (months from 0). */
 export function monthShort(month: number): string {
   if (current === "en") return EN_MONTHS[month] ?? "";
-  return intl({ month: "short" }, new Date(Date.UTC(2024, month, 15))) ?? EN_MONTHS[month] ?? "";
+  return (
+    intl({ month: "short" }, new Date(Date.UTC(2024, month, 15))) ??
+    EN_MONTHS[month] ??
+    ""
+  );
 }
 
 /** "Mon" for 1 (Sunday is 0). */
 export function weekdayShort(day: number): string {
   if (current === "en") return EN_WEEKDAYS[day] ?? "";
   // 7 January 2024 was a Sunday.
-  return intl({ weekday: "short" }, new Date(Date.UTC(2024, 0, 7 + day))) ?? EN_WEEKDAYS[day] ?? "";
+  return (
+    intl({ weekday: "short" }, new Date(Date.UTC(2024, 0, 7 + day))) ??
+    EN_WEEKDAYS[day] ??
+    ""
+  );
 }
 
 /** "Oct 9" (months from 0), in the language's own order. */
 export function dayMonth(month: number, day: number): string {
   if (current === "en") return `${EN_MONTHS[month] ?? ""} ${day}`;
-  return intl({ month: "short", day: "numeric" }, new Date(Date.UTC(2024, month, day))) ?? `${EN_MONTHS[month] ?? ""} ${day}`;
+  return (
+    intl(
+      { month: "short", day: "numeric" },
+      new Date(Date.UTC(2024, month, day)),
+    ) ?? `${EN_MONTHS[month] ?? ""} ${day}`
+  );
 }
 
 /** Every key of both tables, for the tests. */
@@ -299,5 +398,7 @@ export function allKeys(): string[] {
 /** True when `key` has a translation in every language but English. */
 export function isComplete(key: string): boolean {
   const entry = TABLE[key];
-  return !!entry && LANGUAGE_CODES.every((l) => l === "en" || entry[l] !== undefined);
+  return (
+    !!entry && LANGUAGE_CODES.every((l) => l === "en" || entry[l] !== undefined)
+  );
 }

@@ -8,10 +8,24 @@ import assert from "node:assert/strict";
 import { emit, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  IDLE_SPOTIFY, SPOTIFY_ID, Spotify, currentArtwork, desktopDances, formatTime, isAd, islandDances,
-  musicPlaying, spotifyPosition, volumeLevel, withPlaying,
+  IDLE_SPOTIFY,
+  SPOTIFY_ID,
+  Spotify,
+  currentArtwork,
+  desktopDances,
+  formatTime,
+  isAd,
+  islandDances,
+  musicPlaying,
+  spotifyPosition,
+  volumeLevel,
+  withPlaying,
 } from "../src/core/spotify.ts";
-import { BotEngine, danceTransform, stepDanceLevel } from "../src/mochi/engine.ts";
+import {
+  BotEngine,
+  danceTransform,
+  stepDanceLevel,
+} from "../src/mochi/engine.ts";
 import { registerSpotifyHandlers } from "../src/island/spotify.ts";
 import { buildSpotifyCard, buildSpotifyPill } from "../src/views/spotify.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
@@ -22,13 +36,25 @@ beforeEach(resetCalls);
 installFakeDom();
 
 const track = (over = {}) => ({
-  id: "spotify:track:abc", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories",
-  duration: 180, artUrl: "https://i.scdn.co/image/abc", ...over,
+  id: "spotify:track:abc",
+  title: "Get Lucky",
+  artist: "Daft Punk",
+  album: "Random Access Memories",
+  duration: 180,
+  artUrl: "https://i.scdn.co/image/abc",
+  ...over,
 });
 
 const playing = (over = {}) => ({
-  ...IDLE_SPOTIFY, running: true, installed: true, track: track(), playing: true,
-  position: 10, positionAt: 1_000, volume: 70, ...over,
+  ...IDLE_SPOTIFY,
+  running: true,
+  installed: true,
+  track: track(),
+  playing: true,
+  position: 10,
+  positionAt: 1_000,
+  volume: 70,
+  ...over,
 });
 
 // ── Position ──────────────────────────────────────────────────────────────────
@@ -37,10 +63,26 @@ test("the position runs on from its timestamp while playing, and stops at the en
   const s = playing();
   assert.equal(spotifyPosition(s, 1_000), 10);
   assert.equal(spotifyPosition(s, 3_500), 12.5);
-  assert.equal(spotifyPosition(s, 0), 10, "a clock behind the anchor never moves it back");
-  assert.equal(spotifyPosition(s, 1_000_000), 180, "capped at the track's length");
-  assert.equal(spotifyPosition({ ...s, playing: false }, 60_000), 10, "paused, it stays put");
-  assert.equal(spotifyPosition({ ...s, track: null }, 3_000), 12, "no length, no cap");
+  assert.equal(
+    spotifyPosition(s, 0),
+    10,
+    "a clock behind the anchor never moves it back",
+  );
+  assert.equal(
+    spotifyPosition(s, 1_000_000),
+    180,
+    "capped at the track's length",
+  );
+  assert.equal(
+    spotifyPosition({ ...s, playing: false }, 60_000),
+    10,
+    "paused, it stays put",
+  );
+  assert.equal(
+    spotifyPosition({ ...s, track: null }, 3_000),
+    12,
+    "no length, no cap",
+  );
 });
 
 test("a play/pause click freezes or restarts the clock where it is", () => {
@@ -65,7 +107,10 @@ test("times read like the Mac's player", () => {
 });
 
 test("the volume icon has the Mac's thresholds", () => {
-  assert.deepEqual([0, 1, 33, 34, 66, 67, 100].map(volumeLevel), [0, 1, 1, 2, 2, 3, 3]);
+  assert.deepEqual(
+    [0, 1, 33, 34, 66, 67, 100].map(volumeLevel),
+    [0, 1, 1, 2, 2, 3, 3],
+  );
 });
 
 test("ads are told by their id", () => {
@@ -75,9 +120,17 @@ test("ads are told by their id", () => {
 });
 
 test("a cover shows only on the track it belongs to", () => {
-  Spotify.artwork = { artUrl: "https://i.scdn.co/image/abc", dataUrl: "data:image/jpeg;base64,AA" };
+  Spotify.artwork = {
+    artUrl: "https://i.scdn.co/image/abc",
+    dataUrl: "data:image/jpeg;base64,AA",
+  };
   assert.equal(currentArtwork(playing()), "data:image/jpeg;base64,AA");
-  assert.equal(currentArtwork(playing({ track: track({ artUrl: "https://i.scdn.co/image/zzz" }) })), null);
+  assert.equal(
+    currentArtwork(
+      playing({ track: track({ artUrl: "https://i.scdn.co/image/zzz" }) }),
+    ),
+    null,
+  );
   assert.equal(currentArtwork(playing({ track: null })), null);
   Spotify.artwork = null;
 });
@@ -92,13 +145,32 @@ test("music counts only when it plays on a declared Spotify pill", () => {
 });
 
 test("the island's Mochi dances by the Mac's rules", () => {
-  const base = { music: true, state: "idle", mode: "compact", view: "overview", focusId: "integration_claude" };
+  const base = {
+    music: true,
+    state: "idle",
+    mode: "compact",
+    view: "overview",
+    focusId: "integration_claude",
+  };
   // Compact: whenever music plays, in the calm and busy states.
-  for (const state of ["idle", "working", "thinking", "searching", "finished"]) {
+  for (const state of [
+    "idle",
+    "working",
+    "thinking",
+    "searching",
+    "finished",
+  ]) {
     assert.ok(islandDances({ ...base, state }), state);
   }
   // An alert, an error, sleep or a daze win.
-  for (const state of ["approval", "question", "error", "ratelimit", "sleeping", "dizzy"]) {
+  for (const state of [
+    "approval",
+    "question",
+    "error",
+    "ratelimit",
+    "sleeping",
+    "dizzy",
+  ]) {
     assert.ok(!islandDances({ ...base, state }), state);
   }
   assert.ok(!islandDances({ ...base, music: false }));
@@ -106,7 +178,14 @@ test("the island's Mochi dances by the Mac's rules", () => {
   // Expanded: only on the overview, with the music pill in front.
   assert.ok(!islandDances({ ...base, mode: "expanded" }));
   assert.ok(islandDances({ ...base, mode: "expanded", focusId: SPOTIFY_ID }));
-  assert.ok(!islandDances({ ...base, mode: "expanded", focusId: SPOTIFY_ID, view: "prompt" }));
+  assert.ok(
+    !islandDances({
+      ...base,
+      mode: "expanded",
+      focusId: SPOTIFY_ID,
+      view: "prompt",
+    }),
+  );
 });
 
 test("Mochi on the desktop dances by the compact island's rules", () => {
@@ -131,13 +210,19 @@ test("112 BPM: still on the beat, highest half a beat later, nothing at level 0"
   assert.equal(onBeat.dx, 0);
   assert.equal(onBeat.dy, -0);
   assert.equal(onBeat.rotate, 0);
-  assert.ok(Math.abs(onBeat.sx - 1.045) < 1e-9 && Math.abs(onBeat.sy - 0.94) < 1e-9, "squashed on landing");
-  const top = danceTransform(0.5 * 60 / 112, 1, R);
+  assert.ok(
+    Math.abs(onBeat.sx - 1.045) < 1e-9 && Math.abs(onBeat.sy - 0.94) < 1e-9,
+    "squashed on landing",
+  );
+  const top = danceTransform((0.5 * 60) / 112, 1, R);
   assert.ok(Math.abs(top.dy + 2) < 1e-9, "hops 0.2 R");
   assert.ok(Math.abs(top.dx - 0.8) < 1e-9 && Math.abs(top.rotate - 0.1) < 1e-9);
   assert.ok(Math.abs(top.sx - 1) < 1e-9 && Math.abs(top.sy - 1) < 1e-9);
   const off = danceTransform(0.3, 0, R);
-  assert.deepEqual([off.dx, off.dy, off.rotate, off.sx, off.sy].map((v) => Math.abs(v)), [0, 0, 0, 1, 1]);
+  assert.deepEqual(
+    [off.dx, off.dy, off.rotate, off.sx, off.sy].map((v) => Math.abs(v)),
+    [0, 0, 0, 1, 1],
+  );
 });
 
 test("the engine dances only once asked, and keeps its frames going meanwhile", () => {
@@ -154,7 +239,10 @@ test("the engine dances only once asked, and keeps its frames going meanwhile", 
   engine.update(0.05);
   assert.ok(engine.dancingLevel > 0 && engine.busy);
   engine.applyDance(ctx, 100, 100);
-  assert.deepEqual(ops.map((o) => o[0]), ["translate", "rotate", "scale", "translate"]);
+  assert.deepEqual(
+    ops.map((o) => o[0]),
+    ["translate", "rotate", "scale", "translate"],
+  );
   // Around the bottom of the body: back where it started.
   assert.equal(ops[3][1], -(50 + engine.ox * 30));
   engine.setDancing(false);
@@ -164,7 +252,12 @@ test("the engine dances only once asked, and keeps its frames going meanwhile", 
 
 // ── Reports from Rust ─────────────────────────────────────────────────────────
 
-const island = { reveals: 0, revealSilently() { this.reveals += 1; } };
+const island = {
+  reveals: 0,
+  revealSilently() {
+    this.reveals += 1;
+  },
+};
 registerSpotifyHandlers(island);
 
 beforeEach(() => {
@@ -214,7 +307,10 @@ test("music starting shows the hidden island once, silently; nothing on Windows-
 
 test("the cover arrives on its own event", () => {
   emit("spotify", playing());
-  emit("spotify-artwork", { artUrl: "https://i.scdn.co/image/abc", dataUrl: "data:image/png;base64,AA" });
+  emit("spotify-artwork", {
+    artUrl: "https://i.scdn.co/image/abc",
+    dataUrl: "data:image/png;base64,AA",
+  });
   assert.equal(currentArtwork(), "data:image/png;base64,AA");
 });
 
@@ -225,7 +321,11 @@ test("the card reads the player again each time it comes on screen", () => {
   State.setFocus(SPOTIFY_ID);
   assert.equal(sent("spotify_refresh").length, before + 1);
   State.notify();
-  assert.equal(sent("spotify_refresh").length, before + 1, "not again while it stays");
+  assert.equal(
+    sent("spotify_refresh").length,
+    before + 1,
+    "not again while it stays",
+  );
   State.mode = "compact";
   State.notify();
   State.mode = "expanded";
@@ -239,7 +339,10 @@ test("the idle card: not playing, or not installed with a way to get it", () => 
   const card = buildSpotifyCard();
   Spotify.state = { ...IDLE_SPOTIFY, installed: true };
   card.sync();
-  assert.match(card.el.textContent, /Spotify.*Integration.*Not playing.*Open Spotify/);
+  assert.match(
+    card.el.textContent,
+    /Spotify.*Integration.*Not playing.*Open Spotify/,
+  );
   Spotify.state = { ...IDLE_SPOTIFY };
   card.sync();
   assert.match(card.el.textContent, /Spotify not installed.*Get Spotify/);
@@ -261,7 +364,8 @@ test("the playing card: title, artist · album, times, and the controls", () => 
   assert.ok(text.includes("Daft Punk · Random Access Memories"));
   assert.ok(text.includes("0:10") && text.includes("-2:50"));
 
-  const [shuffle, prev, play, next, repeat] = card.el.querySelector("np-buttons").children;
+  const [shuffle, prev, play, next, repeat] =
+    card.el.querySelector("np-buttons").children;
   assert.equal(shuffle.title, "Shuffle on");
   assert.equal(repeat.title, "Repeat off");
   assert.equal(play.title, "Play");
@@ -283,7 +387,9 @@ test("the playing card: title, artist · album, times, and the controls", () => 
   assert.equal(Spotify.state.repeat, true);
   assert.equal(Spotify.state.playing, true);
 
-  Spotify.state = playing({ track: track({ id: "spotify:ad:9", title: "x", artist: "", album: "" }) });
+  Spotify.state = playing({
+    track: track({ id: "spotify:ad:9", title: "x", artist: "", album: "" }),
+  });
   card.sync();
   assert.ok(card.el.textContent.includes("Advertisement"));
 });
@@ -292,7 +398,10 @@ test("the pill shows play/pause and next on hover, only with a track", () => {
   const task = spotifyTask();
   const pill = buildSpotifyPill(task, () => {});
   pill.el.fire("mouseenter");
-  assert.ok(!pill.el.classList.contains("controls"), "nothing loaded: no controls");
+  assert.ok(
+    !pill.el.classList.contains("controls"),
+    "nothing loaded: no controls",
+  );
   Spotify.state = playing();
   pill.sync();
   assert.ok(pill.el.classList.contains("controls"));
@@ -300,7 +409,9 @@ test("the pill shows play/pause and next on hover, only with a track", () => {
   assert.equal(playBtn.title, "Pause");
   const before = sent("spotify_control").length;
   playBtn.fire("click");
-  assert.deepEqual(sent("spotify_control").slice(before), [{ action: "playPause", value: null }]);
+  assert.deepEqual(sent("spotify_control").slice(before), [
+    { action: "playPause", value: null },
+  ]);
   assert.equal(Spotify.state.playing, false);
   pill.el.fire("mouseleave");
   assert.ok(!pill.el.classList.contains("controls"));

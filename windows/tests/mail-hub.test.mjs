@@ -15,7 +15,13 @@ document.documentElement = { lang: "pt-BR" };
 document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
-const { mailOverviewPage, mailRulesPage, mailBannedPage, mailVIPPage, renderSummaryBody } = await import("../src/hub/pages/mail.ts");
+const {
+  mailOverviewPage,
+  mailRulesPage,
+  mailBannedPage,
+  mailVIPPage,
+  renderSummaryBody,
+} = await import("../src/hub/pages/mail.ts");
 const originalInvoke = internals.invoke;
 
 function makeCtx(navigated = []) {
@@ -53,7 +59,13 @@ test("mailOverviewPage preserva âncora mail.autosort, testa conexão, resume ca
     called.push({ cmd, args });
     if (cmd === "mail_triage") {
       return {
-        settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
         journal: [],
         sent: [],
         today: { sorted: 7, junk: 2, important: 1 },
@@ -62,17 +74,41 @@ test("mailOverviewPage preserva âncora mail.autosort, testa conexão, resume ca
       };
     }
     if (cmd === "mail_config_get") {
-      return { backend: "mailcraft", mode: "control", host: "127.0.0.1", port: 7991, mcpCommand: "" };
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
     }
     if (cmd === "mail_config_set") return args.config;
     if (cmd === "mail_test_connection") {
-      return { connected: true, mode: "control", endpoint: "127.0.0.1:7991", accounts: 1, mailboxState: "sincronizada" };
+      return {
+        connected: true,
+        mode: "control",
+        endpoint: "127.0.0.1:7991",
+        accounts: 1,
+        mailboxState: "sincronizada",
+      };
     }
     if (cmd === "mail_summarize_inbox") {
-      return { count: 4, unread: 1, backend: "mailcraft", summary: "• Retornar contrato.", warnings: [] };
+      return {
+        count: 4,
+        unread: 1,
+        backend: "mailcraft",
+        summary: "• Retornar contrato.",
+        warnings: [],
+      };
     }
     if (cmd === "mail_prepare_draft") {
-      return { saved: true, provider: "mailcraft", composeId: 3, openedWindow: true, note: "Rascunho salvo sem envio." };
+      return {
+        saved: true,
+        provider: "mailcraft",
+        composeId: 3,
+        openedWindow: true,
+        note: "Rascunho salvo sem envio.",
+      };
     }
     return undefined;
   };
@@ -80,39 +116,65 @@ test("mailOverviewPage preserva âncora mail.autosort, testa conexão, resume ca
   const page = root();
   await mailOverviewPage(page, makeCtx());
 
-  const autosortAnchor = page.find("div").find((el) => el.dataset?.anchor === "mail.autosort");
+  const autosortAnchor = page
+    .find("div")
+    .find((el) => el.dataset?.anchor === "mail.autosort");
   assert.ok(autosortAnchor, "âncora mail.autosort deve existir");
   assert.match(page.textContent, /Nunca envia sozinho/);
 
-  page.find("button").find((b) => b.textContent === "Testar conexão").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Testar conexão")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Conectado/);
   assert.match(page.textContent, /127\.0\.0\.1:7991/);
 
-  page.find("button").find((b) => b.textContent === "Resumir caixa agora").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Resumir caixa agora")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /4 mensagens · 1 não lidas · .+ · mailcraft/);
   assert.match(page.textContent, /Retornar contrato\./);
 
   // Validação impede rascunho vazio; preencher e salvar não envia.
-  page.find("button").find((b) => b.textContent === "Salvar rascunho (sem enviar)").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Salvar rascunho (sem enviar)")
+    .fire("click");
   await flush();
-  assert.match(page.textContent, /Preencha o destinatário, o assunto, a mensagem/);
+  assert.match(
+    page.textContent,
+    /Preencha o destinatário, o assunto, a mensagem/,
+  );
 
   const inputs = page.find("input");
-  const toInput = inputs.find((i) => i.getAttribute("aria-label") === "Destinatário do rascunho");
-  const subjInput = inputs.find((i) => i.getAttribute("aria-label") === "Assunto do rascunho");
+  const toInput = inputs.find(
+    (i) => i.getAttribute("aria-label") === "Destinatário do rascunho",
+  );
+  const subjInput = inputs.find(
+    (i) => i.getAttribute("aria-label") === "Assunto do rascunho",
+  );
   const bodyInput = page.find("textarea")[0];
   toInput.value = "contato@exemplo.test";
   subjInput.value = "Alinhamento";
   bodyInput.value = "Texto sintético.";
 
-  page.find("button").find((b) => b.textContent === "Salvar rascunho (sem enviar)").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Salvar rascunho (sem enviar)")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Rascunho salvo sem envio\./);
-  assert.ok(!called.some((c) => c.cmd.includes("send") || c.cmd === "mail_plan_start"));
+  assert.ok(
+    !called.some((c) => c.cmd.includes("send") || c.cmd === "mail_plan_start"),
+  );
 
-  page.find("button").find((b) => b.textContent === "Limpar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Limpar")
+    .fire("click");
   assert.equal(toInput.value, "");
   assert.equal(subjInput.value, "");
   assert.equal(bodyInput.value, "");
@@ -128,7 +190,13 @@ test("Visão geral abre o MailCraft com o canal de controle e mostra sucesso ou 
     called.push({ cmd, args });
     if (cmd === "mail_triage") {
       return {
-        settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
         journal: [],
         sent: [],
         today: { sorted: 0, junk: 0, important: 0 },
@@ -137,7 +205,13 @@ test("Visão geral abre o MailCraft com o canal de controle e mostra sucesso ou 
       };
     }
     if (cmd === "mail_config_get") {
-      return { backend: "mailcraft", mode: "control", host: "127.0.0.1", port: 7991, mcpCommand: "" };
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
     }
     if (cmd === "mail_open_mailcraft") {
       if (openError) throw new Error(openError);
@@ -148,15 +222,28 @@ test("Visão geral abre o MailCraft com o canal de controle e mostra sucesso ou 
 
   const page = root();
   await mailOverviewPage(page, makeCtx());
-  const statusLine = () => page.find(".mail-status-line").find((el) => el.getAttribute("role") === "status" && el.textContent.includes("MailCraft"));
+  const statusLine = () =>
+    page
+      .find(".mail-status-line")
+      .find(
+        (el) =>
+          el.getAttribute("role") === "status" &&
+          el.textContent.includes("MailCraft"),
+      );
 
-  page.find("button").find((b) => b.textContent === "Abrir MailCraft").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Abrir MailCraft")
+    .fire("click");
   await flush();
   assert.ok(called.some((c) => c.cmd === "mail_open_mailcraft"));
   assert.match(statusLine().textContent, /canal de controle na porta 7991/);
 
   openError = "O MailCraft está aberto sem o canal de controle.";
-  page.find("button").find((b) => b.textContent === "Abrir MailCraft").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Abrir MailCraft")
+    .fire("click");
   await flush();
   assert.match(statusLine().textContent, /aberto sem o canal de controle/);
   assert.match(statusLine().className, /err/);
@@ -168,34 +255,80 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   });
   const called = [];
   const msg = (id, sender, subject) => ({
-    entryId: id, storeId: "mailcraft", account: "", senderName: sender, address: `${id}@exemplo.test`,
-    subject, date: 0, unread: true, flagged: false, local: "",
+    entryId: id,
+    storeId: "mailcraft",
+    account: "",
+    senderName: sender,
+    address: `${id}@exemplo.test`,
+    subject,
+    date: 0,
+    unread: true,
+    flagged: false,
+    local: "",
   });
   internals.invoke = async (cmd, args) => {
     called.push({ cmd, args });
     if (cmd === "mail_triage") {
       return {
-        settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
-        journal: [], sent: [], today: { sorted: 0, junk: 0, important: 0 },
-        windows: true, outlookOpen: false, backend: "mailcraft", classified: [],
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+        backend: "mailcraft",
+        classified: [],
       };
     }
     if (cmd === "mail_config_get") {
-      return { backend: "mailcraft", mode: "control", host: "127.0.0.1", port: 7991, mcpCommand: "" };
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
     }
     if (cmd === "mail_classify") {
       return {
         note: null,
         totalReported: 254,
         items: [
-          { message: msg("1", "Energia", "Conta de luz de novembro"), category: "conta", recommend: "manter", reason: "Fatura com vencimento" },
-          { message: msg("2", "Streaming", "Sua assinatura será renovada"), category: "assinatura", recommend: "ler", reason: "Renovação" },
-          { message: msg("3", "Loja", "50% off"), category: "promocao", recommend: "apagar", reason: "Oferta" },
+          {
+            message: msg("1", "Energia", "Conta de luz de novembro"),
+            category: "conta",
+            recommend: "manter",
+            reason: "Fatura com vencimento",
+          },
+          {
+            message: msg("2", "Streaming", "Sua assinatura será renovada"),
+            category: "assinatura",
+            recommend: "ler",
+            reason: "Renovação",
+          },
+          {
+            message: msg("3", "Loja", "50% off"),
+            category: "promocao",
+            recommend: "apagar",
+            reason: "Oferta",
+          },
         ],
       };
     }
     if (cmd === "mail_prepare_draft") {
-      return { saved: true, provider: "mailcraft", composeId: 9, openedWindow: true, note: "Rascunho de resposta salvo." };
+      return {
+        saved: true,
+        provider: "mailcraft",
+        composeId: 9,
+        openedWindow: true,
+        note: "Rascunho de resposta salvo.",
+      };
     }
     return undefined;
   };
@@ -205,21 +338,42 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   assert.doesNotMatch(page.textContent, /Outlook clássico \(triagem\)/);
   assert.match(page.textContent, /Triagem do MailCraft/);
 
-  page.find("button").find((b) => b.textContent === "Fazer triagem").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Fazer triagem")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Contas a pagar/);
   assert.match(page.textContent, /Renovações de assinatura/);
-  assert.match(page.textContent, /3 mensagens classificadas\. \(3 de 254 na caixa — limite de 200\)/);
+  assert.match(
+    page.textContent,
+    /3 mensagens classificadas\. \(3 de 254 na caixa — limite de 200\)/,
+  );
   // Com resultado, a explicação vira uma linha; "Saiba mais" mostra o texto inteiro.
-  assert.match(page.textContent, /Só recomenda: nada sai da caixa sem o seu clique/);
+  assert.match(
+    page.textContent,
+    /Só recomenda: nada sai da caixa sem o seu clique/,
+  );
   assert.doesNotMatch(page.textContent, /até 200 mensagens/);
-  page.find("button").find((b) => b.textContent === "Saiba mais").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Saiba mais")
+    .fire("click");
   assert.match(page.textContent, /até 200 mensagens/);
-  page.find("button").find((b) => b.textContent === "Menos").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Menos")
+    .fire("click");
   assert.match(page.textContent, /2prioritários/);
 
   // Promoções inicia recolhida na visão "todas"; expandir mostra o item e o menu secundário "⋯".
-  const promoToggle = page.find("button").find((b) => b.classList.contains("mail-triage-group-toggle") && b.textContent.includes("Promoções"));
+  const promoToggle = page
+    .find("button")
+    .find(
+      (b) =>
+        b.classList.contains("mail-triage-group-toggle") &&
+        b.textContent.includes("Promoções"),
+    );
   assert.equal(promoToggle.getAttribute("aria-expanded"), "false");
   assert.doesNotMatch(page.textContent, /50% off/);
   promoToggle.fire("click");
@@ -227,37 +381,86 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   assert.match(page.textContent, /50% off/);
 
   // Os números filtram: "recomendo apagar" mostra só a promoção; "Mostrar tudo" volta.
-  const tile = (caption) => page.find("button").find((b) => b.textContent.endsWith(caption));
+  const tile = (caption) =>
+    page.find("button").find((b) => b.textContent.endsWith(caption));
   tile("recomendo apagar").fire("click");
   await flush();
   assert.equal(tile("recomendo apagar").getAttribute("aria-pressed"), "true");
   assert.match(page.textContent, /Só recomendo apagar: 1 de 3/);
   assert.doesNotMatch(page.textContent, /Contas a pagar/);
-  page.find("button").find((b) => b.textContent === "Mostrar tudo").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Mostrar tudo")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Contas a pagar/);
   assert.equal(tile("recomendo apagar").getAttribute("aria-pressed"), "false");
 
   // Menu "⋯" oferece "Marcar como importante" e "Responder em rascunho" sem sujar a linha em repouso.
-  page.find("button").find((b) => b.getAttribute("aria-label") === "Mais ações para 50% off").fire("click");
-  page.find("button").find((b) => b.textContent === "Marcar como importante").fire("click");
+  page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Mais ações para 50% off")
+    .fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Marcar como importante")
+    .fire("click");
   await flush();
-  assert.ok(called.some((c) => c.cmd === "mail_act" && c.args.kind === "flag" && c.args.message.entryId === "3"));
+  assert.ok(
+    called.some(
+      (c) =>
+        c.cmd === "mail_act" &&
+        c.args.kind === "flag" &&
+        c.args.message.entryId === "3",
+    ),
+  );
   assert.ok(!called.some((c) => /send|delete/.test(c.cmd)));
 
   // Responder em rascunho preenche Para/Assunto e envia replyToId.
-  page.find("button").find((b) => b.getAttribute("aria-label") === "Mais ações para Conta de luz de novembro").fire("click");
-  page.find("button").find((b) => b.textContent === "Responder em rascunho").fire("click");
+  page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("aria-label") ===
+        "Mais ações para Conta de luz de novembro",
+    )
+    .fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Responder em rascunho")
+    .fire("click");
   assert.match(page.textContent, /Em resposta a: Conta de luz de novembro/);
   page.find("textarea")[0].value = "Confirmando pagamento.";
-  page.find("button").find((b) => b.textContent === "Salvar rascunho (sem enviar)").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Salvar rascunho (sem enviar)")
+    .fire("click");
   await flush();
-  assert.ok(called.some((c) => c.cmd === "mail_prepare_draft" && c.args.replyToId === "1"));
+  assert.ok(
+    called.some(
+      (c) => c.cmd === "mail_prepare_draft" && c.args.replyToId === "1",
+    ),
+  );
 
   // Apagar pede confirmação: o primeiro clique não faz nada, o segundo move para Excluídos.
-  const apagar = () => page.find("button").filter((b) => /^Apagar\b/.test(b.textContent) && !b.classList.contains("mail-bulk-delete") && !b.classList.contains("mail-group-clear"))[0];
-  const deleteCalls = () => called.filter((c) => c.cmd === "mail_act" && c.args.kind === "delete");
-  const before = page.find("button").filter((b) => /^Apagar\b/.test(b.textContent) && !b.classList.contains("mail-group-clear")).length;
+  const apagar = () =>
+    page
+      .find("button")
+      .filter(
+        (b) =>
+          /^Apagar\b/.test(b.textContent) &&
+          !b.classList.contains("mail-bulk-delete") &&
+          !b.classList.contains("mail-group-clear"),
+      )[0];
+  const deleteCalls = () =>
+    called.filter((c) => c.cmd === "mail_act" && c.args.kind === "delete");
+  const before = page
+    .find("button")
+    .filter(
+      (b) =>
+        /^Apagar\b/.test(b.textContent) &&
+        !b.classList.contains("mail-group-clear"),
+    ).length;
   apagar().fire("click");
   await flush();
   assert.equal(deleteCalls().length, 0);
@@ -265,26 +468,65 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   apagar().fire("click");
   await flush();
   assert.equal(deleteCalls().length, 1);
-  assert.equal(page.find("button").filter((b) => /^Apagar\b/.test(b.textContent) && !b.classList.contains("mail-group-clear")).length, before - 1);
+  assert.equal(
+    page
+      .find("button")
+      .filter(
+        (b) =>
+          /^Apagar\b/.test(b.textContent) &&
+          !b.classList.contains("mail-group-clear"),
+      ).length,
+    before - 1,
+  );
   assert.ok(!called.some((c) => c.args?.kind === "deletePermanently"));
 
   // "Desfazer" devolve a mensagem para a Entrada e para a lista.
   assert.match(page.textContent, /· movida para Excluídos/);
   const deletedId = deleteCalls()[0].args.message.entryId;
-  page.find("button").find((b) => b.textContent === "Desfazer").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Desfazer")
+    .fire("click");
   await flush();
-  assert.ok(called.some((c) => c.cmd === "mail_act" && c.args.kind === "undelete" && c.args.message.entryId === deletedId));
+  assert.ok(
+    called.some(
+      (c) =>
+        c.cmd === "mail_act" &&
+        c.args.kind === "undelete" &&
+        c.args.message.entryId === deletedId,
+    ),
+  );
   assert.match(page.textContent, /De volta à Entrada/);
-  assert.equal(page.find("button").filter((b) => /^Apagar\b/.test(b.textContent) && !b.classList.contains("mail-group-clear")).length, before);
+  assert.equal(
+    page
+      .find("button")
+      .filter(
+        (b) =>
+          /^Apagar\b/.test(b.textContent) &&
+          !b.classList.contains("mail-group-clear"),
+      ).length,
+    before,
+  );
 
   // "Abrir" mostra a mensagem no MailCraft, sem mexer na caixa.
-  page.find("button").find((b) => b.textContent === "Abrir").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Abrir")
+    .fire("click");
   await flush();
-  assert.ok(called.some((c) => c.cmd === "mail_open" && c.args.reply === false));
+  assert.ok(
+    called.some((c) => c.cmd === "mail_open" && c.args.reply === false),
+  );
 
   // Nos e-mails prioritários, "Excluir" fica ao lado de "Abrir" e também pede confirmação em dois cliques.
   const priorityDelete = () =>
-    page.find("button").find((b) => b.getAttribute("aria-label") === "Excluir (vai para Excluídos): Conta de luz de novembro");
+    page
+      .find("button")
+      .find(
+        (b) =>
+          b.getAttribute("aria-label") ===
+          "Excluir (vai para Excluídos): Conta de luz de novembro",
+      );
   const deletesBeforePriority = deleteCalls().length;
   priorityDelete().fire("click");
   await flush();
@@ -294,7 +536,10 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   await flush();
   assert.equal(deleteCalls().length, deletesBeforePriority + 1);
   assert.equal(deleteCalls().at(-1).args.message.entryId, "1");
-  page.find("button").find((b) => b.textContent === "Desfazer").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Desfazer")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Conta de luz de novembro/);
 
@@ -302,27 +547,52 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
   assert.ok(!page.find("button").some((b) => /^Apagar os/.test(b.textContent)));
   tile("recomendo apagar").fire("click");
   await flush();
-  const bulk = () => page.find("button").find((b) => /^Apagar (os )?1/.test(b.textContent));
+  const bulk = () =>
+    page.find("button").find((b) => /^Apagar (os )?1/.test(b.textContent));
   const deletesBefore = deleteCalls().length;
   bulk().fire("click");
   await flush();
   assert.equal(deleteCalls().length, deletesBefore);
   assert.match(bulk().textContent, /Clique de novo/);
   bulk().fire("click");
-  await waitFor(() => /1 mensagem movida para Excluídos/.test(page.textContent));
+  await waitFor(() =>
+    /1 mensagem movida para Excluídos/.test(page.textContent),
+  );
   assert.equal(deleteCalls().length, deletesBefore + 1);
   assert.equal(deleteCalls().at(-1).args.message.entryId, "3");
   assert.match(page.textContent, /1 mensagem movida para Excluídos/);
-  const undeletesBefore = called.filter((c) => c.cmd === "mail_act" && c.args.kind === "undelete" && c.args.message.entryId === "3").length;
-  page.find("button").find((b) => b.textContent === "Desfazer").fire("click");
+  const undeletesBefore = called.filter(
+    (c) =>
+      c.cmd === "mail_act" &&
+      c.args.kind === "undelete" &&
+      c.args.message.entryId === "3",
+  ).length;
+  page
+    .find("button")
+    .find((b) => b.textContent === "Desfazer")
+    .fire("click");
   await flush();
-  assert.equal(called.filter((c) => c.cmd === "mail_act" && c.args.kind === "undelete" && c.args.message.entryId === "3").length, undeletesBefore + 1);
+  assert.equal(
+    called.filter(
+      (c) =>
+        c.cmd === "mail_act" &&
+        c.args.kind === "undelete" &&
+        c.args.message.entryId === "3",
+    ).length,
+    undeletesBefore + 1,
+  );
   assert.match(page.textContent, /1 mensagem de volta à Entrada/);
 
   // "Limpar grupo (1)" no cabeçalho de Promoções move o grupo com dois cliques.
-  page.find("button").find((b) => b.textContent === "Mostrar tudo").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Mostrar tudo")
+    .fire("click");
   await flush();
-  const groupClear = () => page.find("button").find((b) => /^Limpar grupo|^Apagar 1\?/.test(b.textContent));
+  const groupClear = () =>
+    page
+      .find("button")
+      .find((b) => /^Limpar grupo|^Apagar 1\?/.test(b.textContent));
   const deletesBeforeGroup = deleteCalls().length;
   groupClear().fire("click");
   assert.match(groupClear().textContent, /Apagar 1\? Clique de novo/);
@@ -337,41 +607,100 @@ test("Triagem: sem o canal de controle, o erro oferece reiniciar o MailCraft com
     internals.invoke = originalInvoke;
   });
   const called = [];
-  const readOnly = "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
+  const readOnly =
+    "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
   internals.invoke = async (cmd, args) => {
     called.push({ cmd, args });
     if (cmd === "mail_triage") {
       return {
-        settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
-        journal: [], sent: [], today: { sorted: 0, junk: 0, important: 0 },
-        windows: true, outlookOpen: false, backend: "mailcraft", classified: [],
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+        backend: "mailcraft",
+        classified: [],
       };
     }
-    if (cmd === "mail_config_get") return { backend: "mailcraft", mode: "control", host: "127.0.0.1", port: 7991, mcpCommand: "" };
+    if (cmd === "mail_config_get")
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
     if (cmd === "mail_classify") {
       return {
         note: null,
-        items: [{ message: { entryId: "9", storeId: "mailcraft", account: "", senderName: "Loja", address: "9@x.com", subject: "Oferta", date: 0, unread: true, flagged: false, local: "" }, category: "promocao", recommend: "apagar", reason: "Oferta" }],
+        items: [
+          {
+            message: {
+              entryId: "9",
+              storeId: "mailcraft",
+              account: "",
+              senderName: "Loja",
+              address: "9@x.com",
+              subject: "Oferta",
+              date: 0,
+              unread: true,
+              flagged: false,
+              local: "",
+            },
+            category: "promocao",
+            recommend: "apagar",
+            reason: "Oferta",
+          },
+        ],
       };
     }
     if (cmd === "mail_act") throw new Error(readOnly);
-    if (cmd === "mail_restart_mailcraft") return "MailCraft aberto com o canal de controle na porta 7991.";
+    if (cmd === "mail_restart_mailcraft")
+      return "MailCraft aberto com o canal de controle na porta 7991.";
     return undefined;
   };
 
   const page = root();
   await mailOverviewPage(page, makeCtx());
-  page.find("button").find((b) => b.textContent === "Fazer triagem").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Fazer triagem")
+    .fire("click");
   await flush();
-  page.find("button").find((b) => b.classList.contains("mail-triage-group-toggle") && b.textContent.includes("Promoções")).fire("click");
+  page
+    .find("button")
+    .find(
+      (b) =>
+        b.classList.contains("mail-triage-group-toggle") &&
+        b.textContent.includes("Promoções"),
+    )
+    .fire("click");
   await flush();
-  page.find("button").find((b) => b.getAttribute("aria-label") === "Mais ações para Oferta").fire("click");
-  page.find("button").find((b) => b.textContent === "Marcar como importante").fire("click");
+  page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Mais ações para Oferta")
+    .fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Marcar como importante")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /só para leitura local/);
-  const fix = page.find("button").find((b) => b.textContent === "Reiniciar MailCraft com controle");
+  const fix = page
+    .find("button")
+    .find((b) => b.textContent === "Reiniciar MailCraft com controle");
   assert.ok(fix, "o botão de reiniciar aparece");
-  assert.ok(!called.some((c) => c.cmd === "mail_restart_mailcraft"), "só reinicia depois do clique");
+  assert.ok(
+    !called.some((c) => c.cmd === "mail_restart_mailcraft"),
+    "só reinicia depois do clique",
+  );
   fix.fire("click");
   await flush();
   assert.ok(called.some((c) => c.cmd === "mail_restart_mailcraft"));
@@ -389,7 +718,15 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
       autoSortSince: null,
       banned: ["spam"],
       vip: ["ana@exemplo.test"],
-      rules: [{ id: "r1", name: "Regra inicial", enabled: true, conditions: [{ field: "sender", value: "news" }], action: { kind: "junk" } }],
+      rules: [
+        {
+          id: "r1",
+          name: "Regra inicial",
+          enabled: true,
+          conditions: [{ field: "sender", value: "news" }],
+          action: { kind: "junk" },
+        },
+      ],
     },
     journal: [],
     sent: [],
@@ -408,18 +745,25 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
 
   const rulesPage = root();
   await mailRulesPage(rulesPage, makeCtx());
-  assert.ok(rulesPage.find("div").find((el) => el.dataset?.anchor === "mail.rules"));
+  assert.ok(
+    rulesPage.find("div").find((el) => el.dataset?.anchor === "mail.rules"),
+  );
   assert.match(rulesPage.textContent, /Regras configuradas \(1\)/);
 
   const ruleInput = rulesPage.find("input")[0];
   ruleInput.value = "fatura";
-  rulesPage.find("button").find((b) => b.textContent === "Add" || b.textContent === "Adicionar").fire("click");
+  rulesPage
+    .find("button")
+    .find((b) => b.textContent === "Add" || b.textContent === "Adicionar")
+    .fire("click");
   assert.equal(savedSettings.rules.length, 2);
   assert.match(rulesPage.textContent, /Regras configuradas \(2\)/);
 
   const bannedPage = root();
   await mailBannedPage(bannedPage, makeCtx());
-  assert.ok(bannedPage.find("div").find((el) => el.dataset?.anchor === "mail.banned"));
+  assert.ok(
+    bannedPage.find("div").find((el) => el.dataset?.anchor === "mail.banned"),
+  );
   assert.match(bannedPage.textContent, /1 item/);
   const removeBanned = bannedPage.find(".hub-chip")[0].find("button")[0];
   assert.equal(removeBanned.getAttribute("type"), "button");
@@ -429,9 +773,14 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
 
   const vipPage = root();
   await mailVIPPage(vipPage, makeCtx());
-  assert.ok(vipPage.find("div").find((el) => el.dataset?.anchor === "mail.vip"));
+  assert.ok(
+    vipPage.find("div").find((el) => el.dataset?.anchor === "mail.vip"),
+  );
   const vipInput = vipPage.find("input")[0];
   vipInput.value = "@cliente.exemplo";
-  vipPage.find("button").find((b) => b.textContent === "Add" || b.textContent === "Adicionar").fire("click");
+  vipPage
+    .find("button")
+    .find((b) => b.textContent === "Add" || b.textContent === "Adicionar")
+    .fire("click");
   assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
 });

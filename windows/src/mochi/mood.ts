@@ -16,9 +16,16 @@ export interface MochiMood {
   asleep: boolean;
 }
 
-export const CALM: MochiMood = Object.freeze({ busy: 0, hot: 0, full: 0, tired: 0, asleep: false });
+export const CALM: MochiMood = Object.freeze({
+  busy: 0,
+  hot: 0,
+  full: 0,
+  tired: 0,
+  asleep: false,
+});
 
-export const isCalm = (m: MochiMood) => !m.busy && !m.hot && !m.full && !m.tired && !m.asleep;
+export const isCalm = (m: MochiMood) =>
+  !m.busy && !m.hot && !m.full && !m.tired && !m.asleep;
 
 /** A drop of sweat thrown from Mochi's side, in his units (R), from his resting centre. */
 export interface MoodDrop {
@@ -39,10 +46,16 @@ export interface MoodDrop {
 /** Gravity of the sweat drops, in R per second². */
 export const DROP_GRAVITY = 6;
 
-const between = (rnd: () => number, a: number, b: number) => a + (b - a) * rnd();
+const between = (rnd: () => number, a: number, b: number) =>
+  a + (b - a) * rnd();
 
 /** A drop leaving one of his sides, rising, then falling in an arc. `ox`/`oy`: where he is. */
-export function throwDrop(now: number, ox: number, oy: number, rnd: () => number = Math.random): MoodDrop {
+export function throwDrop(
+  now: number,
+  ox: number,
+  oy: number,
+  rnd: () => number = Math.random,
+): MoodDrop {
   const side = rnd() < 0.5 ? 1 : -1;
   // Now and then a small round droplet, mostly a full drop.
   const small = rnd() < 0.3;
@@ -70,7 +83,8 @@ export function dropAt(d: MoodDrop, age: number) {
 }
 
 /** Past its time or below the floor. */
-export const dropGone = (d: MoodDrop, now: number) => now - d.born > 1.6 || dropAt(d, now - d.born).y > 1.05;
+export const dropGone = (d: MoodDrop, now: number) =>
+  now - d.born > 1.6 || dropAt(d, now - d.born).y > 1.05;
 
 /** One of Mochi's stressed hops, from side to side. */
 export interface MoodHop {
@@ -83,13 +97,27 @@ export interface MoodHop {
   landed: boolean;
 }
 
-export const restingHop = (): MoodHop => ({ from: 0, to: 0, start: 0, duration: 0.2, height: 0, rest: 0, landed: true });
+export const restingHop = (): MoodHop => ({
+  from: 0,
+  to: 0,
+  start: 0,
+  duration: 0.2,
+  height: 0,
+  rest: 0,
+  landed: true,
+});
 
 /** The next hop after `last`: elsewhere on the floor, never twice the same; small when barely busy. */
-export function nextHop(last: MoodHop, level: number, now: number, rnd: () => number = Math.random): MoodHop {
+export function nextHop(
+  last: MoodHop,
+  level: number,
+  now: number,
+  rnd: () => number = Math.random,
+): MoodHop {
   let to = 0;
   if (level > 0.3) {
-    do to = between(rnd, -0.28, 0.28); while (Math.abs(to - last.to) < 0.12);
+    do to = between(rnd, -0.28, 0.28);
+    while (Math.abs(to - last.to) < 0.12);
   }
   return {
     from: last.to,
@@ -113,7 +141,14 @@ export function hopAt(hop: MoodHop, q: number) {
 }
 
 /** Points of one heat wave: three of them rise above the head, `i` 0…2, `t` in seconds. */
-export function heatWave(i: number, t: number, cx: number, cy: number, R: number, ry: number) {
+export function heatWave(
+  i: number,
+  t: number,
+  cx: number,
+  cy: number,
+  R: number,
+  ry: number,
+) {
   const x0 = cx + (i - 1) * R * 0.42;
   const phase = t * 3 + i * 1.7;
   const rise = (t * 0.6 + i * 0.33) % 1;

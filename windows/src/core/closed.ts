@@ -9,13 +9,30 @@
 
 import { dominantPct, planColor, type PlanUsage } from "./plan";
 
-export type ClosedIsland = "mochi" | "time" | "datetime" | "claude" | "music" | "empty" | "hidden";
+export type ClosedIsland =
+  | "mochi"
+  | "time"
+  | "datetime"
+  | "claude"
+  | "music"
+  | "empty"
+  | "hidden";
 
-export const CLOSED_ISLANDS: readonly ClosedIsland[] = ["mochi", "time", "datetime", "claude", "music", "empty", "hidden"];
+export const CLOSED_ISLANDS: readonly ClosedIsland[] = [
+  "mochi",
+  "time",
+  "datetime",
+  "claude",
+  "music",
+  "empty",
+  "hidden",
+];
 
 /** A value this build doesn't know (written by a newer one) reads as the default. */
 export function closedIsland(value: unknown): ClosedIsland {
-  return CLOSED_ISLANDS.includes(value as ClosedIsland) ? (value as ClosedIsland) : "mochi";
+  return CLOSED_ISLANDS.includes(value as ClosedIsland)
+    ? (value as ClosedIsland)
+    : "mochi";
 }
 
 /** The closed island's size where there is nothing but Mochi, in CSS px: the
@@ -56,8 +73,15 @@ function time(now: Date, locale?: string): string {
  * the time while there is nothing to show, so the island is never blank by
  * surprise.
  */
-export function closedContent(style: ClosedIsland, input: ClosedInputs): ClosedContent | null {
-  const plain = (text: string): ClosedContent => ({ text, dot: null, note: false });
+export function closedContent(
+  style: ClosedIsland,
+  input: ClosedInputs,
+): ClosedContent | null {
+  const plain = (text: string): ClosedContent => ({
+    text,
+    dot: null,
+    note: false,
+  });
   switch (style) {
     case "hidden":
     case "empty":
@@ -66,18 +90,30 @@ export function closedContent(style: ClosedIsland, input: ClosedInputs): ClosedC
     case "time":
       return plain(time(input.now, input.locale));
     case "datetime": {
-      const date = input.now.toLocaleDateString(input.locale, { weekday: "short", day: "numeric", month: "short" });
+      const date = input.now.toLocaleDateString(input.locale, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      });
       return plain(`${date}  ${time(input.now, input.locale)}`);
     }
     case "claude": {
       const pct = dominantPct(input.planUsage, input.now.getTime());
       if (pct == null) return plain(time(input.now, input.locale));
-      return { text: `Claude ${Math.round(pct)}%`, dot: planColor(pct), note: false };
+      return {
+        text: `Claude ${Math.round(pct)}%`,
+        dot: planColor(pct),
+        note: false,
+      };
     }
     case "music": {
       const m = input.music;
-      if (!m || !m.title) return plain(time(input.now, input.locale));
-      return { text: m.artist ? `${m.title} · ${m.artist}` : m.title, dot: null, note: true };
+      if (!m?.title) return plain(time(input.now, input.locale));
+      return {
+        text: m.artist ? `${m.title} · ${m.artist}` : m.title,
+        dot: null,
+        note: true,
+      };
     }
   }
 }

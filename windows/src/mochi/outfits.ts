@@ -28,8 +28,15 @@ const SIMPLIFY_BELOW_R = 16;
 
 type Ctx = CanvasRenderingContext2D;
 type Vec3 = readonly [number, number, number];
-interface P3 { x: number; y: number; z: number }
-interface Pt { x: number; y: number }
+interface P3 {
+  x: number;
+  y: number;
+  z: number;
+}
+interface Pt {
+  x: number;
+  y: number;
+}
 
 /** Head geometry + the spring lag of the soft parts (−1…1, in head units). */
 export interface Head {
@@ -42,7 +49,13 @@ export interface Head {
   physDy: number;
 }
 
-export function makeHead(R: number, yaw = 0, pitch = 0, physDx = 0, physDy = 0): Head {
+export function makeHead(
+  R: number,
+  yaw = 0,
+  pitch = 0,
+  physDx = 0,
+  physDy = 0,
+): Head {
   return { R, rx: R * 1.14, ry: R * 0.88, yaw, pitch, physDx, physDy };
 }
 
@@ -105,7 +118,8 @@ function frontSilhouette(pts: P3[]): P3[] {
 
 function ring(H: Head, y: number, s: number, n = 120): P3[] {
   const pts: P3[] = [];
-  for (let i = 0; i < n; i++) pts.push(proj(H, surf(y, -Math.PI + (i / n) * 2 * Math.PI, s)));
+  for (let i = 0; i < n; i++)
+    pts.push(proj(H, surf(y, -Math.PI + (i / n) * 2 * Math.PI, s)));
   return pts;
 }
 
@@ -160,13 +174,27 @@ export function bodyOutline(rx: number, ry: number): Path2D {
   return p;
 }
 
-function lin(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, stops: [number, string][]) {
+function lin(
+  ctx: Ctx,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  stops: [number, string][],
+) {
   const g = ctx.createLinearGradient(x0, y0, x1, y1);
   for (const [o, c] of stops) g.addColorStop(o, c);
   return g;
 }
 
-function rad(ctx: Ctx, x: number, y: number, r0: number, r1: number, stops: [number, string][]) {
+function rad(
+  ctx: Ctx,
+  x: number,
+  y: number,
+  r0: number,
+  r1: number,
+  stops: [number, string][],
+) {
   const g = ctx.createRadialGradient(x, y, r0, x, y, Math.max(0.001, r1));
   for (const [o, c] of stops) g.addColorStop(o, c);
   return g;
@@ -174,10 +202,20 @@ function rad(ctx: Ctx, x: number, y: number, r0: number, r1: number, stops: [num
 
 function polyline(ctx: Ctx, pts: Pt[]) {
   ctx.beginPath();
-  pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+  pts.forEach((q, i) => {
+    if (i) ctx.lineTo(q.x, q.y);
+    else ctx.moveTo(q.x, q.y);
+  });
 }
 
-function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+function roundRect(
+  ctx: Ctx,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -222,7 +260,14 @@ export function eyeFrames(H: Head): EyeFrame[] {
 
 // ── Soft bits ─────────────────────────────────────────────────────────────────
 
-function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", shade = "#D5D9E2") {
+function pompom(
+  ctx: Ctx,
+  x: number,
+  y: number,
+  r: number,
+  base = "#FFFFFF",
+  shade = "#D5D9E2",
+) {
   ctx.save();
   ctx.translate(x, y);
   const n = 11;
@@ -231,12 +276,19 @@ function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", sha
     const br = r * (0.34 + 0.06 * Math.sin(i * 2.3));
     const bx = Math.cos(a) * r * 0.78;
     const by = Math.sin(a) * r * 0.78;
-    ctx.fillStyle = rad(ctx, bx - br * 0.4, by - br * 0.5, 0, br * 1.3, [[0, base], [1, shade]]);
+    ctx.fillStyle = rad(ctx, bx - br * 0.4, by - br * 0.5, 0, br * 1.3, [
+      [0, base],
+      [1, shade],
+    ]);
     ctx.beginPath();
     ctx.arc(bx, by, br, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = rad(ctx, -r * 0.3, -r * 0.35, 0, r * 1.05, [[0, base], [0.7, base], [1, shade]]);
+  ctx.fillStyle = rad(ctx, -r * 0.3, -r * 0.35, 0, r * 1.05, [
+    [0, base],
+    [0.7, base],
+    [1, shade],
+  ]);
   ctx.beginPath();
   ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
   ctx.fill();
@@ -244,7 +296,13 @@ function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", sha
 }
 
 /** Fuzzy band along a polyline (the Santa hat's trim). */
-function fuzzyBand(ctx: Ctx, arc: Pt[], thick: number, base = "#FFFFFF", shade = "#DADDE4") {
+function fuzzyBand(
+  ctx: Ctx,
+  arc: Pt[],
+  thick: number,
+  base = "#FFFFFF",
+  shade = "#DADDE4",
+) {
   if (arc.length < 2) return;
   ctx.save();
   ctx.lineJoin = "round";
@@ -261,7 +319,17 @@ function fuzzyBand(ctx: Ctx, arc: Pt[], thick: number, base = "#FFFFFF", shade =
   for (let i = 0; i < arc.length; i += step) {
     const q = arc[i];
     const r = thick * (0.32 + 0.1 * Math.sin(i * 1.7));
-    ctx.fillStyle = rad(ctx, q.x - r * 0.3, q.y - thick * 0.35 - r * 0.3, 0, r * 1.2, [[0, base], [1, shade]]);
+    ctx.fillStyle = rad(
+      ctx,
+      q.x - r * 0.3,
+      q.y - thick * 0.35 - r * 0.3,
+      0,
+      r * 1.2,
+      [
+        [0, base],
+        [1, shade],
+      ],
+    );
     ctx.beginPath();
     ctx.arc(q.x, q.y - thick * 0.32, r, 0, Math.PI * 2);
     ctx.fill();
@@ -288,7 +356,10 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   // knit body
   ctx.save();
   ctx.clip(capClip(H, yCuff, s));
-  ctx.fillStyle = lin(ctx, H.rx * 0.5, -H.ry * 1.1, -H.rx * 0.6, H.ry * 0.2, [[0, "#7DB6FF"], [1, "#2F6FE0"]]);
+  ctx.fillStyle = lin(ctx, H.rx * 0.5, -H.ry * 1.1, -H.rx * 0.6, H.ry * 0.2, [
+    [0, "#7DB6FF"],
+    [1, "#2F6FE0"],
+  ]);
   ctx.fill(head);
   if (!simple) {
     ctx.clip(head);
@@ -314,7 +385,10 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   ctx.save();
   ctx.clip(capClip(H, yEdge, s * 1.04));
   ctx.clip(invert(capClip(H, yCuff, s * 1.04), H), "evenodd");
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.6, 0, -H.ry * 0.2, [[0, "#3C7BEA"], [1, "#2257C4"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.6, 0, -H.ry * 0.2, [
+    [0, "#3C7BEA"],
+    [1, "#2257C4"],
+  ]);
   ctx.fill(cuffHead);
   ctx.clip(cuffHead);
   ctx.strokeStyle = "rgba(10,30,100,0.22)";
@@ -335,13 +409,21 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   ctx.save();
   ctx.clip(capClip(H, yCuff, s));
   ctx.clip(head);
-  ctx.fillStyle = rad(ctx, H.rx * 0.3, -H.ry * 0.85, 0, H.R * 0.45, [[0, "rgba(255,255,255,0.35)"], [1, "rgba(255,255,255,0)"]]);
+  ctx.fillStyle = rad(ctx, H.rx * 0.3, -H.ry * 0.85, 0, H.R * 0.45, [
+    [0, "rgba(255,255,255,0.35)"],
+    [1, "rgba(255,255,255,0)"],
+  ]);
   ctx.fill(head);
   ctx.restore();
 
   // pompom on a short spring
   const top = proj(H, [0, 1.08 * s, 0]);
-  pompom(ctx, top.x + H.physDx * H.rx * 0.25, top.y - H.R * 0.12 + H.physDy * H.ry * 0.15, H.R * 0.24);
+  pompom(
+    ctx,
+    top.x + H.physDx * H.rx * 0.25,
+    top.y - H.R * 0.12 + H.physDy * H.ry * 0.15,
+    H.R * 0.24,
+  );
 }
 
 // ── Santa hat ─────────────────────────────────────────────────────────────────
@@ -355,14 +437,36 @@ function santaHat(ctx: Ctx, H: Head, body: Path2D) {
   const Rt = arc[arc.length - 1];
   const crown = proj(H, [0, 1.05, 0]);
   // the tip flops to the right and down, plus the spring lag
-  const tip = { x: crown.x + H.rx * (0.95 + H.physDx * 0.35), y: crown.y + H.ry * (0.05 + H.physDy * 0.2) };
+  const tip = {
+    x: crown.x + H.rx * (0.95 + H.physDx * 0.35),
+    y: crown.y + H.ry * (0.05 + H.physDy * 0.2),
+  };
   const peak = { x: crown.x + H.rx * 0.25, y: crown.y - H.ry * 0.62 };
   const bag = new Path2D();
   bag.moveTo(L.x, L.y);
-  bag.bezierCurveTo(L.x - H.rx * 0.05, L.y - H.ry * 0.7, peak.x - H.rx * 0.55, peak.y - H.ry * 0.05, peak.x, peak.y);
+  bag.bezierCurveTo(
+    L.x - H.rx * 0.05,
+    L.y - H.ry * 0.7,
+    peak.x - H.rx * 0.55,
+    peak.y - H.ry * 0.05,
+    peak.x,
+    peak.y,
+  );
   bag.quadraticCurveTo(tip.x - H.rx * 0.05, peak.y - H.ry * 0.02, tip.x, tip.y);
-  bag.quadraticCurveTo(tip.x - H.rx * 0.12, tip.y - H.ry * 0.22, peak.x + H.rx * 0.18, peak.y + H.ry * 0.32);
-  bag.bezierCurveTo(Rt.x + H.rx * 0.05, peak.y + H.ry * 0.45, Rt.x + H.rx * 0.08, Rt.y - H.ry * 0.35, Rt.x, Rt.y);
+  bag.quadraticCurveTo(
+    tip.x - H.rx * 0.12,
+    tip.y - H.ry * 0.22,
+    peak.x + H.rx * 0.18,
+    peak.y + H.ry * 0.32,
+  );
+  bag.bezierCurveTo(
+    Rt.x + H.rx * 0.05,
+    peak.y + H.ry * 0.45,
+    Rt.x + H.rx * 0.08,
+    Rt.y - H.ry * 0.35,
+    Rt.x,
+    Rt.y,
+  );
   for (let i = arc.length - 1; i >= 0; i--) bag.lineTo(arc[i].x, arc[i].y);
   bag.closePath();
 
@@ -373,7 +477,11 @@ function santaHat(ctx: Ctx, H: Head, body: Path2D) {
   fillAll(ctx, H);
   ctx.restore();
 
-  ctx.fillStyle = lin(ctx, -H.rx * 0.6, -H.ry * 1.6, H.rx * 0.7, -H.ry * 0.3, [[0, "#FF6B6B"], [0.55, "#E53935"], [1, "#B71C1C"]]);
+  ctx.fillStyle = lin(ctx, -H.rx * 0.6, -H.ry * 1.6, H.rx * 0.7, -H.ry * 0.3, [
+    [0, "#FF6B6B"],
+    [0.55, "#E53935"],
+    [1, "#B71C1C"],
+  ]);
   ctx.fill(bag);
 
   // folds following the flop
@@ -381,14 +489,35 @@ function santaHat(ctx: Ctx, H: Head, body: Path2D) {
   ctx.clip(bag);
   ctx.lineCap = "round";
   ctx.strokeStyle = "rgba(90,0,0,0.20)";
-  for (const [a, b, w] of [[0.15, 0.55, 0.1], [0.45, 0.85, 0.08]]) {
+  for (const [a, b, w] of [
+    [0.15, 0.55, 0.1],
+    [0.45, 0.85, 0.08],
+  ]) {
     ctx.beginPath();
-    ctx.moveTo(peak.x - H.rx * 0.1 + (Rt.x - L.x) * a * 0.3, peak.y + H.ry * 0.15);
-    ctx.quadraticCurveTo(peak.x + H.rx * 0.35, peak.y + H.ry * (0.05 + a * 0.3), tip.x - H.rx * (0.45 - b * 0.3), tip.y - H.ry * 0.12);
+    ctx.moveTo(
+      peak.x - H.rx * 0.1 + (Rt.x - L.x) * a * 0.3,
+      peak.y + H.ry * 0.15,
+    );
+    ctx.quadraticCurveTo(
+      peak.x + H.rx * 0.35,
+      peak.y + H.ry * (0.05 + a * 0.3),
+      tip.x - H.rx * (0.45 - b * 0.3),
+      tip.y - H.ry * 0.12,
+    );
     ctx.lineWidth = H.R * w;
     ctx.stroke();
   }
-  ctx.fillStyle = rad(ctx, peak.x - H.rx * 0.25, peak.y + H.ry * 0.05, 0, H.R * 0.5, [[0, "rgba(255,255,255,0.32)"], [1, "rgba(255,255,255,0)"]]);
+  ctx.fillStyle = rad(
+    ctx,
+    peak.x - H.rx * 0.25,
+    peak.y + H.ry * 0.05,
+    0,
+    H.R * 0.5,
+    [
+      [0, "rgba(255,255,255,0.32)"],
+      [1, "rgba(255,255,255,0)"],
+    ],
+  );
   ctx.fill(bag);
   ctx.restore();
 
@@ -406,7 +535,9 @@ function partyHat(ctx: Ctx, H: Head, simple: boolean) {
   const rim: P3[] = [];
   for (let i = 0; i <= 48; i++) {
     const a = (i / 48) * Math.PI * 2;
-    rim.push(proj(H, [0.16 + baseR * Math.sin(a), baseY + 0.06, baseR * Math.cos(a)]));
+    rim.push(
+      proj(H, [0.16 + baseR * Math.sin(a), baseY + 0.06, baseR * Math.cos(a)]),
+    );
   }
   const left = rim.reduce((m, q) => (q.x < m.x ? q : m));
   const right = rim.reduce((m, q) => (q.x > m.x ? q : m));
@@ -416,19 +547,47 @@ function partyHat(ctx: Ctx, H: Head, simple: boolean) {
 
   const cone = new Path2D();
   cone.moveTo(left.x, left.y);
-  cone.quadraticCurveTo((left.x + apex.x) / 2 - H.rx * 0.06, (left.y + apex.y) / 2, apex.x - H.R * 0.05, apex.y + H.R * 0.06);
-  cone.quadraticCurveTo(apex.x, apex.y - H.R * 0.03, apex.x + H.R * 0.05, apex.y + H.R * 0.06);
-  cone.quadraticCurveTo((right.x + apex.x) / 2 + H.rx * 0.06, (right.y + apex.y) / 2, right.x, right.y);
-  for (let i = front.length - 1; i >= 0; i--) cone.lineTo(front[i].x, front[i].y);
+  cone.quadraticCurveTo(
+    (left.x + apex.x) / 2 - H.rx * 0.06,
+    (left.y + apex.y) / 2,
+    apex.x - H.R * 0.05,
+    apex.y + H.R * 0.06,
+  );
+  cone.quadraticCurveTo(
+    apex.x,
+    apex.y - H.R * 0.03,
+    apex.x + H.R * 0.05,
+    apex.y + H.R * 0.06,
+  );
+  cone.quadraticCurveTo(
+    (right.x + apex.x) / 2 + H.rx * 0.06,
+    (right.y + apex.y) / 2,
+    right.x,
+    right.y,
+  );
+  for (let i = front.length - 1; i >= 0; i--)
+    cone.lineTo(front[i].x, front[i].y);
   cone.closePath();
-  ctx.fillStyle = lin(ctx, left.x, apex.y, right.x, left.y, [[0, "#FF9BD0"], [0.5, "#F15BAE"], [1, "#C2187A"]]);
+  ctx.fillStyle = lin(ctx, left.x, apex.y, right.x, left.y, [
+    [0, "#FF9BD0"],
+    [0.5, "#F15BAE"],
+    [1, "#C2187A"],
+  ]);
   ctx.fill(cone);
 
   ctx.save();
   ctx.clip(cone);
   if (!simple) {
     ctx.fillStyle = "rgba(255,255,255,0.92)";
-    const dots = [[0.25, -0.35], [0.3, 0.3], [0.55, -0.05], [0.72, 0.28], [0.8, -0.3], [0.45, 0.6], [0.48, -0.65]];
+    const dots = [
+      [0.25, -0.35],
+      [0.3, 0.3],
+      [0.55, -0.05],
+      [0.72, 0.28],
+      [0.8, -0.3],
+      [0.45, 0.6],
+      [0.48, -0.65],
+    ];
     for (const [t, u] of dots) {
       const bx = left.x + (right.x - left.x) * (0.5 + u * 0.5);
       const by = left.y + (right.y - left.y) * (0.5 + u * 0.5);
@@ -440,7 +599,11 @@ function partyHat(ctx: Ctx, H: Head, simple: boolean) {
       ctx.fill();
     }
   }
-  ctx.fillStyle = lin(ctx, left.x, 0, right.x, 0, [[0, "rgba(255,255,255,0.28)"], [0.35, "rgba(255,255,255,0)"], [1, "rgba(80,0,40,0.18)"]]);
+  ctx.fillStyle = lin(ctx, left.x, 0, right.x, 0, [
+    [0, "rgba(255,255,255,0.28)"],
+    [0.35, "rgba(255,255,255,0)"],
+    [1, "rgba(80,0,40,0.18)"],
+  ]);
   ctx.fill(cone);
   ctx.restore();
 
@@ -474,29 +637,53 @@ function crownPart(ctx: Ctx, H: Head, side: number, simple: boolean) {
     const f = phase - Math.floor(phase);
     const spike = Math.pow(Math.max(0, 1 - Math.abs(f - 0.5) * 2), 1.6);
     const sp = surf(yt, lon, s);
-    const tt = proj(H, [sp[0] * (1 - 0.08 * spike), yt + spikeH * spike, sp[2] * (1 - 0.08 * spike)]);
+    const tt = proj(H, [
+      sp[0] * (1 - 0.08 * spike),
+      yt + spikeH * spike,
+      sp[2] * (1 - 0.08 * spike),
+    ]);
     seg.push({ b, tt, z: b.z });
   }
   const keep = seg.filter((q) => (side > 0 ? q.z >= 0 : q.z < 0.02));
   if (keep.length < 2) return;
   keep.sort((a, b) => a.b.x - b.b.x);
   const shape = new Path2D();
-  keep.forEach((q, i) => (i ? shape.lineTo(q.tt.x, q.tt.y) : shape.moveTo(q.tt.x, q.tt.y)));
-  for (let i = keep.length - 1; i >= 0; i--) shape.lineTo(keep[i].b.x, keep[i].b.y);
+  keep.forEach((q, i) => {
+    if (i) shape.lineTo(q.tt.x, q.tt.y);
+    else shape.moveTo(q.tt.x, q.tt.y);
+  });
+  for (let i = keep.length - 1; i >= 0; i--)
+    shape.lineTo(keep[i].b.x, keep[i].b.y);
   shape.closePath();
 
   const dark = side < 0;
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 1.05, 0, -H.ry * 0.45, dark
-    ? [[0, "#C98A12"], [1, "#8A5A06"]]
-    : [[0, "#FFE58A"], [0.5, "#FBBF24"], [1, "#D08A0B"]]);
+  ctx.fillStyle = lin(
+    ctx,
+    0,
+    -H.ry * 1.05,
+    0,
+    -H.ry * 0.45,
+    dark
+      ? [
+          [0, "#C98A12"],
+          [1, "#8A5A06"],
+        ]
+      : [
+          [0, "#FFE58A"],
+          [0.5, "#FBBF24"],
+          [1, "#D08A0B"],
+        ],
+  );
   ctx.fill(shape);
   if (dark) return;
 
   ctx.save();
   ctx.clip(shape);
   ctx.fillStyle = lin(ctx, -H.rx, 0, H.rx, 0, [
-    [0, "rgba(120,70,0,0.25)"], [0.45, "rgba(255,255,255,0)"],
-    [0.62, "rgba(255,255,255,0.35)"], [1, "rgba(120,70,0,0.25)"],
+    [0, "rgba(120,70,0,0.25)"],
+    [0.45, "rgba(255,255,255,0)"],
+    [0.62, "rgba(255,255,255,0.35)"],
+    [1, "rgba(120,70,0,0.25)"],
   ]);
   ctx.fill(shape);
   ctx.restore();
@@ -512,15 +699,32 @@ function crownPart(ctx: Ctx, H: Head, side: number, simple: boolean) {
     const r = H.R * 0.055;
     ctx.beginPath();
     ctx.arc(tipP.x, tipP.y - r * 0.5, r, 0, Math.PI * 2);
-    ctx.fillStyle = rad(ctx, tipP.x - r * 0.3, tipP.y - r, 0, r * 1.2, [[0, "#FFF6CC"], [1, "#E0A21A"]]);
+    ctx.fillStyle = rad(ctx, tipP.x - r * 0.3, tipP.y - r, 0, r * 1.2, [
+      [0, "#FFF6CC"],
+      [1, "#E0A21A"],
+    ]);
     ctx.fill();
     const gr = H.R * 0.075;
     ctx.beginPath();
-    ctx.ellipse(mid.x, mid.y, gr * Math.max(0.35, mid.z), gr, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      mid.x,
+      mid.y,
+      gr * Math.max(0.35, mid.z),
+      gr,
+      0,
+      0,
+      Math.PI * 2,
+    );
     ctx.fillStyle = gems[k % gems.length];
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(mid.x - gr * 0.25 * mid.z, mid.y - gr * 0.35, gr * 0.28, 0, Math.PI * 2);
+    ctx.arc(
+      mid.x - gr * 0.25 * mid.z,
+      mid.y - gr * 0.35,
+      gr * 0.28,
+      0,
+      Math.PI * 2,
+    );
     ctx.fillStyle = "rgba(255,255,255,0.75)";
     ctx.fill();
   }
@@ -548,21 +752,29 @@ function witchBrim(H: Head): P3[] {
     const a = -Math.PI + (i / 120) * 2 * Math.PI;
     const wob = 1 + 0.035 * Math.sin(a * 3 + 0.6);
     const droop = -0.1 * Math.pow(Math.abs(Math.sin(a)), 2); // the edges droop a little
-    pts.push(proj(H, [rr * wob * Math.sin(a), y + droop, rr * wob * Math.cos(a)]));
+    pts.push(
+      proj(H, [rr * wob * Math.sin(a), y + droop, rr * wob * Math.cos(a)]),
+    );
   }
   return pts;
 }
 
 function closedPath(pts: Pt[]): Path2D {
   const p = new Path2D();
-  pts.forEach((q, i) => (i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y)));
+  pts.forEach((q, i) => {
+    if (i) p.lineTo(q.x, q.y);
+    else p.moveTo(q.x, q.y);
+  });
   p.closePath();
   return p;
 }
 
 /** The whole brim, behind the head; front() paints its front half again. */
 function witchHatBack(ctx: Ctx, H: Head) {
-  ctx.fillStyle = lin(ctx, 0, -H.ry, 0, -H.ry * 0.4, [[0, "#2A0A4F"], [1, "#3B0F6B"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.ry, 0, -H.ry * 0.4, [
+    [0, "#2A0A4F"],
+    [1, "#3B0F6B"],
+  ]);
   ctx.fill(closedPath(witchBrim(H)));
 }
 
@@ -578,7 +790,10 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   fillAll(ctx, H);
   ctx.restore();
 
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.9, 0, -H.ry * 0.3, [[0, "#5B21B6"], [1, "#3B0764"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.9, 0, -H.ry * 0.3, [
+    [0, "#5B21B6"],
+    [1, "#3B0764"],
+  ]);
   ctx.fill(brim);
   if (fr.length > 1) {
     polyline(ctx, fr);
@@ -595,28 +810,69 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   const br = proj(H, [baseR, by, 0]);
   const c = proj(H, [0, by, 0]);
   const lean = 0.1 + H.physDx * 0.15;
-  const top = { x: c.x + H.rx * 0.18 + Math.sin(lean) * H.ry * 0.3, y: c.y - H.ry * 1.25 };
-  const tip = { x: top.x + H.rx * (0.45 + H.physDx * 0.25), y: top.y + H.ry * (0.22 + H.physDy * 0.1) };
-  const capFront = frontArc(H, by, baseR / ringR(by)).filter((q) => q.x >= bl.x - 1 && q.x <= br.x + 1);
+  const top = {
+    x: c.x + H.rx * 0.18 + Math.sin(lean) * H.ry * 0.3,
+    y: c.y - H.ry * 1.25,
+  };
+  const tip = {
+    x: top.x + H.rx * (0.45 + H.physDx * 0.25),
+    y: top.y + H.ry * (0.22 + H.physDy * 0.1),
+  };
+  const capFront = frontArc(H, by, baseR / ringR(by)).filter(
+    (q) => q.x >= bl.x - 1 && q.x <= br.x + 1,
+  );
   const cone = new Path2D();
   cone.moveTo(bl.x, bl.y);
-  cone.bezierCurveTo(bl.x + H.rx * 0.12, bl.y - H.ry * 0.5, top.x - H.rx * 0.28, top.y + H.ry * 0.25, top.x - H.rx * 0.02, top.y - H.ry * 0.02);
+  cone.bezierCurveTo(
+    bl.x + H.rx * 0.12,
+    bl.y - H.ry * 0.5,
+    top.x - H.rx * 0.28,
+    top.y + H.ry * 0.25,
+    top.x - H.rx * 0.02,
+    top.y - H.ry * 0.02,
+  );
   cone.quadraticCurveTo(top.x + H.rx * 0.25, top.y - H.ry * 0.08, tip.x, tip.y);
-  cone.quadraticCurveTo(top.x + H.rx * 0.22, top.y + H.ry * 0.08, top.x + H.rx * 0.14, top.y + H.ry * 0.22);
-  cone.bezierCurveTo(br.x - H.rx * 0.18, c.y - H.ry * 0.45, br.x - H.rx * 0.02, br.y - H.ry * 0.2, br.x, br.y);
-  for (let i = capFront.length - 1; i >= 0; i--) cone.lineTo(capFront[i].x, capFront[i].y);
+  cone.quadraticCurveTo(
+    top.x + H.rx * 0.22,
+    top.y + H.ry * 0.08,
+    top.x + H.rx * 0.14,
+    top.y + H.ry * 0.22,
+  );
+  cone.bezierCurveTo(
+    br.x - H.rx * 0.18,
+    c.y - H.ry * 0.45,
+    br.x - H.rx * 0.02,
+    br.y - H.ry * 0.2,
+    br.x,
+    br.y,
+  );
+  for (let i = capFront.length - 1; i >= 0; i--)
+    cone.lineTo(capFront[i].x, capFront[i].y);
   cone.closePath();
-  ctx.fillStyle = lin(ctx, bl.x, top.y, br.x, bl.y, [[0, "#7C3AED"], [0.55, "#4C1D95"], [1, "#2E1065"]]);
+  ctx.fillStyle = lin(ctx, bl.x, top.y, br.x, bl.y, [
+    [0, "#7C3AED"],
+    [0.55, "#4C1D95"],
+    [1, "#2E1065"],
+  ]);
   ctx.fill(cone);
 
   ctx.save();
   ctx.clip(cone);
-  ctx.fillStyle = lin(ctx, bl.x, 0, br.x, 0, [[0, "rgba(255,255,255,0.22)"], [0.4, "rgba(255,255,255,0)"], [1, "rgba(0,0,0,0.15)"]]);
+  ctx.fillStyle = lin(ctx, bl.x, 0, br.x, 0, [
+    [0, "rgba(255,255,255,0.22)"],
+    [0.4, "rgba(255,255,255,0)"],
+    [1, "rgba(0,0,0,0.15)"],
+  ]);
   ctx.fill(cone);
   // crease where the tip bends
   ctx.beginPath();
   ctx.moveTo(top.x - H.rx * 0.05, top.y + H.ry * 0.05);
-  ctx.quadraticCurveTo(top.x + H.rx * 0.1, top.y + H.ry * 0.12, top.x + H.rx * 0.2, top.y + H.ry * 0.06);
+  ctx.quadraticCurveTo(
+    top.x + H.rx * 0.1,
+    top.y + H.ry * 0.12,
+    top.x + H.rx * 0.2,
+    top.y + H.ry * 0.06,
+  );
   ctx.strokeStyle = "rgba(20,0,40,0.35)";
   ctx.lineWidth = H.R * 0.05;
   ctx.lineCap = "round";
@@ -626,7 +882,12 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   const lift = H.ry * 0.11;
   ctx.beginPath();
   ctx.moveTo(bl.x - 2, bl.y - lift);
-  ctx.quadraticCurveTo(fc.x, 2 * (fc.y - lift) - (bl.y + br.y) / 2, br.x + 2, br.y - lift);
+  ctx.quadraticCurveTo(
+    fc.x,
+    2 * (fc.y - lift) - (bl.y + br.y) / 2,
+    br.x + 2,
+    br.y - lift,
+  );
   ctx.strokeStyle = "#F97316";
   ctx.lineWidth = H.ry * 0.17;
   ctx.lineCap = "butt";
@@ -641,7 +902,14 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   roundRect(ctx, -bw / 2, -bh / 2, bw, bh, bh * 0.25);
   ctx.fillStyle = "#FCD34D";
   ctx.fill();
-  roundRect(ctx, -bw / 2 + bw * 0.24, -bh / 2 + bh * 0.28, bw * 0.52, bh * 0.44, bh * 0.1);
+  roundRect(
+    ctx,
+    -bw / 2 + bw * 0.24,
+    -bh / 2 + bh * 0.28,
+    bw * 0.52,
+    bh * 0.44,
+    bh * 0.1,
+  );
   ctx.fillStyle = "#C2410C";
   ctx.fill();
   ctx.restore();
@@ -661,7 +929,12 @@ function sunglasses(ctx: Ctx, H: Head, body: Path2D) {
   if (l.visible && r.visible) {
     ctx.beginPath();
     ctx.moveTo(l.x + (w / 2) * l.fx * 0.9, l.y - h * 0.18);
-    ctx.quadraticCurveTo((l.x + r.x) / 2, (l.y + r.y) / 2 - h * 0.42, r.x - (w / 2) * r.fx * 0.9, r.y - h * 0.18);
+    ctx.quadraticCurveTo(
+      (l.x + r.x) / 2,
+      (l.y + r.y) / 2 - h * 0.42,
+      r.x - (w / 2) * r.fx * 0.9,
+      r.y - h * 0.18,
+    );
     ctx.lineWidth = H.R * 0.07;
     ctx.stroke();
   }
@@ -669,7 +942,7 @@ function sunglasses(ctx: Ctx, H: Head, body: Path2D) {
   for (const e of eyes) {
     if (!e.visible) continue;
     ctx.beginPath();
-    ctx.moveTo(e.x + (e.sd * w) / 2 * e.fx, e.y - h * 0.2);
+    ctx.moveTo(e.x + ((e.sd * w) / 2) * e.fx, e.y - h * 0.2);
     ctx.lineTo(e.sd * H.rx * 1.05, e.y - h * 0.35);
     ctx.stroke();
   }
@@ -705,7 +978,12 @@ function roundGlasses(ctx: Ctx, H: Head, body: Path2D) {
   if (l.visible && r.visible) {
     ctx.beginPath();
     ctx.moveTo(l.x + (d / 2) * l.fx, l.y - d * 0.08);
-    ctx.quadraticCurveTo((l.x + r.x) / 2, (l.y + r.y) / 2 - d * 0.3, r.x - (d / 2) * r.fx, r.y - d * 0.08);
+    ctx.quadraticCurveTo(
+      (l.x + r.x) / 2,
+      (l.y + r.y) / 2 - d * 0.3,
+      r.x - (d / 2) * r.fx,
+      r.y - d * 0.08,
+    );
     ctx.lineWidth = H.R * 0.055;
     ctx.stroke();
   }
@@ -713,7 +991,7 @@ function roundGlasses(ctx: Ctx, H: Head, body: Path2D) {
   for (const e of eyes) {
     if (!e.visible) continue;
     ctx.beginPath();
-    ctx.moveTo(e.x + (e.sd * d) / 2 * e.fx, e.y - d * 0.1);
+    ctx.moveTo(e.x + ((e.sd * d) / 2) * e.fx, e.y - d * 0.1);
     ctx.lineTo(e.sd * H.rx * 1.05, e.y - d * 0.25);
     ctx.stroke();
   }
@@ -749,13 +1027,19 @@ function scarf(ctx: Ctx, H: Head) {
   const bot = frontArc(H, y1, s);
   if (top.length === 0 || bot.length === 0) return;
   const band = new Path2D();
-  top.forEach((q, i) => (i ? band.lineTo(q.x, q.y) : band.moveTo(q.x, q.y)));
+  top.forEach((q, i) => {
+    if (i) band.lineTo(q.x, q.y);
+    else band.moveTo(q.x, q.y);
+  });
   for (let i = bot.length - 1; i >= 0; i--) band.lineTo(bot[i].x, bot[i].y);
   band.closePath();
 
   ctx.save();
   ctx.clip(bodyOutline(H.rx * s, H.ry * s));
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.2, 0, H.ry * 0.7, [[0, "#F87171"], [1, "#B91C1C"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.2, 0, H.ry * 0.7, [
+    [0, "#F87171"],
+    [1, "#B91C1C"],
+  ]);
   ctx.fill(band);
   ctx.save();
   ctx.clip(band);
@@ -772,7 +1056,10 @@ function scarf(ctx: Ctx, H: Head) {
     ctx.stroke();
   }
   ctx.restore();
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.5, 0, H.ry * 0.3, [[0, "rgba(255,255,255,0.18)"], [1, "rgba(0,0,0,0.1)"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.5, 0, H.ry * 0.3, [
+    [0, "rgba(255,255,255,0.18)"],
+    [1, "rgba(0,0,0,0.1)"],
+  ]);
   ctx.fill(band);
   ctx.restore();
 
@@ -782,16 +1069,35 @@ function scarf(ctx: Ctx, H: Head) {
   const sw = H.physDx * H.rx * 0.12;
   const end = new Path2D();
   end.moveTo(k.x - H.R * 0.16, k.y);
-  end.quadraticCurveTo(k.x - H.R * 0.24 + sw, k.y + H.ry * 0.35, k.x - H.R * 0.2 + sw * 1.4, k.y + H.ry * 0.62);
+  end.quadraticCurveTo(
+    k.x - H.R * 0.24 + sw,
+    k.y + H.ry * 0.35,
+    k.x - H.R * 0.2 + sw * 1.4,
+    k.y + H.ry * 0.62,
+  );
   end.lineTo(k.x + H.R * 0.06 + sw * 1.4, k.y + H.ry * 0.6);
-  end.quadraticCurveTo(k.x + H.R * 0.02 + sw, k.y + H.ry * 0.3, k.x + H.R * 0.12, k.y);
+  end.quadraticCurveTo(
+    k.x + H.R * 0.02 + sw,
+    k.y + H.ry * 0.3,
+    k.x + H.R * 0.12,
+    k.y,
+  );
   end.closePath();
-  ctx.fillStyle = lin(ctx, 0, k.y, 0, k.y + H.ry * 0.6, [[0, "#EF4444"], [1, "#B91C1C"]]);
+  ctx.fillStyle = lin(ctx, 0, k.y, 0, k.y + H.ry * 0.6, [
+    [0, "#EF4444"],
+    [1, "#B91C1C"],
+  ]);
   ctx.fill(end);
   ctx.save();
   ctx.clip(end);
   ctx.fillStyle = "rgba(255,255,255,0.85)";
-  for (const t of [0.35, 0.7]) ctx.fillRect(k.x - H.R * 0.4 + sw, k.y + H.ry * 0.62 * t, H.R * 0.8, H.R * 0.07);
+  for (const t of [0.35, 0.7])
+    ctx.fillRect(
+      k.x - H.R * 0.4 + sw,
+      k.y + H.ry * 0.62 * t,
+      H.R * 0.8,
+      H.R * 0.07,
+    );
   ctx.restore();
   // fringe
   ctx.strokeStyle = "#DC2626";
@@ -807,7 +1113,10 @@ function scarf(ctx: Ctx, H: Head) {
   // knot
   ctx.beginPath();
   ctx.ellipse(k.x, k.y, H.R * 0.17, H.R * 0.14, 0.2, 0, Math.PI * 2);
-  ctx.fillStyle = rad(ctx, k.x - H.R * 0.05, k.y - H.R * 0.05, 0, H.R * 0.2, [[0, "#F87171"], [1, "#B91C1C"]]);
+  ctx.fillStyle = rad(ctx, k.x - H.R * 0.05, k.y - H.R * 0.05, 0, H.R * 0.2, [
+    [0, "#F87171"],
+    [1, "#B91C1C"],
+  ]);
   ctx.fill();
 }
 
@@ -832,7 +1141,10 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
       ctx.strokeStyle = `rgba(150,50,0,${0.22 * zz})`;
       ctx.lineWidth = H.R * 0.12;
       ctx.stroke();
-      polyline(ctx, pts.map((q) => ({ x: q.x + H.R * 0.07, y: q.y })));
+      polyline(
+        ctx,
+        pts.map((q) => ({ x: q.x + H.R * 0.07, y: q.y })),
+      );
       ctx.strokeStyle = `rgba(255,220,170,${0.18 * zz})`;
       ctx.lineWidth = H.R * 0.04;
       ctx.stroke();
@@ -843,11 +1155,24 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   // stem
   ctx.beginPath();
   ctx.moveTo(t.x - H.R * 0.09, t.y + H.R * 0.04);
-  ctx.quadraticCurveTo(t.x - H.R * 0.08, t.y - H.R * 0.22, t.x + H.R * 0.08, t.y - H.R * 0.3);
+  ctx.quadraticCurveTo(
+    t.x - H.R * 0.08,
+    t.y - H.R * 0.22,
+    t.x + H.R * 0.08,
+    t.y - H.R * 0.3,
+  );
   ctx.lineTo(t.x + H.R * 0.13, t.y - H.R * 0.22);
-  ctx.quadraticCurveTo(t.x + H.R * 0.04, t.y - H.R * 0.15, t.x + H.R * 0.08, t.y + H.R * 0.04);
+  ctx.quadraticCurveTo(
+    t.x + H.R * 0.04,
+    t.y - H.R * 0.15,
+    t.x + H.R * 0.08,
+    t.y + H.R * 0.04,
+  );
   ctx.closePath();
-  ctx.fillStyle = lin(ctx, t.x - H.R * 0.1, 0, t.x + H.R * 0.1, 0, [[0, "#65A30D"], [1, "#3F6212"]]);
+  ctx.fillStyle = lin(ctx, t.x - H.R * 0.1, 0, t.x + H.R * 0.1, 0, [
+    [0, "#65A30D"],
+    [1, "#3F6212"],
+  ]);
   ctx.fill();
   // leaf
   ctx.save();
@@ -857,7 +1182,10 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   ctx.moveTo(0, 0);
   ctx.quadraticCurveTo(-H.R * 0.18, -H.R * 0.2, -H.R * 0.38, -H.R * 0.02);
   ctx.quadraticCurveTo(-H.R * 0.18, H.R * 0.1, 0, 0);
-  ctx.fillStyle = lin(ctx, 0, -H.R * 0.15, -H.R * 0.3, 0, [[0, "#84CC16"], [1, "#4D7C0F"]]);
+  ctx.fillStyle = lin(ctx, 0, -H.R * 0.15, -H.R * 0.3, 0, [
+    [0, "#84CC16"],
+    [1, "#4D7C0F"],
+  ]);
   ctx.fill();
   ctx.beginPath();
   ctx.moveTo(-H.R * 0.02, -H.R * 0.01);
@@ -871,7 +1199,14 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   // curly tendril
   ctx.beginPath();
   ctx.moveTo(t.x + H.R * 0.1, t.y - H.R * 0.12);
-  ctx.bezierCurveTo(t.x + H.R * 0.3, t.y - H.R * 0.25, t.x + H.R * 0.35, t.y - H.R * 0.02, t.x + H.R * 0.22, t.y - H.R * 0.06);
+  ctx.bezierCurveTo(
+    t.x + H.R * 0.3,
+    t.y - H.R * 0.25,
+    t.x + H.R * 0.35,
+    t.y - H.R * 0.02,
+    t.x + H.R * 0.22,
+    t.y - H.R * 0.06,
+  );
   ctx.strokeStyle = "#4D7C0F";
   ctx.lineWidth = H.R * 0.03;
   ctx.lineCap = "round";
@@ -892,9 +1227,19 @@ function bow(ctx: Ctx, H: Head) {
   for (const sd of [-1, 1]) {
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(sd * s * 0.6, -s * 0.85, sd * s * 1.35, -s * 0.55, sd * s * 1.15, 0);
+    ctx.bezierCurveTo(
+      sd * s * 0.6,
+      -s * 0.85,
+      sd * s * 1.35,
+      -s * 0.55,
+      sd * s * 1.15,
+      0,
+    );
     ctx.bezierCurveTo(sd * s * 1.35, s * 0.55, sd * s * 0.6, s * 0.85, 0, 0);
-    ctx.fillStyle = lin(ctx, 0, -s, 0, s, [[0, "#FF8CC6"], [1, "#DB2777"]]);
+    ctx.fillStyle = lin(ctx, 0, -s, 0, s, [
+      [0, "#FF8CC6"],
+      [1, "#DB2777"],
+    ]);
     ctx.fill();
     ctx.beginPath();
     ctx.moveTo(sd * s * 0.25, -s * 0.05);
@@ -906,7 +1251,10 @@ function bow(ctx: Ctx, H: Head) {
   }
   ctx.beginPath();
   ctx.ellipse(0, 0, s * 0.24, s * 0.3, 0, 0, Math.PI * 2);
-  ctx.fillStyle = rad(ctx, -s * 0.06, -s * 0.1, 0, s * 0.35, [[0, "#FFB3D9"], [1, "#C2185B"]]);
+  ctx.fillStyle = rad(ctx, -s * 0.06, -s * 0.1, 0, s * 0.35, [
+    [0, "#FFB3D9"],
+    [1, "#C2185B"],
+  ]);
   ctx.fill();
   ctx.restore();
 }
@@ -931,7 +1279,15 @@ function bunnyEars(ctx: Ctx, H: Head) {
     ctx.lineWidth = 0.8;
     ctx.stroke();
     ctx.beginPath();
-    ctx.ellipse(0, -earH / 2 + R * 0.1 + earH * 0.325, hw * 0.5, earH * 0.325, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      0,
+      -earH / 2 + R * 0.1 + earH * 0.325,
+      hw * 0.5,
+      earH * 0.325,
+      0,
+      0,
+      Math.PI * 2,
+    );
     ctx.fillStyle = "rgba(252,165,165,0.7)";
     ctx.fill();
     ctx.restore();
@@ -976,8 +1332,20 @@ function withLayer(ctx: Ctx, alpha: number, fn: (c: Ctx) => void) {
 }
 
 /** Glasses, bow, scarf and pumpkin are on the face: behind the head once it has turned away. */
-const ON_FACE: ReadonlySet<Outfit> = new Set(["sunglasses", "roundGlasses", "bow", "scarf", "pumpkin"]);
-const HATS: ReadonlySet<Outfit> = new Set(["beanie", "santaHat", "partyHat", "crown", "witchHat"]);
+const ON_FACE: ReadonlySet<Outfit> = new Set([
+  "sunglasses",
+  "roundGlasses",
+  "bow",
+  "scarf",
+  "pumpkin",
+]);
+const HATS: ReadonlySet<Outfit> = new Set([
+  "beanie",
+  "santaHat",
+  "partyHat",
+  "crown",
+  "witchHat",
+]);
 
 export interface OutfitState {
   /** 0 = gone, 1 = fully on. Animated by the engine. */
@@ -990,14 +1358,31 @@ function faceTurnedAway(H: Head): boolean {
   return proj(H, [0, 0, 1]).z < 0;
 }
 
-function drawFace(ctx: Ctx, outfit: Outfit, H: Head, body: Path2D, simple: boolean) {
+function drawFace(
+  ctx: Ctx,
+  outfit: Outfit,
+  H: Head,
+  body: Path2D,
+  simple: boolean,
+) {
   switch (outfit) {
-    case "sunglasses": sunglasses(ctx, H, body); break;
-    case "roundGlasses": roundGlasses(ctx, H, body); break;
-    case "scarf": scarf(ctx, H); break;
-    case "pumpkin": pumpkin(ctx, H, body, simple); break;
-    case "bow": bow(ctx, H); break;
-    default: break;
+    case "sunglasses":
+      sunglasses(ctx, H, body);
+      break;
+    case "roundGlasses":
+      roundGlasses(ctx, H, body);
+      break;
+    case "scarf":
+      scarf(ctx, H);
+      break;
+    case "pumpkin":
+      pumpkin(ctx, H, body, simple);
+      break;
+    case "bow":
+      bow(ctx, H);
+      break;
+    default:
+      break;
   }
 }
 
@@ -1010,7 +1395,12 @@ function layerAlpha(st: OutfitState): number {
  * The parts behind Mochi's body. `ctx` is in body space (translated to the body
  * centre, tilted and squashed exactly like the body).
  */
-export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState) {
+export function drawOutfitBehind(
+  ctx: Ctx,
+  outfit: Outfit,
+  H: Head,
+  st: OutfitState,
+) {
   if (outfit === "none") return;
   const alpha = layerAlpha(st);
   if (alpha <= 0.005) return;
@@ -1018,7 +1408,8 @@ export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSt
   const body = bodyOutline(H.rx, H.ry);
 
   if (ON_FACE.has(outfit)) {
-    if (faceTurnedAway(H)) withLayer(ctx, alpha, (l) => drawFace(l, outfit, H, body, simple));
+    if (faceTurnedAway(H))
+      withLayer(ctx, alpha, (l) => drawFace(l, outfit, H, body, simple));
     return;
   }
   const posP = Ease.back(st.presence);
@@ -1035,7 +1426,12 @@ export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSt
 }
 
 /** The parts in front of Mochi, drawn after the body and the eyes. */
-export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState) {
+export function drawOutfitFront(
+  ctx: Ctx,
+  outfit: Outfit,
+  H: Head,
+  st: OutfitState,
+) {
   if (outfit === "none" || outfit === "bunnyEars") return;
   if (ON_FACE.has(outfit) && faceTurnedAway(H)) return;
   const alpha = layerAlpha(st);
@@ -1060,12 +1456,23 @@ export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSta
   }
   withLayer(ctx, alpha, (l) => {
     switch (outfit) {
-      case "beanie": beanie(l, H, body, simple); break;
-      case "santaHat": santaHat(l, H, body); break;
-      case "partyHat": partyHat(l, H, simple); break;
-      case "crown": crownFront(l, H, body, simple); break;
-      case "witchHat": witchHatFront(l, H, body); break;
-      default: drawFace(l, outfit, H, body, simple);
+      case "beanie":
+        beanie(l, H, body, simple);
+        break;
+      case "santaHat":
+        santaHat(l, H, body);
+        break;
+      case "partyHat":
+        partyHat(l, H, simple);
+        break;
+      case "crown":
+        crownFront(l, H, body, simple);
+        break;
+      case "witchHat":
+        witchHatFront(l, H, body);
+        break;
+      default:
+        drawFace(l, outfit, H, body, simple);
     }
   });
   ctx.restore();
@@ -1086,12 +1493,25 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
   ctx.translate(cx, cy);
   drawOutfitBehind(ctx, outfit, H, st);
   const body = bodyOutline(H.rx, H.ry);
-  const [top, bottom] = outfit === "pumpkin" ? PUMPKIN_BODY : ["rgb(237,237,239)", "rgb(196,197,202)"];
-  ctx.fillStyle = lin(ctx, H.rx * 0.7, -H.ry * 0.85, -H.rx * 0.8, H.ry * 0.9, [[0, top], [1, bottom]]);
+  const [top, bottom] =
+    outfit === "pumpkin"
+      ? PUMPKIN_BODY
+      : ["rgb(237,237,239)", "rgb(196,197,202)"];
+  ctx.fillStyle = lin(ctx, H.rx * 0.7, -H.ry * 0.85, -H.rx * 0.8, H.ry * 0.9, [
+    [0, top],
+    [1, bottom],
+  ]);
   ctx.fill(body);
-  ctx.fillStyle = rad(ctx, 0, 0, R * 0.15, R * 1.25, [[0, "rgba(0,0,0,0)"], [0.6, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0.2)"]]);
+  ctx.fillStyle = rad(ctx, 0, 0, R * 0.15, R * 1.25, [
+    [0, "rgba(0,0,0,0)"],
+    [0.6, "rgba(0,0,0,0)"],
+    [1, "rgba(0,0,0,0.2)"],
+  ]);
   ctx.fill(body);
-  ctx.fillStyle = rad(ctx, H.rx * 0.34, -H.ry * 0.46, 0, R * 0.42, [[0, "rgba(255,255,255,0.55)"], [1, "rgba(255,255,255,0)"]]);
+  ctx.fillStyle = rad(ctx, H.rx * 0.34, -H.ry * 0.46, 0, R * 0.42, [
+    [0, "rgba(255,255,255,0.55)"],
+    [1, "rgba(255,255,255,0)"],
+  ]);
   ctx.fill(body);
   ctx.save();
   ctx.clip(body);
@@ -1115,7 +1535,13 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
  * One wardrobe button's picture — drawOutfitIcon on macOS. "auto" shows the
  * season's outfit with an AUTO tag, "none" a crossed-out circle.
  */
-export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelection, seasonal: Outfit, autoLabel: string) {
+export function drawWardrobeIcon(
+  ctx: Ctx,
+  size: number,
+  selection: OutfitSelection,
+  seasonal: Outfit,
+  autoLabel: string,
+) {
   ctx.clearRect(0, 0, size, size);
   if (selection === "none") {
     const r = 6.5;

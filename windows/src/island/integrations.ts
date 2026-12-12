@@ -18,7 +18,9 @@ const GITHUB = "integration_github";
 const clearTimers = new Map<string, number>();
 
 export function registerIntegrationHandlers(island: Island) {
-  void onEvent<IntegrationUpdate>("integration", (update) => handle(island, update));
+  void onEvent<IntegrationUpdate>("integration", (update) =>
+    handle(island, update),
+  );
   void onEvent<GitHubEvent[]>("github-alerts", handleGitHubAlerts);
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
@@ -68,8 +70,11 @@ export async function refreshConfigured() {
       case "hooks":
         // Without an answer from Rust (a plain browser), the Claude Code pill
         // falls back to what the settings say about its hooks.
-        configured = hooks?.[def.id] ??
-          (def.id === "integration_claude" ? State.settings.hooksInstalled : false);
+        configured =
+          hooks?.[def.id] ??
+          (def.id === "integration_claude"
+            ? State.settings.hooksInstalled
+            : false);
         break;
       case "server":
         // A local model server counts once the chat is connected to it.
@@ -79,7 +84,12 @@ export async function refreshConfigured() {
         configured = true;
         break;
     }
-    const info = State.integrations[def.id] ?? { data: {}, error: null, loaded: false, configured: false };
+    const info = State.integrations[def.id] ?? {
+      data: {},
+      error: null,
+      loaded: false,
+      configured: false,
+    };
     State.integrations[def.id] = { ...info, configured };
   }
   State.notify();
@@ -96,7 +106,12 @@ export async function refreshHookPills() {
   const hooks = await Bridge.agentHooksStatus();
   if (!hooks) return;
   for (const [id, present] of Object.entries(hooks)) {
-    const info = State.integrations[id] ?? { data: {}, error: null, loaded: false, configured: false };
+    const info = State.integrations[id] ?? {
+      data: {},
+      error: null,
+      loaded: false,
+      configured: false,
+    };
     State.integrations[id] = { ...info, configured: present };
   }
   State.notify();
@@ -114,10 +129,14 @@ function handle(island: Island, update: IntegrationUpdate) {
   };
 
   const event = update.event;
-  if (event && event.success && update.id === MAIL_ID) {
+  if (event?.success && update.id === MAIL_ID) {
     // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
     const pop = () => popEvent(island, update);
-    void portao({ fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label }, pop, false).then((decisao) => {
+    void portao(
+      { fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label },
+      pop,
+      false,
+    ).then((decisao) => {
       if (decisao !== "fila") pop();
     });
   } else if (event) {

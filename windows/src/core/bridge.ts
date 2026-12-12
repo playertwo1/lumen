@@ -17,16 +17,27 @@ import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
-  ConfirmProposalInput, CreateTaskInput, TasksSnapshot, TodoItem, TodoProposal,
-  TodoShortcutSettings, ToggleDoneOutcome, UpdateTaskInput,
+  ConfirmProposalInput,
+  CreateTaskInput,
+  TasksSnapshot,
+  TodoItem,
+  TodoProposal,
+  TodoShortcutSettings,
+  ToggleDoneOutcome,
+  UpdateTaskInput,
 } from "./tasks";
 import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
 
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-const IS_SYNTHETIC = typeof window !== "undefined" && window.location?.protocol === "coucou-synthetic:";
+const IS_SYNTHETIC =
+  typeof window !== "undefined" &&
+  window.location?.protocol === "coucou-synthetic:";
 
-export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+export async function call<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
   if (!IS_TAURI) return null;
   try {
     return await invoke<T>(cmd, args);
@@ -39,7 +50,13 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
 export interface BootInfo {
   settings: Settings;
   /** Logical screen rect of the monitor the island lives on. */
-  screen: { x: number; y: number; width: number; height: number; scale: number };
+  screen: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    scale: number;
+  };
   version: string;
   hookPath: string;
   /** False where the OS has no global cursor (Wayland): see Island.followPageCursor. */
@@ -109,7 +126,15 @@ export interface PhoneLinkStatus {
   relayState: PhoneRelayState;
 }
 
-export type PhoneRelayState = "off" | "connecting" | "waiting" | "linked" | "accessRefused" | "unreachable" | "roomTaken" | "tooMany";
+export type PhoneRelayState =
+  | "off"
+  | "connecting"
+  | "waiting"
+  | "linked"
+  | "accessRefused"
+  | "unreachable"
+  | "roomTaken"
+  | "tooMany";
 
 /** The relay switch and address. The access key is write-only: only whether one is stored comes back. */
 export interface PhoneRelayStatus {
@@ -260,7 +285,11 @@ export interface PhoneLinkQuestion {
   requestId: string;
   sessionId: string;
   pillId: string;
-  questions: { question: string; options: { label: string; description: string }[]; multiSelect: boolean }[];
+  questions: {
+    question: string;
+    options: { label: string; description: string }[];
+    multiSelect: boolean;
+  }[];
 }
 
 export interface PhoneAnswersStatus {
@@ -280,7 +309,12 @@ export const Bridge = {
   sayFala: (text: string) => call<boolean>("voice_say_fala", { text }),
   /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
   falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
-    call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", { id, contexto, dia, agora }),
+    call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", {
+      id,
+      contexto,
+      dia,
+      agora,
+    }),
   /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
   pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),
@@ -293,19 +327,27 @@ export const Bridge = {
   ocrBegin: () => call<void>("ocr_begin"),
   ocrCopy: (text: string) => call<boolean>("ocr_copy", { text }),
   /** The system's languages as the webview sees them, for Rust's own texts (i18n.rs). */
-  setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
+  setSystemLanguages: (languages: string[]) =>
+    call<void>("set_system_languages", { languages }),
 
-  saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
+  saveSettings: (settings: Settings) =>
+    call<void>("save_settings", { settings }),
   /** The island follows the pointer from where it was grabbed (window-logical px)… */
-  islandDragStart: (grabX: number, grabY: number) => call<void>("island_drag_start", { grabX, grabY }),
+  islandDragStart: (grabX: number, grabY: number) =>
+    call<void>("island_drag_start", { grabX, grabY }),
   /** …until it is let go: it sticks to the nearest edge (saved in `islandCorner`). */
   islandDragEnd: () => call<void>("island_drag_end"),
 
   /** Shrink the window down to the invisible wake strip (hidden) or back to full. */
   /** Folds the window to `width`×`height` (the closed island) or grows it back to the panel. */
   setCollapsed: (collapsed: boolean, width?: number, height?: number) =>
-    call<void>("set_collapsed", { collapsed, width: width ?? null, height: height ?? null }),
-  setFullscreenPending: (pending: boolean) => call<void>("fullscreen_set_pending", { pending }),
+    call<void>("set_collapsed", {
+      collapsed,
+      width: width ?? null,
+      height: height ?? null,
+    }),
+  setFullscreenPending: (pending: boolean) =>
+    call<void>("fullscreen_set_pending", { pending }),
 
   /**
    * Pushes the island shape in window coordinates. Rust flips click-through from
@@ -335,7 +377,8 @@ export const Bridge = {
   openGiteaUrl: (url: string) => call<void>("open_gitea_url", { url }),
 
   /** Which of these sounds have a file of the user's own in the sounds folder. */
-  customSounds: (names: readonly string[]) => call<string[]>("custom_sounds", { names }),
+  customSounds: (names: readonly string[]) =>
+    call<string[]>("custom_sounds", { names }),
   /** The user's file for one sound, as raw bytes. */
   customSound: (name: string) => call<ArrayBuffer>("custom_sound", { name }),
   revealSoundsFolder: () => call<void>("reveal_sounds_folder"),
@@ -343,7 +386,8 @@ export const Bridge = {
   reloadSounds: () => call<void>("reload_sounds"),
 
   /** "Open terminal" → opens the folder in VS Code when `code` is on PATH. */
-  openInVSCode: (path: string | null) => call<boolean>("open_in_vscode", { path }),
+  openInVSCode: (path: string | null) =>
+    call<boolean>("open_in_vscode", { path }),
 
   /**
    * "Open terminal": the window the session runs in when Rust found it
@@ -355,7 +399,9 @@ export const Bridge = {
   /** Resume the clicked local Codex session; the synthetic app only records the chosen fixture. */
   openCodexSession: async (sessionId: string): Promise<boolean> => {
     if (IS_SYNTHETIC) {
-      const synthetic = window as unknown as { __synthetic?: { openCodexSession?: (id: string) => void } };
+      const synthetic = window as unknown as {
+        __synthetic?: { openCodexSession?: (id: string) => void };
+      };
       synthetic.__synthetic?.openCodexSession?.(sessionId);
       return true;
     }
@@ -367,14 +413,27 @@ export const Bridge = {
 
   /** The local agents which can start a terminal session. */
   launchAgents: async (): Promise<LaunchAgentStatus[]> => {
-    if (IS_SYNTHETIC) return (["claude", "codex", "antigravity", "hermes"] as const).map((agent) => ({ agent, available: true }));
+    if (IS_SYNTHETIC)
+      return (["claude", "codex", "antigravity", "hermes"] as const).map(
+        (agent) => ({ agent, available: true }),
+      );
     return (await call<LaunchAgentStatus[]>("launch_agents")) ?? [];
   },
 
   /** Starts the chosen local CLI; the synthetic app records no process launch. */
-  launchSession: async (folder: string, prompt: string, agent: LaunchAgent): Promise<LaunchResult> => {
+  launchSession: async (
+    folder: string,
+    prompt: string,
+    agent: LaunchAgent,
+  ): Promise<LaunchResult> => {
     if (IS_SYNTHETIC) return { ok: false, error: "synthetic" };
-    return (await call<LaunchResult>("launch_session", { folder, prompt, agent })) ?? { ok: false, error: "terminalStartFailed" };
+    return (
+      (await call<LaunchResult>("launch_session", {
+        folder,
+        prompt,
+        agent,
+      })) ?? { ok: false, error: "terminalStartFailed" }
+    );
   },
 
   /** A copy of the session folders for the code-delegation tool: only these are projects it may open (J11). */
@@ -384,21 +443,30 @@ export const Bridge = {
   },
 
   /** The system's folder picker, `start` open in it; null when cancelled. */
-  pickFolder: (start: string | null) => call<string | null>("pick_folder", { start }),
+  pickFolder: (start: string | null) =>
+    call<string | null>("pick_folder", { start }),
 
   /**
    * A file dropped on a session: its window comes forward and the paths are
    * pasted into it. "pasted", "copied" (on the clipboard only) or "failed".
    */
   dropIntoSession: (sessionId: string, path: string | null, paths: string[]) =>
-    call<"pasted" | "copied" | "failed">("drop_into_session", { sessionId, path, paths }),
+    call<"pasted" | "copied" | "failed">("drop_into_session", {
+      sessionId,
+      path,
+      paths,
+    }),
 
   /** The diff card's ↗: an existing file, in VS Code; never launched by its type. */
-  openFileInVSCode: (path: string) => call<boolean>("open_file_in_vscode", { path }),
+  openFileInVSCode: (path: string) =>
+    call<boolean>("open_file_in_vscode", { path }),
 
   /** Botão ↗ do notch aberto: traz à frente ou abre o app/sessão em foco. */
-  openFocusTarget: (pillId: string, sessionId: string | null, path: string | null) =>
-    call<boolean>("open_focus_target", { pillId, sessionId, path }),
+  openFocusTarget: (
+    pillId: string,
+    sessionId: string | null,
+    path: string | null,
+  ) => call<boolean>("open_focus_target", { pillId, sessionId, path }),
 
   quit: () => call<void>("quit_app"),
 
@@ -413,7 +481,8 @@ export const Bridge = {
   /** Pill ID → whether that agent's hooks reach Coucou (read-only, Mac #183). */
   agentHooksStatus: () => call<Record<string, boolean>>("agent_hooks_status"),
   /** Diff to show before anything is written. `install: false` previews removal. */
-  hooksPreview: (install: boolean) => callOrThrow<HookPreview>("hooks_preview", { install }),
+  hooksPreview: (install: boolean) =>
+    callOrThrow<HookPreview>("hooks_preview", { install }),
   /**
    * Writes ~/.claude/settings.json — only ever after an explicit click, and only
    * when the file still matches the preview the user looked at.
@@ -439,7 +508,8 @@ export const Bridge = {
     callOrThrow<AgyApprovalsStatus>("agy_approvals_set_enabled", { enabled }),
   // ── Antigravity accounts run by T3 Code (agy_t3.rs) ───────────────────────────
   /** Read from disk each time the page opens. Never fails: no T3 means no accounts. */
-  agyT3Accounts: async () => (await call<AgyT3Account[]>("agy_t3_accounts")) ?? [],
+  agyT3Accounts: async () =>
+    (await call<AgyT3Account[]>("agy_t3_accounts")) ?? [],
   /** Diff to show before anything is written. `install: false` previews removal. */
   agyT3Preview: (folder: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("agy_t3_preview", { folder, install }),
@@ -450,10 +520,12 @@ export const Bridge = {
   /** Never fails: a missing or closed Orca reports fewer things. */
   orcaState: () => call<OrcaState>("orca_state"),
   /** Moves focus to the terminal's tab in Orca. Nothing is sent to the terminal. */
-  orcaFocusTerminal: (handle: string) => callOrThrow<void>("orca_focus_terminal", { handle }),
+  orcaFocusTerminal: (handle: string) =>
+    callOrThrow<void>("orca_focus_terminal", { handle }),
   // ── Plan usage: the status line relay, installed apart from the hooks ──────
   /** Diff of the status line change. `install: false` previews taking the relay out. */
-  statusLinePreview: (install: boolean) => callOrThrow<HookPreview>("status_line_preview", { install }),
+  statusLinePreview: (install: boolean) =>
+    callOrThrow<HookPreview>("status_line_preview", { install }),
   /** Same rules as hooksApply: an explicit click, and only for the diff that was shown. */
   statusLineApply: (install: boolean, fingerprint: string) =>
     callOrThrow<string>("status_line_apply", { install, fingerprint }),
@@ -474,70 +546,120 @@ export const Bridge = {
     return call<AgentUsageSnapshot>("agent_usage_read");
   },
 
-  approvalDecision: (requestId: string, decision: "allow" | "always" | "deny") =>
-    call<void>("approval_decision", { requestId, decision }),
+  approvalDecision: (
+    requestId: string,
+    decision: "allow" | "always" | "deny",
+  ) => call<void>("approval_decision", { requestId, decision }),
   /** A generic Windows toast is offered only for an accepted hidden-island permission. */
-  permissionToast: (requestId: string, sessionId: string, agentId: string, wasHidden: boolean) =>
-    call<boolean>("permission_toast_show", { requestId, sessionId, agentId, wasHidden }),
+  permissionToast: (
+    requestId: string,
+    sessionId: string,
+    agentId: string,
+    wasHidden: boolean,
+  ) =>
+    call<boolean>("permission_toast_show", {
+      requestId,
+      sessionId,
+      agentId,
+      wasHidden,
+    }),
   /** Windows toast for quota threshold alerts (50/40/30/20/10% remaining). */
-  planAlertToast: (provider: string, windowKey: string, title: string, body: string) =>
-    call<boolean>("plan_alert_toast_show", { provider, windowKey, title, body }),
+  planAlertToast: (
+    provider: string,
+    windowKey: string,
+    title: string,
+    body: string,
+  ) =>
+    call<boolean>("plan_alert_toast_show", {
+      provider,
+      windowKey,
+      title,
+      body,
+    }),
   /** "The card is up" — until this lands the relay only waits a moment. */
   approvalAck: (requestId: string) => call<void>("approval_ack", { requestId }),
   /** Answers a question Claude Code asked: question text → chosen label. */
-  approvalAnswer: (requestId: string, answers: Record<string, string | string[]>) =>
-    call<void>("approval_answer", { requestId, answers }),
+  approvalAnswer: (
+    requestId: string,
+    answers: Record<string, string | string[]>,
+  ) => call<void>("approval_answer", { requestId, answers }),
 
   /** "Nobody can act on this" — Claude Code asks in the terminal right away. */
-  approvalDecline: (requestId: string) => call<void>("approval_decline", { requestId }),
+  approvalDecline: (requestId: string) =>
+    call<void>("approval_decline", { requestId }),
 
   // ── Phone link (Coucou for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),
   /** Only ever from the switch in Settings. Throws with the reason if it cannot start. */
-  phoneLinkSetEnabled: (enabled: boolean) => callOrThrow<PhoneLinkStatus>("phone_link_set_enabled", { enabled }),
+  phoneLinkSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneLinkStatus>("phone_link_set_enabled", { enabled }),
   phoneLinkPairing: () => callOrThrow<PhoneLinkPairing>("phone_link_pairing"),
   /** A new code: the phone that had the old one is disconnected. */
-  phoneLinkNewPairing: () => callOrThrow<PhoneLinkPairing>("phone_link_new_pairing"),
+  phoneLinkNewPairing: () =>
+    callOrThrow<PhoneLinkPairing>("phone_link_new_pairing"),
   phoneDetailsStatus: () => call<PhoneDetailsStatus>("phone_details_status"),
   /** Off by default; only from the switch in Settings. Phones are reconnected so they learn about it. */
-  phoneDetailsSetEnabled: (enabled: boolean) => callOrThrow<PhoneDetailsStatus>("phone_details_set_enabled", { enabled }),
+  phoneDetailsSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneDetailsStatus>("phone_details_set_enabled", { enabled }),
   phoneAnswersStatus: () => call<PhoneAnswersStatus>("phone_answers_status"),
   /** Off by default; only from the switch in Settings. Phones are reconnected so they learn about it. */
-  phoneAnswersSetEnabled: (enabled: boolean) => callOrThrow<PhoneAnswersStatus>("phone_answers_set_enabled", { enabled }),
+  phoneAnswersSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneAnswersStatus>("phone_answers_set_enabled", { enabled }),
   phoneDiffsStatus: () => call<PhoneDiffsStatus>("phone_diffs_status"),
   /** Off by default; only from the switch in Settings. Phones are reconnected so they learn about it. */
-  phoneDiffsSetEnabled: (enabled: boolean) => callOrThrow<PhoneDiffsStatus>("phone_diffs_set_enabled", { enabled }),
+  phoneDiffsSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneDiffsStatus>("phone_diffs_set_enabled", { enabled }),
   /** The answer to a phone's request for a file's diff (the "phone-link-getdiff" event); `conn` says which phone. */
-  phoneLinkSendDiff: (conn: number, diff: PhoneLinkDiff) => call<void>("phone_link_send_diff", { conn, diff }),
+  phoneLinkSendDiff: (conn: number, diff: PhoneLinkDiff) =>
+    call<void>("phone_link_send_diff", { conn, diff }),
   phoneServicesStatus: () => call<PhoneServicesStatus>("phone_services_status"),
   /** None by default; only from the ticks in Settings. Phones are reconnected so they learn about it. */
-  phoneServicesSet: (services: string[]) => callOrThrow<PhoneServicesStatus>("phone_services_set", { services }),
-  phoneLinkPublishServices: (services: PhoneLinkService[]) => call<void>("phone_link_publish_services", { services }),
+  phoneServicesSet: (services: string[]) =>
+    callOrThrow<PhoneServicesStatus>("phone_services_set", { services }),
+  phoneLinkPublishServices: (services: PhoneLinkService[]) =>
+    call<void>("phone_link_publish_services", { services }),
   phoneRelayStatus: () => call<PhoneRelayStatus>("phone_relay_status"),
   /** Off by default; needs a valid wss:// address and a stored access key. */
-  phoneRelaySet: (enabled: boolean, url: string) => callOrThrow<PhoneRelayStatus>("phone_relay_set", { enabled, url }),
+  phoneRelaySet: (enabled: boolean, url: string) =>
+    callOrThrow<PhoneRelayStatus>("phone_relay_set", { enabled, url }),
   /** Write-only: stored in the OS keystore, never sent back. An empty value clears it. */
-  phoneRelaySetAccess: (access: string) => callOrThrow<PhoneRelayStatus>("phone_relay_set_access", { access }),
+  phoneRelaySetAccess: (access: string) =>
+    callOrThrow<PhoneRelayStatus>("phone_relay_set_access", { access }),
   phoneUsageStatus: () => call<PhoneUsageStatus>("phone_usage_status"),
   /** Off by default; only from the switch in Settings. Phones are reconnected so they learn about it. */
-  phoneUsageSetEnabled: (enabled: boolean) => callOrThrow<PhoneUsageStatus>("phone_usage_set_enabled", { enabled }),
-  phoneLinkPublishUsage: (usage: PhoneLinkUsage) => call<void>("phone_link_publish_usage", { usage }),
+  phoneUsageSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneUsageStatus>("phone_usage_set_enabled", { enabled }),
+  phoneLinkPublishUsage: (usage: PhoneLinkUsage) =>
+    call<void>("phone_link_publish_usage", { usage }),
   phoneRecapStatus: () => call<PhoneRecapStatus>("phone_recap_status"),
-  phoneRecapSetEnabled: (enabled: boolean) => callOrThrow<PhoneRecapStatus>("phone_recap_set_enabled", { enabled }),
-  phoneLinkPublishRecap: (recap: PhoneLinkRecap | null) => call<void>("phone_link_publish_recap", { recap: recap ?? {} }),
+  phoneRecapSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneRecapStatus>("phone_recap_set_enabled", { enabled }),
+  phoneLinkPublishRecap: (recap: PhoneLinkRecap | null) =>
+    call<void>("phone_link_publish_recap", { recap: recap ?? {} }),
   phoneChatStatus: () => call<PhoneChatStatus>("phone_chat_status"),
   /** Off by default; only from the switch in Settings. Phones are reconnected so they learn about it. */
-  phoneChatSetEnabled: (enabled: boolean) => callOrThrow<PhoneChatStatus>("phone_chat_set_enabled", { enabled }),
-  phoneChatSetModels: (models: string[]) => callOrThrow<PhoneChatStatus>("phone_chat_set_models", { models }),
-  phoneLinkPublish: (sessions: PhoneLinkSession[], approval: PhoneLinkApproval | null) =>
-    call<void>("phone_link_publish", { sessions, approval }),
-  phoneLinkPublishQuestion: (question: PhoneLinkQuestion | null) => call<void>("phone_link_publish_question", { question }),
+  phoneChatSetEnabled: (enabled: boolean) =>
+    callOrThrow<PhoneChatStatus>("phone_chat_set_enabled", { enabled }),
+  phoneChatSetModels: (models: string[]) =>
+    callOrThrow<PhoneChatStatus>("phone_chat_set_models", { models }),
+  phoneLinkPublish: (
+    sessions: PhoneLinkSession[],
+    approval: PhoneLinkApproval | null,
+  ) => call<void>("phone_link_publish", { sessions, approval }),
+  phoneLinkPublishQuestion: (question: PhoneLinkQuestion | null) =>
+    call<void>("phone_link_publish_question", { question }),
   /** What Mochi wears ("auto" or an outfit), for phones that asked for it. */
-  phoneLinkPublishPrefs: (outfit: string) => call<void>("phone_link_publish_prefs", { outfit }),
+  phoneLinkPublishPrefs: (outfit: string) =>
+    call<void>("phone_link_publish_prefs", { outfit }),
 
   // ── Chat, files, secrets ──────────────────────────────────────────────────
   /** One chat turn. The API key and any file bytes never leave Rust. */
-  chatSend: (query: string, context: ChatContext | null, mail = false, anexo: ChatAttachmentRef | null = null) =>
+  chatSend: (
+    query: string,
+    context: ChatContext | null,
+    mail = false,
+    anexo: ChatAttachmentRef | null = null,
+  ) =>
     callOrThrow<{ text: string }>("chat_send", { query, context, mail, anexo }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
@@ -546,11 +668,14 @@ export const Bridge = {
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).
    */
-  chatModels: (provider: string) => callOrThrow<ModelInfo[]>("chat_models", { provider }),
+  chatModels: (provider: string) =>
+    callOrThrow<ModelInfo[]>("chat_models", { provider }),
   /** Sign in with ChatGPT; the webview receives only account summaries, never credentials. */
   chatGptStatus: () => callOrThrow<ChatGptAccountStatus>("chatgpt_status"),
   chatGptSignIn: (profileId?: string) =>
-    callOrThrow<ChatGptAccountStatus>("chatgpt_sign_in", { profileId: profileId ?? null }),
+    callOrThrow<ChatGptAccountStatus>("chatgpt_sign_in", {
+      profileId: profileId ?? null,
+    }),
   chatGptActivate: (profileId: string) =>
     callOrThrow<ChatGptAccountStatus>("chatgpt_activate", { profileId }),
   chatGptSignOut: (profileId: string) =>
@@ -558,12 +683,14 @@ export const Bridge = {
   claudeApiModels: () => callOrThrow<ModelInfo[]>("claude_api_models"),
   /** Settings → Local models → Connect: does the server answer, and with which models? */
   /** The custom server's key, bound to the address it is entered for. */
-  localSetKey: (url: string, key: string) => call<void>("local_set_key", { url, key }),
+  localSetKey: (url: string, key: string) =>
+    call<void>("local_set_key", { url, key }),
 
   localConnect: (provider: "ollama" | "lmstudio" | "custom", url: string) =>
     callOrThrow<LocalServer>("local_connect", { provider, url }),
   /** Copies a dropped file into the inbox. */
-  ingestFile: (path: string) => callOrThrow<DroppedFile>("ingest_file", { path }),
+  ingestFile: (path: string) =>
+    callOrThrow<DroppedFile>("ingest_file", { path }),
   /** Opens a draft in classic Outlook with a file from Coucou's inbox. */
   mailDraft: (path: string) => callOrThrow<void>("mail_draft", { path }),
   /** Only ever tells you whether a key exists — never its value. */
@@ -586,14 +713,18 @@ export const Bridge = {
     callOrThrow<string>("gemini_auth_apply", { oauth, fingerprint }),
   /** Whether a provider can answer with this key: Claude Code stands in for a missing Anthropic one. */
   keyReady: (key: string) =>
-    key === "anthropic-api-key" ? call<boolean>("claude_ready") : call<boolean>("secret_present", { key }),
-  secretSet: (key: string, value: string) => callOrThrow<void>("secret_set", { key, value }),
+    key === "anthropic-api-key"
+      ? call<boolean>("claude_ready")
+      : call<boolean>("secret_present", { key }),
+  secretSet: (key: string, value: string) =>
+    callOrThrow<void>("secret_set", { key, value }),
   secretClear: (key: string) => callOrThrow<void>("secret_clear", { key }),
 
   // ── Integrations ──────────────────────────────────────────────────────────
   refreshIntegration: (id: string) => call<void>("refresh_integration", { id }),
   /** The GitHub card is on screen: refetch that part if it is stale. */
-  githubRefresh: (section: "pulse" | "activity") => call<void>("github_refresh", { section }),
+  githubRefresh: (section: "pulse" | "activity") =>
+    call<void>("github_refresh", { section }),
   /** Opens the configured n8n instance in the browser. */
   openN8n: () => call<void>("open_n8n"),
 
@@ -604,41 +735,55 @@ export const Bridge = {
   /** How each global shortcut went when Rust last registered them. */
   shortcutsStatus: () => call<ShortcutsReport>("shortcuts_status"),
   /** Lets go of every global shortcut while Settings records a new one. */
-  shortcutsSuspend: (suspended: boolean) => call<void>("shortcuts_suspend", { suspended }),
+  shortcutsSuspend: (suspended: boolean) =>
+    call<void>("shortcuts_suspend", { suspended }),
 
   // ── Weekly recap ──────────────────────────────────────────────────────────
   /** Turns and decisions from `since` (Unix seconds) on, plus the recap prefs. */
-  recapHistory: (since: number) => call<RecapHistory>("recap_history", { since: Math.floor(since) }),
+  recapHistory: (since: number) =>
+    call<RecapHistory>("recap_history", { since: Math.floor(since) }),
   recapPrefs: () => call<RecapPrefs>("recap_prefs"),
-  recapSetEnabled: (enabled: boolean) => call<void>("recap_set_enabled", { enabled }),
-  recapSetHideProjects: (hide: boolean) => call<void>("recap_set_hide_projects", { hide }),
+  recapSetEnabled: (enabled: boolean) =>
+    call<void>("recap_set_enabled", { enabled }),
+  recapSetHideProjects: (hide: boolean) =>
+    call<void>("recap_set_hide_projects", { hide }),
   /** `week` is the Monday (YYYY-MM-DD) the recap opened on its own for. */
   recapMarkShown: (week: string) => call<void>("recap_mark_shown", { week }),
   recapClear: () => call<void>("recap_clear"),
   /** Writes the PNG (a data URL) into Pictures or Downloads; returns its path. */
-  recapSavePng: (data: string, week: string) => callOrThrow<string>("recap_save_png", { data, week }),
+  recapSavePng: (data: string, week: string) =>
+    callOrThrow<string>("recap_save_png", { data, week }),
   /** Opens the folder of the image saved last. */
   recapRevealSaved: () => call<void>("recap_reveal_saved"),
 
   // ── Mochi on the desktop (src-tauri/src/desktop.rs) ───────────────────────
   desktopInfo: () => call<DesktopInfo>("desktop_mochi_info"),
   /** Dragged out of the island: (x, y) is the pointer in island-window coordinates. */
-  desktopPickUp: (x: number, y: number) => call<boolean>("desktop_mochi_pick_up", { x, y }),
+  desktopPickUp: (x: number, y: number) =>
+    call<boolean>("desktop_mochi_pick_up", { x, y }),
   /** Linux: the pointer moved during that drag (Windows carries him from Rust). */
-  desktopCarry: (x: number, y: number) => call<void>("desktop_mochi_carry", { x, y }),
-  desktopCarryEnd: (x: number, y: number) => call<void>("desktop_mochi_carry_end", { x, y }),
+  desktopCarry: (x: number, y: number) =>
+    call<void>("desktop_mochi_carry", { x, y }),
+  desktopCarryEnd: (x: number, y: number) =>
+    call<void>("desktop_mochi_carry_end", { x, y }),
   /** A drag started on the desktop Mochi; resolves to his top-left corner. */
-  desktopDragBegin: () => call<[number, number] | null>("desktop_mochi_drag_begin"),
+  desktopDragBegin: () =>
+    call<[number, number] | null>("desktop_mochi_drag_begin"),
   /** X11: top-left corner, physical pixels. */
-  desktopDragMove: (x: number, y: number) => call<void>("desktop_mochi_drag_move", { x, y }),
-  desktopDragEnd: (x: number, y: number) => call<void>("desktop_mochi_drag_end", { x, y }),
+  desktopDragMove: (x: number, y: number) =>
+    call<void>("desktop_mochi_drag_move", { x, y }),
+  desktopDragEnd: (x: number, y: number) =>
+    call<void>("desktop_mochi_drag_end", { x, y }),
   /** From the island to his spot. False: no spot on any connected display.
    *  `anywhere`: the first-visit corner then, rather than staying home. */
-  desktopFlyOut: (anywhere = false) => call<boolean>("desktop_mochi_fly_out", { anywhere }),
+  desktopFlyOut: (anywhere = false) =>
+    call<boolean>("desktop_mochi_fly_out", { anywhere }),
   /** To the island, then hidden. `forget`: he lives in the island again. */
-  desktopFlyHome: (forget: boolean) => call<boolean>("desktop_mochi_fly_home", { forget }),
+  desktopFlyHome: (forget: boolean) =>
+    call<boolean>("desktop_mochi_fly_home", { forget }),
   /** Asleep, the cursor poll stops. */
-  desktopSetAsleep: (asleep: boolean) => call<void>("desktop_mochi_set_asleep", { asleep }),
+  desktopSetAsleep: (asleep: boolean) =>
+    call<void>("desktop_mochi_set_asleep", { asleep }),
 
   // ── Spotify (src-tauri/src/spotify.rs) ────────────────────────────────────
   /** Reads the player again (the card came on screen) and reports it. */
@@ -658,17 +803,21 @@ export const Bridge = {
   /** A lista da ilha, pedida uma vez ao começar (depois vem o evento "avisos-windows"). Só a ilha. */
   avisosWindowsIsland: () => call<AvisosIslandView>("avisos_windows_island"),
   /** As escolhas e os apps, para os Ajustes. */
-  avisosWindowsSettings: () => call<AvisosSettingsView>("avisos_windows_settings"),
+  avisosWindowsSettings: () =>
+    call<AvisosSettingsView>("avisos_windows_settings"),
   /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
   avisosWindowsRequestAccess: () => call<void>("avisos_windows_request_access"),
   avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
   avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
     call<void>("avisos_windows_set_options", { enabled, skipCovered }),
-  avisosWindowsSetApp: (app: string, on: boolean) => call<void>("avisos_windows_set_app", { app, on }),
+  avisosWindowsSetApp: (app: string, on: boolean) =>
+    call<void>("avisos_windows_set_app", { app, on }),
   /** O "x" de um aviso; id vazio limpa todos. */
-  avisosWindowsDismiss: (id: string) => call<void>("avisos_windows_dismiss", { id }),
+  avisosWindowsDismiss: (id: string) =>
+    call<void>("avisos_windows_dismiss", { id }),
   /** "Copiar código": só no clique. */
-  avisosWindowsCopy: (text: string) => call<boolean>("avisos_windows_copy", { text }),
+  avisosWindowsCopy: (text: string) =>
+    call<boolean>("avisos_windows_copy", { text }),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
@@ -677,15 +826,28 @@ export const Bridge = {
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),
   /** `seek`: segundos. True quando o player aceitou. */
-  musicControl: (action: "playPause" | "next" | "previous" | "seek", value?: number) =>
-    call<boolean>("music_control", { action, value: value ?? null }),
+  musicControl: (
+    action: "playPause" | "next" | "previous" | "seek",
+    value?: number,
+  ) => call<boolean>("music_control", { action, value: value ?? null }),
   /** A letra sincronizada (disco ou LRCLIB). Só com "Mostrar letra" ligado; sem isso, nada vai à rede. */
-  musicLyrics: (artist: string, title: string, album: string, duration: number) =>
-    call<{ lines: LyricLine[] } | null>("music_lyrics", { artist, title, album, duration }),
+  musicLyrics: (
+    artist: string,
+    title: string,
+    album: string,
+    duration: number,
+  ) =>
+    call<{ lines: LyricLine[] } | null>("music_lyrics", {
+      artist,
+      title,
+      album,
+      duration,
+    }),
 
   // ── Perfis por app (src-tauri/src/app_profiles.rs) ─────────────────────────
   /** Os apps com janela aberta e os que passaram pela frente há pouco, para escolher com cliques. */
-  appProfilesCandidates: () => call<{ exe: string; name: string }[]>("app_profiles_candidates"),
+  appProfilesCandidates: () =>
+    call<{ exe: string; name: string }[]>("app_profiles_candidates"),
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */
@@ -697,21 +859,37 @@ export const Bridge = {
   /** The card's ↗: WhatsApp Desktop at the open conversation, or WhatsApp Web without it. */
   whatsappOpenApp: () => call<boolean>("whatsapp_open_app"),
   /** Enter or the send button only. True once the gateway took it. */
-  whatsappSend: (chat: string, text: string) => call<boolean>("whatsapp_send", { chat, text }),
+  whatsappSend: (chat: string, text: string) =>
+    call<boolean>("whatsapp_send", { chat, text }),
   /** A chat id, or (Settings) a phone number. */
   whatsappIgnore: (chat: string) => call<void>("whatsapp_ignore", { chat }),
   whatsappUnignore: (chat: string) => call<void>("whatsapp_unignore", { chat }),
   /** As conversas silenciadas, com o nome para mostrar (só id e nome). */
-  whatsappIgnored: () => call<{ id: string; name: string }[]>("whatsapp_ignored"),
+  whatsappIgnored: () =>
+    call<{ id: string; name: string }[]>("whatsapp_ignored"),
   /** Silêncio do WhatsApp inteiro até `until` (ms Unix): 0 desliga; SILENCE_FOREVER é "até reativar". */
-  whatsappSetSilence: (until: number) => call<void>("whatsapp_set_silence", { until }),
+  whatsappSetSilence: (until: number) =>
+    call<void>("whatsapp_set_silence", { until }),
   /** Settings only, from here down. */
   whatsappSettings: () => call<WaSettingsView>("whatsapp_settings"),
-  whatsappSetOptions: (enabled: boolean, muteGroups: boolean, markReadOnOpen: boolean) =>
-    callOrThrow<void>("whatsapp_set_options", { enabled, muteGroups, markReadOnOpen }),
+  whatsappSetOptions: (
+    enabled: boolean,
+    muteGroups: boolean,
+    markReadOnOpen: boolean,
+  ) =>
+    callOrThrow<void>("whatsapp_set_options", {
+      enabled,
+      muteGroups,
+      markReadOnOpen,
+    }),
   /** `credential`: null keeps the stored one, "" removes it. */
   whatsappSaveGateway: (g: {
-    gateway: "gowa" | "openwa" | "orbit"; url: string; credential: string | null; port: number; autoStart: boolean; gowaPath: string;
+    gateway: "gowa" | "openwa" | "orbit";
+    url: string;
+    credential: string | null;
+    port: number;
+    autoStart: boolean;
+    gowaPath: string;
   }) => callOrThrow<void>("whatsapp_save_gateway", g),
   whatsappTest: () => call<WaTestResult>("whatsapp_test"),
   /** "Install WhatsApp" / "Update": GOWA from its GitHub releases, on this click only. */
@@ -719,12 +897,19 @@ export const Bridge = {
 
   // ── WhatsApp pessoal, só leitura (src-tauri/src/whatsapp/pessoal.rs) ──────
   pessoalSettings: () => call<PessoalView>("pessoal_settings"),
-  pessoalSave: (v: { enabled: boolean; autoStart: boolean; bridgePath: string; port: number; approvalPort: number }) =>
-    callOrThrow<void>("pessoal_save", v),
+  pessoalSave: (v: {
+    enabled: boolean;
+    autoStart: boolean;
+    bridgePath: string;
+    port: number;
+    approvalPort: number;
+  }) => callOrThrow<void>("pessoal_save", v),
   /** Liga ou desliga a leitura de um grupo (desligado, a cópia dele é apagada). */
-  pessoalSetGroup: (chat: string, on: boolean) => call<void>("pessoal_set_group", { chat, on }),
+  pessoalSetGroup: (chat: string, on: boolean) =>
+    call<void>("pessoal_set_group", { chat, on }),
   /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
-  pessoalSetNoRead: (chat: string, on: boolean) => call<void>("pessoal_set_no_read", { chat, on }),
+  pessoalSetNoRead: (chat: string, on: boolean) =>
+    call<void>("pessoal_set_no_read", { chat, on }),
   pessoalEraseAll: () => call<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
   /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
@@ -732,20 +917,25 @@ export const Bridge = {
 
   // ── Chat "Mensagem para você mesmo" (src-tauri/src/chat_proprio/mod.rs) ──
   chatProprioSettings: () => call<ChatProprioView>("chat_proprio_settings"),
-  chatProprioSetEnabled: (enabled: boolean) => callOrThrow<ChatProprioView>("chat_proprio_set_enabled", { enabled }),
+  chatProprioSetEnabled: (enabled: boolean) =>
+    callOrThrow<ChatProprioView>("chat_proprio_set_enabled", { enabled }),
   /** O PIN só é criado aqui (PC). Vai ao Rust e nunca volta. */
-  chatProprioSetPin: (pinText: string) => callOrThrow<ChatProprioView>("chat_proprio_set_pin", { pinText }),
-  chatProprioClearPin: () => callOrThrow<ChatProprioView>("chat_proprio_clear_pin"),
+  chatProprioSetPin: (pinText: string) =>
+    callOrThrow<ChatProprioView>("chat_proprio_set_pin", { pinText }),
+  chatProprioClearPin: () =>
+    callOrThrow<ChatProprioView>("chat_proprio_clear_pin"),
   chatProprioUnlock: () => callOrThrow<ChatProprioView>("chat_proprio_unlock"),
 
   // ── New versions (src-tauri/src/update.rs) ────────────────────────────────
   updateStatus: () => call<UpdateStatus>("update_status"),
   /** The island's question or Settings' toggle: may Coucou look at GitHub on its own? */
-  updateSetConsent: (allowed: boolean) => call<void>("update_set_consent", { allowed }),
+  updateSetConsent: (allowed: boolean) =>
+    call<void>("update_set_consent", { allowed }),
   /** "Check now": one look at GitHub, the toggle on or off. */
   updateCheck: () => call<UpdateStatus>("update_check"),
   /** The island opened the card Rust offered ("ask" or "announce"). */
-  updateShown: (kind: "ask" | "announce") => call<void>("update_shown", { kind }),
+  updateShown: (kind: "ask" | "announce") =>
+    call<void>("update_shown", { kind }),
   /** Settings → Install X: opens the island's update card. */
   updateShow: () => call<void>("update_show"),
   updateLater: () => call<void>("update_later"),
@@ -773,13 +963,14 @@ export const TasksBridge = {
   update: (input: UpdateTaskInput) =>
     callOrThrow<TodoItem>("tasks_update", { input }),
   toggleDone: (id: string, done?: boolean) =>
-    callOrThrow<ToggleDoneOutcome>("tasks_toggle_done", { id, done: done ?? null }),
+    callOrThrow<ToggleDoneOutcome>("tasks_toggle_done", {
+      id,
+      done: done ?? null,
+    }),
   snooze: (id: string, minutes?: number) =>
     callOrThrow<TodoItem>("tasks_snooze", { id, minutes: minutes ?? null }),
-  delete: (id: string) =>
-    callOrThrow<TodoItem>("tasks_delete", { id }),
-  restore: (id: string) =>
-    callOrThrow<TodoItem>("tasks_restore", { id }),
+  delete: (id: string) => callOrThrow<TodoItem>("tasks_delete", { id }),
+  restore: (id: string) => callOrThrow<TodoItem>("tasks_restore", { id }),
   addSubtask: (taskId: string, text: string) =>
     callOrThrow<TodoItem>("tasks_add_subtask", { taskId, text }),
   toggleSubtask: (taskId: string, subtaskId: string) =>
@@ -787,27 +978,51 @@ export const TasksBridge = {
   removeSubtask: (taskId: string, subtaskId: string) =>
     callOrThrow<TodoItem>("tasks_remove_subtask", { taskId, subtaskId }),
   saveShortcutSettings: (settings: TodoShortcutSettings) =>
-    callOrThrow<TodoShortcutSettings>("tasks_save_shortcut_settings", { settings }),
+    callOrThrow<TodoShortcutSettings>("tasks_save_shortcut_settings", {
+      settings,
+    }),
   openPage: (taskId?: string | null) =>
     call<void>("tasks_open_page", { taskId: taskId ?? null }),
   previewReminder: (id: string) =>
     callOrThrow<void>("tasks_preview_reminder", { id }),
   syncNow: () => callOrThrow<TasksSnapshot>("tasks_sync_now"),
   resolveConflict: (conflictId: string, choice: "local" | "remote") =>
-    callOrThrow<TasksSnapshot>("tasks_resolve_conflict", { conflictId, choice }),
+    callOrThrow<TasksSnapshot>("tasks_resolve_conflict", {
+      conflictId,
+      choice,
+    }),
 };
 
-export type SpotifyAction = "playPause" | "next" | "previous" | "seek" | "shuffle" | "repeat" | "volume";
+export type SpotifyAction =
+  | "playPause"
+  | "next"
+  | "previous"
+  | "seek"
+  | "shuffle"
+  | "repeat"
+  | "volume";
 
 export type ShortcutStatus =
-  | "active" | "off" | "inUse" | "duplicate" | "invalid"
-  | "typesCharacter" | "unsupported" | "notPorted"
+  | "active"
+  | "off"
+  | "inUse"
+  | "duplicate"
+  | "invalid"
+  | "typesCharacter"
+  | "unsupported"
+  | "notPorted"
   /** Wayland: handed to the desktop's portal, no answer yet / left out by it. */
-  | "pending" | "refused";
+  | "pending"
+  | "refused";
 
 export interface ShortcutsReport {
   /** `trigger`: on Wayland, the keys the desktop says run it, in its words. */
-  actions: { id: string; status: ShortcutStatus; typed?: string; trigger?: string }[];
+  actions: {
+    id: string;
+    status: ShortcutStatus;
+    typed?: string;
+    trigger?: string;
+  }[];
   /** "wayland" or "no-display" when no key grab can be made. */
   blocked: string | null;
   /** `<executable> --shortcut`: append an action id for a desktop shortcut. */
@@ -826,7 +1041,11 @@ export interface DesktopInfo {
 }
 
 /** An event for one window only (island ⇄ desktop Mochi). Never throws. */
-export async function emitToWindow(label: string, event: string, payload?: unknown) {
+export async function emitToWindow(
+  label: string,
+  event: string,
+  payload?: unknown,
+) {
   if (!IS_TAURI) return;
   try {
     await emitTo(label, event, payload);
@@ -973,7 +1192,10 @@ export interface HookPreview {
 }
 
 /** Same as `call`, but surfaces the error so the UI can show what went wrong. */
-export async function callOrThrow<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function callOrThrow<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
   if (!IS_TAURI) throw new Error("not running inside Coucou");
   return invoke<T>(cmd, args);
 }
@@ -992,7 +1214,10 @@ export interface DragDropPayload {
 }
 
 interface WebView2Bridge {
-  postMessageWithAdditionalObjects(message: unknown, objects: ArrayLike<unknown>): void;
+  postMessageWithAdditionalObjects(
+    message: unknown,
+    objects: ArrayLike<unknown>,
+  ): void;
 }
 
 /**
@@ -1006,13 +1231,16 @@ interface WebView2Bridge {
  */
 export async function onDragDrop(handler: (e: DragDropPayload) => void) {
   if (!IS_TAURI) return () => {};
-  const webview = (window as unknown as { chrome?: { webview?: WebView2Bridge } }).chrome?.webview;
+  const webview = (
+    window as unknown as { chrome?: { webview?: WebView2Bridge } }
+  ).chrome?.webview;
   if (!webview) {
     return getCurrentWebview().onDragDropEvent((event) => {
       handler(event.payload as DragDropPayload);
     });
   }
-  const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+  const hasFiles = (e: DragEvent) =>
+    e.dataTransfer?.types.includes("Files") ?? false;
   // dragenter/dragleave fire for every element crossed; only the outermost pair counts.
   let depth = 0;
 
@@ -1047,7 +1275,9 @@ export async function onDragDrop(handler: (e: DragDropPayload) => void) {
   window.addEventListener("dragover", onOver);
   window.addEventListener("dragleave", onLeave);
   window.addEventListener("drop", onDrop);
-  const unlisten = await listen<DragDropPayload>("file-drag", (e) => handler(e.payload));
+  const unlisten = await listen<DragDropPayload>("file-drag", (e) =>
+    handler(e.payload),
+  );
   return () => {
     window.removeEventListener("dragenter", onEnter);
     window.removeEventListener("dragover", onOver);
@@ -1111,7 +1341,12 @@ export interface GoogleCalendarEvent {
   timeZone?: string | null;
 }
 
-export type GoogleAgendaState = "not_connected" | "reconnect" | "offline" | "empty" | "ready";
+export type GoogleAgendaState =
+  | "not_connected"
+  | "reconnect"
+  | "offline"
+  | "empty"
+  | "ready";
 
 export interface GoogleAgendaSnapshot {
   state: GoogleAgendaState;
@@ -1139,14 +1374,20 @@ export const GoogleBridge = {
       rawInput,
       clientSecret: clientSecret ?? null,
     }),
-  clearClientConfig: () => callOrThrow<GoogleStatus>("google_clear_client_config"),
+  clearClientConfig: () =>
+    callOrThrow<GoogleStatus>("google_clear_client_config"),
   signIn: () => callOrThrow<GoogleStatus>("google_sign_in"),
   signOut: () => callOrThrow<GoogleStatus>("google_sign_out"),
   setWeeklyBackup: (enabled: boolean) =>
     callOrThrow<GoogleStatus>("google_set_weekly_backup", { enabled }),
   backupNow: () => callOrThrow<GoogleBackupStatus>("google_backup_now"),
-  restoreBackup: () => callOrThrow<GoogleRestoreSummary>("google_restore_backup"),
-  listCalendarEvents: (opts?: { timeMin?: string; timeMax?: string; maxResults?: number }) =>
+  restoreBackup: () =>
+    callOrThrow<GoogleRestoreSummary>("google_restore_backup"),
+  listCalendarEvents: (opts?: {
+    timeMin?: string;
+    timeMax?: string;
+    maxResults?: number;
+  }) =>
     callOrThrow<GoogleCalendarEvent[]>("google_calendar_list_events", {
       timeMin: opts?.timeMin ?? null,
       timeMax: opts?.timeMax ?? null,
@@ -1160,10 +1401,15 @@ export const GoogleBridge = {
   createEventFromTask: (input: GoogleCreateEventInput) => {
     if (!input.confirmed) {
       return Promise.reject(
-        new Error("A criação de evento no Google Calendar exige confirmação explícita."),
+        new Error(
+          "A criação de evento no Google Calendar exige confirmação explícita.",
+        ),
       );
     }
-    return callOrThrow<GoogleCalendarEvent>("google_calendar_create_from_task", { input });
+    return callOrThrow<GoogleCalendarEvent>(
+      "google_calendar_create_from_task",
+      { input },
+    );
   },
 };
 
@@ -1202,12 +1448,15 @@ export interface MochiPermissionStatus {
 
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
-  auditList: (limit?: number) => call<MochiAuditEntry[]>("mochi_audit_list", { limit: limit ?? null }),
+  auditList: (limit?: number) =>
+    call<MochiAuditEntry[]>("mochi_audit_list", { limit: limit ?? null }),
   auditClear: () => callOrThrow<void>("mochi_audit_clear"),
-  permissionsStatus: () => call<MochiPermissionStatus>("mochi_permissions_status"),
+  permissionsStatus: () =>
+    call<MochiPermissionStatus>("mochi_permissions_status"),
   permissionsRevoke: (toolId: string) =>
     callOrThrow<boolean>("mochi_permissions_revoke", { toolId }),
-  permissionsResetDefault: () => callOrThrow<void>("mochi_permissions_reset_default"),
+  permissionsResetDefault: () =>
+    callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>

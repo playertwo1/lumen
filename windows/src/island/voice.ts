@@ -4,7 +4,14 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { Bridge, IS_TAURI, onEvent } from "../core/bridge";
-import { MAX_DECLARED, availablePills, chooseMainPill, pillDefinition, sanitizeDeclared, toggleDeclared } from "../core/pills";
+import {
+  MAX_DECLARED,
+  availablePills,
+  chooseMainPill,
+  pillDefinition,
+  sanitizeDeclared,
+  toggleDeclared,
+} from "../core/pills";
 import { Spotify } from "../core/spotify";
 import { State } from "../core/state";
 import { serviceCards } from "./phone-services";
@@ -16,7 +23,11 @@ interface Ask {
 }
 
 const norm = (s: string) =>
-  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 
 /** The pill a spoken name means: exact, then the start, then anywhere in it. */
 export function findPill(name: string): string | null {
@@ -24,16 +35,24 @@ export function findPill(name: string): string | null {
   if (!wanted) return null;
   const pills = availablePills(State.os).filter((p) => p.support !== "soon");
   const hit =
-    pills.find((p) => norm(p.name) === wanted || norm(p.id.replace(/^(integration|agent)_/, "")) === wanted) ??
+    pills.find(
+      (p) =>
+        norm(p.name) === wanted ||
+        norm(p.id.replace(/^(integration|agent)_/, "")) === wanted,
+    ) ??
     pills.find((p) => norm(p.name).startsWith(wanted)) ??
-    pills.find((p) => norm(p.name).includes(wanted) || wanted.includes(norm(p.name)));
+    pills.find(
+      (p) => norm(p.name).includes(wanted) || wanted.includes(norm(p.name)),
+    );
   return hit?.id ?? null;
 }
 
 function describe(): string {
   const d = sanitizeDeclared(State.settings, State.os);
   const name = (id: string) => pillDefinition(id)?.name ?? id;
-  const all = availablePills(State.os).filter((p) => p.support !== "soon").map((p) => p.name);
+  const all = availablePills(State.os)
+    .filter((p) => p.support !== "soon")
+    .map((p) => p.name);
   return JSON.stringify({
     main: name(d.mainPill),
     shown: d.activeIntegrations.map(name),
@@ -59,7 +78,9 @@ function pills(input: Ask["input"]): string {
     if (action === "set_main") {
       const next = chooseMainPill(d, id, State.os);
       if (!next) {
-        failed.push(`${label}: cannot be the main pill (only workspace tools can)`);
+        failed.push(
+          `${label}: cannot be the main pill (only workspace tools can)`,
+        );
         continue;
       }
       State.settings.mainPill = next.mainPill;
@@ -74,7 +95,11 @@ function pills(input: Ask["input"]): string {
     }
     const next = toggleDeclared(d, id, State.os);
     if (!next) {
-      failed.push(action === "add" ? `${label}: already ${MAX_DECLARED} pills, remove one first` : `${label}: the main pill cannot be removed`);
+      failed.push(
+        action === "add"
+          ? `${label}: already ${MAX_DECLARED} pills, remove one first`
+          : `${label}: the main pill cannot be removed`,
+      );
       continue;
     }
     State.settings.activeIntegrations = next;
@@ -92,7 +117,11 @@ function pills(input: Ask["input"]): string {
 function info(): string {
   const sessions = State.tasks
     .filter((t) => !t.isIntegration || t.state !== "idle" || t.steps.length > 0)
-    .map((t) => ({ pill: t.name, state: t.state, doing: t.steps[t.stepIndex] ?? t.steps[t.steps.length - 1] ?? null }));
+    .map((t) => ({
+      pill: t.name,
+      state: t.state,
+      doing: t.steps[t.stepIndex] ?? t.steps[t.steps.length - 1] ?? null,
+    }));
   const plan = (p: typeof State.planUsage) =>
     p && {
       fiveHourPercent: p.fiveHour?.usedPct ?? null,
@@ -104,8 +133,16 @@ function info(): string {
     sessions,
     claudePlan: plan(State.planUsage),
     codexPlan: plan(State.codexPlanUsage),
-    spotify: s.running && s.track ? { playing: s.playing, title: s.track.title, artist: s.track.artist } : null,
-    services: serviceCards().map((c) => ({ service: c.title, headline: c.headline, about: c.reason, items: c.items })),
+    spotify:
+      s.running && s.track
+        ? { playing: s.playing, title: s.track.title, artist: s.track.artist }
+        : null,
+    services: serviceCards().map((c) => ({
+      service: c.title,
+      headline: c.headline,
+      about: c.reason,
+      items: c.items,
+    })),
   });
 }
 

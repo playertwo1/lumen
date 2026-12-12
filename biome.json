@@ -1,0 +1,37 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "root": true,
+  "files": {
+    "includes": [
+      "windows/src/**/*.{ts,mjs,js}",
+      "windows/tests/**/*.{ts,mjs,js}",
+      "windows/scripts/**/*.{ts,mjs,js}",
+      "windows/synthetic/**/*.{ts,mjs,js}",
+      "windows/dev/**/*.{ts,mjs,js}",
+      "android/relay/**/*.{ts,mjs,js}",
+      "relay/**/*.{ts,mjs,js}",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/target",
+      "!**/src-tauri"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  }
+}

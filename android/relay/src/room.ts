@@ -14,9 +14,21 @@ import {
   type StoredMailboxMessage,
 } from "./mailbox";
 import {
-  Bucket, MAX_FRAME, PEER_OFFLINE, PEER_ONLINE, RATE_BURST, RATE_PER_SECOND, SUBPROTOCOL,
-  accessGeneration, joinVerifier, otherRole, parseJoinProof, parseMailboxJoinHeader, parseMailboxRequest,
-  parseRoomRequest, type Role,
+  Bucket,
+  MAX_FRAME,
+  PEER_OFFLINE,
+  PEER_ONLINE,
+  RATE_BURST,
+  RATE_PER_SECOND,
+  SUBPROTOCOL,
+  accessGeneration,
+  joinVerifier,
+  otherRole,
+  parseJoinProof,
+  parseMailboxJoinHeader,
+  parseMailboxRequest,
+  parseRoomRequest,
+  type Role,
 } from "./protocol";
 
 interface Attachment {
@@ -35,7 +47,9 @@ export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // The platform answers this itself, without waking the room: the clients' heartbeat.
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong"),
+    );
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -60,7 +74,12 @@ export class Room extends DurableObject<Env> {
 
     const target = parseRoomRequest(url);
     const proof = parseJoinProof(request.headers.get("Sec-WebSocket-Protocol"));
-    if (!target || !proof || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 400 });
+    if (
+      !target ||
+      !proof ||
+      request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
+    )
+      return new Response(null, { status: 400 });
 
     const verifier = await joinVerifier(proof);
     const persisted = new SqliteMailboxStorage(this.ctx.storage.sql).loadMeta();
@@ -75,13 +94,21 @@ export class Room extends DurableObject<Env> {
     if (persisted?.revoked) {
       server.accept();
       server.close(1008, "revoked");
-      return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL } });
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL },
+      });
     }
     if (wrongProof) {
       // The room is held by someone else's key. Accept, then say why, so the client can show "room is taken".
       server.accept();
       server.close(1008, "join proof");
-      return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL } });
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL },
+      });
     }
 
     // A new socket for a role replaces the old one of that role.
@@ -94,15 +121,26 @@ export class Room extends DurableObject<Env> {
     }
 
     this.ctx.acceptWebSocket(server, [target.role]);
-    server.serializeAttachment({ role: target.role, verifier, gen } satisfies Attachment);
+    server.serializeAttachment({
+      role: target.role,
+      verifier,
+      gen,
+    } satisfies Attachment);
     if (this.peerOf(target.role, server)) {
       server.send(PEER_ONLINE);
       this.peerOf(target.role, server)?.send(PEER_ONLINE);
     }
-    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL } });
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { "Sec-WebSocket-Protocol": SUBPROTOCOL },
+    });
   }
 
-  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+  async webSocketMessage(
+    ws: WebSocket,
+    message: string | ArrayBuffer,
+  ): Promise<void> {
     const att = attachmentOf(ws);
     // The key the socket was admitted under must still be the configured one (rotation closes live sockets here).
     if (!att.gen || att.gen !== (await accessGeneration(this.env.ACCESS_KEY))) {
@@ -119,7 +157,10 @@ export class Room extends DurableObject<Env> {
       return;
     }
     let bucket = this.buckets.get(ws);
-    if (!bucket) this.buckets.set(ws, (bucket = new Bucket(RATE_PER_SECOND, RATE_BURST)));
+    if (!bucket) {
+      bucket = new Bucket(RATE_PER_SECOND, RATE_BURST);
+      this.buckets.set(ws, bucket);
+    }
     if (!bucket.take()) {
       ws.close(1008, "rate");
       return;
@@ -132,10 +173,20 @@ export class Room extends DurableObject<Env> {
     peer.send(message);
   }
 
-  async webSocketClose(ws: WebSocket, code: number, _reason: string, _wasClean: boolean): Promise<void> {
+  async webSocketClose(
+    ws: WebSocket,
+    code: number,
+    _reason: string,
+    _wasClean: boolean,
+  ): Promise<void> {
     this.gone(ws);
     try {
-      ws.close(code >= 1000 && code <= 1011 && code !== 1005 && code !== 1006 ? code : 1000, "");
+      ws.close(
+        code >= 1000 && code <= 1011 && code !== 1005 && code !== 1006
+          ? code
+          : 1000,
+        "",
+      );
     } catch {
       /* already closed */
     }
@@ -148,11 +199,18 @@ export class Room extends DurableObject<Env> {
   // ── helpers ────────────────────────────────────────────────────────────────────
 
   private live(): WebSocket[] {
-    return this.ctx.getWebSockets().filter((w) => w.readyState === OPEN && !attachmentOf(w).replaced);
+    return this.ctx
+      .getWebSockets()
+      .filter((w) => w.readyState === OPEN && !attachmentOf(w).replaced);
   }
 
   private peerOf(role: Role, except: WebSocket): WebSocket | undefined {
-    return this.ctx.getWebSockets(otherRole(role)).find((w) => w !== except && w.readyState === OPEN && !attachmentOf(w).replaced);
+    return this.ctx
+      .getWebSockets(otherRole(role))
+      .find(
+        (w) =>
+          w !== except && w.readyState === OPEN && !attachmentOf(w).replaced,
+      );
   }
 
   /** A socket left: forget its bucket, and tell the other side unless the same role is still here (a replacement). */
@@ -160,14 +218,22 @@ export class Room extends DurableObject<Env> {
     this.buckets.delete(ws);
     const att = attachmentOf(ws);
     if (att.replaced) return;
-    const sameRoleStillHere = this.ctx.getWebSockets(att.role).some((w) => w !== ws && w.readyState === OPEN && !attachmentOf(w).replaced);
+    const sameRoleStillHere = this.ctx
+      .getWebSockets(att.role)
+      .some(
+        (w) => w !== ws && w.readyState === OPEN && !attachmentOf(w).replaced,
+      );
     if (sameRoleStillHere) return;
     this.peerOf(att.role, ws)?.send(PEER_OFFLINE);
   }
 }
 
 function attachmentOf(ws: WebSocket): Attachment {
-  return (ws.deserializeAttachment() ?? { role: "pc", verifier: "", gen: "" }) as Attachment;
+  return (ws.deserializeAttachment() ?? {
+    role: "pc",
+    verifier: "",
+    gen: "",
+  }) as Attachment;
 }
 
 class SqliteMailboxStorage implements MailboxStorage {
@@ -178,9 +244,11 @@ class SqliteMailboxStorage implements MailboxStorage {
   }
 
   private hasTables(): boolean {
-    const rows = this.sql.exec<{ ok: number }>(
-      "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mailbox_meta'",
-    ).toArray();
+    const rows = this.sql
+      .exec<{ ok: number }>(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mailbox_meta'",
+      )
+      .toArray();
     return rows.length > 0;
   }
 
@@ -212,7 +280,12 @@ class SqliteMailboxStorage implements MailboxStorage {
     `);
   }
 
-  private bumpDaily(day: string, writesDelta: number, reqDelta: number, bytesDelta: number): DailyCounters {
+  private bumpDaily(
+    day: string,
+    writesDelta: number,
+    reqDelta: number,
+    bytesDelta: number,
+  ): DailyCounters {
     if (writesDelta > 0 || reqDelta > 0 || bytesDelta > 0) {
       this.sql.exec(
         `INSERT INTO mailbox_daily_usage (day, writes, requests, enqueued_bytes)
@@ -231,22 +304,40 @@ class SqliteMailboxStorage implements MailboxStorage {
   }
 
   private getDaily(day: string): DailyCounters {
-    const row = this.sql.exec<{ day: string; writes: number; requests: number; enqueued_bytes: number }>(
-      "SELECT day, writes, requests, enqueued_bytes FROM mailbox_daily_usage WHERE day = ?",
-      day,
-    ).toArray()[0];
+    const row = this.sql
+      .exec<{
+        day: string;
+        writes: number;
+        requests: number;
+        enqueued_bytes: number;
+      }>(
+        "SELECT day, writes, requests, enqueued_bytes FROM mailbox_daily_usage WHERE day = ?",
+        day,
+      )
+      .toArray()[0];
     return row
-      ? { day: row.day, writes: row.writes, requests: row.requests, enqueuedBytes: row.enqueued_bytes }
+      ? {
+          day: row.day,
+          writes: row.writes,
+          requests: row.requests,
+          enqueuedBytes: row.enqueued_bytes,
+        }
       : { day, writes: 0, requests: 0, enqueuedBytes: 0 };
   }
 
   loadMeta(): MailboxMeta | null {
     if (!this.hasTables()) return null;
-    const row = this.sql.exec<{ join_verifier: string; revoked: number; next_seq: number }>(
-      "SELECT join_verifier, revoked, next_seq FROM mailbox_meta WHERE id = 1",
-    ).toArray()[0];
+    const row = this.sql
+      .exec<{ join_verifier: string; revoked: number; next_seq: number }>(
+        "SELECT join_verifier, revoked, next_seq FROM mailbox_meta WHERE id = 1",
+      )
+      .toArray()[0];
     if (!row) return null;
-    return { joinVerifier: row.join_verifier, revoked: row.revoked !== 0, nextSeq: row.next_seq };
+    return {
+      joinVerifier: row.join_verifier,
+      revoked: row.revoked !== 0,
+      nextSeq: row.next_seq,
+    };
   }
 
   initRoom(joinVerifier: string): void {
@@ -270,28 +361,53 @@ class SqliteMailboxStorage implements MailboxStorage {
 
   pruneExpired(cutoffMs: number, day: string): number {
     if (!this.hasTables()) return 0;
-    const before = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM mailbox_messages WHERE created_at < ?", cutoffMs).one().c;
+    const before = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE created_at < ?",
+        cutoffMs,
+      )
+      .one().c;
     if (before > 0) {
-      this.sql.exec("DELETE FROM mailbox_messages WHERE created_at < ?", cutoffMs);
+      this.sql.exec(
+        "DELETE FROM mailbox_messages WHERE created_at < ?",
+        cutoffMs,
+      );
       this.bumpDaily(day, 1, 0, 0);
     }
     return before;
   }
 
-  findByMsgId(recipient: Role, msgId: string): { seq: number; id: string | null; createdAt: number } | null {
+  findByMsgId(
+    recipient: Role,
+    msgId: string,
+  ): { seq: number; id: string | null; createdAt: number } | null {
     if (!this.hasTables()) return null;
-    const row = this.sql.exec<{ seq: number; msg_id: string | null; created_at: number }>(
-      "SELECT seq, msg_id, created_at FROM mailbox_messages WHERE recipient = ? AND msg_id = ? LIMIT 1",
-      recipient,
-      msgId,
-    ).toArray()[0];
-    return row ? { seq: row.seq, id: row.msg_id, createdAt: row.created_at } : null;
+    const row = this.sql
+      .exec<{ seq: number; msg_id: string | null; created_at: number }>(
+        "SELECT seq, msg_id, created_at FROM mailbox_messages WHERE recipient = ? AND msg_id = ? LIMIT 1",
+        recipient,
+        msgId,
+      )
+      .toArray()[0];
+    return row
+      ? { seq: row.seq, id: row.msg_id, createdAt: row.created_at }
+      : null;
   }
 
   pendingStats(recipient: Role): { count: number; totalRoomBytes: number } {
     if (!this.hasTables()) return { count: 0, totalRoomBytes: 0 };
-    const count = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?", recipient).one().c;
-    const totalRoomBytes = this.sql.exec<{ b: number | null }>("SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages").one().b ?? 0;
+    const count = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?",
+        recipient,
+      )
+      .one().c;
+    const totalRoomBytes =
+      this.sql
+        .exec<{ b: number | null }>(
+          "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages",
+        )
+        .one().b ?? 0;
     return { count, totalRoomBytes };
   }
 
@@ -301,10 +417,22 @@ class SqliteMailboxStorage implements MailboxStorage {
     payload: Uint8Array;
     createdAt: number;
     day: string;
-  }): { seq: number; storedMessages: number; roomBytes: number; daily: DailyCounters } {
-    const seq = this.sql.exec<{ next_seq: number }>("SELECT next_seq FROM mailbox_meta WHERE id = 1").one().next_seq;
+  }): {
+    seq: number;
+    storedMessages: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  } {
+    const seq = this.sql
+      .exec<{ next_seq: number }>(
+        "SELECT next_seq FROM mailbox_meta WHERE id = 1",
+      )
+      .one().next_seq;
     this.sql.exec("UPDATE mailbox_meta SET next_seq = ? WHERE id = 1", seq + 1);
-    const bytes = args.payload.buffer.slice(args.payload.byteOffset, args.payload.byteOffset + args.payload.byteLength);
+    const bytes = args.payload.buffer.slice(
+      args.payload.byteOffset,
+      args.payload.byteOffset + args.payload.byteLength,
+    );
     this.sql.exec(
       "INSERT INTO mailbox_messages (seq, recipient, msg_id, size_bytes, created_at, payload) VALUES (?, ?, ?, ?, ?, ?)",
       seq,
@@ -316,29 +444,46 @@ class SqliteMailboxStorage implements MailboxStorage {
     );
     const daily = this.bumpDaily(args.day, 2, 1, args.payload.byteLength);
     const stats = this.pendingStats(args.recipient);
-    return { seq, storedMessages: stats.count, roomBytes: stats.totalRoomBytes, daily };
+    return {
+      seq,
+      storedMessages: stats.count,
+      roomBytes: stats.totalRoomBytes,
+      daily,
+    };
   }
 
   listMessages(
     recipient: Role,
     afterSeq: number,
     limit: number,
-  ): { messages: StoredMailboxMessage[]; latestSeq: number; pendingCount: number } {
-    if (!this.hasTables()) return { messages: [], latestSeq: afterSeq, pendingCount: 0 };
-    const pendingCount = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?", recipient).one().c;
-    const rows = this.sql.exec<{
-      seq: number;
-      recipient: string;
-      msg_id: string | null;
-      size_bytes: number;
-      created_at: number;
-      payload: ArrayBuffer;
-    }>(
-      "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
-      recipient,
-      afterSeq,
-      limit,
-    ).toArray();
+  ): {
+    messages: StoredMailboxMessage[];
+    latestSeq: number;
+    pendingCount: number;
+  } {
+    if (!this.hasTables())
+      return { messages: [], latestSeq: afterSeq, pendingCount: 0 };
+    const pendingCount = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?",
+        recipient,
+      )
+      .one().c;
+    const rows = this.sql
+      .exec<{
+        seq: number;
+        recipient: string;
+        msg_id: string | null;
+        size_bytes: number;
+        created_at: number;
+        payload: ArrayBuffer;
+      }>(
+        "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+        recipient,
+        afterSeq,
+        limit,
+      )
+      .toArray();
     const messages: StoredMailboxMessage[] = rows.map((r) => ({
       seq: r.seq,
       recipient: r.recipient === "pc" ? "pc" : "phone",
@@ -347,7 +492,8 @@ class SqliteMailboxStorage implements MailboxStorage {
       createdAt: r.created_at,
       payload: new Uint8Array(r.payload),
     }));
-    const latestSeq = messages.length > 0 ? messages[messages.length - 1].seq : afterSeq;
+    const latestSeq =
+      messages.length > 0 ? messages[messages.length - 1].seq : afterSeq;
     return { messages, latestSeq, pendingCount };
   }
 
@@ -355,19 +501,42 @@ class SqliteMailboxStorage implements MailboxStorage {
     recipient: Role,
     uptoSeq: number,
     day: string,
-  ): { deleted: number; remaining: number; roomBytes: number; daily: DailyCounters } {
-    if (!this.hasTables()) return { deleted: 0, remaining: 0, roomBytes: 0, daily: { day, writes: 0, requests: 1, enqueuedBytes: 0 } };
-    const deleted = this.sql.exec<{ c: number }>(
-      "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ? AND seq <= ?",
-      recipient,
-      uptoSeq,
-    ).one().c;
+  ): {
+    deleted: number;
+    remaining: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  } {
+    if (!this.hasTables())
+      return {
+        deleted: 0,
+        remaining: 0,
+        roomBytes: 0,
+        daily: { day, writes: 0, requests: 1, enqueuedBytes: 0 },
+      };
+    const deleted = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ? AND seq <= ?",
+        recipient,
+        uptoSeq,
+      )
+      .one().c;
     if (deleted > 0) {
-      this.sql.exec("DELETE FROM mailbox_messages WHERE recipient = ? AND seq <= ?", recipient, uptoSeq);
+      this.sql.exec(
+        "DELETE FROM mailbox_messages WHERE recipient = ? AND seq <= ?",
+        recipient,
+        uptoSeq,
+      );
     }
-    const daily = deleted > 0 ? this.bumpDaily(day, 2, 1, 0) : this.bumpDaily(day, 0, 1, 0);
+    const daily =
+      deleted > 0 ? this.bumpDaily(day, 2, 1, 0) : this.bumpDaily(day, 0, 1, 0);
     const stats = this.pendingStats(recipient);
-    return { deleted, remaining: stats.count, roomBytes: stats.totalRoomBytes, daily };
+    return {
+      deleted,
+      remaining: stats.count,
+      roomBytes: stats.totalRoomBytes,
+      daily,
+    };
   }
 
   getStats(day: string): {
@@ -387,9 +556,28 @@ class SqliteMailboxStorage implements MailboxStorage {
       };
     }
     const meta = this.loadMeta();
-    const pendingPc = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'pc'").one().c;
-    const pendingPhone = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'phone'").one().c;
-    const storedBytes = this.sql.exec<{ b: number | null }>("SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages").one().b ?? 0;
-    return { meta, pendingPc, pendingPhone, storedBytes, daily: this.getDaily(day) };
+    const pendingPc = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'pc'",
+      )
+      .one().c;
+    const pendingPhone = this.sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'phone'",
+      )
+      .one().c;
+    const storedBytes =
+      this.sql
+        .exec<{ b: number | null }>(
+          "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages",
+        )
+        .one().b ?? 0;
+    return {
+      meta,
+      pendingPc,
+      pendingPhone,
+      storedBytes,
+      daily: this.getDaily(day),
+    };
   }
 }

@@ -6,18 +6,50 @@ import "./hub.css";
 import { h, clear } from "../views/dom";
 import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
-import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictationModel, flowKeyId } from "../core/flow";
+import {
+  FlowBridge,
+  type FlowPrefs,
+  type FlowStatus,
+  type ModelsStatus,
+  dictationModel,
+  flowKeyId,
+} from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { icon, keyLabel } from "./ui";
 import { searchSettings, type SettingsSearchHit } from "./search";
 import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
-  | "dictation" | "notes" | "tasks" | "insights" | "dictionary" | "snippets" | "styles" | "flowsettings"
-  | "general" | "pills" | "agents" | "chat" | "voice" | "integrations" | "phone" | "shortcuts" | "clima"
-  | "mailOverview" | "mailRules" | "mailBanned" | "mailVIP"
-  | "actionCards" | "kanban" | "agenda" | "avisos" | "vigia"
-  | "rotinas" | "ajudantes" | "computador" | "navegacaoWeb";
+  | "dictation"
+  | "notes"
+  | "tasks"
+  | "insights"
+  | "dictionary"
+  | "snippets"
+  | "styles"
+  | "flowsettings"
+  | "general"
+  | "pills"
+  | "agents"
+  | "chat"
+  | "voice"
+  | "integrations"
+  | "phone"
+  | "shortcuts"
+  | "clima"
+  | "mailOverview"
+  | "mailRules"
+  | "mailBanned"
+  | "mailVIP"
+  | "actionCards"
+  | "kanban"
+  | "agenda"
+  | "avisos"
+  | "vigia"
+  | "rotinas"
+  | "ajudantes"
+  | "computador"
+  | "navegacaoWeb";
 
 interface PageDef {
   id: PageId;
@@ -29,7 +61,11 @@ interface PageDef {
 
 export const FLOW_PAGES: PageDef[] = [
   { id: "dictation", icon: "mic", title: () => t("Dictation") },
-  { id: "notes", icon: "record", title: () => (LUMEN_WINDOWS ? "Anotador" : t("Notetaker")) },
+  {
+    id: "notes",
+    icon: "record",
+    title: () => (LUMEN_WINDOWS ? "Anotador" : t("Notetaker")),
+  },
   { id: "tasks", icon: "check", title: () => "Tarefas" },
   { id: "insights", icon: "chart", title: () => t("Statistics") },
   { id: "dictionary", icon: "book", title: () => t("Dictionary") },
@@ -39,14 +75,53 @@ export const FLOW_PAGES: PageDef[] = [
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
-  { id: "general", icon: "gear", title: () => t("General"), subtitle: () => t("Mochi, his sounds and how the island behaves.") },
-  { id: "pills", icon: "grid", title: () => t("Active pills"), subtitle: () => t("The pills shown in the island, their order and their colours.") },
-  { id: "agents", icon: "terminal", title: () => t("Agents"), subtitle: () => t("Claude Code, Codex and the other agents Mochi follows.") },
-  { id: "chat", icon: "chat", title: () => t("Chat"), subtitle: () => t("The AI of the island's chat, with your own keys.") },
+  {
+    id: "general",
+    icon: "gear",
+    title: () => t("General"),
+    subtitle: () => t("Mochi, his sounds and how the island behaves."),
+  },
+  {
+    id: "pills",
+    icon: "grid",
+    title: () => t("Active pills"),
+    subtitle: () =>
+      t("The pills shown in the island, their order and their colours."),
+  },
+  {
+    id: "agents",
+    icon: "terminal",
+    title: () => t("Agents"),
+    subtitle: () => t("Claude Code, Codex and the other agents Mochi follows."),
+  },
+  {
+    id: "chat",
+    icon: "chat",
+    title: () => t("Chat"),
+    subtitle: () => t("The AI of the island's chat, with your own keys."),
+  },
   { id: "voice", icon: "wave", title: () => `OK ${PRODUCT_NAME}` },
-  { id: "integrations", icon: "puzzle", title: () => t("Integrations"), subtitle: () => t("Stripe, GitHub, Vercel, n8n, Notion and the rest.") },
-  { id: "phone", icon: "phone", title: () => t("Android phone"), subtitle: () => t("Your agents and their approvals on your Android phone, over your Wi-Fi.") },
-  { id: "shortcuts", icon: "keyboard", title: () => t("Shortcuts"), subtitle: () => t("The keys that open the island and its actions.") },
+  {
+    id: "integrations",
+    icon: "puzzle",
+    title: () => t("Integrations"),
+    subtitle: () => t("Stripe, GitHub, Vercel, n8n, Notion and the rest."),
+  },
+  {
+    id: "phone",
+    icon: "phone",
+    title: () => t("Android phone"),
+    subtitle: () =>
+      t(
+        "Your agents and their approvals on your Android phone, over your Wi-Fi.",
+      ),
+  },
+  {
+    id: "shortcuts",
+    icon: "keyboard",
+    title: () => t("Shortcuts"),
+    subtitle: () => t("The keys that open the island and its actions."),
+  },
   { id: "clima", icon: "sun", title: () => "Clima" },
 ];
 
@@ -75,20 +150,62 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "navegacaoWeb", icon: "globe", title: () => t("Web browsing") },
 ];
 
-const ALL = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES];
+const ALL = [
+  ...FLOW_PAGES,
+  ...NOTCH_PAGES,
+  ...MAIL_PAGES,
+  ...ASSISTANT_PAGES,
+  ...PILOT_PAGES,
+];
 
 /**
  * The sidebar: groups by function, each with its main page first and its settings last.
  * The lists above say what a page is; this one says only where its button goes.
  * Spec: docs/superpowers/specs/2026-12-09-barra-lateral.md.
  */
-export const SIDEBAR_GROUPS: { id: string; title: () => string; pages: PageId[] }[] = [
-  { id: "day", title: () => t("My day"), pages: ["kanban", "avisos", "agenda", "tasks", "notes"] },
-  { id: "mail", title: () => t("E-mail"), pages: ["mailOverview", "mailRules", "mailBanned", "mailVIP"] },
-  { id: "voice", title: () => t("Voice and dictation"), pages: ["dictation", "voice", "dictionary", "snippets", "styles", "insights", "flowsettings"] },
-  { id: "automation", title: () => t("Automation"), pages: ["rotinas", "vigia", "ajudantes", "computador", "navegacaoWeb"] },
-  { id: "connections", title: () => t("Agents and connections"), pages: ["agents", "chat", "integrations", "phone"] },
-  { id: "island", title: () => t("Island"), pages: ["general", "pills", "shortcuts", "clima"] },
+export const SIDEBAR_GROUPS: {
+  id: string;
+  title: () => string;
+  pages: PageId[];
+}[] = [
+  {
+    id: "day",
+    title: () => t("My day"),
+    pages: ["kanban", "avisos", "agenda", "tasks", "notes"],
+  },
+  {
+    id: "mail",
+    title: () => t("E-mail"),
+    pages: ["mailOverview", "mailRules", "mailBanned", "mailVIP"],
+  },
+  {
+    id: "voice",
+    title: () => t("Voice and dictation"),
+    pages: [
+      "dictation",
+      "voice",
+      "dictionary",
+      "snippets",
+      "styles",
+      "insights",
+      "flowsettings",
+    ],
+  },
+  {
+    id: "automation",
+    title: () => t("Automation"),
+    pages: ["rotinas", "vigia", "ajudantes", "computador", "navegacaoWeb"],
+  },
+  {
+    id: "connections",
+    title: () => t("Agents and connections"),
+    pages: ["agents", "chat", "integrations", "phone"],
+  },
+  {
+    id: "island",
+    title: () => t("Island"),
+    pages: ["general", "pills", "shortcuts", "clima"],
+  },
   // Only with the pilot's flag on.
   { id: "pilot", title: () => "Piloto", pages: ["actionCards"] },
 ];
@@ -98,8 +215,12 @@ const OPEN_GROUPS_KEY = "lumen.sidebar.open";
 
 function readOpenGroups(): Set<string> {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY) ?? "[]");
-    return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(OPEN_GROUPS_KEY) ?? "[]",
+    );
+    return new Set(
+      Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [],
+    );
   } catch {
     return new Set();
   }
@@ -114,7 +235,9 @@ function saveOpenGroups(open: Set<string>) {
 }
 
 /** Pages that need Windows (classic Outlook, the assistant): no button elsewhere. */
-const WINDOWS_ONLY = new Set<PageId>([...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id));
+const WINDOWS_ONLY = new Set<PageId>(
+  [...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id),
+);
 
 /** One group of the sidebar as drawn: only the pages this system has. */
 interface SidebarGroup {
@@ -135,12 +258,21 @@ export interface HubContext {
   /** Saves new preferences and keeps them as the window's. */
   setPrefs(change: (p: FlowPrefs) => void): Promise<void>;
   /** The band of a page, its Mochis walking. */
-  hero(page: PageId, title: string, subtitle: string | null, actions?: HTMLElement[], compact?: boolean): HTMLElement;
+  hero(
+    page: PageId,
+    title: string,
+    subtitle: string | null,
+    actions?: HTMLElement[],
+    compact?: boolean,
+  ): HTMLElement;
   /** Set by a page: called when the page is left. */
   onLeave?: () => void;
 }
 
-export type FlowPageRenderer = (container: HTMLElement, ctx: HubContext) => void | Promise<void>;
+export type FlowPageRenderer = (
+  container: HTMLElement,
+  ctx: HubContext,
+) => void | Promise<void>;
 
 export interface HubOptions {
   version: string;
@@ -151,11 +283,37 @@ export interface HubOptions {
 
 const DEFAULT_STATUS: FlowStatus = {
   prefs: {
-    enabled: false, key: "right_ctrl", keyCombo: [], edge: "bottom", pillOffset: 0.5, hidePill: false, mic: "", keepDays: 30, cleanup: false, cleanupEngine: "claude",
-    defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system", voiceGender: "female", voiceViaChat: false, muteOthers: true,
-    oneTapHandsFree: false, speechModel: "parakeet", commandButtons: null, livePreview: false, cancelKey: "Escape", keepDictatedCopied: false,
+    enabled: false,
+    key: "right_ctrl",
+    keyCombo: [],
+    edge: "bottom",
+    pillOffset: 0.5,
+    hidePill: false,
+    mic: "",
+    keepDays: 30,
+    cleanup: false,
+    cleanupEngine: "claude",
+    defaultStyle: "natural",
+    summaryEngine: "claude",
+    openAtLaunch: true,
+    voice: false,
+    voiceOutput: "system",
+    voiceGender: "female",
+    voiceViaChat: false,
+    muteOthers: true,
+    oneTapHandsFree: false,
+    speechModel: "parakeet",
+    commandButtons: null,
+    livePreview: false,
+    cancelKey: "Escape",
+    keepDictatedCopied: false,
   },
-  models: { parakeet: { state: "missing" }, downloadMb: 700, whisper: { state: "missing" }, whisperMb: 1036 },
+  models: {
+    parakeet: { state: "missing" },
+    downloadMb: 700,
+    whisper: { state: "missing" },
+    whisperMb: 1036,
+  },
   keys: "ok",
   hasClaudeKey: false,
   mics: [],
@@ -191,7 +349,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (shown) playLumenIntro();
   });
   // While you dictate: the loudest of the pill's bands.
-  await onEvent<number[]>("flow-bands", (bands) => setVoiceLevel(Math.max(0, ...bands)));
+  await onEvent<number[]>("flow-bands", (bands) =>
+    setVoiceLevel(Math.max(0, ...bands)),
+  );
   const shown = await FlowBridge.hubShown();
   if (shown !== null) {
     setWindowShown(shown);
@@ -229,7 +389,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       drawStatus();
       await FlowBridge.setPrefs(next);
     },
-    hero: (page, title, subtitle, actions = [], compact = false) => hero(page, title, subtitle, actions, compact),
+    hero: (page, title, subtitle, actions = [], compact = false) =>
+      hero(page, title, subtitle, actions, compact),
   };
 
   function drawStatus() {
@@ -241,15 +402,26 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       text = t("Dictation is off");
     } else if (models !== "ready") {
       color = "#f7b32b";
-      text = models === "downloading" ? t("Downloading the voice model…") : t("Download the voice model to dictate");
+      text =
+        models === "downloading"
+          ? t("Downloading the voice model…")
+          : t("Download the voice model to dictate");
     } else if (status.keys !== "ok" && status.keys !== "wayland") {
       color = "#f7b32b";
       text = t("Use the pill's microphone to dictate");
     } else {
       color = "#34d399";
-      text = t("Ready · hold {0}", { 0: keyLabel(status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs), status.platform) });
+      text = t("Ready · hold {0}", {
+        0: keyLabel(
+          status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
+          status.platform,
+        ),
+      });
     }
-    statusLine.append(h("i", { class: "dot", style: `background:${color}` }), h("span", { text }));
+    statusLine.append(
+      h("i", { class: "dot", style: `background:${color}` }),
+      h("span", { text }),
+    );
   }
 
   function setOpen(group: SidebarGroup, open: boolean, animate: boolean) {
@@ -302,7 +474,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     clear(scroll);
     scroll.append(page_);
     if (targetAnchor) {
-      const el = page_.querySelector(`[data-anchor="${targetAnchor}"]`) as HTMLElement | null;
+      const el = page_.querySelector(
+        `[data-anchor="${targetAnchor}"]`,
+      ) as HTMLElement | null;
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
         el.classList.remove("hub-card-glowing");
@@ -319,7 +493,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   // ── The sidebar ──
   const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
   const logo = h("canvas", {});
-  side.append(h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })));
+  side.append(
+    h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })),
+  );
   liveMochi(logo as HTMLCanvasElement);
 
   // Settings search field
@@ -331,13 +507,19 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const searchClear = h("button", {
-    class: "hub-search-clear",
-    title: t("Close"),
-    style: "display:none",
-  }, icon("x"));
+  const searchClear = h(
+    "button",
+    {
+      class: "hub-search-clear",
+      title: t("Close"),
+      style: "display:none",
+    },
+    icon("x"),
+  );
 
-  const searchBox = h("div", { class: "hub-search" },
+  const searchBox = h(
+    "div",
+    { class: "hub-search" },
     icon("search"),
     searchInput,
     searchClear,
@@ -346,25 +528,59 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   side.append(searchBox);
 
   const groupsContainer = h("div", { class: "hub-groups" });
-  const resultsContainer = h("div", { class: "hub-search-results", style: "display:none" });
+  const resultsContainer = h("div", {
+    class: "hub-search-results",
+    style: "display:none",
+  });
   side.append(groupsContainer, resultsContainer);
 
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
-      (id) => (status.platform === "windows" || !WINDOWS_ONLY.has(id)) && (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+      (id) =>
+        (status.platform === "windows" || !WINDOWS_ONLY.has(id)) &&
+        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
     );
     if (pages.length === 0) continue;
     const label = h("span", { text: group.title() });
-    const heading = h("button", { class: "hub-group", "aria-expanded": "false", "aria-controls": `hub-group-${group.id}` }, label, icon("chevronRight"));
+    const heading = h(
+      "button",
+      {
+        class: "hub-group",
+        "aria-expanded": "false",
+        "aria-controls": `hub-group-${group.id}`,
+      },
+      label,
+      icon("chevronRight"),
+    );
     const list = h("div", { class: "hub-section-list" });
-    const body = h("div", { class: "hub-section-body", id: `hub-group-${group.id}` }, list);
-    const section = h("div", { class: "hub-section", role: "group", "aria-label": group.title() }, heading, body);
-    const entry: SidebarGroup = { id: group.id, title: group.title, pages, section, heading, label };
+    const body = h(
+      "div",
+      { class: "hub-section-body", id: `hub-group-${group.id}` },
+      list,
+    );
+    const section = h(
+      "div",
+      { class: "hub-section", role: "group", "aria-label": group.title() },
+      heading,
+      body,
+    );
+    const entry: SidebarGroup = {
+      id: group.id,
+      title: group.title,
+      pages,
+      section,
+      heading,
+      label,
+    };
     groups.push(entry);
     groupsContainer.append(section);
     for (const id of pages) {
-      const p = ALL.find((def) => def.id === id)!;
-      const b = h("button", { class: "hub-item", onclick: () => void show(p.id) });
+      const p = ALL.find((def) => def.id === id);
+      if (!p) continue;
+      const b = h("button", {
+        class: "hub-item",
+        onclick: () => void show(p.id),
+      });
       const itemLabel = h("span", { text: p.title() });
       b.append(icon(p.icon), itemLabel);
       items.set(p.id, b);
@@ -386,11 +602,25 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   groupsContainer.addEventListener("keydown", (e) => {
     const list = groups.flatMap((group) => [
       group.heading,
-      ...(group.section.classList.contains("open") ? group.pages.map((id) => items.get(id)!) : []),
+      ...(group.section.classList.contains("open")
+        ? group.pages.flatMap((id) => {
+            const el = items.get(id);
+            return el ? [el] : [];
+          })
+        : []),
     ]);
     const at = list.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
-    const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : null;
+    const to =
+      e.key === "ArrowDown"
+        ? at + 1
+        : e.key === "ArrowUp"
+          ? at - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? list.length - 1
+              : null;
     if (to === null) return;
     e.preventDefault();
     list[Math.min(list.length - 1, Math.max(0, to))].focus();
@@ -410,9 +640,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     searchClear.style.display = "";
     groupsContainer.style.display = "none";
     resultsContainer.style.display = "";
-    searchHits = searchSettings(query, (pageId) => ALL.find((p) => p.id === pageId)?.title() ?? pageId);
+    searchHits = searchSettings(
+      query,
+      (pageId) => ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+    );
     if (searchHits.length === 0) {
-      resultsContainer.append(h("div", { class: "hub-search-empty", text: t("No setting found") }));
+      resultsContainer.append(
+        h("div", { class: "hub-search-empty", text: t("No setting found") }),
+      );
       return;
     }
     for (const hit of searchHits) {
@@ -423,7 +658,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       }
       row.append(icon(pageDef?.icon ?? "sliders"));
       const textContainer = h("div", { class: "hub-search-row-text" });
-      const rowTitle = h("div", { class: "hub-search-row-title", text: hit.label ?? t(hit.entry.title) });
+      const rowTitle = h("div", {
+        class: "hub-search-row-title",
+        text: hit.label ?? t(hit.entry.title),
+      });
       const rowSubtitle = h("div", {
         class: "hub-search-row-subtitle",
         text: hit.label
@@ -464,7 +702,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchInput.value.trim()) renderSearchResults();
   });
 
-  side.append(h("div", { class: "spacer" }), statusLine, h("div", { class: "hub-version", text: `${PRODUCT_NAME} ${opts.version}` }));
+  side.append(
+    h("div", { class: "spacer" }),
+    statusLine,
+    h("div", { class: "hub-version", text: `${PRODUCT_NAME} ${opts.version}` }),
+  );
 
   clear(root);
   root.append(side, h("main", { class: "hub-panel" }, scroll));

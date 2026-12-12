@@ -20,11 +20,29 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SOURCE = resolve(here, "../../NotchBuddy/Resources/Localizable.xcstrings");
+const SOURCE = resolve(
+  here,
+  "../../NotchBuddy/Resources/Localizable.xcstrings",
+);
 const OUTPUT = resolve(here, "../src/i18n/strings.json");
 
 /** The languages Coucou ships, in the Mac's picker order. English is the source. */
-export const LANGUAGES = ["en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja"];
+export const LANGUAGES = [
+  "en",
+  "zh-Hans",
+  "hi",
+  "es",
+  "ar",
+  "fr",
+  "bn",
+  "pt-BR",
+  "ru",
+  "id",
+  "de",
+  "tr",
+  "ko",
+  "ja",
+];
 
 /**
  * Names for the placeholders of the Mac strings the Windows code uses, by Mac
@@ -58,11 +76,14 @@ const RENAMES = {
 /** "%@ at %lld" → "{0} at {1}"; "%2$@" → "{1}"; "%%" → "%". */
 export function convertFormat(text, names = []) {
   let next = 0;
-  return text.replace(/%(?:(\d+)\$)?(@|lld|ld|d|lu|u|f|%)/g, (_m, pos, spec) => {
-    if (spec === "%") return "%";
-    const index = pos ? Number(pos) - 1 : next++;
-    return `{${names[index] ?? index}}`;
-  });
+  return text.replace(
+    /%(?:(\d+)\$)?(@|lld|ld|d|lu|u|f|%)/g,
+    (_m, pos, spec) => {
+      if (spec === "%") return "%";
+      const index = pos ? Number(pos) - 1 : next++;
+      return `{${names[index] ?? index}}`;
+    },
+  );
 }
 
 function unitValue(loc) {
@@ -76,7 +97,8 @@ function readLocalization(loc, names) {
     const out = {};
     for (const [category, v] of Object.entries(plural)) {
       const value = unitValue(v);
-      if (typeof value === "string") out[category] = convertFormat(value, names);
+      if (typeof value === "string")
+        out[category] = convertFormat(value, names);
     }
     return Object.keys(out).length ? out : undefined;
   }
@@ -91,7 +113,8 @@ export function generate(catalog) {
     const locs = entry.localizations ?? {};
     // A Mac key with no English localization is its own English text.
     const en = readLocalization(locs.en, names) ?? convertFormat(macKey, names);
-    const key = typeof en === "string" ? en : en.other ?? Object.values(en)[0];
+    const key =
+      typeof en === "string" ? en : (en.other ?? Object.values(en)[0]);
     const out = {};
     for (const lang of LANGUAGES) {
       if (lang === "en") continue;
@@ -101,14 +124,18 @@ export function generate(catalog) {
     // Only a string translated in every language comes across. Xcode keeps every literal it finds in the catalog,
     // brand names and placeholders like " +%@" too, with no translation; and a string still being translated on
     // the Mac shows in English there. Either way Windows has nothing to add, and the tests below would flag it.
-    if (LANGUAGES.some((lang) => lang !== "en" && out[lang] === undefined)) continue;
+    if (LANGUAGES.some((lang) => lang !== "en" && out[lang] === undefined))
+      continue;
     // The English plural forms are needed to pick "one" in English too.
     if (typeof en !== "string") out.en = en;
     strings[key] = out;
   }
-  const sorted = Object.fromEntries(Object.entries(strings).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const sorted = Object.fromEntries(
+    Object.entries(strings).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
   return {
-    _generated: "By scripts/gen-strings.mjs from NotchBuddy/Resources/Localizable.xcstrings. Do not edit: run `node scripts/gen-strings.mjs`.",
+    _generated:
+      "By scripts/gen-strings.mjs from NotchBuddy/Resources/Localizable.xcstrings. Do not edit: run `node scripts/gen-strings.mjs`.",
     languages: LANGUAGES,
     strings: sorted,
   };
@@ -125,7 +152,9 @@ function main() {
       // missing: out of date
     }
     if (current !== text) {
-      console.error("src/i18n/strings.json is out of date: run `node scripts/gen-strings.mjs`.");
+      console.error(
+        "src/i18n/strings.json is out of date: run `node scripts/gen-strings.mjs`.",
+      );
       process.exit(1);
     }
     console.log("src/i18n/strings.json is up to date.");
@@ -136,4 +165,8 @@ function main() {
   console.log(`Wrote ${count} strings to src/i18n/strings.json`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  main();

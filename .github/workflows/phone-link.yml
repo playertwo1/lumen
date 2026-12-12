@@ -42,9 +42,18 @@ jobs:
           key: phone-link-win-${{ hashFiles('windows/Cargo.lock') }}
           restore-keys: phone-link-win-
       - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
       - run: npx tsc --noEmit
       - run: npm test
       - run: cargo build --release -p coucou-hook
+      # The Agent Desktop 1.4.1 that the installer carries (see windows.yml); the
+      # build script needs it too. The script checks the SHA-256 before using it.
+      - name: Fetch the Agent Desktop for the installer
+        shell: pwsh
+        run: ./scripts/fetch-agent-desktop.ps1
       - run: cargo test --workspace --locked
 
   interop:
@@ -88,6 +97,10 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: android/relay/package-lock.json }
       - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
       - name: Types
         run: npm run typecheck
       - name: Relay behaviour (workerd and the Node twin), guards

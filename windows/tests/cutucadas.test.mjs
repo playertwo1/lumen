@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { calls, internals } from "./tauri.mjs";
 
 const { Falas } = await import("../src/core/bom-dia.ts");
-const { cutucadaCompromisso, cutucadaConversa } = await import("../src/core/falas.ts");
+const { cutucadaCompromisso, cutucadaConversa } = await import(
+  "../src/core/falas.ts"
+);
 const { State } = await import("../src/core/state.ts");
 
 const COUNT_KEY = "lumen.falas.cutucadas";
@@ -17,14 +19,23 @@ const NOW = new Date(2026, 11, 10, 9, 0);
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
 });
 
 const original = internals.invoke;
 let shown;
 let board;
 const host = { alert: (view) => shown.push(view) };
-const conversa = (id) => ({ id, kind: "conversa", column: "precisa", title: `Conversa ${id}` });
+const conversa = (id) => ({
+  id,
+  kind: "conversa",
+  column: "precisa",
+  title: `Conversa ${id}`,
+});
 
 beforeEach(() => {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -68,18 +79,41 @@ test("com 'só avisos importantes' a cutucada não conta e devolve false, para o
 test("a cutucada de conversa diz quantas esperam no quadro, não só as liberadas no ciclo", async () => {
   board = { cards: [conversa("a"), conversa("b"), conversa("c")] };
   assert.equal(await Falas.cutucarConversa(host, 1, NOW), true);
-  assert.equal(Falas.current.lines[0], "3 conversas esperam a sua resposta faz um tempo.");
+  assert.equal(
+    Falas.current.lines[0],
+    "3 conversas esperam a sua resposta faz um tempo.",
+  );
 });
 
 test("sem o quadro lido, a cutucada de conversa vale o que saiu no ciclo", async () => {
   board = null;
   assert.equal(await Falas.cutucarConversa(host, 2, NOW), true);
-  assert.equal(Falas.current.lines[0], "2 conversas esperam a sua resposta faz um tempo.");
+  assert.equal(
+    Falas.current.lines[0],
+    "2 conversas esperam a sua resposta faz um tempo.",
+  );
 });
 
 test("a cutucada de compromisso abre a fala, e o teto do dia vale para as duas", () => {
-  const compromisso = cutucadaCompromisso({ id: "e", title: "Revisão", startMs: NOW.getTime() + 10 * 60_000, endMs: NOW.getTime() + 40 * 60_000, source: "google", allDay: false, tz: null, link: null }, NOW.getTime());
-  for (let i = 0; i < 3; i++) assert.equal(Falas.cutucar(host, cutucadaConversa(1), NOW), true);
-  assert.equal(Falas.cutucar(host, compromisso, NOW), false, "o quarto aviso do dia sai como aviso curto");
+  const compromisso = cutucadaCompromisso(
+    {
+      id: "e",
+      title: "Revisão",
+      startMs: NOW.getTime() + 10 * 60_000,
+      endMs: NOW.getTime() + 40 * 60_000,
+      source: "google",
+      allDay: false,
+      tz: null,
+      link: null,
+    },
+    NOW.getTime(),
+  );
+  for (let i = 0; i < 3; i++)
+    assert.equal(Falas.cutucar(host, cutucadaConversa(1), NOW), true);
+  assert.equal(
+    Falas.cutucar(host, compromisso, NOW),
+    false,
+    "o quarto aviso do dia sai como aviso curto",
+  );
   assert.deepEqual(shown, ["fala", "fala", "fala"]);
 });

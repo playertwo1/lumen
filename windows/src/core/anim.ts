@@ -5,7 +5,8 @@
 
 export const Ease = {
   out: (t: number) => 1 - Math.pow(1 - t, 3),
-  inOut: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  inOut: (t: number) =>
+    t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
   back: (t: number) => {
     const c1 = 1.7;
     const c3 = c1 + 1;
@@ -18,13 +19,22 @@ export const Ease = {
 export type EaseFn = (t: number) => number;
 
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
+export const clamp = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
+export const seg = (t: number, a: number, b: number) =>
+  clamp((t - a) / (b - a), 0, 1);
 
 /** cubic-bezier(x1,y1,x2,y2) — used for the 340 ms close curve (.45,0,.2,1). */
-export function cubicBezier(x1: number, y1: number, x2: number, y2: number): EaseFn {
-  const cx = (t: number) => ((1 - t) ** 2 * 3 * t * x1) + (3 * (1 - t) * t * t * x2) + t ** 3;
-  const cy = (t: number) => ((1 - t) ** 2 * 3 * t * y1) + (3 * (1 - t) * t * t * y2) + t ** 3;
+export function cubicBezier(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): EaseFn {
+  const cx = (t: number) =>
+    (1 - t) ** 2 * 3 * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3;
+  const cy = (t: number) =>
+    (1 - t) ** 2 * 3 * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3;
   return (x) => {
     // Newton-ish bisection on x — 12 iterations is plenty at 60 fps.
     let lo = 0;
@@ -72,7 +82,10 @@ export class Spring {
   }
 
   get settled(): boolean {
-    return Math.abs(this.target - this.value) < 0.01 && Math.abs(this.velocity) < 0.05;
+    return (
+      Math.abs(this.target - this.value) < 0.01 &&
+      Math.abs(this.velocity) < 0.05
+    );
   }
 
   step(dt: number) {

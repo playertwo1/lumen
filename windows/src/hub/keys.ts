@@ -3,12 +3,34 @@
 
 export const MAX_COMBO = 4;
 
-const MODIFIERS = ["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"];
-const OTHERS = ["Space", "Backquote", "Insert", "Pause", "ScrollLock", "CapsLock", "ContextMenu"];
+const MODIFIERS = [
+  "ControlLeft",
+  "ControlRight",
+  "AltLeft",
+  "AltRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "MetaLeft",
+  "MetaRight",
+];
+const OTHERS = [
+  "Space",
+  "Backquote",
+  "Insert",
+  "Pause",
+  "ScrollLock",
+  "CapsLock",
+  "ContextMenu",
+];
 
 export function knownCode(code: string): boolean {
-  return MODIFIERS.includes(code) || OTHERS.includes(code) ||
-    /^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code) || /^F([1-9]|1[0-9]|2[0-4])$/.test(code);
+  return (
+    MODIFIERS.includes(code) ||
+    OTHERS.includes(code) ||
+    /^Key[A-Z]$/.test(code) ||
+    /^Digit[0-9]$/.test(code) ||
+    /^F([1-9]|1[0-9]|2[0-4])$/.test(code)
+  );
 }
 
 /**

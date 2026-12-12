@@ -56,7 +56,11 @@ export function fileName(path: string): string {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function fromEdit(oldText: string, newText: string, path: string): FileDiff {
+export function fromEdit(
+  oldText: string,
+  newText: string,
+  path: string,
+): FileDiff {
   if (utf8Length(oldText) + utf8Length(newText) > DIFF_MAX_BYTES) {
     return countFallback(oldText, newText, path);
   }
@@ -76,28 +80,55 @@ export function fromEdit(oldText: string, newText: string, path: string): FileDi
     else if (l.kind === "removed") removed++;
   }
   return {
-    id: 0, path, added, removed, hunks: buildHunks(flat, CONTEXT), tooLarge: false, isNewFile: false,
+    id: 0,
+    path,
+    added,
+    removed,
+    hunks: buildHunks(flat, CONTEXT),
+    tooLarge: false,
+    isNewFile: false,
   };
 }
 
 export function fromNew(content: string, path: string): FileDiff {
   if (utf8Length(content) > DIFF_MAX_BYTES) {
     const lineCount = content.split("\n").length;
-    return { id: 0, path, added: lineCount, removed: 0, hunks: [], tooLarge: true, isNewFile: true };
+    return {
+      id: 0,
+      path,
+      added: lineCount,
+      removed: 0,
+      hunks: [],
+      tooLarge: true,
+      isNewFile: true,
+    };
   }
   const lines = splitLines(content);
   if (lines.length > DIFF_MAX_LINES) {
-    return { id: 0, path, added: lines.length, removed: 0, hunks: [], tooLarge: true, isNewFile: true };
+    return {
+      id: 0,
+      path,
+      added: lines.length,
+      removed: 0,
+      hunks: [],
+      tooLarge: true,
+      isNewFile: true,
+    };
   }
   const diffLines: DiffLine[] = lines.map((text, i) => ({
-    kind: "added", text, origLine: -1, newLine: i + 1,
+    kind: "added",
+    text,
+    origLine: -1,
+    newLine: i + 1,
   }));
   return {
     id: 0,
     path,
     added: diffLines.length,
     removed: 0,
-    hunks: diffLines.length ? [{ origStart: 0, newStart: 1, lines: diffLines }] : [],
+    hunks: diffLines.length
+      ? [{ origStart: 0, newStart: 1, lines: diffLines }]
+      : [],
     tooLarge: false,
     isNewFile: true,
   };
@@ -107,7 +138,10 @@ export function fromNew(content: string, path: string): FileDiff {
  * HookServer.buildFileDiff — the diff of one Edit, MultiEdit or Write tool call,
  * or null when the call changes nothing (or is not a file edit at all).
  */
-export function buildFileDiff(tool: string, input: Record<string, unknown>): FileDiff | null {
+export function buildFileDiff(
+  tool: string,
+  input: Record<string, unknown>,
+): FileDiff | null {
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
   const path = str(input.file_path);
   switch (tool) {
@@ -121,7 +155,8 @@ export function buildFileDiff(tool: string, input: Record<string, unknown>): Fil
     }
     case "MultiEdit": {
       const edits = input.edits;
-      if (path == null || !Array.isArray(edits) || edits.length === 0) return null;
+      if (path == null || !Array.isArray(edits) || edits.length === 0)
+        return null;
       let added = 0;
       let removed = 0;
       let tooLarge = false;
@@ -172,9 +207,10 @@ function buildDiffLines(oldLines: string[], newLines: string[]): DiffLine[] {
   const dp = new Uint16Array((m + 1) * w);
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
-      dp[i * w + j] = oldLines[i - 1] === newLines[j - 1]
-        ? dp[(i - 1) * w + j - 1] + 1
-        : Math.max(dp[(i - 1) * w + j], dp[i * w + j - 1]);
+      dp[i * w + j] =
+        oldLines[i - 1] === newLines[j - 1]
+          ? dp[(i - 1) * w + j - 1] + 1
+          : Math.max(dp[(i - 1) * w + j], dp[i * w + j - 1]);
     }
   }
 
@@ -198,12 +234,27 @@ function buildDiffLines(oldLines: string[], newLines: string[]): DiffLine[] {
   const result: DiffLine[] = [];
   let prevOld = -1;
   let prevNew = -1;
-  const removedLine = (k: number): DiffLine => ({ kind: "removed", text: oldLines[k], origLine: k + 1, newLine: -1 });
-  const addedLine = (k: number): DiffLine => ({ kind: "added", text: newLines[k], origLine: -1, newLine: k + 1 });
+  const removedLine = (k: number): DiffLine => ({
+    kind: "removed",
+    text: oldLines[k],
+    origLine: k + 1,
+    newLine: -1,
+  });
+  const addedLine = (k: number): DiffLine => ({
+    kind: "added",
+    text: newLines[k],
+    origLine: -1,
+    newLine: k + 1,
+  });
   for (const [oi, ni] of matches) {
     for (let k = prevOld + 1; k < oi; k++) result.push(removedLine(k));
     for (let k = prevNew + 1; k < ni; k++) result.push(addedLine(k));
-    result.push({ kind: "context", text: oldLines[oi], origLine: oi + 1, newLine: ni + 1 });
+    result.push({
+      kind: "context",
+      text: oldLines[oi],
+      origLine: oi + 1,
+      newLine: ni + 1,
+    });
     prevOld = oi;
     prevNew = ni;
   }
@@ -236,14 +287,26 @@ function buildHunks(lines: DiffLine[], context: number): DiffHunk[] {
 
 // ── Count fallback (too large) ────────────────────────────────────────────────
 
-function countFallback(oldText: string, newText: string, path: string): FileDiff {
+function countFallback(
+  oldText: string,
+  newText: string,
+  path: string,
+): FileDiff {
   const oldLines = oldText.split("\n");
   const newLines = newText.split("\n");
   const oldSet = new Set(oldLines);
   const newSet = new Set(newLines);
   const added = newLines.filter((l) => l !== "" && !oldSet.has(l)).length;
   const removed = oldLines.filter((l) => l !== "" && !newSet.has(l)).length;
-  return { id: 0, path, added, removed, hunks: [], tooLarge: true, isNewFile: false };
+  return {
+    id: 0,
+    path,
+    added,
+    removed,
+    hunks: [],
+    tooLarge: true,
+    isNewFile: false,
+  };
 }
 
 // ── toOneLine ─────────────────────────────────────────────────────────────────
@@ -259,7 +322,8 @@ export function toOneLine(text: string, maxChars = 200): string {
   let current: string[] = [];
   for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
     const t = trimWS(line);
-    const isHR = t.length >= 3 && (/^-+$/.test(t) || /^\*+$/.test(t) || /^_+$/.test(t));
+    const isHR =
+      t.length >= 3 && (/^-+$/.test(t) || /^\*+$/.test(t) || /^_+$/.test(t));
     if (t === "" || isHR || t.startsWith("|")) {
       if (current.length) paragraphs.push(current);
       current = [];
@@ -270,16 +334,25 @@ export function toOneLine(text: string, maxChars = 200): string {
   if (current.length) paragraphs.push(current);
 
   for (const para of paragraphs) {
-    const s = para.join("\n").replaceAll("**", "").replaceAll("__", "").replaceAll("`", "");
+    const s = para
+      .join("\n")
+      .replaceAll("**", "")
+      .replaceAll("__", "")
+      .replaceAll("`", "");
     const processed: string[] = [];
     for (const line of s.split("\n")) {
       let l = trimWS(line.replace(/^#+/, ""));
-      if (l.startsWith("- ") || l.startsWith("* ") || l.startsWith("• ")) l = l.slice(2);
+      if (l.startsWith("- ") || l.startsWith("* ") || l.startsWith("• "))
+        l = l.slice(2);
       else l = l.replace(/^\d+\.\s+/, "");
       l = trimWS(l);
       if (l) processed.push(l);
     }
-    const collapsed = processed.join(" ").split(/\s+/).filter(Boolean).join(" ");
+    const collapsed = processed
+      .join(" ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ");
     if (collapsed) return Array.from(collapsed).slice(0, maxChars).join("");
   }
   return "";
@@ -302,7 +375,12 @@ export function isDiffStep(step: string): boolean {
   return step.startsWith(DIFF_STEP_MARKER);
 }
 
-export function makeDiffStep(filename: string, added: number, removed: number, diffId: number): string {
+export function makeDiffStep(
+  filename: string,
+  added: number,
+  removed: number,
+  diffId: number,
+): string {
   return `${DIFF_STEP_MARKER}${filename}\t${added}:${removed}:${diffId}`;
 }
 

@@ -9,36 +9,61 @@ import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
-const { fazerPorMim, montarMensagem, situacao } = await import("../src/views/fazer-por-mim.ts");
+const { fazerPorMim, montarMensagem, situacao } = await import(
+  "../src/views/fazer-por-mim.ts"
+);
 
 let answers;
 const plainInvoke = internals.invoke;
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
+  if (cmd in answers)
+    return typeof answers[cmd] === "function"
+      ? answers[cmd](args)
+      : answers[cmd];
   return result;
 };
 
 test("com a chave desligada o destino pede para ligar, mesmo digitado", () => {
-  assert.deepEqual(situacao("pc", { ligado: false, lista: ["Calculadora"] }, "Calculadora"), { tipo: "ligar" });
-  assert.deepEqual(situacao("web", { ligado: false, lista: [] }, "exemplo.test"), { tipo: "ligar" });
+  assert.deepEqual(
+    situacao("pc", { ligado: false, lista: ["Calculadora"] }, "Calculadora"),
+    { tipo: "ligar" },
+  );
+  assert.deepEqual(
+    situacao("web", { ligado: false, lista: [] }, "exemplo.test"),
+    { tipo: "ligar" },
+  );
 });
 
 test("app fora da lista pede autorização, na lista fica pronto (sem diferenciar caixa)", () => {
   const d = { ligado: true, lista: ["Calculadora"] };
   assert.deepEqual(situacao("pc", d, ""), { tipo: "sem-destino" });
   assert.deepEqual(situacao("pc", d, "-x"), { tipo: "invalido" });
-  assert.deepEqual(situacao("pc", d, "Bloco de Notas"), { tipo: "autorizar", alvo: "Bloco de Notas" });
-  assert.deepEqual(situacao("pc", d, "calculadora"), { tipo: "pronto", alvo: "Calculadora" });
+  assert.deepEqual(situacao("pc", d, "Bloco de Notas"), {
+    tipo: "autorizar",
+    alvo: "Bloco de Notas",
+  });
+  assert.deepEqual(situacao("pc", d, "calculadora"), {
+    tipo: "pronto",
+    alvo: "Calculadora",
+  });
 });
 
 test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () => {
   const d = { ligado: true, lista: ["Calculadora"], todos: true };
   assert.deepEqual(situacao("pc", d, ""), { tipo: "pronto", alvo: "*" });
-  assert.deepEqual(situacao("pc", d, "Bloco de Notas"), { tipo: "pronto", alvo: "Bloco de Notas" });
-  assert.deepEqual(situacao("pc", d, "calculadora"), { tipo: "pronto", alvo: "Calculadora" });
+  assert.deepEqual(situacao("pc", d, "Bloco de Notas"), {
+    tipo: "pronto",
+    alvo: "Bloco de Notas",
+  });
+  assert.deepEqual(situacao("pc", d, "calculadora"), {
+    tipo: "pronto",
+    alvo: "Calculadora",
+  });
   assert.deepEqual(situacao("pc", d, "-x"), { tipo: "invalido" });
-  assert.deepEqual(situacao("pc", { ...d, ligado: false }, ""), { tipo: "ligar" });
+  assert.deepEqual(situacao("pc", { ...d, ligado: false }, ""), {
+    tipo: "ligar",
+  });
   // A web não muda: continua só nos sites da lista.
   assert.deepEqual(situacao("web", d, ""), { tipo: "sem-destino" });
   const m = montarMensagem("pc", "*", " abra o   site ");
@@ -49,8 +74,14 @@ test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () 
 
 test("site fora da lista pede autorização; o endereço vira o domínio", () => {
   const d = { ligado: true, lista: ["exemplo.test"] };
-  assert.deepEqual(situacao("web", d, "https://Outro.test/caminho"), { tipo: "autorizar", alvo: "outro.test" });
-  assert.deepEqual(situacao("web", d, "https://exemplo.test/pagina"), { tipo: "pronto", alvo: "exemplo.test" });
+  assert.deepEqual(situacao("web", d, "https://Outro.test/caminho"), {
+    tipo: "autorizar",
+    alvo: "outro.test",
+  });
+  assert.deepEqual(situacao("web", d, "https://exemplo.test/pagina"), {
+    tipo: "pronto",
+    alvo: "exemplo.test",
+  });
   assert.deepEqual(situacao("web", d, "com"), { tipo: "invalido" });
 });
 
@@ -75,11 +106,17 @@ beforeEach(() => {
   answers = {};
   enviados = [];
   ocupado = false;
-  fpm = fazerPorMim({ onChange() {}, enviar: (t) => enviados.push(t), ocupado: () => ocupado });
+  fpm = fazerPorMim({
+    onChange() {},
+    enviar: (t) => enviados.push(t),
+    ocupado: () => ocupado,
+  });
 });
 
-const textos = () => fpm.panel.find(".chat-attach-item").map((b) => b.textContent);
-const botao = (texto) => fpm.panel.find(".chat-attach-item").find((b) => b.textContent === texto);
+const textos = () =>
+  fpm.panel.find(".chat-attach-item").map((b) => b.textContent);
+const botao = (texto) =>
+  fpm.panel.find(".chat-attach-item").find((b) => b.textContent === texto);
 const campo = (n) => fpm.panel.find(".chat-attach-search")[n];
 function digitar(el, valor) {
   el.value = valor;
@@ -124,7 +161,10 @@ test("site fora da lista: Autorizar abre o Hub em Navegação web, avisa e não 
   botao("Autorizar este site").fire("click");
   await flush();
   assert.deepEqual(sent("open_settings_window"), [{ page: "navegacaoWeb" }]);
-  assert.match(fpm.panel.textContent, /Adicione outro\.test na lista e volte aqui\./);
+  assert.match(
+    fpm.panel.textContent,
+    /Adicione outro\.test na lista e volte aqui\./,
+  );
   assert.deepEqual(sent("web_dominios"), []);
   assert.deepEqual(sent("web_ligar"), []);
 });
@@ -137,7 +177,10 @@ test("app fora da lista não deixa Fazer; Atualizar relê e libera depois de vol
   digitar(campo(0), "Bloco de Notas");
   digitar(campo(1), "escreva olá");
   assert.ok(botao("Fazer").disabled, "fora da lista não faz");
-  answers.computador_estado = { ligado: true, apps: ["Calculadora", "Bloco de Notas"] };
+  answers.computador_estado = {
+    ligado: true,
+    apps: ["Calculadora", "Bloco de Notas"],
+  };
   botao("Atualizar").fire("click");
   await flush();
   assert.equal(sent("computador_estado").length, 2);
@@ -175,8 +218,16 @@ test("com o chat ocupado, Fazer não envia", async () => {
 });
 
 test("o módulo não cria timer nem usa innerHTML, e o chat o liga pelo mesmo submit", () => {
-  const src = readFileSync(new URL("../src/views/fazer-por-mim.ts", import.meta.url), "utf8");
-  assert.ok(!/setInterval|setTimeout|requestAnimationFrame|innerHTML/.test(src));
-  const chat = readFileSync(new URL("../src/views/chat.ts", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("../src/views/fazer-por-mim.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    !/setInterval|setTimeout|requestAnimationFrame|innerHTML/.test(src),
+  );
+  const chat = readFileSync(
+    new URL("../src/views/chat.ts", import.meta.url),
+    "utf8",
+  );
   assert.ok(/fazerPorMim\(/.test(chat) && /void submit\(texto\)/.test(chat));
 });

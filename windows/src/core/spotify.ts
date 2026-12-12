@@ -44,8 +44,15 @@ export interface SpotifyState {
 }
 
 export const IDLE_SPOTIFY: SpotifyState = {
-  running: false, installed: false, track: null, playing: false,
-  position: 0, positionAt: 0, shuffle: false, repeat: false, volume: 50,
+  running: false,
+  installed: false,
+  track: null,
+  playing: false,
+  position: 0,
+  positionAt: 0,
+  shuffle: false,
+  repeat: false,
+  volume: 50,
 };
 
 /** The page's copy of the player, and the cover of the track that has one. */
@@ -57,7 +64,9 @@ export const Spotify = {
 /** The cover to show for the current track, if it has arrived. */
 export function currentArtwork(s: SpotifyState = Spotify.state): string | null {
   const art = Spotify.artwork;
-  return art && s.track?.artUrl && art.artUrl === s.track.artUrl ? art.dataUrl : null;
+  return art && s.track?.artUrl && art.artUrl === s.track.artUrl
+    ? art.dataUrl
+    : null;
 }
 
 /** SpotifyController.position(at:): extrapolated while playing, capped at the end. */
@@ -72,9 +81,18 @@ export function spotifyPosition(s: SpotifyState, nowMs: number): number {
  * The clock frozen or restarted where it is now — what a play/pause click
  * does at once, before Spotify confirms it (SpotifyController.setPlaying).
  */
-export function withPlaying(s: SpotifyState, playing: boolean, nowMs: number): SpotifyState {
+export function withPlaying(
+  s: SpotifyState,
+  playing: boolean,
+  nowMs: number,
+): SpotifyState {
   if (s.playing === playing) return s;
-  return { ...s, position: spotifyPosition(s, nowMs), positionAt: nowMs, playing };
+  return {
+    ...s,
+    position: spotifyPosition(s, nowMs),
+    positionAt: nowMs,
+    playing,
+  };
 }
 
 export function isAd(track: SpotifyTrack | null | undefined): boolean {
@@ -99,12 +117,25 @@ export function volumeLevel(volume: number): 0 | 1 | 2 | 3 {
 }
 
 /** Music is playing on a declared Spotify or YouTube Music pill. */
-export function musicPlaying(s: SpotifyState, activeIntegrations: readonly string[]): boolean {
-  return s.playing && s.track != null && MUSIC_IDS.some((id) => activeIntegrations.includes(id));
+export function musicPlaying(
+  s: SpotifyState,
+  activeIntegrations: readonly string[],
+): boolean {
+  return (
+    s.playing &&
+    s.track != null &&
+    MUSIC_IDS.some((id) => activeIntegrations.includes(id))
+  );
 }
 
 /** The states Mochi dances in; the rest (an alert, an error, sleep) win. */
-const DANCE_STATES: ReadonlySet<BotStateName> = new Set(["idle", "working", "thinking", "searching", "finished"]);
+const DANCE_STATES: ReadonlySet<BotStateName> = new Set([
+  "idle",
+  "working",
+  "thinking",
+  "searching",
+  "finished",
+]);
 
 /**
  * The island's Mochi (BotCanvasView, macOS): in the compact island whenever
@@ -119,7 +150,9 @@ export function islandDances(o: {
 }): boolean {
   if (!o.music || !DANCE_STATES.has(o.state)) return false;
   if (o.mode === "compact") return true;
-  return o.mode === "expanded" && o.view === "overview" && o.focusId === SPOTIFY_ID;
+  return (
+    o.mode === "expanded" && o.view === "overview" && o.focusId === SPOTIFY_ID
+  );
 }
 
 /** Mochi on the desktop: the compact island's rules (DesktopMochi.swift). */

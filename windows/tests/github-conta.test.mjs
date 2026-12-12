@@ -17,7 +17,13 @@ const { telaDaConta, ROTULOS } = await import("../src/core/github-conta.ts");
 const { githubContaSection } = await import("../src/settings/github-conta.ts");
 const originalInvoke = internals.invoke;
 
-const conta = (extra = {}) => ({ fonte: "nenhuma", gh: "ausente", login: null, erro: null, ...extra });
+const conta = (extra = {}) => ({
+  fonte: "nenhuma",
+  gh: "ausente",
+  login: null,
+  erro: null,
+  ...extra,
+});
 
 test("gh ausente: instruções de instalação, entrar e verificar", () => {
   const t = telaDaConta(conta());
@@ -55,7 +61,9 @@ test("gh escolhido mas deslogado depois: avisa e permite desconectar", () => {
 });
 
 test("token colado em uso é avisado como opção avançada", () => {
-  const t = telaDaConta(conta({ fonte: "colado", gh: "logado", login: "octocat" }));
+  const t = telaDaConta(
+    conta({ fonte: "colado", gh: "logado", login: "octocat" }),
+  );
   assert.ok(t.notas.some((n) => /token colado/.test(n)));
 });
 
@@ -75,15 +83,25 @@ test("a tela só olha o gh ao abrir e só liga ao clique em Usar esta conta", as
   await flush();
   assert.deepEqual(calls, ["github_conta_estado"], "abrir só olha");
   assert.match(page.textContent, /Conta encontrada: octocat/);
-  page.find("button").find((b) => b.textContent === "Usar esta conta").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Usar esta conta")
+    .fire("click");
   await flush();
   assert.deepEqual(calls, ["github_conta_estado", "github_conta_usar_gh"]);
   assert.match(page.textContent, /Conectado como octocat \(pelo GitHub CLI\)/);
   assert.equal(mudou, 1);
-  page.find("button").find((b) => b.textContent === "Desconectar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Desconectar")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Conta encontrada: octocat/);
-  assert.equal(page.find("input").length, 0, "nenhum campo de token neste cartão");
+  assert.equal(
+    page.find("input").length,
+    0,
+    "nenhum campo de token neste cartão",
+  );
   assert.doesNotMatch(page.textContent, /gho_|ghp_|github_pat_/);
   internals.invoke = originalInvoke;
 });
@@ -92,13 +110,17 @@ test("erro do Rust aparece em português simples", async () => {
   let n = 0;
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado" && n++ === 0) return conta({ gh: "deslogado" });
+    if (cmd === "github_conta_estado" && n++ === 0)
+      return conta({ gh: "deslogado" });
     throw "O GitHub CLI não está logado. Clique em Entrar no GitHub e depois em Verificar de novo.";
   };
   const page = root();
   page.append(githubContaSection());
   await flush();
-  page.find("button").find((b) => b.textContent === "Verificar de novo").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Verificar de novo")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /não está logado/);
   internals.invoke = originalInvoke;

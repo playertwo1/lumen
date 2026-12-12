@@ -7,17 +7,21 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "lint": "biome lint --error-on-warnings .",
+    "format:check": "biome format .",
+    "format": "biome format --write .",
     "test": "vitest run -c vitest.config.ts && vitest run -c vitest.node.config.ts",
     "vectors": "node tools/gen-vectors.mjs --check && node tools/gen-mailbox-vectors.ts --check"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@cloudflare/vitest-plugin": "1.4.0",
     "@cloudflare/workers-types": "5.20261010.1",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.5.0",
     "typescript": "^5.6.0",
     "vitest": "4.1.11",
     "wrangler": "4.149.0",
-    "ws": "^8.18.0",
-    "@cloudflare/vitest-plugin": "1.4.0"
+    "ws": "^8.18.0"
   }
 }

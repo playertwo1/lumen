@@ -24,7 +24,8 @@ beforeEach(() => {
   prefs = { enabled: true, hideProjects: false, lastShownWeek: "" };
   history = sampleHistory(previousWeekStart(MONDAY_9AM));
   internals.invoke = async (cmd, args) => {
-    if (cmd.startsWith("recap_") && cmd !== "recap_mark_shown") calls.push([cmd, args]);
+    if (cmd.startsWith("recap_") && cmd !== "recap_mark_shown")
+      calls.push([cmd, args]);
     if (cmd === "recap_prefs") return prefs;
     if (cmd === "recap_history") return { ...history, prefs };
     return original(cmd, args);
@@ -40,7 +41,6 @@ afterEach(() => {
   mock.timers.reset();
 });
 
-
 test("on Monday morning the recap opens once, after a short delay", async () => {
   await Recap.check(host, MONDAY_9AM);
   assert.deepEqual(shown, []);
@@ -49,7 +49,10 @@ test("on Monday morning the recap opens once, after a short delay", async () => 
   assert.deepEqual(sent("recap_mark_shown"), [{ week: "2026-10-05" }]);
   assert.equal(Recap.summary.sessionCount, 6);
   // The history was asked from last Monday on.
-  assert.equal(sent("recap_history")[0].since, previousWeekStart(MONDAY_9AM).getTime() / 1000);
+  assert.equal(
+    sent("recap_history")[0].since,
+    previousWeekStart(MONDAY_9AM).getTime() / 1000,
+  );
 });
 
 test("not twice in the same week, not on Tuesday, not before 8", async () => {
@@ -74,7 +77,12 @@ test("an empty week or a disabled history shows nothing", async () => {
 });
 
 test("it never covers a permission request or a chat in progress", async () => {
-  State.pendingApproval = { requestId: "r", sessionId: "s", tool: "Bash", command: "ls" };
+  State.pendingApproval = {
+    requestId: "r",
+    sessionId: "s",
+    tool: "Bash",
+    command: "ls",
+  };
   await Recap.check(host, MONDAY_9AM);
   State.pendingApproval = null;
   State.mode = "expanded";
@@ -86,7 +94,12 @@ test("it never covers a permission request or a chat in progress", async () => {
   // A request arriving during the delay wins too.
   State.mode = "hidden";
   await Recap.check(host, MONDAY_9AM);
-  State.pendingApproval = { requestId: "r", sessionId: "s", tool: "Bash", command: "ls" };
+  State.pendingApproval = {
+    requestId: "r",
+    sessionId: "s",
+    tool: "Bash",
+    command: "ls",
+  };
   mock.timers.tick(1500);
   assert.deepEqual(shown, []);
   assert.deepEqual(sent("recap_mark_shown"), []);

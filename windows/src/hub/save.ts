@@ -6,19 +6,28 @@ export function pageSave(page: HTMLElement) {
   error.hidden = true;
   page.append(error);
   let pending = false;
-  return async (write: () => Promise<void>): Promise<"saved" | "failed" | "pending"> => {
+  return async (
+    write: () => Promise<void>,
+  ): Promise<"saved" | "failed" | "pending"> => {
     if (pending) return "pending";
     pending = true;
     error.textContent = "";
     error.hidden = true;
-    const controls = [...page.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>("input, select, textarea, button")]
-      .map(el => ({ el, disabled: el.disabled }));
+    const controls = [
+      ...page.querySelectorAll<
+        | HTMLInputElement
+        | HTMLSelectElement
+        | HTMLTextAreaElement
+        | HTMLButtonElement
+      >("input, select, textarea, button"),
+    ].map((el) => ({ el, disabled: el.disabled }));
     for (const { el } of controls) el.disabled = true;
     try {
       await write();
       return "saved";
     } catch (cause) {
-      error.textContent = cause instanceof Error ? cause.message : String(cause);
+      error.textContent =
+        cause instanceof Error ? cause.message : String(cause);
       error.hidden = false;
       return "failed";
     } finally {

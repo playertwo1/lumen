@@ -7,15 +7,31 @@
 // like the Mac, and a few frames a second asleep — with no cursor polling at
 // all while he sleeps.
 
-import { Bridge, emitToWindow, onEvent, type DesktopMode } from "../core/bridge";
+import {
+  Bridge,
+  emitToWindow,
+  onEvent,
+  type DesktopMode,
+} from "../core/bridge";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
 import { CALM } from "../mochi/mood";
 import {
-  DESKTOP_EVENTS, DOUBLE_CLICK_MS, DRAG_THRESHOLD, PANEL_SIZE, agentActive, gaze, isOverBody,
-  layerDragTopLeft, lookOrigin, pointerDistance, shouldSleep, windowDragTopLeft,
-  type DesktopSnapshot, type Point,
+  DESKTOP_EVENTS,
+  DOUBLE_CLICK_MS,
+  DRAG_THRESHOLD,
+  PANEL_SIZE,
+  agentActive,
+  gaze,
+  isOverBody,
+  layerDragTopLeft,
+  lookOrigin,
+  pointerDistance,
+  shouldSleep,
+  windowDragTopLeft,
+  type DesktopSnapshot,
+  type Point,
 } from "../mochi/desktop-logic";
 
 const ISLAND = "island";
@@ -37,7 +53,13 @@ class DesktopMochi {
   private mode: DesktopMode = "off";
 
   private snap: DesktopSnapshot = {
-    state: "idle", outfit: "none", soundEnabled: true, soundVolume: 0.12, moodTarget: CALM, paused: false, dancing: false,
+    state: "idle",
+    outfit: "none",
+    soundEnabled: true,
+    soundVolume: 0.12,
+    moodTarget: CALM,
+    paused: false,
+    dancing: false,
   };
 
   private visible = false;
@@ -79,13 +101,18 @@ class DesktopMochi {
     const info = await Bridge.desktopInfo();
     if (info) this.mode = info.mode;
 
-    await onEvent<DesktopSnapshot>(DESKTOP_EVENTS.state, (s) => this.onSnapshot(s));
-    await onEvent<{ emote: BotEmoteName; duration: number }>(DESKTOP_EVENTS.emote, (e) => {
-      this.lastAgentActive = performance.now();
-      this.wake();
-      this.engine.triggerEmote(e.emote, e.duration);
-      this.schedule();
-    });
+    await onEvent<DesktopSnapshot>(DESKTOP_EVENTS.state, (s) =>
+      this.onSnapshot(s),
+    );
+    await onEvent<{ emote: BotEmoteName; duration: number }>(
+      DESKTOP_EVENTS.emote,
+      (e) => {
+        this.lastAgentActive = performance.now();
+        this.wake();
+        this.engine.triggerEmote(e.emote, e.duration);
+        this.schedule();
+      },
+    );
     await onEvent<Point>(DESKTOP_EVENTS.cursor, (p) => this.notePointer(p));
     await onEvent<boolean>(DESKTOP_EVENTS.visible, (on) => this.setVisible(on));
     await onEvent<string>(DESKTOP_EVENTS.flight, (kind) => {
@@ -140,10 +167,15 @@ class DesktopMochi {
     if (!this.visible) return;
     // Dancing keeps him up: asleep he would bounce at a few frames a second.
     if (this.snap.dancing && !this.snap.paused) this.lastAgentActive = now;
-    const distance = pointerDistance(this.mode === "poll", this.cursor, now - this.lastPointer);
+    const distance = pointerDistance(
+      this.mode === "poll",
+      this.cursor,
+      now - this.lastPointer,
+    );
     const sleep =
       !this.dragging &&
-      (this.snap.paused || shouldSleep((now - this.lastAgentActive) / 1000, distance));
+      (this.snap.paused ||
+        shouldSleep((now - this.lastAgentActive) / 1000, distance));
     if (sleep === this.asleep) return;
     this.asleep = sleep;
     this.engine.setState(sleep ? "sleeping" : this.snap.state);
@@ -204,7 +236,10 @@ class DesktopMochi {
     if (!this.asleep) {
       // Windows: the global cursor. Linux: only while the pointer is over him.
       const fresh = this.mode === "poll" || now - this.lastPointer < 1500;
-      const g = this.cursor && fresh ? gaze(lookOrigin(0, 0), this.cursor) : { lookX: 0, lookY: 0 };
+      const g =
+        this.cursor && fresh
+          ? gaze(lookOrigin(0, 0), this.cursor)
+          : { lookX: 0, lookY: 0 };
       engine.lookX = g.lookX;
       engine.lookY = g.lookY;
     }
@@ -239,7 +274,10 @@ class DesktopMochi {
     document.addEventListener("pointerdown", (e) => {
       Sound.resume();
       if (e.button !== 0 || !isOverBody(this.local(e))) return;
-      this.press = { client: this.local(e), screen: { x: e.screenX, y: e.screenY } };
+      this.press = {
+        client: this.local(e),
+        screen: { x: e.screenX, y: e.screenY },
+      };
       this.dragging = false;
       try {
         document.documentElement.setPointerCapture(e.pointerId);
@@ -254,7 +292,11 @@ class DesktopMochi {
       if (!press) return;
       if (!this.dragging) {
         const l = this.local(e);
-        if (Math.hypot(l.x - press.client.x, l.y - press.client.y) <= DRAG_THRESHOLD) return;
+        if (
+          Math.hypot(l.x - press.client.x, l.y - press.client.y) <=
+          DRAG_THRESHOLD
+        )
+          return;
         this.beginDrag();
       }
       this.dragTo(e);
@@ -287,7 +329,8 @@ class DesktopMochi {
 
     document.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      if (isOverBody(this.local(e))) void emitToWindow(ISLAND, DESKTOP_EVENTS.wardrobe);
+      if (isOverBody(this.local(e)))
+        void emitToWindow(ISLAND, DESKTOP_EVENTS.wardrobe);
     });
 
     document.addEventListener("pointerleave", () => {
@@ -297,7 +340,8 @@ class DesktopMochi {
     // A layer-shell drag stretches the window over the display; once it is
     // back to its own size, so is the canvas.
     window.addEventListener("resize", () => {
-      if (!this.dragging && window.innerWidth <= PANEL_SIZE + 20) this.setOffset({ x: 0, y: 0 });
+      if (!this.dragging && window.innerWidth <= PANEL_SIZE + 20)
+        this.setOffset({ x: 0, y: 0 });
     });
   }
 
@@ -328,13 +372,27 @@ class DesktopMochi {
     if (!origin || !press || this.mode === "poll") return;
     if (this.mode === "layer") {
       const applied = window.innerWidth > PANEL_SIZE + 20;
-      const topLeft = layerDragTopLeft(origin, { x: e.clientX, y: e.clientY }, press.client, applied);
+      const topLeft = layerDragTopLeft(
+        origin,
+        { x: e.clientX, y: e.clientY },
+        press.client,
+        applied,
+      );
       this.dragTopLeft = topLeft;
-      this.setOffset(applied ? topLeft : { x: topLeft.x - origin.x, y: topLeft.y - origin.y });
+      this.setOffset(
+        applied
+          ? topLeft
+          : { x: topLeft.x - origin.x, y: topLeft.y - origin.y },
+      );
       return;
     }
     if (this.mode === "window") {
-      const topLeft = windowDragTopLeft(origin, { x: e.screenX, y: e.screenY }, press.screen, this.dpr());
+      const topLeft = windowDragTopLeft(
+        origin,
+        { x: e.screenX, y: e.screenY },
+        press.screen,
+        this.dpr(),
+      );
       this.dragTopLeft = topLeft;
       if (this.moveFrame) return;
       this.moveFrame = true;

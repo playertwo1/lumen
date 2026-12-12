@@ -8,7 +8,12 @@ import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import { formatTime } from "../core/spotify";
 import {
-  Music, PLAYER_ID, currentCover, lyricWindow, musicPosition, withMusicPlaying,
+  Music,
+  PLAYER_ID,
+  currentCover,
+  lyricWindow,
+  musicPosition,
+  withMusicPlaying,
 } from "../core/music";
 import { pillDefinition } from "../core/pills";
 
@@ -19,7 +24,11 @@ export interface MusicCardHost {
 
 /** O cartão está na tela: ilha aberta, visão geral, pílula do player em foco. */
 export function musicCardVisible(): boolean {
-  return State.mode === "expanded" && State.view === "overview" && State.focusTask?.id === PLAYER_ID;
+  return (
+    State.mode === "expanded" &&
+    State.view === "overview" &&
+    State.focusTask?.id === PLAYER_ID
+  );
 }
 
 function togglePlay() {
@@ -50,12 +59,22 @@ class Bar {
   enabled = true;
   private accent: string;
 
-  constructor(accent: string, onChange: (f: number) => void, onCommit: (f: number) => void) {
+  constructor(
+    accent: string,
+    onChange: (f: number) => void,
+    onCommit: (f: number) => void,
+  ) {
     this.accent = accent;
     this.fill = h("i", { class: "np-fill" });
     this.knob = h("i", { class: "np-knob" });
     this.fill.style.background = "#C5C8CD";
-    this.el = h("div", { class: "np-bar" }, h("i", { class: "np-track" }), this.fill, this.knob);
+    this.el = h(
+      "div",
+      { class: "np-bar" },
+      h("i", { class: "np-track" }),
+      this.fill,
+      this.knob,
+    );
     this.el.addEventListener("mouseenter", () => {
       this.hovering = true;
       this.paint();
@@ -109,7 +128,12 @@ class Bar {
   }
 }
 
-function iconButton(icon: string, size: number, onClick: () => void, title: string): HTMLElement {
+function iconButton(
+  icon: string,
+  size: number,
+  onClick: () => void,
+  title: string,
+): HTMLElement {
   const b = h("button", { class: "np-icon", title }, svg(icon, size));
   b.style.color = "#C5C8CD";
   b.addEventListener("click", onClick);
@@ -126,9 +150,16 @@ export function buildMusicCard(): MusicCardHost {
   art.append(artNote, artImg);
   const title = h("span", { class: "np-title" });
   const subtitle = h("div", { class: "np-sub" });
-  const head = h("div", { class: "np-head" },
+  const head = h(
+    "div",
+    { class: "np-head" },
     art,
-    h("div", { class: "np-text" }, h("div", { class: "np-title-row" }, dot(accent, 6), title), subtitle),
+    h(
+      "div",
+      { class: "np-text" },
+      h("div", { class: "np-title-row" }, dot(accent, 6), title),
+      subtitle,
+    ),
   );
 
   const lyric = h("div", { class: "np-lyric" });
@@ -148,23 +179,65 @@ export function buildMusicCard(): MusicCardHost {
       seek(f * Music.state.duration);
     },
   );
-  const progressRow = h("div", { class: "np-progress" }, elapsed, progress.el, remaining);
+  const progressRow = h(
+    "div",
+    { class: "np-progress" },
+    elapsed,
+    progress.el,
+    remaining,
+  );
 
-  const prev = iconButton(ICONS.backward, 11, () => void Bridge.musicControl("previous"), "Anterior");
-  const next = iconButton(ICONS.forward, 11, () => void Bridge.musicControl("next"), "Próxima");
+  const prev = iconButton(
+    ICONS.backward,
+    11,
+    () => void Bridge.musicControl("previous"),
+    "Anterior",
+  );
+  const next = iconButton(
+    ICONS.forward,
+    11,
+    () => void Bridge.musicControl("next"),
+    "Próxima",
+  );
   const play = h("button", { class: "np-play", onclick: togglePlay });
-  const letra = h("button", { class: "np-letra", text: "Letra", onclick: toggleLyrics });
-  const controls = h("div", { class: "np-controls" },
+  const letra = h("button", {
+    class: "np-letra",
+    text: "Letra",
+    onclick: toggleLyrics,
+  });
+  const controls = h(
+    "div",
+    { class: "np-controls" },
     h("div", { class: "np-buttons" }, prev, play, next),
     h("div", { class: "grow" }),
     letra,
   );
-  const playingEl = h("div", { class: "np-card" }, head, lyric, progressRow, controls);
+  const playingEl = h(
+    "div",
+    { class: "np-card" },
+    head,
+    lyric,
+    progressRow,
+    controls,
+  );
 
-  const idleEl = h("div", { class: "int-card" },
-    h("div", { class: "int-head" }, dot(accent, 7), h("b", { text: "Player de música" })),
-    h("div", { class: "int-status" }, dot("#22C55E", 5),
-      h("span", { text: "Nada tocando. Toque algo no navegador, no Apple Music, no VLC ou em outro player." })),
+  const idleEl = h(
+    "div",
+    { class: "int-card" },
+    h(
+      "div",
+      { class: "int-head" },
+      dot(accent, 7),
+      h("b", { text: "Player de música" }),
+    ),
+    h(
+      "div",
+      { class: "int-status" },
+      dot("#22C55E", 5),
+      h("span", {
+        text: "Nada tocando. Toque algo no navegador, no Apple Music, no VLC ou em outro player.",
+      }),
+    ),
   );
 
   const el = h("div", { class: "np-root" });
@@ -183,11 +256,13 @@ export function buildMusicCard(): MusicCardHost {
   function paintProgress() {
     const s = Music.state;
     const d = s.duration;
-    const pos = dragFraction != null ? dragFraction * d : musicPosition(s, Date.now());
+    const pos =
+      dragFraction != null ? dragFraction * d : musicPosition(s, Date.now());
     const f = dragFraction ?? (d > 0 ? Math.min(1, Math.max(0, pos / d)) : 0);
     progress.set(f);
     elapsed.textContent = formatTime(f * d);
-    remaining.textContent = d > 0 ? `-${formatTime(Math.max(0, d - f * d))}` : "";
+    remaining.textContent =
+      d > 0 ? `-${formatTime(Math.max(0, d - f * d))}` : "";
     paintLyric(pos);
   }
 
@@ -195,19 +270,31 @@ export function buildMusicCard(): MusicCardHost {
     const on = State.settings.showLyrics;
     lyric.style.display = on ? "" : "none";
     letra.classList.toggle("on", on);
-    letra.title = on ? "Esconder a letra" : "Mostrar a letra (busca na LRCLIB, sem chave)";
+    letra.title = on
+      ? "Esconder a letra"
+      : "Mostrar a letra (busca na LRCLIB, sem chave)";
     letra.style.color = on ? accent : "#6B7079";
     if (!on) return;
     const lines = Music.lyrics.lines;
     const { current } = lyricWindow(lines, pos);
-    const text = current || (lines ? "" : Music.lyrics.done ? "Sem letra sincronizada para esta faixa" : "Buscando a letra…");
+    const text =
+      current ||
+      (lines
+        ? ""
+        : Music.lyrics.done
+          ? "Sem letra sincronizada para esta faixa"
+          : "Buscando a letra…");
     if (lyric.textContent !== text) lyric.textContent = text;
     lyric.classList.toggle("muted", !current);
   }
 
   /** O relógio anda duas vezes por segundo, só com o cartão na tela e a música tocando. */
   function syncTimer() {
-    const run = Music.state.playing && showing === "playing" && el.isConnected && musicCardVisible();
+    const run =
+      Music.state.playing &&
+      showing === "playing" &&
+      el.isConnected &&
+      musicCardVisible();
     if (run && timer == null) {
       timer = window.setInterval(() => {
         if (!(Music.state.playing && el.isConnected && musicCardVisible())) {
@@ -235,7 +322,8 @@ export function buildMusicCard(): MusicCardHost {
     }
     const cover = currentCover(s);
     if (cover) {
-      if (artImg.getAttribute("src") !== cover) artImg.setAttribute("src", cover);
+      if (artImg.getAttribute("src") !== cover)
+        artImg.setAttribute("src", cover);
       art.classList.add("has-art");
     } else {
       art.classList.remove("has-art");

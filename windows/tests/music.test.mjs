@@ -4,7 +4,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  IDLE_MUSIC, Music, currentCover, currentLineIndex, lyricWindow, lyricsKey, musicPosition, popAllowed, withMusicPlaying,
+  IDLE_MUSIC,
+  Music,
+  currentCover,
+  currentLineIndex,
+  lyricWindow,
+  lyricsKey,
+  musicPosition,
+  popAllowed,
+  withMusicPlaying,
 } from "../src/core/music.ts";
 
 const LINES = [
@@ -31,7 +39,10 @@ test("sem letra, nenhuma linha está em cena", () => {
 });
 
 test("a janela da letra dá a linha atual e a próxima com texto, pulando pausas", () => {
-  assert.deepEqual(lyricWindow(LINES, 11), { current: "segunda", next: "quarta" });
+  assert.deepEqual(lyricWindow(LINES, 11), {
+    current: "segunda",
+    next: "quarta",
+  });
   assert.deepEqual(lyricWindow(LINES, 17), { current: "", next: "quarta" });
   assert.deepEqual(lyricWindow(LINES, 25), { current: "quarta", next: "" });
   // Antes da primeira linha: nada em cena, e a primeira é a próxima.
@@ -40,7 +51,14 @@ test("a janela da letra dá a linha atual e a próxima com texto, pulando pausas
 });
 
 test("a posição anda desde o aviso do Windows só enquanto toca e para no fim da faixa", () => {
-  const s = { ...IDLE_MUSIC, running: true, duration: 100, position: 40, positionAt: 1_000_000, playing: true };
+  const s = {
+    ...IDLE_MUSIC,
+    running: true,
+    duration: 100,
+    position: 40,
+    positionAt: 1_000_000,
+    playing: true,
+  };
   assert.equal(musicPosition(s, 1_000_000), 40);
   assert.equal(musicPosition(s, 1_005_000), 45);
   assert.equal(musicPosition(s, 1_200_000), 100);
@@ -50,9 +68,19 @@ test("a posição anda desde o aviso do Windows só enquanto toca e para no fim 
 });
 
 test("tocar/pausar congela e religa o relógio onde ele está", () => {
-  const s = { ...IDLE_MUSIC, running: true, duration: 100, position: 10, positionAt: 0, playing: true };
+  const s = {
+    ...IDLE_MUSIC,
+    running: true,
+    duration: 100,
+    position: 10,
+    positionAt: 0,
+    playing: true,
+  };
   const paused = withMusicPlaying(s, false, 5_000);
-  assert.deepEqual([paused.playing, paused.position, paused.positionAt], [false, 15, 5_000]);
+  assert.deepEqual(
+    [paused.playing, paused.position, paused.positionAt],
+    [false, 15, 5_000],
+  );
   assert.equal(musicPosition(paused, 60_000), 15);
   const again = withMusicPlaying(paused, true, 60_000);
   assert.equal(musicPosition(again, 62_000), 17);
@@ -60,15 +88,28 @@ test("tocar/pausar congela e religa o relógio onde ele está", () => {
 });
 
 test("a chave da letra ignora caixa e espaços e muda com a faixa", () => {
-  const a = { ...IDLE_MUSIC, artist: " Artista ", title: "Faixa", duration: 200.2 };
-  const b = { ...IDLE_MUSIC, artist: "artista", title: "FAIXA ", duration: 199.8 };
+  const a = {
+    ...IDLE_MUSIC,
+    artist: " Artista ",
+    title: "Faixa",
+    duration: 200.2,
+  };
+  const b = {
+    ...IDLE_MUSIC,
+    artist: "artista",
+    title: "FAIXA ",
+    duration: 199.8,
+  };
   assert.equal(lyricsKey(a), lyricsKey(b));
   assert.notEqual(lyricsKey(a), lyricsKey({ ...a, title: "Outra" }));
 });
 
 test("a capa só vale para a faixa a que pertence", () => {
   Music.artwork = { artKey: "k1", dataUrl: "data:image/png;base64,AA" };
-  assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "k1" }), "data:image/png;base64,AA");
+  assert.equal(
+    currentCover({ ...IDLE_MUSIC, artKey: "k1" }),
+    "data:image/png;base64,AA",
+  );
   assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "k2" }), null);
   assert.equal(currentCover({ ...IDLE_MUSIC, artKey: "" }), null);
   Music.artwork = null;
@@ -83,7 +124,17 @@ test("só avisos importantes: permissões e perguntas passam; o que abre sozinho
   assert.equal(popAllowed(true, "question"), true);
   assert.equal(popAllowed(true, "overview"), true);
   assert.equal(popAllowed(true, "prompt"), true);
-  for (const view of ["finished", "error", "confused", "update", "recap", "whatsNew", "taskReminder", "mail", "note"]) {
+  for (const view of [
+    "finished",
+    "error",
+    "confused",
+    "update",
+    "recap",
+    "whatsNew",
+    "taskReminder",
+    "mail",
+    "note",
+  ]) {
     assert.equal(popAllowed(true, view), false, view);
   }
   // Revelar o compacto sozinho (null) também espera.

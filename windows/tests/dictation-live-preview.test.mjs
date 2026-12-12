@@ -22,7 +22,8 @@ test("the pill displays confirmed and provisional speech as plain text", () => {
 });
 
 test("preview is absent while hidden, idle, or processing the final transcript", () => {
-  for (const phase of ["idle", "thinking", "failed"]) assert.equal(livePreviewCard({ ...state, phase }), null);
+  for (const phase of ["idle", "thinking", "failed"])
+    assert.equal(livePreviewCard({ ...state, phase }), null);
   assert.equal(livePreviewCard({ ...state, edge: "hidden" }), null);
   assert.equal(livePreviewCard({ ...state, livePreview: null }), null);
   assert.ok(livePreviewCard({ ...state, phase: "locked" }));

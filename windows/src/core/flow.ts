@@ -4,7 +4,13 @@
 import { call, callOrThrow } from "./bridge";
 
 export type FlowKey =
-  | "right_ctrl" | "right_alt" | "right_shift" | "left_ctrl_super" | "left_ctrl" | "left_alt" | "left_shift"
+  | "right_ctrl"
+  | "right_alt"
+  | "right_shift"
+  | "left_ctrl_super"
+  | "left_ctrl"
+  | "left_alt"
+  | "left_shift"
   /** A shortcut of one's own: the keys in `keyCombo`. */
   | "custom";
 
@@ -13,10 +19,22 @@ export type FlowKey =
 export type FlowKeyId = FlowKey | `custom:${string}` | "wayland" | "";
 
 /** The key of `prefs` as the pages write it. */
-export function flowKeyId(prefs: { key: FlowKey; keyCombo?: string[] }): FlowKeyId {
-  return prefs.key === "custom" ? `custom:${(prefs.keyCombo ?? []).join("+")}` : prefs.key;
+export function flowKeyId(prefs: {
+  key: FlowKey;
+  keyCombo?: string[];
+}): FlowKeyId {
+  return prefs.key === "custom"
+    ? `custom:${(prefs.keyCombo ?? []).join("+")}`
+    : prefs.key;
 }
-export type Edge = "bottom" | "bottom-left" | "bottom-right" | "left" | "right" | "top" | "hidden";
+export type Edge =
+  | "bottom"
+  | "bottom-left"
+  | "bottom-right"
+  | "left"
+  | "right"
+  | "top"
+  | "hidden";
 export type Style = "verbatim" | "natural" | "polished";
 export type SummaryEngine = "claude" | "chatgpt" | "gemini" | "chat" | "off";
 
@@ -87,9 +105,16 @@ export interface ModelsStatus {
 }
 
 /** Arara shares Whisper weights but never falls back silently to Parakeet. */
-export const dictationModel = (s: (Pick<FlowStatus, "prefs" | "models"> & Partial<Pick<FlowStatus, "platform">>)): ModelState => {
-  if (s.prefs.speechModel === "arara_pt_br" && s.platform !== "linux") return s.models.whisper ?? { state: "missing" };
-  return s.prefs.speechModel === "whisper" && s.models.whisper?.state === "ready" ? s.models.whisper : s.models.parakeet;
+export const dictationModel = (
+  s: Pick<FlowStatus, "prefs" | "models"> &
+    Partial<Pick<FlowStatus, "platform">>,
+): ModelState => {
+  if (s.prefs.speechModel === "arara_pt_br" && s.platform !== "linux")
+    return s.models.whisper ?? { state: "missing" };
+  return s.prefs.speechModel === "whisper" &&
+    s.models.whisper?.state === "ready"
+    ? s.models.whisper
+    : s.models.parakeet;
 };
 
 export interface FlowStatus {
@@ -255,23 +280,33 @@ export function reviewCount(notes: Note[]): number {
 /** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas; Arquivadas = só elas. */
 export function notesForView(notes: Note[], view: NotesView): Note[] {
   switch (view) {
-    case "review": return notes.filter((n) => n.review === "pending");
-    case "archived": return notes.filter((n) => n.review === "archived");
-    default: return notes.filter((n) => n.review !== "archived");
+    case "review":
+      return notes.filter((n) => n.review === "pending");
+    case "archived":
+      return notes.filter((n) => n.review === "archived");
+    default:
+      return notes.filter((n) => n.review !== "archived");
   }
 }
 
 /** Every word of `query` (case and accents ignored) is in the note: its title, summary, key points,
  *  to-dos, speakers' names, comments or what was said. An empty query matches every note. */
 export function noteMatches(note: Note, query: string): boolean {
-  const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const fold = (s: string) =>
+    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const text = fold([
-    note.title, note.summary ?? "", ...note.keyPoints, ...note.todos.map((x) => x.text),
-    ...note.speakers.map((s) => s.name), ...note.lines.map((l) => l.text),
-    ...(note.comments ?? []).map((c) => `${c.characterName} ${c.content}`),
-  ].join("\n"));
+  const text = fold(
+    [
+      note.title,
+      note.summary ?? "",
+      ...note.keyPoints,
+      ...note.todos.map((x) => x.text),
+      ...note.speakers.map((s) => s.name),
+      ...note.lines.map((l) => l.text),
+      ...(note.comments ?? []).map((c) => `${c.characterName} ${c.content}`),
+    ].join("\n"),
+  );
   return words.every((w) => text.includes(w));
 }
 
@@ -291,7 +326,14 @@ export interface Announcement {
 }
 
 export interface PillState {
-  phase: "idle" | "listening" | "thinking" | "locked" | "copied" | "failed" | "pastedAgain";
+  phase:
+    | "idle"
+    | "listening"
+    | "thinking"
+    | "locked"
+    | "copied"
+    | "failed"
+    | "pastedAgain";
   edge: Edge;
   /** "wayland" where the desktop holds the shortcut. */
   key: FlowKeyId;
@@ -330,9 +372,11 @@ export interface CommandCatalogEntry {
 }
 
 export const CommandButtons = {
-  catalog: async () => (await call<CommandCatalogEntry[]>("mochi_button_catalog")) ?? [],
+  catalog: async () =>
+    (await call<CommandCatalogEntry[]>("mochi_button_catalog")) ?? [],
   list: async () => (await call<CommandButton[]>("mochi_buttons")) ?? [],
-  run: (id: string) => call<{ ok: boolean; text: string }>("mochi_button_run", { id }),
+  run: (id: string) =>
+    call<{ ok: boolean; text: string }>("mochi_button_run", { id }),
 };
 
 export const FlowBridge = {
@@ -342,21 +386,29 @@ export const FlowBridge = {
   setPrefs: (prefs: FlowPrefs) => call<void>("flow_set_prefs", { prefs }),
   history: () => call<FlowEntry[]>("flow_history"),
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
-  clear: (everything: boolean) => callOrThrow<void>("flow_clear", { everything }),
+  clear: (everything: boolean) =>
+    callOrThrow<void>("flow_clear", { everything }),
   stats: () => call<FlowStats>("flow_stats"),
-  words: () => call<{ words: string[]; replacements: Replacement[] }>("flow_words"),
-  setWords: (words: { words: string[]; replacements: Replacement[] }) => callOrThrow<void>("flow_set_words", { words }),
+  words: () =>
+    call<{ words: string[]; replacements: Replacement[] }>("flow_words"),
+  setWords: (words: { words: string[]; replacements: Replacement[] }) =>
+    callOrThrow<void>("flow_set_words", { words }),
   snippets: () => call<Snippet[]>("flow_snippets"),
-  setSnippets: (snippets: Snippet[]) => callOrThrow<void>("flow_set_snippets", { snippets }),
+  setSnippets: (snippets: Snippet[]) =>
+    callOrThrow<void>("flow_set_snippets", { snippets }),
   styles: () => call<AppStyle[]>("flow_styles"),
-  setStyles: (styles: AppStyle[]) => callOrThrow<void>("flow_set_styles", { styles }),
+  setStyles: (styles: AppStyle[]) =>
+    callOrThrow<void>("flow_set_styles", { styles }),
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
   pasteAgain: () => call<void>("flow_paste_again"),
   /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
-  checkCancelKey: (code: string) => call<string | null>("flow_check_cancel_key", { code }),
-  download: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_download", { model }),
-  removeModels: (model: SpeechModelWeights = "parakeet") => call<void>("flow_models_remove", { model }),
+  checkCancelKey: (code: string) =>
+    call<string | null>("flow_check_cancel_key", { code }),
+  download: (model: SpeechModelWeights = "parakeet") =>
+    call<void>("flow_models_download", { model }),
+  removeModels: (model: SpeechModelWeights = "parakeet") =>
+    call<void>("flow_models_remove", { model }),
   /** Stops the download under way; its partial file stays, to resume later. */
   cancelDownload: () => call<void>("flow_models_cancel"),
   /** Copyable text about the last failed download (no secrets, no paths); null when there is none. */
@@ -365,49 +417,84 @@ export const FlowBridge = {
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),
   stopNote: () => call<void>("notes_stop"),
-  createTextNote: (title: string | null, text: string) => callOrThrow<Note>("notes_create_text", { title, text }),
+  createTextNote: (title: string | null, text: string) =>
+    callOrThrow<Note>("notes_create_text", { title, text }),
   addNoteComment: (id: string, content: string, replyToId?: string | null) =>
-    callOrThrow<Note>("notes_add_comment", { id, content, replyToId: replyToId ?? null }),
-  generateNoteComments: (id: string) => callOrThrow<void>("notes_generate_comments", { id }),
+    callOrThrow<Note>("notes_add_comment", {
+      id,
+      content,
+      replyToId: replyToId ?? null,
+    }),
+  generateNoteComments: (id: string) =>
+    callOrThrow<void>("notes_generate_comments", { id }),
   personasState: () => call<PersonasState>("personas_state"),
-  importPersonas: (raw: string) => callOrThrow<PersonasState>("personas_import", { raw }),
-  resetDefaultPersonas: () => callOrThrow<PersonasState>("personas_reset_defaults"),
+  importPersonas: (raw: string) =>
+    callOrThrow<PersonasState>("personas_import", { raw }),
+  resetDefaultPersonas: () =>
+    callOrThrow<PersonasState>("personas_reset_defaults"),
   syncPersonasAdb: () => callOrThrow<PersonasState>("personas_sync_adb"),
-  togglePersona: (id: string, enabled: boolean) => callOrThrow<PersonasState>("personas_toggle", { id, enabled }),
-  deletePersona: (id: string) => callOrThrow<PersonasState>("personas_delete", { id }),
-  setPrimaryPersona: (id: string) => callOrThrow<PersonasState>("personas_set_primary", { id }),
-  setCommentSettings: (enableCharacterComment: boolean, maxCommentCharacters: number) =>
-    callOrThrow<PersonasState>("personas_set_comment_settings", { enableCharacterComment, maxCommentCharacters }),
-  renameNote: (id: string, title: string) => callOrThrow<void>("notes_rename", { id, title }),
-  renameSpeaker: (id: string, speaker: string, name: string) => call<void>("notes_rename_speaker", { id, speaker, name }),
-  toggleTodo: (id: string, todo: string) => call<void>("notes_toggle_todo", { id, todo }),
-  convertTodoToTask: (id: string, todo: string) => callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
-  setNoteReview: (id: string, action: ReviewAction) => callOrThrow<Note>("notes_set_review", { id, action }),
-  noteToTask: (id: string, title: string) => callOrThrow<Note>("notes_to_task", { id, title }),
+  togglePersona: (id: string, enabled: boolean) =>
+    callOrThrow<PersonasState>("personas_toggle", { id, enabled }),
+  deletePersona: (id: string) =>
+    callOrThrow<PersonasState>("personas_delete", { id }),
+  setPrimaryPersona: (id: string) =>
+    callOrThrow<PersonasState>("personas_set_primary", { id }),
+  setCommentSettings: (
+    enableCharacterComment: boolean,
+    maxCommentCharacters: number,
+  ) =>
+    callOrThrow<PersonasState>("personas_set_comment_settings", {
+      enableCharacterComment,
+      maxCommentCharacters,
+    }),
+  renameNote: (id: string, title: string) =>
+    callOrThrow<void>("notes_rename", { id, title }),
+  renameSpeaker: (id: string, speaker: string, name: string) =>
+    call<void>("notes_rename_speaker", { id, speaker, name }),
+  toggleTodo: (id: string, todo: string) =>
+    call<void>("notes_toggle_todo", { id, todo }),
+  convertTodoToTask: (id: string, todo: string) =>
+    callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
+  setNoteReview: (id: string, action: ReviewAction) =>
+    callOrThrow<Note>("notes_set_review", { id, action }),
+  noteToTask: (id: string, title: string) =>
+    callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
   summarize: (id: string) => call<void>("notes_summarize", { id }),
   retryNote: (id: string) => call<void>("notes_retry", { id }),
   markdown: (id: string) => call<string>("notes_markdown", { id }),
-  exportNote: (id: string) => callOrThrow<string | null>("notes_export", { id }),
+  exportNote: (id: string) =>
+    callOrThrow<string | null>("notes_export", { id }),
 
   pillState: () => call<PillState>("pill_state"),
-  pillHot: (rects: [number, number, number, number][]) => call<void>("pill_hot", { rects }),
+  pillHot: (rects: [number, number, number, number][]) =>
+    call<void>("pill_hot", { rects }),
   pillHover: (inside: boolean) => call<void>("pill_hover", { inside }),
   /** The pill follows the pointer from where it was grabbed (window-logical px)… */
-  pillDragStart: (grabX: number, grabY: number) => call<void>("pill_drag_start", { grabX, grabY }),
+  pillDragStart: (grabX: number, grabY: number) =>
+    call<void>("pill_drag_start", { grabX, grabY }),
   /** …until it is let go: then it sticks to the nearest edge of the screen. */
   pillDragEnd: () => call<void>("pill_drag_end"),
-  pillAction: (action: string, id?: number) => call<void>("pill_action", { action, id: id ?? null }),
+  pillAction: (action: string, id?: number) =>
+    call<void>("pill_action", { action, id: id ?? null }),
   /** The pill has said what « OK Coucou » answered. */
   /** J14.3: para a fala e cancela a ferramenta em execução. */
   voiceStop: () => call<boolean>("voice_stop"),
   voiceDone: (id: number) => call<void>("voice_done", { id, text: null }),
   /** speech-dispatcher or espeak-ng, where the webview has no voice. */
-  sayNative: (text: string, lang: string | null) => call<boolean>("voice_say_native", { text, lang }),
+  sayNative: (text: string, lang: string | null) =>
+    call<boolean>("voice_say_native", { text, lang }),
 };
 
 /** One colour per person in a call: you first, then the others. */
-export const SPEAKER_COLORS = ["#3B9EFF", "#34D399", "#A78BFA", "#F7B32B", "#F472B6", "#22D3EE"];
+export const SPEAKER_COLORS = [
+  "#3B9EFF",
+  "#34D399",
+  "#A78BFA",
+  "#F7B32B",
+  "#F472B6",
+  "#22D3EE",
+];
 
 export function speakerColor(index: number): string {
   return SPEAKER_COLORS[Math.max(0, index) % SPEAKER_COLORS.length];
@@ -417,6 +504,7 @@ export function speakerColor(index: number): string {
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   const two = (n: number) => String(n).padStart(2, "0");
-  if (s >= 3600) return `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
+  if (s >= 3600)
+    return `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
   return `${Math.floor(s / 60)}:${two(s % 60)}`;
 }

@@ -1,36 +1,96 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
-  cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
-  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO, podeFalar, textoParaFalar,
-  agoraEmPalavras, falaDaInstrucao, instrucoesDevidas, retratoDoDia, depoisDaTentativa, ESPERAS_INSTRUCAO_MIN,
+  bomDia,
+  bomDiaDevido,
+  horaDoBomDia,
+  BOM_DIA_HORA_PADRAO,
+  CALAR_MS,
+  CUTUCADAS_POR_DIA,
+  calada,
+  calar,
+  contarCutucada,
+  cutucadaCompromisso,
+  cutucadaConversa,
+  cutucadasHoje,
+  podeCutucar,
+  adiadas,
+  fecharDia,
+  fecharDiaDevido,
+  horaDoFecharDia,
+  planoDeAdiar,
+  FECHAR_DIA_HORA_PADRAO,
+  podeFalar,
+  textoParaFalar,
+  agoraEmPalavras,
+  falaDaInstrucao,
+  instrucoesDevidas,
+  retratoDoDia,
+  depoisDaTentativa,
+  ESPERAS_INSTRUCAO_MIN,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
 // Quinta, 10 de dezembro de 2026, 08:30 no relógio local.
 const NOW = new Date(2026, 11, 10, 8, 30, 0);
 const ev = (id, title, startMin, lenMin = 30, extra = {}) => ({
-  id, source: "google", title, startMs: NOW.getTime() + startMin * MIN, endMs: NOW.getTime() + (startMin + lenMin) * MIN, allDay: false, tz: null, ...extra,
+  id,
+  source: "google",
+  title,
+  startMs: NOW.getTime() + startMin * MIN,
+  endMs: NOW.getTime() + (startMin + lenMin) * MIN,
+  allDay: false,
+  tz: null,
+  ...extra,
 });
 const task = (id, due_date, extra = {}) => ({
-  id, text: `Tarefa ${id}`, done: false, due_date, due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", recurrence: null, ...extra,
+  id,
+  text: `Tarefa ${id}`,
+  done: false,
+  due_date,
+  due_time: null,
+  priority: "normal",
+  alert_minutes: 20,
+  created_at: "2026-12-01T00:00:00Z",
+  recurrence: null,
+  ...extra,
 });
-const conversa = (title) => ({ id: title, kind: "conversa", column: "precisa", title });
-const base = { now: NOW, events: [], tasks: [], waiting: [], unreadMail: 0, showNames: false };
+const conversa = (title) => ({
+  id: title,
+  kind: "conversa",
+  column: "precisa",
+  title,
+});
+const base = {
+  now: NOW,
+  events: [],
+  tasks: [],
+  waiting: [],
+  unreadMail: 0,
+  showNames: false,
+};
 
 test("o bom dia é devido uma vez por dia, do horário até o meio-dia", () => {
   assert.equal(bomDiaDevido(NOW, "", 8), true);
   assert.equal(bomDiaDevido(NOW, "2026-12-09", 8), true);
   assert.equal(bomDiaDevido(NOW, "2026-12-10", 8), false, "já saiu hoje");
-  assert.equal(bomDiaDevido(new Date(2026, 11, 10, 7, 59), "", 8), false, "antes do horário");
+  assert.equal(
+    bomDiaDevido(new Date(2026, 11, 10, 7, 59), "", 8),
+    false,
+    "antes do horário",
+  );
   assert.equal(bomDiaDevido(new Date(2026, 11, 10, 11, 59), "", 8), true);
-  assert.equal(bomDiaDevido(new Date(2026, 11, 10, 12, 0), "", 8), false, "depois do meio-dia o dia é pulado");
+  assert.equal(
+    bomDiaDevido(new Date(2026, 11, 10, 12, 0), "", 8),
+    false,
+    "depois do meio-dia o dia é pulado",
+  );
   assert.equal(bomDiaDevido(new Date(2026, 11, 10, 6, 0), "", 6), true);
 });
 
 test("uma hora inválida volta ao padrão", () => {
-  for (const raw of [undefined, null, -1, 12, 23, 7.5, "7"]) assert.equal(horaDoBomDia(raw), BOM_DIA_HORA_PADRAO);
+  for (const raw of [undefined, null, -1, 12, 23, 7.5, "7"])
+    assert.equal(horaDoBomDia(raw), BOM_DIA_HORA_PADRAO);
   assert.equal(horaDoBomDia(0), 0);
   assert.equal(horaDoBomDia(11), 11);
 });
@@ -43,54 +103,136 @@ test("dia vazio diz isso e só oferece ver o dia ou depois", () => {
 });
 
 test("a agenda diz o próximo compromisso de hoje e quantos mais", () => {
-  const events = [ev("a", "Revisão da oficina", 90), ev("b", "Café com Nina", 180), ev("c", "Já foi", -120), ev("d", "Amanhã", 24 * 60)];
-  assert.equal(bomDia({ ...base, events }).lines[0], "Às 10:00, Revisão da oficina, e mais 1 compromisso hoje.");
-  assert.equal(bomDia({ ...base, events: [ev("a", "Revisão", 90)] }).lines[0], "Às 10:00, Revisão.");
+  const events = [
+    ev("a", "Revisão da oficina", 90),
+    ev("b", "Café com Nina", 180),
+    ev("c", "Já foi", -120),
+    ev("d", "Amanhã", 24 * 60),
+  ];
+  assert.equal(
+    bomDia({ ...base, events }).lines[0],
+    "Às 10:00, Revisão da oficina, e mais 1 compromisso hoje.",
+  );
+  assert.equal(
+    bomDia({ ...base, events: [ev("a", "Revisão", 90)] }).lines[0],
+    "Às 10:00, Revisão.",
+  );
   // O que já começou não é "o próximo" do bom dia; dia inteiro também não.
-  assert.deepEqual(bomDia({ ...base, events: [ev("x", "Em andamento", -10, 60), ev("y", "Feriado", -510, 1440, { allDay: true })] }).lines, ["Nada marcado para hoje."]);
+  assert.deepEqual(
+    bomDia({
+      ...base,
+      events: [
+        ev("x", "Em andamento", -10, 60),
+        ev("y", "Feriado", -510, 1440, { allDay: true }),
+      ],
+    }).lines,
+    ["Nada marcado para hoje."],
+  );
 });
 
 test("as tarefas contam atrasadas e de hoje", () => {
-  const tasks = [task("1", "2026-12-09"), task("2", "2026-12-10"), task("3", "2026-12-10"), task("4", "2026-12-11"), task("5", "2026-12-08", { done: true })];
-  assert.deepEqual(bomDia({ ...base, tasks }).lines, ["1 tarefa atrasada e 2 para hoje."]);
-  assert.deepEqual(bomDia({ ...base, tasks: [task("2", "2026-12-10")] }).lines, ["1 tarefa para hoje."]);
-  assert.deepEqual(bomDia({ ...base, tasks: [task("1", "2026-12-08"), task("6", "2026-12-07")] }).lines, ["2 tarefas atrasadas."]);
+  const tasks = [
+    task("1", "2026-12-09"),
+    task("2", "2026-12-10"),
+    task("3", "2026-12-10"),
+    task("4", "2026-12-11"),
+    task("5", "2026-12-08", { done: true }),
+  ];
+  assert.deepEqual(bomDia({ ...base, tasks }).lines, [
+    "1 tarefa atrasada e 2 para hoje.",
+  ]);
+  assert.deepEqual(
+    bomDia({ ...base, tasks: [task("2", "2026-12-10")] }).lines,
+    ["1 tarefa para hoje."],
+  );
+  assert.deepEqual(
+    bomDia({
+      ...base,
+      tasks: [task("1", "2026-12-08"), task("6", "2026-12-07")],
+    }).lines,
+    ["2 tarefas atrasadas."],
+  );
 });
 
 test("quem espera: sem nomes por padrão, com nomes só com a opção", () => {
   const waiting = [conversa("Lia Valverde"), conversa("Caio")];
   const sem = bomDia({ ...base, waiting, unreadMail: 4 });
-  assert.deepEqual(sem.lines, ["2 conversas esperando resposta, 4 e-mails não lidos."]);
+  assert.deepEqual(sem.lines, [
+    "2 conversas esperando resposta, 4 e-mails não lidos.",
+  ]);
   assert.ok(!sem.lines.join(" ").includes("Lia"));
   assert.deepEqual(sem.actions, ["verDia", "responder", "depois"]);
-  assert.deepEqual(bomDia({ ...base, waiting, showNames: true }).lines, ["Lia Valverde e mais 1 esperam resposta."]);
-  assert.deepEqual(bomDia({ ...base, waiting: [conversa("Lia")], showNames: true, unreadMail: 1 }).lines, ["Lia espera resposta, 1 e-mail não lido."]);
+  assert.deepEqual(bomDia({ ...base, waiting, showNames: true }).lines, [
+    "Lia Valverde e mais 1 esperam resposta.",
+  ]);
+  assert.deepEqual(
+    bomDia({
+      ...base,
+      waiting: [conversa("Lia")],
+      showNames: true,
+      unreadMail: 1,
+    }).lines,
+    ["Lia espera resposta, 1 e-mail não lido."],
+  );
 });
 
 test("sem nenhuma fonte lida não há bom dia: null, para o dia não ser marcado", () => {
-  assert.equal(bomDia({ ...base, events: null, tasks: null, waiting: null, unreadMail: null }), null);
+  assert.equal(
+    bomDia({
+      ...base,
+      events: null,
+      tasks: null,
+      waiting: null,
+      unreadMail: null,
+    }),
+    null,
+  );
 });
 
 test("fonte sem leitura some da fala, nunca vira zero", () => {
-  const f = bomDia({ ...base, events: null, tasks: [], waiting: null, unreadMail: null });
+  const f = bomDia({
+    ...base,
+    events: null,
+    tasks: [],
+    waiting: null,
+    unreadMail: null,
+  });
   assert.deepEqual(f.lines, ["Nada marcado para hoje."]);
   assert.deepEqual(f.actions, ["verDia", "depois"]);
 });
 
 test("um dia cheio leva as três linhas na ordem: agenda, tarefas, conversas", () => {
-  const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)], tasks: [task("2", "2026-12-10")], waiting: [conversa("Lia")], unreadMail: 2 });
-  assert.deepEqual(f.lines, ["Às 10:00, Revisão.", "1 tarefa para hoje.", "1 conversa esperando resposta, 2 e-mails não lidos."]);
+  const f = bomDia({
+    ...base,
+    events: [ev("a", "Revisão", 90)],
+    tasks: [task("2", "2026-12-10")],
+    waiting: [conversa("Lia")],
+    unreadMail: 2,
+  });
+  assert.deepEqual(f.lines, [
+    "Às 10:00, Revisão.",
+    "1 tarefa para hoje.",
+    "1 conversa esperando resposta, 2 e-mails não lidos.",
+  ]);
 });
 
 test("o teto de cutucadas é de 3 por dia e recomeça no dia seguinte", () => {
   assert.equal(CUTUCADAS_POR_DIA, 3);
   let c = null;
   for (let i = 0; i < 3; i++) {
-    assert.equal(podeCutucar(true, {}, "compromisso", c, NOW), true, `cutucada ${i + 1}`);
+    assert.equal(
+      podeCutucar(true, {}, "compromisso", c, NOW),
+      true,
+      `cutucada ${i + 1}`,
+    );
     c = contarCutucada(c, NOW);
   }
   assert.equal(cutucadasHoje(c, NOW), 3);
-  assert.equal(podeCutucar(true, {}, "conversa", c, NOW), false, "a quarta do dia não abre a fala");
+  assert.equal(
+    podeCutucar(true, {}, "conversa", c, NOW),
+    false,
+    "a quarta do dia não abre a fala",
+  );
   const amanha = new Date(2026, 11, 11, 8, 0);
   assert.equal(cutucadasHoje(c, amanha), 0);
   assert.equal(podeCutucar(true, {}, "conversa", c, amanha), true);
@@ -106,7 +248,11 @@ test("Menos disso cala só aquele tipo por 7 dias e limpa prazos vencidos", () =
   const caladas = calar({ velho: t0 - 1 }, "conversa", t0);
   assert.deepEqual(caladas, { conversa: t0 + CALAR_MS });
   assert.equal(calada(caladas, "conversa", t0 + CALAR_MS - 1), true);
-  assert.equal(calada(caladas, "conversa", t0 + CALAR_MS), false, "no fim dos 7 dias volta");
+  assert.equal(
+    calada(caladas, "conversa", t0 + CALAR_MS),
+    false,
+    "no fim dos 7 dias volta",
+  );
   assert.equal(calada(caladas, "compromisso", t0), false);
   assert.equal(podeCutucar(true, caladas, "conversa", null, NOW), false);
   assert.equal(podeCutucar(true, caladas, "compromisso", null, NOW), true);
@@ -114,7 +260,12 @@ test("Menos disso cala só aquele tipo por 7 dias e limpa prazos vencidos", () =
 });
 
 test("compromisso daqui a pouco: Entrar só com link", () => {
-  const com = cutucadaCompromisso(ev("a", "Revisão da oficina", 10, 30, { link: "https://meet.example.test/x" }), NOW.getTime());
+  const com = cutucadaCompromisso(
+    ev("a", "Revisão da oficina", 10, 30, {
+      link: "https://meet.example.test/x",
+    }),
+    NOW.getTime(),
+  );
   assert.equal(com.kind, "compromisso");
   assert.equal(com.title, "Em 10 min");
   assert.deepEqual(com.lines, ["Revisão da oficina, às 08:40."]);
@@ -127,9 +278,17 @@ test("compromisso daqui a pouco: Entrar só com link", () => {
 });
 
 test("conversa esperando: só a contagem, nunca o nome", () => {
-  assert.deepEqual(cutucadaConversa(1).lines, ["Uma conversa espera a sua resposta faz um tempo."]);
-  assert.deepEqual(cutucadaConversa(3).lines, ["3 conversas esperam a sua resposta faz um tempo."]);
-  assert.deepEqual(cutucadaConversa(1).actions, ["responder", "depois", "menosDisso"]);
+  assert.deepEqual(cutucadaConversa(1).lines, [
+    "Uma conversa espera a sua resposta faz um tempo.",
+  ]);
+  assert.deepEqual(cutucadaConversa(3).lines, [
+    "3 conversas esperam a sua resposta faz um tempo.",
+  ]);
+  assert.deepEqual(cutucadaConversa(1).actions, [
+    "responder",
+    "depois",
+    "menosDisso",
+  ]);
 });
 
 test("fechar o dia: só em dia útil, uma vez, das 18h às 22h", () => {
@@ -137,48 +296,105 @@ test("fechar o dia: só em dia útil, uma vez, das 18h às 22h", () => {
   assert.equal(fecharDiaDevido(qui18, "", 18), true);
   assert.equal(fecharDiaDevido(qui18, "2026-12-10", 18), false, "já saiu hoje");
   assert.equal(fecharDiaDevido(new Date(2026, 11, 10, 17, 59), "", 18), false);
-  assert.equal(fecharDiaDevido(new Date(2026, 11, 10, 22, 0), "", 18), false, "depois das 22h é silêncio");
-  assert.equal(fecharDiaDevido(new Date(2026, 11, 12, 18, 30), "", 18), false, "sábado");
-  assert.equal(fecharDiaDevido(new Date(2026, 11, 13, 18, 30), "", 18), false, "domingo");
-  assert.equal(fecharDiaDevido(new Date(2026, 11, 14, 18, 30), "", 18), true, "segunda");
-  for (const raw of [undefined, 14, 22, 18.5]) assert.equal(horaDoFecharDia(raw), FECHAR_DIA_HORA_PADRAO);
+  assert.equal(
+    fecharDiaDevido(new Date(2026, 11, 10, 22, 0), "", 18),
+    false,
+    "depois das 22h é silêncio",
+  );
+  assert.equal(
+    fecharDiaDevido(new Date(2026, 11, 12, 18, 30), "", 18),
+    false,
+    "sábado",
+  );
+  assert.equal(
+    fecharDiaDevido(new Date(2026, 11, 13, 18, 30), "", 18),
+    false,
+    "domingo",
+  );
+  assert.equal(
+    fecharDiaDevido(new Date(2026, 11, 14, 18, 30), "", 18),
+    true,
+    "segunda",
+  );
+  for (const raw of [undefined, 14, 22, 18.5])
+    assert.equal(horaDoFecharDia(raw), FECHAR_DIA_HORA_PADRAO);
   assert.equal(horaDoFecharDia(21), 21);
 });
 
 test("fechar o dia diz o que ficou e some sem nada de hoje", () => {
   const noite = new Date(2026, 11, 10, 18, 30);
-  assert.equal(fecharDia([task("4", "2026-12-11"), task("2", "2026-12-10", { done: true })], noite), null);
-  const f = fecharDia([task("1", "2026-12-09"), task("2", "2026-12-10"), task("3", "2026-12-10")], noite);
+  assert.equal(
+    fecharDia(
+      [task("4", "2026-12-11"), task("2", "2026-12-10", { done: true })],
+      noite,
+    ),
+    null,
+  );
+  const f = fecharDia(
+    [task("1", "2026-12-09"), task("2", "2026-12-10"), task("3", "2026-12-10")],
+    noite,
+  );
   assert.equal(f.title, "Fechando o dia");
   assert.deepEqual(f.lines, ["Ficaram 2 tarefas de hoje e 1 atrasada."]);
   assert.deepEqual(f.actions, ["adiarTudo", "verDia", "depois"]);
-  assert.deepEqual(fecharDia([task("2", "2026-12-10")], noite).lines, ["Ficou 1 tarefa de hoje."]);
-  assert.deepEqual(fecharDia([task("1", "2026-12-08"), task("0", "2026-12-07")], noite).lines, ["Ficaram 2 tarefas atrasadas."]);
+  assert.deepEqual(fecharDia([task("2", "2026-12-10")], noite).lines, [
+    "Ficou 1 tarefa de hoje.",
+  ]);
+  assert.deepEqual(
+    fecharDia([task("1", "2026-12-08"), task("0", "2026-12-07")], noite).lines,
+    ["Ficaram 2 tarefas atrasadas."],
+  );
 });
 
 test("adiar tudo leva hoje e atrasadas para amanhã com a mesma hora, sem mexer nas recorrentes", () => {
   const noite = new Date(2026, 11, 10, 18, 30);
   const rec = { freq: "daily", interval: 1 };
-  const plano = planoDeAdiar([
-    task("1", "2026-12-09"),
-    task("2", "2026-12-10", { due_time: "15:00" }),
-    task("3", "2026-12-10", { recurrence: rec }),
-    task("4", "2026-12-11"),
-    task("5", null),
-  ], noite);
+  const plano = planoDeAdiar(
+    [
+      task("1", "2026-12-09"),
+      task("2", "2026-12-10", { due_time: "15:00" }),
+      task("3", "2026-12-10", { recurrence: rec }),
+      task("4", "2026-12-11"),
+      task("5", null),
+    ],
+    noite,
+  );
   assert.deepEqual(plano, [
-    { id: "1", antes: { due_date: "2026-12-09", due_time: null }, depois: { due_date: "2026-12-11", due_time: null } },
-    { id: "2", antes: { due_date: "2026-12-10", due_time: "15:00" }, depois: { due_date: "2026-12-11", due_time: "15:00" } },
+    {
+      id: "1",
+      antes: { due_date: "2026-12-09", due_time: null },
+      depois: { due_date: "2026-12-11", due_time: null },
+    },
+    {
+      id: "2",
+      antes: { due_date: "2026-12-10", due_time: "15:00" },
+      depois: { due_date: "2026-12-11", due_time: "15:00" },
+    },
   ]);
   // Só recorrentes: a fala aparece, mas sem "Adiar tudo".
-  assert.deepEqual(fecharDia([task("3", "2026-12-10", { recurrence: rec })], noite).actions, ["verDia", "depois"]);
+  assert.deepEqual(
+    fecharDia([task("3", "2026-12-10", { recurrence: rec })], noite).actions,
+    ["verDia", "depois"],
+  );
   // Virada do mês: amanhã é 1º de janeiro.
-  assert.equal(planoDeAdiar([task("x", "2026-12-31")], new Date(2026, 11, 31, 19, 0))[0].depois.due_date, "2027-01-01");
+  assert.equal(
+    planoDeAdiar([task("x", "2026-12-31")], new Date(2026, 11, 31, 19, 0))[0]
+      .depois.due_date,
+    "2027-01-01",
+  );
 });
 
 test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
-  assert.deepEqual(adiadas(3, 0), { kind: "adiadas", title: "Até amanhã!", lines: ["3 tarefas foram para amanhã."], actions: ["desfazer", "depois"] });
-  assert.deepEqual(adiadas(1, 1).lines, ["1 tarefa foi para amanhã.", "1 não deu para adiar; veja em Meu dia."]);
+  assert.deepEqual(adiadas(3, 0), {
+    kind: "adiadas",
+    title: "Até amanhã!",
+    lines: ["3 tarefas foram para amanhã."],
+    actions: ["desfazer", "depois"],
+  });
+  assert.deepEqual(adiadas(1, 1).lines, [
+    "1 tarefa foi para amanhã.",
+    "1 não deu para adiar; veja em Meu dia.",
+  ]);
   assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
 });
 
@@ -193,18 +409,50 @@ test("ler em voz alta: só ligado, das 7h às 22h, e nunca o Até amanhã", () =
 });
 
 test("checagem com instrução: ligada, no dia certo, na janela de 1 h e uma vez por dia", () => {
-  const i = (extra = {}) => ({ id: "i1", texto: "Me avise do banco", hora: 8, minuto: 0, diasUteis: true, ligada: true, ...extra });
-  assert.deepEqual(instrucoesDevidas([i()], NOW, {}).map((x) => x.id), ["i1"]);
-  assert.deepEqual(instrucoesDevidas([i()], NOW, { i1: "2026-12-10" }), [], "já rodou hoje");
-  assert.deepEqual(instrucoesDevidas([i()], NOW, { i1: "2026-12-09" }).length, 1);
+  const i = (extra = {}) => ({
+    id: "i1",
+    texto: "Me avise do banco",
+    hora: 8,
+    minuto: 0,
+    diasUteis: true,
+    ligada: true,
+    ...extra,
+  });
+  assert.deepEqual(
+    instrucoesDevidas([i()], NOW, {}).map((x) => x.id),
+    ["i1"],
+  );
+  assert.deepEqual(
+    instrucoesDevidas([i()], NOW, { i1: "2026-12-10" }),
+    [],
+    "já rodou hoje",
+  );
+  assert.deepEqual(
+    instrucoesDevidas([i()], NOW, { i1: "2026-12-09" }).length,
+    1,
+  );
   assert.deepEqual(instrucoesDevidas([i({ ligada: false })], NOW, {}), []);
   assert.deepEqual(instrucoesDevidas([i({ texto: "  " })], NOW, {}), []);
-  assert.deepEqual(instrucoesDevidas([i({ hora: 8, minuto: 31 })], NOW, {}), [], "antes do horário");
-  assert.deepEqual(instrucoesDevidas([i({ hora: 7, minuto: 30 })], NOW, {}), [], "a janela de 1 h acabou às 08:30");
-  assert.deepEqual(instrucoesDevidas([i({ hora: 7, minuto: 31 })], NOW, {}).length, 1);
+  assert.deepEqual(
+    instrucoesDevidas([i({ hora: 8, minuto: 31 })], NOW, {}),
+    [],
+    "antes do horário",
+  );
+  assert.deepEqual(
+    instrucoesDevidas([i({ hora: 7, minuto: 30 })], NOW, {}),
+    [],
+    "a janela de 1 h acabou às 08:30",
+  );
+  assert.deepEqual(
+    instrucoesDevidas([i({ hora: 7, minuto: 31 })], NOW, {}).length,
+    1,
+  );
   const sabado = new Date(2026, 11, 12, 8, 30);
   assert.deepEqual(instrucoesDevidas([i()], sabado, {}), [], "só dias úteis");
-  assert.deepEqual(instrucoesDevidas([i({ diasUteis: false })], sabado, {}).length, 1);
+  assert.deepEqual(
+    instrucoesDevidas([i({ diasUteis: false })], sabado, {}).length,
+    1,
+  );
   assert.deepEqual(instrucoesDevidas(undefined, NOW, {}), []);
 });
 
@@ -217,17 +465,30 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
     waiting: [{ ...conversa("Lia"), summary: "Pediu o orçamento" }],
     mails: [{ senderName: "Banco X", subject: "Boleto vence hoje" }],
   });
-  assert.equal(r, [
-    "Agenda de hoje: 10:00 Revisão",
-    "Tarefas atrasadas: Tarefa 1",
-    "Tarefas de hoje: Tarefa 2",
-    "Conversas esperando resposta: Lia (Pediu o orçamento)",
-    "E-mails não lidos: Banco X: Boleto vence hoje",
-  ].join("\n"));
-  assert.equal(retratoDoDia({ now: NOW, events: null, tasks: null, waiting: null, mails: null }),
-    "Agenda: sem leitura\nTarefas: sem leitura\nConversas: sem leitura\nE-mails: sem leitura");
-  assert.equal(retratoDoDia({ now: NOW, events: [], tasks: [], waiting: [], mails: [] }),
-    "Agenda de hoje: nada\nTarefas atrasadas: nenhuma\nTarefas de hoje: nenhuma\nConversas esperando resposta: nenhuma\nE-mails não lidos: nenhum");
+  assert.equal(
+    r,
+    [
+      "Agenda de hoje: 10:00 Revisão",
+      "Tarefas atrasadas: Tarefa 1",
+      "Tarefas de hoje: Tarefa 2",
+      "Conversas esperando resposta: Lia (Pediu o orçamento)",
+      "E-mails não lidos: Banco X: Boleto vence hoje",
+    ].join("\n"),
+  );
+  assert.equal(
+    retratoDoDia({
+      now: NOW,
+      events: null,
+      tasks: null,
+      waiting: null,
+      mails: null,
+    }),
+    "Agenda: sem leitura\nTarefas: sem leitura\nConversas: sem leitura\nE-mails: sem leitura",
+  );
+  assert.equal(
+    retratoDoDia({ now: NOW, events: [], tasks: [], waiting: [], mails: [] }),
+    "Agenda de hoje: nada\nTarefas atrasadas: nenhuma\nTarefas de hoje: nenhuma\nConversas esperando resposta: nenhuma\nE-mails não lidos: nenhum",
+  );
 });
 
 test("a fala da checagem leva o texto do modelo", () => {
@@ -238,44 +499,124 @@ test("a fala da checagem leva o texto do modelo", () => {
 });
 
 test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o fim que encerra marca o dia (L-MB3)", () => {
-  const i = { id: "i1", texto: "Me avise do banco", hora: 8, minuto: 0, diasUteis: true, ligada: true };
+  const i = {
+    id: "i1",
+    texto: "Me avise do banco",
+    hora: 8,
+    minuto: 0,
+    diasUteis: true,
+    ligada: true,
+  };
   const t0 = new Date(2026, 11, 10, 8, 0);
   assert.deepEqual(ESPERAS_INSTRUCAO_MIN, [15, 30]);
   // "pausada" e "sem_registro" não são falha temporária: encerram o dia, sem novas tentativas.
-  for (const fim of ["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota", "pausada", "sem_registro"]) {
+  for (const fim of [
+    "avisou",
+    "pulou",
+    "sem_novidade",
+    "teto",
+    "desligada",
+    "sem_cota",
+    "pausada",
+    "sem_registro",
+  ]) {
     assert.equal(depoisDaTentativa(fim, undefined, t0), null, fim);
   }
   for (const fim of ["falhou", "ocupado", null]) {
-    assert.notEqual(depoisDaTentativa(fim, undefined, t0), null, `${fim} tenta de novo`);
+    assert.notEqual(
+      depoisDaTentativa(fim, undefined, t0),
+      null,
+      `${fim} tenta de novo`,
+    );
   }
   const t1 = depoisDaTentativa("falhou", undefined, t0);
-  assert.deepEqual(t1, { dia: "2026-12-10", n: 1, depoisMs: t0.getTime() + 15 * MIN });
-  assert.deepEqual(instrucoesDevidas([i], new Date(2026, 11, 10, 8, 14), {}, { i1: t1 }), [], "ainda na espera");
-  assert.equal(instrucoesDevidas([i], new Date(2026, 11, 10, 8, 15), {}, { i1: t1 }).length, 1);
+  assert.deepEqual(t1, {
+    dia: "2026-12-10",
+    n: 1,
+    depoisMs: t0.getTime() + 15 * MIN,
+  });
+  assert.deepEqual(
+    instrucoesDevidas([i], new Date(2026, 11, 10, 8, 14), {}, { i1: t1 }),
+    [],
+    "ainda na espera",
+  );
+  assert.equal(
+    instrucoesDevidas([i], new Date(2026, 11, 10, 8, 15), {}, { i1: t1 })
+      .length,
+    1,
+  );
   const t15 = new Date(2026, 11, 10, 8, 15);
   const t2 = depoisDaTentativa(null, t1, t15);
-  assert.deepEqual(t2, { dia: "2026-12-10", n: 2, depoisMs: t15.getTime() + 30 * MIN });
-  assert.equal(depoisDaTentativa("ocupado", t2, new Date(2026, 11, 10, 8, 45)), null, "a terceira tentativa encerra o dia");
+  assert.deepEqual(t2, {
+    dia: "2026-12-10",
+    n: 2,
+    depoisMs: t15.getTime() + 30 * MIN,
+  });
+  assert.equal(
+    depoisDaTentativa("ocupado", t2, new Date(2026, 11, 10, 8, 45)),
+    null,
+    "a terceira tentativa encerra o dia",
+  );
   // A janela de 1 h vale mesmo com uma tentativa pendente.
-  assert.deepEqual(instrucoesDevidas([i], new Date(2026, 11, 10, 9, 0), {}, { i1: { dia: "2026-12-10", n: 1, depoisMs: 0 } }), []);
+  assert.deepEqual(
+    instrucoesDevidas(
+      [i],
+      new Date(2026, 11, 10, 9, 0),
+      {},
+      { i1: { dia: "2026-12-10", n: 1, depoisMs: 0 } },
+    ),
+    [],
+  );
   // Uma tentativa de ontem não segura hoje.
-  assert.equal(instrucoesDevidas([i], new Date(2026, 11, 11, 8, 5), {}, { i1: { dia: "2026-12-10", n: 2, depoisMs: Date.now() * 2 } }).length, 1);
-  assert.deepEqual(depoisDaTentativa("sem_cerebro", { dia: "2026-12-09", n: 2, depoisMs: 0 }, t0)?.n, 1, "o dia novo começa do zero");
+  assert.equal(
+    instrucoesDevidas(
+      [i],
+      new Date(2026, 11, 11, 8, 5),
+      {},
+      { i1: { dia: "2026-12-10", n: 2, depoisMs: Date.now() * 2 } },
+    ).length,
+    1,
+  );
+  assert.deepEqual(
+    depoisDaTentativa(
+      "sem_cerebro",
+      { dia: "2026-12-09", n: 2, depoisMs: 0 },
+      t0,
+    )?.n,
+    1,
+    "o dia novo começa do zero",
+  );
 });
 
 test("o bom dia diz que conta conectada não deu para ler e oferece Reconectar (L-MB4)", () => {
-  const semLeitura = [{ nome: "Google Agenda", pagina: "agenda" }, { nome: "e-mail", pagina: "mailOverview" }];
+  const semLeitura = [
+    { nome: "Google Agenda", pagina: "agenda" },
+    { nome: "e-mail", pagina: "mailOverview" },
+  ];
   const f = bomDia({ ...base, semLeitura });
   assert.equal(f.lines.at(-1), "Não consegui ler: Google Agenda e e-mail.");
   assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
   assert.equal(f.pagina, "agenda");
-  const um = bomDia({ ...base, semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }, { nome: "e-mail", pagina: "mailOverview" }] });
+  const um = bomDia({
+    ...base,
+    semLeitura: [
+      { nome: "e-mail", pagina: "mailOverview" },
+      { nome: "e-mail", pagina: "mailOverview" },
+    ],
+  });
   assert.equal(um.lines.at(-1), "Não consegui ler: e-mail.");
   assert.equal(um.pagina, "mailOverview");
   // Com conversa esperando, "Responder" fica no lugar do botão; a linha continua.
-  const comConversa = bomDia({ ...base, waiting: [conversa("Lia")], semLeitura });
+  const comConversa = bomDia({
+    ...base,
+    waiting: [conversa("Lia")],
+    semLeitura,
+  });
   assert.deepEqual(comConversa.actions, ["verDia", "responder", "depois"]);
-  assert.equal(comConversa.lines.at(-1), "Não consegui ler: Google Agenda e e-mail.");
+  assert.equal(
+    comConversa.lines.at(-1),
+    "Não consegui ler: Google Agenda e e-mail.",
+  );
   assert.ok(comConversa.lines.length <= 3);
   // Tudo lido: nada muda.
   const ok = bomDia({ ...base, semLeitura: [] });
@@ -286,24 +627,58 @@ test("o bom dia diz que conta conectada não deu para ler e oferece Reconectar (
 
 test("o que não deu para ler entra no fim e nenhuma das outras linhas se perde", () => {
   const semLeitura = [{ nome: "e-mail", pagina: "mailOverview" }];
-  const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)], tasks: [task("2", "2026-12-10")], waiting: [conversa("Lia")], unreadMail: 2, semLeitura });
-  assert.deepEqual(f.lines, ["Às 10:00, Revisão.", "1 tarefa para hoje.", "1 conversa esperando resposta, 2 e-mails não lidos.", "Não consegui ler: e-mail."]);
+  const f = bomDia({
+    ...base,
+    events: [ev("a", "Revisão", 90)],
+    tasks: [task("2", "2026-12-10")],
+    waiting: [conversa("Lia")],
+    unreadMail: 2,
+    semLeitura,
+  });
+  assert.deepEqual(f.lines, [
+    "Às 10:00, Revisão.",
+    "1 tarefa para hoje.",
+    "1 conversa esperando resposta, 2 e-mails não lidos.",
+    "Não consegui ler: e-mail.",
+  ]);
   assert.deepEqual(f.actions, ["verDia", "responder", "depois"]);
 });
 
 test("sem nenhuma linha, só a fonte que faltou aparece: nada de 'Nada marcado para hoje.' junto", () => {
-  const f = bomDia({ ...base, semLeitura: [{ nome: "Google Agenda", pagina: "agenda" }] });
+  const f = bomDia({
+    ...base,
+    semLeitura: [{ nome: "Google Agenda", pagina: "agenda" }],
+  });
   assert.deepEqual(f.lines, ["Não consegui ler: Google Agenda."]);
   assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
   assert.equal(f.pagina, "agenda");
 });
 
 test("as quatro fontes sem resposta, mas uma conta sem leitura: a fala sai só com o que faltou e Reconectar", () => {
-  const f = bomDia({ now: NOW, events: null, tasks: null, waiting: null, unreadMail: null, showNames: false, semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }] });
+  const f = bomDia({
+    now: NOW,
+    events: null,
+    tasks: null,
+    waiting: null,
+    unreadMail: null,
+    showNames: false,
+    semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }],
+  });
   assert.ok(f, "a fala não some");
   assert.deepEqual(f.lines, ["Não consegui ler: e-mail."]);
   assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
   assert.equal(f.pagina, "mailOverview");
   // Sem fonte nenhuma e sem conta sem leitura, continua não havendo o que dizer.
-  assert.equal(bomDia({ now: NOW, events: null, tasks: null, waiting: null, unreadMail: null, showNames: false, semLeitura: [] }), null);
+  assert.equal(
+    bomDia({
+      now: NOW,
+      events: null,
+      tasks: null,
+      waiting: null,
+      unreadMail: null,
+      showNames: false,
+      semLeitura: [],
+    }),
+    null,
+  );
 });

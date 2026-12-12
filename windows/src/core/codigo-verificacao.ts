@@ -48,7 +48,9 @@ const NOT_CODE = rx(
 );
 
 // A forma presa à origem da última linha de um SMS, "@exemplo.com #123456": o código é claro.
-const ORIGIN_BOUND = rx("(?:^|\\s)@[a-z0-9-]+(?:\\.[a-z0-9-]+)+ #([a-z0-9]{3,12})");
+const ORIGIN_BOUND = rx(
+  "(?:^|\\s)@[a-z0-9-]+(?:\\.[a-z0-9-]+)+ #([a-z0-9]{3,12})",
+);
 
 const BOUND_BEFORE = rx(
   "^\\s*(?:[（(][^()（）\\n]{0,12}[)）])?\\s*(?:(?:for\\s+[^\\s,，。]{1,40}(?:\\s+[^\\s,，。]{1,20}){0,2}\\s+)?(?:is|are|was|ist|lautet|es|est|è|é)\\b|=|是|为|為|如下|は)?\\s*[:：]?\\s*[\"'“‘「『\\[【(（<]?\\s*$",
@@ -57,7 +59,9 @@ const BOUND_AFTER = rx(
   "^[\"'”’」』\\]】)）>]?\\s*(?:(?:[（(—–-]|(?:is|ist|est|es|è)\\b|是|为|為|即)[^,，。.;；!！?？\\n]{0,24}|[一-鿿]{1,6})?\\n?$",
 );
 const LONE_NUMBER = rx("(?:^|[^a-z0-9])[0-9]+(?:[^a-z0-9]|$)");
-const VERB_BEFORE = rx("(?:\\buse|\\benter|\\btype|\\binput|\\busar|\\binforme|\\bdigite|输入|填写|填入)\\s*[:：]?\\s*[\"'“‘「]?\\s*$");
+const VERB_BEFORE = rx(
+  "(?:\\buse|\\benter|\\btype|\\binput|\\busar|\\binforme|\\bdigite|输入|填写|填入)\\s*[:：]?\\s*[\"'“‘「]?\\s*$",
+);
 const SENDER_TITLE = rx("^[\\s+()（）-]*[0-9][0-9\\s+()（）-]*$");
 
 const CONTEXT_G = rx(
@@ -87,35 +91,281 @@ const CANDIDATE_SRC =
   "(?:[A-Za-z]{1,3}-)?(?:[0-9]{3,4}[- ][0-9]{3,4}|[0-9]{4}-[0-9]{4}|[0-9]{2}[- ][0-9]{2}[- ][0-9]{2}|[0-9](?: [0-9]){3,7}|[A-Za-z0-9]{3,4}-[A-Za-z0-9]{3,4}|[0-9]{4,8}|[A-Za-z0-9]{4,8})";
 
 const LABEL_WORDS = [
-  "account id", "account number", "account no", "user id", "uid", "member", "room", "booking", "reservation", "reference", "ref", "call", "dial", "fax", "zip",
-  "账号", "帐号", "賬號", "帳號", "账户号", "卡号", "卡號", "工号", "工號", "学号", "學號", "会员", "會員", "房间", "房間", "群号", "群號", "致电", "致電", "拨打", "撥打", "热线", "熱線", "客服",
-  "conta", "agência", "agencia", "cpf", "cnpj", "telefone", "celular",
+  "account id",
+  "account number",
+  "account no",
+  "user id",
+  "uid",
+  "member",
+  "room",
+  "booking",
+  "reservation",
+  "reference",
+  "ref",
+  "call",
+  "dial",
+  "fax",
+  "zip",
+  "账号",
+  "帐号",
+  "賬號",
+  "帳號",
+  "账户号",
+  "卡号",
+  "卡號",
+  "工号",
+  "工號",
+  "学号",
+  "學號",
+  "会员",
+  "會員",
+  "房间",
+  "房間",
+  "群号",
+  "群號",
+  "致电",
+  "致電",
+  "拨打",
+  "撥打",
+  "热线",
+  "熱線",
+  "客服",
+  "conta",
+  "agência",
+  "agencia",
+  "cpf",
+  "cnpj",
+  "telefone",
+  "celular",
 ];
 const CLOCK = rx("[0-9]{1,2}:[0-9]{2}");
 const ORDER_WORDS = [
-  "订单", "单号", "快递", "运单", "物流", "包裹", "编号", "序号", "发票", "金额", "合计", "实付", "应付", "电话", "手机号", "会议号", "会议", "卡尾号", "尾号", "邮编", "sku",
-  "訂單", "單號", "快遞", "運單", "編號", "序號", "發票", "金額", "合計", "實付", "應付", "電話", "手機號", "會議", "尾號", "郵編",
-  "order", "track", "invoice", "amount", "phone", "meeting", "card ending",
-  "pedido", "rastreio", "fatura", "boleto", "protocolo", "nota fiscal", "cartão final", "final do cartão",
+  "订单",
+  "单号",
+  "快递",
+  "运单",
+  "物流",
+  "包裹",
+  "编号",
+  "序号",
+  "发票",
+  "金额",
+  "合计",
+  "实付",
+  "应付",
+  "电话",
+  "手机号",
+  "会议号",
+  "会议",
+  "卡尾号",
+  "尾号",
+  "邮编",
+  "sku",
+  "訂單",
+  "單號",
+  "快遞",
+  "運單",
+  "編號",
+  "序號",
+  "發票",
+  "金額",
+  "合計",
+  "實付",
+  "應付",
+  "電話",
+  "手機號",
+  "會議",
+  "尾號",
+  "郵編",
+  "order",
+  "track",
+  "invoice",
+  "amount",
+  "phone",
+  "meeting",
+  "card ending",
+  "pedido",
+  "rastreio",
+  "fatura",
+  "boleto",
+  "protocolo",
+  "nota fiscal",
+  "cartão final",
+  "final do cartão",
 ];
-const MONEY_WORDS = ["¥", "￥", "$", "€", "元", "价格", "金额", "合计", "实付", "应付", "價格", "金額", "合計", "實付", "應付", "r$", "reais"];
-const PROMO_WORDS = ["优惠", "折扣", "促销", "满减", "券", "红包", "coupon", "promo", "discount", "sale", "優惠", "促銷", "滿減", "紅包", "cupom", "desconto", "promoção", "promocao"];
-const EXPIRE_WORDS = ["有效", "过期", "失效", "expire", "valid", "minutes", "分钟", "小时内", "過期", "分鐘", "小時內", "expira", "válido", "valido", "minutos"];
-const IS_WORDS = ["验证码是", "验证码为", "校验码是", "驗證碼是", "驗證碼為", "校驗碼是", "code is", "code:", "código é", "codigo e", "código:"];
+const MONEY_WORDS = [
+  "¥",
+  "￥",
+  "$",
+  "€",
+  "元",
+  "价格",
+  "金额",
+  "合计",
+  "实付",
+  "应付",
+  "價格",
+  "金額",
+  "合計",
+  "實付",
+  "應付",
+  "r$",
+  "reais",
+];
+const PROMO_WORDS = [
+  "优惠",
+  "折扣",
+  "促销",
+  "满减",
+  "券",
+  "红包",
+  "coupon",
+  "promo",
+  "discount",
+  "sale",
+  "優惠",
+  "促銷",
+  "滿減",
+  "紅包",
+  "cupom",
+  "desconto",
+  "promoção",
+  "promocao",
+];
+const EXPIRE_WORDS = [
+  "有效",
+  "过期",
+  "失效",
+  "expire",
+  "valid",
+  "minutes",
+  "分钟",
+  "小时内",
+  "過期",
+  "分鐘",
+  "小時內",
+  "expira",
+  "válido",
+  "valido",
+  "minutos",
+];
+const IS_WORDS = [
+  "验证码是",
+  "验证码为",
+  "校验码是",
+  "驗證碼是",
+  "驗證碼為",
+  "校驗碼是",
+  "code is",
+  "code:",
+  "código é",
+  "codigo e",
+  "código:",
+];
 const QUOTES = ['"', "'", "“", "”", "‘", "’", "「", "」", "`"];
 
 const PROSE = new Set([
-  "please", "verify", "confirm", "code", "your", "this", "that", "enter", "click", "continue",
-  "account", "email", "password", "security", "valid", "invalid", "expired", "expires", "expire",
-  "required", "secret", "secure", "private", "unique", "ready", "active", "inactive", "pending", "sent", "received",
-  "request", "requested", "welcome", "thanks", "thank", "regards", "dear", "hello", "team",
-  "support", "help", "here", "open", "login", "signin", "sign", "will", "soon", "sample", "example",
-  "test", "token", "success", "failure", "correct", "check", "located", "below", "above",
-  "copy", "paste", "next", "back", "cancel", "close", "submit", "resend", "retry", "start", "finish",
-  "send", "reset", "refresh", "change", "update", "updated", "enabled", "disabled", "complete",
-  "only", "none", "normal", "unknown", "missing", "allowed", "denied", "blocked",
-  "google", "github", "openai", "apple", "amazon",
-  "codigo", "senha", "valido", "seu", "sua", "para", "uso", "use", "nao",
+  "please",
+  "verify",
+  "confirm",
+  "code",
+  "your",
+  "this",
+  "that",
+  "enter",
+  "click",
+  "continue",
+  "account",
+  "email",
+  "password",
+  "security",
+  "valid",
+  "invalid",
+  "expired",
+  "expires",
+  "expire",
+  "required",
+  "secret",
+  "secure",
+  "private",
+  "unique",
+  "ready",
+  "active",
+  "inactive",
+  "pending",
+  "sent",
+  "received",
+  "request",
+  "requested",
+  "welcome",
+  "thanks",
+  "thank",
+  "regards",
+  "dear",
+  "hello",
+  "team",
+  "support",
+  "help",
+  "here",
+  "open",
+  "login",
+  "signin",
+  "sign",
+  "will",
+  "soon",
+  "sample",
+  "example",
+  "test",
+  "token",
+  "success",
+  "failure",
+  "correct",
+  "check",
+  "located",
+  "below",
+  "above",
+  "copy",
+  "paste",
+  "next",
+  "back",
+  "cancel",
+  "close",
+  "submit",
+  "resend",
+  "retry",
+  "start",
+  "finish",
+  "send",
+  "reset",
+  "refresh",
+  "change",
+  "update",
+  "updated",
+  "enabled",
+  "disabled",
+  "complete",
+  "only",
+  "none",
+  "normal",
+  "unknown",
+  "missing",
+  "allowed",
+  "denied",
+  "blocked",
+  "google",
+  "github",
+  "openai",
+  "apple",
+  "amazon",
+  "codigo",
+  "senha",
+  "valido",
+  "seu",
+  "sua",
+  "para",
+  "uso",
+  "use",
+  "nao",
 ]);
 
 const ASK = rx(
@@ -123,7 +373,9 @@ const ASK = rx(
     "请(?:验证|驗證|确认|確認|输入|輸入|填写|使用)|[验驗][证證](?:您|你)的|[确確][认認](?:您|你)的|" +
     "(?:use|usar|digite|informe)\\s+(?:o|este|esse|seu)?\\s*c[oó]digo|para\\s+(?:verificar|confirmar|\bentrar\b|continuar)",
 );
-const CLOSE_LABEL = rx("^\\s*(?:id|no\\.?|号|號)?\\s*(?:is|是|为|為|:|：|#|=)?\\s*[:：#]?\\s*$");
+const CLOSE_LABEL = rx(
+  "^\\s*(?:id|no\\.?|号|號)?\\s*(?:is|是|为|為|:|：|#|=)?\\s*[:：#]?\\s*$",
+);
 const LOWER_RUN = /[a-z]{3}/;
 const PREFIXED = /^[A-Z]{1,3}-[0-9]{4,8}$/;
 const CLAUSE_ENDS = ["，", ",", "。", "；", ";", "！", "!", "\n"];
@@ -131,7 +383,8 @@ const CLAUSE_ENDS = ["，", ",", "。", "；", ";", "！", "!", "\n"];
 // ── Pequenos auxiliares (texto) ──────────────────────────────────────────────
 
 const asciiDigit = (c: string) => c >= "0" && c <= "9";
-const asciiLetter = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+const asciiLetter = (c: string) =>
+  (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
 const asciiAlnum = (c: string) => asciiDigit(c) || asciiLetter(c);
 const asciiUpper = (c: string) => c >= "A" && c <= "Z";
 const isWhiteSpace = (c: string) => /\s/.test(c);
@@ -178,7 +431,12 @@ export function normalizar(text: string): { result: string; map: number[] } {
     const c = text[i];
     if (c === "​" || c === "‌" || c === "‍" || c === "﻿" || c === "⁠") continue;
     const code = c.charCodeAt(0);
-    result += c === "　" ? " " : code >= 0xff01 && code <= 0xff5e ? String.fromCharCode(code - 0xfee0) : c;
+    result +=
+      c === "　"
+        ? " "
+        : code >= 0xff01 && code <= 0xff5e
+          ? String.fromCharCode(code - 0xfee0)
+          : c;
     map.push(i);
   }
   return { result, map };
@@ -191,7 +449,8 @@ function blank(text: string): string {
   // Os índices de `[...text]` e do texto diferem só com pares substitutos, que não entram aqui.
   NOT_CODE.lastIndex = 0;
   for (const m of text.matchAll(NOT_CODE)) {
-    for (let i = m.index!; i < m.index! + m[0].length; i++) chars[i] = "·";
+    const idx = m.index ?? 0;
+    for (let i = idx; i < idx + m[0].length; i++) chars[i] = "·";
   }
   return chars.join("");
 }
@@ -201,26 +460,61 @@ function tokenEnd(c: string): boolean {
 }
 
 function inNumber(hay: string, start: number, end: number): boolean {
-  if (end + 1 < hay.length && hay[end] === "." && asciiDigit(hay[end + 1])) return true;
-  if (start > 1 && hay[start - 1] === "." && asciiDigit(hay[start - 2])) return true;
+  if (end + 1 < hay.length && hay[end] === "." && asciiDigit(hay[end + 1]))
+    return true;
+  if (start > 1 && hay[start - 1] === "." && asciiDigit(hay[start - 2]))
+    return true;
   const thousands = (at: number) =>
-    at + 3 <= hay.length && /^[0-9]{3}$/.test(hay.substring(at, at + 3)) && (at + 3 === hay.length || !asciiDigit(hay[at + 3]));
+    at + 3 <= hay.length &&
+    /^[0-9]{3}$/.test(hay.substring(at, at + 3)) &&
+    (at + 3 === hay.length || !asciiDigit(hay[at + 3]));
   if (end < hay.length && hay[end] === "," && thousands(end + 1)) return true;
-  if (start > 1 && hay[start - 1] === "," && asciiDigit(hay[start - 2]) && end - start === 3) return true;
+  if (
+    start > 1 &&
+    hay[start - 1] === "," &&
+    asciiDigit(hay[start - 2]) &&
+    end - start === 3
+  )
+    return true;
   return false;
 }
 
-function inPhone(hay: string, start: number, end: number, text: string): boolean {
+function inPhone(
+  hay: string,
+  start: number,
+  end: number,
+  text: string,
+): boolean {
   if (text.includes(" ") || text.includes("-")) {
-    if (end + 1 < hay.length && (hay[end] === " " || hay[end] === "-") && asciiDigit(hay[end + 1])) return true;
-    if (start > 1 && (hay[start - 1] === " " || hay[start - 1] === "-") && asciiDigit(hay[start - 2])) return true;
+    if (
+      end + 1 < hay.length &&
+      (hay[end] === " " || hay[end] === "-") &&
+      asciiDigit(hay[end + 1])
+    )
+      return true;
+    if (
+      start > 1 &&
+      (hay[start - 1] === " " || hay[start - 1] === "-") &&
+      asciiDigit(hay[start - 2])
+    )
+      return true;
   }
   let at = start - 1;
-  while (at >= 0 && start - at <= 6 && (asciiDigit(hay[at]) || " -()".includes(hay[at]))) at--;
+  while (
+    at >= 0 &&
+    start - at <= 6 &&
+    (asciiDigit(hay[at]) || " -()".includes(hay[at]))
+  )
+    at--;
   return at >= 0 && hay[at] === "+";
 }
 
-function labelledBefore(hay: string, start: number, words: readonly string[], close = false): boolean {
+function labelledBefore(
+  hay: string,
+  start: number,
+  words: readonly string[],
+  close = false,
+): boolean {
   const window = before(hay, start, 20);
   const low = window.toLowerCase();
   let last = -1;
@@ -233,7 +527,11 @@ function labelledBefore(hay: string, start: number, words: readonly string[], cl
     }
   }
   if (last < 0) return false;
-  if (asciiLetter(window[last]) && ((last > 0 && asciiLetter(window[last - 1])) || (last + length < window.length && asciiLetter(window[last + length])))) {
+  if (
+    asciiLetter(window[last]) &&
+    ((last > 0 && asciiLetter(window[last - 1])) ||
+      (last + length < window.length && asciiLetter(window[last + length])))
+  ) {
     return false;
   }
   const between = window.substring(last + length);
@@ -244,11 +542,12 @@ function labelledBefore(hay: string, start: number, words: readonly string[], cl
 function boundToKeyword(hay: string, start: number, end: number): boolean {
   const b = before(hay, start, 48);
   for (const m of b.matchAll(STRONG_G())) {
-    if (BOUND_BEFORE.test(b.substring(m.index! + m[0].length))) return true;
+    if (BOUND_BEFORE.test(b.substring((m.index ?? 0) + m[0].length)))
+      return true;
   }
   const a = after(hay, end, 48);
   for (const m of a.matchAll(STRONG_G())) {
-    const gap = a.substring(0, m.index!);
+    const gap = a.substring(0, m.index ?? 0);
     if (BOUND_AFTER.test(gap) && !LONE_NUMBER.test(gap)) return true;
   }
   return false;
@@ -259,7 +558,7 @@ function contextNear(hay: string, start: number, end: number): boolean {
   let last: RegExpMatchArray | null = null;
   for (const m of b.matchAll(new RegExp(CONTEXT_G.source, "gi"))) last = m;
   if (last) {
-    const rest = b.substring(last.index! + last[0].length);
+    const rest = b.substring((last.index ?? 0) + last[0].length);
     let ends = 0;
     for (const c of rest) if (SENTENCE_ENDS.includes(c)) ends++;
     if (ends <= 1) return true;
@@ -267,26 +566,49 @@ function contextNear(hay: string, start: number, end: number): boolean {
   const a = after(hay, end, 50);
   const first = new RegExp(CONTEXT_G.source, "i").exec(a);
   if (!first) return false;
-  return ![...a.substring(0, first.index)].some((c) => SENTENCE_ENDS.includes(c));
+  return ![...a.substring(0, first.index)].some((c) =>
+    SENTENCE_ENDS.includes(c),
+  );
 }
 
-function alphabeticCodeAt(hay: string, start: number, end: number, text: string): boolean {
+function alphabeticCodeAt(
+  hay: string,
+  start: number,
+  end: number,
+  text: string,
+): boolean {
   const core = text.replaceAll("-", "").replaceAll(" ", "");
-  if (core.length < 4 || core.length > 8 || ![...core].every(asciiLetter) || PROSE.has(core.toLowerCase())) return false;
+  if (
+    core.length < 4 ||
+    core.length > 8 ||
+    ![...core].every(asciiLetter) ||
+    PROSE.has(core.toLowerCase())
+  )
+    return false;
   const prefix = before(hay, start, 64);
   let label: RegExpMatchArray | null = null;
   for (const m of prefix.matchAll(STRONG_G())) {
     if (m[0].toLowerCase() === "code") continue;
-    if (m.index! > 0 && asciiAlnum(prefix[m.index! - 1])) continue;
-    const aft = m.index! + m[0].length;
+    const idx = m.index ?? 0;
+    if (idx > 0 && asciiAlnum(prefix[idx - 1])) continue;
+    const aft = idx + m[0].length;
     if (aft < prefix.length && asciiAlnum(prefix[aft])) continue;
     label = m;
   }
   if (!label) return false;
-  const rawGap = prefix.substring(label.index! + label[0].length);
-  const gap = trimChars(trimChars(rawGap.trim(), QUOTES).trim(), [":", "：", "="]).trim().toLowerCase();
+  const rawGap = prefix.substring((label.index ?? 0) + label[0].length);
+  const gap = trimChars(trimChars(rawGap.trim(), QUOTES).trim(), [
+    ":",
+    "：",
+    "=",
+  ])
+    .trim()
+    .toLowerCase();
   if (!["", "is", "为", "為", "是", "é"].includes(gap)) return false;
-  const tl = hay.substring(end).replace(/^["'“”‘’「」`]+/, "").replace(/^[ \t]+/, "");
+  const tl = hay
+    .substring(end)
+    .replace(/^["'“”‘’「」`]+/, "")
+    .replace(/^[ \t]+/, "");
   if (tl.length > 0 && "@/\\_-".includes(tl[0])) return false;
   if (tl.length > 1 && tl[0] === "." && asciiAlnum(tl[1])) return false;
   const terminal = tl.length === 0 || "\r\n.,，。;；!！)）".includes(tl[0]);
@@ -294,10 +616,14 @@ function alphabeticCodeAt(hay: string, start: number, end: number, text: string)
   const lineStart = start === 0 ? 0 : hay.lastIndexOf("\n", start - 1) + 1;
   let lineEnd = hay.indexOf("\n", end);
   if (lineEnd < 0) lineEnd = hay.length;
-  const ownLine = trimChars(hay.substring(lineStart, lineEnd).trim(), QUOTES) === text;
+  const ownLine =
+    trimChars(hay.substring(lineStart, lineEnd).trim(), QUOTES) === text;
   if (rawGap.includes("\n")) {
     if (!ownLine) return false;
-  } else if (![...rawGap].some((c) => c === ":" || c === "：" || c === "=") && !(gap !== "" && [...core].filter(asciiUpper).length >= 2)) {
+  } else if (
+    ![...rawGap].some((c) => c === ":" || c === "：" || c === "=") &&
+    !(gap !== "" && [...core].filter(asciiUpper).length >= 2)
+  ) {
     return false;
   }
   return (
@@ -309,7 +635,13 @@ function alphabeticCodeAt(hay: string, start: number, end: number, text: string)
 }
 
 /** A pontuação de um número e se algo além da forma aponta para um código; `null` quando não pode ser um. */
-function scoreAt(hay: string, start: number, end: number, text: string, subjectEnd: number): { score: number; strong: boolean } | null {
+function scoreAt(
+  hay: string,
+  start: number,
+  end: number,
+  text: string,
+  subjectEnd: number,
+): { score: number; strong: boolean } | null {
   const core = [...text].filter((c) => asciiAlnum(c)).join("");
   const digits = [...core].filter(asciiDigit).length;
   const letters = [...core].filter(asciiLetter).length;
@@ -323,12 +655,21 @@ function scoreAt(hay: string, start: number, end: number, text: string, subjectE
     score = length === 6 ? 20 : separated ? 22 : 14;
   } else {
     switch (length) {
-      case 6: score = separated ? 28 : 30; break;
+      case 6:
+        score = separated ? 28 : 30;
+        break;
       case 7:
-      case 8: score = separated ? 22 : 18; break;
-      case 5: score = 20; break;
-      case 4: score = 16; break;
-      default: return null;
+      case 8:
+        score = separated ? 22 : 18;
+        break;
+      case 5:
+        score = 20;
+        break;
+      case 4:
+        score = 16;
+        break;
+      default:
+        return null;
     }
   }
 
@@ -343,11 +684,27 @@ function scoreAt(hay: string, start: number, end: number, text: string, subjectE
   let right = end;
   while (right < hay.length && !tokenEnd(hay[right])) right++;
   const token = hay.substring(left, right).toLowerCase();
-  if (token.includes("http") || token.includes("www.") || token.includes("/") || token.includes("@")) return null;
+  if (
+    token.includes("http") ||
+    token.includes("www.") ||
+    token.includes("/") ||
+    token.includes("@")
+  )
+    return null;
   const nearText = near(hay, start, end, 6);
-  if (has(nearText, ["年", "月", "日", "有效期至"]) || CLOCK.test(nearText) || CLOCK.test(before(hay, start, 8))) return null;
+  if (
+    has(nearText, ["年", "月", "日", "有效期至"]) ||
+    CLOCK.test(nearText) ||
+    CLOCK.test(before(hay, start, 8))
+  )
+    return null;
   if (has(nearText, MONEY_WORDS)) return null;
-  if (labelledBefore(hay, start, ORDER_WORDS) || labelledBefore(hay, start, LABEL_WORDS, true) || has(tail(hay, end, 8), ORDER_WORDS)) return null;
+  if (
+    labelledBefore(hay, start, ORDER_WORDS) ||
+    labelledBefore(hay, start, LABEL_WORDS, true) ||
+    has(tail(hay, end, 8), ORDER_WORDS)
+  )
+    return null;
   const contact = CONTACT.exec(before(hay, start, 24));
   if (contact && !STRONG.test(contact.groups?.gap ?? "")) return null;
   if (length === 4 && !mixed) {
@@ -368,7 +725,11 @@ function scoreAt(hay: string, start: number, end: number, text: string, subjectE
   if (warned) score += 20;
   let bound = boundToKeyword(hay, start, end);
   if (bound) score += 40;
-  else if (VERB_BEFORE.test(before(hay, start, 12)) && (STRONG.test(around(hay, start, end, 60)) || WEAK.test(around(hay, start, end, 60)))) {
+  else if (
+    VERB_BEFORE.test(before(hay, start, 12)) &&
+    (STRONG.test(around(hay, start, end, 60)) ||
+      WEAK.test(around(hay, start, end, 60)))
+  ) {
     score += 40;
     bound = true;
   }
@@ -379,30 +740,79 @@ function scoreAt(hay: string, start: number, end: number, text: string, subjectE
   let lineEnd = hay.indexOf("\n", start);
   if (lineEnd < 0) lineEnd = hay.length;
   const line = trimChars(
-    trimChars(hay.substring(lineStart, lineEnd).trim(), ["。", "，", ",", ".", "！", "!", "、", ";", "；"]).trim(),
+    trimChars(hay.substring(lineStart, lineEnd).trim(), [
+      "。",
+      "，",
+      ",",
+      ".",
+      "！",
+      "!",
+      "、",
+      ";",
+      "；",
+    ]).trim(),
     ["[", "]", "【", "】", "「", "」", "(", ")", "（", "）"],
   ).trim();
   const ownLine = line === text;
   const colon = hay.substring(0, start).trimEnd().endsWith(":");
   const inSubject = start < subjectEnd;
-  if (mixed && !(ownLine || colon || inSubject || bound || prefixed)) return null;
+  if (mixed && !(ownLine || colon || inSubject || bound || prefixed))
+    return null;
   if (ownLine) score += 15;
-  if (ownLine && (warned || STRONG.test(around(hay, start, end, 120)) || ASK.test(around(hay, start, end, 120)))) score += 20;
+  if (
+    ownLine &&
+    (warned ||
+      STRONG.test(around(hay, start, end, 120)) ||
+      ASK.test(around(hay, start, end, 120)))
+  )
+    score += 20;
   if (colon) score += 10;
   if (inSubject) score += 15;
   if (has(b40, IS_WORDS)) score += 5;
   if (has(a40, EXPIRE_WORDS) || has(b60, EXPIRE_WORDS)) score += 5;
   if (has(around(hay, start, end, 40), PROMO_WORDS)) score -= 30;
-  return { score, strong: strongBefore || strongAfter || context || warned || inSubject || ownLine || colon || bound || prefixed };
+  return {
+    score,
+    strong:
+      strongBefore ||
+      strongAfter ||
+      context ||
+      warned ||
+      inSubject ||
+      ownLine ||
+      colon ||
+      bound ||
+      prefixed,
+  };
 }
 
-function hit(text: string, score: number, start: number, end: number, subjectLength: number, subjectMap: number[], bodyMap: number[]): CodigoAchado {
+function hit(
+  text: string,
+  score: number,
+  start: number,
+  end: number,
+  subjectLength: number,
+  subjectMap: number[],
+  bodyMap: number[],
+): CodigoAchado {
   if (start < subjectLength) {
-    return { code: text, inTitle: true, start: subjectMap[start], length: subjectMap[end - 1] + 1 - subjectMap[start], score };
+    return {
+      code: text,
+      inTitle: true,
+      start: subjectMap[start],
+      length: subjectMap[end - 1] + 1 - subjectMap[start],
+      score,
+    };
   }
   const from = start - subjectLength - 1;
   const to = end - subjectLength - 1;
-  return { code: text, inTitle: false, start: bodyMap[from], length: bodyMap[to - 1] + 1 - bodyMap[from], score };
+  return {
+    code: text,
+    inTitle: false,
+    start: bodyMap[from],
+    length: bodyMap[to - 1] + 1 - bodyMap[from],
+    score,
+  };
 }
 
 function buscar(titulo: string, corpo: string): CodigoAchado | null {
@@ -421,25 +831,54 @@ function buscar(titulo: string, corpo: string): CodigoAchado | null {
     const group = origin[1];
     const groupIndex = origin.index + origin[0].length - group.length;
     const at = subjectEnd + groupIndex;
-    return hit(group, LIMIAR, at, at + group.length, subject.length, nt.map, nb.map);
+    return hit(
+      group,
+      LIMIAR,
+      at,
+      at + group.length,
+      subject.length,
+      nt.map,
+      nb.map,
+    );
   }
 
-  let best: { score: number; position: number; inSubject: boolean; text: string; start: number; end: number } | null = null;
+  let best: {
+    score: number;
+    position: number;
+    inSubject: boolean;
+    text: string;
+    start: number;
+    end: number;
+  } | null = null;
   let alphabetic: string | null = null;
   let alphabeticStart = 0;
   let alphabeticEnd = 0;
   let ambiguous = false;
   for (const match of hay.matchAll(new RegExp(CANDIDATE_SRC, "gi"))) {
-    const start = match.index!;
+    const start = match.index ?? 0;
     const end = start + match[0].length;
     if (sender && start < subjectEnd) continue;
-    if ((start > 0 && asciiAlnum(hay[start - 1])) || (end < hay.length && asciiAlnum(hay[end]))) continue;
-    if ((start > 0 && (hay[start - 1] === "-" || hay[start - 1] === "_")) || (end < hay.length && (hay[end] === "-" || hay[end] === "_"))) continue;
+    if (
+      (start > 0 && asciiAlnum(hay[start - 1])) ||
+      (end < hay.length && asciiAlnum(hay[end]))
+    )
+      continue;
+    if (
+      (start > 0 && (hay[start - 1] === "-" || hay[start - 1] === "_")) ||
+      (end < hay.length && (hay[end] === "-" || hay[end] === "_"))
+    )
+      continue;
     if (inNumber(hay, start, end)) continue;
     const text = match[0];
     if (inPhone(hay, start, end, text)) continue;
     const dash = text.indexOf("-");
-    if (dash > 0 && [...text.substring(0, dash)].every(asciiLetter) && [...text.substring(dash + 1)].every(asciiDigit) && ![...text.substring(0, dash)].every(asciiUpper)) continue;
+    if (
+      dash > 0 &&
+      [...text.substring(0, dash)].every(asciiLetter) &&
+      [...text.substring(dash + 1)].every(asciiDigit) &&
+      ![...text.substring(0, dash)].every(asciiUpper)
+    )
+      continue;
     if ([...text].every((c) => asciiLetter(c) || c === "-" || c === " ")) {
       if (alphabeticCodeAt(hay, start, end, text)) {
         if (alphabetic !== null) ambiguous = ambiguous || alphabetic !== text;
@@ -452,22 +891,53 @@ function buscar(titulo: string, corpo: string): CodigoAchado | null {
       continue;
     }
     const scored = scoreAt(hay, start, end, text, sender ? 0 : subjectEnd);
-    if (!scored || !scored.strong) continue;
+    if (!scored?.strong) continue;
     const inSubject = start < subjectEnd;
     const better =
       best === null ||
       scored.score > best.score ||
       (scored.score === best.score && inSubject && !best.inSubject) ||
-      (scored.score === best.score && inSubject === best.inSubject && start < best.position);
-    if (better) best = { score: scored.score, position: start, inSubject, text, start, end };
+      (scored.score === best.score &&
+        inSubject === best.inSubject &&
+        start < best.position);
+    if (better)
+      best = {
+        score: scored.score,
+        position: start,
+        inSubject,
+        text,
+        start,
+        end,
+      };
   }
-  if (best && best.score >= LIMIAR) return hit(best.text, best.score, best.start, best.end, subject.length, nt.map, nb.map);
-  if (alphabetic !== null && !ambiguous) return hit(alphabetic, LIMIAR, alphabeticStart, alphabeticEnd, subject.length, nt.map, nb.map);
+  if (best && best.score >= LIMIAR)
+    return hit(
+      best.text,
+      best.score,
+      best.start,
+      best.end,
+      subject.length,
+      nt.map,
+      nb.map,
+    );
+  if (alphabetic !== null && !ambiguous)
+    return hit(
+      alphabetic,
+      LIMIAR,
+      alphabeticStart,
+      alphabeticEnd,
+      subject.length,
+      nt.map,
+      nb.map,
+    );
   return null;
 }
 
 /** O primeiro (melhor) código no título e no corpo de um aviso, ou `null`. Determinístico; o texto é cortado ao que um aviso comporta antes de ler. */
-export function acharCodigo(titulo: string | null | undefined, corpo: string | null | undefined): CodigoAchado | null {
+export function acharCodigo(
+  titulo: string | null | undefined,
+  corpo: string | null | undefined,
+): CodigoAchado | null {
   try {
     return buscar(titulo ?? "", corpo ?? "");
   } catch {
@@ -483,14 +953,22 @@ export function acharCodigo(titulo: string | null | undefined, corpo: string | n
 export function textoParaCopiar(achado: Pick<CodigoAchado, "code">): string {
   let code = achado.code;
   const dash = code.indexOf("-");
-  if (dash > 0 && dash <= 3 && [...code.substring(0, dash)].every(asciiUpper) && [...code.substring(dash + 1)].every(asciiDigit)) {
+  if (
+    dash > 0 &&
+    dash <= 3 &&
+    [...code.substring(0, dash)].every(asciiUpper) &&
+    [...code.substring(dash + 1)].every(asciiDigit)
+  ) {
     code = code.substring(dash + 1);
   }
   return /^[0-9 -]+$/.test(code) ? code.replace(/[^0-9]/g, "") : code;
 }
 
 /** Atalho para as telas: o texto a copiar de um aviso, ou `null` sem código. */
-export function codigoDoTexto(titulo: string | null | undefined, corpo: string | null | undefined): string | null {
+export function codigoDoTexto(
+  titulo: string | null | undefined,
+  corpo: string | null | undefined,
+): string | null {
   const achado = acharCodigo(titulo, corpo);
   return achado ? textoParaCopiar(achado) : null;
 }
