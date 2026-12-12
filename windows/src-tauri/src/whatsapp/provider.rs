@@ -13,6 +13,76 @@ use super::model::{self, Message};
 /// Ceiling for one answer of the gateway (a QR PNG is about 2 KB, a page of messages a few).
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 
+/// Maximum concurrent per-chat HTTP requests issued in a batch to the local gateway or bridge.
+/// Keeps latency low across multi-chat refreshes without saturating local SQLite-backed gateways.
+pub(crate) const BATCH_CONCURRENCY: usize = 4;
+
+/// Runs `items` through `fetch` with at most `limit` futures in flight at once, preserving the
+/// original input order in the returned `Vec<Result<T, E>>`.
+///
+/// When `should_abort(&err)` returns `true`, all remaining in-flight futures are dropped
+/// immediately (cancelling their requests), queued items are never started, and that error is
+/// returned. Otherwise, both `Ok(value)` and non-aborting `Err(err)` results are returned in
+/// original input index order.
+pub(crate) async fn fetch_bounded<I, T, E, F, Fut, A>(
+    items: Vec<I>,
+    limit: usize,
+    mut fetch: F,
+    mut should_abort: A,
+) -> Result<Vec<Result<T, E>>, E>
+where
+    F: FnMut(I) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+    A: FnMut(&E) -> bool,
+{
+    let total = items.len();
+    if total == 0 {
+        return Ok(Vec::new());
+    }
+    let cap = limit.max(1);
+    let mut pending = items.into_iter().enumerate();
+    let mut active: Vec<(usize, std::pin::Pin<Box<Fut>>)> = Vec::with_capacity(cap.min(total));
+    let mut results: Vec<Option<Result<T, E>>> = (0..total).map(|_| None).collect();
+
+    std::future::poll_fn(|cx| loop {
+        while active.len() < cap {
+            let Some((idx, item)) = pending.next() else { break };
+            active.push((idx, Box::pin(fetch(item))));
+        }
+        if active.is_empty() {
+            return std::task::Poll::Ready(Ok(()));
+        }
+        let mut progressed = false;
+        let mut i = 0;
+        while i < active.len() {
+            match active[i].1.as_mut().poll(cx) {
+                std::task::Poll::Ready(res) => {
+                    let (idx, _) = active.swap_remove(i);
+                    match res {
+                        Err(e) if should_abort(&e) => {
+                            active.clear();
+                            return std::task::Poll::Ready(Err(e));
+                        }
+                        other => {
+                            results[idx] = Some(other);
+                        }
+                    }
+                    progressed = true;
+                }
+                std::task::Poll::Pending => {
+                    i += 1;
+                }
+            }
+        }
+        if !progressed {
+            return std::task::Poll::Pending;
+        }
+    })
+    .await?;
+
+    Ok(results.into_iter().map(|r| r.expect("every batch slot filled")).collect())
+}
+
 /// A única rota que não é GET e que a ponte pessoal pode chamar (J1.6): `POST /api/media/content`
 /// da ponte, que **lê** um anexo já recebido (baixa do WhatsApp para a pasta de mídia da própria
 /// ponte) e devolve os bytes, sem caminho de arquivo. Não envia nada a ninguém: o corpo é só
@@ -413,17 +483,41 @@ impl Provider {
         let mut out = match self {
             Provider::Gowa { http, device } => {
                 let chats = gowa::chats(&Self::gowa_scoped(http, device, Method::GET, "/chats", &[("limit", "20".into())], None).await?);
-                let mut out = Vec::new();
                 // Only the chats that moved since then (newest first from the gateway).
-                for (jid, name, _) in chats.into_iter().take(8).filter(|c| c.2 > since_ms) {
-                    let path = format!("/chat/{}/messages", path_component(&jid));
-                    let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("limit", "10".into()), ("start_time", gateway::iso_utc(since_ms))], None).await?;
-                    out.extend(gowa::messages(&data, me).into_iter().map(|mut m| {
-                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
-                            m.chat_name = Some(name.clone());
+                let active: Vec<(String, String)> = chats
+                    .into_iter()
+                    .take(8)
+                    .filter(|c| c.2 > since_ms)
+                    .map(|(jid, name, _)| (jid, name))
+                    .collect();
+                let start_time = gateway::iso_utc(since_ms);
+                let batches = fetch_bounded(
+                    active,
+                    BATCH_CONCURRENCY,
+                    |(jid, name)| {
+                        let start_time = start_time.clone();
+                        async move {
+                            let path = format!("/chat/{}/messages", path_component(&jid));
+                            let data = Self::gowa_scoped(http, device, Method::GET, &path, &[("limit", "10".into()), ("start_time", start_time)], None).await?;
+                            Ok::<Vec<Message>, WaError>(
+                                gowa::messages(&data, me)
+                                    .into_iter()
+                                    .map(|mut m| {
+                                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
+                                            m.chat_name = Some(name.clone());
+                                        }
+                                        m
+                                    })
+                                    .collect(),
+                            )
                         }
-                        m
-                    }));
+                    },
+                    |_| true,
+                )
+                .await?;
+                let mut out = Vec::new();
+                for batch in batches {
+                    out.extend(batch?);
                 }
                 out
             }
@@ -435,17 +529,41 @@ impl Provider {
                 // The bridge reads one chat at a time, and `since` is in seconds.
                 let (data, code) = http.get("/api/chats", &[("limit", "20".into())]).await?;
                 Self::orbit_check(&data, code)?;
-                let mut out = Vec::new();
-                for (jid, name, _) in gateway::orbit::chats(&data).into_iter().take(8).filter(|c| c.2 > since_ms) {
-                    let q = [("chat_jid", jid.clone()), ("limit", "10".into()), ("since", (since_ms / 1000).to_string())];
-                    let (data, code) = http.get("/api/messages", &q).await?;
-                    Self::orbit_check(&data, code)?;
-                    out.extend(gateway::orbit::messages(&data, me).into_iter().map(|mut m| {
-                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
-                            m.chat_name = Some(name.clone());
+                let active: Vec<(String, String)> = gateway::orbit::chats(&data)
+                    .into_iter()
+                    .take(8)
+                    .filter(|c| c.2 > since_ms)
+                    .map(|(jid, name, _)| (jid, name))
+                    .collect();
+                let since_secs = (since_ms / 1000).to_string();
+                let batches = fetch_bounded(
+                    active,
+                    BATCH_CONCURRENCY,
+                    |(jid, name)| {
+                        let since_secs = since_secs.clone();
+                        async move {
+                            let q = [("chat_jid", jid.clone()), ("limit", "10".into()), ("since", since_secs)];
+                            let (data, code) = http.get("/api/messages", &q).await?;
+                            Self::orbit_check(&data, code)?;
+                            Ok::<Vec<Message>, WaError>(
+                                gateway::orbit::messages(&data, me)
+                                    .into_iter()
+                                    .map(|mut m| {
+                                        if m.chat_name.is_none() && !name.is_empty() && model::is_group(&jid) {
+                                            m.chat_name = Some(name.clone());
+                                        }
+                                        m
+                                    })
+                                    .collect(),
+                            )
                         }
-                        m
-                    }));
+                    },
+                    |_| true,
+                )
+                .await?;
+                let mut out = Vec::new();
+                for batch in batches {
+                    out.extend(batch?);
                 }
                 out
             }
@@ -661,7 +779,110 @@ impl Provider {
 pub(crate) const CLOSED_PORT: u16 = 1;
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use reqwest::Url;
+
+    use super::parse_base;
+
+    pub(crate) enum MockReply {
+        Json { status: &'static str, body: String, delay: Duration },
+        DropConnection { delay: Duration },
+    }
+
+    pub(crate) struct MockStats {
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+        message_requests: AtomicUsize,
+    }
+
+    impl MockStats {
+        fn new() -> Self {
+            Self {
+                in_flight: AtomicUsize::new(0),
+                max_in_flight: AtomicUsize::new(0),
+                message_requests: AtomicUsize::new(0),
+            }
+        }
+
+        pub(crate) fn max_in_flight(&self) -> usize {
+            self.max_in_flight.load(Ordering::SeqCst)
+        }
+
+        pub(crate) fn message_requests(&self) -> usize {
+            self.message_requests.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Concurrent loopback HTTP server extending `fake_bridge`: spawns a thread per connection so
+    /// parallel requests overlap, tracks peak in-flight message requests, and supports per-request
+    /// delays or abrupt connection drops.
+    pub(crate) fn concurrent_fake_bridge<F>(handler: F) -> (Url, Arc<MockStats>)
+    where
+        F: Fn(&str, &str) -> MockReply + Send + Sync + 'static,
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let stats = Arc::new(MockStats::new());
+        let stats_bg = stats.clone();
+        let handler = Arc::new(handler);
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let stats = stats_bg.clone();
+                let handler = handler.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let mut parts = head.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let target = parts.next().unwrap_or("").to_string();
+                    let is_msg_req = target.starts_with("/api/messages") || target.contains("/messages");
+                    if is_msg_req {
+                        stats.message_requests.fetch_add(1, Ordering::SeqCst);
+                        let now = stats.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        stats.max_in_flight.fetch_max(now, Ordering::SeqCst);
+                    }
+                    let reply = handler(&method, &target);
+                    match reply {
+                        MockReply::Json { status, body, delay } => {
+                            if !delay.is_zero() {
+                                std::thread::sleep(delay);
+                            }
+                            let head = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = conn.write_all(head.as_bytes());
+                            let _ = conn.write_all(body.as_bytes());
+                        }
+                        MockReply::DropConnection { delay } => {
+                            if !delay.is_zero() {
+                                std::thread::sleep(delay);
+                            }
+                            drop(conn);
+                        }
+                    }
+                    if is_msg_req {
+                        stats.in_flight.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        (base, stats)
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{concurrent_fake_bridge, MockReply};
     use super::*;
 
     #[test]
@@ -939,5 +1160,183 @@ mod tests {
         let (base, _seen) = fake_bridge(vec![("/api/messages", "500 Internal Server Error", r#"{"error":"query failed","details":"x"}"#)], 1);
         let provider = Provider::new(Kind::Orbit, base, None).unwrap();
         assert_eq!(block_on(provider.messages("5500000000001@s.whatsapp.net", 10, None)), Err(WaError::Refused("query failed".into())));
+    }
+
+    #[test]
+    fn fetch_bounded_caps_concurrency_preserves_order_and_aborts_on_predicate() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // Out-of-order completion still yields original index order and respects cap.
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let out = block_on(fetch_bounded(
+            (0usize..12).collect(),
+            BATCH_CONCURRENCY,
+            |i| {
+                let in_flight = in_flight.clone();
+                let max_in_flight = max_in_flight.clone();
+                async move {
+                    let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(cur, Ordering::SeqCst);
+                    // Earlier items finish slower than later items.
+                    tokio::time::sleep(Duration::from_millis(((12 - i) * 4) as u64)).await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    if i == 5 {
+                        Err(WaError::Refused("skip".into()))
+                    } else {
+                        Ok(i * 10)
+                    }
+                }
+            },
+            |err| matches!(err, WaError::Unreachable),
+        ))
+        .unwrap();
+        let peak = max_in_flight.load(Ordering::SeqCst);
+        assert!(peak > 1 && peak <= BATCH_CONCURRENCY, "peak={peak}");
+        assert_eq!(out.len(), 12);
+        for (i, res) in out.into_iter().enumerate() {
+            if i == 5 {
+                assert_eq!(res, Err(WaError::Refused("skip".into())));
+            } else {
+                assert_eq!(res, Ok(i * 10));
+            }
+        }
+
+        // Aborting error cancels remaining queued work.
+        let started = Arc::new(AtomicUsize::new(0));
+        let err = block_on(fetch_bounded(
+            (0usize..20).collect(),
+            BATCH_CONCURRENCY,
+            |i| {
+                let started = started.clone();
+                async move {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    if i == 1 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        return Err(WaError::Unreachable);
+                    }
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    Ok(i)
+                }
+            },
+            |err| matches!(err, WaError::Unreachable),
+        ))
+        .unwrap_err();
+        assert_eq!(err, WaError::Unreachable);
+        assert!(started.load(Ordering::SeqCst) <= BATCH_CONCURRENCY + 1, "started={}", started.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn recent_messages_fetches_8_chats_concurrently_with_deterministic_order_and_speedup() {
+        let chat_count = 8usize;
+        let base_ts = 1_700_000_500i64;
+        let chats_json: Vec<String> = (0..chat_count)
+            .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
+            .collect();
+        let chats_body = format!(r#"{{"chats":[{}],"count":{chat_count}}}"#, chats_json.join(","));
+
+        // Every chat returns a message with the SAME timestamp to test stable tie-breaking,
+        // and later chats respond faster than earlier chats.
+        let (base, stats) = concurrent_fake_bridge(move |method, target| {
+            assert_eq!(method, "GET");
+            if target.starts_with("/api/chats") {
+                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+            }
+            if target.starts_with("/api/messages") {
+                let jid = target.split("chat_jid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").replace("%40", "@");
+                let idx: usize = jid.get(11..13).and_then(|s| s.parse().ok()).unwrap_or(0);
+                // Reverse delay: chat 0 is slowest (55ms), chat 7 is fastest (20ms).
+                let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 5) as u64);
+                let body = format!(
+                    r#"{{"messages":[{{"id":"M{idx}","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"oi {idx}","is_from_me":false}}],"count":1}}"#
+                );
+                return MockReply::Json { status: "200 OK", body, delay };
+            }
+            MockReply::Json { status: "404 Not Found", body: r#"{"error":"not found"}"#.into(), delay: Duration::ZERO }
+        });
+
+        let provider = Provider::new(Kind::Orbit, base.clone(), None).unwrap();
+        let started = std::time::Instant::now();
+        let msgs = block_on(provider.recent_messages((base_ts - 10) * 1000, None)).unwrap();
+        let elapsed = started.elapsed();
+
+        let peak = stats.max_in_flight();
+        assert!(peak > 1 && peak <= BATCH_CONCURRENCY, "expected 1 < peak <= {BATCH_CONCURRENCY}, got {peak}");
+        assert_eq!(stats.message_requests(), chat_count);
+        // Sequential sum of delays is 20+25+30+35+40+45+50+55 = 300ms.
+        assert!(elapsed < Duration::from_millis(220), "expected concurrent speedup, elapsed={elapsed:?}");
+        // Equal-timestamp tie-breaking must match original chat index order M0..M7.
+        let ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
+
+        // Pessoal uses the same bounded path and keeps GET-only enforcement.
+        let pessoal = Provider::new(Kind::Pessoal, base, None).unwrap();
+        let pessoal_msgs = block_on(pessoal.recent_messages((base_ts - 10) * 1000, None)).unwrap();
+        let pessoal_ids: Vec<&str> = pessoal_msgs.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(pessoal_ids, ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
+    }
+
+    #[test]
+    fn recent_messages_gowa_runs_bounded_concurrent_batch_and_preserves_group_names() {
+        let chat_count = 8usize;
+        let chats_json: Vec<String> = (0..chat_count)
+            .map(|i| format!(r#"{{"jid":"1203630000000000{i:02}@g.us","name":"Grupo {i}","last_message_time":"2026-01-02T10:00:00Z"}}"#))
+            .collect();
+        let chats_body = format!(r#"{{"code":"SUCCESS","results":{{"data":[{}]}}}}"#, chats_json.join(","));
+
+        let (base, stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/devices") {
+                return MockReply::Json { status: "200 OK", body: GOWA_DEVICES.into(), delay: Duration::ZERO };
+            }
+            if target.starts_with("/chats") {
+                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+            }
+            if target.starts_with("/chat/") && target.contains("/messages") {
+                let jid = target.trim_start_matches("/chat/").split("/messages").next().unwrap_or("");
+                let idx: usize = jid.get(16..18).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 5) as u64);
+                let body = format!(
+                    r#"{{"code":"SUCCESS","results":{{"data":[{{"id":"G{idx}","chat_jid":"{jid}","sender_jid":"5500000000001@s.whatsapp.net","timestamp":"2026-01-02T09:00:00Z","content":"msg {idx}","is_from_me":false}}]}}}}"#
+                );
+                return MockReply::Json { status: "200 OK", body, delay };
+            }
+            MockReply::Json { status: "404 Not Found", body: r#"{"code":"NOT_FOUND"}"#.into(), delay: Duration::ZERO }
+        });
+
+        let provider = Provider::new(Kind::Gowa, base, None).unwrap();
+        let since_ms = 1_767_225_600_000; // 2026-01-01T00:00:00Z
+        let msgs = block_on(provider.recent_messages(since_ms, None)).unwrap();
+
+        let peak = stats.max_in_flight();
+        assert!(peak > 1 && peak <= BATCH_CONCURRENCY, "peak={peak}");
+        let ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"]);
+        assert_eq!(msgs[0].chat_name.as_deref(), Some("Grupo 0"));
+        assert_eq!(msgs[7].chat_name.as_deref(), Some("Grupo 7"));
+    }
+
+    #[test]
+    fn recent_messages_propagates_gateway_errors() {
+        let base_ts = 1_700_000_500i64;
+        let chats_json: Vec<String> = (0..8)
+            .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
+            .collect();
+        let chats_body = format!(r#"{{"chats":[{}],"count":8}}"#, chats_json.join(","));
+
+        let (base, stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/api/chats") {
+                return MockReply::Json { status: "200 OK", body: chats_body.clone(), delay: Duration::ZERO };
+            }
+            if target.contains("5500000000001") {
+                return MockReply::Json { status: "500 Internal Server Error", body: r#"{"error":"boom"}"#.into(), delay: Duration::from_millis(5) };
+            }
+            MockReply::Json { status: "200 OK", body: r#"{"messages":[],"count":0}"#.into(), delay: Duration::from_millis(60) }
+        });
+
+        let provider = Provider::new(Kind::Orbit, base, None).unwrap();
+        let err = block_on(provider.recent_messages((base_ts - 10) * 1000, None)).unwrap_err();
+        assert_eq!(err, WaError::Refused("boom".into()));
+        assert!(stats.message_requests() < 8, "expected remaining queued chats to be cancelled, got {}", stats.message_requests());
     }
 }
