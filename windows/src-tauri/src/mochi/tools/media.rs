@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_PLAYER: &str = "nenhum player de mídia ativo";
 const NADA_ABERTO: &str = "nenhum player de mídia ativo; nada foi aberto";
@@ -69,21 +67,11 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability,
+        check_availability: |ctx| super::require_any_capability(ctx, &["media_session"], SEM_PLAYER),
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("media_session") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_PLAYER.to_string(),
-        }
     }
 }
 
@@ -159,19 +147,6 @@ pub(crate) fn run_with(backend: &dyn MidiaBackend, op: Op) -> Result<Value, Tool
         "faixa_mudou": depois.faixa != antes.faixa,
         "pedido": pedido(op),
     }))
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM fica na thread do bloqueio e não atravessa `await`.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -326,7 +301,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Sessão falsa. `aceita: false` recusa o comando; `aplica: false` aceita e não muda nada.
     #[derive(Clone)]

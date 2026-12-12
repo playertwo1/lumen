@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 use crate::mochi::sanitize::sanitize_external_text;
 use crate::voice::wake::normalize;
 
@@ -80,21 +78,11 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(10),
-        check_availability,
+        check_availability: |ctx| super::require_any_capability(ctx, &["start_menu"], SEM_MENU),
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("start_menu") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_MENU.to_string(),
-        }
     }
 }
 
@@ -239,19 +227,6 @@ fn esperar(backend: &dyn AppBackend, exe: &str) -> bool {
         passos += 1;
     }
     true
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM e a espera ficam na thread do bloqueio e não atravessam `await`.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -469,7 +444,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Menu falso com caminhos sintéticos. `aparece_apos`: quantas pausas até o processo aparecer;
     /// `Some(0)` é "já estava aberto", `None` é "nunca aparece".

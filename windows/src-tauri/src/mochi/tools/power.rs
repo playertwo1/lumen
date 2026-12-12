@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{Availability, RiskLevel, ToolContext, ToolDefinition, ToolError};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// `ERROR_NOT_SUPPORTED`: código devolvido fora do Windows e nos testes, onde nada é chamado.
@@ -48,7 +46,7 @@ pub fn bloquear_tela() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Bloquear, ctx),
         dry_run: |_| Ok(texto(Acao::Bloquear).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Bloquear, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Bloquear)),
         verify,
         audit_summary: |_, r| resumo(Acao::Bloquear, r),
     }
@@ -63,7 +61,7 @@ pub fn suspender() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Suspender, ctx),
         dry_run: |_| Ok(texto(Acao::Suspender).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Suspender, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Suspender)),
         verify,
         audit_summary: |_, r| resumo(Acao::Suspender, r),
     }
@@ -78,7 +76,7 @@ pub fn reiniciar() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Reiniciar, ctx),
         dry_run: |_| Ok(texto(Acao::Reiniciar).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Reiniciar, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Reiniciar)),
         verify,
         audit_summary: |_, r| resumo(Acao::Reiniciar, r),
     }
@@ -93,7 +91,7 @@ pub fn desligar() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Desligar, ctx),
         dry_run: |_| Ok(texto(Acao::Desligar).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Desligar, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Desligar)),
         verify,
         audit_summary: |_, r| resumo(Acao::Desligar, r),
     }
@@ -113,13 +111,7 @@ fn disponivel(acao: Acao, ctx: &ToolContext) -> Availability {
             "sem privilégio para reiniciar ou desligar o computador",
         ),
     };
-    if ok {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: motivo.to_string(),
-        }
-    }
+    super::availability_if(ok, motivo)
 }
 
 fn texto(acao: Acao) -> &'static str {
@@ -137,18 +129,6 @@ pub(crate) fn run_with(backend: &dyn EnergiaBackend, acao: Acao) -> Result<Value
         ToolError::ExecutionFailed(format!("o sistema recusou o pedido (erro Win32 {codigo})"))
     })?;
     Ok(json!({ "acao": acao.id(), "aceito": true }))
-}
-
-fn executar_pedido(acao: Acao, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // Chamadas ao sistema saem do runtime assíncrono, como nas outras ferramentas da M2.
-        tokio::task::spawn_blocking(move || run_os(acao))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -353,7 +333,7 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ExecutionContext, ToolFuture, ToolRegistry};
     use crate::mochi::{
         ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, AuditLog, DefaultDenyRequester,
         MochiRuntime, PermissionDecision, PermissionEngine, ToolExecutionOutcome, UserApprovalReply,
