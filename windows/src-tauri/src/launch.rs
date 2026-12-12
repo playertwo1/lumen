@@ -525,8 +525,11 @@ mod tests {
 segunda linha 你好";
         let direct = LaunchProgram { executable: PathBuf::from("synthetic-agent"), prefix_args: Vec::new() };
         let shim = LaunchProgram { executable: PathBuf::from("synthetic-node"), prefix_args: vec!["entry.js".into()] };
-        for agent in [LaunchAgent::Claude, LaunchAgent::Codex] {
-            for (program, expected) in [(&direct, vec![fixture.to_string()]), (&shim, vec!["entry.js".to_string(), fixture.to_string()])] {
+        // J11.7: o Antigravity também recebe o pedido como um argumento só, depois do `-i` (a opção dele).
+        for agent in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity] {
+            let flags: Vec<String> = agent.prompt_flags().iter().map(|f| f.to_string()).collect();
+            let com_flags = |antes: Vec<String>| antes.into_iter().chain(flags.clone()).chain([fixture.to_string()]).collect::<Vec<String>>();
+            for (program, expected) in [(&direct, com_flags(Vec::new())), (&shim, com_flags(vec!["entry.js".to_string()]))] {
                 let spawn = windows_agent_spawn(r"C:\synthetic\project", agent, program, fixture);
                 assert_eq!(spawn.args, expected);
                 assert!(spawn.env.is_empty());
@@ -540,9 +543,11 @@ segunda linha 你好";
             }
         }
         // No Linux o texto viaja só no ambiente do terminal, nunca na linha de comando.
-        let linux = linux_agent_spawn("synthetic-term", "/bin/sh", "/synthetic/project", fixture, LaunchAgent::Claude, &direct);
-        assert_eq!(linux.env, vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]);
-        assert!(linux.args.iter().all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
+        for agent in [LaunchAgent::Claude, LaunchAgent::Antigravity] {
+            let linux = linux_agent_spawn("synthetic-term", "/bin/sh", "/synthetic/project", fixture, agent, &direct);
+            assert_eq!(linux.env, vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]);
+            assert!(linux.args.iter().all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
+        }
     }
 
     #[test]
@@ -723,5 +728,19 @@ segunda linha 你好";
             drop_text(&s(&[r"C:\Users\me\My Shots\a.png", r"D:\x.txt"]), true),
             r#""C:\Users\me\My Shots\a.png" D:\x.txt "#
         );
+    }
+
+    /// J11.8: o `agy` abre sempre na conta logada no computador. Nenhum agente leva variável de conta
+    /// (GEMINI_HOME, HOME, USERPROFILE) nem o armazenamento em arquivo: a abertura é a `agy -i` normal.
+    #[test]
+    fn nenhum_agente_leva_variavel_de_conta_do_antigravity() {
+        let program = LaunchProgram { executable: PathBuf::from("C:\\sint\\agy.exe"), prefix_args: Vec::new() };
+        let proibidas = ["GEMINI_HOME", "HOME", "USERPROFILE", "AGY_ACP_FORCE_FILE_STORAGE"];
+        for agente in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity] {
+            let spawn = windows_agent_spawn("C:\\sint\\site", agente, &program, "corrige o login");
+            assert!(spawn.env.iter().all(|(k, _)| !proibidas.contains(&k.as_str())), "{agente:?}: {:?}", spawn.env);
+        }
+        let agy = windows_agent_spawn("C:\\sint\\site", LaunchAgent::Antigravity, &program, "corrige o login");
+        assert_eq!(agy.args, ["-i", "corrige o login"]);
     }
 }

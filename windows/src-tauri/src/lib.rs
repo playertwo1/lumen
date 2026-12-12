@@ -35,6 +35,7 @@ mod agy_plan;
 mod codex_plan;
 mod config_file;
 mod delegar;
+mod delegar_contas;
 mod delegar_quadro;
 mod desktop;
 mod files;
