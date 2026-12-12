@@ -1,3 +1,5 @@
+@import "./focus-tokens.css";
+
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.
    Every colour below is copied from the Swift views. */
 
@@ -1603,7 +1605,6 @@ input[type="range"]::-webkit-slider-thumb {
   background: transparent;
   color: var(--ink);
   font: 400 13px var(--font);
-  outline: none;
   cursor: text;
 }
 
@@ -3620,7 +3621,6 @@ input[type="range"]::-webkit-slider-thumb {
   min-width: 0;
   resize: none;
   border: 0;
-  outline: none;
   background: transparent;
   color: var(--ink);
   font: 400 11px/1.35 var(--font);
@@ -3920,7 +3920,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
-  outline: 0;
   background: transparent;
   font: 400 11px var(--font);
   color: #e8e9ec;
@@ -4531,7 +4530,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   background: rgba(255, 255, 255, 0.055);
   color: var(--ink);
   font: 500 12px var(--font);
-  outline: none;
   transition: border-color 0.16s ease, background 0.16s ease;
 }
 
@@ -4910,7 +4908,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   background: rgba(255, 255, 255, 0.07);
   color: var(--ink);
   font: 400 12px var(--font);
-  outline: none;
 }
 
 .chat-attach-group {
@@ -4933,6 +4930,12 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .chat-attach-item:hover,
 .chat-attach-item:focus-visible {
   background: rgba(255, 255, 255, 0.08);
+}
+
+.chat-attach-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .chip-remove {
