@@ -1,0 +1,151 @@
+// The bom dia on the Lumen build (src/core/bom-dia.ts): when it shows, what holds it back and
+// when it is marked as done. Rust's answers are stubbed through the real bridge.
+
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
+import { afterEach, beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { calls, internals } from "./tauri.mjs";
+
+const { Falas } = await import("../src/core/bom-dia.ts");
+const { State } = await import("../src/core/state.ts");
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+
+const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
+const DAY = "2026-12-10";
+const at = (hour) => new Date(2026, 11, 10, hour, 0);
+const tarefa = (id, due_date) => ({ id, text: `Tarefa ${id}`, done: false, due_date, due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z" });
+
+const store = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+});
+
+const original = internals.invoke;
+let shown;
+const host = { alert: (view) => shown.push(view) };
+let silencio;
+let tarefas;
+let quadro;
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  calls.length = 0;
+  store.clear();
+  shown = [];
+  silencio = false;
+  tarefas = { items: [tarefa("1", DAY)] };
+  quadro = { cards: [] };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return silencio;
+    if (cmd === "tasks_state") return tarefas;
+    if (cmd === "painel_board") {
+      if (quadro === null) throw "não deu para ler o quadro";
+      return quadro;
+    }
+    return original(cmd, args);
+  };
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  State.quietApp = false;
+  State.settings.falaBomDia = true;
+  State.settings.falaBomDiaHora = 8;
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+});
+
+afterEach(() => {
+  internals.invoke = original;
+  mock.timers.reset();
+});
+
+test("com a ilha livre o bom dia sai uma vez, 1,5 s depois, e marca o dia", async () => {
+  await Falas.checkBomDia(host, at(9));
+  assert.deepEqual(shown, []);
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(Falas.current.title, "Bom dia!");
+  assert.equal(store.get(LAST_KEY), DAY);
+  await Falas.checkBomDia(host, at(10));
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, ["fala"], "já saiu hoje");
+});
+
+test("no silêncio do dono (22h às 7h, ou o que ele escolheu) não sai e não marca o dia", async () => {
+  silencio = true;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+  silencio = false;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+});
+
+test("sem resposta do silêncio não sai: nunca fala por cima do silêncio sem saber", async () => {
+  silencio = null;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+});
+
+test("ilha ocupada na hora (ou que ficou ocupada antes da fala): o dia não se perde", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+
+  // Ficou ocupada depois de agendada: o relógio dispara e não mostra nem marca.
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.checkBomDia(host, at(9));
+  State.mode = "expanded";
+  State.view = "chat";
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+
+  // A próxima conferência, com a ilha livre, tenta de novo e sai.
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(store.get(LAST_KEY), DAY);
+});
+
+test("no perfil 'só avisos importantes' a fala fica de fora e o dia não é marcado", async () => {
+  State.quietApp = true;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+  State.quietApp = false;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+});
+
+test("sem nenhuma fonte lida não há bom dia: nem mostra nem marca; a próxima leitura tenta de novo", async () => {
+  tarefas = null;
+  quadro = null;
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_KEY), false);
+
+  tarefas = { items: [tarefa("1", DAY)] };
+  quadro = { cards: [] };
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+});

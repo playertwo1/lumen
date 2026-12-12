@@ -15,6 +15,8 @@ import {
   planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar,
   type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
 } from "./falas";
+import { popAllowed } from "./music";
+import { LUMEN_WINDOWS } from "../i18n/i18n";
 
 export interface FalaHost {
   alert(view: IslandViewName): void;
@@ -88,8 +90,8 @@ class FalasController {
 
   async checkBomDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
-    // O relógio primeiro: no resto do dia é só isto que roda.
-    if (this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
+    // O relógio primeiro: no resto do dia é só isto que roda. O bom dia é do Lumen (o Coucou não tem).
+    if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
     this.checking = true;
     try {
       const dia = await this.lerDia();
@@ -101,6 +103,8 @@ class FalasController {
         unreadMail: dia.mails ? dia.mails.length : null,
         showNames: s.falaNomes ?? false,
       });
+      // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
+      if (!fala) return;
       const day = dayKey(now);
       window.setTimeout(() => {
         // O dono pode ter começado algo nesse meio-tempo, ou outra volta já ter mostrado.
@@ -261,6 +265,8 @@ class FalasController {
 
   private quiet(): boolean {
     if (State.paused || State.pendingApproval) return false;
+    // "Só avisos importantes" segura a fala (ela é automática): o dia só conta quando ela aparece.
+    if (!popAllowed(State.quietApp, "fala")) return false;
     return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
   }
 }

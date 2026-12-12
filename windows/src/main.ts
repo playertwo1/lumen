@@ -236,7 +236,11 @@ async function main() {
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
   // Agenda e clima na ilha: lê ao ficar visível, avisa 10 min antes, redesenha o compacto.
-  IlhaInfo.onChange(() => island.infoChanged());
+  // A agenda mudou: o bom dia que não coube na hora (ilha ocupada) tenta de novo.
+  IlhaInfo.onChange(() => {
+    island.infoChanged();
+    checkBomDia();
+  });
   IlhaInfo.headsUp = (event) => island.eventHeadsUp(event);
   window.setTimeout(() => void IlhaInfo.refresh(), 3000);
   void island.refreshTasks();
