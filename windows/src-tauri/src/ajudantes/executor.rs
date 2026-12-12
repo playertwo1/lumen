@@ -588,51 +588,34 @@ impl Processos for Real {
     }
 
     fn rodar(&self, c: &Comando) -> Result<Saida, String> {
-        use std::io::Read;
-        use std::process::{Command, Stdio};
-        use std::time::Instant;
+        use crate::platform::subprocess::{run, RunOptions, SubprocessError};
+        use std::process::Command;
 
         let mut cmd = Command::new(&c.programa);
-        cmd.args(&c.args)
-            .current_dir(&c.dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        cmd.args(&c.args).current_dir(&c.dir);
         for nome in &c.remover {
             cmd.env_remove(nome);
         }
         for (k, v) in &c.definir {
             cmd.env(k, v);
         }
-        crate::platform::no_console(&mut cmd);
-        let mut filho = cmd.spawn().map_err(|e| format!("não abriu: {e}"))?;
-        crate::platform::job::adopt_std(&filho);
-        let mut saida = filho.stdout.take();
-        let leitor = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(s) = saida.as_mut() {
-                let _ = s.take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
-            }
-            buf
-        });
-        let inicio = Instant::now();
-        let codigo = loop {
-            match filho.try_wait() {
-                Ok(Some(st)) => break st.code(),
-                Ok(None) if inicio.elapsed() >= c.prazo => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err("o prazo acabou".into());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-                Err(e) => return Err(e.to_string()),
-            }
-        };
-        let bytes = leitor.join().unwrap_or_default();
-        Ok(Saida {
-            codigo,
-            texto: String::from_utf8_lossy(&bytes).into_owned(),
-        })
+        let out = run(
+            cmd,
+            RunOptions {
+                timeout: c.prazo,
+                poll_interval: Duration::from_millis(200),
+                stdin: None,
+                capture_stderr: false,
+                max_output_bytes: Some(MAX_SAIDA),
+                adopt_job: true,
+            },
+        )
+        .map_err(|e| match e {
+            SubprocessError::Spawn(err) => format!("não abriu: {err}"),
+            SubprocessError::Timeout => "o prazo acabou".into(),
+            SubprocessError::Wait(err) => err.to_string(),
+        })?;
+        Ok(Saida { codigo: out.status.code(), texto: String::from_utf8_lossy(&out.stdout).into_owned() })
     }
 
     fn ler_arquivo(&self, caminho: &Path, max: usize) -> Result<Vec<u8>, String> {
