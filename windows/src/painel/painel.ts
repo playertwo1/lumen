@@ -24,7 +24,7 @@ import { Bridge, TasksBridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import { MAIL_ID, MailBridge, messageId, type ClassifiedMail, type ClassifyResult, type InboxSummaryResult, type MailCardData, type MailMessage } from "../core/mail";
-import { SILENCE_OPTIONS, WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, silenceUntil, type WaConversation, type WaMessage } from "../core/whatsapp";
+import { SILENCE_OPTIONS, WHATSAPP_ID, WhatsApp, canSend, canSendNow, preview, previewParts, sendErrorLabel, sendReply, silenceLabel, silenceUntil, type WaConversation, type WaMessage } from "../core/whatsapp";
 import {
   approveHint,
   canApprove,
@@ -35,6 +35,7 @@ import {
   statusNote,
   type KanbanBoard,
   type KanbanCard,
+  type KanbanColumn,
 } from "../core/kanban";
 import {
   AREAS,
@@ -112,8 +113,12 @@ import type { HistorySession } from "../core/agent-usage";
 import { ageLabel } from "../core/plan";
 import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
+import { abaQuadro } from "./aba-quadro";
+import { buildPrompt } from "../views/chat";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
+import { buildLaunch } from "../views/launch";
+import type { ViewActions, ViewHost } from "../views/views";
 import type { AskResult } from "../core/ask";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
@@ -127,6 +132,7 @@ const MAX_LIVE_MEDIA = 12;
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
   dia: () => t("My day"),
+  quadro: () => t("Board"),
   whatsapp: () => t("Conversations"),
   email: () => t("E-mails"),
   agentes: () => t("Agents"),
@@ -158,7 +164,7 @@ interface MailItem {
 }
 
 /** O que o painel pede à ilha. */
-export interface PainelActions {
+export interface PainelActions extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
@@ -188,6 +194,9 @@ interface PainelState {
   mailState: MailState | null;
   loadedOnce: boolean;
   waSelected: string | null;
+  /** Aba Quadro: "Mostrar concluídas" e o motivo de um "Mover" que não saiu. */
+  quadroDone: boolean;
+  quadroError: string;
   waMessages: PanelMessages | null;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
@@ -195,6 +204,11 @@ interface PainelState {
   /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
   waIgnoreArmed: boolean;
   waSilenceOpen: boolean;
+  /** A barra "Não perturbe" da aba Conversas: a linha das durações está aberta. */
+  waDndOpen: boolean;
+  /** As conversas silenciadas (lidas ao abrir a aba Conversas e a cada mudança), e se a lista delas está aberta. */
+  ignored: { id: string; name: string }[];
+  ignoredOpen: boolean;
   mailSelected: string | null;
   /** O filtro da lista de e-mails (Todas, Não lidas e, depois da triagem, Importantes e Revisar). */
   mailFilter: MailFilter;
@@ -282,11 +296,16 @@ function initialState(): PainelState {
     mailState: null,
     loadedOnce: false,
     waSelected: null,
+    quadroDone: false,
+    quadroError: "",
     waMessages: null,
     waDraft: "",
     waReply: "",
     waIgnoreArmed: false,
     waSilenceOpen: false,
+    waDndOpen: false,
+    ignored: [],
+    ignoredOpen: false,
     mailSelected: null,
     mailFilter: "todas",
     mailBody: null,
@@ -360,14 +379,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let refreshSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
+  /**
+   * A nova sessão em tamanho grande, no topo da aba Agentes: o mesmo cartão da ilha (views/launch.ts),
+   * criado uma vez e reposto a cada desenho, para o texto digitado e a pasta escolhida não se perderem.
+   */
+  let bigLaunch: ViewHost | null = null;
+  function launchCard(): ViewHost {
+    if (!bigLaunch) {
+      bigLaunch = buildLaunch({
+        blip: () => actions.blip?.(),
+        keyboard: (on) => actions.keyboard?.(on),
+        // O painel já fica aberto sozinho; abrir a sessão não fecha o painel, só avisa.
+        holdOpen: () => {},
+        launched: () => {
+          setFlash("Sessão aberta no terminal.");
+          drawFlash();
+        },
+      }, { variant: "big" });
+    }
+    return bigLaunch;
+  }
 
   const hint = h("div", { class: "pn-hint", text: tl("Esc or click the character to close") });
   const tabs = h("div", { class: "pn-tabs", role: "tablist" });
-  /** A faixa Hoje: o próximo compromisso, o clima e os três contadores clicáveis (lidos de IlhaInfo e do estado da ilha). */
+  /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
   const body = h("div", { class: "pn-body" });
+  /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
+  const chatDrawer = h("div", { class: "pn-chat-drawer", role: "dialog", "aria-label": t("Ask Lumen") });
+  let chat: ViewHost | null = null;
+  let chatOpen = false;
   const el = h("div", { class: "view painel" },
     h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
       h("div", { class: "pn-top" },
@@ -376,7 +419,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pills,
       ),
       flash,
-      body,
+      h("div", { class: "pn-stage" }, body, chatDrawer),
     ),
   );
 
@@ -536,6 +579,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.chatsKey = key;
     if (same) return;
     withRows(keepSelection);
+    if (area === "whatsapp") {
+      if (typing()) st.waDirty = true;
+      else draw();
+    }
+  }
+
+  /** As conversas silenciadas (o "Silenciadas" no fim da lista): lidas ao abrir a aba Conversas e ao silenciar ou reativar. */
+  async function loadIgnored() {
+    const mine = st;
+    const r = await Bridge.whatsappIgnored();
+    if (!shown || st !== mine) return;
+    // Sem resposta (null ou fora do formato): a lista fica vazia, nada quebra.
+    const next = Array.isArray(r) ? r.filter((x) => typeof x?.id === "string").map((x) => ({ id: x.id, name: typeof x.name === "string" ? x.name : x.id })) : [];
+    if (JSON.stringify(next) === JSON.stringify(st.ignored)) return;
+    st.ignored = next;
     if (area === "whatsapp") {
       if (typing()) st.waDirty = true;
       else draw();
@@ -728,24 +786,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
-  /** Um dos três contadores da faixa Hoje: leva à aba. Zerado, fica apagado (mas no lugar, para o layout não pular). */
-  function counter(n: number, label: string, to: PainelArea): HTMLElement {
-    return h("button", { type: "button", class: n > 0 ? "pn-counter" : "pn-counter off", title: label, onclick: () => select(to) },
-      h("b", { text: String(n) }),
-      h("span", { text: label }),
-    );
+  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando, tarefas de hoje). */
+  function tabCounts(): Partial<Record<PainelArea, { n: number; label: string }>> {
+    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
+    const unreadChats = liveRows().filter((r) => r.unread > 0).length;
+    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
+    return {
+      whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
+      email: { n: counts.emails, label: t("Unread e-mails") },
+      agentes: { n: counts.agentes, label: t("Agents waiting") },
+      dia: { n: counts.tarefas, label: t("Tasks today") },
+    };
   }
 
   /**
-   * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, o clima e
-   * os três contadores. Lê o que já está em IlhaInfo e no estado da ilha; não liga timer nenhum.
+   * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, e o clima,
+   * numa linha só. Lê o que já está em IlhaInfo; não liga timer nenhum.
    */
   function drawToday() {
     clear(today);
     if (!shown) return;
     const now = Date.now();
     const next = nextEvent(IlhaInfo.events, now);
-    // Primeira linha: o compromisso e o clima. Segunda: os contadores (quebram linha quando a coluna é estreita).
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
@@ -756,30 +819,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ));
     }
     if (IlhaInfo.weatherOn && IlhaInfo.weather) line.append(h("span", { class: "pn-today-weather", text: weatherLine(IlhaInfo.weather, now) }));
-    if (line.childNodes.length > 0) today.append(line);
-    const waiting = whatsappCards(st.board).filter((c) => c.column === "precisa").length;
-    const unreadChats = liveRows().filter((r) => r.unread > 0).length;
-    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
-    const counts = hojeCounts(waiting, unreadChats, liveMail().length, (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length, tasksToday);
-    today.append(h("div", { class: "pn-counters" },
-      counter(counts.conversas, t("Waiting conversations"), "whatsapp"),
-      counter(counts.emails, t("Unread e-mails"), "email"),
-      counter(counts.agentes, t("Agents waiting"), "agentes"),
-      counter(counts.tarefas, t("Tasks today"), "dia"),
-    ));
+    // O chat do Lumen, de qualquer aba: abre dentro do painel.
+    const ask = actionButton(t("Ask Lumen"), openChat, "plain", ICONS.bubbleRound);
+    ask.classList.add("pn-ask");
+    ask.setAttribute("aria-label", t("Ask Lumen"));
+    ask.title = t("Ask Lumen");
+    line.append(ask);
+    today.append(line);
   }
 
   function drawTabs() {
     clear(tabs);
+    const counts = shown ? tabCounts() : {};
     for (const a of AREAS) {
+      const count = counts[a];
+      const name = AREA_NAMES[a]();
+      // O contador mora na própria aba (antes era uma fileira à parte): zerado, some.
+      const badge = count && count.n > 0 ? h("span", { class: "pn-tab-badge", text: String(count.n) }) : null;
       const tab = h("button", {
         type: "button",
         role: "tab",
         class: a === area ? "pn-tab on" : "pn-tab",
         "aria-selected": a === area ? "true" : "false",
-        text: AREA_NAMES[a](),
+        "aria-label": badge && count ? `${name}, ${count.n} ${count.label}` : name,
+        title: badge && count ? `${count.n} ${count.label}` : undefined,
         onclick: () => select(a),
-      });
+      }, h("span", { text: name }), badge);
       // Setas trocam de aba (o padrão de uma lista de abas); o foco acompanha.
       tab.addEventListener("keydown", (e) => {
         const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -1174,6 +1239,90 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  /** "Não perturbe" da aba Conversas, sempre à vista: ligado, mostra até quando e o Desligar; desligado, abre as durações. */
+  function dndBar(): HTMLElement {
+    const until = silenceLabel(WhatsApp.view.silencedUntil, Date.now());
+    if (until !== null) {
+      return h("div", { class: "pn-wa-dnd on" },
+        h("div", { class: "pn-wa-dnd-head" },
+          h("span", { class: "pn-wa-dnd-title", text: "Não perturbe" }),
+          h("span", { class: "pn-wa-dnd-label", text: until }),
+          actionButton("Desligar", () => {
+            void Bridge.whatsappSetSilence(0);
+            setFlash("Não perturbe desligado.");
+          }),
+        ),
+      );
+    }
+    const options = h("div", { class: "pn-wa-dnd-options", style: st.waDndOpen ? "" : "display:none" });
+    const toggle = actionButton("Não perturbe", () => {
+      st.waDndOpen = !st.waDndOpen;
+      options.style.display = st.waDndOpen ? "" : "none";
+      toggle.classList.toggle("on", st.waDndOpen);
+      toggle.setAttribute("aria-expanded", st.waDndOpen ? "true" : "false");
+    });
+    toggle.classList.toggle("on", st.waDndOpen);
+    toggle.setAttribute("aria-expanded", st.waDndOpen ? "true" : "false");
+    for (const { option, label } of SILENCE_OPTIONS) {
+      options.append(actionButton(label, () => {
+        st.waDndOpen = false;
+        toggle.classList.remove("on");
+        toggle.setAttribute("aria-expanded", "false");
+        options.style.display = "none";
+        void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
+        setFlash("Não perturbe ligado.", () => void Bridge.whatsappSetSilence(0), "Desfazer");
+      }));
+    }
+    options.append(h("div", { class: "pn-small", text: "As mensagens continuam chegando e ficam como não lidas; nada toca nem aparece na ilha até o fim." }));
+    return h("div", { class: "pn-wa-dnd" }, h("div", { class: "pn-wa-dnd-head" }, toggle), options);
+  }
+
+  /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
+  async function silenceChat(id: string) {
+    st.waSelected = null;
+    st.waMessages = null;
+    st.waDraft = "";
+    st.waReply = "";
+    st.waSilenceOpen = false;
+    resetLive();
+    markOpen(null);
+    draw();
+    await Bridge.whatsappIgnore(id);
+    setFlash("Conversa silenciada: não aparece nem avisa mais.", () => void unignoreChat(id), "Desfazer");
+    await Promise.all([loadIgnored(), loadChats()]);
+    void loadLive();
+  }
+
+  /** Reativa uma conversa silenciada (o "Reativar" da lista ou o Desfazer do aviso) e recarrega as duas listas. */
+  async function unignoreChat(id: string) {
+    await Bridge.whatsappUnignore(id);
+    setFlash("Conversa reativada.");
+    await Promise.all([loadIgnored(), loadChats()]);
+  }
+
+  /** As conversas silenciadas no fim da lista: um cabeçalho que abre e fecha e, aberto, uma linha por conversa com o Reativar. */
+  function ignoredBlock(): HTMLElement {
+    const list = h("div", { class: "pn-wa-ignored-list", style: st.ignoredOpen ? "" : "display:none" },
+      ...st.ignored.map((x) => h("div", { class: "pn-wa-ignored-row" },
+        avatarOf(x.name, x.id),
+        h("span", { class: "pn-wa-ignored-name", text: x.name }),
+        actionButton("Reativar", () => void unignoreChat(x.id)),
+      )),
+    );
+    const head = h("button", {
+      type: "button",
+      class: st.ignoredOpen ? "pn-wa-ignored-head on" : "pn-wa-ignored-head",
+      "aria-expanded": st.ignoredOpen ? "true" : "false",
+      onclick: () => {
+        st.ignoredOpen = !st.ignoredOpen;
+        list.style.display = st.ignoredOpen ? "" : "none";
+        head.classList.toggle("on", st.ignoredOpen);
+        head.setAttribute("aria-expanded", st.ignoredOpen ? "true" : "false");
+      },
+    }, h("span", { text: `Silenciadas (${st.ignored.length})` }));
+    return h("div", { class: "pn-wa-ignored" }, head, list);
+  }
+
   /** Silenciar na conversa aberta: esta conversa (um segundo clique confirma) ou o WhatsApp por um tempo. */
   function liveSilenceView(conv: PanelConversation): HTMLElement {
     const options = h("div", { class: "pn-wa-silence-row", style: st.waSilenceOpen ? "" : "display:none" });
@@ -1191,7 +1340,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         return;
       }
       st.waIgnoreArmed = false;
-      void Bridge.whatsappIgnore(conv.id);
+      void silenceChat(conv.id);
     }, "plain");
     for (const { option, label } of SILENCE_OPTIONS) {
       options.append(actionButton(label, () => {
@@ -1209,7 +1358,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const live = liveRows();
     if (!st.loadedOnce) return empty(t("Loading…"));
     // Sem conversa nenhuma, a lista diz que não há nada e o lado direito diz o estado da ligação (e leva aos ajustes).
-    if (cards.length === 0 && live.length === 0) return split(pane("WhatsApp", ICONS.bubbleRound, empty(t("No conversation is waiting for you."))), waState());
+    // As silenciadas continuam listadas aqui: com todas silenciadas, é daqui que se reativa uma.
+    if (cards.length === 0 && live.length === 0) return split(pane("WhatsApp", ICONS.bubbleRound, dndBar(), empty(t("No conversation is waiting for you.")), st.ignored.length > 0 ? ignoredBlock() : null), waState());
     // A busca do topo fica sempre à vista e filtra as conversas da ligação pelo nome; os cartões do quadro ficam sempre.
     const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
     search.value = st.chatQuery;
@@ -1221,6 +1371,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const shown = filterChats(live, st.chatQuery);
       if (shown.length > 0) rows.append(sectionHead(t("Recents"), shown.length), ...shown.map(chatRow));
       if (st.chatQuery.trim() && shown.length === 0 && live.length > 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
+      // No fim da lista, as conversas silenciadas (para reativar), se houver.
+      if (st.ignored.length > 0) rows.append(ignoredBlock());
     };
     fill();
     search.addEventListener("input", () => {
@@ -1236,7 +1388,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const warning = whatsappLinkWarning(WhatsApp.view);
     // A busca leva a lupa à esquerda (o ícone é decorativo: o campo tem o seu rótulo).
     const searchBox = h("div", { class: "pn-search-wrap" }, svg(PATHS.search, 16, { stroke: 1.8 }), search);
-    const list = pane("WhatsApp", ICONS.bubbleRound, warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, searchBox, rows);
+    const list = pane("WhatsApp", ICONS.bubbleRound, dndBar(), warning ? h("div", { class: "pn-small", role: "status", text: warning }) : null, searchBox, rows);
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
       detail.append(chatHead(card.title, card.id, card.lastTs), messagesView());
@@ -1542,6 +1694,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
     const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+    // Em cima, a nova sessão grande (agente, pasta, o que fazer, recentes); embaixo, a sessão escolhida ou o dia.
+    const launch = launchCard();
+    launch.sync();
+    detail.append(launch.el);
     if (row) detail.append(...agentDetail(row));
     else detail.append(...todayAgentsDetail({ today: st.todayUsage, history: st.history, delegated: delegatedSessions(st.board?.cards ?? []) }));
     // Coluna da esquerda: as sessões e, embaixo, as cotas dos planos que a ilha já leu.
@@ -1599,8 +1755,68 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
-      openChat: () => actions.openChat(),
+      openChat: () => openChat(),
     });
+  }
+
+  function drawQuadro(): HTMLElement {
+    return abaQuadro({
+      board: st.board,
+      showDone: st.quadroDone,
+      busy,
+      error: st.quadroError,
+      open: (card, to) => {
+        if (to === "whatsapp") st.waSelected = card.id;
+        if (to === "email") st.mailSelected = card.id;
+        select(to);
+      },
+      move: (card, to) => void moveCard(card, to),
+      toggleDone: () => {
+        st.quadroDone = !st.quadroDone;
+        draw();
+      },
+    });
+  }
+
+  /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
+  async function moveCard(card: KanbanCard, to: KanbanColumn) {
+    if (busy) return;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.move(card, to);
+    busy = false;
+    if (!shown) return;
+    if (r.ok) st.board = r.value;
+    else {
+      st.quadroError = failureText(r.error);
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+    }
+    draw();
+  }
+
+  /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
+  function openChat() {
+    if (!shown) return;
+    if (!chat) {
+      chat = buildPrompt(() => chat?.sync(), { active: () => shown && chatOpen, embedded: true });
+      const card = chat.el.children[0] as HTMLElement;
+      const close = h("button", { type: "button", class: "pn-chat-close", "aria-label": t("Close"), title: t("Close"), onclick: closeChat }, svg(ICONS.xmark, 12));
+      chatDrawer.append(close, card);
+    }
+    chatOpen = true;
+    chatDrawer.classList.add("on");
+    chat.sync();
+    chat.focus?.();
+  }
+
+  function closeChat() {
+    if (!chatOpen) return;
+    chatOpen = false;
+    chatDrawer.classList.remove("on");
+    chat?.sync();
   }
 
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
@@ -1761,14 +1977,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function draw() {
     st.waDirty = false;
     const before = (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ?? 0;
+    // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
+    const active = document.activeElement as HTMLElement | null;
+    const keepFocus = bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
     drawTabs();
     drawToday();
     drawPills();
     drawFlash();
     clear(body);
-    body.append(area === "dia" ? drawDia() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
+    body.append(area === "dia" ? drawDia() : area === "quadro" ? drawQuadro() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
     const zoom = area === "whatsapp" ? zoomView() : null;
     if (zoom) body.append(zoom);
+    if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
@@ -1795,6 +2015,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next === "whatsapp") {
       void loadMessages();
       void loadLive();
+      void loadIgnored();
     }
   }
 
@@ -2132,11 +2353,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       });
       startTimer();
       void refresh();
+      // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
+      if (area === "whatsapp") void loadIgnored();
       return;
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
     // abertura começa em Conversas, a aba padrão, e não na última usada.
     area = "whatsapp";
+    closeChat();
     stopTimer();
     syncLiveTimer();
     markOpen(null);
@@ -2152,8 +2376,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // Esc fecha o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !shown) return;
+    // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+    if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
     e.stopImmediatePropagation();
     e.preventDefault();
+    if (chatOpen) return closeChat();
     actions.closePainel();
   }, true);
 
@@ -2199,7 +2426,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       // As conversas da ligação (aba Conversas) também: a mensagem nova, a resposta enviada e o envio em curso.
       const wa = WhatsApp.view;
       const waNow = JSON.stringify([
-        wa.link.state, wa.sending, wa.sendError,
+        wa.link.state, wa.sending, wa.sendError, wa.silencedUntil,
         wa.conversations.map((c) => {
           const last = c.messages[c.messages.length - 1];
           return [c.id, c.unread, c.messages.length, last?.id ?? null, last?.date ?? null];

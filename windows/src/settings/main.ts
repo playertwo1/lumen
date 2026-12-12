@@ -26,6 +26,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
+import { horaDoBomDia, horaDoFecharDia, MAX_INSTRUCOES, MAX_TEXTO_INSTRUCAO } from "../core/falas";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -1689,6 +1690,7 @@ export function generalSection(): HTMLElement {
       h("label", { text: t("Launch at startup") }),
       autostart,
     ),
+    ...(LUMEN_WINDOWS ? falasRows() : []),
     ...(LUMEN_WINDOWS ? appProfilesRows() : []),
     ...recapRows(),
     ...mochiAuditRows(),
@@ -2014,6 +2016,163 @@ function appProfilesRows(): HTMLElement[] {
     ),
     h("div", { class: "hint", text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal." }),
   ];
+}
+
+/** Falas do Lumen (spec 2026-12-12-lumen-proativo): o bom dia na ilha e se as falas dizem nomes. */
+function falasRows(): HTMLElement[] {
+  const hora = h("select", {}) as HTMLSelectElement;
+  for (let hh = 5; hh <= 11; hh++) {
+    hora.append(h("option", { value: String(hh), text: `${String(hh).padStart(2, "0")}:00` }));
+  }
+  hora.value = String(horaDoBomDia(settings.falaBomDiaHora));
+  hora.disabled = !(settings.falaBomDia ?? true);
+  hora.addEventListener("change", () => {
+    settings.falaBomDiaHora = horaDoBomDia(Number(hora.value));
+    void save();
+  });
+  return [
+    h("div", { class: "row" },
+      h("label", { text: "Bom dia na ilha" }),
+      toggle(settings.falaBomDia ?? true, (v) => {
+        settings.falaBomDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      h("span", { class: "hint", text: "a partir de" }),
+      hora,
+    ),
+    h("div", { class: "hint", text: "Uma vez por dia, na primeira vez que você volta ao computador depois do horário (até o meio-dia), o Lumen abre a ilha com o próximo compromisso, as tarefas de hoje e quem espera resposta. Não usa IA." }),
+    h("div", { class: "row" },
+      h("label", { text: "Mostrar nomes nas falas" }),
+      toggle(settings.falaNomes ?? false, (v) => { settings.falaNomes = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada)." }),
+    h("div", { class: "row" },
+      h("label", { text: "Ler as falas em voz alta" }),
+      toggle(settings.falaVoz ?? false, (v) => { settings.falaVoz = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Com a voz escolhida em Voz e ditado → OK Lumen. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando." }),
+    h("div", { class: "row" },
+      h("label", { text: "Cutucadas" }),
+      toggle(settings.falaCutucadas ?? true, (v) => { settings.falaCutucadas = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." }),
+    caladasRow(),
+    ...fecharDiaRows(),
+    ...instrucoesRows(),
+  ];
+}
+
+/**
+ * Checagens com instrução (L-LB3): "todo dia útil às 8h, me avise só se houver algo do banco". Cada uma com o
+ * texto, a hora, só dias úteis, ligada e Apagar. Salvar aqui é a aprovação do dono: o modelo nunca cria nem muda.
+ */
+function instrucoesRows(): HTMLElement[] {
+  const list = h("div", { class: "fala-instrucoes" });
+  const add = h("button", { text: "Adicionar checagem" }) as HTMLButtonElement;
+  const lista = () => [...(settings.falaInstrucoes ?? [])];
+  const guardar = (next: typeof settings.falaInstrucoes) => {
+    settings.falaInstrucoes = next;
+    void save();
+  };
+  const draw = () => {
+    clear(list);
+    const atuais = lista();
+    add.disabled = atuais.length >= MAX_INSTRUCOES;
+    for (const item of atuais) {
+      const texto = h("input", {
+        type: "text",
+        maxlength: String(MAX_TEXTO_INSTRUCAO),
+        placeholder: "Ex.: me avise só se houver algo de cliente ou do banco",
+        style: "flex:1 1 auto;min-width:0",
+      }) as HTMLInputElement;
+      texto.value = item.texto;
+      texto.addEventListener("change", () => guardar(lista().map((i) => (i.id === item.id ? { ...i, texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO) } : i))));
+      const hora = h("input", { type: "time" }) as HTMLInputElement;
+      hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
+      hora.addEventListener("change", () => {
+        const [hh, mm] = hora.value.split(":").map(Number);
+        if (!Number.isInteger(hh) || !Number.isInteger(mm)) return;
+        guardar(lista().map((i) => (i.id === item.id ? { ...i, hora: hh, minuto: mm } : i)));
+      });
+      const uteis = h("input", { type: "checkbox", title: "Só de segunda a sexta" }) as HTMLInputElement;
+      uteis.checked = item.diasUteis;
+      uteis.addEventListener("change", () => guardar(lista().map((i) => (i.id === item.id ? { ...i, diasUteis: uteis.checked } : i))));
+      list.append(h("div", { class: "row" },
+        texto,
+        hora,
+        h("label", { class: "hint" }, uteis, " dias úteis"),
+        toggle(item.ligada, (v) => guardar(lista().map((i) => (i.id === item.id ? { ...i, ligada: v } : i)))),
+        h("button", { text: "Apagar", onclick: () => { guardar(lista().filter((i) => i.id !== item.id)); draw(); } }),
+      ));
+    }
+  };
+  add.addEventListener("click", () => {
+    if (lista().length >= MAX_INSTRUCOES) return;
+    const id = `i${Date.now().toString(36)}`;
+    guardar([...lista(), { id, texto: "", hora: 8, minuto: 0, diasUteis: true, ligada: true }]);
+    draw();
+  });
+  draw();
+  return [
+    h("div", { class: "row" }, h("label", { text: "Checagens com IA" }), add),
+    list,
+    h("div", { class: "hint", text: "No horário (até 1 hora depois), o Lumen manda a sua instrução e o retrato do dia (agenda, tarefas, quem espera e e-mails não lidos) ao Claude ou ao ChatGPT, e só abre a ilha se houver algo. No máximo 6 chamadas por dia, e nenhuma com as duas assinaturas abaixo de 10 %." }),
+  ];
+}
+
+/** Fechar o dia (fala 3): ligar e a hora, de 15:00 a 21:00. */
+function fecharDiaRows(): HTMLElement[] {
+  const hora = h("select", {}) as HTMLSelectElement;
+  for (let hh = 15; hh <= 21; hh++) hora.append(h("option", { value: String(hh), text: `${hh}:00` }));
+  hora.value = String(horaDoFecharDia(settings.falaFecharDiaHora));
+  hora.disabled = !(settings.falaFecharDia ?? true);
+  hora.addEventListener("change", () => {
+    settings.falaFecharDiaHora = horaDoFecharDia(Number(hora.value));
+    void save();
+  });
+  return [
+    h("div", { class: "row" },
+      h("label", { text: "Fechar o dia" }),
+      toggle(settings.falaFecharDia ?? true, (v) => {
+        settings.falaFecharDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      h("span", { class: "hint", text: "a partir de" }),
+      hora,
+    ),
+    h("div", { class: "hint", text: "Em dia útil, se ficou tarefa de hoje ou atrasada, o Lumen pergunta se você quer adiar tudo para amanhã (com Desfazer). Tarefas que se repetem ficam como estão." }),
+  ];
+}
+
+/** Os tipos de cutucada calados com "Menos disso", cada um com "Reativar". Nada calado: a linha some. */
+function caladasRow(): HTMLElement {
+  const box = h("div", { class: "row" });
+  const NOMES: Record<string, string> = { compromisso: "Compromisso daqui a pouco", conversa: "Conversa esperando" };
+  const draw = () => {
+    clear(box);
+    const now = Date.now();
+    const vivas = Object.entries(settings.falaCaladas ?? {}).filter(([, ate]) => typeof ate === "number" && ate > now);
+    box.style.display = vivas.length > 0 ? "" : "none";
+    if (vivas.length === 0) return;
+    box.append(h("label", { text: "Calados por 7 dias" }));
+    for (const [kind, ate] of vivas) {
+      const dia = new Date(ate).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+      box.append(h("span", { class: "hint", text: `${NOMES[kind] ?? kind} (até ${dia})` }), h("button", {
+        text: "Reativar",
+        onclick: () => {
+          const next = { ...(settings.falaCaladas ?? {}) };
+          delete next[kind];
+          settings.falaCaladas = next;
+          void save();
+          draw();
+        },
+      }));
+    }
+  };
+  draw();
+  return box;
 }
 
 function recapRows(): HTMLElement[] {

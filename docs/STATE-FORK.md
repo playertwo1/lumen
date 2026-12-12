@@ -15,7 +15,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 | J17 | Parte automatizável na `0.7.53`; CP17 é o último teste (grupo (e)) |
 | J8 | Não iniciada; é a conferência de toda a etapa J no fim da semana de teste da J0–J7. Não bloqueia nada |
 | J13 | Sem código; J13.1 aguarda as 10 perguntas do dono |
-| Integração Google, L6.5, Anotador A2, ideias do LangBot (L-LB1, L-LB2, L-LB5) e do Dot, Muse e Claude Duet (L-DU1 a L-DU12, [estudo](superpowers/specs/2026-12-12-estudo-dot-muse-duet.md)) | Próximo trabalho novo, só depois da validação e das decisões |
+| Integração Google, L6.5, Anotador A2, ideias do LangBot (L-LB1, L-LB2, L-LB5) e do Dot, Muse e Claude Duet (L-DU1 a L-DU12, [estudo](superpowers/specs/2026-12-12-estudo-dot-muse-duet.md)) e do OpenMausBot (L-MB1 a L-MB10, [estudo](superpowers/specs/2026-12-12-estudo-openmausbot.md); L-MB1 a L-MB4 e L-MB9 em PR) | Próximo trabalho novo, só depois da validação e das decisões |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
 ## Próxima ação

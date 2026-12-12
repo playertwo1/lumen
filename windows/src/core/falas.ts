@@ -1,0 +1,343 @@
+// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): um cartão curto que a ilha
+// abre sozinha, com o personagem, 1 a 3 linhas e até 3 botões. Não grava nem envia nada.
+//
+// Esta é a parte pura (sem DOM, sem rede): quando o bom dia é devido e o que ele diz. O `BomDia` no
+// fim junta o que a ilha já lê (agenda do IlhaInfo, tarefas, quadro e e-mail) e pede a vista "fala".
+//
+// Como o resumo de segunda (recap/recap.ts), nada aqui roda num timer: o bom dia é conferido quando a
+// saudação de abertura acaba e quando a ilha acorda do escondido (o dono voltou ao computador).
+// Frases em português puro, escritas direto (sem passar por `t`).
+
+import { dayKey } from "./calendar";
+import { eventTime, eventsOnDay, pendingEvents, type IslandEvent } from "./ilha-info";
+import type { KanbanCard } from "./kanban";
+import { tarefasDeHoje } from "./aba-dia";
+import type { TodoItem } from "./tasks";
+
+/** Depois desta hora o bom dia daquele dia é pulado (não vira "boa tarde"). */
+export const BOM_DIA_ATE = 12;
+/** O horário padrão a partir do qual o bom dia sai (o mesmo do resumo do dia, J9.1). */
+export const BOM_DIA_HORA_PADRAO = 8;
+
+export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso" | "adiarTudo" | "desfazer";
+
+/** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
+export interface InstrucaoDoDono {
+  id: string;
+  texto: string;
+  hora: number;
+  minuto: number;
+  diasUteis: boolean;
+  ligada: boolean;
+}
+
+/** Os tipos de cutucada (fala 2): cada um pode ser calado por 7 dias com "Menos disso". */
+export type Cutucada = "compromisso" | "conversa";
+export type FalaKind = "bomDia" | "fecharDia" | "adiadas" | "instrucao" | Cutucada;
+
+/** O que a vista "fala" mostra. */
+export interface Fala {
+  kind: FalaKind;
+  title: string;
+  lines: string[];
+  actions: FalaAcao[];
+  /** O link de "Entrar" (compromisso com videochamada). */
+  link?: string;
+}
+
+/** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
+export const CUTUCADAS_POR_DIA = 3;
+/** "Menos disso" cala o tipo por este tempo. */
+export const CALAR_MS = 7 * 86_400_000;
+
+/** Uma hora válida de 0 a 11 (o bom dia não começa depois do meio-dia); qualquer outra volta ao padrão. */
+export function horaDoBomDia(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw < BOM_DIA_ATE ? raw : BOM_DIA_HORA_PADRAO;
+}
+
+/** O bom dia é devido: ainda não saiu hoje, já passou do horário escolhido e ainda não é meio-dia. */
+export function bomDiaDevido(now: Date, ultimoDia: string, hora: number): boolean {
+  const h = now.getHours();
+  return ultimoDia !== dayKey(now) && h >= horaDoBomDia(hora) && h < BOM_DIA_ATE;
+}
+
+/** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
+export interface BomDiaEntrada {
+  now: Date;
+  /** A agenda do IlhaInfo, ou `null` sem nenhuma agenda lida. */
+  events: IslandEvent[] | null;
+  tasks: TodoItem[] | null;
+  /** Os cartões de conversa na coluna "precisa de você", na ordem do quadro. */
+  waiting: KanbanCard[] | null;
+  unreadMail: number | null;
+  /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
+  showNames: boolean;
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+function linhaAgenda(events: IslandEvent[], now: Date): string | null {
+  const hoje = eventsOnDay(events, now);
+  const proximos = pendingEvents(hoje, now.getTime()).filter((e) => e.startMs > now.getTime());
+  const proximo = proximos[0];
+  if (!proximo) return null;
+  const titulo = proximo.title.trim() || "compromisso";
+  const resto = proximos.length - 1;
+  return resto > 0 ? `Às ${eventTime(proximo)}, ${titulo}, e mais ${plural(resto, "compromisso", "compromissos")} hoje.` : `Às ${eventTime(proximo)}, ${titulo}.`;
+}
+
+function linhaTarefas(tasks: TodoItem[], now: Date): string | null {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  const a = atrasadas.length;
+  const d = hoje.length;
+  if (a > 0 && d > 0) return `${plural(a, "tarefa atrasada", "tarefas atrasadas")} e ${d} para hoje.`;
+  if (a > 0) return `${plural(a, "tarefa atrasada", "tarefas atrasadas")}.`;
+  if (d > 0) return `${plural(d, "tarefa", "tarefas")} para hoje.`;
+  return null;
+}
+
+function linhaConversas(waiting: KanbanCard[] | null, unreadMail: number | null, showNames: boolean): string | null {
+  const parts: string[] = [];
+  const n = waiting?.length ?? 0;
+  if (waiting && n > 0) {
+    const nome = waiting[0].title.trim();
+    if (showNames && nome) parts.push(n === 1 ? `${nome} espera resposta` : `${nome} e mais ${n - 1} esperam resposta`);
+    else parts.push(n === 1 ? "1 conversa esperando resposta" : `${n} conversas esperando resposta`);
+  }
+  if (unreadMail != null && unreadMail > 0) parts.push(plural(unreadMail, "e-mail não lido", "e-mails não lidos"));
+  return parts.length > 0 ? `${parts.join(", ")}.` : null;
+}
+
+/**
+ * O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso.
+ * `null` quando nenhuma fonte foi lida: não há o que dizer, e o dia fica por marcar.
+ */
+export function bomDia(e: BomDiaEntrada): Fala | null {
+  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null) return null;
+  const lines = [
+    e.events ? linhaAgenda(e.events, e.now) : null,
+    e.tasks ? linhaTarefas(e.tasks, e.now) : null,
+    linhaConversas(e.waiting, e.unreadMail, e.showNames),
+  ].filter((l): l is string => l != null);
+  const actions: FalaAcao[] = ["verDia"];
+  if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
+  actions.push("depois");
+  return { kind: "bomDia", title: "Bom dia!", lines: lines.length > 0 ? lines : ["Nada marcado para hoje."], actions };
+}
+
+/** O rótulo de cada botão. */
+export const ROTULO_ACAO: Record<FalaAcao, string> = {
+  verDia: "Ver meu dia",
+  responder: "Responder",
+  depois: "Depois",
+  entrar: "Entrar",
+  verAgenda: "Ver agenda",
+  menosDisso: "Menos disso",
+  adiarTudo: "Adiar tudo para amanhã",
+  desfazer: "Desfazer",
+};
+
+// ── Fechar o dia (fala 3) ──
+
+/** O horário padrão do fechar o dia, e a janela em que ele pode sair (antes do silêncio da noite). */
+export const FECHAR_DIA_HORA_PADRAO = 18;
+export const FECHAR_DIA_ATE = 22;
+
+/** Uma hora válida de 15 a 21; qualquer outra volta ao padrão. */
+export function horaDoFecharDia(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 15 && raw < FECHAR_DIA_ATE ? raw : FECHAR_DIA_HORA_PADRAO;
+}
+
+/** Só em dia útil, uma vez por dia, do horário escolhido até as 22h. */
+export function fecharDiaDevido(now: Date, ultimoDia: string, hora: number): boolean {
+  const dow = now.getDay();
+  const h = now.getHours();
+  return dow >= 1 && dow <= 5 && ultimoDia !== dayKey(now) && h >= horaDoFecharDia(hora) && h < FECHAR_DIA_ATE;
+}
+
+/** Uma tarefa adiada: o prazo de antes (para o Desfazer) e o de depois. */
+export interface Adiamento {
+  id: string;
+  antes: { due_date: string | null; due_time: string | null };
+  depois: { due_date: string; due_time: string | null };
+}
+
+function amanha(now: Date): string {
+  return dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+}
+
+/**
+ * O que "Adiar tudo para amanhã" mexe: as tarefas abertas de hoje e as atrasadas, que vão para amanhã com a
+ * mesma hora. As recorrentes ficam de fora (adiar uma mexeria na série).
+ */
+export function planoDeAdiar(tasks: TodoItem[], now: Date): Adiamento[] {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  return [...atrasadas, ...hoje]
+    .filter((t) => !t.done && !t.recurrence)
+    .map((t) => ({ id: t.id, antes: { due_date: t.due_date, due_time: t.due_time }, depois: { due_date: amanha(now), due_time: t.due_time } }));
+}
+
+/** O fechar o dia, ou `null` quando não ficou nada de hoje (aí ele nem aparece). */
+export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  const a = atrasadas.filter((t) => !t.done).length;
+  const d = hoje.filter((t) => !t.done).length;
+  if (a + d === 0) return null;
+  const partes: string[] = [];
+  if (d > 0) partes.push(d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`);
+  if (a > 0) partes.push(d > 0 ? `${plural(a, "atrasada", "atrasadas")}` : a === 1 ? "Ficou 1 tarefa atrasada" : `Ficaram ${a} tarefas atrasadas`);
+  const actions: FalaAcao[] = planoDeAdiar(tasks, now).length > 0 ? ["adiarTudo", "verDia", "depois"] : ["verDia", "depois"];
+  return { kind: "fecharDia", title: "Fechando o dia", lines: [`${partes.join(" e ")}.`], actions };
+}
+
+/**
+ * As recorrentes abertas de hoje e as atrasadas. "Adiar tudo" não mexe nelas (adiar uma mexeria na série),
+ * então ficam em hoje: a fala de resultado conta quantas.
+ */
+export function recorrentesDeHoje(tasks: TodoItem[], now: Date): number {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  return [...atrasadas, ...hoje].filter((t) => !t.done && t.recurrence).length;
+}
+
+/** Depois de adiar: quantas foram, quantas recorrentes ficaram em hoje, com Desfazer enquanto a fala estiver aberta. */
+export function adiadas(n: number, falhas: number, recorrentes = 0): Fala {
+  const lines = [n === 1 ? "1 tarefa foi para amanhã." : `${n} tarefas foram para amanhã.`];
+  if (falhas > 0) lines.push(falhas === 1 ? "1 não deu para adiar; veja em Meu dia." : `${falhas} não deram para adiar; veja em Meu dia.`);
+  if (recorrentes > 0) lines.push(recorrentes === 1 ? "1 recorrente ficou em hoje." : `${recorrentes} recorrentes ficaram em hoje.`);
+  return { kind: "adiadas", title: "Até amanhã!", lines, actions: n > 0 ? ["desfazer", "depois"] : ["verDia", "depois"] };
+}
+
+/** "Adiar tudo" sem conseguir ler as tarefas: diz isso, em vez de "0 tarefas foram para amanhã". */
+export function semLeituraDeTarefas(): Fala {
+  return { kind: "adiadas", title: "Não deu para adiar", lines: ["Não deu para ler as tarefas agora; nada foi adiado."], actions: ["verDia", "depois"] };
+}
+
+// ── Cutucadas (fala 2) ──
+
+/** A contagem de cutucadas do dia, como fica guardada. Outro dia recomeça do zero. */
+export interface ContagemDoDia {
+  day: string;
+  n: number;
+}
+
+export function cutucadasHoje(c: ContagemDoDia | null, now: Date): number {
+  return c && c.day === dayKey(now) ? c.n : 0;
+}
+
+export function contarCutucada(c: ContagemDoDia | null, now: Date): ContagemDoDia {
+  return { day: dayKey(now), n: cutucadasHoje(c, now) + 1 };
+}
+
+/** Até quando cada tipo está calado (ms). Um prazo vencido é como não estar calado. */
+export type Caladas = Record<string, number>;
+
+export function calada(caladas: Caladas | null | undefined, kind: Cutucada, nowMs: number): boolean {
+  const ate = caladas?.[kind];
+  return typeof ate === "number" && ate > nowMs;
+}
+
+/** "Menos disso": cala o tipo por 7 dias e tira os prazos que já venceram. */
+export function calar(caladas: Caladas | null | undefined, kind: Cutucada, nowMs: number): Caladas {
+  const out: Caladas = {};
+  for (const [k, ate] of Object.entries(caladas ?? {})) if (typeof ate === "number" && ate > nowMs) out[k] = ate;
+  out[kind] = nowMs + CALAR_MS;
+  return out;
+}
+
+/** A cutucada pode abrir a fala: ligadas, o tipo não está calado e o teto do dia não foi atingido. */
+export function podeCutucar(ligadas: boolean, caladas: Caladas | null | undefined, kind: Cutucada, contagem: ContagemDoDia | null, now: Date): boolean {
+  return ligadas && !calada(caladas, kind, now.getTime()) && cutucadasHoje(contagem, now) < CUTUCADAS_POR_DIA;
+}
+
+/** Compromisso daqui a pouco (o mesmo aviso de 10 min da ilha, agora como fala). */
+export function cutucadaCompromisso(event: IslandEvent, nowMs: number): Fala & { kind: "compromisso" } {
+  const minutes = Math.max(1, Math.ceil((event.startMs - nowMs) / 60_000));
+  const titulo = event.title.trim() || "Compromisso";
+  const actions: FalaAcao[] = event.link ? ["entrar", "verAgenda", "menosDisso"] : ["verAgenda", "depois", "menosDisso"];
+  return { kind: "compromisso", title: `Em ${minutes} min`, lines: [`${titulo}, às ${eventTime(event)}.`], actions, link: event.link };
+}
+
+/** Conversa esperando resposta além do limite (J6.1). O aviso só traz a contagem, nunca o nome. */
+export function cutucadaConversa(waiting: number): Fala & { kind: "conversa" } {
+  const line = waiting === 1 ? "Uma conversa espera a sua resposta faz um tempo." : `${waiting} conversas esperam a sua resposta faz um tempo.`;
+  return { kind: "conversa", title: "Alguém espera você", lines: [line], actions: ["responder", "depois", "menosDisso"] };
+}
+
+// ── Ler em voz alta (fala 4) ──
+
+/** Fora das 7h às 22h (o silêncio padrão da J6) nada é dito em voz alta, mesmo com a opção ligada. */
+export function podeFalar(ligada: boolean, fala: Fala, now: Date): boolean {
+  const h = now.getHours();
+  return ligada && fala.kind !== "adiadas" && h >= 7 && h < 22;
+}
+
+/** O que é dito: o título e as linhas, sem os botões. */
+export function textoParaFalar(fala: Fala): string {
+  return [fala.title, ...fala.lines].join(" ");
+}
+
+// ── Checagem com instrução (fala 5, L-LB3) ──
+
+/** Quantas checagens o dono pode guardar, e o tamanho de cada instrução (os mesmos de falas.rs). */
+export const MAX_INSTRUCOES = 5;
+export const MAX_TEXTO_INSTRUCAO = 300;
+/** Uma checagem roda do horário até esta janela depois; perdida, fica para o dia seguinte. */
+export const JANELA_INSTRUCAO_MIN = 60;
+
+/** As checagens que devem rodar agora: ligadas, no dia certo, dentro da janela e ainda não rodadas hoje. */
+export function instrucoesDevidas(lista: InstrucaoDoDono[] | null | undefined, now: Date, ultimas: Record<string, string>): InstrucaoDoDono[] {
+  const hoje = dayKey(now);
+  const dow = now.getDay();
+  const agoraMin = now.getHours() * 60 + now.getMinutes();
+  return (lista ?? []).filter((i) => {
+    if (!i.ligada || !i.texto.trim() || ultimas[i.id] === hoje) return false;
+    if (i.diasUteis && (dow === 0 || dow === 6)) return false;
+    const inicio = i.hora * 60 + i.minuto;
+    return agoraMin >= inicio && agoraMin < inicio + JANELA_INSTRUCAO_MIN;
+  });
+}
+
+const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const dois = (n: number) => String(n).padStart(2, "0");
+
+/** "quinta, 10/12/2026, 08:30": a hora que vai ao modelo. */
+export function agoraEmPalavras(now: Date): string {
+  return `${DIAS[now.getDay()]}, ${dois(now.getDate())}/${dois(now.getMonth() + 1)}/${now.getFullYear()}, ${dois(now.getHours())}:${dois(now.getMinutes())}`;
+}
+
+/** O que vai ao modelo além da instrução: só o que a ilha já mostra, em linhas curtas. */
+export interface RetratoEntrada {
+  now: Date;
+  events: IslandEvent[] | null;
+  tasks: TodoItem[] | null;
+  waiting: KanbanCard[] | null;
+  mails: { senderName: string; subject: string }[] | null;
+}
+
+const curto = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** O retrato do dia em texto. Fonte sem leitura diz isso, para o modelo não concluir que não há nada. */
+export function retratoDoDia(e: RetratoEntrada): string {
+  const out: string[] = [];
+  if (e.events) {
+    const hoje = eventsOnDay(e.events, e.now);
+    out.push(`Agenda de hoje: ${hoje.length === 0 ? "nada" : hoje.map((ev) => `${eventTime(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`);
+  } else out.push("Agenda: sem leitura");
+  if (e.tasks) {
+    const { atrasadas, hoje } = tarefasDeHoje(e.tasks, dayKey(e.now));
+    const lista = (ts: TodoItem[]) => (ts.length === 0 ? "nenhuma" : ts.slice(0, 10).map((t) => curto(t.text.trim(), 80)).join("; "));
+    out.push(`Tarefas atrasadas: ${lista(atrasadas.filter((t) => !t.done))}`, `Tarefas de hoje: ${lista(hoje.filter((t) => !t.done))}`);
+  } else out.push("Tarefas: sem leitura");
+  if (e.waiting) {
+    out.push(`Conversas esperando resposta: ${e.waiting.length === 0 ? "nenhuma" : e.waiting.slice(0, 10).map((c) => `${curto(c.title.trim(), 40)}${c.summary ? ` (${curto(c.summary.trim(), 120)})` : ""}`).join("; ")}`);
+  } else out.push("Conversas: sem leitura");
+  if (e.mails) {
+    out.push(`E-mails não lidos: ${e.mails.length === 0 ? "nenhum" : e.mails.slice(0, 15).map((m) => `${curto(m.senderName.trim(), 40)}: ${curto(m.subject.trim(), 100)}`).join("; ")}`);
+  } else out.push("E-mails: sem leitura");
+  return out.join("\n");
+}
+
+/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust. */
+export function falaDaInstrucao(texto: string): Fala {
+  return { kind: "instrucao", title: "O Lumen deu uma olhada", lines: [texto], actions: ["verDia", "depois"] };
+}

@@ -1676,6 +1676,44 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
+/* The folder pill opens the system's picker; the arrow beside it, the recent projects. */
+.launch-folder {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.launch-folder .launch-folder-btn {
+  border-radius: 999px 4px 4px 999px;
+  padding-right: 7px;
+}
+
+.launch-recent {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 21px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: 4px 999px 999px 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c9cdd4;
+  cursor: default;
+}
+
+.launch-recent:hover,
+.launch-recent.open {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.launch-recent:disabled {
+  opacity: 0.4;
+}
+
 .launch-project-name {
   min-width: 0;
   overflow: hidden;
@@ -1712,6 +1750,111 @@ input[type="range"]::-webkit-slider-thumb {
 .launch-body.choosing .launch-bar,
 .launch-body.choosing .launch-hint {
   display: none;
+}
+
+/* The same card, big, in the panel's Agents tab (views/launch.ts, variant "big"). */
+.launch-big {
+  flex: none;
+  height: auto;
+  border-radius: 18px;
+}
+
+.launch-big .launch-body {
+  height: auto;
+  padding: 18px 20px;
+  gap: 12px;
+}
+
+.launch-big .launch-title {
+  font: 700 20px var(--font);
+}
+
+.launch-big .launch-project,
+.launch-big .launch-recent {
+  min-height: 32px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.launch-big .launch-project {
+  max-width: 280px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.launch-big .launch-project-name,
+.launch-big .launch-agent-name {
+  font: 500 14px var(--font);
+}
+
+.launch-big .launch-bar {
+  min-height: 48px;
+}
+
+.launch-big .chat-input {
+  font: 400 15px var(--font);
+}
+
+.launch-big .launch-hint {
+  font: 400 13px var(--font);
+  white-space: normal;
+}
+
+.launch-big .launch-menu {
+  max-height: 220px;
+}
+
+.launch-big .picker-model-name {
+  font-size: 14px;
+}
+
+.launch-recents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.launch-recents-label {
+  font: 500 13px var(--font);
+  color: var(--dim-2);
+  margin-right: 2px;
+}
+
+.launch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c9cdd4;
+  font: 500 13px var(--font);
+  cursor: default;
+}
+
+.launch-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launch-chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.launch-chip.on {
+  background: rgba(129, 140, 248, 0.22);
+  color: #e6e8ec;
+}
+
+.launch-chip:focus-visible,
+.launch-recent:focus-visible,
+.launch-project:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 1px;
 }
 
 /* ── Sessions on the drop card (views/session-drop.ts, Mac SessionDropTargets) */
@@ -5206,33 +5349,36 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .ag-stack { padding: 8px 16px 8px 92px; gap: 6px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
 .ag-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
 .ag-next { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ag-count { font: 600 12px var(--font); color: #c9a6ff; flex: 0 0 auto; }
+.ag-count { font: 600 13px var(--font); color: #c9a6ff; flex: 0 0 auto; }
 .ag-count.soon { color: #F5A524; }
-.ag-next-title { font: 500 12px var(--font); color: #e6e8ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ag-next-title { font: 500 13px var(--font); color: #e6e8ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ag-next-title.dim { color: var(--dim-3); font-weight: 400; }
-.ag-weather { font: 500 11px var(--font); color: #c5c8cd; white-space: nowrap; flex: 0 0 auto; }
+.ag-weather { font: 500 12px var(--font); color: #c5c8cd; white-space: nowrap; flex: 0 0 auto; }
 .ag-join {
   border: 0; border-radius: 999px; padding: 2px 10px; font: 600 11px var(--font);
   background: #5b8def; color: #fff; cursor: default; flex: 0 0 auto;
 }
 .ag-join:hover { filter: brightness(1.1); }
 .ag-join:focus-visible, .ag-day-btn:focus-visible, .ag-nav:focus-visible { outline: 2px solid #c9a6ff; outline-offset: 1px; }
-.ag-join.small { padding: 0 8px; font-size: 10px; }
-.ag-body { display: flex; gap: 12px; flex: 1 1 auto; min-height: 0; }
-.ag-list { flex: 1 1 0; min-width: 0; overflow-y: auto; scrollbar-width: none; }
+.ag-join.small { padding: 0 8px; font-size: 11px; }
+.ag-body { display: flex; gap: 14px; flex: 1 1 auto; min-height: 0; }
+.ag-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ag-list { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; user-select: text; }
 .ag-list::-webkit-scrollbar { display: none; }
-.ag-day { display: flex; justify-content: space-between; align-items: center; font: 600 10px var(--font); color: var(--dim-3); text-transform: capitalize; padding: 3px 2px 1px; }
+.ag-day { display: flex; justify-content: space-between; align-items: center; font: 600 11.5px var(--font); color: var(--dim-3); padding: 3px 2px 1px; }
 .ag-row { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 5px; min-width: 0; }
 .ag-row:hover { background: #ffffff0a; }
 .ag-title { color: #c5c8cd; flex: 1 1 auto; }
-.ag-when { font: 500 10px var(--font); color: #F5A524; flex: 0 0 auto; }
-.ag-none { font: 400 11px var(--font); color: var(--dim-3); padding: 4px 2px; }
-.ag-side { flex: 0 0 168px; display: flex; flex-direction: column; gap: 1px; }
-.ag-month-head { display: flex; justify-content: space-between; align-items: center; font: 600 10px var(--font); color: #c5c8cd; text-transform: capitalize; }
-.ag-nav { color: #c5c8cd; padding: 0 6px; font-size: 13px; }
-.ag-weekdays span { font-size: 9px; }
-.ag-grid { gap: 1px 2px; }
-.ag-day-btn { min-height: 16px; height: 16px; padding: 0; font: 500 10px var(--font); color: #c5c8cd; border-radius: 4px; position: relative; }
+.ag-when { font: 500 11px var(--font); color: #F5A524; flex: 0 0 auto; }
+.ag-none { font: 400 12.5px var(--font); color: var(--dim-3); padding: 4px 2px; }
+.ag-side { flex: 0 0 196px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.ag-month-head { display: flex; justify-content: space-between; align-items: center; font: 600 12px var(--font); color: #e6e8ec; }
+.ag-month-title.away { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.ag-nav { color: #c5c8cd; padding: 0 8px; font-size: 15px; line-height: 1; }
+.ag-weekdays span { font-size: 10px; }
+/* As linhas dividem a altura que sobra: com 4, 5 ou 6 semanas a grade nunca sai cortada. */
+.ag-grid { gap: 1px 2px; flex: 1 1 auto; min-height: 0; grid-template-rows: repeat(var(--weeks, 6), minmax(0, 1fr)); }
+.ag-day-btn { min-height: 0; height: auto; padding: 0; font: 500 11.5px var(--font); color: #c5c8cd; border-radius: 4px; position: relative; }
 .ag-day-btn.out { opacity: .3; }
 .ag-day-btn.has { background: #C9956A25; color: #C9956A; }
 .ag-day-btn.today { box-shadow: inset 0 0 0 1px #c9a6ff; }
@@ -5249,3 +5395,31 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .plan-today-models::-webkit-scrollbar { display: none; }
 .plan-today-row { display: flex; justify-content: space-between; gap: 8px; font: 400 10px var(--font); color: var(--dim-3); }
 .plan-today-note { font: 400 9px var(--font); color: #4d5159; }
+
+/* ── Falas do Lumen: o bom dia e as próximas (views/fala.ts), no cartão do lembrete de tarefa ── */
+.fala-body {
+  gap: 6px;
+}
+
+.fala-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fala-line {
+  font: 500 12px var(--font);
+  color: #cdd2dc;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fala-line.fala-line-longa {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}

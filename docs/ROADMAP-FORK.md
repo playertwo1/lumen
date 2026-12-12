@@ -15,7 +15,7 @@ Atualizado em 2026-12-12. **Este é o único lugar com o que falta fazer**, na o
 | 3 | [J8, conferência de utilidade](#3-j8-conferência-de-utilidade) | A revisão de toda a etapa J, no fim da semana de teste |
 | 4 | [Decisões do dono](#4-decisões-do-dono) | O que espera uma escolha para seguir |
 | 5 | [Pendências técnicas](#5-pendências-técnicas) | Código que ficou devendo, sem decisão pendente |
-| 6 | [Trabalho novo](#6-trabalho-novo) | Integração Google, fotos nas tarefas, busca do Anotador, assistente com o retorno do dono, ideias do LangBot e do Dot, Muse e Claude Duet |
+| 6 | [Trabalho novo](#6-trabalho-novo) | Integração Google, fotos nas tarefas, busca do Anotador, assistente com o retorno do dono, ideias do LangBot, do Dot, Muse e Claude Duet e do OpenMausBot |
 | 7 | [Pausadas](#7-pausadas-d-053) | Fases 0, 1, 2, 2B e 2C (D-053) |
 | 8 | [Ideias parqueadas](#8-ideias-parqueadas) | Só voltam com caso de uso e escopo |
 | — | [Feito e arquivado](#feito-e-arquivado) | O índice do que já passou |
@@ -72,6 +72,7 @@ Instalar a `0.7.47` ou mais nova e usar por 7 dias. Para a J7, atualizar e recom
 - [ ] **J9, CP9 (0.7.48):** resumo do dia por 3 dias; vigia de CI com o `gh` logado; CPU com 3 vigias ligados; uma rotina real com horário; cliques de risco alto toda vez; prazo de 120 s com o modelo real. [Roteiro](arquivadas/etapas/ajudante/J9-resumo-vigias.md), "Falta testar".
 - [ ] **Ilha grande (0.7.48):** a própria ilha cresce; reabrir em menos de 600 ms não a deixa pequena; abas Conversas, E-mails e Agentes; personagens novos e ações ociosas; limite do GitHub no atualizador e QR no Hub. [Roteiro](arquivadas/etapas/ajudante/J9-resumo-vigias.md).
 - [ ] **Ilha grande nos mockups (na `main` depois do PR `feat/ilha-grande-mockups`):** em 1920 × 1080 e com 125 % e 150 % de escala do Windows, a ilha grande ocupa cerca de 70 % × 63 % da área de trabalho, colada ao topo; abre sempre em Conversas; Agentes mostra só a etiqueta escrita do estado (e "Perguntou algo" quando cabe), a hora de cada passo e "Concluída às HH:MM" para sessões que terminaram com o Lumen aberto; o detalhe de Agentes rola e o **Abrir** fica alcançável. Conferir também com a barra de tarefas no topo ou na lateral e com dois monitores. [Spec](superpowers/specs/2026-12-11-ilha-grande-mockups.md).
+- [ ] **Topo compacto da ilha grande** (branch `claude/project-thread-gj3sdr-ilha-compacta`): os contadores viraram números nas abas, o compromisso e o clima ficam numa linha e o personagem encolheu; o topo caiu de 146 px para 96 px. Conferir no Windows em 1280 × 720 e 1920 × 1080 que as cinco abas cabem sem encostar nas pílulas. O chat dentro do painel e a aba Quadro estão na branch `claude/project-thread-gj3sdr-quadro-chat`: conferir no Windows o chat por cima do corpo (Esc fecha o chat e depois o painel) e o "Mover para…" da aba Quadro com o quadro real.
 - [ ] **Painel das não lidas (PR #83, na `main`):** com a pílula mostrando "WhatsApp · N novas" ou "E-mail · N não lidos", o painel grande lista as mesmas conversas e e-mails, mesmo com o quadro vazio. [Spec](superpowers/specs/2026-12-07-painel-nao-lidas.md).
 - [ ] **J10, CP10 (0.7.49):** "o que tenho amanhã?"; "me lembra de pagar a conta sexta e de comprar pão" (cartão com 2 itens, nada gravado sem clique); "marca X como feita"; Virar tarefa numa promessa da página Avisos; anexo de uma nota longa. [Roteiro](arquivadas/etapas/ajudante/J10-tarefas-chat.md), "Falta testar".
 - [ ] **J10b, CP10b (0.7.49):** Ctrl+Alt+F num navegador, em outro app e na área de trabalho (cobre o que faltava da antiga 1.5); o card da captura (colar, copiar, perguntar, cancelar) com um recorte real perguntado a cada cérebro usado, inclusive se o Claude Code lê o PNG. [Roteiro](arquivadas/etapas/ajudante/J10b-contexto-tela.md).
@@ -147,6 +148,13 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 
 - [ ] **Silenciar o WhatsApp, pessoas e grupos** (pedido de 2026-12-11; [spec](superpowers/specs/2026-12-11-whatsapp-silenciar.md), [plano](superpowers/plans/2026-12-11-whatsapp-silenciar.md)). Código na branch `feat/whatsapp-silenciar`, sem validação real. Teste real: (1) Ajustes → WhatsApp → "1 hora", chegar mensagem e nada aparecer na ilha, e "Reativar agora" trazer a pílula de volta; (2) silenciar uma pessoa pela lista dos Ajustes e outra pelo botão na conversa aberta (ilha e painel), e as mensagens delas não aparecerem mais; (3) um silêncio por tempo acabar sozinho e a pílula voltar sem mensagem nova.
 
+- [ ] **Lumen proativo** (pedido e decisão do dono em 2026-12-12, inclusive voz e L-LB3; [spec](superpowers/specs/2026-12-12-lumen-proativo.md)). Um PR por item:
+  - [ ] **1. Bom dia na ilha** (código na branch `claude/project-thread-gj3sdr-bom-dia`; falta o teste real).
+  - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso"; código na branch `claude/project-thread-gj3sdr-cutucadas`, falta o teste real).
+  - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã"; código na branch `claude/project-thread-gj3sdr-fechar-dia`, falta o teste real).
+  - [ ] **4. Ler as falas em voz alta** (código na branch `claude/project-thread-gj3sdr-voz`, falta o teste real).
+  - [ ] **5. L-LB3, rotina com instrução** (teto de 6 chamadas por dia, corte abaixo de 10 %; código na branch `claude/project-thread-gj3sdr-instrucao`, falta o teste real de 5 dias úteis).
+
 - [ ] **E-mail nativo e família Google** (pedido de 2026-12-12: o MailCraft "não está bom"; [spec](superpowers/specs/2026-12-12-email-nativo-google.md), [plano](superpowers/plans/2026-12-12-email-nativo-google.md)). Fonte "Contas conectadas" ao lado do MailCraft e do Outlook clássico; nada é enviado.
   - [ ] **PR 1, Outlook pela Microsoft Graph:** registrar o app na Microsoft (passo a passo na spec), conectar a conta, ver a caixa no painel, resumir, triar, Excluir com Desfazer e salvar rascunho sem enviar.
   - [ ] **PR 2, Gmail no login Google:** ativar a Gmail API e o escopo `gmail.modify` no projeto da Agenda, ligar o Gmail e repetir o teste do PR 1.
@@ -170,6 +178,18 @@ Só depois de 1 a 4; o dono escolhe a ordem.
   - [ ] **L-DU10, esperando o outro (M):** e-mails e conversas em que o dono falou por último e ninguém voltou depois de N dias (3 por padrão) viram uma linha no resumo do dia, com "Cobrar" que abre um rascunho (Reply Zero do Inbox Zero). Sem modelo para achar; o rascunho segue a J2. Aceite: testes com relógio falso; teste real de uma semana.
   - [ ] **L-DU11, resumo antes da reunião (M):** X minutos antes de um evento com outra pessoa, um cartão com o último e-mail, a última conversa e as tarefas ligadas a ela (Inbox Zero). Aceite: teste com agenda e conversas sintéticas; teste real com uma reunião.
   - [ ] **L-DU12, regras do e-mail em português (M):** o dono escreve "newsletter de banco vai para Arquivo"; o cérebro lê uma vez e propõe a regra comum da triagem, gravada só depois do clique (Inbox Zero). Depois a regra roda sem modelo. Aceite: testes da proposta com cérebro falso e da regra aplicada; teste real com 3 regras.
+
+- [ ] **Ideias do OpenMausBot** (pedido de 2026-12-12; [estudo](superpowers/specs/2026-12-12-estudo-openmausbot.md), [plano](superpowers/plans/2026-12-12-ideias-openmausbot.md)). Cada uma num PR próprio. As quatro primeiras ajustam as falas do Lumen proativo (PRs #147 a #152) e saem empilhadas sobre elas. Código só como ideia (Apache-2.0 fora de `enterprise/`, que fica de fora).
+  - [ ] **L-MB1, checagem com IA só quando o retrato mudou (P):** igual à última chamada, ou vazio, pula sem gastar o teto. Aceite: testes do Rust; teste real de uma semana contando os pulos.
+  - [ ] **L-MB2, resposta "quieto" em JSON (P):** `{"avisar": …}` validado; texto fora do formato vira falha, nunca fala. Aceite: testes de `ler_resposta`.
+  - [ ] **L-MB3, falas que aguentam falha (P):** a checagem com IA tenta de novo aos 15 e 30 min dentro da janela; o dia só é marcado no fim que encerra. Em aberto (decisão do dono): recuperar uma vez um horário perdido com o PC dormindo. Aceite: testes com relógio falso.
+  - [ ] **L-MB4, "Reconectar" no bom dia (P):** uma linha diz que fonte não deu para ler e o botão abre os Ajustes. Aceite: testes de `bomDia`; teste real com uma fonte desconectada.
+  - [ ] **L-MB9, respostas curtas no chat (P):** o prompt troca "seja completo" por poucas linhas, até cerca de 120 palavras, salvo pedido ou código. Aceite: teste do prompt; teste real com três perguntas.
+  - [ ] **L-MB5, família Google pelos MCP oficiais do Google (M; depois do Gmail, #158):** Tasks, Contatos, Drive e Docs para o cérebro do chat, um login e escopo por serviço. O client OAuth precisa de "Use this client for an AI-powered agent".
+  - [ ] **L-MB6, rodada "ler e rascunhar" cercada (M; junto da L-DU11 e da J2).**
+  - [ ] **L-MB7, memória com segredos redigidos, diário com Desfazer e medidor (M; critérios da L-DU2 se a J13.4 abrir).**
+  - [ ] **L-MB8, triagem de e-mail com modelo auxiliar barato (M; espera decisão do dono, esbarra em "sem chave de API").**
+  - [ ] **L-MB10, ligar o cérebro enquanto o dono digita (P; só se a medição da L-LE2 mostrar demora).**
 
 - [ ] **Player de música de qualquer app e perfis por app** (código na `main` depois do PR `feat/musica-perfis`; sem validação real). Teste real no Windows: (1) ligar a pílula "Player de música" e ver capa, título, tocar/pausar/próxima/anterior e progresso com YouTube no navegador, Apple Music e VLC; (2) ligar "Mostrar letra" e ver a linha acompanhar a música (a rede só é usada com ele ligado, só para a LRCLIB); (3) em Configurações → Geral → Perfis por app, escolher um app aberto, ver "Esconder a ilha" sumir com a ilha enquanto ele está na frente e "Só avisos importantes" segurar o que abre sozinho, com pedido de permissão aparecendo sempre; (4) ligar "Segurar Ctrl+Alt para clicar através da ilha" e clicar atrás da ilha com as teclas apertadas, sem estragar o ditado nem o Shift direito.
 

@@ -147,6 +147,24 @@ pub struct Settings {
     pub app_profiles: BTreeMap<String, String>,
     /// Segurar Ctrl+Alt (os da esquerda) deixa os cliques atravessarem a ilha enquanto as teclas estão apertadas.
     pub click_through_hold: bool,
+    /// Falas do Lumen: o bom dia na ilha, uma vez por dia (src/core/bom-dia.ts). Ligado por padrão.
+    pub fala_bom_dia: bool,
+    /// A hora (0 a 11) a partir da qual o bom dia sai; a ilha trata qualquer outra como 8.
+    pub fala_bom_dia_hora: u8,
+    /// As falas dizem o nome de quem espera resposta. Desligado por padrão: a ilha pode estar numa tela compartilhada.
+    pub fala_nomes: bool,
+    /// Cutucadas (compromisso em 10 min, conversa esperando) abrem uma fala, até 3 por dia. Ligado por padrão.
+    pub fala_cutucadas: bool,
+    /// "Menos disso": até quando (ms) cada tipo de cutucada está calado, por tipo ("compromisso", "conversa").
+    pub fala_caladas: BTreeMap<String, i64>,
+    /// Fechar o dia: em dia útil, a partir da hora escolhida, a fala com o que ficou de hoje. Ligado por padrão.
+    pub fala_fechar_dia: bool,
+    /// A hora (15 a 21) a partir da qual o fechar o dia sai; a ilha trata qualquer outra como 18.
+    pub fala_fechar_dia_hora: u8,
+    /// Ler as falas em voz alta (voice::voice_say_fala). Desligado por padrão.
+    pub fala_voz: bool,
+    /// Checagens com instrução (L-LB3): o texto do dono e o horário; só estas rodam (falas::falas_instrucao_rodar).
+    pub fala_instrucoes: Vec<crate::falas::Instrucao>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -229,6 +247,15 @@ impl Default for Settings {
             show_lyrics: false,
             app_profiles: BTreeMap::new(),
             click_through_hold: false,
+            fala_bom_dia: true,
+            fala_bom_dia_hora: 8,
+            fala_nomes: false,
+            fala_cutucadas: true,
+            fala_caladas: BTreeMap::new(),
+            fala_fechar_dia: true,
+            fala_fechar_dia_hora: 18,
+            fala_voz: false,
+            fala_instrucoes: Vec::new(),
         }
     }
 }
@@ -552,7 +579,16 @@ mod tests {
   "actionCardsPilot": true,
   "showLyrics": true,
   "appProfiles": { "game.exe": "hide", "chrome.exe": "alerts" },
-  "clickThroughHold": true
+  "clickThroughHold": true,
+  "falaBomDia": false,
+  "falaBomDiaHora": 7,
+  "falaNomes": true,
+  "falaCutucadas": false,
+  "falaCaladas": { "conversa": 1765000000000 },
+  "falaFecharDia": false,
+  "falaFecharDiaHora": 17,
+  "falaVoz": true,
+  "falaInstrucoes": [{ "id": "i1", "texto": "Me avise se houver algo do banco", "hora": 8, "minuto": 30, "diasUteis": true, "ligada": true }]
 }"##;
 
     fn custom() -> Value {
@@ -1099,6 +1135,15 @@ mod tests {
                 "showLyrics",
                 "appProfiles",
                 "clickThroughHold",
+                "falaBomDia",
+                "falaBomDiaHora",
+                "falaNomes",
+                "falaCutucadas",
+                "falaCaladas",
+                "falaFecharDia",
+                "falaFecharDiaHora",
+                "falaVoz",
+                "falaInstrucoes",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

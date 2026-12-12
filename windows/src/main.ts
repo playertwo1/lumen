@@ -2,6 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
+import { Falas } from "./core/bom-dia";
 import { Sound } from "./core/sound";
 import { State, type MochiRunStatePayload, type Settings } from "./core/state";
 import { Island } from "./island/island";
@@ -211,17 +212,32 @@ async function main() {
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () => void WhatsNew.launch(island);
+  // Bom dia (falas do Lumen): os mesmos momentos do resumo de segunda, sem timer próprio.
+  const checkBomDia = () => {
+    void Falas.checkBomDia(island);
+    void Falas.checkFecharDia(island);
+    void Falas.checkInstrucoes(island);
+  };
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
+    checkBomDia();
   };
   window.setTimeout(whatsNew, 8000);
-  island.onWake = checkRecap;
+  window.setTimeout(checkBomDia, 8000);
+  island.onWake = () => {
+    checkRecap();
+    checkBomDia();
+  };
   await onEvent<null>("recap-check", checkRecap);
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
   // Agenda e clima na ilha: lê ao ficar visível, avisa 10 min antes, redesenha o compacto.
-  IlhaInfo.onChange(() => island.infoChanged());
+  // A agenda mudou: o bom dia que não coube na hora (ilha ocupada) tenta de novo.
+  IlhaInfo.onChange(() => {
+    island.infoChanged();
+    checkBomDia();
+  });
   IlhaInfo.headsUp = (event) => island.eventHeadsUp(event);
   window.setTimeout(() => void IlhaInfo.refresh(), 3000);
   void island.refreshTasks();
@@ -244,8 +260,10 @@ async function main() {
     if (!State.paused) island.openPlan(provider);
   });
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
-  await onEvent<IslandNotice>("proativo-aviso", (notice) => {
+  await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
     if (State.paused) return;
+    // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
+    if (notice.waiting > 0 && notice.others === 0 && (await Falas.cutucarConversa(island, notice.waiting))) return;
     island.pushCompactNotice(islandText(notice), "#38BDF8", null, 9000, notice.waiting > 0);
   });
 

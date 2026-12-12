@@ -179,6 +179,16 @@ pub fn valid_folder(folder: &str) -> bool {
     !folder.is_empty() && p.is_absolute() && p.is_dir()
 }
 
+/// Where the folder picker opens: the last folder chosen, or, when it was moved or deleted, the
+/// nearest folder above it that still exists. None (the system's default) when nothing is left.
+pub fn picker_start(last: &str) -> Option<String> {
+    let path = Path::new(last.trim());
+    if !path.is_absolute() {
+        return None;
+    }
+    path.ancestors().find(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
+}
+
 // ── Linux ─────────────────────────────────────────────────────────────────────
 
 /// The shell's single quotes, only where needed: 'it'\''s' for it's.
@@ -436,7 +446,7 @@ pub fn open_codex_session(session_id: String) -> bool {
 #[tauri::command]
 pub async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
     let title = crate::i18n::t("Choose a folder…");
-    let start = start.filter(|s| valid_folder(s));
+    let start = start.as_deref().and_then(picker_start);
     tauri::async_runtime::spawn_blocking(move || platform::pick_folder(&app, start.as_deref(), &title))
         .await
         .ok()
@@ -498,6 +508,20 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn the_folder_picker_starts_in_the_last_folder_or_the_nearest_one_left() {
+        let dir = std::env::temp_dir().join(format!("lumen-picker-{}", std::process::id()));
+        let kept = dir.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let kept_s = kept.to_string_lossy().into_owned();
+        assert_eq!(picker_start(&kept_s), Some(kept_s.clone()), "an existing folder opens as it is");
+        let gone = kept.join("gone").join("deeper");
+        assert_eq!(picker_start(&gone.to_string_lossy()), Some(kept_s), "a deleted folder opens at the nearest one left");
+        assert_eq!(picker_start("relative/path"), None, "a relative path leaves the system's default");
+        assert_eq!(picker_start(""), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

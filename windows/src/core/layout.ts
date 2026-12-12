@@ -23,6 +23,7 @@ export type IslandViewName =
   | "taskCapture"
   | "taskConfirm"
   | "taskReminder"
+  | "fala"
   | "capture"
   | "settings"
   | "greeting"
@@ -112,6 +113,8 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   taskCapture: { height: 192, botX: 60, botY: null, botDiameter: 52, agentMode: "none" },
   taskConfirm: { height: 292, botX: 56, botY: 56, botDiameter: 48, agentMode: "none" },
   taskReminder: { height: 204, botX: 56, botY: null, botDiameter: 50, agentMode: "none" },
+  // Falas do Lumen (bom dia): o mesmo cartão do lembrete, com até 3 linhas e 3 botões.
+  fala: { height: 208, botX: 56, botY: null, botDiameter: 50, agentMode: "none" },
   // Área de transferência: a lista dos últimos 50 itens, que rola. Texto lido da tela: um cartão pequeno.
   clipboard: { height: 300, botX: 56, botY: null, botDiameter: 46, agentMode: "none" },
   ocr: { height: 232, botX: 56, botY: null, botDiameter: 46, agentMode: "none" },
@@ -119,7 +122,7 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   agenda: { height: 204, botX: 52, botY: null, botDiameter: 44, agentMode: "none" },
   // O painel grande: a ilha cresce (o tamanho vem do monitor, ver Island.painelSize) e o personagem
   // fica no canto de cima, à esquerda. A altura daqui só ordena "cresceu" de "encolheu".
-  painel: { height: 1000, botX: 84, botY: 78, botDiameter: 88, agentMode: "none" },
+  painel: { height: 1000, botX: 62, botY: 52, botDiameter: 56, agentMode: "none" },
 };
 
 // The upload views above are only the fallback geometry. Once a file is actually

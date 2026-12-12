@@ -10,6 +10,8 @@ import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
 import { buildPainel } from "../painel/painel";
+import { buildFalaView } from "./fala";
+import type { PainelArea } from "../core/painel";
 import { buildPrompt } from "./chat";
 import { buildChoose, buildUpload, buildUploading } from "./upload";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
@@ -88,6 +90,8 @@ export interface ViewActions {
   showCardFor(pillId: string): void;
   /** The big panel's "Ask Lumen": it shrinks and the chat opens with the field focused. */
   openChat(): void;
+  /** A fala's "Ver meu dia" or "Responder": the island grows into the big panel, on that tab. */
+  openPainelAt(area: PainelArea): void;
 }
 
 export interface ViewHost {
@@ -1142,6 +1146,7 @@ export function buildViews(
   map.set("taskCapture", buildTaskCaptureView(actions));
   map.set("taskConfirm", buildTaskConfirmView(actions));
   map.set("taskReminder", buildTaskReminderView(actions));
+  map.set("fala", buildFalaView(actions));
   map.set("painel", buildPainel(actions));
   // Not in the Windows v1: sending a file by email, window attach + web result.
   map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));

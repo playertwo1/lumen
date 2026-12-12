@@ -1,0 +1,80 @@
+// The checagens com instrução (fala 5) through the real bridge: nothing runs while paused, and an answer
+// waiting for a quiet island is never overwritten by another one. Rust's answers are stubbed.
+
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
+import { afterEach, beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { calls, internals, sent } from "./tauri.mjs";
+
+const { Falas } = await import("../src/core/bom-dia.ts");
+const { State } = await import("../src/core/state.ts");
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+
+// Quinta-feira, 10 de dezembro de 2026, às 09h05: dentro da janela de 9h das duas instruções.
+const NOW = new Date(2026, 11, 10, 9, 5);
+const instrucao = (id) => ({ id, texto: `Me avise de ${id}`, hora: 9, minuto: 0, diasUteis: false, ligada: true });
+
+const store = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+});
+
+const original = internals.invoke;
+let respostas;
+const host = { alert: () => true };
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
+  calls.length = 0;
+  store.clear();
+  respostas = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "falas_instrucao_rodar") {
+      calls.push([cmd, args]);
+      return respostas.shift() ?? { fim: "pulou", texto: null };
+    }
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") return { cards: [] };
+    return original(cmd, args);
+  };
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  State.settings.falaInstrucoes = [instrucao("a"), instrucao("b")];
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+});
+
+afterEach(() => {
+  internals.invoke = original;
+  mock.timers.reset();
+});
+
+test("com o Lumen pausado nenhuma instrução é checada nem chamada", async () => {
+  State.paused = true;
+  respostas.push({ fim: "avisou", texto: "Nunca deve sair" });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+  assert.equal(Falas.current, null);
+});
+
+test("uma fala pendente não é trocada: a próxima checagem espera ela sair", async () => {
+  State.mode = "expanded";
+  State.view = "chat"; // ocupado: a resposta fica pendente
+  respostas.push({ fim: "avisou", texto: "Primeiro aviso" }, { fim: "avisou", texto: "Segundo aviso" });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(sent("falas_instrucao_rodar").length, 1);
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(sent("falas_instrucao_rodar").length, 1, "enquanto houver pendente, nenhuma chamada nova");
+
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.checkInstrucoes(host, NOW);
+  assert.match(Falas.current.lines.join(" "), /Primeiro aviso/, "a pendente é a que sai");
+  assert.doesNotMatch(Falas.current.lines.join(" "), /Segundo aviso/);
+});

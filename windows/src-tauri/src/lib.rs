@@ -26,6 +26,7 @@ mod agy_t3;
 mod agy_rules;
 mod chat;
 mod chat_proprio;
+mod falas;
 mod claude;
 mod claude_code;
 mod computer_use;
@@ -1550,6 +1551,7 @@ pub fn run() {
             whatsapp::whatsapp_open_app,
             whatsapp::whatsapp_send,
             whatsapp::whatsapp_ignore,
+            whatsapp::whatsapp_ignored,
             whatsapp::whatsapp_unignore,
             whatsapp::whatsapp_settings,
             whatsapp::whatsapp_set_options,
@@ -1594,6 +1596,7 @@ pub fn run() {
             orbit::orbit_complete,
             orbit::orbit_create,
             proativo::proativo_view,
+            proativo::proativo_em_silencio,
             proativo::proativo_dismiss,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
@@ -1629,6 +1632,7 @@ pub fn run() {
             painel::painel_wa_conversation,
             painel::painel_wa_generate,
             painel::painel_approve,
+            painel::painel_move,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
@@ -1717,7 +1721,10 @@ pub fn run() {
             voice::voice_done,
             voice::command::voice_command,
             voice::voice_stop,
+            voice::voice_stop_fala,
             voice::voice_say_native,
+            voice::voice_say_fala,
+            falas::falas_instrucao_rodar,
             update::update_status,
             update::update_set_consent,
             update::update_check,
