@@ -2,7 +2,7 @@
 // Um clique num item devolve ele à área de transferência; o alfinete o mantém; a lixeira o apaga;
 // "Limpar tudo" pede um segundo clique. Tudo por clique. Textos só em português (o Lumen é pt-BR).
 
-import { h, svg, clear } from "./dom";
+import { h, svg, clear, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge, onEvent } from "../core/bridge";
 import { ClipboardBridge, detalhe, umaLinha, type ClipboardItem, type ClipboardList } from "../core/area-transferencia";
@@ -144,7 +144,7 @@ export function buildClipboardView(_actions: ViewActions): ViewHost {
 export function buildOcrView(actions: ViewActions): ViewHost {
   const title = h("b", { class: "cb-title", text: "Texto da tela" });
   const note = h("span", { class: "cb-note" });
-  const text = h("div", { class: "ocr-text" });
+  const text = scrollableRegion(h("div", { class: "ocr-text" }), "Texto da tela");
   const copy = h("button", { class: "btn primary", text: "Copiar" }) as HTMLButtonElement;
   const again = h("button", { class: "btn secondary", text: "Ler outra área" }) as HTMLButtonElement;
   const close = h("button", { class: "btn secondary", text: "Fechar" }) as HTMLButtonElement;

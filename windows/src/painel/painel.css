@@ -996,6 +996,18 @@
   padding: 6px;
 }
 
+.pn-photo-btn {
+  all: unset;
+  display: block;
+  border-radius: 16px;
+  cursor: zoom-in;
+}
+
+.pn-photo-btn:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
+}
+
 .pn-photo {
   display: block;
   max-width: 240px;

@@ -2,7 +2,7 @@
 // título, 1 a 3 linhas e até 3 botões. Mesmo cartão do lembrete de tarefa (task-island-*), com outra cor.
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
-import { clear, h } from "./dom";
+import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
@@ -20,7 +20,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   const titleEl = h("div", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
-  const body = h("div", { class: "task-island-body fala-body" }, titleEl, linesEl, actionsEl);
+  const body = scrollableRegion(h("div", { class: "task-island-body fala-body" }, titleEl, linesEl, actionsEl), "Aviso do Lumen");
   const el = h("div", { class: "view" }, h("div", { class: "card task-island-card", style: `--wash:${washRGBA("cyan")}` }, body));
   let shown = -1;
 

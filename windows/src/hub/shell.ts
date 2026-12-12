@@ -3,7 +3,7 @@
 // band. Port of FlowHub.swift.
 
 import "./hub.css";
-import { h, clear } from "../views/dom";
+import { h, clear, scrollableRegion } from "../views/dom";
 import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictationModel, flowKeyId } from "../core/flow";
@@ -209,7 +209,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const labels = new Map<PageId, HTMLElement>();
   const searchRows = new Map<string, HTMLElement>();
   const statusLine = h("div", { class: "hub-status" });
-  const scroll = h("div", { class: "hub-scroll" });
+  const scroll = scrollableRegion(h("div", { class: "hub-scroll" }), "Conteúdo do Hub");
   let rendering = 0;
 
   const ctx: HubContext = {

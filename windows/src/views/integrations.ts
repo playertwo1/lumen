@@ -2,7 +2,7 @@
 // IntegrationCardView and friends from IslandViewContent.swift.
 
 import { calendarDetail } from "./calendar";
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { Bridge, type GitStatus } from "../core/bridge";
@@ -418,7 +418,7 @@ function n8nDetail(task: AgentTask, onBack: () => void): HTMLElement {
       }),
     ),
     detail
-      ? h("pre", { class: "int-detail-text", text: detail })
+      ? scrollableRegion(h("pre", { class: "int-detail-text", text: detail }), task.steps[0] ?? t("Workflow"))
       : h("div", {
           class: "int-status",
           text: success ? t("Completed successfully.") : t("No error details available."),
@@ -468,8 +468,8 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
   const statusLine = h("div", { class: "int-status" }, statusDot, statusText);
   const rootLine = h("code", { class: "git-root" });
   const details = h("div", { class: "git-status-details" });
-  const files = h("div", { class: "int-rows tight git-files" });
-  const diff = h("pre", { class: "git-diff", hidden: true });
+  const files = scrollableRegion(h("div", { class: "int-rows tight git-files" }), "Arquivos alterados no Git");
+  const diff = scrollableRegion(h("pre", { class: "git-diff", hidden: true }), "Diff do Git");
   const diffNote = h("div", { class: "int-status", hidden: true });
   let statusRequest = 0;
   let diffRequest = 0;
@@ -580,7 +580,7 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
     }
   }
 
-  const card = h("div", { class: "int-card git-card" });
+  const card = scrollableRegion(h("div", { class: "int-card git-card" }), task.name);
   card.append(
     header(
       task.color,

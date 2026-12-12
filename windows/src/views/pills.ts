@@ -7,12 +7,12 @@ import { pillDefinition } from "../core/pills";
 import { createMiniBot } from "../mochi/minibots";
 
 /** A pílula de uma sessão ou integração (o par de bússola e nome); `onPick` é o clique. */
-export function buildPill(task: AgentTask, onPick: () => void): HTMLElement {
+export function buildPill(task: AgentTask, onPick: () => void): HTMLButtonElement {
   const label = task.id === "integration_claude" ? pillDefinition(task.id)!.name : task.name;
   const canvas = createMiniBot(task, 24);
   const pill = h(
-    "div",
-    { class: "pill", onclick: onPick },
+    "button",
+    { type: "button", class: "pill", onclick: onPick },
     canvas,
     h("span", { class: "lbl", text: label }),
   );

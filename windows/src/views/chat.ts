@@ -6,7 +6,7 @@
 // model name above the text field opens the picker: provider chips, then the
 // models of the chosen provider, asked for only once it is picked.
 
-import { h, svg, clear } from "./dom";
+import { h, svg, clear, scrollableRegion } from "./dom";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -283,7 +283,7 @@ export interface PromptOptions {
 export function buildPrompt(onHeightChange: () => void, options: PromptOptions = {}): ViewHost {
   const active = options.active ?? (() => State.view === "prompt");
   const chipRow = h("div", { class: "chip-row" });
-  const log = h("div", { class: "chat-log" });
+  const log = scrollableRegion(h("div", { class: "chat-log" }), "Histórico do chat");
   const input = h("input", {
     type: "text",
     class: "chat-input",
