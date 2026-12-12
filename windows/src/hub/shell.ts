@@ -270,6 +270,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     ctx.onLeave = undefined;
     current = def.id;
     activeAnchor = targetAnchor ?? null;
+    if (typeof document !== "undefined") document.title = `${def.title()} - ${PRODUCT_NAME}`;
     // The group of the shown page opens, without moving: it may have been reached from the search.
     for (const group of groups) {
       const holds = group.pages.includes(current);

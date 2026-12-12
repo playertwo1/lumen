@@ -11,7 +11,7 @@ import { CommandButtons, FlowBridge, clock, type CommandButton, type PillState }
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
-import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
+import { PRODUCT_NAME, resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
 import { livePreviewCard } from "./live-preview";
 import { listeningMascot } from "./mascot";
@@ -654,9 +654,14 @@ async function say(s: Say) {
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
+function updateTitle() {
+  document.title = `${t("Dictation")} - ${PRODUCT_NAME}`;
+}
+
 async function main() {
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
+  updateTitle();
   const status = await FlowBridge.status();
   if (status) platform = status.platform;
   state = (await FlowBridge.pillState()) ?? state;
@@ -693,6 +698,7 @@ async function main() {
   void onEvent<null>("voice-stop", () => stopSpeaking());
   void onEvent<Settings>("settings-changed", (s) => {
     setLanguage(resolveLanguage(s.language, systemLanguages()));
+    updateTitle();
     render();
   });
 }

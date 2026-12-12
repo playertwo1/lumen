@@ -28,7 +28,12 @@ import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
 import { WhatsNew } from "./whats-new/controller";
-import { onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "./i18n/i18n";
+import { PRODUCT_NAME, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t } from "./i18n/i18n";
+
+/** Keeps the Island window title in sync with the active UI language. */
+function updateTitle() {
+  document.title = `${t("Island")} - ${PRODUCT_NAME}`;
+}
 
 /** Shows the language Settings asks for ("" = the system's, when Coucou has it). */
 function applyLanguage() {
@@ -64,8 +69,12 @@ async function main() {
   // A language change redraws the island in place: the texts given as tl(…)
   // relabel themselves (views/dom.ts) and the views redraw the rest on this
   // sync. Nothing is rebuilt, so tasks, steps and the chat stay as they are.
-  onLanguageChange(() => State.notify());
+  onLanguageChange(() => {
+    updateTitle();
+    State.notify();
+  });
   applyLanguage();
+  updateTitle();
   // Rust shows the tray and its errors in the same language as the webview.
   void Bridge.setSystemLanguages(systemLanguages());
   island.applySettings();
