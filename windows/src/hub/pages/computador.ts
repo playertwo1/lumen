@@ -29,7 +29,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "computador",
       t("PC control"),
-      t("Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off."),
+      t(
+        "Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off.",
+      ),
       [],
       true,
     ),
@@ -57,47 +59,129 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function master(): HTMLElement {
     if (asking && !config.ligado) {
       return card(
-        h("div", { class: "hub-note", text: t("Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.") }),
-        h("div", { class: "av-actions" },
-          button(t("Yes, turn on"), () => void ComputadorBridge.ligar(true).then(show), "primary", true),
-          button(t("Cancel"), () => { asking = false; draw(); }, "", true)),
+        h("div", {
+          class: "hub-note",
+          // biome-ignore format: keep double quotes for i18n.test.mjs string scanner
+          text: t("Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time."),
+        }),
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Yes, turn on"),
+            () => void ComputadorBridge.ligar(true).then(show),
+            "primary",
+            true,
+          ),
+          button(
+            t("Cancel"),
+            () => {
+              asking = false;
+              draw();
+            },
+            "",
+            true,
+          ),
+        ),
       );
     }
     return card(
-      row(t("Can control this PC"), t("Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps."),
+      row(
+        t("Can control this PC"),
+        t(
+          "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
+        ),
         toggle(config.ligado, (on) => {
-          if (on) { asking = true; draw(); } else void ComputadorBridge.ligar(false).then(show);
-        })),
+          if (on) {
+            asking = true;
+            draw();
+          } else void ComputadorBridge.ligar(false).then(show);
+        }),
+      ),
     );
   }
 
   function aplicar(m: Mudanca) {
     confirmando = null;
-    void (m.tipo === "todos" ? ComputadorBridge.todosApps(m.valor) : ComputadorBridge.aprovacao(m.valor)).then(show);
+    void (
+      m.tipo === "todos"
+        ? ComputadorBridge.todosApps(m.valor)
+        : ComputadorBridge.aprovacao(m.valor)
+    ).then(show);
   }
 
   /** Pede a mudança: as que afrouxam a segurança passam por uma confirmação de uma frase. */
   function pedir(m: Mudanca) {
-    if (riscoDaMudanca(m)) { confirmando = m; draw(); } else aplicar(m);
+    if (riscoDaMudanca(m)) {
+      confirmando = m;
+      draw();
+    } else aplicar(m);
   }
 
   function accessCard(): HTMLElement {
     const risco = confirmando ? riscoDaMudanca(confirmando) : null;
     const c = card(
-      row(t("Which apps"), t("Only the apps on the list below, or any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked either way."),
-        select<"lista" | "todos">([["lista", t("Only the ones on the list")], ["todos", t("All apps")]], config.todosApps ? "todos" : "lista", (v) => pedir({ tipo: "todos", valor: v === "todos" }))),
+      row(
+        t("Which apps"),
+        t(
+          "Only the apps on the list below, or any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked either way.",
+        ),
+        select<"lista" | "todos">(
+          [
+            ["lista", t("Only the ones on the list")],
+            ["todos", t("All apps")],
+          ],
+          config.todosApps ? "todos" : "lista",
+          (v) => pedir({ tipo: "todos", valor: v === "todos" }),
+        ),
+      ),
       divider(),
-      row(t("Approval"), t("How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps."),
-        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) => pedir({ tipo: "aprovacao", valor: v }))),
+      row(
+        t("Approval"),
+        // biome-ignore format: keep double quotes for i18n.test.mjs string scanner
+        t("How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps."),
+        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) =>
+          pedir({ tipo: "aprovacao", valor: v }),
+        ),
+      ),
       divider(),
-      row(t("Hold right Shift to ask Lumen"), t("Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default."),
-        toggle(config.shiftDireito, (on) => void ComputadorBridge.shiftDireito(on).then(show))),
+      row(
+        t("Hold right Shift to ask Lumen"),
+        t(
+          "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.",
+        ),
+        toggle(
+          config.shiftDireito,
+          (on) => void ComputadorBridge.shiftDireito(on).then(show),
+        ),
+      ),
     );
     if (confirmando && risco) {
-      c.append(divider(), h("div", { class: "hub-note", role: "alert", text: risco }),
-        h("div", { class: "av-actions" },
-          button(t("Yes, allow"), () => { if (confirmando) aplicar(confirmando); }, "primary", true),
-          button(t("Cancel"), () => { confirmando = null; draw(); }, "", true)));
+      c.append(
+        divider(),
+        h("div", { class: "hub-note", role: "alert", text: risco }),
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Yes, allow"),
+            () => {
+              if (confirmando) aplicar(confirmando);
+            },
+            "primary",
+            true,
+          ),
+          button(
+            t("Cancel"),
+            () => {
+              confirmando = null;
+              draw();
+            },
+            "",
+            true,
+          ),
+        ),
+      );
     }
     return c;
   }
@@ -105,30 +189,91 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function appsCard(): HTMLElement {
     const c = card(
       h("div", { class: "av-title", text: t("Authorized apps") }),
-      h("div", { class: "hub-note", text: t("Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.") }),
+      h("div", {
+        class: "hub-note",
+        // biome-ignore format: keep double quotes for i18n.test.mjs string scanner
+        text: t("Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad."),
+      }),
     );
-    if (config.apps.length === 0) c.append(h("div", { class: "hub-note", text: t("No app authorized yet.") }));
+    if (config.apps.length === 0)
+      c.append(
+        h("div", { class: "hub-note", text: t("No app authorized yet.") }),
+      );
     for (const nome of config.apps) {
-      c.append(divider(), row(nome, null, button(t("Remove"), () => void ComputadorBridge.apps(semApp(config.apps, nome)).then(show), "danger", true)));
+      c.append(
+        divider(),
+        row(
+          nome,
+          null,
+          button(
+            t("Remove"),
+            () =>
+              void ComputadorBridge.apps(semApp(config.apps, nome)).then(show),
+            "danger",
+            true,
+          ),
+        ),
+      );
     }
-    const input = h("input", { type: "text", class: "hub-input", placeholder: t("App name"), "aria-label": t("App name"), value: typed }) as HTMLInputElement;
-    input.addEventListener("input", () => { typed = input.value; });
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: t("App name"),
+      "aria-label": t("App name"),
+      value: typed,
+    }) as HTMLInputElement;
+    input.addEventListener("input", () => {
+      typed = input.value;
+    });
     const add = () => {
       const r = comApp(config.apps, typed);
-      if ("error" in r) { message.textContent = r.error; return; }
+      if ("error" in r) {
+        message.textContent = r.error;
+        return;
+      }
       typed = "";
       void ComputadorBridge.apps(r.apps).then(show);
     };
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-    c.append(divider(), h("div", { class: "av-actions" }, input, button(t("Add"), add, "primary", true)));
-    c.append(divider(), h("div", { class: "hub-note", text: t("Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.") }));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") add();
+    });
+    c.append(
+      divider(),
+      h(
+        "div",
+        { class: "av-actions" },
+        input,
+        button(t("Add"), add, "primary", true),
+      ),
+    );
+    c.append(
+      divider(),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.",
+        ),
+      }),
+    );
     return c;
   }
 
   function draw() {
     clear(box);
-    box.append(master(), label(t("Access")), accessCard(), label(t("Agent Desktop")));
-    box.append(card(h("div", { class: "hub-note", text: agente ? textoDoAgente(agente) : t("Checking Agent Desktop…") })));
+    box.append(
+      master(),
+      label(t("Access")),
+      accessCard(),
+      label(t("Agent Desktop")),
+    );
+    box.append(
+      card(
+        h("div", {
+          class: "hub-note",
+          text: agente ? textoDoAgente(agente) : t("Checking Agent Desktop…"),
+        }),
+      ),
+    );
     box.append(label(t("Authorized apps")), appsCard());
   }
 

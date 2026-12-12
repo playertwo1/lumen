@@ -56,17 +56,45 @@ test("os dias, os fusos e as notas de ambiguidade em português", () => {
     assert.equal(agenda.mondayOf("2026-12-06"), "2026-11-30");
     assert.equal(agenda.visibleDays("week", "2026-12-08").length, 7);
     assert.deepEqual(agenda.visibleDays("day", "2026-12-08"), ["2026-12-08"]);
-    const ev = { id: "g1", source: "google", title: "Call", startMs: ms, endMs: ms + 3_600_000, allDay: false, tz: "America/New_York" };
+    const ev = {
+      id: "g1",
+      source: "google",
+      title: "Call",
+      startMs: ms,
+      endMs: ms + 3_600_000,
+      allDay: false,
+      tz: "America/New_York",
+    };
     assert.equal(agenda.whenLabel(ev), "15:00–16:00 (13:00 em New York)");
-    assert.equal(agenda.whenLabel({ ...ev, tz: "America/Sao_Paulo" }), "15:00–16:00");
+    assert.equal(
+      agenda.whenLabel({ ...ev, tz: "America/Sao_Paulo" }),
+      "15:00–16:00",
+    );
     assert.equal(agenda.whenLabel({ ...ev, allDay: true }), "Dia inteiro");
     assert.equal(agenda.eventsOfDay([ev], "2026-12-08").length, 1);
     assert.equal(agenda.eventsOfDay([ev], "2026-12-09").length, 0);
-    assert.equal(agenda.sourceNote({ id: "calcom", label: "Cal.com", state: "not_connected" }), "não conectada");
-    assert.equal(agenda.sourceNote({ id: "google", label: "Google", state: "ok" }), null);
+    assert.equal(
+      agenda.sourceNote({
+        id: "calcom",
+        label: "Cal.com",
+        state: "not_connected",
+      }),
+      "não conectada",
+    );
+    assert.equal(
+      agenda.sourceNote({ id: "google", label: "Google", state: "ok" }),
+      null,
+    );
     assert.match(agenda.ambiguityNote("semana", "date"), /Qual semana/);
-    assert.match(agenda.ambiguityNote("manha_ou_tarde", "time"), /Manhã ou tarde/);
-    assert.deepEqual(agenda.parseGuests("a@x.com, b@y.com;  c@z.com"), ["a@x.com", "b@y.com", "c@z.com"]);
+    assert.match(
+      agenda.ambiguityNote("manha_ou_tarde", "time"),
+      /Manhã ou tarde/,
+    );
+    assert.deepEqual(agenda.parseGuests("a@x.com, b@y.com;  c@z.com"), [
+      "a@x.com",
+      "b@y.com",
+      "c@z.com",
+    ]);
     assert.equal(agenda.cardReady("Reunião", "2026-12-08", "15:00"), true);
     assert.equal(agenda.cardReady("Reunião", "", "15:00"), false);
     assert.equal(agenda.createLabel([]), "Criar no Google Agenda");
@@ -77,14 +105,47 @@ test("os dias, os fusos e as notas de ambiguidade em português", () => {
 });
 
 test("os blocos do plano andam de 15 em 15 min e saem do dia útil ou se sobrepõem só no aviso", () => {
-  const plan = { windowStartMs: 1000 * 60 * 60, windowEndMs: 1000 * 60 * 60 * 5 };
-  const a = { taskId: "a", title: "A", startMs: 1000 * 60 * 60, endMs: 1000 * 60 * 90 };
-  const b = { taskId: "b", title: "B", startMs: 1000 * 60 * 90, endMs: 1000 * 60 * 120 };
+  const plan = {
+    windowStartMs: 1000 * 60 * 60,
+    windowEndMs: 1000 * 60 * 60 * 5,
+  };
+  const a = {
+    taskId: "a",
+    title: "A",
+    startMs: 1000 * 60 * 60,
+    endMs: 1000 * 60 * 90,
+  };
+  const b = {
+    taskId: "b",
+    title: "B",
+    startMs: 1000 * 60 * 90,
+    endMs: 1000 * 60 * 120,
+  };
   assert.equal(agenda.blocksFit(plan, [a, b], []), true);
-  assert.equal(agenda.blocksFit(plan, [a, agenda.shiftBlock(b, -1)], []), false, "sobrepõe o bloco vizinho");
-  assert.equal(agenda.blocksFit(plan, [agenda.shiftBlock(a, -1)], []), false, "sai antes do dia útil");
-  const ev = { id: "e", source: "google", title: "E", startMs: 1000 * 60 * 100, endMs: 1000 * 60 * 110, allDay: false, tz: null };
-  assert.equal(agenda.blocksFit(plan, [a, b], [ev]), false, "sobrepõe um evento");
+  assert.equal(
+    agenda.blocksFit(plan, [a, agenda.shiftBlock(b, -1)], []),
+    false,
+    "sobrepõe o bloco vizinho",
+  );
+  assert.equal(
+    agenda.blocksFit(plan, [agenda.shiftBlock(a, -1)], []),
+    false,
+    "sai antes do dia útil",
+  );
+  const ev = {
+    id: "e",
+    source: "google",
+    title: "E",
+    startMs: 1000 * 60 * 100,
+    endMs: 1000 * 60 * 110,
+    allDay: false,
+    tz: null,
+  };
+  assert.equal(
+    agenda.blocksFit(plan, [a, b], [ev]),
+    false,
+    "sobrepõe um evento",
+  );
 });
 
 test("a página mostra a fonte desconectada, os dias, e nada é criado só de abrir", async (t) => {
@@ -105,7 +166,17 @@ test("a página mostra a fonte desconectada, os dias, e nada é criado só de ab
           { id: "google", label: "Google Agenda", state: "ok" },
           { id: "calcom", label: "Cal.com", state: "not_connected" },
         ],
-        events: [{ id: "google:1", source: "google", title: "Dentista Sintetico", startMs: now, endMs: now + 3_600_000, allDay: false, tz: null }],
+        events: [
+          {
+            id: "google:1",
+            source: "google",
+            title: "Dentista Sintetico",
+            startMs: now,
+            endMs: now + 3_600_000,
+            allDay: false,
+            tz: null,
+          },
+        ],
       };
     }
     if (cmd === "agenda_proposals") return [proposal()];
@@ -118,8 +189,13 @@ test("a página mostra a fonte desconectada, os dias, e nada é criado só de ab
   assert.match(text, /Cal\.com: não conectada/);
   assert.match(text, /Dentista Sintetico/);
   assert.match(text, /Reunião terça 15h\?/);
-  assert.ok(!seen.some((c) => c === "agenda_create" || c === "agenda_plan_accept"), "abrir a página não cria nada");
-  assert.ok(page.find("button").some((b) => b.textContent === "Planejar o dia"));
+  assert.ok(
+    !seen.some((c) => c === "agenda_create" || c === "agenda_plan_accept"),
+    "abrir a página não cria nada",
+  );
+  assert.ok(
+    page.find("button").some((b) => b.textContent === "Planejar o dia"),
+  );
 });
 
 test("o cartão cria só no clique; data ambígua fica vazia e com convidados pede o clique de novo", async (t) => {
@@ -137,9 +213,19 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
     return undefined;
   };
   // Ambígua: sem data, o botão fica desligado e o motivo aparece.
-  const vague = proposalCard(proposal({ date: null, dateNote: "semana", complete: false, startMs: null }), () => {});
+  const vague = proposalCard(
+    proposal({
+      date: null,
+      dateNote: "semana",
+      complete: false,
+      startMs: null,
+    }),
+    () => {},
+  );
   assert.match(vague.textContent, /Qual semana/);
-  const vagueCreate = vague.find("button").find((b) => b.textContent === "Criar no Google Agenda");
+  const vagueCreate = vague
+    .find("button")
+    .find((b) => b.textContent === "Criar no Google Agenda");
   assert.equal(vagueCreate.disabled, true);
   vagueCreate.fire("click");
   await flush();
@@ -149,19 +235,29 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
   const card = proposalCard(proposal(), () => {});
   await flush();
   assert.equal(created.length, 0, "o cartão sozinho não cria");
-  const create = card.find("button").find((b) => b.textContent === "Criar no Google Agenda");
+  const create = card
+    .find("button")
+    .find((b) => b.textContent === "Criar no Google Agenda");
   assert.notEqual(create.disabled, true);
 
   // Com convidados: o botão muda e só liga depois da confirmação dos convidados.
-  const guests = card.find("input").find((i) => i.getAttribute("aria-label") === "Convidados (e-mails, opcional)");
+  const guests = card
+    .find("input")
+    .find(
+      (i) => i.getAttribute("aria-label") === "Convidados (e-mails, opcional)",
+    );
   guests.value = "ana@exemplo.test";
   guests.fire("input");
-  const invite = card.find("button").find((b) => b.textContent === "Criar e convidar 1");
+  const invite = card
+    .find("button")
+    .find((b) => b.textContent === "Criar e convidar 1");
   assert.equal(invite.disabled, true, "convidados pedem a confirmação");
   invite.fire("click");
   await flush();
   assert.equal(created.length, 0);
-  const box = card.find("input").find((i) => i.getAttribute("type") === "checkbox");
+  const box = card
+    .find("input")
+    .find((i) => i.getAttribute("type") === "checkbox");
   box.checked = true;
   box.fire("change");
   assert.notEqual(invite.disabled, true);
@@ -169,7 +265,19 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
   await flush();
   assert.equal(created.length, 1);
   assert.deepEqual(
-    { id: created[0].id, token: created[0].token, confirmed: created[0].confirmed, guestsConfirmed: created[0].guestsConfirmed, guests: created[0].guests },
-    { id: "ev-1", token: "tok-1", confirmed: true, guestsConfirmed: true, guests: ["ana@exemplo.test"] },
+    {
+      id: created[0].id,
+      token: created[0].token,
+      confirmed: created[0].confirmed,
+      guestsConfirmed: created[0].guestsConfirmed,
+      guests: created[0].guests,
+    },
+    {
+      id: "ev-1",
+      token: "tok-1",
+      confirmed: true,
+      guestsConfirmed: true,
+      guests: ["ana@exemplo.test"],
+    },
   );
 });

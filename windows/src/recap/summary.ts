@@ -58,7 +58,11 @@ export interface WeeklySummary {
   longestSessionMinutes: number;
 }
 
-export const DEFAULT_PREFS: RecapPrefs = { enabled: true, hideProjects: false, lastShownWeek: "" };
+export const DEFAULT_PREFS: RecapPrefs = {
+  enabled: true,
+  hideProjects: false,
+  lastShownWeek: "",
+};
 
 // ── Weeks (ISO 8601: Monday to Sunday, local time) ────────────────────────────
 
@@ -88,13 +92,25 @@ export function dayKey(d: Date): string {
 export const RECAP_HOUR = 8;
 
 export function shouldAutoShow(now: Date, lastShownWeek: string): boolean {
-  return now.getDay() === 1 && now.getHours() >= RECAP_HOUR && dayKey(mondayOf(now)) !== lastShownWeek;
+  return (
+    now.getDay() === 1 &&
+    now.getHours() >= RECAP_HOUR &&
+    dayKey(mondayOf(now)) !== lastShownWeek
+  );
 }
 
 // ── Aggregation ───────────────────────────────────────────────────────────────
 
 /** English names, kept in the summary; shown with `t()` (src/i18n). */
-const DAY_NAMES = [N_("Sunday"), N_("Monday"), N_("Tuesday"), N_("Wednesday"), N_("Thursday"), N_("Friday"), N_("Saturday")];
+const DAY_NAMES = [
+  N_("Sunday"),
+  N_("Monday"),
+  N_("Tuesday"),
+  N_("Wednesday"),
+  N_("Thursday"),
+  N_("Friday"),
+  N_("Saturday"),
+];
 
 /** Pill IDs → names, from PillCatalog.swift. Claude Code hooks come from any
  *  terminal here, so its pill reads "Claude Code" rather than "VS Code". */
@@ -124,11 +140,17 @@ export function agentName(id: string): string {
 }
 
 /** The most frequent key; ties go to whatever `order` ranks first. */
-function topKey<K>(counts: Map<K, number>, order: (a: K, b: K) => number): K | null {
+function topKey<K>(
+  counts: Map<K, number>,
+  order: (a: K, b: K) => number,
+): K | null {
   let best: K | null = null;
   let bestCount = 0;
   for (const [key, n] of counts) {
-    if (n > bestCount || (n === bestCount && best !== null && order(key, best) < 0)) {
+    if (
+      n > bestCount ||
+      (n === bestCount && best !== null && order(key, best) < 0)
+    ) {
       best = key;
       bestCount = n;
     }
@@ -138,7 +160,9 @@ function topKey<K>(counts: Map<K, number>, order: (a: K, b: K) => number): K | n
 
 /** Wall time covered by the turns, overlapping ones counted once. Seconds. */
 export function mergedSeconds(turns: RecapTurn[]): number {
-  const sorted = turns.filter((t) => t.end > t.start).sort((a, b) => a.start - b.start);
+  const sorted = turns
+    .filter((t) => t.end > t.start)
+    .sort((a, b) => a.start - b.start);
   let total = 0;
   let segStart = 0;
   let segEnd = -Infinity;
@@ -156,21 +180,28 @@ export function mergedSeconds(turns: RecapTurn[]): number {
 }
 
 /** The week starting at `weekStart` (a local Monday 00:00), or null when nothing ran. */
-export function summarize(history: RecapHistory, weekStart: Date): WeeklySummary | null {
+export function summarize(
+  history: RecapHistory,
+  weekStart: Date,
+): WeeklySummary | null {
   const end = addDays(weekStart, 7);
   const from = weekStart.getTime() / 1000;
   const to = end.getTime() / 1000;
   const turns = history.turns.filter((t) => t.start >= from && t.start < to);
   if (turns.length === 0) return null;
-  const decisions = history.decisions.filter((d) => d.date >= from && d.date < to);
-  const sum = (f: (t: RecapTurn) => number) => turns.reduce((n, t) => n + f(t), 0);
+  const decisions = history.decisions.filter(
+    (d) => d.date >= from && d.date < to,
+  );
+  const sum = (f: (t: RecapTurn) => number) =>
+    turns.reduce((n, t) => n + f(t), 0);
 
   const byAgent = new Map<string, number>();
   const byProject = new Map<string, number>();
   const byDay = new Map<number, number>();
   for (const t of turns) {
     byAgent.set(t.agent, (byAgent.get(t.agent) ?? 0) + 1);
-    if (t.project) byProject.set(t.project, (byProject.get(t.project) ?? 0) + 1);
+    if (t.project)
+      byProject.set(t.project, (byProject.get(t.project) ?? 0) + 1);
     const day = new Date(t.start * 1000).getDay();
     byDay.set(day, (byDay.get(day) ?? 0) + 1);
   }
@@ -191,7 +222,9 @@ export function summarize(history: RecapHistory, weekStart: Date): WeeklySummary
     linesRemoved: sum((t) => t.linesRemoved),
     commandsRun: sum((t) => t.commandsRun),
     questions: sum((t) => t.questions),
-    permissionsAllowed: decisions.filter((d) => d.decision === "allow" || d.decision === "always").length,
+    permissionsAllowed: decisions.filter(
+      (d) => d.decision === "allow" || d.decision === "always",
+    ).length,
     permissionsDenied: decisions.filter((d) => d.decision === "deny").length,
     topAgent: topAgent === null ? null : agentName(topAgent),
     topProject: topKey(byProject, byName),
@@ -216,7 +249,9 @@ export function formatCount(n: number): string {
 }
 
 /** "Sep 28 – Oct 4". */
-export function weekRangeLabel(s: Pick<WeeklySummary, "weekStart" | "weekEnd">): string {
+export function weekRangeLabel(
+  s: Pick<WeeklySummary, "weekStart" | "weekEnd">,
+): string {
   const f = (d: Date) => dayMonth(d.getMonth(), d.getDate());
   return `${f(s.weekStart)} – ${f(s.weekEnd)}`;
 }
@@ -230,17 +265,52 @@ export function weekRangeLabel(s: Pick<WeeklySummary, "weekStart" | "weekEnd">):
  */
 export function sampleHistory(monday: Date): RecapHistory {
   const at = (day: number, hour: number, minute = 0) =>
-    Math.floor(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + day, hour, minute).getTime() / 1000);
+    Math.floor(
+      new Date(
+        monday.getFullYear(),
+        monday.getMonth(),
+        monday.getDate() + day,
+        hour,
+        minute,
+      ).getTime() / 1000,
+    );
   const turn = (
-    agent: string, project: string, start: number, end: number,
-    filesChanged: number, linesAdded: number, linesRemoved: number, commandsRun: number, questions: number,
-  ): RecapTurn => ({ agent, project, start, end, filesChanged, linesAdded, linesRemoved, commandsRun, questions });
+    agent: string,
+    project: string,
+    start: number,
+    end: number,
+    filesChanged: number,
+    linesAdded: number,
+    linesRemoved: number,
+    commandsRun: number,
+    questions: number,
+  ): RecapTurn => ({
+    agent,
+    project,
+    start,
+    end,
+    filesChanged,
+    linesAdded,
+    linesRemoved,
+    commandsRun,
+    questions,
+  });
   const claude = "integration_claude";
   return {
     turns: [
       turn(claude, "coucou", at(0, 9), at(0, 11, 30), 8, 312, 87, 14, 2),
       turn(claude, "coucou", at(0, 14), at(0, 15, 45), 3, 95, 20, 5, 0),
-      turn("agent_gemini", "side-project", at(1, 10), at(1, 11), 2, 50, 10, 3, 1),
+      turn(
+        "agent_gemini",
+        "side-project",
+        at(1, 10),
+        at(1, 11),
+        2,
+        50,
+        10,
+        3,
+        1,
+      ),
       turn(claude, "coucou", at(2, 9, 30), at(2, 12), 5, 180, 60, 8, 3),
       turn(claude, "coucou", at(3, 16), at(3, 17), 1, 40, 5, 2, 0),
       turn(claude, "coucou", at(4, 8), at(4, 13), 12, 540, 130, 22, 5),

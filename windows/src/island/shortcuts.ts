@@ -9,7 +9,13 @@
 
 import { Bridge, onEvent, type OcrResult } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
-import { cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
+import {
+  cyclePill,
+  islandKeyAction,
+  navigate,
+  pillByNumber,
+  type IslandKeyAction,
+} from "../core/shortcuts";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 
@@ -47,7 +53,11 @@ function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
 }
 
 /** A global shortcut was pressed. `resume` lifts Pause, as the tray's Open does. */
-export function runGlobalShortcut(host: ShortcutHost, action: string, resume: () => void) {
+export function runGlobalShortcut(
+  host: ShortcutHost,
+  action: string,
+  resume: () => void,
+) {
   switch (action) {
     case "toggleIsland":
       if (State.mode === "expanded") {
@@ -113,7 +123,11 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
     case "jumpToTerminal": {
       const task = State.focusTask;
       if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
-      else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null);
+      else
+        void Bridge.openSession(
+          task?.sessionId ?? null,
+          task?.sessionCwd ?? null,
+        );
       if (State.mode === "expanded") host.collapse();
       break;
     }
@@ -123,7 +137,11 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
       resume();
       focusPill(
         host,
-        cyclePill(State.tasks.map((t) => t.id), State.focusTask?.id ?? null, action === "nextPill" ? 1 : -1),
+        cyclePill(
+          State.tasks.map((t) => t.id),
+          State.focusTask?.id ?? null,
+          action === "nextPill" ? 1 : -1,
+        ),
         true,
       );
       break;
@@ -180,7 +198,11 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
   const ids = State.tasks.map((t) => t.id);
   switch (action.kind) {
     case "cycle":
-      focusPill(host, cyclePill(ids, State.focusTask?.id ?? null, action.delta), false);
+      focusPill(
+        host,
+        cyclePill(ids, State.focusTask?.id ?? null, action.delta),
+        false,
+      );
       break;
     case "pill":
       focusPill(host, pillByNumber(ids, action.number), false);
@@ -188,7 +210,11 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
     case "list":
       // Only a card with a list counts its items: the GitHub lists, as on the Mac.
       if (State.view !== "overview" || State.cardItemCount <= 0) return;
-      State.cardSelection = navigate(State.cardSelection, action.delta, State.cardItemCount);
+      State.cardSelection = navigate(
+        State.cardSelection,
+        action.delta,
+        State.cardItemCount,
+      );
       State.notify();
       break;
     case "openSelection":
@@ -222,11 +248,20 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
 
 function inTextField(target: EventTarget | null): boolean {
   const el = target as { tagName?: string; isContentEditable?: boolean } | null;
-  return el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable === true;
+  return (
+    el?.tagName === "INPUT" ||
+    el?.tagName === "TEXTAREA" ||
+    el?.isContentEditable === true
+  );
 }
 
-export function registerShortcutHandlers(host: ShortcutHost, resume: () => void) {
-  void onEvent<string>("shortcut", (action) => runGlobalShortcut(host, action, resume));
+export function registerShortcutHandlers(
+  host: ShortcutHost,
+  resume: () => void,
+) {
+  void onEvent<string>("shortcut", (action) =>
+    runGlobalShortcut(host, action, resume),
+  );
   // The wardrobe shortcut comes as its own event (shortcuts.rs): it opens the
   // wardrobe (mochi/wardrobe.ts, views/wardrobe.ts), or closes it again.
   void onEvent<null>("open-wardrobe", () => {
@@ -253,25 +288,35 @@ export function registerShortcutHandlers(host: ShortcutHost, resume: () => void)
     Sound.play("error");
     host.emote("annoyed");
   });
-  void onEvent<{ appName: string; title: string; url?: string | null } | null>("window-context", (context) => {
-    if (!context) {
-      host.emote("annoyed");
-      Sound.play("error");
-      return;
-    }
-    resume();
-    State.windowContext = { appName: context.appName, title: context.title, url: context.url };
-    Sound.play("approve");
-    host.emote("happy");
-    host.alert("prompt");
-  });
+  void onEvent<{ appName: string; title: string; url?: string | null } | null>(
+    "window-context",
+    (context) => {
+      if (!context) {
+        host.emote("annoyed");
+        Sound.play("error");
+        return;
+      }
+      resume();
+      State.windowContext = {
+        appName: context.appName,
+        title: context.title,
+        url: context.url,
+      };
+      Sound.play("approve");
+      host.emote("happy");
+      host.alert("prompt");
+    },
+  );
 
   // Capture phase: the chat field stops its own key events from bubbling.
   window.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
       if (State.mode !== "expanded") return;
-      const action = islandKeyAction(e, { view: State.view, inTextField: inTextField(e.target) });
+      const action = islandKeyAction(e, {
+        view: State.view,
+        inTextField: inTextField(e.target),
+      });
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();

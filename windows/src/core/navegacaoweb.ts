@@ -29,7 +29,9 @@ export const MAX_DOMINIO = 253;
  */
 export function dominioDe(raw: string): string | null {
   let v = raw.trim();
-  if (!v || v.length > MAX_DOMINIO + 60 || /[\u0000-\u0020\u007f\\]/.test(v)) return null;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejects ASCII control characters and whitespace in domain input
+  if (!v || v.length > MAX_DOMINIO + 60 || /[\u0000-\u0020\u007f\\]/.test(v))
+    return null;
   if (v.startsWith("*.")) v = v.slice(2);
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/.exec(v);
   if (m && !/^https?$/i.test(m[1])) return null;
@@ -48,7 +50,11 @@ export function dominioDe(raw: string): string | null {
   }
   const i = autoridade.lastIndexOf(":");
   if (i >= 0) {
-    if (!/^\d{1,5}$/.test(autoridade.slice(i + 1)) || Number(autoridade.slice(i + 1)) > 65535) return null;
+    if (
+      !/^\d{1,5}$/.test(autoridade.slice(i + 1)) ||
+      Number(autoridade.slice(i + 1)) > 65535
+    )
+      return null;
     host = autoridade.slice(0, i);
   } else {
     host = autoridade;
@@ -56,21 +62,40 @@ export function dominioDe(raw: string): string | null {
   host = host.toLowerCase().replace(/\.$/, "");
   if (!host || host.length > MAX_DOMINIO) return null;
   const rotulos = host.split(".");
-  if (!rotulos.every((l) => l.length > 0 && l.length <= 63 && /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-"))) return null;
+  if (
+    !rotulos.every(
+      (l) =>
+        l.length > 0 &&
+        l.length <= 63 &&
+        /^[a-z0-9-]+$/.test(l) &&
+        !l.startsWith("-") &&
+        !l.endsWith("-"),
+    )
+  )
+    return null;
   const ultimo = rotulos[rotulos.length - 1];
   const ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(host);
   // Número disfarçado (2130706433, 0x7f.1, 127.1) nunca vale.
-  if ((/^\d+$/.test(ultimo) || /^0x[0-9a-f]+$/.test(ultimo)) && !ipv4) return null;
-  if (ipv4 && !rotulos.every((l) => Number(l) <= 255 && String(Number(l)) === l)) return null;
+  if ((/^\d+$/.test(ultimo) || /^0x[0-9a-f]+$/.test(ultimo)) && !ipv4)
+    return null;
+  if (
+    ipv4 &&
+    !rotulos.every((l) => Number(l) <= 255 && String(Number(l)) === l)
+  )
+    return null;
   return host === "localhost" || ipv4 || rotulos.length >= 2 ? host : null;
 }
 
 /** Acrescenta sem repetir. Devolve a lista nova ou o motivo da recusa. */
-export function comDominio(dominios: string[], raw: string): { dominios: string[] } | { error: string } {
+export function comDominio(
+  dominios: string[],
+  raw: string,
+): { dominios: string[] } | { error: string } {
   const d = dominioDe(raw);
   if (!d) return { error: t("Invalid domain.") };
   if (dominios.includes(d)) return { dominios };
-  if (dominios.length >= MAX_DOMINIOS) return { error: t("The domain limit was reached.") };
+  if (dominios.length >= MAX_DOMINIOS)
+    return { error: t("The domain limit was reached.") };
   return { dominios: [...dominios, d] };
 }
 
@@ -82,11 +107,18 @@ export function semDominio(dominios: string[], d: string): string[] {
 export function textoDoNavegador(a: NavegadorView): string {
   switch (a.estado) {
     case "pronto":
-      return t("Agent Browser installed (version {version}).", { version: a.versao ?? "?" });
+      return t("Agent Browser installed (version {version}).", {
+        version: a.versao ?? "?",
+      });
     case "ausente":
-      return t("Agent Browser is not installed. Nothing is tried while it is missing.");
+      return t(
+        "Agent Browser is not installed. Nothing is tried while it is missing.",
+      );
     case "incompativel":
-      return t("Agent Browser version {version} is not supported. Nothing is tried.", { version: a.versao ?? "?" });
+      return t(
+        "Agent Browser version {version} is not supported. Nothing is tried.",
+        { version: a.versao ?? "?" },
+      );
     default:
       return t("Agent Browser did not answer. Nothing is tried.");
   }
@@ -96,17 +128,21 @@ export function textoDoNavegador(a: NavegadorView): string {
 export function textoDoNavegadorDoDono(aberto: boolean): string {
   return aberto
     ? t("Your browser is open and ready for Lumen.")
-    : t("Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.");
+    : t(
+        "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.",
+      );
 }
 
 /** O comando que o dono roda uma vez (Chrome 136 em diante exige uma pasta de perfil própria para a porta). */
-export const COMANDO_DO_NAVEGADOR = '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\\Lumen\\chrome"';
+export const COMANDO_DO_NAVEGADOR =
+  '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\\Lumen\\chrome"';
 
 export const WebBridge = {
   config: () => ask<WebConfig>("web_config"),
   /** Só leitura, aceita também da ilha ("Fazer por mim"). */
   estado: () => ask<WebConfig>("web_estado"),
   ligar: (ligado: boolean) => ask<WebConfig>("web_ligar", { ligado }),
-  dominios: (dominios: string[]) => ask<WebConfig>("web_dominios", { dominios }),
+  dominios: (dominios: string[]) =>
+    ask<WebConfig>("web_dominios", { dominios }),
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),
 };

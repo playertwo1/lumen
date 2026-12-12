@@ -16,9 +16,20 @@ import {
   shortSha,
 } from "../src/core/action-cards.ts";
 
-const fixture = JSON.parse(readFileSync(new URL("../src-tauri/fixtures/ci_checks.json", import.meta.url), "utf8"));
+const fixture = JSON.parse(
+  readFileSync(
+    new URL("../src-tauri/fixtures/ci_checks.json", import.meta.url),
+    "utf8",
+  ),
+);
 const NOW = Date.UTC(2026, 11, 1, 13, 0, 0);
-const snapshot = (over = {}) => ({ source: fixture.source, fetchedAtMs: NOW, runs: fixture.runs, error: null, ...over });
+const snapshot = (over = {}) => ({
+  source: fixture.source,
+  fetchedAtMs: NOW,
+  runs: fixture.runs,
+  error: null,
+  ...over,
+});
 
 beforeEach(() => {
   calls.length = 0;
@@ -29,11 +40,18 @@ test("a fixture traz a execução verde, a falha de código e a indisponibilidad
   assert.equal(view.state, "ready");
   assert.equal(view.rows.length, 3);
   const [verde, codigo, runner] = view.rows;
-  assert.deepEqual([verde.tone, codigo.tone, runner.tone], ["ok", "bad", "warn"]);
+  assert.deepEqual(
+    [verde.tone, codigo.tone, runner.tone],
+    ["ok", "bad", "warn"],
+  );
   assert.equal(verde.label, "Passou");
   assert.match(codigo.label, /erro de código/);
   assert.match(runner.label, /runner/);
-  assert.notEqual(codigo.label, runner.label, "falha de código e de infraestrutura não se confundem");
+  assert.notEqual(
+    codigo.label,
+    runner.label,
+    "falha de código e de infraestrutura não se confundem",
+  );
 });
 
 test("cada linha mostra repositório, workflow, job, SHA curto, conclusão, hora, fonte e link", () => {
@@ -44,14 +62,20 @@ test("cada linha mostra repositório, workflow, job, SHA curto, conclusão, hora
   assert.equal(row.job, "build-and-test");
   assert.equal(row.shortSha, "a1b2c3d");
   assert.match(row.finishedLabel, /\d{2}\/\d{2}/);
-  assert.equal(row.url, "https://github.com/exemplo-org/app-demo/actions/runs/1001");
+  assert.equal(
+    row.url,
+    "https://github.com/exemplo-org/app-demo/actions/runs/1001",
+  );
   assert.equal(view.sourceLabel, "Fixture sintética");
   assert.ok(view.fetchedLabel.length > 0);
 });
 
 test("só abre link https do GitHub", () => {
   assert.equal(shortSha("a1b2c3d4e5f6"), "a1b2c3d");
-  assert.equal(safeGithubUrl("https://github.com/exemplo-org/app-demo/actions/runs/1"), "https://github.com/exemplo-org/app-demo/actions/runs/1");
+  assert.equal(
+    safeGithubUrl("https://github.com/exemplo-org/app-demo/actions/runs/1"),
+    "https://github.com/exemplo-org/app-demo/actions/runs/1",
+  );
   for (const ruim of [
     "http://github.com/a/b",
     "https://github.com.evil.example/a",
@@ -66,7 +90,10 @@ test("só abre link https do GitHub", () => {
   ]) {
     assert.equal(safeGithubUrl(ruim), null, String(ruim));
   }
-  const view = projectCiCard(snapshot({ runs: [{ ...fixture.runs[0], url: "https://evil.example/x" }] }), NOW);
+  const view = projectCiCard(
+    snapshot({ runs: [{ ...fixture.runs[0], url: "https://evil.example/x" }] }),
+    NOW,
+  );
   assert.equal(view.rows[0].url, null, "link fora do GitHub some da linha");
 });
 
@@ -74,13 +101,30 @@ test("carregando, vazio, desatualizado e falha são estados explícitos", () => 
   assert.equal(projectCiCard(undefined, NOW).state, "loading");
   assert.match(projectCiCard(undefined, NOW).message, /Carregando/);
   assert.equal(projectCiCard(snapshot({ runs: [] }), NOW).state, "empty");
-  assert.match(projectCiCard(snapshot({ runs: [] }), NOW).message, /Nenhuma execução/);
-  const velho = projectCiCard(snapshot({ fetchedAtMs: NOW - CI_STALE_AFTER_MS - 1 }), NOW);
+  assert.match(
+    projectCiCard(snapshot({ runs: [] }), NOW).message,
+    /Nenhuma execução/,
+  );
+  const velho = projectCiCard(
+    snapshot({ fetchedAtMs: NOW - CI_STALE_AFTER_MS - 1 }),
+    NOW,
+  );
   assert.equal(velho.state, "stale");
-  assert.equal(velho.rows.length, 3, "desatualizado ainda mostra o que tinha, com o aviso");
+  assert.equal(
+    velho.rows.length,
+    3,
+    "desatualizado ainda mostra o que tinha, com o aviso",
+  );
   assert.match(velho.message, /desatualizad/i);
-  assert.equal(projectCiCard(snapshot({ fetchedAtMs: NOW - CI_STALE_AFTER_MS }), NOW).state, "ready");
-  const falha = projectCiCard(snapshot({ runs: [], error: "A fixture de CI não pôde ser lida." }), NOW);
+  assert.equal(
+    projectCiCard(snapshot({ fetchedAtMs: NOW - CI_STALE_AFTER_MS }), NOW)
+      .state,
+    "ready",
+  );
+  const falha = projectCiCard(
+    snapshot({ runs: [], error: "A fixture de CI não pôde ser lida." }),
+    NOW,
+  );
   assert.equal(falha.state, "failed");
   assert.equal(falha.rows.length, 0);
   assert.equal(projectCiCard(null, NOW).state, "failed");
@@ -117,13 +161,25 @@ test("o cartão aguardando mostra alvo exato, motivo, selo Simulação e os dois
   assert.equal(v.target, "exemplo-org/app-demo@ci.yml#9001");
   assert.equal(v.reason, "Reexecutar o workflow fictício.");
   assert.equal(v.canDecide, true);
-  assert.deepEqual(v.buttons.map((b) => b.label), ["Permitir uma vez", "Negar"]);
+  assert.deepEqual(
+    v.buttons.map((b) => b.label),
+    ["Permitir uma vez", "Negar"],
+  );
   assert.match(v.stateLabel, /Aguardando/);
 });
 
 test("o selo Simulação continua depois do clique, com recibo e sem botões", () => {
-  const receipt = { outcome: "confirmed", message: "Confirmado (simulação): nada real foi alterado.", verification: "Verificação simulada.", atMs: NOW, simulation: true };
-  const v = projectActionCard(card({ state: "confirmed", decisionToken: null, receipt }), NOW);
+  const receipt = {
+    outcome: "confirmed",
+    message: "Confirmado (simulação): nada real foi alterado.",
+    verification: "Verificação simulada.",
+    atMs: NOW,
+    simulation: true,
+  };
+  const v = projectActionCard(
+    card({ state: "confirmed", decisionToken: null, receipt }),
+    NOW,
+  );
   assert.equal(v.badge, "Simulação");
   assert.equal(v.canDecide, false);
   assert.deepEqual(v.buttons, []);
@@ -133,8 +189,14 @@ test("o selo Simulação continua depois do clique, com recibo e sem botões", (
 });
 
 test("falha e indeterminado aparecem como tais, nunca como confirmado", () => {
-  const f = projectActionCard(card({ state: "failed", decisionToken: null }), NOW);
-  const i = projectActionCard(card({ state: "indeterminate", decisionToken: null }), NOW);
+  const f = projectActionCard(
+    card({ state: "failed", decisionToken: null }),
+    NOW,
+  );
+  const i = projectActionCard(
+    card({ state: "indeterminate", decisionToken: null }),
+    NOW,
+  );
   assert.match(f.stateLabel, /Falhou/);
   assert.equal(f.tone, "bad");
   assert.match(i.stateLabel, /Indeterminado/);
@@ -143,12 +205,25 @@ test("falha e indeterminado aparecem como tais, nunca como confirmado", () => {
 });
 
 test("passou do prazo ou sem token: nada para clicar", () => {
-  assert.equal(projectActionCard(card({ deadlineMs: NOW }), NOW).canDecide, false);
-  assert.equal(projectActionCard(card({ decisionToken: null }), NOW).canDecide, false);
-  const expirado = projectActionCard(card({ state: "expired", decisionToken: null }), NOW);
+  assert.equal(
+    projectActionCard(card({ deadlineMs: NOW }), NOW).canDecide,
+    false,
+  );
+  assert.equal(
+    projectActionCard(card({ decisionToken: null }), NOW).canDecide,
+    false,
+  );
+  const expirado = projectActionCard(
+    card({ state: "expired", decisionToken: null }),
+    NOW,
+  );
   assert.match(expirado.stateLabel, /Expirado/);
   assert.equal(expirado.canDecide, false);
-  assert.equal(projectActionCard(card({ state: "denied", decisionToken: null }), NOW).canDecide, false);
+  assert.equal(
+    projectActionCard(card({ state: "denied", decisionToken: null }), NOW)
+      .canDecide,
+    false,
+  );
 });
 
 // ── A página, com o Rust trocado por respostas fixas ──
@@ -174,9 +249,13 @@ async function openPage(handlers) {
   return { container, ctx, restore: () => (internals.invoke = base) };
 }
 
-const buttonsOf = (container) => container.find("BUTTON").map((b) => b.textContent);
+const buttonsOf = (container) =>
+  container.find("BUTTON").map((b) => b.textContent);
 const click = async (container, text) => {
-  container.find("BUTTON").find((b) => b.textContent === text).fire("click");
+  container
+    .find("BUTTON")
+    .find((b) => b.textContent === text)
+    .fire("click");
   await settle();
 };
 
@@ -192,13 +271,20 @@ test("a página lê a fixture, mostra o estado de falha e só abre link do GitHu
     assert.match(text, /Fonte: Fixture sintética/);
     assert.match(text, /Indisponível: runner fora do ar/);
     await click(container, "Abrir no GitHub");
-    assert.deepEqual(opened, ["https://github.com/exemplo-org/app-demo/actions/runs/1001"]);
+    assert.deepEqual(opened, [
+      "https://github.com/exemplo-org/app-demo/actions/runs/1001",
+    ]);
   } finally {
     restore();
   }
-  const falha = await openPage({ action_cards_ci: () => new Error("A fixture de CI não pôde ser lida.") });
+  const falha = await openPage({
+    action_cards_ci: () => new Error("A fixture de CI não pôde ser lida."),
+  });
   try {
-    assert.match(falha.container.textContent, /A fixture de CI não pôde ser lida\./);
+    assert.match(
+      falha.container.textContent,
+      /A fixture de CI não pôde ser lida\./,
+    );
     assert.ok(buttonsOf(falha.container).includes("Tentar de novo"));
   } finally {
     falha.restore();
@@ -215,33 +301,60 @@ test("propor, permitir uma vez e ver o recibo; o clique manda o token e o alvo q
       return card({
         state: "confirmed",
         decisionToken: null,
-        receipt: { outcome: "confirmed", message: "Confirmado (simulação): nada real foi alterado.", verification: "Verificação simulada.", atMs: Date.now(), simulation: true },
+        receipt: {
+          outcome: "confirmed",
+          message: "Confirmado (simulação): nada real foi alterado.",
+          verification: "Verificação simulada.",
+          atMs: Date.now(),
+          simulation: true,
+        },
       });
     },
   });
   try {
     assert.match(container.textContent, /Nenhuma execução de CI/);
-    assert.ok(!buttonsOf(container).includes("Permitir uma vez"), "sem cartão, sem botão de decisão");
+    assert.ok(
+      !buttonsOf(container).includes("Permitir uma vez"),
+      "sem cartão, sem botão de decisão",
+    );
     await click(container, "Propor ação simulada");
     assert.match(container.textContent, /Simulação/);
     assert.match(container.textContent, /exemplo-org\/app-demo@ci\.yml#9001/);
-    assert.deepEqual(buttonsOf(container).filter((b) => /Permitir|Negar/.test(b)), ["Permitir uma vez", "Negar"]);
+    assert.deepEqual(
+      buttonsOf(container).filter((b) => /Permitir|Negar/.test(b)),
+      ["Permitir uma vez", "Negar"],
+    );
     await click(container, "Permitir uma vez");
-    assert.deepEqual(decisions, [{ cardId: "ac_1", token: "tok", decision: "allow", seenTarget: "exemplo-org/app-demo@ci.yml#9001" }]);
+    assert.deepEqual(decisions, [
+      {
+        cardId: "ac_1",
+        token: "tok",
+        decision: "allow",
+        seenTarget: "exemplo-org/app-demo@ci.yml#9001",
+      },
+    ]);
     assert.match(container.textContent, /Recibo/);
     assert.match(container.textContent, /Confirmado \(simulação\)/);
-    assert.match(container.textContent, /Simulação/, "o selo continua depois do clique");
-    assert.ok(!buttonsOf(container).includes("Permitir uma vez"), "decidido: sem botões");
+    assert.match(
+      container.textContent,
+      /Simulação/,
+      "o selo continua depois do clique",
+    );
+    assert.ok(
+      !buttonsOf(container).includes("Permitir uma vez"),
+      "decidido: sem botões",
+    );
   } finally {
     restore();
   }
 });
 
 test("sair da página com o cartão aguardando cancela, e o erro do Rust aparece como erro", async () => {
-  const { container, ctx, restore } = await openPage({
+  const { container, restore } = await openPage({
     action_cards_ci: () => snapshot({ runs: [] }),
     action_cards_demo_propose: () => card({ deadlineMs: Date.now() + 60_000 }),
-    action_cards_decide: () => new Error("Este cartão já foi decidido. Nada foi feito de novo."),
+    action_cards_decide: () =>
+      new Error("Este cartão já foi decidido. Nada foi feito de novo."),
     action_cards_get: () => card({ state: "denied", decisionToken: null }),
   });
   try {
@@ -262,7 +375,10 @@ test("sair da página com o cartão aguardando cancela, e o erro do Rust aparece
     calls.length = 0;
     again.ctx.onLeave();
     await settle();
-    assert.deepEqual(sent("action_cards_decide").map((a) => a.decision), ["cancel"]);
+    assert.deepEqual(
+      sent("action_cards_decide").map((a) => a.decision),
+      ["cancel"],
+    );
   } finally {
     again.restore();
   }

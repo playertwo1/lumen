@@ -32,7 +32,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "avisos",
       t("Notices"),
-      t("What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click."),
+      t(
+        "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.",
+      ),
       [],
       true,
     ),
@@ -59,61 +61,138 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
   function noticeCard(a: Aviso): HTMLElement {
     const actions = h("div", { class: "av-actions" });
-    if (a.kind === "waiting") actions.append(button(t("Open the board"), () => ctx.navigate("kanban"), "primary", true));
-    if (a.kind === "suggestion" && a.sub === "agenda") actions.append(button(t("Open the Agenda"), () => ctx.navigate("agenda"), "primary", true));
-    actions.append(button(t("Dismiss"), () => void AvisosBridge.dismiss(a.id).then(show), "", true));
-    const card = h("div", { class: "av-card", "data-kind": a.kind }, h("div", { class: "av-title", text: avisoTitle(a) }));
+    if (a.kind === "waiting")
+      actions.append(
+        button(
+          t("Open the board"),
+          () => ctx.navigate("kanban"),
+          "primary",
+          true,
+        ),
+      );
+    if (a.kind === "suggestion" && a.sub === "agenda")
+      actions.append(
+        button(
+          t("Open the Agenda"),
+          () => ctx.navigate("agenda"),
+          "primary",
+          true,
+        ),
+      );
+    actions.append(
+      button(
+        t("Dismiss"),
+        () => void AvisosBridge.dismiss(a.id).then(show),
+        "",
+        true,
+      ),
+    );
+    const card = h(
+      "div",
+      { class: "av-card", "data-kind": a.kind },
+      h("div", { class: "av-title", text: avisoTitle(a) }),
+    );
     if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
     card.append(h("div", { class: "hub-note", text: avisoNote(a) }), actions);
     return card;
   }
 
   function promiseCard(p: PromiseCard): HTMLElement {
-    const date = h("input", { type: "date", class: "hub-input", value: p.date ?? "", "aria-label": t("Date") }) as HTMLInputElement;
+    const date = h("input", {
+      type: "date",
+      class: "hub-input",
+      value: p.date ?? "",
+      "aria-label": t("Date"),
+    }) as HTMLInputElement;
     const actions = h("div", { class: "av-actions" });
     actions.append(
       date,
-      button(t("Save date"), () => {
-        if (date.value) void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
-      }, "", true),
-      button(t("Done"), () => void AvisosBridge.closePromise(p.id, true).then(show), "primary", true),
-      button(t("Dismiss"), () => void AvisosBridge.closePromise(p.id, false).then(show), "", true),
+      button(
+        t("Save date"),
+        () => {
+          if (date.value)
+            void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
+        },
+        "",
+        true,
+      ),
+      button(
+        t("Done"),
+        () => void AvisosBridge.closePromise(p.id, true).then(show),
+        "primary",
+        true,
+      ),
+      button(
+        t("Dismiss"),
+        () => void AvisosBridge.closePromise(p.id, false).then(show),
+        "",
+        true,
+      ),
       button(t("Make it a task"), () => openDraft(), "", true),
     );
     const draftSlot = h("div");
-    const card = h("div", { class: "av-card", "data-state": p.state },
-      h("div", { class: "av-title", text: p.name ? t("You promised {name}", { name: p.name }) : t("You made a promise") }),
+    const card = h(
+      "div",
+      { class: "av-card", "data-state": p.state },
+      h("div", {
+        class: "av-title",
+        text: p.name
+          ? t("You promised {name}", { name: p.name })
+          : t("You made a promise"),
+      }),
       h("div", { class: "hub-note", text: promiseWhen(p) }),
     );
-    for (const m of p.context) card.append(h("div", { class: "av-context", text: m.text }));
-    card.append(h("div", { class: "av-quote", text: p.said }), actions, draftSlot);
+    for (const m of p.context)
+      card.append(h("div", { class: "av-context", text: m.text }));
+    card.append(
+      h("div", { class: "av-quote", text: p.said }),
+      actions,
+      draftSlot,
+    );
 
     // J10.4: o cartão de proposta, ali mesmo. Só o clique em "Confirm task" grava.
     function openDraft() {
       if (draftSlot.childNodes.length > 0) return;
       const draft = promiseTaskDraft(p);
-      const title = h("input", { type: "text", class: "hub-input", value: draft.title, "aria-label": t("Task title") }) as HTMLInputElement;
-      const day = h("input", { type: "date", class: "hub-input", value: draft.date ?? "", "aria-label": t("Date") }) as HTMLInputElement;
+      const title = h("input", {
+        type: "text",
+        class: "hub-input",
+        value: draft.title,
+        "aria-label": t("Task title"),
+      }) as HTMLInputElement;
+      const day = h("input", {
+        type: "date",
+        class: "hub-input",
+        value: draft.date ?? "",
+        "aria-label": t("Date"),
+      }) as HTMLInputElement;
       title.value = draft.title;
       day.value = draft.date ?? "";
       const status = h("div", { class: "hub-note" });
-      const confirm = button(t("Confirm task"), () => {
-        const text = title.value.trim();
-        if (!text) {
-          status.textContent = t("Write the task title first.");
-          return;
-        }
-        confirm.disabled = true;
-        TasksBridge.confirmProposal({ text, due_date: day.value || null })
-          .then(() => {
-            clear(draftSlot);
-            draftSlot.append(h("div", { class: "hub-note", text: t("Task saved.") }));
-          })
-          .catch(() => {
-            confirm.disabled = false;
-            status.textContent = t("The task was not saved.");
-          });
-      }, "primary", true);
+      const confirm = button(
+        t("Confirm task"),
+        () => {
+          const text = title.value.trim();
+          if (!text) {
+            status.textContent = t("Write the task title first.");
+            return;
+          }
+          confirm.disabled = true;
+          TasksBridge.confirmProposal({ text, due_date: day.value || null })
+            .then(() => {
+              clear(draftSlot);
+              draftSlot.append(
+                h("div", { class: "hub-note", text: t("Task saved.") }),
+              );
+            })
+            .catch(() => {
+              confirm.disabled = false;
+              status.textContent = t("The task was not saved.");
+            });
+        },
+        "primary",
+        true,
+      );
       const cancel = button(t("Cancel"), () => clear(draftSlot), "", true);
       draftSlot.append(
         h("div", { class: "av-title", text: t("Task proposal") }),
@@ -129,32 +208,75 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   function drawSettings(v: AvisosView) {
     clear(settingsBox);
     const quiet = (id: "start" | "end") => {
-      const select = h("select", { class: "hub-input", "aria-label": id === "start" ? t("Quiet from") : t("Quiet until") }) as HTMLSelectElement;
-      const range = id === "start" ? Array.from({ length: 24 }, (_, i) => i + 1) : Array.from({ length: 24 }, (_, i) => i);
-      for (const hour of range) select.append(h("option", { value: String(hour), text: hourLabel(hour) }));
+      const select = h("select", {
+        class: "hub-input",
+        "aria-label": id === "start" ? t("Quiet from") : t("Quiet until"),
+      }) as HTMLSelectElement;
+      const range =
+        id === "start"
+          ? Array.from({ length: 24 }, (_, i) => i + 1)
+          : Array.from({ length: 24 }, (_, i) => i);
+      for (const hour of range)
+        select.append(
+          h("option", { value: String(hour), text: hourLabel(hour) }),
+        );
       select.value = String(id === "start" ? v.quietStart : v.quietEnd);
       return select;
     };
     const start = quiet("start");
     const end = quiet("end");
-    const apply = () => void AvisosBridge.setQuiet(Number(start.value), Number(end.value)).then(show);
+    const apply = () =>
+      void AvisosBridge.setQuiet(Number(start.value), Number(end.value)).then(
+        show,
+      );
     start.addEventListener("change", apply);
     end.addEventListener("change", apply);
     settingsBox.append(
       h("div", { class: "av-title", text: t("Quiet hours") }),
-      h("div", { class: "hub-note", text: t("Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.", { count: String(v.groupHours) }) }),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.",
+          { count: String(v.groupHours) },
+        ),
+      }),
       h("div", { class: "av-actions" }, start, end),
     );
     const limits = h("div", { class: "av-limits" });
     for (const c of v.chats) {
-      const input = h("input", { type: "number", class: "hub-input", min: String(MIN_HOURS), max: String(MAX_HOURS), value: String(c.hours), "aria-label": c.name }) as HTMLInputElement;
-      input.addEventListener("change", () => void AvisosBridge.setLimit(c.chatId, clampHours(Number(input.value))).then(show));
-      limits.append(h("label", { class: "av-limit" }, h("span", { text: c.name }), input));
+      const input = h("input", {
+        type: "number",
+        class: "hub-input",
+        min: String(MIN_HOURS),
+        max: String(MAX_HOURS),
+        value: String(c.hours),
+        "aria-label": c.name,
+      }) as HTMLInputElement;
+      input.addEventListener(
+        "change",
+        () =>
+          void AvisosBridge.setLimit(
+            c.chatId,
+            clampHours(Number(input.value)),
+          ).then(show),
+      );
+      limits.append(
+        h("label", { class: "av-limit" }, h("span", { text: c.name }), input),
+      );
     }
     if (v.chats.length > 0) {
       settingsBox.append(
-        h("div", { class: "av-title", text: t("Waiting limit per conversation") }),
-        h("div", { class: "hub-note", text: t("A conversation without your reply becomes a notice after this many hours. The default is {hours}.", { hours: hoursLabel(v.defaultHours) }) }),
+        h("div", {
+          class: "av-title",
+          text: t("Waiting limit per conversation"),
+        }),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "A conversation without your reply becomes a notice after this many hours. The default is {hours}.",
+            { hours: hoursLabel(v.defaultHours) },
+          ),
+        }),
         limits,
       );
     }
@@ -162,16 +284,32 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
   function draw() {
     if (!view) return;
-    brain.textContent = view.brain === "noQuota" ? t("Both subscriptions are under 10%: Lumen stopped analysing.") : view.isQuiet ? t("Quiet hours now: notices wait.") : "";
+    brain.textContent =
+      view.brain === "noQuota"
+        ? t("Both subscriptions are under 10%: Lumen stopped analysing.")
+        : view.isQuiet
+          ? t("Quiet hours now: notices wait.")
+          : "";
     brain.hidden = brain.textContent === "";
     clear(noticesBox);
     noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
-    if (view.avisos.length === 0) noticesBox.append(h("div", { class: "hub-note", text: t("No notices right now.") }));
+    if (view.avisos.length === 0)
+      noticesBox.append(
+        h("div", { class: "hub-note", text: t("No notices right now.") }),
+      );
     for (const a of view.avisos) noticesBox.append(noticeCard(a));
     clear(promisesBox);
     const promises = openPromises(view.promises);
-    promisesBox.append(h("div", { class: "av-title", text: t("Your promises") }));
-    if (promises.length === 0) promisesBox.append(h("div", { class: "hub-note", text: t("No promises found in your conversations.") }));
+    promisesBox.append(
+      h("div", { class: "av-title", text: t("Your promises") }),
+    );
+    if (promises.length === 0)
+      promisesBox.append(
+        h("div", {
+          class: "hub-note",
+          text: t("No promises found in your conversations."),
+        }),
+      );
     for (const p of promises) promisesBox.append(promiseCard(p));
     drawSettings(view);
   }

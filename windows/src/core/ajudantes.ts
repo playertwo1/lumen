@@ -18,9 +18,21 @@ export type AjudanteId = "revisor" | "triagem" | "consertaCi";
 export type AjudantesResult<T> = AskResult<T>;
 
 export const AJUDANTES: { id: AjudanteId; nome: string; nota: string }[] = [
-  { id: "revisor", nome: N_("PR reviewer"), nota: N_("Reviews each new PR, in the PR's language.") },
-  { id: "triagem", nome: N_("Issue triage"), nota: N_("Says what a new issue is missing or whether it is a duplicate.") },
-  { id: "consertaCi", nome: N_("CI fixer"), nota: N_("When CI on main fails, leaves a draft PR with the fix.") },
+  {
+    id: "revisor",
+    nome: N_("PR reviewer"),
+    nota: N_("Reviews each new PR, in the PR's language."),
+  },
+  {
+    id: "triagem",
+    nome: N_("Issue triage"),
+    nota: N_("Says what a new issue is missing or whether it is a duplicate."),
+  },
+  {
+    id: "consertaCi",
+    nome: N_("CI fixer"),
+    nota: N_("When CI on main fails, leaves a draft PR with the fix."),
+  },
 ];
 
 export const MAX_REPOS = 30;
@@ -28,13 +40,24 @@ export const MAX_REPOS = 30;
 /** `dono/repositório`, o mesmo formato que o Rust aceita (o Rust revalida). */
 export function repoError(raw: string): string | null {
   const parts = raw.trim().split("/");
-  const ok = (p: string) => /^[A-Za-z0-9._-]{1,100}$/.test(p) && !p.startsWith("-") && p !== "." && p !== "..";
-  if (parts.length !== 2 || !ok(parts[0]) || !ok(parts[1])) return t("Use the owner/repository format.");
+  const ok = (p: string) =>
+    /^[A-Za-z0-9._-]{1,100}$/.test(p) &&
+    !p.startsWith("-") &&
+    p !== "." &&
+    p !== "..";
+  if (parts.length !== 2 || !ok(parts[0]) || !ok(parts[1]))
+    return t("Use the owner/repository format.");
   return null;
 }
 
 export function semAjudante(repo: string): RepoConfig {
-  return { repo, revisor: false, triagem: false, consertaCi: false, autonomo: false };
+  return {
+    repo,
+    revisor: false,
+    triagem: false,
+    consertaCi: false,
+    autonomo: false,
+  };
 }
 
 export function algumLigado(c: RepoConfig): boolean {
@@ -42,7 +65,11 @@ export function algumLigado(c: RepoConfig): boolean {
 }
 
 /** Muda um ajudante; o Autônomo cai junto quando o último ajudante é desligado (o Rust faz o mesmo). */
-export function comAjudante(c: RepoConfig, id: AjudanteId, on: boolean): RepoConfig {
+export function comAjudante(
+  c: RepoConfig,
+  id: AjudanteId,
+  on: boolean,
+): RepoConfig {
   const next = { ...c, [id]: on };
   return algumLigado(next) ? next : { ...next, autonomo: false };
 }
@@ -68,7 +95,10 @@ export interface PastasView {
 export const ERRO_PASTA = N_("Pick a folder from the list.");
 
 export function pastaDe(v: PastasView, repo: string): string {
-  return v.associacoes.find((a) => a.repo.toLowerCase() === repo.toLowerCase())?.pasta ?? "";
+  return (
+    v.associacoes.find((a) => a.repo.toLowerCase() === repo.toLowerCase())
+      ?.pasta ?? ""
+  );
 }
 
 /** O revisor, a triagem e o conserta CI precisam da cópia local (a worktree nasce dela). */
@@ -84,7 +114,16 @@ export function nomeDaPasta(pasta: string): string {
 
 // ── As propostas dos ajudantes (cartões; o dono publica com um clique) ──
 
-export type EstadoDoCartao = "proposed" | "awaiting" | "allowed" | "denied" | "expired" | "executing" | "confirmed" | "failed" | "indeterminate";
+export type EstadoDoCartao =
+  | "proposed"
+  | "awaiting"
+  | "allowed"
+  | "denied"
+  | "expired"
+  | "executing"
+  | "confirmed"
+  | "failed"
+  | "indeterminate";
 
 export interface Proposta {
   id: string;
@@ -105,7 +144,13 @@ export interface Proposta {
   estado: EstadoDoCartao;
   criadoMs: number;
   prazoMs: number;
-  recibo: { desfecho: EstadoDoCartao; mensagem: string; emMs: number; publicado: boolean; link: string | null } | null;
+  recibo: {
+    desfecho: EstadoDoCartao;
+    mensagem: string;
+    emMs: number;
+    publicado: boolean;
+    link: string | null;
+  } | null;
 }
 
 /** O rótulo do cartão: `dono/repo #7`; o conserta CI não tem número. Texto, nunca HTML. */
@@ -120,7 +165,11 @@ export function tipoDaProposta(p: Proposta): string {
 
 /** O cartão pode ser publicado com um clique? Só comentário que espera o dono; o PR em rascunho do conserta CI tem o botão próprio (`podeAbrirPrRascunho`). */
 export function podePublicar(p: Proposta): boolean {
-  return p.estado === "awaiting" && p.acaoId !== "pr_rascunho" && p.corpo.trim() !== "";
+  return (
+    p.estado === "awaiting" &&
+    p.acaoId !== "pr_rascunho" &&
+    p.corpo.trim() !== ""
+  );
 }
 
 /** O botão "Abrir PR em rascunho": só no cartão do conserta CI que espera o dono e tem mudanças enviáveis. O clique de risco alto vem na ilha, toda vez. */
@@ -130,7 +179,8 @@ export function podeAbrirPrRascunho(p: Proposta): boolean {
 
 /** O que o cartão diz sobre onde ele está. */
 export function situacaoDaProposta(p: Proposta): string {
-  if (p.estado === "awaiting") return t("Waiting for you. Nothing was published.");
+  if (p.estado === "awaiting")
+    return t("Waiting for you. Nothing was published.");
   if (p.estado === "executing") return t("Publishing...");
   if (p.recibo) return p.recibo.mensagem;
   return t("Nothing was published.");
@@ -147,19 +197,27 @@ export const ERROS_DE_PUBLICACAO = [
   N_("This proposal cannot open a draft PR."),
   N_("Open the Lumen island and turn off the pause to open a draft PR."),
   N_("A draft PR is already being opened."),
-  N_("The repository, the commit or the token changed or cannot be used; nothing was created."),
-  N_("The branch already exists on GitHub; nothing was created or overwritten."),
+  N_(
+    "The repository, the commit or the token changed or cannot be used; nothing was created.",
+  ),
+  N_(
+    "The branch already exists on GitHub; nothing was created or overwritten.",
+  ),
   N_("Could not read GitHub; nothing was created."),
-  N_("Draft PR not opened: confirmation missing or declined; nothing was created."),
+  N_(
+    "Draft PR not opened: confirmation missing or declined; nothing was created.",
+  ),
   N_("Review the repository, the branch and the title; nothing was created."),
 ];
 
 export const AjudantesBridge = {
   listar: () => ask<RepoConfig[]>("ajudantes_listar"),
-  gravar: (config: RepoConfig) => ask<RepoConfig[]>("ajudantes_gravar", { config }),
+  gravar: (config: RepoConfig) =>
+    ask<RepoConfig[]>("ajudantes_gravar", { config }),
   remover: (repo: string) => ask<RepoConfig[]>("ajudantes_remover", { repo }),
   pastas: () => ask<PastasView>("ajudantes_pastas"),
-  associar: (repo: string, pasta: string | null) => ask<PastasView>("ajudantes_associar", { repo, pasta }),
+  associar: (repo: string, pasta: string | null) =>
+    ask<PastasView>("ajudantes_associar", { repo, pasta }),
   propostas: () => ask<Proposta[]>("ajudantes_propostas"),
   descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
   publicar: (id: string) => ask<Proposta[]>("ajudantes_publicar", { id }),

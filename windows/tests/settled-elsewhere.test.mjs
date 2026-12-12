@@ -69,7 +69,13 @@ test("a hang-up for another request leaves the card alone", () => {
 
 test("the very tool call running means it was allowed in the terminal", () => {
   ask("r1");
-  hook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({
+    hook_event_name: "PostToolUse",
+    session_id: "s1",
+    cwd: "C:\\p\\proj",
+    tool_name: "Bash",
+    tool_input: { command: "npm test" },
+  });
   assert.equal(State.pendingApproval, null);
   // The relay may still be waiting: it is released.
   assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }]);
@@ -77,25 +83,94 @@ test("the very tool call running means it was allowed in the terminal", () => {
 
 test("another call's result (a subagent alongside) or another session's never counts", () => {
   ask("r1");
-  hook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Read", tool_input: { file_path: "a.ts" } });
-  hook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "ls" } });
-  hook({ hook_event_name: "PostToolUse", session_id: "s2", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "npm test" } });
-  hook({ hook_event_name: "PreToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({
+    hook_event_name: "PostToolUse",
+    session_id: "s1",
+    cwd: "C:\\p\\proj",
+    tool_name: "Read",
+    tool_input: { file_path: "a.ts" },
+  });
+  hook({
+    hook_event_name: "PostToolUse",
+    session_id: "s1",
+    cwd: "C:\\p\\proj",
+    tool_name: "Bash",
+    tool_input: { command: "ls" },
+  });
+  hook({
+    hook_event_name: "PostToolUse",
+    session_id: "s2",
+    cwd: "C:\\p\\proj",
+    tool_name: "Bash",
+    tool_input: { command: "npm test" },
+  });
+  hook({
+    hook_event_name: "PreToolUse",
+    session_id: "s1",
+    cwd: "C:\\p\\proj",
+    tool_name: "Bash",
+    tool_input: { command: "npm test" },
+  });
   assert.equal(State.pendingApproval?.requestId, "r1");
   assert.deepEqual(sent("approval_decline"), []);
 });
 
 test("settledElsewhere: the turn ending, or the same call's result or failure", () => {
-  const pending = { requestId: "r", sessionId: "s", pillId: CLAUDE, tool: "Bash", command: "Bash · rm -rf build" };
+  const pending = {
+    requestId: "r",
+    sessionId: "s",
+    pillId: CLAUDE,
+    tool: "Bash",
+    command: "Bash · rm -rf build",
+  };
   const input = { command: "rm -rf build" };
-  for (const name of ["Stop", "StopFailure", "UserPromptSubmit", "SessionEnd", "Interrupt"]) {
-    assert.ok(settledElsewhere(pending, name, CLAUDE, "s", undefined, undefined), name);
+  for (const name of [
+    "Stop",
+    "StopFailure",
+    "UserPromptSubmit",
+    "SessionEnd",
+    "Interrupt",
+  ]) {
+    assert.ok(
+      settledElsewhere(pending, name, CLAUDE, "s", undefined, undefined),
+      name,
+    );
   }
-  assert.ok(settledElsewhere(pending, "PostToolUse", CLAUDE, "s", "Bash", input));
-  assert.ok(settledElsewhere(pending, "PostToolUseFailure", CLAUDE, "s", "Bash", input));
-  assert.ok(!settledElsewhere(pending, "PostToolUse", CLAUDE, "s", "Bash", { command: "ls" }));
-  assert.ok(!settledElsewhere(pending, "PreToolUse", CLAUDE, "s", "Bash", input));
-  assert.ok(!settledElsewhere(pending, "Notification", CLAUDE, "s", undefined, undefined));
-  assert.ok(!settledElsewhere(pending, "Stop", "agent_codex", "s", undefined, undefined));
-  assert.ok(!settledElsewhere(pending, "Stop", CLAUDE, "other", undefined, undefined));
+  assert.ok(
+    settledElsewhere(pending, "PostToolUse", CLAUDE, "s", "Bash", input),
+  );
+  assert.ok(
+    settledElsewhere(pending, "PostToolUseFailure", CLAUDE, "s", "Bash", input),
+  );
+  assert.ok(
+    !settledElsewhere(pending, "PostToolUse", CLAUDE, "s", "Bash", {
+      command: "ls",
+    }),
+  );
+  assert.ok(
+    !settledElsewhere(pending, "PreToolUse", CLAUDE, "s", "Bash", input),
+  );
+  assert.ok(
+    !settledElsewhere(
+      pending,
+      "Notification",
+      CLAUDE,
+      "s",
+      undefined,
+      undefined,
+    ),
+  );
+  assert.ok(
+    !settledElsewhere(
+      pending,
+      "Stop",
+      "agent_codex",
+      "s",
+      undefined,
+      undefined,
+    ),
+  );
+  assert.ok(
+    !settledElsewhere(pending, "Stop", CLAUDE, "other", undefined, undefined),
+  );
 });

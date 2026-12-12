@@ -18,9 +18,21 @@ test("the hint about the copied link is there but hidden until the link is copie
 });
 
 test("copying the link shows the hint and keeps it after the button text goes back", () => {
-  const src = readFileSync(new URL("../src/settings/phone.ts", import.meta.url), "utf8");
-  const click = src.slice(src.indexOf('copy.addEventListener("click"'), src.indexOf("const repair"));
-  assert.ok(click.includes("copied.hidden = false"), "the hint is shown by the click");
-  assert.ok(!click.includes("copied.hidden = true"), "and not hidden again by the timer");
+  const src = readFileSync(
+    new URL("../src/settings/phone.ts", import.meta.url),
+    "utf8",
+  );
+  const click = src.slice(
+    src.indexOf('copy.addEventListener("click"'),
+    src.indexOf("const repair"),
+  );
+  assert.ok(
+    click.includes("copied.hidden = false"),
+    "the hint is shown by the click",
+  );
+  assert.ok(
+    !click.includes("copied.hidden = true"),
+    "and not hidden again by the timer",
+  );
   assert.match(src, /\n\s*copied,\r?\n/, "it sits right under the link");
 });

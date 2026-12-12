@@ -2,7 +2,10 @@
 
 import { Msg, onLanguageChange } from "../i18n/i18n";
 
-type Attrs = Record<string, string | number | boolean | EventListener | Msg | undefined>;
+type Attrs = Record<
+  string,
+  string | number | boolean | EventListener | Msg | undefined
+>;
 type Child = Node | string | Msg | null | undefined | false;
 
 // ── Text that follows the language ────────────────────────────────────────────
@@ -26,7 +29,8 @@ const bindings = new Set<Binding>();
 let sincePrune = 0;
 
 function read(node: Node, attr: string): string | null {
-  if (attr === "text") return node.nodeType === 3 ? (node as Text).data : node.textContent;
+  if (attr === "text")
+    return node.nodeType === 3 ? (node as Text).data : node.textContent;
   return (node as Element).getAttribute(attr);
 }
 

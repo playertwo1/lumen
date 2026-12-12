@@ -11,7 +11,8 @@ export function projectCatalog(catalog, keep = WINDOWS_LANGUAGES) {
   const out = { ...catalog, strings: {} };
   for (const [key, entry] of Object.entries(catalog.strings)) {
     const kept = {};
-    for (const lang of Object.keys(entry)) if (keep.includes(lang)) kept[lang] = entry[lang];
+    for (const lang of Object.keys(entry))
+      if (keep.includes(lang)) kept[lang] = entry[lang];
     out.strings[key] = kept;
   }
   return out;

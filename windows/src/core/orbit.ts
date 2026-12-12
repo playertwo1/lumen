@@ -63,8 +63,13 @@ export function connected(board: OrbitBoard | null): boolean {
 /** A frase sobre o estado do Orbit, ou `null` quando está tudo bem. */
 export function orbitNote(board: OrbitBoard | null): string | null {
   if (!board || board.state === "ok") return null;
-  if (board.state === "notConfigured") return t("Orbit not connected. Choose the Orbit folder to see your work pendencies here.");
-  return t("Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.");
+  if (board.state === "notConfigured")
+    return t(
+      "Orbit not connected. Choose the Orbit folder to see your work pendencies here.",
+    );
+  return t(
+    "Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.",
+  );
 }
 
 /** A data `aaaa-mm-dd` como `dd/mm`. */
@@ -77,7 +82,9 @@ export function shortDate(iso: string | null): string {
 export function dueLabel(card: OrbitCard): string {
   const date = shortDate(card.dueOn);
   if (!date) return "";
-  return t("Due {date}", { date: card.dueTime ? `${date} ${card.dueTime}` : date });
+  return t("Due {date}", {
+    date: card.dueTime ? `${date} ${card.dueTime}` : date,
+  });
 }
 
 /** "Atrasada" quando o prazo passou. */
@@ -89,18 +96,27 @@ export function overdueLabel(card: OrbitCard): string {
 export function stateLine(card: OrbitCard): string {
   if (card.done) return t("{title}, already done", { title: card.title });
   const date = shortDate(card.dueOn);
-  return date ? t("{title}, due {date}", { title: card.title, date }) : t("{title}, no due date", { title: card.title });
+  return date
+    ? t("{title}, due {date}", { title: card.title, date })
+    : t("{title}, no due date", { title: card.title });
 }
 
 /** A frase de um conflito (J5.4): nada foi gravado e o dono vê o estado atual. */
 export function conflictNote(current: OrbitCard | null): string {
   return current
-    ? t("This item changed in Orbit. Nothing was written. It is now: {state}", { state: stateLine(current) })
-    : t("This item changed in Orbit and is no longer on the board. Nothing was written.");
+    ? t("This item changed in Orbit. Nothing was written. It is now: {state}", {
+        state: stateLine(current),
+      })
+    : t(
+        "This item changed in Orbit and is no longer on the board. Nothing was written.",
+      );
 }
 
 /** Os cartões do Orbit de uma coluna. */
-export function inColumn(cards: OrbitCard[], column: KanbanColumn): OrbitCard[] {
+export function inColumn(
+  cards: OrbitCard[],
+  column: KanbanColumn,
+): OrbitCard[] {
   return cards.filter((c) => c.column === column);
 }
 
@@ -110,8 +126,18 @@ export function canComplete(card: OrbitCard): boolean {
 }
 
 /** O formulário de nova pendência está pronto para enviar? A conferência de verdade é do Rust. */
-export function canCreate(form: { clientId: string; action: string; dueOn: string; dueTime: string }): boolean {
-  if (!form.clientId.trim() || !form.action.trim() || form.action.trim().length > 500) return false;
+export function canCreate(form: {
+  clientId: string;
+  action: string;
+  dueOn: string;
+  dueTime: string;
+}): boolean {
+  if (
+    !form.clientId.trim() ||
+    !form.action.trim() ||
+    form.action.trim().length > 500
+  )
+    return false;
   if (form.dueTime && !form.dueOn) return false;
   return true;
 }
@@ -128,9 +154,16 @@ export const OrbitBridge = {
   /** Clientes pelo nome, para o formulário. Só leitura. */
   clients: (query: string) => ask<OrbitClient[]>("orbit_clients", { query }),
   /** "Concluir": o Rust pede o clique da M1 (primeira vez, com "sempre permitir") e grava pelo MCP. */
-  complete: (card: OrbitCard) => ask<OrbitActionResult>("orbit_complete", { id: card.id, token: card.moveToken }),
+  complete: (card: OrbitCard) =>
+    ask<OrbitActionResult>("orbit_complete", {
+      id: card.id,
+      token: card.moveToken,
+    }),
   /** "Criar no Orbit": o mesmo clique da M1. */
-  create: (token: string, form: { clientId: string; action: string; dueOn: string; dueTime: string }) =>
+  create: (
+    token: string,
+    form: { clientId: string; action: string; dueOn: string; dueTime: string },
+  ) =>
     ask<OrbitActionResult>("orbit_create", {
       token,
       clientId: form.clientId,

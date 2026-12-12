@@ -6,27 +6,64 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import { State } from "../src/core/state.ts";
-import { NO_UPDATE, checkFeedback, headerLine, isBusy, mayOffer, percent } from "../src/core/update.ts";
+import {
+  NO_UPDATE,
+  checkFeedback,
+  headerLine,
+  isBusy,
+  mayOffer,
+  percent,
+} from "../src/core/update.ts";
 import { Updates } from "../src/island/update.ts";
 
-const free = { paused: false, pending: false, mode: "hidden", view: "overview" };
+const free = {
+  paused: false,
+  pending: false,
+  mode: "hidden",
+  view: "overview",
+};
 
 test("the question and an announcement come only when the island is free", () => {
   for (const offer of ["ask", "announce"]) {
     assert.equal(mayOffer(offer, free), true);
     assert.equal(mayOffer(offer, { ...free, mode: "compact" }), true);
-    assert.equal(mayOffer(offer, { ...free, mode: "expanded", view: "update" }), true);
-    assert.equal(mayOffer(offer, { ...free, mode: "expanded", view: "prompt" }), false, `${offer} over the chat`);
-    assert.equal(mayOffer(offer, { ...free, mode: "expanded", view: "overview" }), false);
-    assert.equal(mayOffer(offer, { ...free, pending: true }), false, `${offer} over an approval`);
+    assert.equal(
+      mayOffer(offer, { ...free, mode: "expanded", view: "update" }),
+      true,
+    );
+    assert.equal(
+      mayOffer(offer, { ...free, mode: "expanded", view: "prompt" }),
+      false,
+      `${offer} over the chat`,
+    );
+    assert.equal(
+      mayOffer(offer, { ...free, mode: "expanded", view: "overview" }),
+      false,
+    );
+    assert.equal(
+      mayOffer(offer, { ...free, pending: true }),
+      false,
+      `${offer} over an approval`,
+    );
     assert.equal(mayOffer(offer, { ...free, paused: true }), false);
   }
 });
 
 test("the card asked for (tray, Settings) opens over any view but never over an approval", () => {
-  assert.equal(mayOffer("show", { ...free, mode: "expanded", view: "prompt" }), true);
+  assert.equal(
+    mayOffer("show", { ...free, mode: "expanded", view: "prompt" }),
+    true,
+  );
   assert.equal(mayOffer("show", { ...free, paused: true }), true);
-  assert.equal(mayOffer("show", { ...free, mode: "expanded", view: "question", pending: true }), false);
+  assert.equal(
+    mayOffer("show", {
+      ...free,
+      mode: "expanded",
+      view: "question",
+      pending: true,
+    }),
+    false,
+  );
 });
 
 test("progress, the header line and the busy phases", () => {
@@ -35,7 +72,10 @@ test("progress, the header line and the busy phases", () => {
   assert.equal(percent(1.7), 100);
   assert.equal(percent(-1), 0);
   assert.equal(percent(Number.NaN), 0);
-  assert.equal(headerLine("WhatsApp in one click", "You have 0.5.0"), "WhatsApp in one click  ·  You have 0.5.0");
+  assert.equal(
+    headerLine("WhatsApp in one click", "You have 0.5.0"),
+    "WhatsApp in one click  ·  You have 0.5.0",
+  );
   assert.equal(headerLine(null, "You have 0.5.0"), "You have 0.5.0");
   assert.equal(headerLine("  ", "You have 0.5.0"), "You have 0.5.0");
   assert.equal(isBusy({ kind: "downloading", fraction: 0.1 }), true);
@@ -52,7 +92,11 @@ const OUT = {
   ...NO_UPDATE,
   consent: true,
   current: "0.5.0",
-  latest: { version: "0.6.0", headline: "Flow dictation", pageUrl: "https://github.com/Louis-CFM/coucou/releases/tag/windows-v0.6.0" },
+  latest: {
+    version: "0.6.0",
+    headline: "Flow dictation",
+    pageUrl: "https://github.com/Louis-CFM/coucou/releases/tag/windows-v0.6.0",
+  },
   canInstall: true,
 };
 let shown;
@@ -96,7 +140,12 @@ test("the question opens the card once Rust offers it, and says it was shown", (
 });
 
 test("nothing opens over a waiting permission, and nothing is marked shown", () => {
-  State.pendingApproval = { requestId: "r1", tool: "Bash", command: "ls", pillId: "integration_claude" };
+  State.pendingApproval = {
+    requestId: "r1",
+    tool: "Bash",
+    command: "ls",
+    pillId: "integration_claude",
+  };
   emit("update-status", OUT);
   emit("update-offer", "ask");
   emit("update-offer", "announce");
@@ -143,10 +192,23 @@ test("the tray's Update Coucou to X… opens the card without marking anything",
 
 test("Check now says up to date, the rate-limit sentence with its time, or that GitHub is out of reach", () => {
   const say = (k) => k;
-  assert.equal(checkFeedback({ check: "upToDate" }, say), "Coucou is up to date");
-  assert.equal(checkFeedback({ check: "unreachable", checkMessage: "ignored" }, say), "Couldn't reach GitHub");
-  const message = "O GitHub limitou as consultas deste computador. Tente de novo depois das 17:22.";
-  assert.equal(checkFeedback({ check: "rateLimited", checkMessage: message }, say), message);
-  assert.equal(checkFeedback({ check: "rateLimited", checkMessage: null }, say), "GitHub limited this computer's checks.");
+  assert.equal(
+    checkFeedback({ check: "upToDate" }, say),
+    "Coucou is up to date",
+  );
+  assert.equal(
+    checkFeedback({ check: "unreachable", checkMessage: "ignored" }, say),
+    "Couldn't reach GitHub",
+  );
+  const message =
+    "O GitHub limitou as consultas deste computador. Tente de novo depois das 17:22.";
+  assert.equal(
+    checkFeedback({ check: "rateLimited", checkMessage: message }, say),
+    message,
+  );
+  assert.equal(
+    checkFeedback({ check: "rateLimited", checkMessage: null }, say),
+    "GitHub limited this computer's checks.",
+  );
   assert.equal(checkFeedback({ check: "none" }, say), "");
 });

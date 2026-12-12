@@ -12,9 +12,15 @@ import {
 } from "../core/backup";
 
 export function backupRows(): HTMLElement[] {
-  const make = h("button", { text: "Fazer backup das configurações" }) as HTMLButtonElement;
-  const restore = h("button", { text: "Restaurar backup…" }) as HTMLButtonElement;
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:8px;min-width:0" });
+  const make = h("button", {
+    text: "Fazer backup das configurações",
+  }) as HTMLButtonElement;
+  const restore = h("button", {
+    text: "Restaurar backup…",
+  }) as HTMLButtonElement;
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:8px;min-width:0",
+  });
 
   let busy = false;
   const lock = (on: boolean) => {
@@ -25,7 +31,13 @@ export function backupRows(): HTMLElement[] {
 
   function say(kind: "ok" | "err" | "warn", text: string) {
     clear(body);
-    body.append(h("div", { class: `notice ${kind}`, role: kind === "err" ? "alert" : "status", text }));
+    body.append(
+      h("div", {
+        class: `notice ${kind}`,
+        role: kind === "err" ? "alert" : "status",
+        text,
+      }),
+    );
   }
 
   async function doMake() {
@@ -42,14 +54,37 @@ export function backupRows(): HTMLElement[] {
     const view = previewView(p);
     clear(body);
     body.append(h("div", { text: view.header }));
-    body.append(h("ul", { style: "margin:0;padding-left:18px" }, ...view.lines.map((l) => h("li", { text: l }))));
-    if (view.note) body.append(h("div", { class: "notice warn", text: view.note }));
+    body.append(
+      h(
+        "ul",
+        { style: "margin:0;padding-left:18px" },
+        ...view.lines.map((l) => h("li", { text: l })),
+      ),
+    );
+    if (view.note)
+      body.append(h("div", { class: "notice warn", text: view.note }));
     const row = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
     if (view.canRestore) {
-      body.append(h("div", { class: "hint", text: "Antes de gravar, o Lumen guarda uma cópia datada do que há agora." }));
-      row.append(h("button", { class: "primary", text: "Restaurar", onclick: () => void doRestore() }));
+      body.append(
+        h("div", {
+          class: "hint",
+          text: "Antes de gravar, o Lumen guarda uma cópia datada do que há agora.",
+        }),
+      );
+      row.append(
+        h("button", {
+          class: "primary",
+          text: "Restaurar",
+          onclick: () => void doRestore(),
+        }),
+      );
     }
-    row.append(h("button", { text: view.canRestore ? "Desistir" : "Fechar", onclick: () => void doCancel() }));
+    row.append(
+      h("button", {
+        text: view.canRestore ? "Desistir" : "Fechar",
+        onclick: () => void doCancel(),
+      }),
+    );
     body.append(row);
   }
 
@@ -75,7 +110,13 @@ export function backupRows(): HTMLElement[] {
     lock(false);
     if (!r.ok) return say("err", r.error);
     clear(body);
-    body.append(h("div", { class: "notice ok", role: "status", text: restoredLine(r.value) }));
+    body.append(
+      h("div", {
+        class: "notice ok",
+        role: "status",
+        text: restoredLine(r.value),
+      }),
+    );
   }
 
   make.addEventListener("click", () => void doMake());
@@ -83,8 +124,16 @@ export function backupRows(): HTMLElement[] {
 
   return [
     h("div", { class: "row" }, h("label", { text: "Backup" }), make, restore),
-    h("div", { class: "row" }, h("label", {}), h("div", { style: "display:flex;flex-direction:column;gap:2px" },
-      ...NOT_INCLUDED.map((line) => h("span", { class: "hint", text: line })))),
+    h(
+      "div",
+      { class: "row" },
+      h("label", {}),
+      h(
+        "div",
+        { style: "display:flex;flex-direction:column;gap:2px" },
+        ...NOT_INCLUDED.map((line) => h("span", { class: "hint", text: line })),
+      ),
+    ),
     h("div", { class: "row" }, h("label", {}), body),
   ];
 }

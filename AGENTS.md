@@ -74,11 +74,12 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 
 | Mudança | Comando |
 |---|---|
-| TypeScript e testes Windows | em `windows/`: `npx tsc --noEmit` e `npm test` |
+| TypeScript, lint, formato e testes Windows | em `windows/`: `npm run lint`, `npm run format:check`, `npx tsc --noEmit` e `npm test` |
 | UI e build | em `windows/`: `npm run build` |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
-| Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
+| Relay (`android/relay/`) | em `android/relay/`: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` e `npm run vectors` |
+| Relay (`relay/`) | em `relay/`: `npm run lint`, `npm run format:check` e `npm run typecheck` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 

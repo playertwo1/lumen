@@ -29,15 +29,28 @@ setLanguage("pt-BR");
 
 const esquemaAudio = {
   type: "object",
-  properties: { acao: { type: "string", enum: ["ler", "definir_volume", "silenciar", "reativar_som"] }, nivel: { type: "integer", minimum: 0, maximum: 100 } },
+  properties: {
+    acao: {
+      type: "string",
+      enum: ["ler", "definir_volume", "silenciar", "reativar_som"],
+    },
+    nivel: { type: "integer", minimum: 0, maximum: 100 },
+  },
   required: ["acao"],
 };
 const esquemaApps = {
   type: "object",
-  properties: { acao: { type: "string", enum: ["listar", "abrir"] }, nome: { type: "string", minLength: 1, maxLength: 64 } },
+  properties: {
+    acao: { type: "string", enum: ["listar", "abrir"] },
+    nome: { type: "string", minLength: 1, maxLength: 64 },
+  },
   required: ["acao"],
 };
-const esquemaBrilho = { type: "object", properties: { nivel: { type: "integer", minimum: 0, maximum: 100 } }, required: ["nivel"] };
+const esquemaBrilho = {
+  type: "object",
+  properties: { nivel: { type: "integer", minimum: 0, maximum: 100 } },
+  required: ["nivel"],
+};
 const vazio = { type: "object", properties: {} };
 const ferramentas = [
   { id: "apps", descricao: "d", risco: "low", esquema: esquemaApps },
@@ -61,7 +74,9 @@ const rascunho = (extra = {}) => ({
 });
 
 test("os cliques geram o mesmo payload que o JSON equivalente", () => {
-  const json = rotinas.lerPassos('apps {"acao":"abrir","nome":"Outlook"}\naudio {"acao":"definir_volume","nivel":30}');
+  const json = rotinas.lerPassos(
+    'apps {"acao":"abrir","nome":"Outlook"}\naudio {"acao":"definir_volume","nivel":30}',
+  );
   assert.ok(json.ok);
   const entrada = c.montarEntrada(rascunho(), ferramentas);
   assert.deepEqual(entrada, {
@@ -71,22 +86,45 @@ test("os cliques geram o mesmo payload que o JSON equivalente", () => {
     horario: { hora: 8, minuto: 0, ate: null },
     vigia: null,
   });
-  assert.equal(JSON.stringify(entrada.passos), JSON.stringify(json.passos), "mesma ordem de chaves, mesma impressão");
+  assert.equal(
+    JSON.stringify(entrada.passos),
+    JSON.stringify(json.passos),
+    "mesma ordem de chaves, mesma impressão",
+  );
 });
 
 test("argumentos que a ação não usa ficam de fora do payload", () => {
-  const d = rascunho({ passos: [{ ferramenta: "audio", argumentos: { acao: "silenciar", nivel: 77 } }] });
-  assert.deepEqual(c.montarEntrada(d, ferramentas).passos, [{ ferramenta: "audio", argumentos: { acao: "silenciar" } }]);
+  const d = rascunho({
+    passos: [
+      { ferramenta: "audio", argumentos: { acao: "silenciar", nivel: 77 } },
+    ],
+  });
+  assert.deepEqual(c.montarEntrada(d, ferramentas).passos, [
+    { ferramenta: "audio", argumentos: { acao: "silenciar" } },
+  ]);
 });
 
 test("a agenda: todo dia, dias da semana, uma vez, vigia e só quando pedir", () => {
   assert.deepEqual(c.horarioDe(rascunho()), { hora: 8, minuto: 0, ate: null });
-  assert.deepEqual(c.horarioDe(rascunho({ quando: "dia", ate: "2026-12-31" })), { hora: 8, minuto: 0, ate: "2026-12-31" });
-  assert.deepEqual(c.horarioDe(rascunho({ quando: "semana", dias: [4, 0, 2], hora: "18:30" })), { hora: 18, minuto: 30, ate: null, dias: [0, 2, 4] });
-  assert.deepEqual(c.horarioDe(rascunho({ quando: "uma_vez", data: "2026-12-20" })), { hora: 8, minuto: 0, ate: null, em: "2026-12-20" });
+  assert.deepEqual(
+    c.horarioDe(rascunho({ quando: "dia", ate: "2026-12-31" })),
+    { hora: 8, minuto: 0, ate: "2026-12-31" },
+  );
+  assert.deepEqual(
+    c.horarioDe(rascunho({ quando: "semana", dias: [4, 0, 2], hora: "18:30" })),
+    { hora: 18, minuto: 30, ate: null, dias: [0, 2, 4] },
+  );
+  assert.deepEqual(
+    c.horarioDe(rascunho({ quando: "uma_vez", data: "2026-12-20" })),
+    { hora: 8, minuto: 0, ate: null, em: "2026-12-20" },
+  );
   assert.equal(c.horarioDe(rascunho({ quando: "vigia", vigia: "v1" })), null);
   assert.equal(c.horarioDe(rascunho({ quando: "nenhum" })), null);
-  assert.equal(c.montarEntrada(rascunho({ quando: "vigia", vigia: "v1" }), ferramentas).vigia, "v1");
+  assert.equal(
+    c.montarEntrada(rascunho({ quando: "vigia", vigia: "v1" }), ferramentas)
+      .vigia,
+    "v1",
+  );
   // Trocar de "quando" limpa o que só valia para o anterior.
   let d = c.escolherQuando(rascunho({ quando: "vigia", vigia: "v1" }), "dia");
   assert.equal(d.vigia, "");
@@ -103,15 +141,45 @@ test("validar o rascunho antes de enviar", () => {
   assert.match(v(rascunho({ quando: "semana", dias: [] })), /dia da semana/);
   assert.match(v(rascunho({ quando: "uma_vez", data: "" })), /data/);
   assert.match(v(rascunho({ quando: "vigia", vigia: "" })), /vigia/);
-  assert.match(v(rascunho({ passos: [{ ferramenta: "apps", argumentos: { acao: "abrir", nome: " " } }] })), /Nome do aplicativo/);
-  assert.match(v(rascunho({ passos: [{ ferramenta: "fantasma", argumentos: {} }] })), /não está disponível/);
+  assert.match(
+    v(
+      rascunho({
+        passos: [
+          { ferramenta: "apps", argumentos: { acao: "abrir", nome: " " } },
+        ],
+      }),
+    ),
+    /Nome do aplicativo/,
+  );
+  assert.match(
+    v(rascunho({ passos: [{ ferramenta: "fantasma", argumentos: {} }] })),
+    /não está disponível/,
+  );
 });
 
 test("a prévia diz quando e o que faz", () => {
-  assert.equal(c.previa(rascunho()), "Todo dia às 08:00: abrir Outlook, volume em 30%");
-  assert.equal(c.previa(rascunho({ quando: "semana", dias: [0, 2, 4] })), "Seg, qua e sex às 08:00: abrir Outlook, volume em 30%");
-  assert.equal(c.previa(rascunho({ quando: "uma_vez", data: "2026-12-20", passos: [{ ferramenta: "desligar", argumentos: {} }] })), "Uma vez, em 20/12/2026 às 08:00: desligar o computador");
-  assert.equal(c.previa(rascunho({ quando: "nenhum", passos: [] })), "Só quando você pedir: nenhum passo ainda");
+  assert.equal(
+    c.previa(rascunho()),
+    "Todo dia às 08:00: abrir Outlook, volume em 30%",
+  );
+  assert.equal(
+    c.previa(rascunho({ quando: "semana", dias: [0, 2, 4] })),
+    "Seg, qua e sex às 08:00: abrir Outlook, volume em 30%",
+  );
+  assert.equal(
+    c.previa(
+      rascunho({
+        quando: "uma_vez",
+        data: "2026-12-20",
+        passos: [{ ferramenta: "desligar", argumentos: {} }],
+      }),
+    ),
+    "Uma vez, em 20/12/2026 às 08:00: desligar o computador",
+  );
+  assert.equal(
+    c.previa(rascunho({ quando: "nenhum", passos: [] })),
+    "Só quando você pedir: nenhum passo ainda",
+  );
 });
 
 test("reordenar e remover passos", () => {
@@ -126,14 +194,46 @@ test("reordenar e remover passos", () => {
 
 test("o formulário nasce do schema: slider, opções, texto, interruptor", () => {
   const audio = c.camposDe("audio", esquemaAudio);
-  assert.deepEqual(audio.map((x) => [x.chave, x.tipo]), [["acao", "opcoes"], ["nivel", "slider"]]);
-  assert.deepEqual(audio[0].opcoes.map((o) => o[0]), ["definir_volume", "silenciar", "reativar_som"], "leitura não é passo de rotina");
-  assert.deepEqual(c.camposVisiveis("audio", esquemaAudio, { acao: "silenciar" }).map((x) => x.chave), ["acao"]);
-  assert.equal(c.camposDe("apps", esquemaApps).find((x) => x.chave === "nome").tipo, "texto");
-  const generico = c.camposDe("outra", { properties: { ligado: { type: "boolean" }, x: { type: "integer", minimum: 1, maximum: 9 } }, required: ["ligado"] });
-  assert.deepEqual(generico.map((x) => x.tipo), ["interruptor", "numero"]);
-  assert.deepEqual(c.argumentosIniciais("audio", esquemaAudio), { acao: "definir_volume", nivel: 30 });
-  assert.deepEqual(c.argumentosIniciais("brilho", esquemaBrilho), { nivel: 50 });
+  assert.deepEqual(
+    audio.map((x) => [x.chave, x.tipo]),
+    [
+      ["acao", "opcoes"],
+      ["nivel", "slider"],
+    ],
+  );
+  assert.deepEqual(
+    audio[0].opcoes.map((o) => o[0]),
+    ["definir_volume", "silenciar", "reativar_som"],
+    "leitura não é passo de rotina",
+  );
+  assert.deepEqual(
+    c
+      .camposVisiveis("audio", esquemaAudio, { acao: "silenciar" })
+      .map((x) => x.chave),
+    ["acao"],
+  );
+  assert.equal(
+    c.camposDe("apps", esquemaApps).find((x) => x.chave === "nome").tipo,
+    "texto",
+  );
+  const generico = c.camposDe("outra", {
+    properties: {
+      ligado: { type: "boolean" },
+      x: { type: "integer", minimum: 1, maximum: 9 },
+    },
+    required: ["ligado"],
+  });
+  assert.deepEqual(
+    generico.map((x) => x.tipo),
+    ["interruptor", "numero"],
+  );
+  assert.deepEqual(c.argumentosIniciais("audio", esquemaAudio), {
+    acao: "definir_volume",
+    nivel: 30,
+  });
+  assert.deepEqual(c.argumentosIniciais("brilho", esquemaBrilho), {
+    nivel: 50,
+  });
   assert.deepEqual(c.lerNumeros("3, 5;x 7"), [3, 5, 7]);
 });
 
@@ -155,23 +255,58 @@ test("os modelos preenchem o construtor e só usam ferramentas que existem", () 
     { ferramenta: "brilho", argumentos: { nivel: 40 } },
   ]);
   const fim = c.aplicarModelo(modelos.find((m) => m.id === "fim-do-dia"));
-  assert.equal(c.previa(fim), "Seg, ter, qua, qui e sex às 18:00: silenciar o som, bloquear a tela");
+  assert.equal(
+    c.previa(fim),
+    "Seg, ter, qua, qui e sex às 18:00: silenciar o som, bloquear a tela",
+  );
   // Sem a ferramenta no registro, o modelo some.
-  const sem = c.modelosDisponiveis(ferramentas.filter((f) => f.id !== "brilho"));
+  const sem = c.modelosDisponiveis(
+    ferramentas.filter((f) => f.id !== "brilho"),
+  );
   assert.ok(!sem.some((m) => m.id === "modo-foco"));
   assert.ok(MODELOS_TODOS_VALIDOS(c.MODELOS));
 });
 
 function MODELOS_TODOS_VALIDOS(lista) {
-  return lista.every((m) => c.validarRascunho(c.aplicarModelo(m), [...ferramentas, { id: "midia", risco: "low", esquema: { type: "object", properties: { acao: { type: "string", enum: ["tocar", "pausar"] } }, required: ["acao"] } }], 20) === null);
+  return lista.every(
+    (m) =>
+      c.validarRascunho(
+        c.aplicarModelo(m),
+        [
+          ...ferramentas,
+          {
+            id: "midia",
+            risco: "low",
+            esquema: {
+              type: "object",
+              properties: {
+                acao: { type: "string", enum: ["tocar", "pausar"] },
+              },
+              required: ["acao"],
+            },
+          },
+        ],
+        20,
+      ) === null,
+  );
 }
 
 const rotinaSalva = (extra = {}) => ({
   id: "r1",
   nome: "manhã",
   passos: [
-    { ferramenta: "apps", descricao: "d", risco: "low", argumentos: { acao: "abrir", nome: "Outlook" } },
-    { ferramenta: "audio", descricao: "d", risco: "low", argumentos: { acao: "definir_volume", nivel: 30 } },
+    {
+      ferramenta: "apps",
+      descricao: "d",
+      risco: "low",
+      argumentos: { acao: "abrir", nome: "Outlook" },
+    },
+    {
+      ferramenta: "audio",
+      descricao: "d",
+      risco: "low",
+      argumentos: { acao: "definir_volume", nivel: 30 },
+    },
   ],
   horario: { hora: 8, minuto: 0, ate: null, dias: [0, 2] },
   vigia: null,
@@ -188,23 +323,55 @@ test("editar abre a rotina salva e muda o payload (a impressão do Rust muda, vo
   assert.equal(d.quando, "semana");
   assert.deepEqual(d.dias, [0, 2]);
   const igual = c.montarEntrada(d, ferramentas);
-  assert.deepEqual(igual, { id: "r1", nome: "manhã", passos: salva.passos.map((p) => ({ ferramenta: p.ferramenta, argumentos: p.argumentos })), horario: { hora: 8, minuto: 0, ate: null, dias: [0, 2] }, vigia: null });
+  assert.deepEqual(igual, {
+    id: "r1",
+    nome: "manhã",
+    passos: salva.passos.map((p) => ({
+      ferramenta: p.ferramenta,
+      argumentos: p.argumentos,
+    })),
+    horario: { hora: 8, minuto: 0, ate: null, dias: [0, 2] },
+    vigia: null,
+  });
   const editada = c.montarEntrada({ ...d, hora: "09:15" }, ferramentas);
   assert.notDeepEqual(editada.horario, igual.horario);
-  assert.deepEqual(c.rascunhoDe(rotinaSalva({ horario: { hora: 8, minuto: 0, em: "2026-12-20" } })).data, "2026-12-20");
-  assert.equal(c.rascunhoDe(rotinaSalva({ horario: null, vigia: "v9" })).quando, "vigia");
+  assert.deepEqual(
+    c.rascunhoDe(
+      rotinaSalva({ horario: { hora: 8, minuto: 0, em: "2026-12-20" } }),
+    ).data,
+    "2026-12-20",
+  );
+  assert.equal(
+    c.rascunhoDe(rotinaSalva({ horario: null, vigia: "v9" })).quando,
+    "vigia",
+  );
   assert.equal(c.rascunhoDe(rotinaSalva({ horario: null })).quando, "nenhum");
 });
 
 test("os rótulos de agenda do cartão entendem dias da semana e uma vez", () => {
-  assert.equal(rotinas.horarioLabel({ hora: 18, minuto: 0, dias: [0, 4] }), "seg, sex às 18:00");
-  assert.equal(rotinas.horarioLabel({ hora: 8, minuto: 5, em: "2026-12-20" }), "Uma vez, em 20/12/2026 às 08:05");
+  assert.equal(
+    rotinas.horarioLabel({ hora: 18, minuto: 0, dias: [0, 4] }),
+    "seg, sex às 18:00",
+  );
+  assert.equal(
+    rotinas.horarioLabel({ hora: 8, minuto: 5, em: "2026-12-20" }),
+    "Uma vez, em 20/12/2026 às 08:05",
+  );
 });
 
-const view = (extra = {}) => ({ rotinas: [rotinaSalva({ aprovada: false })], propostas: [], ferramentas, maxPassos: 20, maxNome: 40, vigias: [], ...extra });
+const view = (extra = {}) => ({
+  rotinas: [rotinaSalva({ aprovada: false })],
+  propostas: [],
+  ferramentas,
+  maxPassos: 20,
+  maxNome: 40,
+  vigias: [],
+  ...extra,
+});
 
 test("a página: sem editor de JSON, cartão com passos legíveis, Aprovar e Avançado", async () => {
-  internals.invoke = async (cmd) => (cmd.startsWith("plugin:") ? undefined : view());
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:") ? undefined : view();
   const page = root();
   await rotinasPage(page, makeCtx());
   await flush();
@@ -228,25 +395,54 @@ test("a página: editar e salvar manda a rotina com o mesmo conteúdo; modelo pr
   const page = root();
   await rotinasPage(page, makeCtx());
   await flush();
-  page.find("button").find((b) => b.textContent === "Editar").fire("click");
-  assert.match(page.textContent, /Seg e qua às 08:00: abrir Outlook, volume em 30%/);
-  page.find("button").find((b) => b.textContent === "Salvar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Editar")
+    .fire("click");
+  assert.match(
+    page.textContent,
+    /Seg e qua às 08:00: abrir Outlook, volume em 30%/,
+  );
+  page
+    .find("button")
+    .find((b) => b.textContent === "Salvar")
+    .fire("click");
   await flush();
-  assert.deepEqual(calls.at(-1), ["rotinas_salvar", { entrada: c.montarEntrada(c.rascunhoDe(rotinaSalva()), ferramentas) }]);
+  assert.deepEqual(calls.at(-1), [
+    "rotinas_salvar",
+    { entrada: c.montarEntrada(c.rascunhoDe(rotinaSalva()), ferramentas) },
+  ]);
   // Nova rotina por modelo: preenche, não salva sozinho.
   const antes = calls.length;
-  page.find("button").find((b) => b.textContent === "Nova rotina").fire("click");
-  page.find("button").find((b) => b.textContent === "Modo foco").fire("click");
-  assert.match(page.textContent, /Só quando você pedir: volume em 20%, brilho em 40%/);
+  page
+    .find("button")
+    .find((b) => b.textContent === "Nova rotina")
+    .fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Modo foco")
+    .fire("click");
+  assert.match(
+    page.textContent,
+    /Só quando você pedir: volume em 20%, brilho em 40%/,
+  );
   assert.equal(calls.length, antes, "escolher modelo não chama o backend");
   // O passo de risco alto mostra o selo, lido do registro.
-  page.find("button").find((b) => b.textContent === "+ Adicionar passo").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "+ Adicionar passo")
+    .fire("click");
   assert.match(page.textContent, /pede clique na hora/);
-  assert.ok(page.find("button").some((b) => b.textContent.includes("Testar conexão")));
+  assert.ok(
+    page.find("button").some((b) => b.textContent.includes("Testar conexão")),
+  );
   internals.invoke = originalInvoke;
 });
 
 test("não há timer no construtor (D10: 0 % de CPU)", () => {
-  const src = readFileSync(new URL("../src/core/rotinas-construtor.ts", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("../src/core/rotinas-construtor.ts", import.meta.url),
+    "utf8",
+  );
   assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/);
 });

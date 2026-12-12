@@ -17,18 +17,32 @@ proto.prepend = function (...nodes) {
   this.replaceChildren(...nodes, ...before);
 };
 proto.querySelectorAll = function (selector) {
-  const tags = selector.split(",").map(tag => tag.trim().toUpperCase());
-  return [...this.walk()].filter(el => tags.includes(el.tagName));
+  const tags = selector.split(",").map((tag) => tag.trim().toUpperCase());
+  return [...this.walk()].filter((el) => tags.includes(el.tagName));
 };
 const querySelector = proto.querySelector;
 proto.querySelector = function (selector) {
-  return selector.startsWith(".") ? querySelector.call(this, selector) : this.find(selector)[0] ?? null;
+  return selector.startsWith(".")
+    ? querySelector.call(this, selector)
+    : (this.find(selector)[0] ?? null);
 };
 const { dictationPage } = await import("../src/hub/pages/dictation.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const originalInvoke = internals.invoke;
-const button = (page, name) => page.find("button").find(b => b.textContent === name || b.getAttribute("aria-label") === name);
-const entry = (id, text) => ({ id, text, date: Date.now(), app: null, words: 2, seconds: 1 });
+const button = (page, name) =>
+  page
+    .find("button")
+    .find(
+      (b) => b.textContent === name || b.getAttribute("aria-label") === name,
+    );
+const entry = (id, text) => ({
+  id,
+  text,
+  date: Date.now(),
+  app: null,
+  words: 2,
+  seconds: 1,
+});
 
 async function fixture(t, render) {
   calls.length = 0;
@@ -43,18 +57,33 @@ async function fixture(t, render) {
   const status = {
     prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
     models: { parakeet: { state: "ready" }, downloadMb: 700 },
-    mics: [], keys: "ok", platform: "windows",
+    mics: [],
+    keys: "ok",
+    platform: "windows",
   };
-  const ctx = { hero: root, status, refresh: async () => status, setPrefs: async change => change(status.prefs) };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
   await render(page, ctx);
   t.after(() => ctx.onLeave?.());
   await flush();
-  return { page, status, write: fn => { write = fn; } };
+  return {
+    page,
+    status,
+    write: (fn) => {
+      write = fn;
+    },
+  };
 }
 
-test("a failed history deletion retains the entry and supports retry", async t => {
+test("a failed history deletion retains the entry and supports retry", async (t) => {
   const f = await fixture(t, dictationPage);
-  f.write(async () => { throw new Error("History file is locked"); });
+  f.write(async () => {
+    throw new Error("History file is locked");
+  });
   button(f.page, "Delete").fire("click");
   await flush();
   assert.match(f.page.textContent, /Saved dictation/);
@@ -66,10 +95,15 @@ test("a failed history deletion retains the entry and supports retry", async t =
   assert.equal(f.page.querySelector(".hub-warn").hidden, true);
 });
 
-test("pending deletion waits for disk, prevents duplicates and preserves incoming dictations", async t => {
+test("pending deletion waits for disk, prevents duplicates and preserves incoming dictations", async (t) => {
   const f = await fixture(t, dictationPage);
   let finish;
-  f.write(() => new Promise(resolve => { finish = resolve; }));
+  f.write(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
   const remove = button(f.page, "Delete");
   remove.fire("click");
   await flush();
@@ -86,10 +120,15 @@ test("pending deletion waits for disk, prevents duplicates and preserves incomin
   assert.match(f.page.textContent, /New dictation/);
 });
 
-test("erasing history reports disk failures and blocks duplicate requests until retry", async t => {
+test("erasing history reports disk failures and blocks duplicate requests until retry", async (t) => {
   const f = await fixture(t, flowSettingsPage);
   let fail;
-  f.write(() => new Promise((_, reject) => { fail = reject; }));
+  f.write(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
   const erase = button(f.page, "Erase the history");
   erase.fire("click");
   await flush();
@@ -106,9 +145,11 @@ test("erasing history reports disk failures and blocks duplicate requests until 
   assert.equal(f.page.querySelector(".hub-warn").hidden, true);
 });
 
-test("Erase everything retains confirmation on failure and resets it only after success", async t => {
+test("Erase everything retains confirmation on failure and resets it only after success", async (t) => {
   const f = await fixture(t, flowSettingsPage);
-  f.write(async () => { throw new Error("Could not erase statistics"); });
+  f.write(async () => {
+    throw new Error("Could not erase statistics");
+  });
   button(f.page, "Erase everything").fire("click");
   assert.equal(sent("flow_clear").length, 0);
   button(f.page, "Erase everything").fire("click");
@@ -118,15 +159,27 @@ test("Erase everything retains confirmation on failure and resets it only after 
   f.write(async () => {});
   button(f.page, "Erase everything").fire("click");
   await flush();
-  assert.doesNotMatch(f.page.textContent, /Erase the history and the statistics\?/);
+  assert.doesNotMatch(
+    f.page.textContent,
+    /Erase the history and the statistics\?/,
+  );
   assert.equal(f.page.querySelector(".hub-warn").hidden, true);
-  assert.deepEqual(sent("flow_clear"), [{ everything: true }, { everything: true }]);
+  assert.deepEqual(sent("flow_clear"), [
+    { everything: true },
+    { everything: true },
+  ]);
 });
 
-test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gemini CLI, Chat and Off", async t => {
+test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gemini CLI, Chat and Off", async (t) => {
   const page = root();
   const status = {
-    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "", summaryEngine: "claude" },
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      mic: "",
+      summaryEngine: "claude",
+    },
     models: { parakeet: { state: "ready" }, downloadMb: 700 },
     mics: [],
     keys: "ok",
@@ -138,15 +191,22 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
       chat: "ChatGPT OAuth",
     },
   };
-  const ctx = { hero: root, status, refresh: async () => status, setPrefs: async change => change(status.prefs) };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
   await flowSettingsPage(page, ctx);
   t.after(() => ctx.onLeave?.());
 
   const selects = page.find("select");
-  const summarySelect = selects.find(s => s.find("option").some(o => o.getAttribute("value") === "chatgpt"));
+  const summarySelect = selects.find((s) =>
+    s.find("option").some((o) => o.getAttribute("value") === "chatgpt"),
+  );
   assert.ok(summarySelect);
   assert.deepEqual(
-    summarySelect.find("option").map(o => o.getAttribute("value")),
+    summarySelect.find("option").map((o) => o.getAttribute("value")),
     ["claude", "chatgpt", "gemini", "chat", "off"],
   );
   assert.match(page.textContent, /Não configurado: adicione a chave Anthropic/);
@@ -162,11 +222,16 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
   assert.match(page.textContent, /Pronto via Antigravity CLI/);
 });
 
-test("the Windows settings preview a chosen bird and save the independent preference", async t => {
+test("the Windows settings preview a chosen bird and save the independent preference", async (t) => {
   const f = await fixture(t, flowSettingsPage);
-  const select = f.page.find("select").find(el => el.getAttribute("aria-label") === "Mascote da pílula");
+  const select = f.page
+    .find("select")
+    .find((el) => el.getAttribute("aria-label") === "Mascote da pílula");
   assert.ok(select);
-  assert.match(select.textContent, /Sem mascote.*Canindé.*Azul.*Vermelha.*De-lear.*Maracanã/);
+  assert.match(
+    select.textContent,
+    /Sem mascote.*Canindé.*Azul.*Vermelha.*De-lear.*Maracanã/,
+  );
   assert.equal(f.page.find(".pill-mascot").length, 0);
   select.value = "maracana";
   select.fire("change");
@@ -180,9 +245,11 @@ test("the Windows settings preview a chosen bird and save the independent prefer
   assert.equal(f.page.find(".pill-mascot").length, 0);
 });
 
-test("Windows recognition settings show and save the Arara PT-BR choice", async t => {
+test("Windows recognition settings show and save the Arara PT-BR choice", async (t) => {
   const { page, status } = await fixture(t, flowSettingsPage);
-  const select = page.find("select").find(el => el.textContent.includes("Arara PT-BR"));
+  const select = page
+    .find("select")
+    .find((el) => el.textContent.includes("Arara PT-BR"));
   assert.ok(select, "the third choice is exposed in the existing selector");
   assert.match(select.textContent, /Parakeet/);
   assert.match(select.textContent, /Whisper/);

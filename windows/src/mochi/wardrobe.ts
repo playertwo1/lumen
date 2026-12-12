@@ -7,8 +7,19 @@ import { N_, labels, t } from "../i18n/i18n";
 
 /** Every outfit, plus "auto" (dress for the season) and "none". Order of the wardrobe. */
 export const OUTFIT_SELECTIONS = [
-  "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
-  "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
+  "auto",
+  "none",
+  "partyHat",
+  "beanie",
+  "crown",
+  "sunglasses",
+  "roundGlasses",
+  "bow",
+  "scarf",
+  "witchHat",
+  "pumpkin",
+  "santaHat",
+  "bunnyEars",
 ] as const;
 
 /** What can be stored in the preferences. The raw values are the Mac's, keep them stable. */
@@ -39,13 +50,19 @@ export const OUTFIT_KEYS: Record<OutfitSelection, string> = {
 };
 
 /** In the current language: every read goes through `t()`. */
-export const OUTFIT_LABELS: Record<OutfitSelection, string> = labels(OUTFIT_KEYS);
+export const OUTFIT_LABELS: Record<OutfitSelection, string> =
+  labels(OUTFIT_KEYS);
 
 export const WARDROBE_STRINGS = {
-  get title() { return t("Wardrobe"); },
-  get autoBadge() { return t("AUTO"); },
+  get title() {
+    return t("Wardrobe");
+  },
+  get autoBadge() {
+    return t("AUTO");
+  },
   autoNow: (current: string) => t("Auto · {outfit}", { outfit: current }),
-  autoHover: (current: string) => t("Auto · follows the seasons (now: {outfit})", { outfit: current }),
+  autoHover: (current: string) =>
+    t("Auto · follows the seasons (now: {outfit})", { outfit: current }),
 };
 
 // ── Logic ─────────────────────────────────────────────────────────────────────
@@ -58,7 +75,9 @@ const SELECTION_SET: ReadonlySet<string> = new Set(OUTFIT_SELECTIONS);
  * exactly like `Outfit.stored` on macOS.
  */
 export function parseOutfit(raw: unknown): OutfitSelection {
-  return typeof raw === "string" && SELECTION_SET.has(raw) ? (raw as OutfitSelection) : DEFAULT_OUTFIT;
+  return typeof raw === "string" && SELECTION_SET.has(raw)
+    ? (raw as OutfitSelection)
+    : DEFAULT_OUTFIT;
 }
 
 /** Easter Sunday of `year` (Meeus/Jones/Butcher), as [month 1–12, day]. */
@@ -92,7 +111,8 @@ export function seasonalOutfit(date: Date): Outfit {
   const year = date.getFullYear();
 
   // Dec 31 – Jan 2
-  if ((month === 12 && day === 31) || (month === 1 && day <= 2)) return "partyHat";
+  if ((month === 12 && day === 31) || (month === 1 && day <= 2))
+    return "partyHat";
   // Dec 1–26
   if (month === 12 && day <= 26) return "santaHat";
   // Oct 1 – Nov 1
@@ -100,10 +120,13 @@ export function seasonalOutfit(date: Date): Outfit {
   // Two days before Easter to the day after. Calendar days counted in UTC so a
   // daylight-saving change in between can't shift the count.
   const [em, ed] = easterDate(year);
-  const delta = Math.round((Date.UTC(year, month - 1, day) - Date.UTC(year, em - 1, ed)) / DAY_MS);
+  const delta = Math.round(
+    (Date.UTC(year, month - 1, day) - Date.UTC(year, em - 1, ed)) / DAY_MS,
+  );
   if (delta >= -2 && delta <= 1) return "bunnyEars";
   // Jun 21 – Aug 31
-  if ((month === 6 && day >= 21) || month === 7 || month === 8) return "sunglasses";
+  if ((month === 6 && day >= 21) || month === 7 || month === 8)
+    return "sunglasses";
   return "none";
 }
 
@@ -122,8 +145,13 @@ export function wardrobeHeader(
   date: Date,
 ): string {
   const season = OUTFIT_LABELS[seasonalOutfit(date)];
-  if (hovered) return hovered === "auto" ? WARDROBE_STRINGS.autoHover(season) : OUTFIT_LABELS[hovered];
-  return selection === "auto" ? WARDROBE_STRINGS.autoNow(season) : OUTFIT_LABELS[selection];
+  if (hovered)
+    return hovered === "auto"
+      ? WARDROBE_STRINGS.autoHover(season)
+      : OUTFIT_LABELS[hovered];
+  return selection === "auto"
+    ? WARDROBE_STRINGS.autoNow(season)
+    : OUTFIT_LABELS[selection];
 }
 
 /** Same as resolveOutfit, remembered for the day — it is asked every frame. */

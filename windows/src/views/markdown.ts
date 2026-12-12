@@ -42,7 +42,8 @@ export function parseMarkdown(input: string): Block[] {
     if (line.startsWith("```")) {
       const lang = line.slice(3).trim();
       const code: string[] = [];
-      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
+      for (i++; i < lines.length && !lines[i].startsWith("```"); i++)
+        code.push(lines[i]);
       blocks.push({ kind: "code", lang, code: code.join("\n") });
       i++;
       continue;
@@ -52,7 +53,8 @@ export function parseMarkdown(input: string): Block[] {
     const hashes = /^#+/.exec(line)?.[0].length ?? 0;
     if (hashes && (line.length === hashes || line[hashes] === " ")) {
       const text = line.slice(hashes).trim();
-      if (text) blocks.push({ kind: "heading", level: Math.min(hashes, 6), text });
+      if (text)
+        blocks.push({ kind: "heading", level: Math.min(hashes, 6), text });
       i++;
       continue;
     }
@@ -64,20 +66,33 @@ export function parseMarkdown(input: string): Block[] {
       continue;
     }
     if (isQuote(stripped)) {
-      blocks.push({ kind: "quote", text: stripped.startsWith("> ") ? stripped.slice(2) : "" });
+      blocks.push({
+        kind: "quote",
+        text: stripped.startsWith("> ") ? stripped.slice(2) : "",
+      });
       i++;
       continue;
     }
 
     const indent = Math.floor((line.length - line.trimStart().length) / 2);
     if (isBullet(stripped)) {
-      blocks.push({ kind: "item", prefix: "•", text: stripped.slice(2), indent });
+      blocks.push({
+        kind: "item",
+        prefix: "•",
+        text: stripped.slice(2),
+        indent,
+      });
       i++;
       continue;
     }
     const number = ordered(stripped);
     if (number) {
-      blocks.push({ kind: "item", prefix: `${number[1]}.`, text: stripped.slice(number[0].length), indent });
+      blocks.push({
+        kind: "item",
+        prefix: `${number[1]}.`,
+        text: stripped.slice(number[0].length),
+        indent,
+      });
       i++;
       continue;
     }
@@ -91,7 +106,16 @@ export function parseMarkdown(input: string): Block[] {
     for (i++; i < lines.length; i++) {
       const next = lines[i];
       const s = next.trim();
-      if (!s || next.startsWith("#") || next.startsWith("```") || isQuote(s) || isBullet(s) || isRule(s) || ordered(s)) break;
+      if (
+        !s ||
+        next.startsWith("#") ||
+        next.startsWith("```") ||
+        isQuote(s) ||
+        isBullet(s) ||
+        isRule(s) ||
+        ordered(s)
+      )
+        break;
       para.push(next);
     }
     blocks.push({ kind: "paragraph", text: para.join("\n") });
@@ -114,7 +138,8 @@ export type Inline =
  * comes first. No lookbehind: older WebKitGTK builds reject it, and one bad
  * regex literal would take the whole island down with it.
  */
-const INLINE = /`([^`\n]+)`|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+const INLINE =
+  /`([^`\n]+)`|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
 const isWordChar = (c: string | undefined) => c != null && /\w/.test(c);
 
@@ -122,7 +147,9 @@ const isWordChar = (c: string | undefined) => c != null && /\w/.test(c);
 export function safeWebUrl(raw: string): string | null {
   try {
     const url = new URL(raw.trim());
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : null;
   } catch {
     return null;
   }
@@ -138,8 +165,7 @@ export function parseInline(text: string): Inline[] {
   };
   const re = new RegExp(INLINE.source, "g");
   let at = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     // snake_case_words are not italics: an opening _ must not follow a letter.
     if (m[5] != null && isWordChar(text[m.index - 1])) {
       re.lastIndex = m.index + 1;
@@ -148,8 +174,14 @@ export function parseInline(text: string): Inline[] {
     pushText(text.slice(at, m.index));
     at = m.index + m[0].length;
     if (m[1] != null) out.push({ kind: "code", text: m[1] });
-    else if (m[6] != null) out.push({ kind: "link", url: safeWebUrl(m[7]), children: parseInline(m[6]) });
-    else if (m[2] != null || m[3] != null) out.push({ kind: "strong", children: parseInline(m[2] ?? m[3]) });
+    else if (m[6] != null)
+      out.push({
+        kind: "link",
+        url: safeWebUrl(m[7]),
+        children: parseInline(m[6]),
+      });
+    else if (m[2] != null || m[3] != null)
+      out.push({ kind: "strong", children: parseInline(m[2] ?? m[3]) });
     else out.push({ kind: "em", children: parseInline(m[4] ?? m[5]) });
   }
   pushText(text.slice(at));
@@ -202,7 +234,9 @@ async function writeClipboard(text: string) {
     await navigator.clipboard.writeText(text);
   } catch {
     // No clipboard API (or no permission): the old way, through a hidden field.
-    const area = h("textarea", { style: "position:fixed;opacity:0" }) as HTMLTextAreaElement;
+    const area = h("textarea", {
+      style: "position:fixed;opacity:0",
+    }) as HTMLTextAreaElement;
     area.value = text;
     document.body.append(area);
     area.select();
@@ -213,7 +247,11 @@ async function writeClipboard(text: string) {
 
 /** Puts the code on the clipboard; the check mark shows for a moment. */
 function copyButton(text: string): HTMLElement {
-  const btn = h("button", { class: "md-copy", title: t(STRINGS.copy), "aria-label": t(STRINGS.copy) }, svg(ICONS.copy, 11));
+  const btn = h(
+    "button",
+    { class: "md-copy", title: t(STRINGS.copy), "aria-label": t(STRINGS.copy) },
+    svg(ICONS.copy, 11),
+  );
   btn.addEventListener("click", async (e) => {
     e.stopPropagation();
     await writeClipboard(text);
@@ -242,11 +280,21 @@ function render(block: Block): HTMLElement {
       return el;
     }
     case "code":
-      return h("div", { class: "md-pre" }, h("pre", { text: block.code }), copyButton(block.code));
+      return h(
+        "div",
+        { class: "md-pre" },
+        h("pre", { text: block.code }),
+        copyButton(block.code),
+      );
     case "item": {
       const text = h("span", { class: "md-p" });
       inline(block.text, text);
-      const item = h("div", { class: "md-item" }, h("span", { class: "md-bullet", text: block.prefix }), text);
+      const item = h(
+        "div",
+        { class: "md-item" },
+        h("span", { class: "md-bullet", text: block.prefix }),
+        text,
+      );
       if (block.indent) item.style.paddingLeft = `${block.indent * 12}px`;
       return item;
     }

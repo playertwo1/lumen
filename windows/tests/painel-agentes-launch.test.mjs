@@ -43,10 +43,14 @@ function fakeRust(state) {
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:event|")) return originalInvoke(cmd, args);
     switch (cmd) {
-      case "painel_board": return state.board;
-      case "painel_mail_state": return state.mail ?? "ok";
-      case "painel_messages": return state.messages;
-      default: return undefined;
+      case "painel_board":
+        return state.board;
+      case "painel_mail_state":
+        return state.mail ?? "ok";
+      case "painel_messages":
+        return state.messages;
+      default:
+        return undefined;
     }
   };
 }
@@ -78,12 +82,13 @@ function reset() {
   keyHandlers.length = 0;
 }
 
-const finish = (t) => t.after(() => {
-  for (const p of mounted.splice(0)) p.setShown(false);
-  internals.invoke = originalInvoke;
-  setLanguage("en");
-  reset();
-});
+const finish = (t) =>
+  t.after(() => {
+    for (const p of mounted.splice(0)) p.setShown(false);
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+    reset();
+  });
 
 test("Agentes: o cartão Nova sessão grande fica no detalhe e sobrevive a um redesenho com o texto digitado", async (t) => {
   finish(t);
@@ -106,7 +111,10 @@ test("Agentes: o cartão Nova sessão grande fica no detalhe e sobrevive a um re
   const [input] = card.find(".chat-input");
   assert.ok(input, "campo do que o agente deve fazer");
   // O cartão fica no detalhe (à direita), não na lista de sessões.
-  assert.ok(page.find(".pn-detail")[0].contains(card), "o cartão está dentro do detalhe");
+  assert.ok(
+    page.find(".pn-detail")[0].contains(card),
+    "o cartão está dentro do detalhe",
+  );
 
   // Digita, e o painel redesenha (re-selecionar a aba e sincronizar): o mesmo elemento, com o texto.
   input.value = "Revisar o README do projeto sintetico";
@@ -116,7 +124,19 @@ test("Agentes: o cartão Nova sessão grande fica no detalhe e sobrevive a um re
   await flush();
   const after = page.find(".launch-big");
   assert.equal(after.length, 1, "continua um cartão só depois do redesenho");
-  assert.equal(after[0], card, "o mesmo elemento .launch-big (não foi recriado)");
-  assert.equal(after[0].find(".chat-input")[0], input, "o mesmo campo de texto");
-  assert.equal(input.value, "Revisar o README do projeto sintetico", "o texto digitado continua no campo");
+  assert.equal(
+    after[0],
+    card,
+    "o mesmo elemento .launch-big (não foi recriado)",
+  );
+  assert.equal(
+    after[0].find(".chat-input")[0],
+    input,
+    "o mesmo campo de texto",
+  );
+  assert.equal(
+    input.value,
+    "Revisar o README do projeto sintetico",
+    "o texto digitado continua no campo",
+  );
 });

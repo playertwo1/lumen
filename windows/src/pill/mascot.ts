@@ -8,15 +8,51 @@ export const pillMascots = [
   ["maracana", "Maracanã"],
 ] as const;
 
-export type PillMascot = typeof pillMascots[number][0];
+export type PillMascot = (typeof pillMascots)[number][0];
 type Bird = Exclude<PillMascot, "none">;
-type Plumage = { head: string; wing: string; belly: string; crest: string; face: string };
+type Plumage = {
+  head: string;
+  wing: string;
+  belly: string;
+  crest: string;
+  face: string;
+};
 const plumage: Record<Bird, Plumage> = {
-  caninde: { head: "#1fa9ec", wing: "#3bc9ff", belly: "#ffca4c", crest: "#52bf59", face: "#fef3dc" },
-  azul: { head: "#436bfa", wing: "#648fff", belly: "#243fb3", crest: "#759cfe", face: "#ffd73f" },
-  vermelha: { head: "#ea433d", wing: "#ff9c3b", belly: "#f4504d", crest: "#fd7060", face: "#ffe7cd" },
-  de_lear: { head: "#435ec9", wing: "#485bfa", belly: "#6479ce", crest: "#8493e7", face: "#eebe38" },
-  maracana: { head: "#37a75b", wing: "#73d56c", belly: "#579d49", crest: "#3eabd3", face: "#f1e7bd" },
+  caninde: {
+    head: "#1fa9ec",
+    wing: "#3bc9ff",
+    belly: "#ffca4c",
+    crest: "#52bf59",
+    face: "#fef3dc",
+  },
+  azul: {
+    head: "#436bfa",
+    wing: "#648fff",
+    belly: "#243fb3",
+    crest: "#759cfe",
+    face: "#ffd73f",
+  },
+  vermelha: {
+    head: "#ea433d",
+    wing: "#ff9c3b",
+    belly: "#f4504d",
+    crest: "#fd7060",
+    face: "#ffe7cd",
+  },
+  de_lear: {
+    head: "#435ec9",
+    wing: "#485bfa",
+    belly: "#6479ce",
+    crest: "#8493e7",
+    face: "#eebe38",
+  },
+  maracana: {
+    head: "#37a75b",
+    wing: "#73d56c",
+    belly: "#579d49",
+    crest: "#3eabd3",
+    face: "#f1e7bd",
+  },
 };
 
 export function knownPillMascot(value: unknown): PillMascot {
@@ -55,7 +91,11 @@ export function drawPillMascot(value: unknown): HTMLElement | null {
   return sprite;
 }
 
-export function listeningMascot(value: unknown, phase: string, edge: string): HTMLElement | null {
+export function listeningMascot(
+  value: unknown,
+  phase: string,
+  edge: string,
+): HTMLElement | null {
   return edge !== "hidden" && (phase === "listening" || phase === "locked")
     ? drawPillMascot(value)
     : null;

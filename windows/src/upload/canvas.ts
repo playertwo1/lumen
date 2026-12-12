@@ -11,8 +11,14 @@ import { SCRIPT_FONTS } from "../core/fonts";
 import { N_, isRtl, t } from "../i18n/i18n";
 import { drawCompass } from "../lumen/compass";
 import {
-  USC, eIn, eInOut, eOut, lerp, progressAt,
-  type UploadEyeShape, type UploadFrame,
+  USC,
+  eIn,
+  eInOut,
+  eOut,
+  lerp,
+  progressAt,
+  type UploadEyeShape,
+  type UploadFrame,
 } from "./sequence";
 
 const FONT = `system-ui, "Segoe UI Variable Text", "Segoe UI", ${SCRIPT_FONTS}, sans-serif`;
@@ -27,14 +33,25 @@ const EMAIL_BTN = { x: 418, w: 120 };
 const CHIPS = [N_("PDF"), N_("Images"), N_("Code"), N_("Docs")];
 
 /** Mirrors the reference `rr()`: a rounded rect, radius clamped to the box. */
-function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+function rr(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
   const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, rad);
 }
 
 /** Superellipse body — port of usBodyPath(m, R). */
-function bodyPath(ctx: CanvasRenderingContext2D, m: number, R: number): { rx: number; ry: number } {
+function bodyPath(
+  ctx: CanvasRenderingContext2D,
+  m: number,
+  R: number,
+): { rx: number; ry: number } {
   const mc = Math.max(0, Math.min(m, 1));
   const n = 2.15 + (5.5 - 2.15) * mc;
   const rx = R * (1.04 - 0.04 * mc);
@@ -95,16 +112,28 @@ export function fitFont(
 }
 
 /** `s` cut with an ellipsis so it fits `maxW` in `font` (a file name that is too long). */
-export function ellipsize(ctx: CanvasRenderingContext2D, s: string, maxW: number, font: string): string {
+export function ellipsize(
+  ctx: CanvasRenderingContext2D,
+  s: string,
+  maxW: number,
+  font: string,
+): string {
   ctx.font = font;
   if (ctx.measureText(s).width <= maxW) return s;
   let cut = s;
-  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxW) cut = cut.slice(0, -1);
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxW)
+    cut = cut.slice(0, -1);
   return `${cut}…`;
 }
 
 /** A label that fits `maxW`: a smaller font first, then an ellipsis. */
-function fitted(ctx: CanvasRenderingContext2D, s: string, maxW: number, weight: number, size: number) {
+function fitted(
+  ctx: CanvasRenderingContext2D,
+  s: string,
+  maxW: number,
+  weight: number,
+  size: number,
+) {
   const font = fitFont(ctx, s, maxW, weight, size);
   return { font, s: ellipsize(ctx, s, maxW, font) };
 }
@@ -153,23 +182,35 @@ export class UploadCanvas {
     };
     this.overlay = document.createElement("div");
     this.overlay.id = "upload-overlay";
-    this.askButton = mk(ASK_BTN.x, ASK_BTN.w, t("Ask a question about it"), () => {
-      if (!this.drafting && State.droppedFileReady) actions.ask();
-    });
+    this.askButton = mk(
+      ASK_BTN.x,
+      ASK_BTN.w,
+      t("Ask a question about it"),
+      () => {
+        if (!this.drafting && State.droppedFileReady) actions.ask();
+      },
+    );
     this.cancelButton = mk(CANCEL_BTN.x, CANCEL_BTN.w, t("Cancel"), () => {
       if (!this.drafting) actions.cancel();
     });
-    this.emailButton = HOST_OS === "windows"
-      ? mk(EMAIL_BTN.x, EMAIL_BTN.w, t("Send by email"), () => {
-          if (this.drafting || !State.droppedFileReady) return;
-          this.drafting = true;
-          this.syncButtons();
-          void actions.draft().then(
-            () => { this.drafting = false; this.syncButtons(); },
-            () => { this.drafting = false; this.syncButtons(); },
-          );
-        })
-      : null;
+    this.emailButton =
+      HOST_OS === "windows"
+        ? mk(EMAIL_BTN.x, EMAIL_BTN.w, t("Send by email"), () => {
+            if (this.drafting || !State.droppedFileReady) return;
+            this.drafting = true;
+            this.syncButtons();
+            void actions.draft().then(
+              () => {
+                this.drafting = false;
+                this.syncButtons();
+              },
+              () => {
+                this.drafting = false;
+                this.syncButtons();
+              },
+            );
+          })
+        : null;
     this.overlay.append(this.askButton, this.cancelButton);
     if (this.emailButton) this.overlay.append(this.emailButton);
 
@@ -216,7 +257,11 @@ export class UploadCanvas {
 
   // ── Scene ─────────────────────────────────────────────────────────────────
 
-  private drawScene(ctx: CanvasRenderingContext2D, f: UploadFrame, wallTime: number) {
+  private drawScene(
+    ctx: CanvasRenderingContext2D,
+    f: UploadFrame,
+    wallTime: number,
+  ) {
     // Island background.
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, USC.W, USC.ISL_H);
@@ -245,11 +290,20 @@ export class UploadCanvas {
     if (f.zoneAlpha > 0) {
       ctx.save();
       ctx.globalAlpha = f.zoneAlpha;
-      ctx.strokeStyle = f.zoneOver ? "rgba(52,212,153,0.55)" : "rgba(255,255,255,0.14)";
+      ctx.strokeStyle = f.zoneOver
+        ? "rgba(52,212,153,0.55)"
+        : "rgba(255,255,255,0.14)";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 5]);
       ctx.lineDashOffset = -wallTime * 20;
-      rr(ctx, USC.CARD_X + 0.75, USC.CARD_Y + 0.75, USC.CARD_W - 1.5, USC.CARD_H - 1.5, USC.CARD_R - 0.5);
+      rr(
+        ctx,
+        USC.CARD_X + 0.75,
+        USC.CARD_Y + 0.75,
+        USC.CARD_W - 1.5,
+        USC.CARD_H - 1.5,
+        USC.CARD_R - 0.5,
+      );
       ctx.stroke();
       ctx.restore();
     }
@@ -267,7 +321,13 @@ export class UploadCanvas {
   private drawDropText(ctx: CanvasRenderingContext2D, f: UploadFrame) {
     ctx.save();
     ctx.globalAlpha = f.textAlpha;
-    const title = fitted(ctx, t("Drop your files here"), this.textRight - USC.TEXT_X, 500, 13);
+    const title = fitted(
+      ctx,
+      t("Drop your files here"),
+      this.textRight - USC.TEXT_X,
+      500,
+      13,
+    );
     text(ctx, title.s, USC.TEXT_X, USC.TEXT_Y - 4, title.font, "#D5D7DB");
 
     // The macOS port measures chips the same rough way, so the row lines up; a
@@ -276,7 +336,9 @@ export class UploadCanvas {
     let chipPx = 11;
     const widths = () => {
       ctx.font = `500 ${chipPx}px ${FONT}`;
-      return labels.map((l) => Math.max(l.length * 6.5 + 16, Math.ceil(ctx.measureText(l).width) + 16));
+      return labels.map((l) =>
+        Math.max(l.length * 6.5 + 16, Math.ceil(ctx.measureText(l).width) + 16),
+      );
     };
     let ws = widths();
     const rowW = () => ws.reduce((a, b) => a + b, 0) + 6 * (ws.length - 1);
@@ -290,7 +352,14 @@ export class UploadCanvas {
       ctx.fillStyle = "rgba(255,255,255,0.07)";
       rr(ctx, cx, USC.TEXT_Y + 9, w, 18, 9);
       ctx.fill();
-      text(ctx, chip, cx + 8, USC.TEXT_Y + 18, `500 ${chipPx}px ${FONT}`, "#B9BDC4");
+      text(
+        ctx,
+        chip,
+        cx + 8,
+        USC.TEXT_Y + 18,
+        `500 ${chipPx}px ${FONT}`,
+        "#B9BDC4",
+      );
       cx += w + 6;
     });
     ctx.restore();
@@ -308,7 +377,9 @@ export class UploadCanvas {
     const barLen = (x1 - x0) * f.barReveal;
 
     // Room up to the percentage (or the check mark) at the bar's right end.
-    const uploading = t("Uploading {name}", { name: State.droppedFile?.name ?? t("file") });
+    const uploading = t("Uploading {name}", {
+      name: State.droppedFile?.name ?? t("file"),
+    });
     const label = fitted(ctx, uploading, x1 - x0 - 56, 500, 12.5);
     text(ctx, label.s, x0, by - 30, label.font, "#A9ADB5");
 
@@ -331,7 +402,15 @@ export class UploadCanvas {
       ctx.stroke();
       ctx.restore();
     } else {
-      text(ctx, `${Math.round(f.progress * 100)} %`, x1, by - 30, `500 12.5px ${FONT}`, "#A9ADB5", "right");
+      text(
+        ctx,
+        `${Math.round(f.progress * 100)} %`,
+        x1,
+        by - 30,
+        `500 12.5px ${FONT}`,
+        "#A9ADB5",
+        "right",
+      );
     }
 
     // Track.
@@ -359,7 +438,8 @@ export class UploadCanvas {
     if (f.progress > 0.01 && f.progress < 1) {
       const v =
         (progressAt(f.t + 0.01, USC.T_PROG_START, f.progEnd) -
-          progressAt(f.t, USC.T_PROG_START, f.progEnd)) / 0.01;
+          progressAt(f.t, USC.T_PROG_START, f.progEnd)) /
+        0.01;
       const tl = Math.max(8, Math.min(34, 8 + v * 40));
       const g = ctx.createLinearGradient(fx - tl, 0, fx, 0);
       g.addColorStop(0, "rgba(52,212,153,0)");
@@ -382,29 +462,77 @@ export class UploadCanvas {
     ctx.translate(0, (1 - f.chooseAlpha) * 4);
 
     const maxW = TEXT_RIGHT - 114;
-    const ready = fitted(ctx, t("{name} is ready.", { name: State.droppedFile?.name ?? t("file") }), maxW, 600, 14);
+    const ready = fitted(
+      ctx,
+      t("{name} is ready.", { name: State.droppedFile?.name ?? t("file") }),
+      maxW,
+      600,
+      14,
+    );
     text(ctx, ready.s, 114, 80, ready.font, "#F5F6F8");
-    const what = fitted(ctx, t("What do you want to do with it?"), maxW, 400, 12.5);
+    const what = fitted(
+      ctx,
+      t("What do you want to do with it?"),
+      maxW,
+      400,
+      12.5,
+    );
     text(ctx, what.s, 114, 100, what.font, "#9398A1");
 
     ctx.fillStyle = "#F5F6F8";
     rr(ctx, ASK_BTN.x, 113, ASK_BTN.w, 26, 13);
     ctx.fill();
-    const ask = fitted(ctx, t("Ask a question about it"), ASK_BTN.w - 14, 500, 12.5);
-    text(ctx, ask.s, ASK_BTN.x + ASK_BTN.w / 2, 126, ask.font, "#0B0C0E", "center");
+    const ask = fitted(
+      ctx,
+      t("Ask a question about it"),
+      ASK_BTN.w - 14,
+      500,
+      12.5,
+    );
+    text(
+      ctx,
+      ask.s,
+      ASK_BTN.x + ASK_BTN.w / 2,
+      126,
+      ask.font,
+      "#0B0C0E",
+      "center",
+    );
 
     ctx.fillStyle = "rgba(255,255,255,0.09)";
     rr(ctx, CANCEL_BTN.x, 113, CANCEL_BTN.w, 26, 13);
     ctx.fill();
     const cancel = fitted(ctx, t("Cancel"), CANCEL_BTN.w - 14, 500, 12.5);
-    text(ctx, cancel.s, CANCEL_BTN.x + CANCEL_BTN.w / 2, 126, cancel.font, "#F1F2F4", "center");
+    text(
+      ctx,
+      cancel.s,
+      CANCEL_BTN.x + CANCEL_BTN.w / 2,
+      126,
+      cancel.font,
+      "#F1F2F4",
+      "center",
+    );
 
     if (HOST_OS === "windows") {
       ctx.fillStyle = "rgba(255,255,255,0.09)";
       rr(ctx, EMAIL_BTN.x, 113, EMAIL_BTN.w, 26, 13);
       ctx.fill();
-      const email = fitted(ctx, t("Send by email"), EMAIL_BTN.w - 14, 500, 12.5);
-      text(ctx, email.s, EMAIL_BTN.x + EMAIL_BTN.w / 2, 126, email.font, "#F1F2F4", "center");
+      const email = fitted(
+        ctx,
+        t("Send by email"),
+        EMAIL_BTN.w - 14,
+        500,
+        12.5,
+      );
+      text(
+        ctx,
+        email.s,
+        EMAIL_BTN.x + EMAIL_BTN.w / 2,
+        126,
+        email.font,
+        "#F1F2F4",
+        "center",
+      );
     }
     ctx.restore();
   }
@@ -418,7 +546,10 @@ export class UploadCanvas {
       ctx.rotate(f.tilt);
       ctx.scale(f.sx, f.sy);
       ctx.translate(-f.d / 2, -f.d / 2);
-      drawCompass(ctx, f.d, f.d, { scale: 1.5 * (1 - f.suck * 0.35), mood: f.suck > 0 ? "active" : "idle" });
+      drawCompass(ctx, f.d, f.d, {
+        scale: 1.5 * (1 - f.suck * 0.35),
+        mood: f.suck > 0 ? "active" : "idle",
+      });
       ctx.restore();
       return;
     }
@@ -433,7 +564,12 @@ export class UploadCanvas {
     const { rx, ry } = bodyPath(ctx, f.morph, R);
 
     // Body.
-    const bg = ctx.createLinearGradient(rx * 0.7, -ry * 0.9, -rx * 0.8, ry * 0.9);
+    const bg = ctx.createLinearGradient(
+      rx * 0.7,
+      -ry * 0.9,
+      -rx * 0.8,
+      ry * 0.9,
+    );
     bg.addColorStop(0, "#EDEDEF");
     bg.addColorStop(1, "#C4C5CA");
     ctx.fillStyle = bg;
@@ -543,7 +679,8 @@ export class UploadCanvas {
 
     for (let i = 0; i < 28; i++) {
       const v0 = i / 28;
-      const wsc = lerp(1, lerp(0.92, (0.22 * m.w) / W0, Math.pow(v0, 1.2)), q) * sc;
+      const wsc =
+        lerp(1, lerp(0.92, (0.22 * m.w) / W0, Math.pow(v0, 1.2)), q) * sc;
       const yy = topY + v0 * Hh;
       const hh = Hh / 28 + 0.6;
 
@@ -584,7 +721,12 @@ export class UploadCanvas {
 
 const INK = "#0E0F12";
 
-function drawEye(ctx: CanvasRenderingContext2D, shape: UploadEyeShape, w: number, h: number) {
+function drawEye(
+  ctx: CanvasRenderingContext2D,
+  shape: UploadEyeShape,
+  w: number,
+  h: number,
+) {
   switch (shape) {
     case "pill":
       ctx.fillStyle = INK;
@@ -624,7 +766,13 @@ function drawEye(ctx: CanvasRenderingContext2D, shape: UploadEyeShape, w: number
  * NSWorkspace; Windows has no equivalent reachable from the webview, so this is
  * the shape in every case — it is the same fallback the Swift draws.
  */
-function drawDoc(ctx: CanvasRenderingContext2D, cx: number, cy: number, wsc: number, hsc: number) {
+function drawDoc(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  wsc: number,
+  hsc: number,
+) {
   const w = 34 * wsc;
   const h = 42 * hsc;
   const x = cx - w / 2;

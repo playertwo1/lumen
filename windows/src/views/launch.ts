@@ -15,7 +15,12 @@ import { h, svg, clear } from "./dom";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
-import { Launch, projectName, type LaunchAgent, type LaunchError } from "../core/launch";
+import {
+  Launch,
+  projectName,
+  type LaunchAgent,
+  type LaunchError,
+} from "../core/launch";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
@@ -28,43 +33,86 @@ export interface LaunchOptions {
 }
 
 /** What the card needs from its host: the island, or the big panel. */
-export type LaunchActions = Pick<ViewActions, "blip" | "keyboard" | "holdOpen" | "launched">;
+export type LaunchActions = Pick<
+  ViewActions,
+  "blip" | "keyboard" | "holdOpen" | "launched"
+>;
 
-export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {}): ViewHost {
+export function buildLaunch(
+  actions: LaunchActions,
+  options: LaunchOptions = {},
+): ViewHost {
   const big = options.variant === "big";
-  const title = h("div", { class: "launch-title", text: tl("New agent session") });
+  const title = h("div", {
+    class: "launch-title",
+    text: tl("New agent session"),
+  });
   const agentLabel = h("span", { class: "launch-agent-name" });
   const agentBtn = h(
     "button",
-    { class: "launch-project launch-agent", "aria-haspopup": "listbox", "aria-expanded": "false" },
+    {
+      class: "launch-project launch-agent",
+      "aria-haspopup": "listbox",
+      "aria-expanded": "false",
+    },
     agentLabel,
     svg(ICONS.chevronDown, 8, { stroke: 2.4 }),
   ) as HTMLButtonElement;
   const projectLabel = h("span", { class: "launch-project-name" });
   const projectBtn = h(
     "button",
-    { class: "launch-project launch-folder-btn", "aria-label": t("Choose a folder…") },
+    {
+      class: "launch-project launch-folder-btn",
+      "aria-label": t("Choose a folder…"),
+    },
     svg(ICONS.folder, 10),
     projectLabel,
   );
   const recentBtn = h(
     "button",
-    { class: "launch-recent", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Projetos recentes", title: "Projetos recentes" },
+    {
+      class: "launch-recent",
+      "aria-haspopup": "listbox",
+      "aria-expanded": "false",
+      "aria-label": "Projetos recentes",
+      title: "Projetos recentes",
+    },
     svg(ICONS.chevronDown, 8, { stroke: 2.4 }),
   ) as HTMLButtonElement;
-  const folderGroup = h("span", { class: "launch-folder" }, projectBtn, recentBtn);
+  const folderGroup = h(
+    "span",
+    { class: "launch-folder" },
+    projectBtn,
+    recentBtn,
+  );
   const input = h("input", {
     type: "text",
     class: "chat-input",
     placeholder: t("What should the agent do?"),
     spellcheck: "false",
   }) as HTMLInputElement;
-  const send = h("button", { class: "send-btn launch-send", "aria-label": t("Send") }, svg(ICONS.arrowUp, 11)) as HTMLButtonElement;
-  const bar = h("div", { class: "chat-bar launch-bar" }, input, dictateButton(input), send);
+  const send = h(
+    "button",
+    { class: "send-btn launch-send", "aria-label": t("Send") },
+    svg(ICONS.arrowUp, 11),
+  ) as HTMLButtonElement;
+  const bar = h(
+    "div",
+    { class: "chat-bar launch-bar" },
+    input,
+    dictateButton(input),
+    send,
+  );
   const hint = h("div", { class: "launch-hint" });
   const menu = h("div", { class: "launch-menu picker-list", role: "listbox" });
   // Big: the recent projects stay in view as chips under the field (one click picks one).
-  const recents = big ? h("div", { class: "launch-recents", role: "group", "aria-label": "Projetos recentes" }) : null;
+  const recents = big
+    ? h("div", {
+        class: "launch-recents",
+        role: "group",
+        "aria-label": "Projetos recentes",
+      })
+    : null;
   const body = h(
     "div",
     { class: "stack launch-body" },
@@ -74,7 +122,13 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
     recents,
     menu,
   );
-  const card = h("div", { class: big ? "card wash launch-card launch-big" : "card wash launch-card" }, body);
+  const card = h(
+    "div",
+    {
+      class: big ? "card wash launch-card launch-big" : "card wash launch-card",
+    },
+    body,
+  );
   card.style.setProperty("--wash", washRGBA("indigo"));
   const el = big ? card : h("div", { class: "view" }, card);
 
@@ -86,7 +140,9 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
   let busy = false;
 
   function activeAgent(): LaunchAgent | null {
-    return availableAgents.includes(Launch.agent) ? Launch.agent : (availableAgents[0] ?? null);
+    return availableAgents.includes(Launch.agent)
+      ? Launch.agent
+      : (availableAgents[0] ?? null);
   }
 
   function setMenu(kind: "projects" | "agents" | null) {
@@ -106,7 +162,11 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
       for (const agent of availableAgents) {
         const row = h(
           "button",
-          { class: agent === selected ? "picker-model on" : "picker-model", role: "option", "aria-selected": String(agent === selected) },
+          {
+            class: agent === selected ? "picker-model on" : "picker-model",
+            role: "option",
+            "aria-selected": String(agent === selected),
+          },
           h("span", { class: "picker-model-name", text: agentName(agent) }),
           agent === selected ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
         );
@@ -124,7 +184,11 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
       const on = path === Launch.folder;
       const row = h(
         "button",
-        { class: on ? "picker-model on" : "picker-model", style: "--accent:#818CF8", title: path },
+        {
+          class: on ? "picker-model on" : "picker-model",
+          style: "--accent:#818CF8",
+          title: path,
+        },
         h("span", { class: "picker-model-name", text: projectName(path) }),
         on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
       );
@@ -136,8 +200,13 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
       });
       menu.append(row);
     }
-    if (Launch.projects.length > 0) menu.append(h("div", { class: "picker-rule" }));
-    const other = h("button", { class: "picker-model" }, h("span", { class: "picker-model-name", text: t("Choose a folder…") }));
+    if (Launch.projects.length > 0)
+      menu.append(h("div", { class: "picker-rule" }));
+    const other = h(
+      "button",
+      { class: "picker-model" },
+      h("span", { class: "picker-model-name", text: t("Choose a folder…") }),
+    );
     other.addEventListener("click", () => void chooseFolder());
     menu.append(other);
   }
@@ -201,7 +270,9 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
     setMenu(menuKind === "projects" ? null : "projects");
   });
   send.addEventListener("click", () => void start());
-  input.addEventListener("input", () => actions.holdOpen(input.value.trim().length > 0));
+  input.addEventListener("input", () =>
+    actions.holdOpen(input.value.trim().length > 0),
+  );
   input.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Escape" && menuKind) {
@@ -220,19 +291,31 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
   function sync() {
     const folder = Launch.folder;
     const agent = activeAgent();
-    projectLabel.textContent = folder ? projectName(folder) : t("Choose a project");
+    projectLabel.textContent = folder
+      ? projectName(folder)
+      : t("Choose a project");
     projectBtn.title = folder ?? "";
     recentBtn.classList.toggle("open", menuKind === "projects");
     agentLabel.textContent = agent ? agentName(agent) : t("Select an agent");
     agentBtn.disabled = !agentsLoaded || availableAgents.length === 0;
     agentBtn.classList.toggle("open", menuKind === "agents");
     send.disabled = folder == null || !agentsLoaded || agent == null || busy;
-    const message = failed === "noAgents" ? t("No supported agent CLI is installed.")
-      : failed === "agentUnavailable" ? t("This agent CLI is no longer available.")
-      : failed === "synthetic" ? t("Synthetic mode: no agent process will run.")
-      : failed ? t("Couldn't open the terminal in this folder.")
-      : agentsLoaded && availableAgents.length === 0 ? t("No supported agent CLI is installed.")
-      : agentsLoaded ? t("Opens your terminal in the project with the selected agent.") : "";
+    const message =
+      failed === "noAgents"
+        ? t("No supported agent CLI is installed.")
+        : failed === "agentUnavailable"
+          ? t("This agent CLI is no longer available.")
+          : failed === "synthetic"
+            ? t("Synthetic mode: no agent process will run.")
+            : failed
+              ? t("Couldn't open the terminal in this folder.")
+              : agentsLoaded && availableAgents.length === 0
+                ? t("No supported agent CLI is installed.")
+                : agentsLoaded
+                  ? t(
+                      "Opens your terminal in the project with the selected agent.",
+                    )
+                  : "";
     hint.textContent = message;
     hint.classList.toggle("is-failed", failed !== null);
     if (recents) drawRecents();
@@ -243,11 +326,21 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
     clear(recents);
     const list = Launch.projects.slice(0, 8);
     if (list.length === 0) return;
-    recents.append(h("span", { class: "launch-recents-label", text: "Recentes" }));
+    recents.append(
+      h("span", { class: "launch-recents-label", text: "Recentes" }),
+    );
     for (const path of list) {
       const on = path === Launch.folder;
-      const chip = h("button", { class: on ? "launch-chip on" : "launch-chip", title: path, "aria-pressed": String(on) },
-        svg(ICONS.folder, 10), h("span", { text: projectName(path) }));
+      const chip = h(
+        "button",
+        {
+          class: on ? "launch-chip on" : "launch-chip",
+          title: path,
+          "aria-pressed": String(on),
+        },
+        svg(ICONS.folder, 10),
+        h("span", { text: projectName(path) }),
+      );
       chip.addEventListener("click", () => {
         Launch.choose(path);
         failed = null;
@@ -259,14 +352,21 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
   }
 
   function agentName(agent: LaunchAgent): string {
-    return { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", hermes: "Hermes" }[agent];
+    return {
+      claude: "Claude Code",
+      codex: "Codex",
+      antigravity: "Antigravity",
+      hermes: "Hermes",
+    }[agent];
   }
 
   async function refreshAgents() {
     if (agentsLoading) return;
     agentsLoading = true;
     const statuses = await Bridge.launchAgents();
-    availableAgents = statuses.filter((status) => status.available).map((status) => status.agent);
+    availableAgents = statuses
+      .filter((status) => status.available)
+      .map((status) => status.agent);
     agentsLoaded = true;
     agentsLoading = false;
     failed = availableAgents.length === 0 ? "noAgents" : null;

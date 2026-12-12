@@ -9,19 +9,28 @@ import { calls, emit, internals, sent } from "./tauri.mjs";
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.endsWith(".css")) {
-      return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
+      return {
+        url: new URL(specifier, context.parentURL).href,
+        shortCircuit: true,
+      };
     }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
+    if (url.endsWith(".css"))
+      return { format: "module", source: "", shortCircuit: true };
     return nextLoad(url, context);
   },
 });
 
 const idle = {
-  phase: "idle", edge: "bottom", key: "right_ctrl", noteStartedAt: null,
-  announcement: null, enabled: false, voice: null,
+  phase: "idle",
+  edge: "bottom",
+  key: "right_ctrl",
+  noteStartedAt: null,
+  announcement: null,
+  enabled: false,
+  voice: null,
 };
 const invoke = internals.invoke;
 let root;
@@ -32,18 +41,21 @@ beforeEach(() => {
   const dom = installFakeDom();
   root = dom.root();
   root.querySelectorAll = (selector) => root.find(selector);
-  document.getElementById = (id) => id === "pill" ? root : null;
+  document.getElementById = (id) => (id === "pill" ? root : null);
   document.addEventListener = () => {};
   document.documentElement = { dataset: {} };
   const createElement = document.createElement;
   document.createElement = (tag) => {
     const element = createElement(tag);
-    if (tag === "canvas") element.getContext = () => ({ measureText: (text) => ({ width: text.length * 7 }) });
+    if (tag === "canvas")
+      element.getContext = () => ({
+        measureText: (text) => ({ width: text.length * 7 }),
+      });
     return element;
   };
   // Painting is outside this test: keep animation frames queued, like a webview
   // awaiting its next frame, rather than recursing through the animation loop.
-  requestAnimationFrame = () => 1;
+  globalThis.requestAnimationFrame = () => 1;
   window.innerWidth = 320;
   window.innerHeight = 120;
   calls.length = 0;
@@ -109,7 +121,14 @@ test("enabling, disabling and enabling again restores the pill", async (context)
 
 test("active dictation phases remain visible while the preference is off", async (context) => {
   await boot(context);
-  for (const phase of ["listening", "locked", "thinking", "copied", "failed", "pastedAgain"]) {
+  for (const phase of [
+    "listening",
+    "locked",
+    "thinking",
+    "copied",
+    "failed",
+    "pastedAgain",
+  ]) {
     emit("pill-state", { ...idle, phase });
     shown();
     emit("pill-state", { ...idle });
@@ -121,7 +140,14 @@ test("a recording, announcement or voice session keeps the disabled pill visible
   await boot(context);
   for (const activity of [
     { noteStartedAt: Date.now() - 1000 },
-    { announcement: { id: 1, icon: "check", tint: "green", text: "Test announcement" } },
+    {
+      announcement: {
+        id: 1,
+        icon: "check",
+        tint: "green",
+        text: "Test announcement",
+      },
+    },
     { voice: { phase: "listening", heard: "", answer: "" } },
   ]) {
     emit("pill-state", { ...idle, ...activity });
@@ -152,7 +178,9 @@ test("the live preview updates inside the real pill without acquiring a hitbox",
   shown();
   const count = sent("pill_hot").at(-1).rects.length;
   emit("pill-state", {
-    ...idle, phase: "listening", livePreview: { confirmed: "A reunião", provisional: " mudou" },
+    ...idle,
+    phase: "listening",
+    livePreview: { confirmed: "A reunião", provisional: " mudou" },
   });
   assert.equal(root.find(".confirmed")[0].textContent, "A reunião");
   assert.match(root.find(".provisional")[0].textContent, /mudou/);
@@ -175,8 +203,12 @@ test("each chosen bird shows while dictating even with live text off and without
     mock.timers.tick(420);
     assert.equal(sent("pill_hot").at(-1).rects.length, count);
   }
-  emit("pill-state", { ...idle, phase: "listening", mascot: "caninde",
-    livePreview: { confirmed: "Olá", provisional: "mundo" } });
+  emit("pill-state", {
+    ...idle,
+    phase: "listening",
+    mascot: "caninde",
+    livePreview: { confirmed: "Olá", provisional: "mundo" },
+  });
   assert.equal(root.find(".pill-mascot").length, 1);
   assert.equal(root.find(".live-preview").length, 1);
   emit("pill-state", { ...idle, phase: "thinking", mascot: "caninde" });
@@ -185,6 +217,11 @@ test("each chosen bird shows while dictating even with live text off and without
     emit("pill-state", { ...idle, phase: "listening", mascot });
     assert.equal(root.find(".pill-mascot").length, 0);
   }
-  emit("pill-state", { ...idle, phase: "listening", mascot: "azul", edge: "hidden" });
+  emit("pill-state", {
+    ...idle,
+    phase: "listening",
+    mascot: "azul",
+    edge: "hidden",
+  });
   hidden();
 });

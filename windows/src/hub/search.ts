@@ -22,9 +22,7 @@ export interface SettingsSearchHit {
   id: string;
 }
 
-export type MatchResult =
-  | { kind: "box" }
-  | { kind: "label"; label: string };
+export type MatchResult = { kind: "box" } | { kind: "label"; label: string };
 
 /**
  * Normalizes a string for searching: case-insensitive, diacritic/accent-insensitive,
@@ -56,7 +54,7 @@ export function match(
   wordList: string[],
   title: string,
   page: string,
-  labels: string[]
+  labels: string[],
 ): MatchResult | null {
   if (wordList.length === 0) return null;
   const head = normalize(title + " " + page);
@@ -83,79 +81,352 @@ export function match(
 
 export const SETTINGS_ENTRIES: SettingsSearchEntry[] = [
   // Flow
-  { id: "flow.history", page: "dictation", title: "hub.history", terms: ["hub.page.dictation"] },
-  { id: "flow.notes", page: "notes", title: "hub.page.notes", terms: ["notes.live", "notes.key-points"] },
-  { id: "flow.insights", page: "insights", title: "hub.page.insights", terms: [] },
-  { id: "flow.dictionary", page: "dictionary", title: "hub.page.dictionary", terms: ["hub.replacements"] },
-  { id: "flow.snippets", page: "snippets", title: "hub.page.snippets", terms: [] },
-  { id: "flow.styles", page: "styles", title: "hub.page.styles", terms: ["hub.cleanup", "hub.style-default", "hub.style-apps"] },
+  {
+    id: "flow.history",
+    page: "dictation",
+    title: "hub.history",
+    terms: ["hub.page.dictation"],
+  },
+  {
+    id: "flow.notes",
+    page: "notes",
+    title: "hub.page.notes",
+    terms: ["notes.live", "notes.key-points"],
+  },
+  {
+    id: "flow.insights",
+    page: "insights",
+    title: "hub.page.insights",
+    terms: [],
+  },
+  {
+    id: "flow.dictionary",
+    page: "dictionary",
+    title: "hub.page.dictionary",
+    terms: ["hub.replacements"],
+  },
+  {
+    id: "flow.snippets",
+    page: "snippets",
+    title: "hub.page.snippets",
+    terms: [],
+  },
+  {
+    id: "flow.styles",
+    page: "styles",
+    title: "hub.page.styles",
+    terms: ["hub.cleanup", "hub.style-default", "hub.style-apps"],
+  },
   {
     id: "flow.keys",
     page: "flowsettings",
     title: "hub.settings.keys",
-    terms: ["flow.enable", "hub.settings.hold", "flow.edge", "hub.settings.handsfree", "Hands-free with one press", "hub.settings.paste-again", "hub.settings.cancel"],
+    terms: [
+      "flow.enable",
+      "hub.settings.hold",
+      "flow.edge",
+      "hub.settings.handsfree",
+      "Hands-free with one press",
+      "hub.settings.paste-again",
+      "hub.settings.cancel",
+    ],
   },
-  { id: "flow.ai", page: "flowsettings", title: "flow.ai.title", terms: ["flow.prompt-mode", "flow.translate"] },
-  { id: "flow.permission", page: "flowsettings", title: "hub.settings.permission", terms: ["flow.accessibility-open"] },
-  { id: "flow.recognition", page: "flowsettings", title: "hub.settings.recognition", terms: ["Dictation language"] },
-  { id: "flow.summary", page: "flowsettings", title: "hub.page.notes", terms: ["notes.engine"] },
-  { id: "flow.app", page: "flowsettings", title: "hub.settings.app", terms: ["hub.settings.dock", "hub.settings.open-at-launch"] },
-  { id: "flow.privacy", page: "flowsettings", title: "hub.settings.privacy", terms: ["hub.settings.keep"] },
+  {
+    id: "flow.ai",
+    page: "flowsettings",
+    title: "flow.ai.title",
+    terms: ["flow.prompt-mode", "flow.translate"],
+  },
+  {
+    id: "flow.permission",
+    page: "flowsettings",
+    title: "hub.settings.permission",
+    terms: ["flow.accessibility-open"],
+  },
+  {
+    id: "flow.recognition",
+    page: "flowsettings",
+    title: "hub.settings.recognition",
+    terms: ["Dictation language"],
+  },
+  {
+    id: "flow.summary",
+    page: "flowsettings",
+    title: "hub.page.notes",
+    terms: ["notes.engine"],
+  },
+  {
+    id: "flow.app",
+    page: "flowsettings",
+    title: "hub.settings.app",
+    terms: ["hub.settings.dock", "hub.settings.open-at-launch"],
+  },
+  {
+    id: "flow.privacy",
+    page: "flowsettings",
+    title: "hub.settings.privacy",
+    terms: ["hub.settings.keep"],
+  },
 
   // Notch → General
-  { id: "general.demo", page: "general", title: "demo.groupbox.title", terms: [] },
-  { id: "general.sound", page: "general", title: "Sound", terms: ["Enable sounds", "Volume", "Open sounds folder", "Reload sounds"] },
-  { id: "general.behavior", page: "general", title: "Behavior", terms: ["Open on hover", "Close after", "Hide after", "alerts.all-pills"] },
-  { id: "general.display", page: "general", title: "Display", terms: ["Show Mochi on", "Screen with the notch", "Main screen (menu bar)", "Follow the mouse"] },
-  ...(HOST_OS === "windows" ? [{
-    id: "general.vitals", page: "general", title: "Mochi reacts to your PC",
-    terms: ["Mochi reacts to your CPU, memory, temperature and battery while he is visible."],
-  } satisfies SettingsSearchEntry] : []),
-  { id: "general.hotkey", page: "general", title: "Hotkey", terms: ["Show island with shortcut", "Shortcut"] },
-  { id: "general.startup", page: "general", title: "Startup", terms: ["Launch at Mac startup"] },
-  { id: "general.update", page: "general", title: "update.settings.title", terms: [] },
-  { id: "general.recap", page: "general", title: "Weekly recap", terms: ["Keep a history of my coding sessions", "Hide project names in shared images", "Clear history"] },
-  { id: "general.language", page: "general", title: "Language", terms: ["Restart Coucou"] },
+  {
+    id: "general.demo",
+    page: "general",
+    title: "demo.groupbox.title",
+    terms: [],
+  },
+  {
+    id: "general.sound",
+    page: "general",
+    title: "Sound",
+    terms: ["Enable sounds", "Volume", "Open sounds folder", "Reload sounds"],
+  },
+  {
+    id: "general.behavior",
+    page: "general",
+    title: "Behavior",
+    terms: ["Open on hover", "Close after", "Hide after", "alerts.all-pills"],
+  },
+  {
+    id: "general.display",
+    page: "general",
+    title: "Display",
+    terms: [
+      "Show Mochi on",
+      "Screen with the notch",
+      "Main screen (menu bar)",
+      "Follow the mouse",
+    ],
+  },
+  ...(HOST_OS === "windows"
+    ? [
+        {
+          id: "general.vitals",
+          page: "general",
+          title: "Mochi reacts to your PC",
+          terms: [
+            "Mochi reacts to your CPU, memory, temperature and battery while he is visible.",
+          ],
+        } satisfies SettingsSearchEntry,
+      ]
+    : []),
+  {
+    id: "general.hotkey",
+    page: "general",
+    title: "Hotkey",
+    terms: ["Show island with shortcut", "Shortcut"],
+  },
+  {
+    id: "general.startup",
+    page: "general",
+    title: "Startup",
+    terms: ["Launch at Mac startup"],
+  },
+  {
+    id: "general.update",
+    page: "general",
+    title: "update.settings.title",
+    terms: [],
+  },
+  {
+    id: "general.recap",
+    page: "general",
+    title: "Weekly recap",
+    terms: [
+      "Keep a history of my coding sessions",
+      "Hide project names in shared images",
+      "Clear history",
+    ],
+  },
+  {
+    id: "general.language",
+    page: "general",
+    title: "Language",
+    terms: ["Restart Coucou"],
+  },
 
   // Notch → Pills, Agents, Chat, Integrations, Phone, Voice, Shortcuts
-  { id: "pills.main", page: "pills", title: "settings.main-pill", terms: ["Active pills"] },
-  { id: "agents.claude", page: "agents", title: "hooks.claude-code.title", terms: ["Answer questions and permissions from terminal sessions in the notch"] },
-  { id: "agents.claude-desktop", page: "agents", title: "claude-desktop.chat.title", terms: [] },
-  { id: "agents.gemini", page: "agents", title: "hooks.gemini.title", terms: [] },
-  { id: "agents.antigravity", page: "agents", title: "hooks.antigravity.title", terms: ["Approve commands from the notch"] },
+  {
+    id: "pills.main",
+    page: "pills",
+    title: "settings.main-pill",
+    terms: ["Active pills"],
+  },
+  {
+    id: "agents.claude",
+    page: "agents",
+    title: "hooks.claude-code.title",
+    terms: [
+      "Answer questions and permissions from terminal sessions in the notch",
+    ],
+  },
+  {
+    id: "agents.claude-desktop",
+    page: "agents",
+    title: "claude-desktop.chat.title",
+    terms: [],
+  },
+  {
+    id: "agents.gemini",
+    page: "agents",
+    title: "hooks.gemini.title",
+    terms: [],
+  },
+  {
+    id: "agents.antigravity",
+    page: "agents",
+    title: "hooks.antigravity.title",
+    terms: ["Approve commands from the notch"],
+  },
   { id: "agents.codex", page: "agents", title: "hooks.codex.title", terms: [] },
-  { id: "agents.copilot", page: "agents", title: "hooks.copilot.title", terms: [] },
+  {
+    id: "agents.copilot",
+    page: "agents",
+    title: "hooks.copilot.title",
+    terms: [],
+  },
   { id: "agents.muse", page: "agents", title: "hooks.muse.title", terms: [] },
-  { id: "agents.opencode", page: "agents", title: "plugin.opencode.title", terms: [] },
+  {
+    id: "agents.opencode",
+    page: "agents",
+    title: "plugin.opencode.title",
+    terms: [],
+  },
   { id: "agents.amp", page: "agents", title: "plugin.amp.title", terms: [] },
-  { id: "agents.hermes", page: "agents", title: "plugin.hermes.title", terms: ["plugin.hermes.approvals"] },
-  { id: "agents.plan", page: "agents", title: "plan.title", terms: ["plan.show-in-notch", "Show Codex plan in the notch"] },
-  { id: "chat.subscriptions", page: "chat", title: "chat.subscriptions.title", terms: ["chat.subscriptions.use"] },
-  { id: "chat.anthropic", page: "chat", title: "chat.anthropic-api.title", terms: ["chat.model", "Anthropic", "Claude"] },
-  { id: "chat.others", page: "chat", title: "chat.other-providers.title", terms: ["Google AI", "OpenAI", "DeepSeek", "Gemini"] },
-  { id: "chat.local", page: "chat", title: "chat.local.title", terms: ["Ollama", "LM Studio"] },
+  {
+    id: "agents.hermes",
+    page: "agents",
+    title: "plugin.hermes.title",
+    terms: ["plugin.hermes.approvals"],
+  },
+  {
+    id: "agents.plan",
+    page: "agents",
+    title: "plan.title",
+    terms: ["plan.show-in-notch", "Show Codex plan in the notch"],
+  },
+  {
+    id: "chat.subscriptions",
+    page: "chat",
+    title: "chat.subscriptions.title",
+    terms: ["chat.subscriptions.use"],
+  },
+  {
+    id: "chat.anthropic",
+    page: "chat",
+    title: "chat.anthropic-api.title",
+    terms: ["chat.model", "Anthropic", "Claude"],
+  },
+  {
+    id: "chat.others",
+    page: "chat",
+    title: "chat.other-providers.title",
+    terms: ["Google AI", "OpenAI", "DeepSeek", "Gemini"],
+  },
+  {
+    id: "chat.local",
+    page: "chat",
+    title: "chat.local.title",
+    terms: ["Ollama", "LM Studio"],
+  },
   {
     id: "integrations.all",
     page: "integrations",
     title: "Integrations",
     terms: [
-      "Stripe", "GitHub", "Vercel", "n8n", "Notion", "Resend", "Cal.com", "WhatsApp", "Spotify", "Crypto",
-      "Linear", "X", "YouTube", "Figma", "OpenWeather", "Railway", "Supabase", "Hugging Face", "Sentry", "PostHog", "Twilio",
-      "Google", "Google Drive", "Google Calendar", "Backup",
+      "Stripe",
+      "GitHub",
+      "Vercel",
+      "n8n",
+      "Notion",
+      "Resend",
+      "Cal.com",
+      "WhatsApp",
+      "Spotify",
+      "Crypto",
+      "Linear",
+      "X",
+      "YouTube",
+      "Figma",
+      "OpenWeather",
+      "Railway",
+      "Supabase",
+      "Hugging Face",
+      "Sentry",
+      "PostHog",
+      "Twilio",
+      "Google",
+      "Google Drive",
+      "Google Calendar",
+      "Backup",
     ],
   },
-  { id: "phone.android", page: "phone", title: "phone.title", terms: ["phone.status", "phone.pairing", "phone.approvals"] },
-  { id: "voice.wake", page: "voice", title: "«\u202FOK Coucou\u202F» — voice wake word", terms: ["Enable voice command", "Request permissions"] },
-  { id: "voice.language", page: "voice", title: "Language", terms: ["voice.listen-language", "voice.language"] },
-  { id: "voice.tts", page: "voice", title: "voice.tts-engine", terms: ["voice.tts-gender", "voice.tts-test"] },
-  { id: "voice.history", page: "voice", title: "voice.history-title", terms: [] },
-  { id: "shortcuts.global", page: "shortcuts", title: "shortcut.group.global", terms: [] },
-  { id: "shortcuts.island", page: "shortcuts", title: "shortcut.group.island", terms: [] },
+  {
+    id: "phone.android",
+    page: "phone",
+    title: "phone.title",
+    terms: ["phone.status", "phone.pairing", "phone.approvals"],
+  },
+  {
+    id: "voice.wake",
+    page: "voice",
+    title: "«\u202FOK Coucou\u202F» — voice wake word",
+    terms: ["Enable voice command", "Request permissions"],
+  },
+  {
+    id: "voice.language",
+    page: "voice",
+    title: "Language",
+    terms: ["voice.listen-language", "voice.language"],
+  },
+  {
+    id: "voice.tts",
+    page: "voice",
+    title: "voice.tts-engine",
+    terms: ["voice.tts-gender", "voice.tts-test"],
+  },
+  {
+    id: "voice.history",
+    page: "voice",
+    title: "voice.history-title",
+    terms: [],
+  },
+  {
+    id: "shortcuts.global",
+    page: "shortcuts",
+    title: "shortcut.group.global",
+    terms: [],
+  },
+  {
+    id: "shortcuts.island",
+    page: "shortcuts",
+    title: "shortcut.group.island",
+    terms: [],
+  },
 
   // Mail
-  { id: "mail.autosort", page: "mailOverview", title: "hub.mail.autosort", terms: ["hub.mail.journal", "hub.mail.sent", "hub.mail.undo"] },
-  { id: "mail.rules", page: "mailRules", title: "hub.mail.rules", terms: ["hub.mail.field.sender", "hub.mail.field.subject", "hub.mail.do.junk"] },
-  { id: "mail.banned", page: "mailBanned", title: "hub.mail.banned", terms: [] },
+  {
+    id: "mail.autosort",
+    page: "mailOverview",
+    title: "hub.mail.autosort",
+    terms: ["hub.mail.journal", "hub.mail.sent", "hub.mail.undo"],
+  },
+  {
+    id: "mail.rules",
+    page: "mailRules",
+    title: "hub.mail.rules",
+    terms: [
+      "hub.mail.field.sender",
+      "hub.mail.field.subject",
+      "hub.mail.do.junk",
+    ],
+  },
+  {
+    id: "mail.banned",
+    page: "mailBanned",
+    title: "hub.mail.banned",
+    terms: [],
+  },
   { id: "mail.vip", page: "mailVIP", title: "hub.mail.vip", terms: [] },
 ];
 
@@ -165,7 +436,7 @@ export const SETTINGS_ENTRIES: SettingsSearchEntry[] = [
 export function searchSettings(
   query: string,
   getPageTitle: (page: PageId) => string,
-  entries: SettingsSearchEntry[] = SETTINGS_ENTRIES
+  entries: SettingsSearchEntry[] = SETTINGS_ENTRIES,
 ): SettingsSearchHit[] {
   const qWords = words(query);
   if (qWords.length === 0) return [];

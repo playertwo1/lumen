@@ -10,6 +10,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --import ./tests/setup.mjs --test \"tests/**/*.test.mjs\"",
+    "lint": "biome lint --error-on-warnings .",
+    "format:check": "biome format .",
+    "format": "biome format --write .",
     "icons": "node scripts/gen-icons.mjs",
     "tauri": "tauri",
     "predev": "cargo build --release -p coucou-hook",
@@ -17,6 +20,7 @@
     "pack": "tauri build && node scripts/pack.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@tauri-apps/cli": "^2",
     "typescript": "^5.6.0",
     "vite": "^6"

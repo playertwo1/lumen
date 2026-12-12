@@ -7,15 +7,27 @@ import { brandText } from "../src/i18n/i18n.ts";
 test("the paper compass is made from eight original colored faces", () => {
   const faces = compassFaces(100);
   assert.equal(faces.length, 8);
-  assert.deepEqual(new Set(faces.map(({ color }) => color)), new Set(["#BE5C41", "#26224B", "#D2BF96", "#F4E8C9"]));
-  assert.ok(faces.every(({ points }) => points.length === 4 && points.every(([x, y]) => x >= 0 && x <= 100 && y >= 0 && y <= 100)));
+  assert.deepEqual(
+    new Set(faces.map(({ color }) => color)),
+    new Set(["#BE5C41", "#26224B", "#D2BF96", "#F4E8C9"]),
+  );
+  assert.ok(
+    faces.every(
+      ({ points }) =>
+        points.length === 4 &&
+        points.every(([x, y]) => x >= 0 && x <= 100 && y >= 0 && y <= 100),
+    ),
+  );
 });
 
 test("the Windows brand text preserves compatibility names while relabeling the interface", () => {
   assert.equal(brandText("Coucou e Mochi", true), "Lumen e Bússola");
   assert.equal(brandText("Coucoudoro", true), "Foco");
   assert.equal(brandText("Coucou for Android", true), "Segunda Mente");
-  assert.equal(brandText('coucou-hook.exe, fr.louisraille.coucou, "coucou"', true), 'coucou-hook.exe, fr.louisraille.coucou, "coucou"');
+  assert.equal(
+    brandText('coucou-hook.exe, fr.louisraille.coucou, "coucou"', true),
+    'coucou-hook.exe, fr.louisraille.coucou, "coucou"',
+  );
   assert.equal(brandText("Coucou e Mochi", false), "Coucou e Mochi");
 });
 

@@ -4,7 +4,14 @@
 // O risco de cada passo vem do registro (`FerramentaView.risco`), nunca daqui. Sem timer, sem rede.
 // Frases só em pt-BR (D-053.7).
 
-import type { Entrada, FerramentaView, Horario, PassoView, Risco, RotinaView } from "./rotinas";
+import type {
+  Entrada,
+  FerramentaView,
+  Horario,
+  PassoView,
+  Risco,
+  RotinaView,
+} from "./rotinas";
 
 export type Quando = "nenhum" | "dia" | "semana" | "uma_vez" | "vigia";
 
@@ -29,10 +36,28 @@ export interface Rascunho {
   passos: PassoRascunho[];
 }
 
-export const DIAS_CURTOS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"] as const;
+export const DIAS_CURTOS = [
+  "seg",
+  "ter",
+  "qua",
+  "qui",
+  "sex",
+  "sáb",
+  "dom",
+] as const;
 
 export function rascunhoVazio(): Rascunho {
-  return { id: null, nome: "", quando: "nenhum", hora: "08:00", dias: [], data: "", ate: "", vigia: "", passos: [] };
+  return {
+    id: null,
+    nome: "",
+    quando: "nenhum",
+    hora: "08:00",
+    dias: [],
+    data: "",
+    ate: "",
+    vigia: "",
+    passos: [],
+  };
 }
 
 // ── Catálogo: nome, ícone e frase de cada ferramenta ──────────────────────────
@@ -50,7 +75,8 @@ interface Catalogo {
   resumo: (a: Record<string, unknown>) => string;
 }
 
-const num = (v: unknown, padrao = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : padrao);
+const num = (v: unknown, padrao = 0): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : padrao;
 const txt = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 const CATALOGO: Record<string, Catalogo> = {
@@ -62,13 +88,18 @@ const CATALOGO: Record<string, Catalogo> = {
     usa: { abrir: ["nome"] },
     rotulos: { nome: "Nome do aplicativo" },
     padrao: { acao: "abrir" },
-    resumo: (a) => (txt(a.nome) ? `abrir ${txt(a.nome)}` : "abrir um aplicativo"),
+    resumo: (a) =>
+      txt(a.nome) ? `abrir ${txt(a.nome)}` : "abrir um aplicativo",
   },
   audio: {
     nome: "Volume",
     descricao: "Muda o volume ou liga e desliga o som.",
     icone: "volumeUp",
-    acoes: { definir_volume: "Definir o volume", silenciar: "Silenciar", reativar_som: "Reativar o som" },
+    acoes: {
+      definir_volume: "Definir o volume",
+      silenciar: "Silenciar",
+      reativar_som: "Reativar o som",
+    },
     usa: { definir_volume: ["nivel"], silenciar: [], reativar_som: [] },
     rotulos: { nivel: "Volume" },
     padrao: { acao: "definir_volume", nivel: 30 },
@@ -99,11 +130,19 @@ const CATALOGO: Record<string, Catalogo> = {
   },
   janelas: {
     nome: "Organizar janelas",
-    descricao: "Minimiza janelas, põe duas ou três lado a lado ou desfaz a última organização.",
+    descricao:
+      "Minimiza janelas, põe duas ou três lado a lado ou desfaz a última organização.",
     icone: "columns",
-    acoes: { desfazer: "Desfazer a última organização", lado_a_lado: "Pôr lado a lado", minimizar: "Minimizar" },
+    acoes: {
+      desfazer: "Desfazer a última organização",
+      lado_a_lado: "Pôr lado a lado",
+      minimizar: "Minimizar",
+    },
     usa: { desfazer: [], lado_a_lado: ["alvos"], minimizar: ["alvo"] },
-    rotulos: { alvo: "Número da janela", alvos: "Números das janelas, separados por vírgula" },
+    rotulos: {
+      alvo: "Número da janela",
+      alvos: "Números das janelas, separados por vírgula",
+    },
     padrao: { acao: "desfazer" },
     resumo: (a) => {
       switch (a.acao) {
@@ -120,17 +159,47 @@ const CATALOGO: Record<string, Catalogo> = {
     nome: "Música e vídeo",
     descricao: "Toca, pausa ou troca a faixa do player ativo.",
     icone: "play",
-    acoes: { tocar: "Tocar", pausar: "Pausar", proxima: "Próxima faixa", anterior: "Faixa anterior" },
+    acoes: {
+      tocar: "Tocar",
+      pausar: "Pausar",
+      proxima: "Próxima faixa",
+      anterior: "Faixa anterior",
+    },
     padrao: { acao: "pausar" },
     resumo: (a) => {
-      const m: Record<string, string> = { tocar: "tocar a mídia", pausar: "pausar a mídia", proxima: "pular para a próxima faixa", anterior: "voltar a faixa" };
+      const m: Record<string, string> = {
+        tocar: "tocar a mídia",
+        pausar: "pausar a mídia",
+        proxima: "pular para a próxima faixa",
+        anterior: "voltar a faixa",
+      };
       return m[String(a.acao)] ?? "controlar a mídia";
     },
   },
-  suspender: { nome: "Suspender", descricao: "Põe o computador para dormir.", icone: "pause", resumo: () => "suspender o computador" },
-  desligar: { nome: "Desligar", descricao: "Desliga o computador.", icone: "nosign", resumo: () => "desligar o computador" },
-  reiniciar: { nome: "Reiniciar", descricao: "Reinicia o computador.", icone: "undo", resumo: () => "reiniciar o computador" },
-  ping: { nome: "Testar conexão", descricao: "Confere se o Lumen está respondendo. Não muda nada.", icone: "wave", resumo: () => "testar a conexão" },
+  suspender: {
+    nome: "Suspender",
+    descricao: "Põe o computador para dormir.",
+    icone: "pause",
+    resumo: () => "suspender o computador",
+  },
+  desligar: {
+    nome: "Desligar",
+    descricao: "Desliga o computador.",
+    icone: "nosign",
+    resumo: () => "desligar o computador",
+  },
+  reiniciar: {
+    nome: "Reiniciar",
+    descricao: "Reinicia o computador.",
+    icone: "undo",
+    resumo: () => "reiniciar o computador",
+  },
+  ping: {
+    nome: "Testar conexão",
+    descricao: "Confere se o Lumen está respondendo. Não muda nada.",
+    icone: "wave",
+    resumo: () => "testar a conexão",
+  },
 };
 
 export function nomeFerramenta(id: string): string {
@@ -158,13 +227,23 @@ export function seloRisco(risco: Risco | null | undefined): string {
 }
 
 /** Os cartões da grade "Adicionar passo": só as ferramentas que o registro tem hoje, em ordem de nome. */
-export function ferramentasDisponiveis(ferramentas: FerramentaView[]): FerramentaView[] {
-  return [...ferramentas].sort((a, b) => nomeFerramenta(a.id).localeCompare(nomeFerramenta(b.id), "pt-BR"));
+export function ferramentasDisponiveis(
+  ferramentas: FerramentaView[],
+): FerramentaView[] {
+  return [...ferramentas].sort((a, b) =>
+    nomeFerramenta(a.id).localeCompare(nomeFerramenta(b.id), "pt-BR"),
+  );
 }
 
 // ── Formulário gerado do schema ───────────────────────────────────────────────
 
-export type TipoCampo = "slider" | "opcoes" | "texto" | "interruptor" | "numero" | "lista_numeros";
+export type TipoCampo =
+  | "slider"
+  | "opcoes"
+  | "texto"
+  | "interruptor"
+  | "numero"
+  | "lista_numeros";
 
 export interface Campo {
   chave: string;
@@ -182,7 +261,13 @@ interface Esquema {
   required?: string[];
 }
 
-const ROTULO_PADRAO: Record<string, string> = { acao: "O que fazer", nivel: "Nível", nome: "Nome", alvo: "Número", alvos: "Números, separados por vírgula" };
+const ROTULO_PADRAO: Record<string, string> = {
+  acao: "O que fazer",
+  nivel: "Nível",
+  nome: "Nome",
+  alvo: "Número",
+  alvos: "Números, separados por vírgula",
+};
 
 /** Os campos do schema, na ordem dele. `acao` vem sempre primeiro. */
 export function camposDe(ferramenta: string, esquema: unknown): Campo[] {
@@ -197,33 +282,57 @@ export function camposDe(ferramenta: string, esquema: unknown): Campo[] {
     const tipo = def.type;
     if (Array.isArray(def.enum)) {
       let valores = (def.enum as unknown[]).map(String);
-      if (chave === "acao" && cat?.acoes) valores = valores.filter((v) => v in cat.acoes!);
-      campos.push({ ...base, tipo: "opcoes", opcoes: valores.map((v) => [v, cat?.acoes?.[v] ?? v]) });
+      const acoes = cat?.acoes;
+      if (chave === "acao" && acoes)
+        valores = valores.filter((v) => v in acoes);
+      campos.push({
+        ...base,
+        tipo: "opcoes",
+        opcoes: valores.map((v) => [v, cat?.acoes?.[v] ?? v]),
+      });
     } else if (tipo === "integer" || tipo === "number") {
       const min = typeof def.minimum === "number" ? def.minimum : undefined;
       const max = typeof def.maximum === "number" ? def.maximum : undefined;
       // Porcentagem (0 a 100) vira slider; outros números, campo numérico.
-      campos.push({ ...base, tipo: min === 0 && max === 100 ? "slider" : "numero", min, max });
+      campos.push({
+        ...base,
+        tipo: min === 0 && max === 100 ? "slider" : "numero",
+        min,
+        max,
+      });
     } else if (tipo === "boolean") {
       campos.push({ ...base, tipo: "interruptor" });
     } else if (tipo === "array") {
       campos.push({ ...base, tipo: "lista_numeros" });
     } else {
-      campos.push({ ...base, tipo: "texto", maxLength: typeof def.maxLength === "number" ? def.maxLength : undefined });
+      campos.push({
+        ...base,
+        tipo: "texto",
+        maxLength:
+          typeof def.maxLength === "number" ? def.maxLength : undefined,
+      });
     }
   }
-  campos.sort((a, b) => Number(b.chave === "acao") - Number(a.chave === "acao"));
+  campos.sort(
+    (a, b) => Number(b.chave === "acao") - Number(a.chave === "acao"),
+  );
   return campos;
 }
 
 /** Os campos que valem para os argumentos de agora (a ação escolhida decide quais aparecem). */
-export function camposVisiveis(ferramenta: string, esquema: unknown, argumentos: Record<string, unknown>): Campo[] {
+export function camposVisiveis(
+  ferramenta: string,
+  esquema: unknown,
+  argumentos: Record<string, unknown>,
+): Campo[] {
   const cat = CATALOGO[ferramenta];
   const todos = camposDe(ferramenta, esquema);
   const usados = cat?.usa?.[String(argumentos.acao)];
   if (!usados) return todos;
   // O que a ação usa é obrigatório para ela, mesmo que o schema só exija `acao`.
-  return todos.filter((c) => c.chave === "acao" || usados.includes(c.chave)).map((c) => (usados.includes(c.chave) ? { ...c, obrigatorio: true } : c));
+  return todos
+    .filter((c) => c.chave === "acao" || usados.includes(c.chave))
+    .map((c) => (usados.includes(c.chave) ? { ...c, obrigatorio: true } : c));
 }
 
 /** O valor de partida de um campo: o padrão do catálogo ou o neutro do tipo. */
@@ -238,22 +347,33 @@ export function valorInicial(ferramenta: string, c: Campo): unknown {
 }
 
 /** Argumentos de partida de um passo novo. */
-export function argumentosIniciais(ferramenta: string, esquema: unknown): Record<string, unknown> {
-  const args: Record<string, unknown> = { ...(CATALOGO[ferramenta]?.padrao ?? {}) };
+export function argumentosIniciais(
+  ferramenta: string,
+  esquema: unknown,
+): Record<string, unknown> {
+  const args: Record<string, unknown> = {
+    ...(CATALOGO[ferramenta]?.padrao ?? {}),
+  };
   for (const c of camposVisiveis(ferramenta, esquema, args)) {
-    if (c.obrigatorio && !(c.chave in args)) args[c.chave] = valorInicial(ferramenta, c);
+    if (c.obrigatorio && !(c.chave in args))
+      args[c.chave] = valorInicial(ferramenta, c);
   }
   return args;
 }
 
 /** Só o que o formulário mostra e tem valor: é isto que vai para o Rust (o mesmo que o JSON equivalente). */
-export function argumentosLimpos(ferramenta: string, esquema: unknown, argumentos: Record<string, unknown>): Record<string, unknown> {
+export function argumentosLimpos(
+  ferramenta: string,
+  esquema: unknown,
+  argumentos: Record<string, unknown>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const c of camposVisiveis(ferramenta, esquema, argumentos)) {
     const v = argumentos[c.chave];
     if (v === undefined || v === null) continue;
     if (c.tipo === "texto" && txt(v) === "") continue;
-    if (c.tipo === "lista_numeros" && (!Array.isArray(v) || v.length === 0)) continue;
+    if (c.tipo === "lista_numeros" && (!Array.isArray(v) || v.length === 0))
+      continue;
     out[c.chave] = c.tipo === "texto" ? txt(v) : v;
   }
   return out;
@@ -277,7 +397,8 @@ const partesHora = (hora: string): [number, number] | null => {
   return h <= 23 && min <= 59 ? [h, min] : null;
 };
 
-const dataBr = (iso: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split("-").reverse().join("/") : iso);
+const dataBr = (iso: string): string =>
+  /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split("-").reverse().join("/") : iso;
 
 /** O horário no formato que o backend já usa (`Horario`); `null` quando a rotina não tem horário. */
 export function horarioDe(d: Rascunho): Horario | null {
@@ -285,47 +406,67 @@ export function horarioDe(d: Rascunho): Horario | null {
   const p = partesHora(d.hora);
   if (!p) return null;
   const [hora, minuto] = p;
-  if (d.quando === "uma_vez") return { hora, minuto, ate: null, em: d.data } as Horario;
+  if (d.quando === "uma_vez")
+    return { hora, minuto, ate: null, em: d.data } as Horario;
   const h: Horario = { hora, minuto, ate: d.ate || null };
-  if (d.quando === "semana") return { ...h, dias: [...d.dias].sort((a, b) => a - b) } as Horario;
+  if (d.quando === "semana")
+    return { ...h, dias: [...d.dias].sort((a, b) => a - b) } as Horario;
   return h;
 }
 
 export function descreverQuando(d: Rascunho, vigiaNome?: string): string {
   const hora = partesHora(d.hora) ? d.hora : "--:--";
-  const ate = d.ate && (d.quando === "dia" || d.quando === "semana") ? ` (até ${dataBr(d.ate)})` : "";
+  const ate =
+    d.ate && (d.quando === "dia" || d.quando === "semana")
+      ? ` (até ${dataBr(d.ate)})`
+      : "";
   switch (d.quando) {
     case "dia":
       return `Todo dia às ${hora}${ate}`;
     case "semana":
-      return d.dias.length === 0 ? `Dias da semana às ${hora}` : `${listaDias(d.dias)} às ${hora}${ate}`;
+      return d.dias.length === 0
+        ? `Dias da semana às ${hora}`
+        : `${listaDias(d.dias)} às ${hora}${ate}`;
     case "uma_vez":
-      return d.data ? `Uma vez, em ${dataBr(d.data)} às ${hora}` : `Uma vez, às ${hora}`;
+      return d.data
+        ? `Uma vez, em ${dataBr(d.data)} às ${hora}`
+        : `Uma vez, às ${hora}`;
     case "vigia":
-      return vigiaNome ? `Quando o vigia “${vigiaNome}” avisar` : "Quando um vigia avisar";
+      return vigiaNome
+        ? `Quando o vigia “${vigiaNome}” avisar`
+        : "Quando um vigia avisar";
     default:
       return "Só quando você pedir";
   }
 }
 
 function listaDias(dias: number[]): string {
-  const nomes = [...dias].sort((a, b) => a - b).map((i) => DIAS_CURTOS[i] ?? "?");
-  const cap = nomes.map((n, i) => (i === 0 ? n[0].toUpperCase() + n.slice(1) : n));
-  return cap.length <= 1 ? cap.join("") : `${cap.slice(0, -1).join(", ")} e ${cap[cap.length - 1]}`;
+  const nomes = [...dias]
+    .sort((a, b) => a - b)
+    .map((i) => DIAS_CURTOS[i] ?? "?");
+  const cap = nomes.map((n, i) =>
+    i === 0 ? n[0].toUpperCase() + n.slice(1) : n,
+  );
+  return cap.length <= 1
+    ? cap.join("")
+    : `${cap.slice(0, -1).join(", ")} e ${cap[cap.length - 1]}`;
 }
 
 /** A prévia de uma linha: "Todo dia às 08:00: abrir Outlook, volume em 30%". */
 export function previa(d: Rascunho, vigiaNome?: string): string {
   const quando = descreverQuando(d, vigiaNome);
   const passos = d.passos.map(resumoPasso);
-  return passos.length === 0 ? `${quando}: nenhum passo ainda` : `${quando}: ${passos.join(", ")}`;
+  return passos.length === 0
+    ? `${quando}: nenhum passo ainda`
+    : `${quando}: ${passos.join(", ")}`;
 }
 
 // ── Passos: reordenar e remover ───────────────────────────────────────────────
 
 export function moverPasso<T>(passos: T[], de: number, delta: -1 | 1): T[] {
   const para = de + delta;
-  if (de < 0 || de >= passos.length || para < 0 || para >= passos.length) return passos;
+  if (de < 0 || de >= passos.length || para < 0 || para >= passos.length)
+    return passos;
   const novo = [...passos];
   [novo[de], novo[para]] = [novo[para], novo[de]];
   return novo;
@@ -338,23 +479,34 @@ export function removerPasso<T>(passos: T[], i: number): T[] {
 // ── Do rascunho para a Entrada (e de volta) ───────────────────────────────────
 
 /** Valida o rascunho antes de enviar. O Rust valida de novo (nome, schema, limites); isto só poupa a ida. */
-export function validarRascunho(d: Rascunho, ferramentas: FerramentaView[], maxPassos: number): string | null {
+export function validarRascunho(
+  d: Rascunho,
+  ferramentas: FerramentaView[],
+  maxPassos: number,
+): string | null {
   if (d.nome.trim() === "") return "Dê um nome à rotina.";
   if (d.passos.length === 0) return "Adicione pelo menos um passo.";
-  if (d.passos.length > maxPassos) return `A rotina pode ter no máximo ${maxPassos} passos.`;
+  if (d.passos.length > maxPassos)
+    return `A rotina pode ter no máximo ${maxPassos} passos.`;
   if (d.quando === "dia" || d.quando === "semana" || d.quando === "uma_vez") {
     if (!partesHora(d.hora)) return "Escolha o horário.";
   }
-  if (d.quando === "semana" && d.dias.length === 0) return "Escolha pelo menos um dia da semana.";
-  if (d.quando === "uma_vez" && !/^\d{4}-\d{2}-\d{2}$/.test(d.data)) return "Escolha a data.";
+  if (d.quando === "semana" && d.dias.length === 0)
+    return "Escolha pelo menos um dia da semana.";
+  if (d.quando === "uma_vez" && !/^\d{4}-\d{2}-\d{2}$/.test(d.data))
+    return "Escolha a data.";
   if (d.quando === "vigia" && d.vigia === "") return "Escolha o vigia.";
   for (const [i, p] of d.passos.entries()) {
     const f = ferramentas.find((x) => x.id === p.ferramenta);
-    if (!f) return `Passo ${i + 1}: a ferramenta “${nomeFerramenta(p.ferramenta)}” não está disponível.`;
+    if (!f)
+      return `Passo ${i + 1}: a ferramenta “${nomeFerramenta(p.ferramenta)}” não está disponível.`;
     for (const c of camposVisiveis(p.ferramenta, f.esquema, p.argumentos)) {
       if (!c.obrigatorio) continue;
       const v = p.argumentos[c.chave];
-      if ((c.tipo === "texto" && txt(v) === "") || (c.tipo === "lista_numeros" && (!Array.isArray(v) || v.length === 0))) {
+      if (
+        (c.tipo === "texto" && txt(v) === "") ||
+        (c.tipo === "lista_numeros" && (!Array.isArray(v) || v.length === 0))
+      ) {
         return `Passo ${i + 1} (${nomeFerramenta(p.ferramenta)}): preencha “${c.rotulo}”.`;
       }
     }
@@ -363,13 +515,20 @@ export function validarRascunho(d: Rascunho, ferramentas: FerramentaView[], maxP
 }
 
 /** O mesmo payload que o editor de JSON enviava: `{ id, nome, passos, horario, vigia }`. */
-export function montarEntrada(d: Rascunho, ferramentas: FerramentaView[]): Entrada {
+export function montarEntrada(
+  d: Rascunho,
+  ferramentas: FerramentaView[],
+): Entrada {
   return {
     id: d.id,
     nome: d.nome,
     passos: d.passos.map((p) => ({
       ferramenta: p.ferramenta,
-      argumentos: argumentosLimpos(p.ferramenta, ferramentas.find((f) => f.id === p.ferramenta)?.esquema, p.argumentos),
+      argumentos: argumentosLimpos(
+        p.ferramenta,
+        ferramentas.find((f) => f.id === p.ferramenta)?.esquema,
+        p.argumentos,
+      ),
     })),
     horario: horarioDe(d),
     vigia: d.vigia || null,
@@ -385,7 +544,10 @@ export function rascunhoDe(r: RotinaView): Rascunho {
     id: r.id,
     nome: r.nome,
     vigia: r.vigia ?? "",
-    passos: r.passos.map((p) => ({ ferramenta: p.ferramenta, argumentos: { ...(p.argumentos ?? {}) } })),
+    passos: r.passos.map((p) => ({
+      ferramenta: p.ferramenta,
+      argumentos: { ...(p.argumentos ?? {}) },
+    })),
   };
   const h = r.horario;
   if (h) {
@@ -410,14 +572,23 @@ export function rascunhoDe(r: RotinaView): Rascunho {
 export function escolherQuando(d: Rascunho, quando: Quando): Rascunho {
   const novo: Rascunho = { ...d, quando };
   if (quando !== "vigia") novo.vigia = "";
-  if (quando === "dia" || quando === "uma_vez" || quando === "vigia" || quando === "nenhum") novo.dias = [];
-  if (quando === "uma_vez" || quando === "vigia" || quando === "nenhum") novo.ate = "";
+  if (
+    quando === "dia" ||
+    quando === "uma_vez" ||
+    quando === "vigia" ||
+    quando === "nenhum"
+  )
+    novo.dias = [];
+  if (quando === "uma_vez" || quando === "vigia" || quando === "nenhum")
+    novo.ate = "";
   if (quando !== "uma_vez") novo.data = "";
   return novo;
 }
 
 export function alternarDia(d: Rascunho, dia: number): Rascunho {
-  const dias = d.dias.includes(dia) ? d.dias.filter((x) => x !== dia) : [...d.dias, dia].sort((a, b) => a - b);
+  const dias = d.dias.includes(dia)
+    ? d.dias.filter((x) => x !== dia)
+    : [...d.dias, dia].sort((a, b) => a - b);
   return { ...d, dias };
 }
 
@@ -440,7 +611,10 @@ export const MODELOS: Modelo[] = [
     descricao: "Volume baixo e tela mais escura.",
     quando: "nenhum",
     passos: [
-      { ferramenta: "audio", argumentos: { acao: "definir_volume", nivel: 20 } },
+      {
+        ferramenta: "audio",
+        argumentos: { acao: "definir_volume", nivel: 20 },
+      },
       { ferramenta: "brilho", argumentos: { nivel: 40 } },
     ],
   },
@@ -451,7 +625,10 @@ export const MODELOS: Modelo[] = [
     quando: "semana",
     hora: "18:00",
     dias: [0, 1, 2, 3, 4],
-    passos: [{ ferramenta: "audio", argumentos: { acao: "silenciar" } }, { ferramenta: "bloquear_tela", argumentos: {} }],
+    passos: [
+      { ferramenta: "audio", argumentos: { acao: "silenciar" } },
+      { ferramenta: "bloquear_tela", argumentos: {} },
+    ],
   },
   {
     id: "boa-noite",
@@ -461,7 +638,10 @@ export const MODELOS: Modelo[] = [
     hora: "22:00",
     passos: [
       { ferramenta: "brilho", argumentos: { nivel: 20 } },
-      { ferramenta: "audio", argumentos: { acao: "definir_volume", nivel: 10 } },
+      {
+        ferramenta: "audio",
+        argumentos: { acao: "definir_volume", nivel: 10 },
+      },
     ],
   },
   {
@@ -487,6 +667,9 @@ export function aplicarModelo(m: Modelo): Rascunho {
     quando: m.quando,
     hora: m.hora ?? "08:00",
     dias: [...(m.dias ?? [])],
-    passos: m.passos.map((p) => ({ ferramenta: p.ferramenta, argumentos: { ...p.argumentos } })),
+    passos: m.passos.map((p) => ({
+      ferramenta: p.ferramenta,
+      argumentos: { ...p.argumentos },
+    })),
   };
 }

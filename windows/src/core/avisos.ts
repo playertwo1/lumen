@@ -67,10 +67,14 @@ export type AvisosResult<T> = AskResult<T>;
 export const AvisosBridge = {
   view: () => ask<AvisosView>("proativo_view"),
   dismiss: (id: string) => ask<AvisosView>("proativo_dismiss", { id }),
-  closePromise: (id: string, done: boolean) => ask<AvisosView>("proativo_promise_close", { id, done }),
-  setPromiseDate: (id: string, date: string) => ask<AvisosView>("proativo_promise_date", { id, date }),
-  setLimit: (chatId: string, hours: number) => ask<AvisosView>("proativo_set_limit", { chatId, hours }),
-  setQuiet: (start: number, end: number) => ask<AvisosView>("proativo_set_quiet", { start, end }),
+  closePromise: (id: string, done: boolean) =>
+    ask<AvisosView>("proativo_promise_close", { id, done }),
+  setPromiseDate: (id: string, date: string) =>
+    ask<AvisosView>("proativo_promise_date", { id, date }),
+  setLimit: (chatId: string, hours: number) =>
+    ask<AvisosView>("proativo_set_limit", { chatId, hours }),
+  setQuiet: (start: number, end: number) =>
+    ask<AvisosView>("proativo_set_quiet", { start, end }),
 };
 
 /** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
@@ -96,7 +100,9 @@ export function avisoTitle(a: Aviso): string {
     case "promise":
       return t("You promised {name}", { name: who });
     case "suggestion":
-      return a.sub === "agenda" ? t("This looks like an appointment. Create it?") : t("You send this same reply every week");
+      return a.sub === "agenda"
+        ? t("This looks like an appointment. Create it?")
+        : t("You send this same reply every week");
     case "quota":
       return t("Low quota: Lumen stopped analysing");
   }
@@ -106,15 +112,21 @@ export function avisoTitle(a: Aviso): string {
 export function avisoNote(a: Aviso): string {
   switch (a.kind) {
     case "waiting":
-      return a.hasDraft ? t("A draft is ready on the board.") : t("No draft yet. Open the board to see the summary.");
+      return a.hasDraft
+        ? t("A draft is ready on the board.")
+        : t("No draft yet. Open the board to see the summary.");
     case "promise":
       return t("Today is the day. Mark it done or dismiss it.");
     case "suggestion":
       return a.sub === "agenda"
-        ? t("Open the Agenda to review the proposed event. Nothing is created without your click.")
+        ? t(
+            "Open the Agenda to review the proposed event. Nothing is created without your click.",
+          )
         : t("Maybe this deserves a routine. Nothing was changed.");
     case "quota":
-      return t("Both subscriptions are under 10%. Analyses resume when the quota returns.");
+      return t(
+        "Both subscriptions are under 10%. Analyses resume when the quota returns.",
+      );
   }
 }
 
@@ -129,9 +141,14 @@ export function promiseWhen(p: PromiseCard): string {
  * J10.4: o rascunho da tarefa de uma promessa. A frase da conversa não vai para o título: a tarefa
  * sincroniza com o celular, e conversa não entra no sync (D2, D24). A data só vem se já existir.
  */
-export function promiseTaskDraft(p: PromiseCard): { title: string; date: string | null } {
+export function promiseTaskDraft(p: PromiseCard): {
+  title: string;
+  date: string | null;
+} {
   return {
-    title: p.name ? t("Keep the promise to {name}", { name: p.name }) : t("Keep the promise"),
+    title: p.name
+      ? t("Keep the promise to {name}", { name: p.name })
+      : t("Keep the promise"),
     date: p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : null,
   };
 }
@@ -143,9 +160,15 @@ export function openPromises(list: PromiseCard[]): PromiseCard[] {
 /** O texto de um aviso na ilha: só contagem, nunca nome nem conversa. */
 export function islandText(n: IslandNotice): string {
   if (n.waiting > 0 && n.others === 0) {
-    return n.waiting === 1 ? t("Lumen: a conversation is waiting") : t("Lumen: {count} conversations are waiting", { count: String(n.waiting) });
+    return n.waiting === 1
+      ? t("Lumen: a conversation is waiting")
+      : t("Lumen: {count} conversations are waiting", {
+          count: String(n.waiting),
+        });
   }
-  return t("Lumen: {count} new notices", { count: String(n.waiting + n.others) });
+  return t("Lumen: {count} new notices", {
+    count: String(n.waiting + n.others),
+  });
 }
 
 /** "7" -> "7h". */

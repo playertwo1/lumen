@@ -5,10 +5,23 @@
 import { t } from "../i18n/i18n";
 
 export type PessoalLink =
-  | { state: "off" | "connecting" | "noDevice" | "connected" | "down" | "badUrl" }
+  | {
+      state:
+        | "off"
+        | "connecting"
+        | "noDevice"
+        | "connected"
+        | "down"
+        | "badUrl";
+    }
   | { state: "failed"; detail: string };
 
-export type PessoalReason = "individual" | "groupOn" | "groupOff" | "noRead" | "notAChat";
+export type PessoalReason =
+  | "individual"
+  | "groupOn"
+  | "groupOff"
+  | "noRead"
+  | "notAChat";
 
 export interface PessoalChat {
   id: string;
@@ -61,8 +74,15 @@ export interface PessoalQr {
 }
 
 /** Quanto o QR vale a pena sendo pedido: a ponte do Lumen no ar, ligada e sem aparelho vinculado. */
-export function pessoalQrWanted(view: Pick<PessoalView, "link" | "bridgeRunning" | "prefs"> | null): boolean {
-  return !!view && view.prefs.enabled && view.bridgeRunning && view.link.state === "noDevice";
+export function pessoalQrWanted(
+  view: Pick<PessoalView, "link" | "bridgeRunning" | "prefs"> | null,
+): boolean {
+  return (
+    !!view &&
+    view.prefs.enabled &&
+    view.bridgeRunning &&
+    view.link.state === "noDevice"
+  );
 }
 
 const QR_MIN_MS = 5_000;
@@ -70,7 +90,10 @@ const QR_MAX_MS = 60_000;
 const QR_UNKNOWN_MS = 20_000;
 
 /** Daqui a quanto pedir o QR de novo: um pouco antes de expirar, nunca mais rápido que 5 s nem mais lento que 60 s. */
-export function pessoalQrDelay(expiresAt: number | null | undefined, now: number): number {
+export function pessoalQrDelay(
+  expiresAt: number | null | undefined,
+  now: number,
+): number {
   if (expiresAt == null || !Number.isFinite(expiresAt)) return QR_UNKNOWN_MS;
   return Math.max(QR_MIN_MS, Math.min(QR_MAX_MS, expiresAt - now - 2_000));
 }
@@ -81,36 +104,57 @@ export function pessoalQrSrc(svg: string): string {
 }
 
 /** O estado real da ponte, em palavras. */
-export function pessoalLinkLabel(link: PessoalLink, me: string | null = null): string {
+export function pessoalLinkLabel(
+  link: PessoalLink,
+  me: string | null = null,
+): string {
   switch (link.state) {
-    case "off": return t("Turned off in Settings");
-    case "badUrl": return t("The bridge address isn’t valid");
-    case "connecting": return t("The bridge is up and connecting to WhatsApp…");
-    case "noDevice": return t("The bridge is up, but no phone is linked to this number yet");
-    case "connected": return me ? t("Connected as {number}", { number: me }) : t("Connected");
-    case "down": return t("The bridge is down: nothing answers on its port");
-    case "failed": return t("The bridge answered with an error: {detail}", { detail: link.detail });
+    case "off":
+      return t("Turned off in Settings");
+    case "badUrl":
+      return t("The bridge address isn’t valid");
+    case "connecting":
+      return t("The bridge is up and connecting to WhatsApp…");
+    case "noDevice":
+      return t("The bridge is up, but no phone is linked to this number yet");
+    case "connected":
+      return me ? t("Connected as {number}", { number: me }) : t("Connected");
+    case "down":
+      return t("The bridge is down: nothing answers on its port");
+    case "failed":
+      return t("The bridge answered with an error: {detail}", {
+        detail: link.detail,
+      });
   }
 }
 
 export function pessoalLinkColor(link: PessoalLink): string {
   switch (link.state) {
-    case "connected": return "#22C55E";
+    case "connected":
+      return "#22C55E";
     case "connecting":
-    case "noDevice": return "#F5B83D";
-    case "off": return "#6B7079";
-    default: return "#F4505E";
+    case "noDevice":
+      return "#F5B83D";
+    case "off":
+      return "#6B7079";
+    default:
+      return "#F4505E";
   }
 }
 
 /** Por que uma conversa é (ou não) lida. */
 export function pessoalReasonLabel(reason: PessoalReason): string {
   switch (reason) {
-    case "individual": return t("Individual chat: read");
-    case "groupOn": return t("Group you turned on: read");
-    case "groupOff": return t("Group not turned on: not read");
-    case "noRead": return t("Marked not to read");
-    case "notAChat": return t("Not a conversation");
+    case "individual":
+      return t("Individual chat: read");
+    case "groupOn":
+      return t("Group you turned on: read");
+    case "groupOff":
+      return t("Group not turned on: not read");
+    case "noRead":
+      return t("Marked not to read");
+    case "notAChat":
+      return t("Not a conversation");
   }
 }
 
@@ -118,20 +162,33 @@ export function pessoalReasonLabel(reason: PessoalReason): string {
 export function pessoalMoreLabel(more: PessoalMore | undefined): string {
   if (!more || (more.count === 0 && !more.unknown)) return "";
   if (more.unknown) return t("and more messages");
-  return more.count === 1 ? t("and 1 more message") : t("and {count} more messages", { count: more.count });
+  return more.count === 1
+    ? t("and 1 more message")
+    : t("and {count} more messages", { count: more.count });
 }
 
 /** Quantos áudios esperam a transcrição; vazio quando nenhum. */
 export function pessoalAudioLine(queued: number): string {
-  return queued > 0 ? t("Voice notes waiting to be transcribed: {count}", { count: queued }) : "";
+  return queued > 0
+    ? t("Voice notes waiting to be transcribed: {count}", { count: queued })
+    : "";
 }
 
 /** A linha da cópia cifrada, sem texto nenhum. */
-export function pessoalStoreLine(view: Pick<PessoalView, "store" | "storedMessages" | "storedChats">): string {
-  if (view.store === "noKey") return t("No encrypted copy: the Windows credential store gave no key, so nothing is read or saved.");
-  const line = t("Encrypted copy on this computer: {messages} messages in {chats} chats. The key is in the Windows Credential Manager.", {
-    messages: view.storedMessages, chats: view.storedChats,
-  });
+export function pessoalStoreLine(
+  view: Pick<PessoalView, "store" | "storedMessages" | "storedChats">,
+): string {
+  if (view.store === "noKey")
+    return t(
+      "No encrypted copy: the Windows credential store gave no key, so nothing is read or saved.",
+    );
+  const line = t(
+    "Encrypted copy on this computer: {messages} messages in {chats} chats. The key is in the Windows Credential Manager.",
+    {
+      messages: view.storedMessages,
+      chats: view.storedChats,
+    },
+  );
   return view.store === "reset"
     ? `${line} ${t("The earlier copy would not open with this key; it was set aside and a new one started.")}`
     : line;
@@ -139,7 +196,14 @@ export function pessoalStoreLine(view: Pick<PessoalView, "store" | "storedMessag
 
 /** Conversas na ordem da tela: individuais lidas, grupos ligados, grupos não ligados, "não ler". */
 export function sortChats(chats: PessoalChat[]): PessoalChat[] {
-  const rank = (c: PessoalChat) => (c.reason === "individual" ? 0 : c.reason === "groupOn" ? 1 : c.reason === "groupOff" ? 2 : 3);
+  const rank = (c: PessoalChat) =>
+    c.reason === "individual"
+      ? 0
+      : c.reason === "groupOn"
+        ? 1
+        : c.reason === "groupOff"
+          ? 2
+          : 3;
   return chats
     .filter((c) => c.reason !== "notAChat")
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "pt-BR"));

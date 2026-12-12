@@ -10,13 +10,29 @@ import { h, svg, clear } from "./dom";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { Bridge, MochiBridge, onEvent, type ChatContext, type ModelInfo } from "../core/bridge";
+import {
+  Bridge,
+  MochiBridge,
+  onEvent,
+  type ChatContext,
+  type ModelInfo,
+} from "../core/bridge";
 import { questionContext } from "../chat/question";
 import {
-  activeModel, pickModel, providerDef, visibleProviders, withModel, type ProviderDef,
+  activeModel,
+  pickModel,
+  providerDef,
+  visibleProviders,
+  withModel,
+  type ProviderDef,
 } from "../core/providers";
 import { Sound } from "../core/sound";
-import { chipLabel, loadSubscriptions, subscribedProviders, subscription } from "../core/subscriptions";
+import {
+  chipLabel,
+  loadSubscriptions,
+  subscribedProviders,
+  subscription,
+} from "../core/subscriptions";
 import {
   MOCHI_RUN_DONE_PHASE,
   MOCHI_RUN_FAILED_PHASE,
@@ -78,13 +94,30 @@ function bubble(message: ChatMessage): HTMLElement {
   const cleanRaw = stripMochiToolMarkup(message.content);
   const { prose, plan } = splitPlan(cleanRaw);
   const { text: withoutReceipt, lines } = splitReceipt(prose);
-  const { text: cleanProse, proposal, proposals } = splitTodoProposal(withoutReceipt);
+  const {
+    text: cleanProse,
+    proposal,
+    proposals,
+  } = splitTodoProposal(withoutReceipt);
   renderMarkdown(reply, cleanProse);
-  if (plan) reply.append(mailPlanCard(`chat-${message.id}-${message.content.length}`, "", cleanRaw));
+  if (plan)
+    reply.append(
+      mailPlanCard(
+        `chat-${message.id}-${message.content.length}`,
+        "",
+        cleanRaw,
+      ),
+    );
   if (proposal) reply.append(chatTodoProposalCard(proposal));
   if (proposals.length > 0) reply.append(chatTodoListCard(proposals));
   // J10.5: o resultado real (lido pelo verify), nunca o que o modelo disse.
-  for (const line of lines) reply.append(h("div", { class: `chat-receipt ${line.ok ? "ok" : "fail"}`, text: line.texto }));
+  for (const line of lines)
+    reply.append(
+      h("div", {
+        class: `chat-receipt ${line.ok ? "ok" : "fail"}`,
+        text: line.texto,
+      }),
+    );
   return h("div", { class: "chat-row" }, reply);
 }
 
@@ -98,7 +131,12 @@ function typingDots(): HTMLElement {
 
 /** The coloured chip showing what the question is about (a dropped file). */
 function contextChip(label: string): HTMLElement {
-  const chip = h("div", { class: "chip" }, h("i", { class: "chip-dot" }), h("span", { text: label }));
+  const chip = h(
+    "div",
+    { class: "chip" },
+    h("i", { class: "chip-dot" }),
+    h("span", { text: label }),
+  );
   requestAnimationFrame(() => chip.classList.add("settled"));
   return chip;
 }
@@ -120,7 +158,13 @@ interface Picker {
 function buildPicker(onChange: () => void): Picker {
   const chips = h("div", { class: "picker-chips" });
   const list = h("div", { class: "picker-list" });
-  const el = h("div", { class: "picker" }, chips, h("div", { class: "picker-rule" }), list);
+  const el = h(
+    "div",
+    { class: "picker" },
+    chips,
+    h("div", { class: "picker-rule" }),
+    list,
+  );
 
   /** Models already asked for, by provider; a model server is asked again each time. */
   const cache = new Map<string, ModelInfo[]>();
@@ -131,7 +175,9 @@ function buildPicker(onChange: () => void): Picker {
   async function refreshChatGptConnected(): Promise<boolean> {
     try {
       const state = await Bridge.chatGptStatus();
-      chatGptConnected = Boolean(state?.accounts?.some((a) => a.connected && a.planEnabled));
+      chatGptConnected = Boolean(
+        state?.accounts?.some((a) => a.connected && a.planEnabled),
+      );
     } catch {
       chatGptConnected = false;
     }
@@ -140,11 +186,18 @@ function buildPicker(onChange: () => void): Picker {
 
   function drawChips() {
     clear(chips);
-    for (const p of visibleProviders(State.settings, subscribedProviders(), chatGptConnected)) {
+    for (const p of visibleProviders(
+      State.settings,
+      subscribedProviders(),
+      chatGptConnected,
+    )) {
       const on = p.id === State.settings.chatProvider;
       const chip = h(
         "button",
-        { class: on ? "picker-chip on" : "picker-chip", style: `--accent:${p.accent}` },
+        {
+          class: on ? "picker-chip on" : "picker-chip",
+          style: `--accent:${p.accent}`,
+        },
         h("i", { class: "picker-dot" }),
         h("span", { text: t(p.name) }),
       );
@@ -185,7 +238,11 @@ function buildPicker(onChange: () => void): Picker {
       const on = m.id === current;
       const row = h(
         "button",
-        { class: on ? "picker-model on" : "picker-model", style: `--accent:${p.accent}`, title: m.id },
+        {
+          class: on ? "picker-model on" : "picker-model",
+          style: `--accent:${p.accent}`,
+          title: m.id,
+        },
         h("span", { class: "picker-model-name", text: m.label }),
         on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
       );
@@ -198,7 +255,9 @@ function buildPicker(onChange: () => void): Picker {
       });
       list.append(row);
     }
-    list.querySelector(".picker-model.on")?.scrollIntoView({ block: "nearest" });
+    list
+      .querySelector(".picker-model.on")
+      ?.scrollIntoView({ block: "nearest" });
   }
 
   async function loadModels() {
@@ -227,7 +286,14 @@ function buildPicker(onChange: () => void): Picker {
       const models = await Bridge.chatModels(p.id);
       if (ticket !== request) return;
       if (!p.urlField) cache.set(cacheKey, models);
-      const keep = subscribed && p.id !== "anthropic" ? null : pickModel(p, models.map((m) => m.id), activeModel(State.settings));
+      const keep =
+        subscribed && p.id !== "anthropic"
+          ? null
+          : pickModel(
+              p,
+              models.map((m) => m.id),
+              activeModel(State.settings),
+            );
       if (keep && keep !== activeModel(State.settings)) {
         State.settings = withModel(State.settings, p.id, keep);
         saveSettings();
@@ -235,7 +301,11 @@ function buildPicker(onChange: () => void): Picker {
       }
       drawModels(p, models);
     } catch (err) {
-      if (ticket === request) status(String(err).replace(/^Error:\s*/, ""), Boolean(p.key) || p.id === "chatgpt");
+      if (ticket === request)
+        status(
+          String(err).replace(/^Error:\s*/, ""),
+          Boolean(p.key) || p.id === "chatgpt",
+        );
     }
   }
 
@@ -245,12 +315,14 @@ function buildPicker(onChange: () => void): Picker {
     drawChips();
     onChange();
     // Which subscriptions or ChatGPT accounts are active may have changed in Settings: ask, then list.
-    void Promise.all([loadSubscriptions(), refreshChatGptConnected()]).then(() => {
-      if (!isOpen) return;
-      drawChips();
-      onChange();
-      void loadModels();
-    });
+    void Promise.all([loadSubscriptions(), refreshChatGptConnected()]).then(
+      () => {
+        if (!isOpen) return;
+        drawChips();
+        onChange();
+        void loadModels();
+      },
+    );
   }
 
   function close() {
@@ -280,7 +352,10 @@ export interface PromptOptions {
   embedded?: boolean;
 }
 
-export function buildPrompt(onHeightChange: () => void, options: PromptOptions = {}): ViewHost {
+export function buildPrompt(
+  onHeightChange: () => void,
+  options: PromptOptions = {},
+): ViewHost {
   const active = options.active ?? (() => State.view === "prompt");
   const chipRow = h("div", { class: "chip-row" });
   const log = h("div", { class: "chat-log" });
@@ -290,10 +365,22 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     placeholder: t(STRINGS.placeholderFirst),
     spellcheck: "false",
   }) as HTMLInputElement;
-  const send = h("button", { class: "send-btn", title: tl(STRINGS.send) }, svg(ICONS.arrowUp, 11));
+  const send = h(
+    "button",
+    { class: "send-btn", title: tl(STRINGS.send) },
+    svg(ICONS.arrowUp, 11),
+  );
   // J10.8: o clipe só existe no Windows (as tarefas e notas são do Lumen).
-  const attach = HOST_OS === "windows" ? attachPicker(() => onHeightChange()) : null;
-  const bar = h("div", { class: "chat-bar" }, input, ...(attach ? [attach.button] : []), dictateButton(input), send);
+  const attach =
+    HOST_OS === "windows" ? attachPicker(() => onHeightChange()) : null;
+  const bar = h(
+    "div",
+    { class: "chat-bar" },
+    input,
+    ...(attach ? [attach.button] : []),
+    dictateButton(input),
+    send,
+  );
 
   const modelDot = h("i", { class: "model-dot" });
   const modelName = h("span", { class: "model-name" });
@@ -306,8 +393,17 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   );
   // The Mail switch (classic Outlook, Windows): on, the AI sees the latest messages and may
   // prepare actions on them, which run only after a click on the plan's card.
-  const mailBtn = h("button", { class: "mail-toggle", title: tl("Lets the AI see your latest messages and prepare actions on them. Nothing happens until you click Run.") },
-    h("span", { text: "✉" }), h("span", { text: tl("Mail") }));
+  const mailBtn = h(
+    "button",
+    {
+      class: "mail-toggle",
+      title: tl(
+        "Lets the AI see your latest messages and prepare actions on them. Nothing happens until you click Run.",
+      ),
+    },
+    h("span", { text: "✉" }),
+    h("span", { text: tl("Mail") }),
+  );
   mailBtn.addEventListener("click", () => {
     MailChat.on = !MailChat.on;
     mailBtn.classList.toggle("on", MailChat.on);
@@ -315,9 +411,14 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   const modelRow = h("div", { class: "model-row" }, modelBtn);
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
   // O agente de desktop e o de navegador só existem no Windows. A tarefa vai ao chat pelo mesmo `submit`.
-  const fazer = HOST_OS === "windows"
-    ? fazerPorMim({ onChange: () => onHeightChange(), enviar: (texto) => void submit(texto), ocupado: () => sending })
-    : null;
+  const fazer =
+    HOST_OS === "windows"
+      ? fazerPorMim({
+          onChange: () => onHeightChange(),
+          enviar: (texto) => void submit(texto),
+          ocupado: () => sending,
+        })
+      : null;
   if (fazer) modelRow.prepend(fazer.button);
 
   const runStatus = h("span", { class: "mochi-run-status" });
@@ -331,8 +432,18 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     title: tl(STRINGS.pauseTitle),
     text: t(STRINGS.pause),
   });
-  const statusActions = h("div", { class: "mochi-status-actions" }, cancelBtn, pauseBtn);
-  const statusRow = h("div", { class: "mochi-status-row" }, runStatus, statusActions);
+  const statusActions = h(
+    "div",
+    { class: "mochi-status-actions" },
+    cancelBtn,
+    pauseBtn,
+  );
+  const statusRow = h(
+    "div",
+    { class: "mochi-status-row" },
+    runStatus,
+    statusActions,
+  );
   const errorBanner = h("div", { class: "mochi-run-error" });
 
   const body = h("div", { class: "chat-body" });
@@ -346,8 +457,15 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   body.append(bar);
   void loadSubscriptions().then(() => drawModelButton());
 
-  const el = h("div", { class: "view" }, h("div", { class: "card wash chat-card" }, body));
-  (el.querySelector(".card") as HTMLElement).style.setProperty("--wash", "rgba(99,102,241,0.5)");
+  const el = h(
+    "div",
+    { class: "view" },
+    h("div", { class: "card wash chat-card" }, body),
+  );
+  (el.querySelector(".card") as HTMLElement).style.setProperty(
+    "--wash",
+    "rgba(99,102,241,0.5)",
+  );
 
   let sending = false;
   let renderedCount = -1;
@@ -369,7 +487,8 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       runStatus.style.display = "none";
     }
 
-    const showErr = run?.state === MOCHI_RUN_FAILED_PHASE && Boolean(run.detail);
+    const showErr =
+      run?.state === MOCHI_RUN_FAILED_PHASE && Boolean(run.detail);
     errorBanner.textContent = showErr ? (run?.detail ?? "") : "";
     errorBanner.style.display = showErr ? "block" : "none";
 
@@ -398,9 +517,12 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     const p = providerDef(State.settings.chatProvider);
     modelDot.style.background = p.accent;
     const picked = chipLabel(State.settings, activeModel(State.settings));
-    modelName.textContent = p.id === "chatgpt"
-      ? (picked ? `${picked} · Plano ChatGPT` : "Plano ChatGPT")
-      : (picked || t(STRINGS.noModel));
+    modelName.textContent =
+      p.id === "chatgpt"
+        ? picked
+          ? `${picked} · Plano ChatGPT`
+          : "Plano ChatGPT"
+        : picked || t(STRINGS.noModel);
     modelBtn.classList.toggle("open", picker.isOpen);
     modelBtn.disabled = sending;
   }
@@ -424,7 +546,9 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   void onEvent<string>("chat-delta", (text) => {
     if (!sending) return;
     const visible = stripMochiToolMarkup(text);
-    const display = splitReceipt(splitTodoProposal(splitPlan(visible).prose).text).text;
+    const display = splitReceipt(
+      splitTodoProposal(splitPlan(visible).prose).text,
+    ).text;
     if (!display.trim()) {
       if (live) {
         live.parentElement?.remove();
@@ -458,7 +582,11 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
 
     const userMsg: ChatMessage = { id: nextId++, role: "user", content: query };
     State.chatHistory.push(userMsg);
-    State.applyMochiRunState({ state: MOCHI_RUN_THINKING_PHASE, tool: null, detail: null });
+    State.applyMochiRunState({
+      state: MOCHI_RUN_THINKING_PHASE,
+      tool: null,
+      detail: null,
+    });
     syncControls();
     onHeightChange();
 
@@ -473,13 +601,22 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     const anexo = attach?.current() ?? null;
     attach?.close();
     try {
-      const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows", anexo);
+      const reply = await Bridge.chatSend(
+        query,
+        context,
+        MailChat.on && HOST_OS === "windows",
+        anexo,
+      );
       // O anexo vale só para a pergunta que o levou.
       if (anexo) attach?.reset();
       if (context?.kind === "capture") sentCapture = context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === win) State.windowContext = null;
-      State.chatHistory.push({ id: nextId++, role: "assistant", content: stripMochiToolMarkup(reply.text) });
+      State.chatHistory.push({
+        id: nextId++,
+        role: "assistant",
+        content: stripMochiToolMarkup(reply.text),
+      });
       if (State.mochiRunState?.state !== MOCHI_RUN_FAILED_PHASE) {
         State.applyMochiRunState({
           state: MOCHI_RUN_DONE_PHASE,
@@ -492,7 +629,11 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       const last = State.chatHistory.at(-1);
       if (last && last.id === userMsg.id) State.chatHistory.pop();
       const msg = String(err).replace(/^Error:\s*/, "");
-      State.applyMochiRunState({ state: MOCHI_RUN_FAILED_PHASE, tool: null, detail: msg });
+      State.applyMochiRunState({
+        state: MOCHI_RUN_FAILED_PHASE,
+        tool: null,
+        detail: msg,
+      });
       if (!options.embedded) {
         State.noteMessage = msg;
         State.view = "note";
@@ -532,7 +673,8 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   return {
     el,
     sync() {
-      const wantChip = State.windowContext?.title ?? State.droppedFile?.name ?? "";
+      const wantChip =
+        State.windowContext?.title ?? State.droppedFile?.name ?? "";
       if (chipRow.dataset.label !== wantChip) {
         chipRow.dataset.label = wantChip;
         clear(chipRow);
@@ -555,7 +697,11 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       drawModelButton();
       syncControls();
 
-      input.placeholder = t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
+      input.placeholder = t(
+        State.chatHistory.length === 0
+          ? STRINGS.placeholderFirst
+          : STRINGS.placeholderNext,
+      );
       input.disabled = sending;
     },
     focus() {

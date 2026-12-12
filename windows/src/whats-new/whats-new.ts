@@ -13,8 +13,25 @@ import { LUMEN_WINDOWS } from "../i18n/i18n";
 
 /** The icons an entry may use (the same names as the Mac's). */
 export const ICON_NAMES = [
-  "update", "languages", "terminal", "checklist", "bell", "chat", "mic", "phone", "shield",
-  "sparkles", "bolt", "puzzle", "paint", "eye", "keyboard", "heart", "clock", "download", "bug",
+  "update",
+  "languages",
+  "terminal",
+  "checklist",
+  "bell",
+  "chat",
+  "mic",
+  "phone",
+  "shield",
+  "sparkles",
+  "bolt",
+  "puzzle",
+  "paint",
+  "eye",
+  "keyboard",
+  "heart",
+  "clock",
+  "download",
+  "bug",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
@@ -48,16 +65,25 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /** The entry of exactly this version, or null (then there is no card). */
-export function releaseFor(file: WhatsNewFile | null | undefined, version: string): WhatsNewRelease | null {
+export function releaseFor(
+  file: WhatsNewFile | null | undefined,
+  version: string,
+): WhatsNewRelease | null {
   const list = file?.releases;
   if (!Array.isArray(list) || !version) return null;
-  const found = list.find((r) => r && compareVersions(r.version, version) === 0);
-  if (!found || !Array.isArray(found.items) || found.items.length === 0) return null;
+  const found = list.find(
+    (r) => r && compareVersions(r.version, version) === 0,
+  );
+  if (!found || !Array.isArray(found.items) || found.items.length === 0)
+    return null;
   return found;
 }
 
 /** The text in `lang`, else English, else nothing. */
-export function localized(texts: Record<string, string> | null | undefined, lang: string): string {
+export function localized(
+  texts: Record<string, string> | null | undefined,
+  lang: string,
+): string {
   if (!texts) return "";
   const v = texts[lang];
   if (typeof v === "string" && v.trim()) return v;
@@ -67,7 +93,9 @@ export function localized(texts: Record<string, string> | null | undefined, lang
 
 /** An unknown icon name draws the sparkles rather than nothing. */
 export function iconName(name: string): IconName {
-  return (ICON_NAMES as readonly string[]).includes(name) ? (name as IconName) : "sparkles";
+  return (ICON_NAMES as readonly string[]).includes(name)
+    ? (name as IconName)
+    : "sparkles";
 }
 
 // ── At launch: show it, or only remember the version ─────────────────────────
@@ -108,7 +136,14 @@ export function decideOnLaunch(f: LaunchFacts): LaunchDecision {
 
 // ── "Your Coucou so far" ──────────────────────────────────────────────────────
 
-export type StatKind = "agentSessions" | "agentTime" | "linesAdded" | "approvals" | "words" | "saved" | "calls";
+export type StatKind =
+  | "agentSessions"
+  | "agentTime"
+  | "linesAdded"
+  | "approvals"
+  | "words"
+  | "saved"
+  | "calls";
 
 export interface Stat {
   kind: StatKind;
@@ -119,22 +154,34 @@ export interface Stat {
 export interface StatsInput {
   history: RecapHistory | null | undefined;
   /** Flow's totals over everything kept. */
-  flow: { words: number; minutesSaved: number; dictations: number } | null | undefined;
+  flow:
+    | { words: number; minutesSaved: number; dictations: number }
+    | null
+    | undefined;
   /** Calls the Notetaker transcribed. */
   calls: number;
 }
 
-const whole = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+const whole = (n: unknown) =>
+  typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 
 /** Every number the island kept, in the card's order; zeros are left out. */
 export function soFar(input: StatsInput): Stat[] {
   const turns = input.history?.turns ?? [];
   const decisions = input.history?.decisions ?? [];
-  const answered = decisions.filter((d) => d.decision === "allow" || d.decision === "always" || d.decision === "deny");
+  const answered = decisions.filter(
+    (d) =>
+      d.decision === "allow" ||
+      d.decision === "always" ||
+      d.decision === "deny",
+  );
   const all: Stat[] = [
     { kind: "agentSessions", value: turns.length },
     { kind: "agentTime", value: whole(mergedSeconds(turns) / 60) },
-    { kind: "linesAdded", value: turns.reduce((n, t) => n + whole(t.linesAdded), 0) },
+    {
+      kind: "linesAdded",
+      value: turns.reduce((n, t) => n + whole(t.linesAdded), 0),
+    },
     { kind: "approvals", value: answered.length },
     { kind: "words", value: whole(input.flow?.words) },
     { kind: "saved", value: whole(input.flow?.minutesSaved) },
@@ -150,11 +197,13 @@ export function usedBefore(facts: {
   dictations: number;
   notes: number;
 }): boolean {
-  return facts.consent != null
-    || (facts.history?.turns.length ?? 0) > 0
-    || (facts.history?.decisions.length ?? 0) > 0
-    || facts.dictations > 0
-    || facts.notes > 0;
+  return (
+    facts.consent != null ||
+    (facts.history?.turns.length ?? 0) > 0 ||
+    (facts.history?.decisions.length ?? 0) > 0 ||
+    facts.dictations > 0 ||
+    facts.notes > 0
+  );
 }
 
 // ── The blue Mochi while a version waits ──────────────────────────────────────
@@ -172,22 +221,41 @@ export interface Later {
  * A newer version is out, the user let Coucou look for it, it is not being
  * installed, and "Later" was not pressed for it in the last day.
  */
-export function updateWaiting(status: UpdateStatus, later: Later | null, nowMs: number): boolean {
+export function updateWaiting(
+  status: UpdateStatus,
+  later: Later | null,
+  nowMs: number,
+): boolean {
   const latest = status.latest;
   if (status.consent !== true || !latest) return false;
   if (isBusy(status.phase) || status.phase.kind === "error") return false;
-  if (later && later.version === latest.version && nowMs >= later.at && nowMs - later.at < LATER_MS) return false;
+  if (
+    later &&
+    later.version === latest.version &&
+    nowMs >= later.at &&
+    nowMs - later.at < LATER_MS
+  )
+    return false;
   return true;
 }
 
 /** Mochi turns blue only when he has nothing else to say. */
-export function showsUpdateHint(waiting: boolean, state: BotStateName, pending: boolean): boolean {
+export function showsUpdateHint(
+  waiting: boolean,
+  state: BotStateName,
+  pending: boolean,
+): boolean {
   return waiting && !pending && (state === "idle" || state === "sleeping");
 }
 
 /** The release page of this version, for "All changes". */
-export function releasePage(platform: "windows" | "linux", version: string, lumen = LUMEN_WINDOWS): string {
-  const repo = lumen && platform === "windows" ? "playertwo1/lumen" : "Louis-CFM/coucou";
+export function releasePage(
+  platform: "windows" | "linux",
+  version: string,
+  lumen = LUMEN_WINDOWS,
+): string {
+  const repo =
+    lumen && platform === "windows" ? "playertwo1/lumen" : "Louis-CFM/coucou";
   return `https://github.com/${repo}/releases/tag/${platform}-v${encodeURIComponent(version)}`;
 }
 

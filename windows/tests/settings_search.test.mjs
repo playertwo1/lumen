@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalize, words, match, searchSettings, SETTINGS_ENTRIES } from "../src/hub/search.ts";
+import {
+  words,
+  match,
+  searchSettings,
+  SETTINGS_ENTRIES,
+} from "../src/hub/search.ts";
 
 test("SettingsSearch - words normalization and splitting", () => {
   assert.deepEqual(words("  Réglage   SON "), ["reglage", "son"]);
@@ -26,10 +31,16 @@ test("SettingsSearch - match against box, title, and labels (Mac contract parity
 
   // A setting inside it.
   assert.deepEqual(m("volu"), { kind: "label", label: "Volume" });
-  assert.deepEqual(m("dossier"), { kind: "label", label: "Ouvrir le dossier des sons" });
+  assert.deepEqual(m("dossier"), {
+    kind: "label",
+    label: "Ouvrir le dossier des sons",
+  });
 
   // Every word somewhere; the label with most of them.
-  assert.deepEqual(m("ouvrir dossier son"), { kind: "label", label: "Ouvrir le dossier des sons" });
+  assert.deepEqual(m("ouvrir dossier son"), {
+    kind: "label",
+    label: "Ouvrir le dossier des sons",
+  });
   assert.deepEqual(m("volume general"), { kind: "label", label: "Volume" });
 
   // Not there.
@@ -77,11 +88,17 @@ test("SettingsSearch - searchSettings searches entries across Flow, Notch and Ma
   assert.deepEqual(searchSettings("   ", getPageTitle), []);
 
   // Unknown query returns empty array
-  assert.deepEqual(searchSettings("nonexistentgibberishqueryxyz", getPageTitle), []);
+  assert.deepEqual(
+    searchSettings("nonexistentgibberishqueryxyz", getPageTitle),
+    [],
+  );
 });
 
 test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
-  assert.ok(SETTINGS_ENTRIES.length >= 30, "must include complete set of hub settings");
+  assert.ok(
+    SETTINGS_ENTRIES.length >= 30,
+    "must include complete set of hub settings",
+  );
   const ids = new Set();
   for (const entry of SETTINGS_ENTRIES) {
     assert.ok(entry.id, "every entry must have an id");
@@ -89,6 +106,9 @@ test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
     ids.add(entry.id);
     assert.ok(entry.page, `entry ${entry.id} must define a page`);
     assert.ok(entry.title, `entry ${entry.id} must define a title`);
-    assert.ok(Array.isArray(entry.terms), `entry ${entry.id} must define terms array`);
+    assert.ok(
+      Array.isArray(entry.terms),
+      `entry ${entry.id} must define terms array`,
+    );
   }
 });

@@ -47,7 +47,11 @@ export interface AvisosPillEvent {
   notice: AvisoWindows;
 }
 
-export const AVISOS_OCIOSO: AvisosIslandView = { enabled: false, access: "unspecified", notices: [] };
+export const AVISOS_OCIOSO: AvisosIslandView = {
+  enabled: false,
+  access: "unspecified",
+  notices: [],
+};
 
 /** O resumo "Enquanto você estava fora" que a fila deixa para a ilha mostrar. */
 export interface ResumoNaIlha {
@@ -65,10 +69,14 @@ export const AvisosWindows = {
 
 export function acessoRotulo(a: AcessoAvisos): string {
   switch (a) {
-    case "allowed": return "Permitido pelo Windows";
-    case "denied": return "O Windows negou o acesso";
-    case "unavailable": return "Este computador não oferece a leitura de avisos";
-    default: return "O Windows ainda não perguntou";
+    case "allowed":
+      return "Permitido pelo Windows";
+    case "denied":
+      return "O Windows negou o acesso";
+    case "unavailable":
+      return "Este computador não oferece a leitura de avisos";
+    default:
+      return "O Windows ainda não perguntou";
   }
 }
 
@@ -78,19 +86,26 @@ export function podePermitir(a: AcessoAvisos): boolean {
 }
 
 /** O que o cartão mostra de um aviso: o título e o corpo já vêm cortados pelo Rust. */
-export function codigoDoAviso(n: Pick<AvisoWindows, "title" | "body">): string | null {
+export function codigoDoAviso(
+  n: Pick<AvisoWindows, "title" | "body">,
+): string | null {
   return codigoDoTexto(n.title, n.body);
 }
 
 /** A conversa de um aviso para agrupar: o título (nome de quem escreveu) dentro do app. */
-export function conversaDoAviso(n: Pick<AvisoWindows, "title" | "appName">): string {
+export function conversaDoAviso(
+  n: Pick<AvisoWindows, "title" | "appName">,
+): string {
   const titulo = n.title.trim();
   return titulo && titulo !== n.appName ? titulo : n.appName;
 }
 
 export function cartaoVazio(v: AvisosIslandView): string {
-  if (v.access === "denied") return "O Windows negou o acesso. Abra Ajustes → Integrações → Avisos do Windows.";
-  if (v.access !== "allowed") return "Para ver os avisos do Windows aqui, permita em Ajustes → Integrações → Avisos do Windows.";
-  if (!v.enabled) return "A leitura está desligada. Ligue em Ajustes → Integrações → Avisos do Windows.";
+  if (v.access === "denied")
+    return "O Windows negou o acesso. Abra Ajustes → Integrações → Avisos do Windows.";
+  if (v.access !== "allowed")
+    return "Para ver os avisos do Windows aqui, permita em Ajustes → Integrações → Avisos do Windows.";
+  if (!v.enabled)
+    return "A leitura está desligada. Ligue em Ajustes → Integrações → Avisos do Windows.";
   return "Nenhum aviso por enquanto.";
 }

@@ -10,7 +10,12 @@ export type UpdatePhase =
   | { kind: "installing" }
   | { kind: "error"; message: string };
 
-export type UpdateCheck = "none" | "checking" | "upToDate" | "unreachable" | "rateLimited";
+export type UpdateCheck =
+  | "none"
+  | "checking"
+  | "upToDate"
+  | "unreachable"
+  | "rateLimited";
 
 export interface UpdateStatus {
   /** null: not asked yet. true: Coucou may look at GitHub on its own. */
@@ -69,20 +74,33 @@ export function percent(fraction: number): number {
 }
 
 /** The line under "Coucou X is out": the first "What's new" bullet, then "You have Y". */
-export function headerLine(headline: string | null | undefined, youHave: string): string {
+export function headerLine(
+  headline: string | null | undefined,
+  youHave: string,
+): string {
   const h = headline?.trim();
   return h ? `${h}  ·  ${youHave}` : youHave;
 }
 
 /** The line next to "Check now": up to date, the rate-limit sentence from Rust, or "couldn't reach". */
-export function checkFeedback(status: Pick<UpdateStatus, "check" | "checkMessage">, t: (key: string) => string): string {
+export function checkFeedback(
+  status: Pick<UpdateStatus, "check" | "checkMessage">,
+  t: (key: string) => string,
+): string {
   if (status.check === "upToDate") return t("Coucou is up to date");
-  if (status.check === "rateLimited") return status.checkMessage?.trim() || t("GitHub limited this computer's checks.");
+  if (status.check === "rateLimited")
+    return (
+      status.checkMessage?.trim() || t("GitHub limited this computer's checks.")
+    );
   if (status.check === "unreachable") return t("Couldn't reach GitHub");
   return "";
 }
 
 /** Download, check, install: the card shows progress and offers nothing else meanwhile. */
 export function isBusy(phase: UpdatePhase): boolean {
-  return phase.kind === "downloading" || phase.kind === "verifying" || phase.kind === "installing";
+  return (
+    phase.kind === "downloading" ||
+    phase.kind === "verifying" ||
+    phase.kind === "installing"
+  );
 }

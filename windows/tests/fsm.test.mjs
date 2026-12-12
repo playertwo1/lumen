@@ -370,7 +370,7 @@ test("open on hover: a click inside makes it an ordinary open island", () => {
   fsm.mouseEntered();
   seconds(0.5);
   fsm.mouseLeft();
-  fsm.userInteracted();          // the short countdown becomes the normal one
+  fsm.userInteracted(); // the short countdown becomes the normal one
   seconds(1);
   assert.equal(fsm.state, "home");
   seconds(2);

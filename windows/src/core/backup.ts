@@ -39,10 +39,13 @@ export const NOT_INCLUDED: readonly string[] = [
 ];
 
 export const BackupBridge = {
-  criar: (): Promise<AskResult<BackupMade | null>> => ask<BackupMade | null>("backup_criar"),
-  abrir: (): Promise<AskResult<BackupPreview | null>> => ask<BackupPreview | null>("backup_abrir"),
+  criar: (): Promise<AskResult<BackupMade | null>> =>
+    ask<BackupMade | null>("backup_criar"),
+  abrir: (): Promise<AskResult<BackupPreview | null>> =>
+    ask<BackupPreview | null>("backup_abrir"),
   cancelar: (): Promise<AskResult<void>> => ask<void>("backup_cancelar"),
-  restaurar: (): Promise<AskResult<BackupRestored>> => ask<BackupRestored>("backup_restaurar"),
+  restaurar: (): Promise<AskResult<BackupRestored>> =>
+    ask<BackupRestored>("backup_restaurar"),
   reiniciar: (): Promise<AskResult<void>> => ask<void>("backup_reiniciar"),
 };
 
@@ -84,6 +87,8 @@ export function madeLine(made: BackupMade): string {
 }
 
 export function restoredLine(r: BackupRestored): string {
-  const saved = r.savedAs ? ` O que havia antes ficou guardado em ${r.savedAs}.` : "";
+  const saved = r.savedAs
+    ? ` O que havia antes ficou guardado em ${r.savedAs}.`
+    : "";
   return `Backup restaurado. O Lumen vai reiniciar agora.${saved}`;
 }

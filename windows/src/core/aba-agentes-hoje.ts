@@ -8,7 +8,15 @@ import type { HistorySession, HistoryState } from "./agent-usage";
 import type { KanbanCard } from "./kanban";
 import { isSessionCard } from "./kanban";
 import { OPEN_COLUMNS } from "./painel";
-import { PLAN_TEXT, agyPlanAt, effectivePct, planColor, resetLabel, type PlanUsage, type PlanWindow } from "./plan";
+import {
+  PLAN_TEXT,
+  agyPlanAt,
+  effectivePct,
+  planColor,
+  resetLabel,
+  type PlanUsage,
+  type PlanWindow,
+} from "./plan";
 import { formatTokens, forAgent, formatUsd, type TodayUsage } from "./uso-hoje";
 
 /** Quantas sessões recentes o painel mostra. */
@@ -37,11 +45,16 @@ export function tokensDeHoje(today: TodayUsage | null): HojeLinha[] {
 /** "Concluída", "Em andamento"… o estado do histórico em palavras (o mesmo texto da lista de sessões). */
 export function historyStateLabel(state: HistoryState): string {
   switch (state) {
-    case "active": return t("Session in progress");
-    case "done": return t("Session done");
-    case "error": return t("Ended with an error");
-    case "interrupted": return t("Interrupted");
-    default: return t("Unknown state");
+    case "active":
+      return t("Session in progress");
+    case "done":
+      return t("Session done");
+    case "error":
+      return t("Ended with an error");
+    case "interrupted":
+      return t("Interrupted");
+    default:
+      return t("Unknown state");
   }
 }
 
@@ -52,7 +65,10 @@ function instantOf(s: HistorySession): number | null {
 }
 
 /** As últimas sessões, a mais recente primeiro; as sem hora vão para o fim. */
-export function recentSessions(history: readonly HistorySession[], limit = RECENT_SESSIONS): HistorySession[] {
+export function recentSessions(
+  history: readonly HistorySession[],
+  limit = RECENT_SESSIONS,
+): HistorySession[] {
   return [...history]
     .sort((a, b) => {
       const x = instantOf(a);
@@ -83,7 +99,12 @@ function barra(w: PlanWindow, weekly: boolean, now: number): CotaBarra {
   const when = resetLabel(w, weekly, now);
   // "Renova em 1 h 20"; quando o reset já passou, só "Reiniciando…" (o Rust ainda não leu o novo).
   const reset = w.resetsAt <= now ? when : t("Renews {when}", { when });
-  return { pct, color: planColor(pct), label: weekly ? PLAN_TEXT.week : PLAN_TEXT.fiveHours, reset };
+  return {
+    pct,
+    color: planColor(pct),
+    label: weekly ? PLAN_TEXT.week : PLAN_TEXT.fiveHours,
+    reset,
+  };
 }
 
 /** As cotas dos planos lidos, na ordem dada; quem não tem janela nenhuma some. */
@@ -105,5 +126,7 @@ export function cotasDosAgentes(
 
 /** As sessões delegadas no quadro (cartões `sessao` nas colunas abertas), na ordem do quadro. */
 export function delegatedSessions(cards: readonly KanbanCard[]): KanbanCard[] {
-  return cards.filter((c) => isSessionCard(c) && OPEN_COLUMNS.includes(c.column));
+  return cards.filter(
+    (c) => isSessionCard(c) && OPEN_COLUMNS.includes(c.column),
+  );
 }

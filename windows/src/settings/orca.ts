@@ -12,7 +12,11 @@ function errorText(err: unknown): string {
 
 /** Settings → Agents: Orca's install and whether its app is open. */
 export function orcaAgentSection(state: OrcaState | null): HTMLElement {
-  const label = !state?.installed ? "Não encontrado" : state.running ? "Aberto" : "Instalado";
+  const label = !state?.installed
+    ? "Não encontrado"
+    : state.running
+      ? "Aberto"
+      : "Instalado";
   return h(
     "section",
     {},
@@ -37,13 +41,21 @@ export function orcaTabsSections(state: OrcaState | null): HTMLElement[] {
   const note = h("div", { class: "hint" });
   const rows = state.terminals.length
     ? state.terminals.map((terminal) => orcaTabRow(terminal, note))
-    : [h("div", { class: "hint", text: "O Orca está aberto e não tem terminais." })];
+    : [
+        h("div", {
+          class: "hint",
+          text: "O Orca está aberto e não tem terminais.",
+        }),
+      ];
   return [
     h(
       "section",
       {},
       h("h2", {}, h("span", { text: "Orca" })),
-      h("div", { class: "hint", text: "Terminais abertos no Orca. Abrir um terminal só traz a aba dele para a frente." }),
+      h("div", {
+        class: "hint",
+        text: "Terminais abertos no Orca. Abrir um terminal só traz a aba dele para a frente.",
+      }),
       note,
       h("div", { class: "pill-group" }, ...rows),
     ),
@@ -69,7 +81,10 @@ function orcaTabRow(terminal: OrcaTerminal, note: HTMLElement): HTMLElement {
     "div",
     { class: "pill-row" },
     h("span", { class: "name", text: terminal.title }),
-    h("span", { class: "state", text: terminal.connected ? "Conectado" : "Desconectado" }),
+    h("span", {
+      class: "state",
+      text: terminal.connected ? "Conectado" : "Desconectado",
+    }),
     open,
   );
 }
