@@ -84,17 +84,12 @@ impl Column {
     }
 }
 
-/// O tipo do cartão: conversa (J2), e-mail (J3); tarefa e promessa entram com a J5 e a J6.
-#[allow(dead_code)]
+/// O tipo do cartão: conversa (J2), e-mail (J3) ou sessão de código (J11.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CardKind {
     #[serde(rename = "conversa")]
     Conversation,
-    #[serde(rename = "tarefa")]
-    Task,
-    #[serde(rename = "promessa")]
-    Promise,
     #[serde(rename = "email")]
     Email,
     /// Uma sessão aberta pelo `delegar_codigo` (J11.4).
@@ -900,8 +895,6 @@ mod tests {
         }
         assert_eq!(first["kind"], "conversa");
         assert_eq!(first["column"], "precisa");
-        assert_eq!(serde_json::to_value(CardKind::Task).unwrap(), "tarefa");
-        assert_eq!(serde_json::to_value(CardKind::Promise).unwrap(), "promessa");
         assert_eq!(serde_json::to_value(CardKind::Email).unwrap(), "email");
         assert!(
             first["mail"].is_null(),

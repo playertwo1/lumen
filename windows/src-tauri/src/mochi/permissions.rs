@@ -179,12 +179,6 @@ impl PermissionEngine {
         self
     }
 
-    /// Caminho do arquivo `mochi-permissions.json` gerenciado por este motor.
-    #[allow(dead_code)]
-    pub fn config_path(&self) -> &Path {
-        &self.config_path
-    }
-
     /// Recarrega do disco e retorna o estado atual para exibição/diagnóstico.
     pub fn status(&self) -> PermissionStatus {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);

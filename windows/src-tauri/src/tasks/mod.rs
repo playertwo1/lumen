@@ -9,9 +9,6 @@ pub mod sync;
 
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
-#[allow(unused_imports)]
-pub use self::sync::{TaskSyncState, TaskSyncStatus, TaskTextConflict};
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +27,10 @@ use self::model::{
     TodoProposal, TodoRecurrence, TodoShortcutSettings, TodoSource, TODO_ALARM_SNOOZE_MINUTES,
 };
 use self::store::{CreateTaskInput, TaskStore, ToggleDoneOutcome, UpdateTaskInput};
-use self::sync::{RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore};
+use self::sync::{
+    RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore, TaskSyncState,
+    TaskSyncStatus,
+};
 use crate::speech::{self, audio};
 
 const MAX_VOICE_SAMPLES: usize = speech::SAMPLE_RATE as usize * 60;

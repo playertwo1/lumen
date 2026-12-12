@@ -79,24 +79,23 @@ struct ActiveRun {
     pending_request_id: Option<String>,
 }
 
-#[allow(unused_imports)]
-pub use approval_bridge::TauriApprovalRequester;
-#[allow(unused_imports)]
-pub use audit::{
-    redact_summary, AuditDecision, AuditEntry, AuditLog, AuditResult, AUDIT_FILE_NAME,
-    MAX_AUDIT_ENTRIES,
+pub use audit::{AuditDecision, AuditResult};
+pub use registry::validate_schema;
+
+use approval_bridge::TauriApprovalRequester;
+use audit::{AuditEntry, AuditLog};
+use permissions::{
+    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionDecision,
+    PermissionEngine, PermissionStatus, PermitToken,
 };
-#[allow(unused_imports)]
-pub use permissions::{
-    bootstrap_default_if_first_run, load_config_from, parse_config, ApprovalFuture,
-    ApprovalPromptRequest, ApprovalRequester, DefaultDenyRequester, PermissionConfigFile,
-    PermissionDecision, PermissionEngine, PermissionStatus, PermitToken, UserApprovalReply,
+#[cfg(test)]
+use permissions::{DefaultDenyRequester, UserApprovalReply};
+use registry::{
+    is_valid_tool_id, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolDescriptor,
+    ToolError, ToolRegistry,
 };
-#[allow(unused_imports)]
-pub use registry::{
-    is_valid_tool_id, ping_tool, validate_schema, Availability, ExecutionContext, RiskLevel,
-    ToolContext, ToolDefinition, ToolDescriptor, ToolError, ToolFuture, ToolRegistry,
-};
+#[cfg(test)]
+use registry::{ping_tool, Availability, ToolFuture};
 
 /// Resultado completo de uma execução de ferramenta bem-sucedida e verificada.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,7 +193,7 @@ impl MochiRuntime {
     }
 
     /// Cria o runtime usando um `ToolRegistry` explícito e o `PermissionEngine` padrão.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new_with_registry(registry: Arc<ToolRegistry>) -> Self {
         Self::new(registry, Arc::new(PermissionEngine::new_default()))
     }

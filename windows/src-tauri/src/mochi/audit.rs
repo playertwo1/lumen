@@ -123,12 +123,6 @@ impl AuditLog {
         }
     }
 
-    /// Caminho persistido em disco, quando habilitado.
-    #[allow(dead_code)]
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
     /// Registra uma tentativa de ferramenta com `summary` obrigatório e previamente redigido.
     ///
     /// Por contrato de segurança, esta função nunca aceita `args: &serde_json::Value`.
