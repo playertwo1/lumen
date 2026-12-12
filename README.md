@@ -7,7 +7,7 @@
 **Ilha flutuante inteligente para Windows que acompanha seus agentes de IA, permissões, ditado offline, anotações e integrações sem tirar você do foco.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.4"><img src="https://img.shields.io/badge/release-windows--v0.8.4-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.4"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.5"><img src="https://img.shields.io/badge/release-windows--v0.8.5-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.5"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.5`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.5) | 12 dez. 2026 | Lumen proativo (bom dia, cutucadas, fechar o dia), e-mail nativo do Outlook e do Gmail, chat e Quadro na ilha grande |
 | [`windows-v0.8.4`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.4) | 12 dez. 2026 | Delegar código ao Antigravity e margem das 3 contas agy pelo OpenUsage |
 | [`windows-v0.8.3`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.3) | 11 dez. 2026 | Agent-desktop 1.4.1 embutido no instalador e ilha grande como assistente (Meu dia, criar tarefa) |
 | [`windows-v0.8.2`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.2) | 11 dez. 2026 | Silenciar o WhatsApp por um tempo e esconder pessoas e grupos, inclusive na própria conversa; Controle do PC com o agent-desktop 1.4 |
@@ -166,6 +167,9 @@ Consulte também o [CHANGELOG.md](CHANGELOG.md) e o guia de plataforma em [`wind
 - ✅ **Aprovações e perguntas na ilha:** aprove (`Permitir`), bloqueie (`Negar`) ou responda perguntas estruturadas do **Claude Code**, **Codex** e outros agentes sem trocar de janela.
 - 📝 **Diffs ao vivo e pílula Git:** acompanhe cada alteração de arquivo com contagem `+N −M`, inspecione o diff completo e veja na pílula Git o branch atual, arquivos alterados e commits à frente/atrás.
 - 🧪 **Status de build e testes locais:** observe automaticamente na sessão o resultado de execuções locais (`npm test` e `cargo build`) sem inundar o painel com logs.
+- 🌅 **Lumen proativo:** o bom dia, as cutucadas e o fechar o dia aparecem sozinhos na ilha, com "Menos disso" para calar um tipo; as falas podem ser lidas em voz alta, e as checagens com IA seguem as instruções que você guardou.
+- 📧 **E-mail nativo:** conecte o **Outlook pessoal** ou o **Gmail** direto no Lumen, sem o MailCraft aberto. Só leitura, marcar, mover e rascunho: nada é enviado sem você.
+- 🪟 **Ilha grande com chat e Quadro:** converse com o Lumen e veja o Quadro dentro da própria ilha grande; o não perturbe do WhatsApp fica à vista no painel.
 - 💬 **Chat integrado e Plano ChatGPT:** converse usando **Plano ChatGPT** (OAuth no navegador com busca web e localização opcional), **Anthropic**, **Google AI**, **OpenAI**, **Ollama**, **LM Studio** ou pelas próprias CLIs assinadas na máquina.
 - 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Parakeet** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
 - 🔌 **Serviços, e-mail e celular:** acompanhe GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion, Cal.com, Outlook clássico, YouTube Music, WhatsApp (via gateway local opcional) e ligação local por Wi-Fi com [Android](android/README.md).
