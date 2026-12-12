@@ -5,7 +5,6 @@
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { internals } from "./tauri.mjs";
 
 // The sources import each other without an extension, which Vite resolves.
@@ -20,14 +19,6 @@ registerHooks({
   // Vite imports JSON (src/i18n/*.json) without `with { type: "json" }`;
   // Node would refuse it, so it is handed over as a module.
   load(url, context, nextLoad) {
-    // The animated hero has a parameter property, beyond Node's type stripping:
-    // it goes through the TypeScript transform, for every test that mounts a page.
-    if (url.startsWith("file:") && url.endsWith("/src/hub/hero.ts")) {
-      const { outputText } = ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-      });
-      return { format: "module", source: outputText, shortCircuit: true };
-    }
     if (url.startsWith("file:") && url.endsWith(".json") && !url.includes("/node_modules/")) {
       const source = readFileSync(fileURLToPath(url), "utf8");
       return { format: "module", source: `export default ${source};`, shortCircuit: true };
