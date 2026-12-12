@@ -1603,35 +1603,34 @@
 .pn-dia-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px;
+  gap: 8px;
+  padding: 6px 8px;
   border-radius: 14px;
+}
+
+.pn-dia-row > .pn-btn {
+  flex: none;
+  padding: 6px 12px;
 }
 
 /* O título e o subtítulo quebram em linhas em vez de cortar (o compromisso, o prazo, a coluna). */
 .pn-dia-row .pn-row-title,
 .pn-dia-row .pn-row-sub {
   white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* O Pergunte ao Lumen e os atalhos, dentro da Nova tarefa: botões comuns, em linha, que quebram. */
-.pn-dia-acts-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 8px;
+  overflow-wrap: break-word;
 }
 
 /* A coluna da direita: a Nova tarefa com o tamanho do que tem; a lista de tarefas toma o resto e rola. */
 .pn-dia .pn-col > .pn-dia-nova {
   flex: none;
+  padding: 14px 16px;
 }
 
 .pn-dia .pn-col > .pn-dia-tarefas {
   flex: 1 1 0;
   /* Com a coluna rolada, a lista tem de mostrar umas três tarefas (a Nova tarefa pode passar da altura). */
-  min-height: 240px;
+  min-height: 200px;
+  padding: 14px 16px;
 }
 
 /* A regra das colunas (.pn-col > .pn-list .pn-rows) deixa a lista visível; aqui ela tem de rolar. */
