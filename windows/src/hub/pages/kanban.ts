@@ -68,7 +68,7 @@ import {
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button } from "../ui";
+import { button, emptyState, loadingState } from "../ui";
 
 function moveMenu(card: KanbanCard, onMove: (to: KanbanColumn) => void): HTMLElement {
   const select = h("select", { class: "kb-move", "aria-label": t("Move to…") }) as HTMLSelectElement;
@@ -252,8 +252,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const mailBox = h("div", { class: "kb-mail" });
   const orbitBox = h("div", { class: "kb-mail kb-orbit" });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const columns = h("div", { class: "kb-board" });
-  page.append(note, message, mailBox, orbitBox, columns);
+  page.append(note, message, mailBox, orbitBox, stateBox, columns);
 
   let board: KanbanBoard | null = null;
   let accounts: MailAccounts | null = null;
@@ -264,14 +265,39 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   /** Os itens que o dono tirou de cada grupo antes do clique. */
   const unchecked = new Map<string, Set<string>>();
   let busy = false;
+  let loaded = false;
+  let left = false;
 
   function draw() {
     clear(columns);
     note.textContent = board ? (brainNote(board) ?? "") : "";
-    const groups = groupByColumn(board?.cards ?? []);
+    const boardCards = Array.isArray(board?.cards) ? board.cards : [];
+    const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
+    if (!loaded) {
+      clear(stateBox);
+      stateBox.append(loadingState(t("Loading conversations…")));
+      return;
+    }
+    if (boardCards.length === 0 && orbitCardsAll.length === 0) {
+      clear(stateBox);
+      stateBox.append(
+        emptyState(
+          t("No conversations yet"),
+          t("Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval."),
+          [
+            button(t("Connect E-mail"), () => ctx.navigate("mailOverview"), "primary"),
+            button(t("Open Integrations"), () => ctx.navigate("integrations"), ""),
+            button(t("Check again"), () => void load(true), "subtle"),
+          ],
+        ),
+      );
+      return;
+    }
+    clear(stateBox);
+    const groups = groupByColumn(boardCards);
     for (const column of COLUMN_ORDER) {
       const cards = groups[column];
-      const orbitCards = inColumn(orbit?.cards ?? [], column);
+      const orbitCards = inColumn(orbitCardsAll, column);
       const body = h("div", { class: "kb-cards" });
       if (cards.length + orbitCards.length === 0) body.append(h("div", { class: "hub-note kb-empty", text: t("Nothing here") }));
       for (const card of cards) {
@@ -297,10 +323,20 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  async function load() {
+  async function load(showLoading = false) {
+    if (showLoading) {
+      message.textContent = "";
+      const hasCards = (board?.cards?.length ?? 0) + (orbit?.cards?.length ?? 0) > 0;
+      if (!hasCards) {
+        loaded = false;
+        draw();
+      }
+    }
     const r = await KanbanBridge.board();
+    if (left) return;
     if (r.ok) board = r.value;
     else message.textContent = r.error;
+    loaded = true;
     draw();
     await Promise.all([loadMail(), loadOrbit()]);
   }
@@ -613,7 +649,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   // O Rust avisa o Hub a cada ciclo de leitura e a cada resumo novo; o quadro se refaz sozinho.
-  let left = false;
   const unlisten = await onEvent<unknown>("whatsapp-pessoal", () => {
     if (!busy && !left) void load();
   });

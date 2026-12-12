@@ -146,13 +146,60 @@ export function keycap(text: string): HTMLElement {
   return h("span", { class: "hub-keycap", text });
 }
 
-export function button(text: string, onclick: () => void, kind: "" | "primary" | "danger" = "", small = false): HTMLButtonElement {
+export function button(text: string, onclick: () => void, kind: "" | "primary" | "danger" | "subtle" = "", small = false): HTMLButtonElement {
   return h("button", {
     type: "button",
     class: ["hub-btn", kind, small ? "small" : ""].filter(Boolean).join(" "),
     text,
     onclick,
   }) as HTMLButtonElement;
+}
+
+/** Centered loading card with polite status live region. */
+export function loadingState(message = t("Loading…")): HTMLElement {
+  return h(
+    "div",
+    { class: "hub-state hub-state-loading", role: "status", "aria-live": "polite" },
+    h("span", { class: "hub-state-spinner", "aria-hidden": "true" }),
+    h("p", { class: "hub-state-detail", text: message }),
+  );
+}
+
+/** Centered recoverable error card with alert live region and optional retry button. */
+export function errorState(
+  title: string,
+  detail: string | null = null,
+  onRetry?: () => void,
+  retryLabel = t("Try again"),
+): HTMLElement {
+  const el = h(
+    "div",
+    { class: "hub-state hub-state-error", role: "alert" },
+    h("h2", { class: "hub-state-title", text: title }),
+  );
+  if (detail) el.append(h("p", { class: "hub-state-detail", text: detail }));
+  if (onRetry) {
+    el.append(h("div", { class: "hub-state-actions" }, button(retryLabel, onRetry, "primary")));
+  }
+  return el;
+}
+
+/** Centered empty/onboarding card with title, explanation, and action buttons. */
+export function emptyState(
+  title: string,
+  detail: string | null = null,
+  actions: HTMLElement[] = [],
+): HTMLElement {
+  const el = h(
+    "div",
+    { class: "hub-state hub-state-empty" },
+    h("h2", { class: "hub-state-title", text: title }),
+  );
+  if (detail) el.append(h("p", { class: "hub-state-detail", text: detail }));
+  if (actions.length > 0) {
+    el.append(h("div", { class: "hub-state-actions" }, ...actions));
+  }
+  return el;
 }
 
 /** The settings window's switch, so both windows look alike. */

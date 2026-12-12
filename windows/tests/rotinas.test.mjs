@@ -133,3 +133,43 @@ test("não há timer na página nem no módulo puro (D10: 0 % de CPU)", () => {
     assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/, file);
   }
 });
+
+test("mostra carregamento enquanto rotinas_view está pendente e cartão de erro com tentar de novo quando falha", async () => {
+  let attempt = 0;
+  let releaseFirst;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    attempt += 1;
+    if (attempt === 1) {
+      await new Promise((resolve) => (releaseFirst = resolve));
+      throw "bridge_down";
+    }
+    return view({ rotinas: [], propostas: [] });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+
+    // Pending: loading state card is shown with role="status".
+    const loading = page.find(".hub-state-loading")[0];
+    assert.ok(loading, "mostra cartão de carregamento enquanto rotinas_view carrega");
+    assert.equal(loading.getAttribute("role"), "status");
+
+    // Failure: error card with Retry button replaces loading card.
+    releaseFirst();
+    await flush();
+    const errCard = page.find(".hub-state-error")[0];
+    assert.ok(errCard, "mostra cartão de erro quando rotinas_view falha");
+    assert.equal(errCard.getAttribute("role"), "alert");
+    const retryBtn = errCard.find("button")[0];
+    assert.ok(retryBtn, "cartão de erro tem botão de tentar novamente");
+
+    // Clicking Retry reloads and renders the normal view.
+    retryBtn.fire("click");
+    await flush();
+    assert.equal(page.find(".hub-state-error").length, 0);
+    assert.match(page.textContent, /Nenhuma rotina ainda\. Nada roda sozinho\./);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

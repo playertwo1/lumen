@@ -197,3 +197,40 @@ test("não há timer na página nem no módulo puro (0 % de CPU sem ajudante lig
     assert.doesNotMatch(src, /set(?:Interval|Timeout)\(|requestAnimationFrame\(/, file);
   }
 });
+
+test("payload nulo ou falha em ajudantes_listar não lança TypeError e oferece botão de tentar novamente", async () => {
+  let attempt = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "ajudantes_listar") {
+      attempt += 1;
+      if (attempt === 1) return null;
+      if (attempt === 2) throw "bridge_unavailable";
+      return [];
+    }
+    return undefined;
+  };
+  try {
+    const page = root();
+    await ajudantesPage(page, makeCtx());
+    await flush();
+    const errNull = page.find(".hub-state-error")[0];
+    assert.ok(errNull, "payload nulo renderiza cartão de erro sem lançar TypeError");
+    assert.equal(errNull.getAttribute("role"), "alert");
+
+    // First retry hits a thrown bridge error -> still shows retryable error card.
+    errNull.find("button")[0].fire("click");
+    await flush();
+    const errFail = page.find(".hub-state-error")[0];
+    assert.ok(errFail, "falha da ponte mantém cartão de erro com tentar novamente");
+
+    // Second retry succeeds and renders the repositories section.
+    errFail.find("button")[0].fire("click");
+    await flush();
+    assert.equal(page.find(".hub-state-error").length, 0);
+    assert.match(page.textContent, /Nenhum repositório ainda/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

@@ -9,7 +9,7 @@ import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictationModel, flowKeyId } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
-import { decorativeCanvas, icon, keyLabel } from "./ui";
+import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import { searchSettings, type PageSearchDescriptor, type SettingsSearchHit } from "./search";
 import { ActionCardsBridge } from "../core/action-cards";
 
@@ -329,15 +329,39 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const token = ++rendering;
     const page_ = h("div", { class: "hub-page" });
     const renderer = opts.flowPages[def.id];
-    if (renderer) {
-      await renderer(page_, ctx);
-    } else {
-      page_.append(hero(def.id, def.title(), def.subtitle?.() ?? null));
-      const container = h("div", { id: "settings-root" });
-      page_.append(container);
-      await opts.renderNotch(def.id, container);
+    let failed = false;
+    try {
+      if (renderer) {
+        await renderer(page_, ctx);
+      } else {
+        page_.append(hero(def.id, def.title(), def.subtitle?.() ?? null));
+        const container = h("div", { id: "settings-root" });
+        page_.append(container);
+        await opts.renderNotch(def.id, container);
+      }
+    } catch {
+      failed = true;
     }
     if (token !== rendering) return;
+    if (failed) {
+      const leave = ctx.onLeave as (() => void) | undefined;
+      try {
+        leave?.();
+      } catch {
+        // Ignore cleanup failures from a broken page render.
+      }
+      ctx.onLeave = undefined;
+      clear(page_);
+      page_.append(
+        hero(def.id, def.title(), def.subtitle?.() ?? null, [], true),
+        errorState(
+          t("Could not open this page"),
+          t("Something went wrong while loading this section. You can try again or switch to another page."),
+          () => void show(def.id, targetAnchor),
+          t("Try again"),
+        ),
+      );
+    }
     clear(scroll);
     scroll.append(page_);
     if (targetAnchor) {

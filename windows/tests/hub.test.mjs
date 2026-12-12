@@ -351,3 +351,89 @@ test("sidebar search renders grouped Pages and Settings with arrow-key navigatio
   }
 });
 
+test("shell error boundary catches page renderer failures, supports Try again, and keeps sidebar responsive", async () => {
+  let failDictation = true;
+  const root = dom.root();
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      dictation: async (container) => {
+        if (failDictation) throw new Error("TypeError: internal_tauri_cmd boom");
+        container.append(h("h1", { text: "Dictation recovered" }));
+      },
+      styles: (container) => {
+        container.append(h("h1", { text: "Styles ok" }));
+      },
+    },
+    renderNotch: async (page, container) => {
+      if (page === "general") throw new Error("notch_secret_cmd failure");
+      container.append(h("p", { text: `notch:${page}` }));
+    },
+  });
+  const buttons = root.find(".hub-item");
+  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  const generalBtn = buttons[general];
+
+  // Initial dictation page threw: fallback error card is shown without raw stack/error leak.
+  const alertBox = root.find(".hub-state-error")[0];
+  assert.ok(alertBox, "error card renders when initial page renderer throws");
+  assert.equal(alertBox.getAttribute("role"), "alert");
+  assert.match(alertBox.textContent, /Could not open this page/);
+  assert.ok(!alertBox.textContent.includes("internal_tauri_cmd"), "never exposes raw error message");
+
+  // Retry succeeds once the failure clears.
+  failDictation = false;
+  const retryBtn = alertBox.find("button").find((b) => b.textContent === "Try again");
+  assert.ok(retryBtn);
+  retryBtn.fire("click");
+  await settle();
+  assert.equal(root.find(".hub-state-error").length, 0);
+  assert.equal(root.find("H1")[0].textContent, "Dictation recovered");
+
+  // renderNotch throwing also renders the error boundary and sidebar navigation still works.
+  generalBtn.fire("click");
+  await settle();
+  assert.equal(hub.current(), "general");
+  const notchAlert = root.find(".hub-state-error")[0];
+  assert.ok(notchAlert);
+  assert.ok(!notchAlert.textContent.includes("notch_secret_cmd"));
+
+  stylesBtn.fire("click");
+  await settle();
+  assert.equal(hub.current(), "styles");
+  assert.equal(root.find(".hub-state-error").length, 0);
+  assert.equal(root.find("H1")[0].textContent, "Styles ok");
+});
+
+test("shell error boundary ignores stale renderer errors after rapid sidebar navigation", async () => {
+  let rejectSlow;
+  const root = dom.root();
+  await startHub(root, {
+    version: "test",
+    flowPages: {
+      dictation: (container) => {
+        container.append(h("h1", { text: "Dictation ok" }));
+      },
+      styles: () => new Promise((_, reject) => {
+        rejectSlow = reject;
+      }),
+      dictionary: (container) => {
+        container.append(h("h1", { text: "Dictionary ok" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+  const buttons = root.find(".hub-item");
+  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  const dictionaryBtn = buttons[pages.findIndex((page) => page.id === "dictionary")];
+
+  stylesBtn.fire("click");
+  dictionaryBtn.fire("click");
+  await settle();
+  assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
+
+  rejectSlow(new Error("stale failure"));
+  await settle();
+  assert.equal(root.find(".hub-state-error").length, 0, "stale error must not overwrite newer page");
+  assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
+});

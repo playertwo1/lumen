@@ -21,7 +21,7 @@ import {
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, select, toggle } from "../ui";
+import { button, errorState, loadingState, select, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
@@ -36,11 +36,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(githubContaSection(), message, listBox, addBox);
+  page.append(githubContaSection(), message, stateBox, listBox, addBox);
 
   let configured: RepoConfig[] = [];
+  let loaded = false;
+  let left = false;
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.
   let pending: string[] = [];
   let typed = "";
@@ -86,11 +89,28 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function show(result: AjudantesResult<RepoConfig[]>) {
+    if (left) return;
     message.textContent = "";
-    if (!result.ok) {
-      message.textContent = result.error;
+    if (!result.ok || !Array.isArray(result.value)) {
+      if (!loaded) {
+        clear(listBox);
+        clear(addBox);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            t("Could not load repository helpers"),
+            t("Could not load your repository helper settings right now. Try again in a moment."),
+            () => void load(),
+            t("Retry"),
+          ),
+        );
+      } else {
+        message.textContent = !result.ok ? result.error : t("Could not load repository helpers");
+      }
       return;
     }
+    loaded = true;
+    clear(stateBox);
     configured = result.value;
     pending = pending.filter((r) => !configured.some((c) => c.repo.toLowerCase() === r.toLowerCase()));
     draw();
@@ -99,6 +119,15 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       foldersLoaded = true;
       void AjudantesBridge.pastas().then(showFolders);
     }
+  }
+
+  async function load() {
+    if (left) return;
+    if (!loaded) {
+      clear(stateBox);
+      stateBox.append(loadingState(t("Loading repository helpers…")));
+    }
+    show(await AjudantesBridge.listar());
   }
 
   function save(next: RepoConfig) {
@@ -175,5 +204,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
-  show(await AjudantesBridge.listar());
+  ctx.onLeave = () => {
+    left = true;
+  };
+  await load();
 }

@@ -784,10 +784,98 @@ button.hub-btn.danger:hover:not(:disabled) {
   border-color: rgba(255, 90, 78, 0.36);
 }
 
+button.hub-btn.subtle {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hub-secondary);
+}
+
+button.hub-btn.subtle:hover:not(:disabled) {
+  background: rgba(243, 238, 230, 0.06);
+  border-color: transparent;
+  color: var(--hub-text);
+}
+
 button.hub-btn.small {
   min-height: 28px;
   padding: 5px 10px;
   font-size: 12px;
+}
+
+/* ── Shared state cards (loading, error, empty/onboarding) ───────────────── */
+
+.hub-state-slot:empty {
+  display: none;
+}
+
+.hub-state {
+  width: 100%;
+  max-width: 520px;
+  margin: 28px auto 0;
+  padding: 32px 28px;
+  border-radius: 14px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+.hub-state-error {
+  border-color: rgba(255, 90, 78, 0.28);
+}
+
+.hub-state-loading {
+  padding: 28px 24px;
+  gap: 12px;
+}
+
+.hub-state-title {
+  margin: 0;
+  font: 600 17px/1.3 var(--font);
+  color: var(--hub-text);
+  letter-spacing: -0.01em;
+}
+
+.hub-state-detail {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--hub-secondary);
+}
+
+.hub-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.hub-state-spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--hub-line-strong);
+  border-top-color: var(--hub-accent);
+  animation: hub-state-spin 700ms linear infinite;
+}
+
+@keyframes hub-state-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-state-spinner {
+    animation: none;
+  }
 }
 
 button.hub-icon {
@@ -5670,9 +5758,14 @@ button.hub-icon.tasks-cal-close {
 /* Quadro de conversas (J2.3): colunas lado a lado, cartões no mesmo estilo dos cartões de ação. */
 
 .kb-note { margin: 4px 0 10px; }
-.kb-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-bottom: 8px; }
+.kb-board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; align-items: start; padding-bottom: 8px; }
+.kb-board:empty { display: none; }
+@media (max-width: 960px) {
+  .kb-board { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+}
 .kb-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .kb-column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.kb-column-head .hub-tag { flex-shrink: 0; }
 .kb-cards { display: flex; flex-direction: column; gap: 8px; }
 .kb-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .kb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
