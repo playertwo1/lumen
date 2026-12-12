@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 use crate::mochi::sanitize::sanitize_external_text;
 
 const SEM_DISPLAY: &str = "nenhum monitor ou janela de usuário disponível";
@@ -165,21 +163,11 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability,
+        check_availability: |ctx| super::require_any_capability(ctx, &["display"], SEM_DISPLAY),
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("display") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_DISPLAY.to_string(),
-        }
     }
 }
 
@@ -524,19 +512,6 @@ pub(crate) fn run_with(b: &dyn WindowBackend, op: Op, m: &mut Memoria) -> Result
     }
 }
 
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // As janelas são tocadas na thread do bloqueio, fora do runtime assíncrono.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
-}
-
 #[cfg(all(windows, not(test)))]
 fn run_os(op: Op) -> Result<Value, ToolError> {
     // Memória só para esta execução do Lumen: a listagem e a organização desfeita somem ao fechar.
@@ -864,7 +839,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     const TELA: Rect = Rect {
         left: 0,

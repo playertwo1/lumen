@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_DISPOSITIVO: &str = "sem dispositivo de saída de áudio";
 /// Arredondamento do endpoint do Windows gera diferença de 1 ponto.
@@ -53,21 +51,11 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability,
+        check_availability: |ctx| super::require_any_capability(ctx, &["audio_endpoint"], SEM_DISPOSITIVO),
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("audio_endpoint") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_DISPOSITIVO.to_string(),
-        }
     }
 }
 
@@ -137,19 +125,6 @@ pub(crate) fn run_with(backend: &dyn AudioBackend, op: Op) -> Result<Value, Tool
         "mudo": lido.mudo,
         "pedido": pedido(op),
     }))
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM fica na thread do bloqueio e não atravessa `await`.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -315,7 +290,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Endpoint falso: `aplica: false` aceita a escrita mas não muda o estado, o caso que `verify` pega.
     struct Falso {
