@@ -59,7 +59,7 @@ Falas de um motivo só, no momento certo:
 Como no [estudo do LangBot](2026-12-11-estudo-langbot.md#l-lb3--rotina-com-instrução-que-pode-decidir-não-avisar-m-precisa-de-decisão-sobre-a-d10):
 - tipo novo de rotina, `instrucao`, **desligado por padrão**: o texto do dono entra na impressão aprovada; mudou, volta a pedir aprovação;
 - no horário, uma chamada ao cérebro escolhido pela cota, só com ferramentas de **risco baixo e só leitura**; nenhuma de risco médio ou alto, nem `perguntar_ao_dono`;
-- resposta vazia ou `[NADA]` não gera fala ("pulou"); o resto vira uma fala com o texto do modelo (sanitizado, até 280 caracteres) e **Abrir no chat**;
+- a resposta é um JSON curto (L-MB1 e L-MB2, [estudo do OpenMausBot](2026-12-12-estudo-openmausbot.md)): `{"avisar": false}`, vazio ou o `[NADA]` antigo não geram fala ("pulou"); texto fora do formato é "falhou" e nunca vira fala; retrato igual ao da última chamada da mesma instrução não chama o modelo ("sem_novidade", sem contar no teto); `{"avisar": true, "texto": …}` vira uma fala com o texto do modelo (sanitizado, até 280 caracteres) e **Abrir no chat**;
 - abaixo de 10 % nas duas assinaturas não chama ninguém (D23, "sem_cota");
 - **teto de 6 chamadas por dia somando todas as rotinas com instrução**, e no máximo 1 por rotina por horário; horário perdido não é recuperado;
 - registro só com `pulou`, `avisou`, `sem_cota` ou `falhou`, nunca a resposta.
