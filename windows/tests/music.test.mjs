@@ -1,11 +1,18 @@
 // O player de música (src/core/music.ts): a linha da letra em cena, o relógio da posição e o perfil
 // "só avisos importantes".
 
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { sent, resetCalls } from "./tauri.mjs";
+import { installFakeDom } from "./fakedom.mjs";
 import {
-  IDLE_MUSIC, Music, currentCover, currentLineIndex, lyricWindow, lyricsKey, musicPosition, popAllowed, withMusicPlaying,
+  IDLE_MUSIC, Music, PLAYER_ID, currentCover, currentLineIndex, lyricWindow, lyricsKey, musicPosition, popAllowed,
+  withMusicPlaying,
 } from "../src/core/music.ts";
+import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { buildMusicCard } from "../src/views/music.ts";
+
+installFakeDom();
 
 const LINES = [
   { t: 5, text: "primeira" },
@@ -88,4 +95,199 @@ test("só avisos importantes: permissões e perguntas passam; o que abre sozinho
   }
   // Revelar o compacto sozinho (null) também espera.
   assert.equal(popAllowed(true, null), false);
+});
+
+// ── Cartão do player (views/music.ts + views/now-playing.ts) ──────────────────
+
+function stubTimers() {
+  const realSet = window.setInterval;
+  const realClear = window.clearInterval;
+  let nextId = 1;
+  const active = new Map();
+  window.setInterval = (fn, ms) => {
+    const id = nextId++;
+    active.set(id, { fn, ms });
+    return id;
+  };
+  window.clearInterval = (id) => {
+    active.delete(id);
+  };
+  return {
+    active,
+    tickAll() {
+      for (const { fn } of [...active.values()]) fn();
+    },
+    restore() {
+      window.setInterval = realSet;
+      window.clearInterval = realClear;
+    },
+  };
+}
+
+const playingMusic = (over = {}) => ({
+  ...IDLE_MUSIC,
+  running: true,
+  app: "VLC",
+  title: "Tempo Perdido",
+  artist: "Legião Urbana",
+  album: "Dois",
+  duration: 100,
+  playing: false,
+  position: 10,
+  positionAt: 1_000,
+  artKey: "art-1",
+  ...over,
+});
+
+beforeEach(() => {
+  resetCalls();
+  State.os = "windows";
+  State.settings = { ...DEFAULT_SETTINGS, activeIntegrations: [PLAYER_ID], showLyrics: true };
+  State.tasks = [];
+  State.focusId = null;
+  State.mode = "hidden";
+  State.view = "overview";
+  State.loadIntegrationTasks();
+  Music.state = { ...IDLE_MUSIC };
+  Music.artwork = null;
+  Music.lyrics = { key: "", lines: null, done: false };
+});
+
+test("buildMusicCard alterna entre ocioso e tocando, com controles otimistas e deslocamento do ícone de play", () => {
+  const card = buildMusicCard();
+  card.sync();
+  assert.ok(card.el.textContent.includes("Nada tocando"));
+
+  Music.state = playingMusic({ playing: false });
+  card.sync();
+  assert.ok(card.el.textContent.includes("Tempo Perdido"));
+  assert.ok(card.el.textContent.includes("Legião Urbana · VLC"));
+  assert.ok(card.el.textContent.includes("0:10") && card.el.textContent.includes("-1:30"));
+
+  const [prev, play, next] = card.el.querySelector("np-buttons").children;
+  assert.equal(prev.getAttribute("title"), "Anterior");
+  assert.equal(next.getAttribute("title"), "Próxima");
+  assert.equal(play.title, "Tocar");
+  assert.equal(play.children[0].style.transform, "translateX(1px)");
+
+  const before = sent("music_control").length;
+  prev.fire("click");
+  next.fire("click");
+  play.fire("click");
+  assert.deepEqual(sent("music_control").slice(before), [
+    { action: "previous", value: null },
+    { action: "next", value: null },
+    { action: "playPause", value: null },
+  ]);
+  assert.equal(Music.state.playing, true);
+
+  card.sync();
+  assert.equal(play.title, "Pausar");
+  assert.equal(play.children[0].style.transform, undefined);
+});
+
+test("buildMusicCard sincroniza capa (.has-art e src) e limpa quando a faixa muda", () => {
+  const card = buildMusicCard();
+  Music.state = playingMusic({ artKey: "k1" });
+  card.sync();
+  const art = card.el.querySelector("np-art");
+  const img = art.find("IMG")[0];
+  assert.equal(art.classList.contains("has-art"), false);
+  assert.equal(img.getAttribute("src"), null);
+
+  Music.artwork = { artKey: "k1", dataUrl: "data:image/png;base64,AA" };
+  card.sync();
+  assert.equal(art.classList.contains("has-art"), true);
+  assert.equal(img.getAttribute("src"), "data:image/png;base64,AA");
+
+  Music.state = playingMusic({ artKey: "k2" });
+  card.sync();
+  assert.equal(art.classList.contains("has-art"), false);
+  assert.equal(img.getAttribute("src"), null);
+});
+
+test("buildMusicCard: arrastar a barra atualiza tempo e letra ao vivo e envia seek ao soltar", () => {
+  const card = buildMusicCard();
+  Music.state = playingMusic({ duration: 40, position: 0, playing: false });
+  Music.lyrics = { key: "k", lines: LINES, done: true };
+  card.sync();
+
+  const bar = card.el.querySelector("np-bar");
+  const fill = bar.querySelector("np-fill");
+  const elapsed = card.el.querySelector("np-time.elapsed");
+  const remaining = card.el.querySelector("np-time.remaining");
+  const lyric = card.el.querySelector("np-lyric");
+  bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 10, right: 200, bottom: 10 });
+
+  // Arrasta para 25% (10 s → "segunda") e depois 50% (20 s → "quarta").
+  bar.fire("pointerdown", { button: 0, clientX: 50, pointerId: 1 });
+  assert.equal(bar.classList.contains("active"), true);
+  assert.equal(fill.style.width, "25%");
+  assert.equal(elapsed.textContent, "0:10");
+  assert.equal(remaining.textContent, "-0:30");
+  assert.equal(lyric.textContent, "segunda");
+
+  bar.fire("pointermove", { clientX: 100 });
+  assert.equal(elapsed.textContent, "0:20");
+  assert.equal(lyric.textContent, "quarta");
+
+  const before = sent("music_control").length;
+  bar.fire("pointerup", { clientX: 100 });
+  assert.equal(bar.classList.contains("active"), false);
+  assert.deepEqual(sent("music_control").slice(before), [{ action: "seek", value: 20 }]);
+  assert.equal(Music.state.position, 20);
+
+  // Sem duração, a barra fica desabilitada e não faz seek.
+  Music.state = playingMusic({ duration: 0, position: 0 });
+  card.sync();
+  const beforeDisabled = sent("music_control").length;
+  bar.fire("pointerdown", { button: 0, clientX: 100, pointerId: 2 });
+  bar.fire("pointerup", { clientX: 100 });
+  assert.equal(sent("music_control").length, beforeDisabled);
+});
+
+test("buildMusicCard: timer de 500 ms só roda visível e limpa ao pausar, esconder ou desconectar", () => {
+  const timers = stubTimers();
+  const card = buildMusicCard();
+  try {
+    Music.state = playingMusic({ playing: true, duration: 100, position: 10, positionAt: Date.now() });
+    State.mode = "expanded";
+    State.view = "overview";
+    State.setFocus(PLAYER_ID);
+
+    // Desconectado: não cria intervalo.
+    card.el.isConnected = false;
+    card.sync();
+    assert.equal(timers.active.size, 0);
+
+    // Conectado, tocando e visível: cria 1 intervalo de 500 ms.
+    card.el.isConnected = true;
+    card.sync();
+    assert.equal(timers.active.size, 1);
+    assert.equal([...timers.active.values()][0].ms, 500);
+
+    // Pausar limpa o intervalo.
+    Music.state = { ...Music.state, playing: false };
+    card.sync();
+    assert.equal(timers.active.size, 0);
+
+    // Voltar a tocar religa; esconder a ilha limpa.
+    Music.state = { ...Music.state, playing: true };
+    card.sync();
+    assert.equal(timers.active.size, 1);
+    State.mode = "compact";
+    card.sync();
+    assert.equal(timers.active.size, 0);
+
+    // Reabrir e desconectar sem novo sync: o próximo tick limpa sozinho.
+    State.mode = "expanded";
+    card.sync();
+    assert.equal(timers.active.size, 1);
+    card.el.isConnected = false;
+    timers.tickAll();
+    assert.equal(timers.active.size, 0);
+  } finally {
+    card.el.isConnected = false;
+    timers.restore();
+  }
 });
