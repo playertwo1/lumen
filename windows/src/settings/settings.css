@@ -1,27 +1,7 @@
+@import "../tokens.css";
 @import "../focus-tokens.css";
 
 /* Settings window — same palette as the island, laid out as a normal window. */
-
-:root {
-  /* Makes Windows render the native dropdown and scrollbars dark — without it
-     the <select> popup is white text on white. */
-  color-scheme: dark;
-
-  /* Then the scripts of the other interface languages (see src/style.css). */
-  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
-    "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
-  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --ink: #f5f6f8;
-  --dim: #9398a1;
-  --dim-2: #6b7079;
-  --bg: #0b0c0e;
-  --card: #141518;
-  --hairline: rgba(255, 255, 255, 0.07);
-  --green: #22c55e;
-  --red: #f4505e;
-  --amber: #f5a524;
-}
 
 * {
   box-sizing: border-box;
@@ -30,6 +10,7 @@
 }
 
 body.settings-window {
+  --hairline: rgba(255, 255, 255, 0.07);
   background: var(--bg);
   color: var(--ink);
   font: 400 13px/1.45 var(--font);
@@ -155,7 +136,7 @@ code,
   width: 36px;
   height: 20px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--control-track-off);
   flex: 0 0 36px;
   padding: 0;
 }
@@ -185,7 +166,7 @@ input[type="range"] {
   appearance: none;
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--control-track-off);
   width: 140px;
 }
 
@@ -203,7 +184,7 @@ input[type="password"],
 select {
   font: 400 12.5px var(--font);
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   color: var(--ink);
   padding: 5px 8px;

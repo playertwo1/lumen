@@ -1,39 +1,8 @@
+@import "./tokens.css";
 @import "./focus-tokens.css";
 
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.
    Every colour below is copied from the Swift views. */
-
-:root {
-  color-scheme: dark;
-
-  /* After the Latin fonts: the scripts of the other interface languages —
-     Devanagari and Bengali (Nirmala UI), Simplified Chinese (Microsoft YaHei)
-     on Windows, the Noto families on Linux. Arabic and Cyrillic are in Segoe UI. */
-  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", "Nirmala UI",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
-    "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
-  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-
-  --ink: #f5f6f8;        /* primary text */
-  --ink-2: #f1f2f4;
-  --dim: #9398a1;
-  --dim-2: #8e939c;
-  --dim-3: #6b7079;
-  --dim-4: #5f646d;
-  --dim-5: #4b5563;
-  --card: #141518;
-  --card-flat: #0e0f11;
-  --tab-on: #1d1f23;
-  --hairline: rgba(255, 255, 255, 0.035);
-  --red: #f4505e;
-  --red-text: #ff8d97;
-  --green: #22c55e;
-  --green-2: #34d399;
-  --amber: #f5a524;
-  --cyan: #22d3ee;
-  --indigo: #6366f1;
-  --pink: #f472b6;
-}
 
 * {
   box-sizing: border-box;
@@ -1114,7 +1083,7 @@ body {
   width: 32px;
   height: 18px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--control-track-off);
   flex: 0 0 32px;
   transition: background 0.18s;
   cursor: default;
@@ -1146,7 +1115,7 @@ input[type="range"] {
   appearance: none;
   height: 3px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--control-track-off);
   width: 72px;
 }
 
@@ -2232,7 +2201,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .int-sub {
   font: 400 10px var(--font);
-  color: #4d5159;
+  color: var(--dim-4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4338,7 +4307,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mail-plan .plan-btn.primary {
-  color: #fff;
+  color: var(--on-bright-accent);
   background: #2f8cff;
 }
 
@@ -4463,7 +4432,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
 .dictate-btn.on {
   background: #ff5f57;
-  color: #fff;
+  color: var(--on-bright-accent);
 }
 
 /* Coucoudoro: the line about the phase that ended, and today's focus. */
@@ -5359,7 +5328,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .ag-weather { font: 500 12px var(--font); color: #c5c8cd; white-space: nowrap; flex: 0 0 auto; }
 .ag-join {
   border: 0; border-radius: 999px; padding: 2px 10px; font: 600 11px var(--font);
-  background: #5b8def; color: #fff; cursor: default; flex: 0 0 auto;
+  background: #5b8def; color: var(--on-bright-accent); cursor: default; flex: 0 0 auto;
 }
 .ag-join:hover { filter: brightness(1.1); }
 .ag-join:focus-visible, .ag-day-btn:focus-visible, .ag-nav:focus-visible { outline: 2px solid #c9a6ff; outline-offset: 1px; }
@@ -5397,7 +5366,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .plan-today-models { display: flex; flex-direction: column; gap: 1px; max-height: 44px; overflow-y: auto; scrollbar-width: none; }
 .plan-today-models::-webkit-scrollbar { display: none; }
 .plan-today-row { display: flex; justify-content: space-between; gap: 8px; font: 400 10px var(--font); color: var(--dim-3); }
-.plan-today-note { font: 400 9px var(--font); color: #4d5159; }
+.plan-today-note { font: 400 9px var(--font); color: var(--dim-4); }
 
 /* ── Falas do Lumen: o bom dia e as próximas (views/fala.ts), no cartão do lembrete de tarefa ── */
 .fala-body {
