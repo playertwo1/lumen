@@ -283,9 +283,33 @@ pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, onl
         r#"$i = Coucou-Item {e} {s}
 $dir = {d}
 $null = New-Item -ItemType Directory -Force -Path $dir
+$fullDir = [System.IO.Path]::GetFullPath($dir)
+$fullDirWithSep = if ($fullDir.EndsWith('\')) {{ $fullDir }} else {{ $fullDir + '\' }}
+$used = @{{}}
 $saved = @()
 foreach ($a in $i.Attachments) {{
-  if ({test}) {{ $a.SaveAsFile((Join-Path $dir $a.FileName)); $saved += [string]$a.FileName }}
+  if (-not ({test})) {{ continue }}
+  try {{ $leaf = [System.IO.Path]::GetFileName([string]$a.FileName) }} catch {{ continue }}
+  if ([string]::IsNullOrWhiteSpace($leaf)) {{ continue }}
+  $leaf = $leaf.TrimEnd(' ', '.')
+  if ([string]::IsNullOrWhiteSpace($leaf) -or $leaf -eq '.' -or $leaf -eq '..') {{ continue }}
+  if ($leaf -match '[\\/:\x00-\x1F\x7F]') {{ continue }}
+  $baseName = ($leaf -split '\.', 2)[0].TrimEnd(' ')
+  if ($baseName -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') {{ continue }}
+  $stem = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+  $ext = [System.IO.Path]::GetExtension($leaf)
+  $candidate = $leaf
+  $idx = 2
+  while ($used.ContainsKey($candidate)) {{
+    $candidate = if ([string]::IsNullOrEmpty($stem)) {{ "$ext ($idx)" }} else {{ "$stem ($idx)$ext" }}
+    $idx++
+  }}
+  $leaf = $candidate
+  $dest = [System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))
+  if (-not $dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)) {{ continue }}
+  $a.SaveAsFile($dest)
+  $used[$leaf] = $true
+  $saved += $leaf
 }}
 [pscustomobject]@{{ saved = @($saved) }} | ConvertTo-Json -Depth 3 -Compress"#,
         e = ps(entry_id),
@@ -523,6 +547,27 @@ mod tests {
         let r = open_script("E", "S", Some("Merci"));
         assert!(r.contains("$i.Reply()") && r.contains("Display()") && !r.contains("Send()"));
         assert!(save_attachments_script("E", "S", "C:\\t", Some("plans.pdf")).contains("$a.FileName -eq 'plans.pdf'"));
+    }
+
+    #[test]
+    fn save_attachments_script_sanitizes_filenames_and_checks_containment() {
+        let s = save_attachments_script("E", "S", "C:\\t", None);
+        assert!(s.contains("[System.IO.Path]::GetFullPath($dir)"));
+        assert!(s.contains("[System.IO.Path]::GetFileName([string]$a.FileName)"));
+        assert!(s.contains("$leaf -eq '.' -or $leaf -eq '..'"));
+        assert!(s.contains(r"$leaf -match '[\\/:\x00-\x1F\x7F]'"));
+        assert!(s.contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"));
+        assert!(s.contains("[System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))"));
+        assert!(s.contains("$dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)"));
+        assert!(s.contains("$a.SaveAsFile($dest)"));
+        assert!(s.contains("$saved += $leaf"));
+        assert!(!s.contains("Join-Path $dir $a.FileName"));
+        assert!(!s.contains("$saved += [string]$a.FileName"));
+        assert!(s.contains("while ($used.ContainsKey($candidate))"));
+        assert!(s.contains("if (-not ($true))"));
+
+        let only = save_attachments_script("E", "S", "C:\\t", Some("plan 'été'.pdf"));
+        assert!(only.contains("if (-not ($a.FileName -eq 'plan ''été''.pdf'))"));
     }
 
     #[test]

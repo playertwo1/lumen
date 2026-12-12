@@ -1294,14 +1294,46 @@ pub async fn mail_plan_show(app: AppHandle, id: String, text: String) -> Result<
     Ok(run)
 }
 
+fn is_windows_reserved_name(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(upper.as_bytes(), [b'C', b'O', b'M', b'1'..=b'9'])
+        || matches!(upper.as_bytes(), [b'L', b'P', b'T', b'1'..=b'9'])
+}
+
+fn is_safe_attachment_name(name: &str) -> bool {
+    if name.trim().is_empty() || name.trim_end_matches([' ', '.']).is_empty() {
+        return false;
+    }
+    if name.contains(['\\', '/', ':']) || name.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    if is_windows_reserved_name(stem) {
+        return false;
+    }
+    let mut components = std::path::Path::new(name).components();
+    matches!((components.next(), components.next()), (Some(std::path::Component::Normal(_)), None))
+}
+
+fn safe_attachment_paths(dir: &std::path::Path, saved: &Value) -> Vec<String> {
+    saved
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|n| is_safe_attachment_name(n))
+                .map(|n| dir.join(n).to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 async fn save_attachments(m: &Message, only: Option<&str>) -> Vec<String> {
     let dir = work_dir().join(new_id());
     let folder = dir.to_string_lossy().to_string();
     match outlook::run(outlook::save_attachments_script(&m.entry_id, &m.store_id, &folder, only), TIMEOUT).await {
-        Ok(v) => v["saved"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_str).map(|n| dir.join(n).to_string_lossy().to_string()).collect())
-            .unwrap_or_default(),
+        Ok(v) => safe_attachment_paths(&dir, &v["saved"]),
         Err(_) => Vec::new(),
     }
 }
@@ -1648,5 +1680,69 @@ mod tests {
         assert!(body.contains("#54 [lida]"));
         assert!(body.contains("Conteúdo sintético número 54"));
         assert!(body.len() < MAX_SUMMARY_PROMPT_CHARS);
+    }
+
+    #[test]
+    fn attachment_name_validation_rejects_traversal_absolute_and_reserved_names() {
+        for valid in [
+            "plans.pdf",
+            "note d'été 漢字.pdf",
+            "report (2).pdf",
+            "archive.tar.gz",
+            "console.txt",
+            "COM10.pdf",
+        ] {
+            assert!(is_safe_attachment_name(valid), "expected valid: {valid:?}");
+        }
+
+        for invalid in [
+            "",
+            "   ",
+            ".",
+            "..",
+            "...",
+            "../secret.txt",
+            r"..\secret.txt",
+            "sub/file.pdf",
+            r"sub\file.pdf",
+            "/etc/passwd",
+            r"\Windows\win.ini",
+            r"\\server\share\a.pdf",
+            r"C:\Windows\System32\cmd.exe",
+            "C:evil.pdf",
+            "file.pdf:Zone.Identifier",
+            "bad\0name.pdf",
+            "bad\nname.pdf",
+            "CON",
+            "con.txt",
+            "PRN.pdf",
+            "AUX",
+            "nul.docx",
+            "COM1",
+            "com9.pdf",
+            "LPT1.txt",
+            "lpt9",
+        ] {
+            assert!(!is_safe_attachment_name(invalid), "expected invalid: {invalid:?}");
+        }
+
+        let dir = std::path::Path::new("/tmp/coucou-test");
+        let saved = json!([
+            "plans.pdf",
+            "../evil.txt",
+            r"..\..\evil.bat",
+            r"C:\Windows\evil.dll",
+            "C:relative.exe",
+            "CON.txt",
+            "résumé été.pdf"
+        ]);
+        let paths = safe_attachment_paths(dir, &saved);
+        assert_eq!(
+            paths,
+            vec![
+                dir.join("plans.pdf").to_string_lossy().to_string(),
+                dir.join("résumé été.pdf").to_string_lossy().to_string(),
+            ]
+        );
     }
 }
