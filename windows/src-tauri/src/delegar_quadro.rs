@@ -69,7 +69,10 @@ pub fn is_sessao_id(id: &str) -> bool {
 fn id_de(agente: &str, pasta: &str, aberta_em: i64) -> String {
     let texto = format!("{agente}|{pasta}|{aberta_em}");
     let digest = ring::digest::digest(&ring::digest::SHA256, texto.as_bytes());
-    let hex: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest.as_ref()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("{PREFIXO}{hex}")
 }
 
@@ -84,26 +87,46 @@ impl Quadro {
         let pasta = sem_barra_final(pasta);
         let id = id_de(agente, &pasta, agora);
         self.itens.retain(|s| s.id != id);
-        self.itens.push(Sessao { id: id.clone(), agente: agente.into(), projeto: projeto.into(), pasta, aberta_em: agora, sessao: None, coluna: "afazer".into(), fim: None });
+        self.itens.push(Sessao {
+            id: id.clone(),
+            agente: agente.into(),
+            projeto: projeto.into(),
+            pasta,
+            aberta_em: agora,
+            sessao: None,
+            coluna: "afazer".into(),
+            fim: None,
+        });
         self.podar(agora);
         id
     }
 
     fn podar(&mut self, agora: i64) {
-        self.itens.retain(|s| agora.saturating_sub(s.aberta_em) <= VALIDADE_MS);
+        self.itens
+            .retain(|s| agora.saturating_sub(s.aberta_em) <= VALIDADE_MS);
         let excesso = self.itens.len().saturating_sub(MAX_CARTOES);
         self.itens.drain(..excesso);
     }
 
     /// Lê um evento do hook. Devolve `true` quando algum cartão mudou.
-    pub fn observar(&mut self, evento: &str, sessao: &str, agente: &str, cwd: &str, motivo: &str, agora: i64) -> bool {
+    pub fn observar(
+        &mut self,
+        evento: &str,
+        sessao: &str,
+        agente: &str,
+        cwd: &str,
+        motivo: &str,
+        agora: i64,
+    ) -> bool {
         if sessao.is_empty() || sessao.len() > 128 {
             return false;
         }
         match evento {
             "SessionStart" => self.ligar(sessao, agente, cwd, agora),
             // J11.7: o Antigravity não manda `SessionStart`; o primeiro pedido da conversa faz esse papel.
-            "UserPromptSubmit" if agente == AGENTE_ANTIGRAVITY => self.ligar(sessao, agente, cwd, agora),
+            "UserPromptSubmit" if agente == AGENTE_ANTIGRAVITY => {
+                self.ligar(sessao, agente, cwd, agora)
+            }
             "SessionEnd" => {
                 if matches!(motivo, "clear" | "resume") {
                     return false;
@@ -111,14 +134,22 @@ impl Quadro {
                 self.encerrar(sessao, agora)
             }
             // J11.7: o fim de rodada do Antigravity. `StopPending` e `StopInconclusive` não caem aqui.
-            "Stop" | "StopFailure" | "Interrupt" if agente == AGENTE_ANTIGRAVITY => self.encerrar(sessao, agora),
+            "Stop" | "StopFailure" | "Interrupt" if agente == AGENTE_ANTIGRAVITY => {
+                self.encerrar(sessao, agora)
+            }
             _ => false,
         }
     }
 
     /// Leva para Feito o cartão ligado àquela sessão, se ainda estiver em "Em andamento".
     fn encerrar(&mut self, sessao: &str, agora: i64) -> bool {
-        let Some(item) = self.itens.iter_mut().find(|s| s.sessao.as_deref() == Some(sessao)) else { return false };
+        let Some(item) = self
+            .itens
+            .iter_mut()
+            .find(|s| s.sessao.as_deref() == Some(sessao))
+        else {
+            return false;
+        };
         if item.coluna != "afazer" {
             return false;
         }
@@ -128,7 +159,12 @@ impl Quadro {
     }
 
     fn ligar(&mut self, sessao: &str, agente: &str, cwd: &str, agora: i64) -> bool {
-        if cwd.is_empty() || self.itens.iter().any(|s| s.sessao.as_deref() == Some(sessao)) {
+        if cwd.is_empty()
+            || self
+                .itens
+                .iter()
+                .any(|s| s.sessao.as_deref() == Some(sessao))
+        {
             return false;
         }
         let cwd = sem_barra_final(cwd);
@@ -160,7 +196,10 @@ impl Quadro {
         self.itens
             .iter()
             .map(|s| {
-                let token = tokens.entry(s.id.clone()).or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default()).clone();
+                let token = tokens
+                    .entry(s.id.clone())
+                    .or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default())
+                    .clone();
                 Card {
                     id: s.id.clone(),
                     kind: CardKind::Session,
@@ -183,8 +222,19 @@ impl Quadro {
     }
 
     /// O dono move o cartão (ex.: dispensa uma sessão sem fim detectado).
-    pub fn mover(&mut self, tokens: &mut HashMap<String, String>, id: &str, token: &str, para: Column, agora: i64) -> Result<(), MoveError> {
-        let i = self.itens.iter().position(|s| s.id == id).ok_or(MoveError::NotFound)?;
+    pub fn mover(
+        &mut self,
+        tokens: &mut HashMap<String, String>,
+        id: &str,
+        token: &str,
+        para: Column,
+        agora: i64,
+    ) -> Result<(), MoveError> {
+        let i = self
+            .itens
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or(MoveError::NotFound)?;
         crate::whatsapp::kanban::take_token(tokens, id, token)?;
         let item = &mut self.itens[i];
         if Column::from_slug(&item.coluna) == Some(para) {
@@ -205,7 +255,10 @@ fn arquivo() -> PathBuf {
 }
 
 fn carregar(path: &Path) -> Quadro {
-    let itens: Vec<Sessao> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let itens: Vec<Sessao> = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     Quadro { itens }
 }
 
@@ -268,7 +321,12 @@ pub fn relevante(evento: &str, repetida: bool) -> bool {
     !repetida
         && matches!(
             evento,
-            "SessionStart" | "SessionEnd" | "UserPromptSubmit" | "Stop" | "StopFailure" | "Interrupt"
+            "SessionStart"
+                | "SessionEnd"
+                | "UserPromptSubmit"
+                | "Stop"
+                | "StopFailure"
+                | "Interrupt"
         )
 }
 
@@ -283,7 +341,14 @@ pub fn observe(payload: &Value, evento: &str, repetida: bool) {
         if q.itens.is_empty() {
             return false;
         }
-        let mudou = q.observar(evento, texto("session_id"), agente_do_hook(payload), texto("cwd"), texto("reason"), agora());
+        let mudou = q.observar(
+            evento,
+            texto("session_id"),
+            agente_do_hook(payload),
+            texto("cwd"),
+            texto("reason"),
+            agora(),
+        );
         if mudou {
             salvar(&arquivo(), q);
         }
@@ -309,7 +374,12 @@ pub fn cartoes(tokens: &mut HashMap<String, String>) -> Vec<Card> {
     })
 }
 
-pub fn mover(tokens: &mut HashMap<String, String>, id: &str, token: &str, para: Column) -> Result<(), MoveError> {
+pub fn mover(
+    tokens: &mut HashMap<String, String>,
+    id: &str,
+    token: &str,
+    para: Column,
+) -> Result<(), MoveError> {
     com_estado(|q| {
         let r = q.mover(tokens, id, token, para, agora());
         if r.is_ok() {
@@ -355,7 +425,14 @@ mod tests {
     #[test]
     fn o_inicio_da_sessao_liga_o_cartao_e_o_fim_leva_para_feito() {
         let (mut q, id) = com_cartao("claude");
-        assert!(q.observar("SessionStart", "s1", "claude", "C:\\sint\\site\\", "", T0 + 5_000));
+        assert!(q.observar(
+            "SessionStart",
+            "s1",
+            "claude",
+            "C:\\sint\\site\\",
+            "",
+            T0 + 5_000
+        ));
         assert_eq!(q.itens[0].sessao.as_deref(), Some("s1"));
         assert_eq!(coluna(&q, &id), "afazer");
         assert!(q.observar("SessionEnd", "s1", "claude", "", "other", T0 + 60_000));
@@ -383,13 +460,35 @@ mod tests {
     #[test]
     fn so_liga_com_o_mesmo_agente_a_mesma_pasta_e_dentro_da_janela() {
         let (mut q, _) = com_cartao("claude");
-        assert!(!q.observar("SessionStart", "a", "codex", PASTA, "", T0 + 1), "outro agente");
-        assert!(!q.observar("SessionStart", "b", "claude", "C:\\sint\\outra", "", T0 + 1), "outra pasta");
-        assert!(!q.observar("SessionStart", "c", "claude", PASTA, "", T0 + JANELA_MS + 1), "fora da janela");
-        assert!(!q.observar("SessionStart", "d", "claude", PASTA, "", T0 - 1), "antes da abertura");
+        assert!(
+            !q.observar("SessionStart", "a", "codex", PASTA, "", T0 + 1),
+            "outro agente"
+        );
+        assert!(
+            !q.observar("SessionStart", "b", "claude", "C:\\sint\\outra", "", T0 + 1),
+            "outra pasta"
+        );
+        assert!(
+            !q.observar("SessionStart", "c", "claude", PASTA, "", T0 + JANELA_MS + 1),
+            "fora da janela"
+        );
+        assert!(
+            !q.observar("SessionStart", "d", "claude", PASTA, "", T0 - 1),
+            "antes da abertura"
+        );
         assert!(q.itens[0].sessao.is_none());
         if cfg!(windows) {
-            assert!(q.observar("SessionStart", "e", "claude", "c:\\SINT\\site", "", T0 + JANELA_MS), "sem diferença de caixa no Windows");
+            assert!(
+                q.observar(
+                    "SessionStart",
+                    "e",
+                    "claude",
+                    "c:\\SINT\\site",
+                    "",
+                    T0 + JANELA_MS
+                ),
+                "sem diferença de caixa no Windows"
+            );
         }
     }
 
@@ -418,7 +517,10 @@ mod tests {
         q.abrir("claude", "site", PASTA, T0);
         assert!(q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1));
         q.abrir("claude", "site", PASTA, T0 + 2_000);
-        assert!(!q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 3_000), "mesmo id de novo");
+        assert!(
+            !q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 3_000),
+            "mesmo id de novo"
+        );
         assert_eq!(q.itens.iter().filter(|s| s.sessao.is_some()).count(), 1);
     }
 
@@ -437,11 +539,21 @@ mod tests {
         let mut tokens = HashMap::new();
         let token = q.cartoes(&mut tokens)[0].move_token.clone();
         assert!(!token.is_empty());
-        assert_eq!(q.mover(&mut tokens, &id, "errado", Column::WontDo, T0), Err(MoveError::TokenMismatch));
+        assert_eq!(
+            q.mover(&mut tokens, &id, "errado", Column::WontDo, T0),
+            Err(MoveError::TokenMismatch)
+        );
         assert_eq!(coluna(&q, &id), "afazer");
-        assert_eq!(q.mover(&mut tokens, &id, &token, Column::WontDo, T0), Ok(()));
+        assert_eq!(
+            q.mover(&mut tokens, &id, &token, Column::WontDo, T0),
+            Ok(())
+        );
         assert_eq!(coluna(&q, &id), "nao");
-        assert_eq!(q.mover(&mut tokens, &id, &token, Column::Done, T0), Err(MoveError::TokenMismatch), "token já usado");
+        assert_eq!(
+            q.mover(&mut tokens, &id, &token, Column::Done, T0),
+            Err(MoveError::TokenMismatch),
+            "token já usado"
+        );
         // um cartão dispensado não é mais encerrado pelo hook
         q.observar("SessionStart", "x", "claude", PASTA, "", T0 + 1);
         assert!(!q.observar("SessionEnd", "x", "claude", "", "", T0 + 2));
@@ -450,7 +562,10 @@ mod tests {
     #[test]
     fn o_agente_do_hook_sem_etiqueta_e_o_claude() {
         assert_eq!(agente_do_hook(&json!({})), "claude");
-        assert_eq!(agente_do_hook(&json!({"coucou_agent": "claude-desktop"})), "claude");
+        assert_eq!(
+            agente_do_hook(&json!({"coucou_agent": "claude-desktop"})),
+            "claude"
+        );
         assert_eq!(agente_do_hook(&json!({"coucou_agent": "codex"})), "codex");
     }
 
@@ -479,18 +594,46 @@ mod tests {
         assert!(!q.observar("UserPromptSubmit", CONV, "claude", PASTA, "", T0 + 1));
         assert!(q.itens[0].sessao.is_none());
         // O primeiro envio da conversa do Antigravity liga (o próprio pedido delegado).
-        assert!(q.observar("UserPromptSubmit", CONV, "antigravity", "C:\\sint\\site\\", "", T0 + 2_000));
+        assert!(q.observar(
+            "UserPromptSubmit",
+            CONV,
+            "antigravity",
+            "C:\\sint\\site\\",
+            "",
+            T0 + 2_000
+        ));
         assert_eq!(q.itens[0].sessao.as_deref(), Some(CONV));
         assert_eq!(coluna(&q, &id), "afazer");
         // Um segundo envio da mesma conversa não muda o vínculo nem mexe no cartão.
-        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 3_000));
+        assert!(!q.observar(
+            "UserPromptSubmit",
+            CONV,
+            "antigravity",
+            PASTA,
+            "",
+            T0 + 3_000
+        ));
     }
 
     #[test]
     fn o_primeiro_pedido_do_antigravity_fora_da_janela_ou_de_outra_pasta_nao_liga() {
         let (mut q, _) = com_cartao_agy();
-        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", "C:\\sint\\outra", "", T0 + 1));
-        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + JANELA_MS + 1));
+        assert!(!q.observar(
+            "UserPromptSubmit",
+            CONV,
+            "antigravity",
+            "C:\\sint\\outra",
+            "",
+            T0 + 1
+        ));
+        assert!(!q.observar(
+            "UserPromptSubmit",
+            CONV,
+            "antigravity",
+            PASTA,
+            "",
+            T0 + JANELA_MS + 1
+        ));
         assert!(q.itens[0].sessao.is_none());
     }
 
@@ -499,7 +642,14 @@ mod tests {
         let mut q = Quadro::default();
         q.abrir("antigravity", "site", PASTA, T0);
         q.abrir("antigravity", "site", PASTA, T0 + 1_000);
-        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 2_000));
+        assert!(!q.observar(
+            "UserPromptSubmit",
+            CONV,
+            "antigravity",
+            PASTA,
+            "",
+            T0 + 2_000
+        ));
         assert!(q.itens.iter().all(|s| s.sessao.is_none()));
     }
 
@@ -520,7 +670,10 @@ mod tests {
         for evento in ["StopFailure", "Interrupt"] {
             let (mut q, id) = com_cartao_agy();
             q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 1);
-            assert!(q.observar(evento, CONV, "antigravity", "", "", T0 + 2), "{evento}");
+            assert!(
+                q.observar(evento, CONV, "antigravity", "", "", T0 + 2),
+                "{evento}"
+            );
             assert_eq!(coluna(&q, &id), "feito", "{evento}");
         }
     }
@@ -529,8 +682,16 @@ mod tests {
     fn segundo_plano_e_inconclusivo_do_antigravity_nao_encerram() {
         let (mut q, id) = com_cartao_agy();
         q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 1);
-        for evento in ["StopPending", "StopInconclusive", "PostToolUse", "PreToolUse"] {
-            assert!(!q.observar(evento, CONV, "antigravity", "", "", T0 + 2), "{evento}");
+        for evento in [
+            "StopPending",
+            "StopInconclusive",
+            "PostToolUse",
+            "PreToolUse",
+        ] {
+            assert!(
+                !q.observar(evento, CONV, "antigravity", "", "", T0 + 2),
+                "{evento}"
+            );
         }
         assert_eq!(coluna(&q, &id), "afazer");
         // Os eventos que mexem no quadro são só os de início e de fim.
@@ -553,7 +714,10 @@ mod tests {
         let (mut q, id) = com_cartao("claude");
         q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1);
         for evento in ["Stop", "StopFailure", "Interrupt"] {
-            assert!(!q.observar(evento, "s1", "claude", "", "", T0 + 2), "{evento}");
+            assert!(
+                !q.observar(evento, "s1", "claude", "", "", T0 + 2),
+                "{evento}"
+            );
         }
         assert_eq!(coluna(&q, &id), "afazer");
         // Um Stop de uma conversa do Antigravity sem vínculo não move nenhum cartão.

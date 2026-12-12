@@ -48,7 +48,8 @@ fn entry(key: &str) -> Option<Entry> {
 /// D-Bus session of its own (tens of milliseconds), and the settings ask about
 /// every key on every page: a page switch took seconds. Only presence is kept,
 /// never a value, and only what a lookup answered for sure.
-static PRESENT: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PRESENT: LazyLock<Mutex<HashMap<String, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn remember(key: &str, present: bool) {
     PRESENT.lock().unwrap().insert(key.to_string(), present);
@@ -186,8 +187,12 @@ fn clear_esp32_leftovers_with(
 ) -> Result<(), String> {
     let mut first_error = None;
     for key in ESP32_LEFTOVER_KEYS {
-        let parts = read_head(key).and_then(|head| chunk_count(&head)).unwrap_or(1);
-        let names = (1..parts).map(|i| format!("{key}#{i}")).chain(std::iter::once((*key).to_string()));
+        let parts = read_head(key)
+            .and_then(|head| chunk_count(&head))
+            .unwrap_or(1);
+        let names = (1..parts)
+            .map(|i| format!("{key}#{i}"))
+            .chain(std::iter::once((*key).to_string()));
         for name in names {
             if let Err(e) = delete(&name) {
                 first_error.get_or_insert(e);
@@ -210,8 +215,12 @@ fn clear_esp32_leftovers_once_in(
     }
     clear_esp32_leftovers_with(read_head, delete)?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(&mark, "placa ESP32 removida em 2026-12-07
-").map_err(|e| e.to_string())?;
+    std::fs::write(
+        &mark,
+        "placa ESP32 removida em 2026-12-07
+",
+    )
+    .map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -220,7 +229,10 @@ pub fn clear_esp32_leftovers_once() {
     let result = clear_esp32_leftovers_once_in(
         &crate::platform::config_dir(),
         |key| Entry::new(SERVICE, key).ok()?.get_password().ok(),
-        |name| match Entry::new(SERVICE, name).map_err(|e| e.to_string())?.delete_credential() {
+        |name| match Entry::new(SERVICE, name)
+            .map_err(|e| e.to_string())?
+            .delete_credential()
+        {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         },
@@ -247,8 +259,12 @@ fn is_mail_conta_key(key: &str) -> bool {
     if key == "mail-ms-client-id" {
         return true;
     }
-    let Some(rest) = key.strip_prefix("mail-conta-") else { return false };
-    let Some((id, kind)) = rest.split_once('-') else { return false };
+    let Some(rest) = key.strip_prefix("mail-conta-") else {
+        return false;
+    };
+    let Some((id, kind)) = rest.split_once('-') else {
+        return false;
+    };
     is_lower_hex(id, 16) && matches!(kind, "access" | "refresh" | "expira")
 }
 
@@ -301,7 +317,11 @@ pub fn read_internal(key: &str) -> Result<Option<String>, String> {
     };
     let mut out = head[head.find('\n').unwrap() + 1..].to_string();
     for i in 1..n {
-        out.push_str(&chunk_entry(key, i)?.get_password().map_err(|e| e.to_string())?);
+        out.push_str(
+            &chunk_entry(key, i)?
+                .get_password()
+                .map_err(|e| e.to_string())?,
+        );
     }
     Ok(Some(out))
 }
@@ -312,7 +332,11 @@ const CHUNK_CHARS: usize = 800;
 const CHUNK_MARK: &str = "~chunks:";
 
 fn chunk_count(head: &str) -> Option<usize> {
-    head.strip_prefix(CHUNK_MARK)?.split_once("~\n")?.0.parse().ok()
+    head.strip_prefix(CHUNK_MARK)?
+        .split_once("~\n")?
+        .0
+        .parse()
+        .ok()
 }
 
 fn chunk_entry(key: &str, i: usize) -> Result<Entry, String> {
@@ -329,7 +353,10 @@ fn delete_quiet(entry: &Entry) -> Result<(), String> {
 
 /// Deletes the extra parts a previous long value left behind.
 fn clear_chunks(key: &str, from: usize) -> Result<(), String> {
-    let old = internal_entry(key)?.get_password().ok().and_then(|h| chunk_count(&h));
+    let old = internal_entry(key)?
+        .get_password()
+        .ok()
+        .and_then(|h| chunk_count(&h));
     for i in from..old.unwrap_or(0) {
         delete_quiet(&chunk_entry(key, i)?)?;
     }
@@ -343,13 +370,18 @@ pub fn set_internal(key: &str, value: &str) -> Result<(), String> {
         return clear_internal(key);
     }
     let chars: Vec<char> = value.chars().collect();
-    let parts: Vec<String> = chars.chunks(CHUNK_CHARS).map(|c| c.iter().collect()).collect();
+    let parts: Vec<String> = chars
+        .chunks(CHUNK_CHARS)
+        .map(|c| c.iter().collect())
+        .collect();
     clear_chunks(key, parts.len().max(1))?;
     if parts.len() == 1 {
         return entry.set_password(value).map_err(|e| e.to_string());
     }
     for (i, part) in parts.iter().enumerate().skip(1) {
-        chunk_entry(key, i)?.set_password(part).map_err(|e| e.to_string())?;
+        chunk_entry(key, i)?
+            .set_password(part)
+            .map_err(|e| e.to_string())?;
     }
     let head = format!("{CHUNK_MARK}{}~\n{}", parts.len(), parts[0]);
     entry.set_password(&head).map_err(|e| e.to_string())
@@ -437,18 +469,31 @@ mod tests {
 
     #[test]
     fn mail_conta_keys_accept_only_the_fixed_shapes() {
-        for key in ["mail-ms-client-id", "mail-conta-0123456789abcdef-access", "mail-conta-0123456789abcdef-refresh", "mail-conta-0123456789abcdef-expira"] {
+        for key in [
+            "mail-ms-client-id",
+            "mail-conta-0123456789abcdef-access",
+            "mail-conta-0123456789abcdef-refresh",
+            "mail-conta-0123456789abcdef-expira",
+        ] {
             assert!(is_internal(key), "{key}");
             assert!(entry(key).is_none(), "{key}");
         }
-        for key in ["mail-conta-0123456789ABCDEF-access", "mail-conta-0123-access", "mail-conta-0123456789abcdef-outro", "mail-conta-0123456789abcdef"] {
+        for key in [
+            "mail-conta-0123456789ABCDEF-access",
+            "mail-conta-0123-access",
+            "mail-conta-0123456789abcdef-outro",
+            "mail-conta-0123456789abcdef",
+        ] {
             assert!(!is_internal(key), "{key}");
         }
     }
 
     #[test]
     fn pessoal_internal_keys_are_accepted_by_internal_store_and_hidden_from_webview() {
-        for key in PESSOAL_INTERNAL_KEYS.iter().chain(CHAT_PROPRIO_INTERNAL_KEYS) {
+        for key in PESSOAL_INTERNAL_KEYS
+            .iter()
+            .chain(CHAT_PROPRIO_INTERNAL_KEYS)
+        {
             assert!(is_internal(key), "{key}");
             assert!(!KNOWN_KEYS.contains(key), "{key}");
             assert!(entry(key).is_none(), "{key}");
@@ -471,14 +516,25 @@ mod tests {
     fn the_esp32_cleanup_deletes_every_key_and_chunk_and_ignores_absent_ones() {
         let mut seen: Vec<String> = Vec::new();
         // A uri dividida em 3 partes; o resto não existe no cofre.
-        let head = |key: &str| (key == "esp32-mqtt-uri").then(|| format!("{CHUNK_MARK}3~
-abc"));
+        let head = |key: &str| {
+            (key == "esp32-mqtt-uri").then(|| {
+                format!(
+                    "{CHUNK_MARK}3~
+abc"
+                )
+            })
+        };
         clear_esp32_leftovers_with(head, |name| {
             seen.push(name.to_string());
             Ok(())
         })
         .unwrap();
-        for key in ["esp32-relay-key", "esp32-mqtt-user", "esp32-mqtt-pass", "esp32-mqtt-key"] {
+        for key in [
+            "esp32-relay-key",
+            "esp32-mqtt-user",
+            "esp32-mqtt-pass",
+            "esp32-mqtt-key",
+        ] {
             assert!(seen.contains(&key.to_string()), "{key}");
         }
         for name in ["esp32-mqtt-uri", "esp32-mqtt-uri#1", "esp32-mqtt-uri#2"] {
@@ -494,20 +550,28 @@ abc"));
         let _ = std::fs::remove_dir_all(&dir);
         // Cofre com falha: tenta todas, não marca.
         let mut calls = 0;
-        let err = clear_esp32_leftovers_once_in(&dir, |_| None, |_| {
-            calls += 1;
-            Err("cofre bloqueado".into())
-        });
+        let err = clear_esp32_leftovers_once_in(
+            &dir,
+            |_| None,
+            |_| {
+                calls += 1;
+                Err("cofre bloqueado".into())
+            },
+        );
         assert_eq!(err, Err("cofre bloqueado".into()));
         assert_eq!(calls, ESP32_LEFTOVER_KEYS.len());
         assert!(!dir.join(ESP32_CLEANUP_MARK).exists());
         // Cofre normal: apaga e marca.
         let mut calls = 0;
         assert_eq!(
-            clear_esp32_leftovers_once_in(&dir, |_| None, |_| {
-                calls += 1;
-                Ok(())
-            }),
+            clear_esp32_leftovers_once_in(
+                &dir,
+                |_| None,
+                |_| {
+                    calls += 1;
+                    Ok(())
+                }
+            ),
             Ok(true)
         );
         assert_eq!(calls, ESP32_LEFTOVER_KEYS.len());
@@ -525,9 +589,14 @@ abc"));
     #[cfg(windows)]
     #[test]
     fn a_certificate_sized_secret_round_trips_through_credential_manager() {
-        let entry = keyring::Entry::new("fr.louisraille.coucou.test", "phone-link-size-check").unwrap();
-        let big: String = (0..1_200).map(|i| char::from(b"0123456789abcdef"[i % 16])).collect();
-        entry.set_password(&big).expect("Credential Manager refused a certificate-sized secret");
+        let entry =
+            keyring::Entry::new("fr.louisraille.coucou.test", "phone-link-size-check").unwrap();
+        let big: String = (0..1_200)
+            .map(|i| char::from(b"0123456789abcdef"[i % 16]))
+            .collect();
+        entry
+            .set_password(&big)
+            .expect("Credential Manager refused a certificate-sized secret");
         let back = entry.get_password().expect("could not read it back");
         let _ = entry.delete_credential();
         assert_eq!(back, big);

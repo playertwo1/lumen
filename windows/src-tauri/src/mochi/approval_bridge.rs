@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
 
-use crate::pipe::{self, Pending, Reply, ACK_TIMEOUT, DECISION_TIMEOUT};
+#[cfg(test)]
+use crate::pipe::Pending;
+use crate::pipe::{self, Reply, ACK_TIMEOUT, DECISION_TIMEOUT};
 
 use super::permissions::{
     ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, UserApprovalReply,
@@ -484,7 +486,9 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(15)).await;
             assert!(pending_answer.acknowledge_request("req-med-once"));
             tokio::time::sleep(Duration::from_millis(15)).await;
-            assert!(pending_answer.answer_request("req-med-once", "allow").is_some());
+            assert!(pending_answer
+                .answer_request("req-med-once", "allow")
+                .is_some());
         });
         let (_tx1, rx1) = watch::channel(false);
         let out1 = runtime
@@ -508,7 +512,9 @@ mod tests {
             assert!(pending_answer.acknowledge_request("req-med-always"));
             assert!(pending_answer.acknowledge_request("req-med-always"));
             tokio::time::sleep(Duration::from_millis(15)).await;
-            assert!(pending_answer.answer_request("req-med-always", "always").is_some());
+            assert!(pending_answer
+                .answer_request("req-med-always", "always")
+                .is_some());
         });
         let (_tx2, rx2) = watch::channel(false);
         let out2 = runtime
@@ -517,7 +523,10 @@ mod tests {
             .unwrap();
         driver.await.unwrap();
         assert_eq!(out2.decision, PermissionDecision::AllowedAlways);
-        assert_eq!(runtime.permissions().status().always_allow, vec!["med_bridge".to_string()]);
+        assert_eq!(
+            runtime.permissions().status().always_allow,
+            vec!["med_bridge".to_string()]
+        );
 
         // 3) High -> tentativa de "always" vira apenas "allow" uma vez e nunca persiste.
         let req_high = PendingTestRequester {
@@ -530,7 +539,9 @@ mod tests {
         let driver = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(15)).await;
             // Clique antes mesmo do Ack deve funcionar e "always" em High deve virar AllowOnce.
-            assert!(pending_answer.answer_request("req-high", "always").is_some());
+            assert!(pending_answer
+                .answer_request("req-high", "always")
+                .is_some());
         });
         let (_tx3, rx3) = watch::channel(false);
         let out3 = runtime
@@ -597,7 +608,9 @@ mod tests {
         });
         let (_tx1, rx1) = watch::channel(false);
         assert!(matches!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_deny, rx1).await,
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_deny, rx1)
+                .await,
             Err(ToolError::PermissionDenied(_))
         ));
 
@@ -615,7 +628,9 @@ mod tests {
         });
         let (_tx2, rx2) = watch::channel(false);
         assert!(matches!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_decline, rx2).await,
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_decline, rx2)
+                .await,
             Err(ToolError::PermissionDenied(_))
         ));
 
@@ -628,7 +643,10 @@ mod tests {
         };
         let (_tx3, rx3) = watch::channel(false);
         assert_eq!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_ack_to, rx3).await.unwrap_err(),
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_ack_to, rx3)
+                .await
+                .unwrap_err(),
             ToolError::Timeout
         );
         assert!(pending.remaining_duration("req-ack-to").is_none());
@@ -647,7 +665,10 @@ mod tests {
         });
         let (_tx4, rx4) = watch::channel(false);
         assert_eq!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_dec_to, rx4).await.unwrap_err(),
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_dec_to, rx4)
+                .await
+                .unwrap_err(),
             ToolError::Timeout
         );
 
@@ -667,7 +688,10 @@ mod tests {
         });
         let (_tx5, rx5) = watch::channel(false);
         assert_eq!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_removed, rx5).await.unwrap_err(),
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_removed, rx5)
+                .await
+                .unwrap_err(),
             ToolError::Timeout
         );
 
@@ -686,7 +710,10 @@ mod tests {
             let _ = tx6.send(true);
         });
         assert_eq!(
-            runtime.invoke_tool("guarded_bridge", json!({}), &ctx, &req_cancel, rx6).await.unwrap_err(),
+            runtime
+                .invoke_tool("guarded_bridge", json!({}), &ctx, &req_cancel, rx6)
+                .await
+                .unwrap_err(),
             ToolError::Cancelled
         );
         assert!(pending.remaining_duration("req-cancel").is_none());

@@ -325,11 +325,7 @@ fn wake_scheduler(app: &AppHandle) {
     }
 }
 
-fn weekly_backup_loop(
-    app: AppHandle,
-    wake_rx: mpsc::Receiver<()>,
-    stop_flag: Arc<AtomicBool>,
-) {
+fn weekly_backup_loop(app: AppHandle, wake_rx: mpsc::Receiver<()>, stop_flag: Arc<AtomicBool>) {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -356,9 +352,7 @@ fn weekly_backup_loop(
             }
         }
         match wake_rx.recv_timeout(Duration::from_secs(SCHEDULER_POLL_SECS)) {
-            Ok(()) => {
-                while wake_rx.try_recv().is_ok() {}
-            }
+            Ok(()) => while wake_rx.try_recv().is_ok() {},
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -396,7 +390,11 @@ fn should_run_weekly_backup(store: &impl CredentialStore, now_ms: i64) -> bool {
 }
 
 fn emit_backup_completed(app: &AppHandle, summary: &GoogleBackupStatus) {
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "google-backup-completed", summary);
+    let _ = app.emit_to(
+        crate::island::WINDOW_LABEL,
+        "google-backup-completed",
+        summary,
+    );
     let _ = app.emit_to(crate::HUB_LABEL, "google-backup-completed", summary);
 }
 
@@ -421,9 +419,11 @@ pub fn google_save_client_config(
 pub async fn google_pick_client_file(app: AppHandle) -> Result<Option<GoogleStatus>, String> {
     let title = "Escolher o arquivo do Google".to_string();
     let start = downloads_dir().to_string_lossy().into_owned();
-    let picked = tauri::async_runtime::spawn_blocking(move || crate::platform::pick_json_file(&app, Some(&start), &title))
-        .await
-        .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::pick_json_file(&app, Some(&start), &title)
+    })
+    .await
+    .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
     let Some(path) = picked else { return Ok(None) };
     import_client_file(&SystemCredentialStore, Path::new(&path)).map(Some)
 }
@@ -465,7 +465,12 @@ pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
 
 /// Liga o Gmail: o mesmo login Google, pedindo também `gmail.modify`. Devolve o e-mail da conta.
 pub async fn sign_in_gmail() -> Result<String, String> {
-    sign_in_gmail_with(&SystemCredentialStore, &GoogleEndpoints::default(), open_browser_url).await
+    sign_in_gmail_with(
+        &SystemCredentialStore,
+        &GoogleEndpoints::default(),
+        open_browser_url,
+    )
+    .await
 }
 
 /// Com uma conta Google já conectada (Agenda e backup usam as mesmas credenciais), o login só vale se
@@ -497,13 +502,17 @@ where
     if !status.scopes.iter().any(|s| s == GMAIL_SCOPE) {
         return Err("O Google não liberou o Gmail. Na tela do Google, marque a permissão do Gmail; no Google Cloud, confira se a Gmail API está ativada e o escopo gmail.modify adicionado.".into());
     }
-    status.email.ok_or_else(|| "O Google não informou o e-mail da conta.".to_string())
+    status
+        .email
+        .ok_or_else(|| "O Google não informou o e-mail da conta.".to_string())
 }
 
 /// Token de acesso do login Google com o Gmail liberado (renovado quando preciso).
 pub async fn gmail_access_token() -> Result<String, String> {
-    let meta = read_account_meta(&SystemCredentialStore)
-        .ok_or_else(|| "A conta Google foi desconectada. Ligue o Gmail de novo em E-mail → Contas conectadas.".to_string())?;
+    let meta = read_account_meta(&SystemCredentialStore).ok_or_else(|| {
+        "A conta Google foi desconectada. Ligue o Gmail de novo em E-mail → Contas conectadas."
+            .to_string()
+    })?;
     if !meta.scopes.iter().any(|s| s == GMAIL_SCOPE) {
         return Err("O login Google não tem mais a permissão do Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.".into());
     }
@@ -682,8 +691,10 @@ fn downloads_dir() -> PathBuf {
 /// O texto de um `client_secret_*.json` baixado do Google: precisa ser de "App para computador"
 /// (`installed`). Nenhuma mensagem de erro leva o conteúdo.
 fn parse_client_file_text(text: &str) -> Result<ClientConfig, String> {
-    let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|_| "Esse arquivo não é o JSON do Google. Escolha o client_secret_….json que você baixou.".to_string())?;
+    let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| {
+        "Esse arquivo não é o JSON do Google. Escolha o client_secret_….json que você baixou."
+            .to_string()
+    })?;
     let Some(node) = root.get("installed") else {
         return Err(if root.get("web").is_some() {
             "Esse arquivo é de um app da web. Crie o ID do cliente do tipo \"App para computador\" e baixe o JSON de novo.".to_string()
@@ -704,15 +715,24 @@ fn parse_client_file_text(text: &str) -> Result<ClientConfig, String> {
 
 /// Lê o arquivo, valida e guarda pelo mesmo caminho do campo colado (Credential Manager).
 fn import_client_file(store: &impl CredentialStore, path: &Path) -> Result<GoogleStatus, String> {
-    let is_json = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    let is_json = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
     if !is_json || !path.is_file() {
         return Err("Escolha o arquivo .json que o Google deixou na sua pasta Downloads.".into());
     }
-    let size = fs::metadata(path).map_err(|_| "Não consegui abrir esse arquivo.".to_string())?.len();
+    let size = fs::metadata(path)
+        .map_err(|_| "Não consegui abrir esse arquivo.".to_string())?
+        .len();
     if size > MAX_CLIENT_FILE_BYTES {
-        return Err("Esse arquivo é grande demais para ser o do Google. Escolha o client_secret_….json.".into());
+        return Err(
+            "Esse arquivo é grande demais para ser o do Google. Escolha o client_secret_….json."
+                .into(),
+        );
     }
-    let text = fs::read_to_string(path).map_err(|_| "Não consegui ler esse arquivo.".to_string())?;
+    let text =
+        fs::read_to_string(path).map_err(|_| "Não consegui ler esse arquivo.".to_string())?;
     let parsed = parse_client_file_text(&text)?;
     save_client_config(store, &parsed)?;
     build_status(store)
@@ -817,12 +837,8 @@ fn clear_auth_secrets(store: &impl CredentialStore) -> Result<(), String> {
 fn build_status(store: &impl CredentialStore) -> Result<GoogleStatus, String> {
     let cfg = resolve_client_config(store);
     let meta = read_account_meta(store);
-    let has_token = store
-        .get(KEY_ACCESS_TOKEN)?
-        .is_some_and(|v| !v.is_empty())
-        || store
-            .get(KEY_REFRESH_TOKEN)?
-            .is_some_and(|v| !v.is_empty());
+    let has_token = store.get(KEY_ACCESS_TOKEN)?.is_some_and(|v| !v.is_empty())
+        || store.get(KEY_REFRESH_TOKEN)?.is_some_and(|v| !v.is_empty());
     let connected = cfg.is_some() && meta.is_some() && has_token;
     let backup = read_backup_meta(store);
 
@@ -908,9 +924,9 @@ async fn read_callback_code(
     deadline: Instant,
 ) -> Result<String, String> {
     loop {
-        let accept = timeout_at(deadline, listener.accept())
-            .await
-            .map_err(|_| "Tempo esgotado aguardando confirmação do login Google no navegador.".to_string())?;
+        let accept = timeout_at(deadline, listener.accept()).await.map_err(|_| {
+            "Tempo esgotado aguardando confirmação do login Google no navegador.".to_string()
+        })?;
         let (mut stream, _) =
             accept.map_err(|_| "Falha ao receber retorno local do login Google.".to_string())?;
         let Some(target) = read_http_request_target(&mut stream).await else {
@@ -950,7 +966,11 @@ async fn read_callback_code(
 
         let got_state = params.get("state").map(String::as_str).unwrap_or("");
         let state_ok = got_state.len() == expected_state.len()
-            && got_state.as_bytes().ct_eq(expected_state.as_bytes()).unwrap_u8() == 1;
+            && got_state
+                .as_bytes()
+                .ct_eq(expected_state.as_bytes())
+                .unwrap_u8()
+                == 1;
         if !state_ok {
             let _ = write_http_html(
                 &mut stream,
@@ -1010,7 +1030,11 @@ async fn read_http_request_target(stream: &mut TcpStream) -> Option<String> {
     Some(target.to_string())
 }
 
-async fn write_http_html(stream: &mut TcpStream, status: &str, message: &str) -> Result<(), String> {
+async fn write_http_html(
+    stream: &mut TcpStream,
+    status: &str,
+    message: &str,
+) -> Result<(), String> {
     let escaped = html_escape(message);
     let body = format!(
         "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>Lumen — Google</title><style>body{{font-family:system-ui,sans-serif;background:#111214;color:#F3F4F6;display:grid;place-items:center;min-height:100vh;margin:0}}main{{max-width:440px;padding:28px;border:1px solid #2A2C32;border-radius:14px;background:#181A1F;text-align:center}}h1{{font-size:18px;margin:0 0 10px}}p{{font-size:14px;color:#A1A1AA;line-height:1.5;margin:0}}</style></head><body><main><h1>Lumen</h1><p>{escaped}</p></main></body></html>"
@@ -1087,7 +1111,9 @@ async fn exchange_code_for_tokens(
     let body = net::read_capped(resp, MAX_OAUTH_RESPONSE).await?;
     if !status.is_success() {
         let detail = net::error_detail(&body);
-        return Err(format!("Google rejeitou a troca de código OAuth ({status}): {detail}"));
+        return Err(format!(
+            "Google rejeitou a troca de código OAuth ({status}): {detail}"
+        ));
     }
     serde_json::from_slice::<OAuthTokenResponse>(&body)
         .map_err(|_| "Resposta de token OAuth do Google inválida.".to_string())
@@ -1163,14 +1189,19 @@ where
         .map_err(|_| "Não foi possível obter a porta local do retorno OAuth.".to_string())?
         .port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
-    let auth_url =
-        build_authorize_url(endpoints, &cfg.client_id, &redirect_uri, &state, &challenge, scopes)?;
+    let auth_url = build_authorize_url(
+        endpoints,
+        &cfg.client_id,
+        &redirect_uri,
+        &state,
+        &challenge,
+        scopes,
+    )?;
 
     open_url(&auth_url)?;
 
     let code = read_callback_code(listener, state, Instant::now() + AUTH_TIMEOUT).await?;
-    let tokens =
-        exchange_code_for_tokens(endpoints, &cfg, &code, &verifier, &redirect_uri).await?;
+    let tokens = exchange_code_for_tokens(endpoints, &cfg, &code, &verifier, &redirect_uri).await?;
     if tokens.access_token.trim().is_empty() {
         return Err("O Google retornou access_token vazio.".into());
     }
@@ -1255,8 +1286,9 @@ async fn ensure_valid_access_token(
     endpoints: &GoogleEndpoints,
 ) -> Result<String, String> {
     let _guard = REFRESH_LOCK.lock().await;
-    let cfg = resolve_client_config(store)
-        .ok_or_else(|| "Conta Google não configurada. Informe seu Client ID primeiro.".to_string())?;
+    let cfg = resolve_client_config(store).ok_or_else(|| {
+        "Conta Google não configurada. Informe seu Client ID primeiro.".to_string()
+    })?;
     let mut meta = read_account_meta(store)
         .ok_or_else(|| "Conta Google desconectada. Faça login novamente.".to_string())?;
     let current_access = store.get(KEY_ACCESS_TOKEN)?.filter(|s| !s.is_empty());
@@ -1301,7 +1333,9 @@ async fn ensure_valid_access_token(
                 "Sua sessão Google expirou ou foi revogada ({detail}). Faça login novamente."
             ));
         }
-        return Err(format!("Erro ao renovar sessão Google ({status}): {detail}"));
+        return Err(format!(
+            "Erro ao renovar sessão Google ({status}): {detail}"
+        ));
     }
 
     let refreshed: OAuthTokenResponse = serde_json::from_slice(&body)
@@ -1310,11 +1344,7 @@ async fn ensure_valid_access_token(
         return Err("O Google retornou access_token vazio ao renovar.".into());
     }
     store.set(KEY_ACCESS_TOKEN, &refreshed.access_token)?;
-    if let Some(new_refresh) = refreshed
-        .refresh_token
-        .as_deref()
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(new_refresh) = refreshed.refresh_token.as_deref().filter(|s| !s.is_empty()) {
         store.set(KEY_REFRESH_TOKEN, new_refresh)?;
     }
     meta.expires_at_ms =
@@ -1370,7 +1400,10 @@ fn build_backup_package_at(
         dirs.sort_by(|a, b| a.0.cmp(&b.0));
         for (id, path) in dirs {
             if let Some(note_json) = read_json_value(&path.join("note.json")) {
-                notes.push(BackupNoteEntry { id, note: note_json });
+                notes.push(BackupNoteEntry {
+                    id,
+                    note: note_json,
+                });
             }
         }
     }
@@ -1435,7 +1468,9 @@ async fn drive_find_item(
         Some(pid) => format!("'{}' in parents", escape_drive_query_literal(pid)),
         None => "'root' in parents".to_string(),
     };
-    let q = format!("name = '{escaped_name}' and {mime_clause} and {parent_clause} and trashed = false");
+    let q = format!(
+        "name = '{escaped_name}' and {mime_clause} and {parent_clause} and trashed = false"
+    );
     url.query_pairs_mut()
         .append_pair("q", &q)
         .append_pair("spaces", "drive")
@@ -1479,7 +1514,10 @@ async fn drive_create_folder(
         Value::String("application/vnd.google-apps.folder".into()),
     );
     if let Some(pid) = parent_id {
-        meta.insert("parents".into(), Value::Array(vec![Value::String(pid.into())]));
+        meta.insert(
+            "parents".into(),
+            Value::Array(vec![Value::String(pid.into())]),
+        );
     }
 
     let resp = http
@@ -1508,56 +1546,50 @@ async fn ensure_device_folder(
     token: &str,
     create_if_missing: bool,
 ) -> Result<String, String> {
-    let root_id = match drive_find_item(http, endpoints, token, DRIVE_ROOT_FOLDER, None, true).await?
-    {
-        Some(id) => id,
-        None if create_if_missing => {
-            drive_create_folder(http, endpoints, token, DRIVE_ROOT_FOLDER, None).await?
-        }
-        None => {
-            return Err(format!(
-                "Pasta '{DRIVE_ROOT_FOLDER}' ainda não existe no Google Drive."
-            ))
-        }
-    };
-    let device_id =
-        match drive_find_item(http, endpoints, token, DRIVE_DEVICE_FOLDER, Some(&root_id), true)
-            .await?
-        {
+    let root_id =
+        match drive_find_item(http, endpoints, token, DRIVE_ROOT_FOLDER, None, true).await? {
             Some(id) => id,
             None if create_if_missing => {
-                drive_create_folder(
-                    http,
-                    endpoints,
-                    token,
-                    DRIVE_DEVICE_FOLDER,
-                    Some(&root_id),
-                )
-                .await?
+                drive_create_folder(http, endpoints, token, DRIVE_ROOT_FOLDER, None).await?
             }
             None => {
                 return Err(format!(
-                    "Subpasta '{DRIVE_FOLDER_DISPLAY}' ainda não existe no Google Drive."
+                    "Pasta '{DRIVE_ROOT_FOLDER}' ainda não existe no Google Drive."
                 ))
             }
         };
+    let device_id = match drive_find_item(
+        http,
+        endpoints,
+        token,
+        DRIVE_DEVICE_FOLDER,
+        Some(&root_id),
+        true,
+    )
+    .await?
+    {
+        Some(id) => id,
+        None if create_if_missing => {
+            drive_create_folder(http, endpoints, token, DRIVE_DEVICE_FOLDER, Some(&root_id)).await?
+        }
+        None => {
+            return Err(format!(
+                "Subpasta '{DRIVE_FOLDER_DISPLAY}' ainda não existe no Google Drive."
+            ))
+        }
+    };
     Ok(device_id)
 }
 
 fn build_multipart_related(boundary: &str, metadata_json: &[u8], content_json: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(metadata_json.len() + content_json.len() + 256);
     out.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
-        )
-        .as_bytes(),
+        format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").as_bytes(),
     );
     out.extend_from_slice(metadata_json);
     out.extend_from_slice(
-        format!(
-            "\r\n--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
-        )
-        .as_bytes(),
+        format!("\r\n--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n")
+            .as_bytes(),
     );
     out.extend_from_slice(content_json);
     out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
@@ -1606,8 +1638,7 @@ async fn run_backup_inner(
         .map_err(|_| "URL do Google Drive inválida.".to_string())?;
     let http = net::client(&drive_base, Duration::from_secs(60))?;
 
-    let package =
-        build_backup_package_at(tasks_dir, notes_dir, personas_dir, config_dir, now_ms)?;
+    let package = build_backup_package_at(tasks_dir, notes_dir, personas_dir, config_dir, now_ms)?;
     let package_bytes = serde_json::to_vec(&package).map_err(|e| e.to_string())?;
     let device_folder_id = ensure_device_folder(&http, endpoints, &token, true).await?;
     let existing_file_id = drive_find_item(
@@ -1751,7 +1782,9 @@ async fn restore_backup_at(
     }
     let expected_sha = sha256_hex(&serde_json::to_vec(&pkg.payload).map_err(|e| e.to_string())?);
     if !expected_sha.eq_ignore_ascii_case(&pkg.sha256) {
-        return Err("O backup no Google Drive falhou na verificação de integridade (SHA-256).".into());
+        return Err(
+            "O backup no Google Drive falhou na verificação de integridade (SHA-256).".into(),
+        );
     }
     for entry in &pkg.payload.notes {
         if !is_safe_entry_id(&entry.id) {
@@ -1886,7 +1919,12 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         .unwrap_or_else(|| start.clone());
     let meeting_link = crate::agenda::reuniao::first_meeting_link(
         std::iter::once(raw.hangout_link.as_deref())
-            .chain(raw.conference_data.iter().flat_map(|c| c.entry_points.iter().filter(|e| e.kind.as_deref() == Some("video")).map(|e| e.uri.as_deref())))
+            .chain(raw.conference_data.iter().flat_map(|c| {
+                c.entry_points
+                    .iter()
+                    .filter(|e| e.kind.as_deref() == Some("video"))
+                    .map(|e| e.uri.as_deref())
+            }))
             .chain([raw.location.as_deref(), raw.description.as_deref()]),
     );
     Some(GoogleCalendarEvent {
@@ -2138,7 +2176,11 @@ fn format_offset_rfc3339(offset_minutes: i64) -> String {
 
 /// O campo `timeZone` do Calendar: só os nomes IANA; um deslocamento fixo ("+01:00") já vai no `dateTime`.
 fn tz_field(tz: &str) -> Option<String> {
-    if tz.starts_with('+') || tz.starts_with('-') { None } else { Some(tz.to_string()) }
+    if tz.starts_with('+') || tz.starts_with('-') {
+        None
+    } else {
+        Some(tz.to_string())
+    }
 }
 
 /// Início e fim do evento a partir da data (`aaaa-mm-dd`), da hora opcional e do fuso. Sem hora, o
@@ -2153,7 +2195,11 @@ fn start_end_payloads(
     let (start, end) = if let Some(time_str) = time_opt {
         let (hh, mm) = parse_time(time_str).ok_or_else(|| "Horário inválido.".to_string())?;
         let duration = duration_minutes.unwrap_or(30).clamp(5, 480) as i64;
-        let tz = if tz.trim().is_empty() { TODO_TIME_ZONE } else { tz.trim() };
+        let tz = if tz.trim().is_empty() {
+            TODO_TIME_ZONE
+        } else {
+            tz.trim()
+        };
         let offset = effective_offset_minutes(tz);
         let offset_str = format_offset_rfc3339(offset);
 
@@ -2220,7 +2266,9 @@ fn build_calendar_event_payload(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or(task.due_date.as_deref())
-        .ok_or_else(|| "Defina uma data na tarefa antes de criar o evento no Google Calendar.".to_string())?;
+        .ok_or_else(|| {
+            "Defina uma data na tarefa antes de criar o evento no Google Calendar.".to_string()
+        })?;
     if !is_valid_date(date_raw) {
         return Err(format!("Data inválida para evento do Calendar: {date_raw}"));
     }
@@ -2349,13 +2397,24 @@ fn build_proposal_payload(ev: &ProposalEvent) -> Result<ProposalEventPayload, St
             return Err("Horário inválido para o evento.".into());
         }
     }
-    let (start, end) = start_end_payloads(&ev.date, ev.time.as_deref(), Some(ev.duration_minutes), &ev.time_zone)?;
+    let (start, end) = start_end_payloads(
+        &ev.date,
+        ev.time.as_deref(),
+        Some(ev.duration_minutes),
+        &ev.time_zone,
+    )?;
     Ok(ProposalEventPayload {
         summary: summary.to_string(),
         description: clean_opt(ev.description.as_deref()),
         start,
         end,
-        attendees: ev.guests.iter().map(|email| CalendarAttendeePayload { email: email.clone() }).collect(),
+        attendees: ev
+            .guests
+            .iter()
+            .map(|email| CalendarAttendeePayload {
+                email: email.clone(),
+            })
+            .collect(),
     })
 }
 
@@ -2369,7 +2428,10 @@ async fn create_proposed_event_with(
     let mut url = Url::parse(&endpoints.calendar_events_url)
         .map_err(|_| "URL do Google Calendar inválida.".to_string())?;
     // Sem convidados, ninguém é avisado; com convidados, o Calendar manda o convite (o dono clicou).
-    url.query_pairs_mut().append_pair("sendUpdates", if ev.guests.is_empty() { "none" } else { "all" });
+    url.query_pairs_mut().append_pair(
+        "sendUpdates",
+        if ev.guests.is_empty() { "none" } else { "all" },
+    );
     let http = net::client(&url, REQUEST_TIMEOUT)?;
     let resp = http
         .post(url)
@@ -2455,9 +2517,8 @@ mod tests {
 
     fn make_jwt_with_claims(email: &str, name: &str, sub: &str) -> String {
         let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#);
-        let payload = URL_SAFE_NO_PAD.encode(
-            format!(r#"{{"email":"{email}","name":"{name}","sub":"{sub}"}}"#).as_bytes(),
-        );
+        let payload = URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"email":"{email}","name":"{name}","sub":"{sub}"}}"#).as_bytes());
         format!("{header}.{payload}.sig")
     }
 
@@ -2497,7 +2558,8 @@ mod tests {
         assert_eq!(parsed_web.client_id, "cid-web.apps.googleusercontent.com");
         assert_eq!(parsed_web.client_secret.as_deref(), Some("override-sec"));
 
-        let plain = parse_client_config_input("cid-plain.apps.googleusercontent.com", None).unwrap();
+        let plain =
+            parse_client_config_input("cid-plain.apps.googleusercontent.com", None).unwrap();
         assert_eq!(plain.client_id, "cid-plain.apps.googleusercontent.com");
         assert_eq!(plain.client_secret, None);
 
@@ -2515,13 +2577,17 @@ mod tests {
         let bom = format!("\u{feff}{DESKTOP_JSON}");
         assert!(parse_client_file_text(&bom).is_ok());
 
-        let web = parse_client_file_text(r#"{"web":{"client_id":"w.apps.googleusercontent.com"}}"#).unwrap_err();
+        let web = parse_client_file_text(r#"{"web":{"client_id":"w.apps.googleusercontent.com"}}"#)
+            .unwrap_err();
         assert!(web.contains("App para computador"), "{web}");
         assert!(parse_client_file_text("não é json").is_err());
         assert!(parse_client_file_text(r#"{"installed":{}}"#).is_err());
         assert!(parse_client_file_text(r#"{"outro":1}"#).is_err());
         // O erro nunca repete o conteúdo do arquivo.
-        let leak = parse_client_file_text(r#"{"installed":{"client_id":"com espaco","client_secret":"segredo-x"}}"#).unwrap_err();
+        let leak = parse_client_file_text(
+            r#"{"installed":{"client_id":"com espaco","client_secret":"segredo-x"}}"#,
+        )
+        .unwrap_err();
         assert!(!leak.contains("segredo-x"));
     }
 
@@ -2533,15 +2599,23 @@ mod tests {
         fs::write(&good, DESKTOP_JSON).unwrap();
         let status = import_client_file(&store, &good).unwrap();
         assert!(status.configured && status.has_client_secret);
-        assert_eq!(store.get(KEY_CLIENT_ID).unwrap().as_deref(), Some("cid-file.apps.googleusercontent.com"));
-        assert_eq!(store.get(KEY_CLIENT_SECRET).unwrap().as_deref(), Some("sec-file"));
+        assert_eq!(
+            store.get(KEY_CLIENT_ID).unwrap().as_deref(),
+            Some("cid-file.apps.googleusercontent.com")
+        );
+        assert_eq!(
+            store.get(KEY_CLIENT_SECRET).unwrap().as_deref(),
+            Some("sec-file")
+        );
 
         let wrong_ext = dir.join("client_secret.txt");
         fs::write(&wrong_ext, DESKTOP_JSON).unwrap();
         assert!(import_client_file(&store, &wrong_ext).is_err());
         let big = dir.join("grande.json");
         fs::write(&big, vec![b' '; (MAX_CLIENT_FILE_BYTES + 1) as usize]).unwrap();
-        assert!(import_client_file(&store, &big).unwrap_err().contains("grande"));
+        assert!(import_client_file(&store, &big)
+            .unwrap_err()
+            .contains("grande"));
         assert!(import_client_file(&store, &dir.join("nao-existe.json")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2555,7 +2629,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         fs::write(dir.join("Client_Secret_novo.json"), DESKTOP_JSON).unwrap();
         let found = newest_client_download(&dir).unwrap();
-        assert_eq!(found.file_name().unwrap().to_string_lossy(), "Client_Secret_novo.json");
+        assert_eq!(
+            found.file_name().unwrap().to_string_lossy(),
+            "Client_Secret_novo.json"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2648,7 +2725,10 @@ mod tests {
                 .query_pairs()
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect();
-            assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
+            assert_eq!(
+                params.get("code_challenge_method").map(String::as_str),
+                Some("S256")
+            );
             let redirect = params.get("redirect_uri").unwrap().clone();
             let state = params.get("state").unwrap().clone();
             tokio::spawn(async move {
@@ -2671,8 +2751,14 @@ mod tests {
         let token_body = token_requests.lock().unwrap().pop().unwrap();
         assert!(token_body.contains("code_verifier="));
         assert!(token_body.contains("code=auth-code-999"));
-        assert_eq!(store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(), Some("acc-1"));
-        assert_eq!(store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(), Some("ref-1"));
+        assert_eq!(
+            store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(),
+            Some("acc-1")
+        );
+        assert_eq!(
+            store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(),
+            Some("ref-1")
+        );
     }
 
     #[tokio::test]
@@ -2741,13 +2827,26 @@ mod tests {
         fs::create_dir_all(&personas).unwrap();
         fs::create_dir_all(&cfg).unwrap();
 
-        fs::write(tasks.join("todo.json"), br#"{"schemaVersion":1,"items":[{"id":"t1"}]}"#).unwrap();
-        fs::write(notes.join("n1").join("note.json"), br#"{"id":"n1","title":"Nota 1"}"#).unwrap();
-        fs::write(notes.join("n1").join("mic.wav"), b"RIFF_AUDIO_SHOULD_NOT_ENTER").unwrap();
+        fs::write(
+            tasks.join("todo.json"),
+            br#"{"schemaVersion":1,"items":[{"id":"t1"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            notes.join("n1").join("note.json"),
+            br#"{"id":"n1","title":"Nota 1"}"#,
+        )
+        .unwrap();
+        fs::write(
+            notes.join("n1").join("mic.wav"),
+            b"RIFF_AUDIO_SHOULD_NOT_ENTER",
+        )
+        .unwrap();
         fs::write(personas.join("personas.json"), br#"[{"id":"p1"}]"#).unwrap();
         fs::write(cfg.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
 
-        let pkg = build_backup_package_at(&tasks, &notes, &personas, &cfg, 1_763_200_000_000).unwrap();
+        let pkg =
+            build_backup_package_at(&tasks, &notes, &personas, &cfg, 1_763_200_000_000).unwrap();
         let json_str = serde_json::to_string(&pkg).unwrap();
         assert!(!json_str.contains("RIFF_AUDIO_SHOULD_NOT_ENTER"));
         assert!(!json_str.contains("google-oauth"));
@@ -2794,9 +2893,21 @@ mod tests {
         fs::create_dir_all(notes_src.join("nota-a")).unwrap();
         fs::create_dir_all(&personas_src).unwrap();
         fs::create_dir_all(&cfg_src).unwrap();
-        fs::write(tasks_src.join("todo.json"), r#"{"schemaVersion":1,"items":[{"id":"x1","text":"Comprar café"}]}"#.as_bytes()).unwrap();
-        fs::write(notes_src.join("nota-a").join("note.json"), r#"{"id":"nota-a","title":"Reunião"}"#.as_bytes()).unwrap();
-        fs::write(personas_src.join("personas.json"), br#"[{"id":"socio_tecnico"}]"#).unwrap();
+        fs::write(
+            tasks_src.join("todo.json"),
+            r#"{"schemaVersion":1,"items":[{"id":"x1","text":"Comprar café"}]}"#.as_bytes(),
+        )
+        .unwrap();
+        fs::write(
+            notes_src.join("nota-a").join("note.json"),
+            r#"{"id":"nota-a","title":"Reunião"}"#.as_bytes(),
+        )
+        .unwrap();
+        fs::write(
+            personas_src.join("personas.json"),
+            br#"[{"id":"socio_tecnico"}]"#,
+        )
+        .unwrap();
         fs::write(cfg_src.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
 
         #[derive(Default)]
@@ -2820,7 +2931,9 @@ mod tests {
                     let mut header_end = None;
                     let mut content_len = 0usize;
                     loop {
-                        let Ok(n) = stream.read(&mut tmp).await else { return };
+                        let Ok(n) = stream.read(&mut tmp).await else {
+                            return;
+                        };
                         if n == 0 {
                             break;
                         }
@@ -2889,36 +3002,53 @@ mod tests {
                             let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
                             if name == DRIVE_ROOT_FOLDER {
                                 st.root_id = Some("folder-root".into());
-                                ("200 OK", "application/json", br#"{"id":"folder-root"}"#.to_vec())
+                                (
+                                    "200 OK",
+                                    "application/json",
+                                    br#"{"id":"folder-root"}"#.to_vec(),
+                                )
                             } else if name == DRIVE_DEVICE_FOLDER {
                                 let parent = v["parents"][0].as_str().unwrap_or("");
                                 assert_eq!(parent, "folder-root");
                                 st.device_id = Some("folder-lumen-pc".into());
-                                ("200 OK", "application/json", br#"{"id":"folder-lumen-pc"}"#.to_vec())
+                                (
+                                    "200 OK",
+                                    "application/json",
+                                    br#"{"id":"folder-lumen-pc"}"#.to_vec(),
+                                )
                             } else {
-                                ("400 Bad Request", "application/json", br#"{"error":"unexpected folder"}"#.to_vec())
+                                (
+                                    "400 Bad Request",
+                                    "application/json",
+                                    br#"{"error":"unexpected folder"}"#.to_vec(),
+                                )
                             }
                         } else if (method == "POST" || method == "PATCH")
                             && target.starts_with("/upload/drive/v3/files")
                         {
                             // Extrai a 2ª parte JSON do multipart/related.
                             let body_text = String::from_utf8_lossy(body_bytes);
-                            let json_part = body_text
-                                .split("\r\n\r\n")
-                                .nth(2)
-                                .unwrap_or("");
+                            let json_part = body_text.split("\r\n\r\n").nth(2).unwrap_or("");
                             let trimmed = json_part.split("\r\n--").next().unwrap_or(json_part);
                             st.uploaded_json = Some(trimmed.as_bytes().to_vec());
                             ("200 OK", "application/json", br#"{"id":"bak-1"}"#.to_vec())
-                        } else if method == "GET" && target.starts_with("/drive/v3/files/bak-1?alt=media") {
+                        } else if method == "GET"
+                            && target.starts_with("/drive/v3/files/bak-1?alt=media")
+                        {
                             let mut payload = st.uploaded_json.clone().unwrap();
                             if st.corrupt_on_download {
-                                let txt = String::from_utf8(payload).unwrap().replace("Comprar café", "Texto adulterado");
+                                let txt = String::from_utf8(payload)
+                                    .unwrap()
+                                    .replace("Comprar café", "Texto adulterado");
                                 payload = txt.into_bytes();
                             }
                             ("200 OK", "application/json", payload)
                         } else {
-                            ("404 Not Found", "application/json", br#"{"error":"unknown"}"#.to_vec())
+                            (
+                                "404 Not Found",
+                                "application/json",
+                                br#"{"error":"unknown"}"#.to_vec(),
+                            )
                         }
                     };
                     let hdr = format!(
@@ -2959,7 +3089,11 @@ mod tests {
         let personas_dst = root_dst.join("Personas");
         let cfg_dst = root_dst.join("Config");
         fs::create_dir_all(&tasks_dst).unwrap();
-        fs::write(tasks_dst.join("todo.json"), br#"{"schemaVersion":1,"items":[{"id":"old"}]}"#).unwrap();
+        fs::write(
+            tasks_dst.join("todo.json"),
+            br#"{"schemaVersion":1,"items":[{"id":"old"}]}"#,
+        )
+        .unwrap();
 
         let restored = restore_backup_at(
             &store,
@@ -3128,13 +3262,16 @@ mod tests {
         });
 
         let endpoints = GoogleEndpoints {
-            calendar_events_url: format!("http://127.0.0.1:{port}/calendar/v3/calendars/primary/events"),
+            calendar_events_url: format!(
+                "http://127.0.0.1:{port}/calendar/v3/calendars/primary/events"
+            ),
             ..Default::default()
         };
 
-        let events = list_calendar_events_with(&store, &endpoints, None, None, None, 1_763_200_000_000)
-            .await
-            .unwrap();
+        let events =
+            list_calendar_events_with(&store, &endpoints, None, None, None, 1_763_200_000_000)
+                .await
+                .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].summary, "Call trimestral");
 
@@ -3237,7 +3374,9 @@ mod tests {
         let mock_server = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = mock_server.local_addr().unwrap().port();
         let id_jwt = make_jwt_with_claims(email, "Conta Nova", "sub-nova");
-        let userinfo = serde_json::json!({ "sub": "sub-nova", "email": email, "name": "Conta Nova" }).to_string();
+        let userinfo =
+            serde_json::json!({ "sub": "sub-nova", "email": email, "name": "Conta Nova" })
+                .to_string();
         let token = serde_json::json!({
             "access_token": "acc-novo",
             "refresh_token": "ref-novo",
@@ -3278,7 +3417,12 @@ mod tests {
 
     #[tokio::test]
     async fn gmail_recusa_outra_conta_sem_mexer_nas_credenciais() {
-        let store = agenda_store("dono@exemplo.test", "acc-antigo", "ref-antigo", 9_999_999_999_999);
+        let store = agenda_store(
+            "dono@exemplo.test",
+            "acc-antigo",
+            "ref-antigo",
+            9_999_999_999_999,
+        );
         let antes = store.map.lock().unwrap().clone();
         let endpoints = servidor_google_mock("outra@exemplo.test").await;
 
@@ -3290,21 +3434,38 @@ mod tests {
             "Escolha a mesma conta Google que já está conectada (dono@exemplo.test). Para trocar de conta, desconecte o Google em Ajustes primeiro."
         );
         assert_eq!(*store.map.lock().unwrap(), antes);
-        assert_eq!(store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(), Some("acc-antigo"));
-        assert_eq!(store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(), Some("ref-antigo"));
+        assert_eq!(
+            store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(),
+            Some("acc-antigo")
+        );
+        assert_eq!(
+            store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(),
+            Some("ref-antigo")
+        );
     }
 
     #[tokio::test]
     async fn gmail_aceita_a_mesma_conta_sem_diferenca_de_maiusculas() {
-        let store = agenda_store("dono@exemplo.test", "acc-antigo", "ref-antigo", 9_999_999_999_999);
+        let store = agenda_store(
+            "dono@exemplo.test",
+            "acc-antigo",
+            "ref-antigo",
+            9_999_999_999_999,
+        );
         let endpoints = servidor_google_mock("Dono@Exemplo.test").await;
 
         let email = sign_in_gmail_with(&store, &endpoints, simular_retorno_google)
             .await
             .unwrap();
         assert_eq!(email, "Dono@Exemplo.test");
-        assert_eq!(store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(), Some("acc-novo"));
-        assert_eq!(store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(), Some("ref-novo"));
+        assert_eq!(
+            store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(),
+            Some("acc-novo")
+        );
+        assert_eq!(
+            store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(),
+            Some("ref-novo")
+        );
     }
 
     #[tokio::test]

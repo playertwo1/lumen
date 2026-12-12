@@ -20,9 +20,18 @@ pub fn asks_user(text: &str) -> bool {
             kept.push('\n');
         }
     }
-    let last = kept.trim_end().rsplit("\n\n").next().unwrap_or_default().trim_end();
+    let last = kept
+        .trim_end()
+        .rsplit("\n\n")
+        .next()
+        .unwrap_or_default()
+        .trim_end();
     let end = last.trim_end_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '*' | '_' | '`' | '"' | '\'' | ')' | ']' | '»' | '”' | '’' | '~')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '*' | '_' | '`' | '"' | '\'' | ')' | ']' | '»' | '”' | '’' | '~'
+            )
     });
     end.ends_with('?') || end.ends_with('？')
 }
@@ -51,7 +60,9 @@ mod tests {
 
     #[test]
     fn code_blocks_do_not_count() {
-        assert!(!asks_user("Rodei isto:\n```\nselect * from t where a = ?\n```"));
+        assert!(!asks_user(
+            "Rodei isto:\n```\nselect * from t where a = ?\n```"
+        ));
         assert!(asks_user("Quer este SQL?\n```\nselect 1\n```"));
     }
 }

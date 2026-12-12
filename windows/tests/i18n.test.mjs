@@ -1016,7 +1016,7 @@ test("generated, Rust and Apple language registrations agree with the picker", (
   const registered = rust.match(/pub const LANGUAGES: \[&str; (\d+)\] = (\[[^;]+\]);/);
   assert.ok(registered);
   assert.equal(Number(registered[1]), LANGUAGE_CODES.length);
-  assert.deepEqual(JSON.parse(registered[2]), [...LANGUAGE_CODES]);
+  assert.deepEqual(JSON.parse(registered[2].replace(/,\s*\]/g, "]")), [...LANGUAGE_CODES]);
   // The Mac may have languages Windows and Linux don't have yet, never the other way round.
   // Both Mac targets (Info.plist files and project.yml) declare the same ones.
   const apple = [];

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 /// Per CLI call, so a hung Orca cannot hang Settings.
 const TIMEOUT: Duration = Duration::from_secs(4);
-const FOCUS_FAILED: &str = "Não foi possível abrir o terminal no Orca. Confira se o Orca está aberto.";
+const FOCUS_FAILED: &str =
+    "Não foi possível abrir o terminal no Orca. Confira se o Orca está aberto.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,15 +31,26 @@ pub struct OrcaState {
 }
 
 fn exe_name() -> &'static str {
-    if cfg!(windows) { "orca.exe" } else { "orca" }
+    if cfg!(windows) {
+        "orca.exe"
+    } else {
+        "orca"
+    }
 }
 
 /// PATH first, then the Windows app's install folder. Never `orca.cmd`.
 fn locate_in(path_var: Option<&std::ffi::OsStr>, local_app_data: Option<&Path>) -> Option<PathBuf> {
-    let on_path = path_var.into_iter().flat_map(std::env::split_paths).map(|dir| dir.join(exe_name()));
-    let install = local_app_data
-        .filter(|_| cfg!(windows))
-        .map(|dir| dir.join("Programs").join("orca").join("resources").join("bin").join(exe_name()));
+    let on_path = path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join(exe_name()));
+    let install = local_app_data.filter(|_| cfg!(windows)).map(|dir| {
+        dir.join("Programs")
+            .join("orca")
+            .join("resources")
+            .join("bin")
+            .join(exe_name())
+    });
     on_path.chain(install).find(|p| p.is_file())
 }
 
@@ -59,7 +71,10 @@ fn reply_result(text: &str) -> Option<Value> {
 /// Runs the CLI with --json, without a console window and with a time limit.
 fn run(args: &[&str]) -> Option<Value> {
     let mut cmd = Command::new(locate()?);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     crate::platform::no_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
@@ -90,7 +105,9 @@ fn run(args: &[&str]) -> Option<Value> {
 
 /// `term_` and a UUID: the only shape a handle may take before it becomes an argument.
 pub fn valid_handle(handle: &str) -> bool {
-    let Some(uuid) = handle.strip_prefix("term_") else { return false };
+    let Some(uuid) = handle.strip_prefix("term_") else {
+        return false;
+    };
     let parts: Vec<&str> = uuid.split('-').collect();
     parts.len() == 5
         && parts
@@ -100,7 +117,10 @@ pub fn valid_handle(handle: &str) -> bool {
 }
 
 fn parse_running(result: &Value) -> bool {
-    result.pointer("/app/running").and_then(Value::as_bool).unwrap_or(false)
+    result
+        .pointer("/app/running")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn terminal_row(row: &Value) -> Option<OrcaTerminal> {
@@ -108,25 +128,42 @@ fn terminal_row(row: &Value) -> Option<OrcaTerminal> {
     if !valid_handle(handle) {
         return None;
     }
-    let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    let title = text("title").or_else(|| text("paneTitle")).unwrap_or("Terminal");
+    let text = |key: &str| {
+        row.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let title = text("title")
+        .or_else(|| text("paneTitle"))
+        .unwrap_or("Terminal");
     Some(OrcaTerminal {
         handle: handle.to_string(),
         title: title.chars().take(80).collect(),
-        connected: row.get("connected").and_then(Value::as_bool).unwrap_or(false),
+        connected: row
+            .get("connected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
 /// Rows that are not objects or lack a valid handle are skipped, not fatal.
 fn parse_terminals(result: &Value) -> Vec<OrcaTerminal> {
-    let rows = result.get("terminals").and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows = result
+        .get("terminals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     rows.iter().filter_map(terminal_row).collect()
 }
 
 /// Install, whether the app runs, and its terminals. Never fails: a missing or
 /// closed Orca just reports fewer things.
 pub fn state() -> OrcaState {
-    let mut state = OrcaState { installed: locate().is_some(), ..OrcaState::default() };
+    let mut state = OrcaState {
+        installed: locate().is_some(),
+        ..OrcaState::default()
+    };
     if !state.installed {
         return state;
     }
@@ -151,7 +188,9 @@ pub fn focus(handle: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn orca_state() -> OrcaState {
-    tauri::async_runtime::spawn_blocking(state).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(state)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -197,9 +236,18 @@ mod tests {
     fn an_open_orca_lists_only_valid_terminals() {
         assert!(parse_running(&reply_result(STATUS_OPEN).unwrap()));
         let terminals = parse_terminals(&reply_result(LIST_OPEN).unwrap());
-        let names: Vec<(&str, bool)> = terminals.iter().map(|t| (t.title.as_str(), t.connected)).collect();
-        assert_eq!(names, [("Claude Code", true), ("pwsh", false), ("Terminal", false)]);
-        assert_eq!(terminals[0].handle, "term_6f1c2a3e-9b8d-4c7a-8e2f-1a2b3c4d5e6f");
+        let names: Vec<(&str, bool)> = terminals
+            .iter()
+            .map(|t| (t.title.as_str(), t.connected))
+            .collect();
+        assert_eq!(
+            names,
+            [("Claude Code", true), ("pwsh", false), ("Terminal", false)]
+        );
+        assert_eq!(
+            terminals[0].handle,
+            "term_6f1c2a3e-9b8d-4c7a-8e2f-1a2b3c4d5e6f"
+        );
     }
 
     #[test]
@@ -230,16 +278,26 @@ mod tests {
         let path_var = std::env::join_paths([&dir]).unwrap();
         assert!(locate_in(Some(path_var.as_os_str()), None).is_none());
         std::fs::write(dir.join("orca.cmd"), "").unwrap();
-        assert!(locate_in(Some(path_var.as_os_str()), None).is_none(), "orca.cmd must never be run");
+        assert!(
+            locate_in(Some(path_var.as_os_str()), None).is_none(),
+            "orca.cmd must never be run"
+        );
         std::fs::write(dir.join(exe_name()), "").unwrap();
-        assert_eq!(locate_in(Some(path_var.as_os_str()), None), Some(dir.join(exe_name())));
+        assert_eq!(
+            locate_in(Some(path_var.as_os_str()), None),
+            Some(dir.join(exe_name()))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_windows_install_folder_is_the_fallback() {
         let dir = scratch("install");
-        let bin = dir.join("Programs").join("orca").join("resources").join("bin");
+        let bin = dir
+            .join("Programs")
+            .join("orca")
+            .join("resources")
+            .join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join(exe_name()), "").unwrap();
         let found = locate_in(None, Some(dir.as_path()));

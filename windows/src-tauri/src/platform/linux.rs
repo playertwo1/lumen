@@ -73,7 +73,11 @@ pub fn picture_dirs() -> Vec<PathBuf> {
 /// xdg-user-dirs writes are understood: "$HOME/…" and an absolute path.
 fn xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
     let line = text.lines().map(str::trim).find(|l| l.starts_with(key))?;
-    let value = line.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
+    let value = line
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim();
     let value = value.strip_prefix('"')?.strip_suffix('"')?;
     let path = match value.strip_prefix("$HOME") {
         Some(rest) => home.join(rest.trim_start_matches('/')),
@@ -92,7 +96,12 @@ fn xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
 /// every launch, so each launch would rewrite the system's registry with
 /// plugin paths that vanish once Coucou quits. Give ours its own file.
 pub fn prepare_environment() {
-    let _ = INHERITED.set(OWN_OVERRIDES.iter().map(|k| (*k, std::env::var_os(k))).collect());
+    let _ = INHERITED.set(
+        OWN_OVERRIDES
+            .iter()
+            .map(|k| (*k, std::env::var_os(k)))
+            .collect(),
+    );
     prefer_x11_on_gnome();
     follow_gnome_text_scaling();
     if std::env::var_os("APPIMAGE").is_none() || std::env::var_os("GST_REGISTRY").is_some() {
@@ -161,7 +170,12 @@ fn dpi_scale_for(gsettings_output: &str) -> Option<String> {
     if !(0.5..=3.0).contains(&factor) || (factor - 1.0).abs() < 0.01 {
         return None;
     }
-    Some(format!("{:.4}", 1.0 / factor).trim_end_matches('0').trim_end_matches('.').to_string())
+    Some(
+        format!("{:.4}", 1.0 / factor)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string(),
+    )
 }
 
 pub fn local_time() -> LocalTime {
@@ -223,11 +237,19 @@ pub fn user_full_name() -> Option<String> {
         let mut pwd: libc::passwd = std::mem::zeroed();
         let mut result: *mut libc::passwd = std::ptr::null_mut();
         let mut buf = vec![0 as libc::c_char; 16 * 1024];
-        let rc = libc::getpwuid_r(libc::getuid(), &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result);
+        let rc = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pwd,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut result,
+        );
         if rc != 0 || result.is_null() || pwd.pw_gecos.is_null() {
             return None;
         }
-        let gecos = std::ffi::CStr::from_ptr(pwd.pw_gecos).to_string_lossy().into_owned();
+        let gecos = std::ffi::CStr::from_ptr(pwd.pw_gecos)
+            .to_string_lossy()
+            .into_owned();
         let name = gecos.split(',').next().unwrap_or("").trim().to_string();
         (!name.is_empty()).then_some(name)
     }
@@ -242,12 +264,17 @@ pub fn process_running(_exe: &str) -> bool {
 
 /// What the variables Coucou sets for itself (prepare_environment) were when it
 /// started, so its children get the user's own values back.
-static INHERITED: std::sync::OnceLock<Vec<(&'static str, Option<std::ffi::OsString>)>> = std::sync::OnceLock::new();
+static INHERITED: std::sync::OnceLock<Vec<(&'static str, Option<std::ffi::OsString>)>> =
+    std::sync::OnceLock::new();
 /// Set or changed by prepare_environment for this process only.
 const OWN_OVERRIDES: [&str; 3] = ["GDK_BACKEND", "GDK_DPI_SCALE", "GST_REGISTRY"];
 /// Set by the AppImage's launcher for its bundled GStreamer: dropped when they
 /// point inside the AppImage, which a child cannot use.
-const APPIMAGE_GST: [&str; 3] = ["GST_REGISTRY_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0"];
+const APPIMAGE_GST: [&str; 3] = [
+    "GST_REGISTRY_1_0",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+];
 
 /// The changes a child's environment needs: `Some` sets the value back, `None`
 /// removes the variable. Nothing for a variable Coucou left as it found it.
@@ -300,9 +327,9 @@ pub fn handles_scheme(scheme: &str) -> bool {
     let handler = format!("x-scheme-handler/{scheme}");
     let mut cmd = Command::new("xdg-mime");
     cmd.arg("query").arg("default").arg(&handler);
-    no_console(&mut cmd)
-        .output()
-        .is_ok_and(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty())
+    no_console(&mut cmd).output().is_ok_and(|out| {
+        out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+    })
 }
 
 pub fn reveal_folder(path: &str) {
@@ -315,16 +342,33 @@ pub fn reveal_folder(path: &str) {
 /// picker, through zenity (GNOME and most desktops) or kdialog (KDE). None
 /// when it was cancelled or neither is installed.
 pub fn pick_folder(_app: &AppHandle, start: Option<&str>, title: &str) -> Option<String> {
-    let start = start.map(str::to_string).unwrap_or_else(|| home_dir().to_string_lossy().to_string());
+    let start = start
+        .map(str::to_string)
+        .unwrap_or_else(|| home_dir().to_string_lossy().to_string());
     let pickers: [(&str, Vec<String>); 2] = [
         (
             "zenity",
-            vec!["--file-selection".into(), "--directory".into(), format!("--title={title}"), format!("--filename={start}/")],
+            vec![
+                "--file-selection".into(),
+                "--directory".into(),
+                format!("--title={title}"),
+                format!("--filename={start}/"),
+            ],
         ),
-        ("kdialog", vec!["--title".into(), title.into(), "--getexistingdirectory".into(), start.clone()]),
+        (
+            "kdialog",
+            vec![
+                "--title".into(),
+                title.into(),
+                "--getexistingdirectory".into(),
+                start.clone(),
+            ],
+        ),
     ];
     for (name, args) in pickers {
-        let Some(program) = find_on_path(name) else { continue };
+        let Some(program) = find_on_path(name) else {
+            continue;
+        };
         let mut cmd = Command::new(program);
         cmd.args(&args);
         let out = no_console(&mut cmd).output().ok()?;
@@ -332,7 +376,9 @@ pub fn pick_folder(_app: &AppHandle, start: Option<&str>, title: &str) -> Option
         if !out.status.success() {
             return None;
         }
-        let path = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\n', '\r']).to_string();
+        let path = String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches(['\n', '\r'])
+            .to_string();
         return (!path.is_empty()).then_some(path);
     }
     None
@@ -377,7 +423,9 @@ pub fn open_claude_desktop() -> bool {
             // gtk-launch itself starts fine whether the entry exists or not:
             // look for the entry first, or the fallbacks below never run.
             desktop_entry_exists("claude-desktop.desktop")
-                && no_console(Command::new("gtk-launch").arg("claude-desktop")).spawn().is_ok()
+                && no_console(Command::new("gtk-launch").arg("claude-desktop"))
+                    .spawn()
+                    .is_ok()
         },
         || {
             let candidates = [
@@ -394,7 +442,11 @@ pub fn open_claude_desktop() -> bool {
             }
             false
         },
-        || no_console(Command::new("xdg-open").arg("claude://")).spawn().is_ok(),
+        || {
+            no_console(Command::new("xdg-open").arg("claude://"))
+                .spawn()
+                .is_ok()
+        },
     )
 }
 
@@ -429,7 +481,11 @@ pub fn open_outlook_app() -> bool {
 /// applications folders (XDG_DATA_HOME, then XDG_DATA_DIRS).
 fn desktop_entry_exists(file: &str) -> bool {
     let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let system = if dirs.trim().is_empty() { "/usr/local/share:/usr/share".to_string() } else { dirs };
+    let system = if dirs.trim().is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        dirs
+    };
     std::iter::once(xdg("XDG_DATA_HOME", ".local/share"))
         .chain(std::env::split_paths(&system))
         .any(|dir| dir.join("applications").join(file).is_file())
@@ -450,15 +506,22 @@ fn open_claude_with(
 pub fn cli_candidates(name: &str) -> Vec<PathBuf> {
     let home = home_dir();
     let mut out: Vec<PathBuf> = find_on_path(name).into_iter().collect();
-    for dir in [".local/bin", ".npm-global/bin", ".volta/bin", ".bun/bin", ".local/share/pnpm"] {
+    for dir in [
+        ".local/bin",
+        ".npm-global/bin",
+        ".volta/bin",
+        ".bun/bin",
+        ".local/share/pnpm",
+    ] {
         out.push(home.join(dir).join(name));
     }
     out.push(PathBuf::from("/usr/local/bin").join(name));
     out.push(PathBuf::from("/usr/bin").join(name));
     let nvm = home.join(".nvm/versions/node");
     if let Ok(entries) = std::fs::read_dir(&nvm) {
-        let mut versions: Vec<String> =
-            entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        let mut versions: Vec<String> = entries
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect();
         versions.sort_by(|a, b| crate::codex_plan::compare_versions(b, a));
         out.extend(versions.iter().map(|v| nvm.join(v).join("bin").join(name)));
     }
@@ -508,7 +571,10 @@ mod layer {
         pub fn gtk_layer_set_layer(window: *mut GtkWindow, layer: c_int);
         pub fn gtk_layer_set_anchor(window: *mut GtkWindow, edge: c_int, anchor: c_int);
         pub fn gtk_layer_set_margin(window: *mut GtkWindow, edge: c_int, margin: c_int);
-        pub fn gtk_layer_set_monitor(window: *mut GtkWindow, monitor: *mut gtk::gdk::ffi::GdkMonitor);
+        pub fn gtk_layer_set_monitor(
+            window: *mut GtkWindow,
+            monitor: *mut gtk::gdk::ffi::GdkMonitor,
+        );
         pub fn gtk_layer_set_exclusive_zone(window: *mut GtkWindow, zone: c_int);
         pub fn gtk_layer_set_keyboard_mode(window: *mut GtkWindow, mode: c_int);
     }
@@ -516,7 +582,9 @@ mod layer {
 
 /// COUCOU_LAYER_SHELL=0 is the way out on a compositor where it misbehaves.
 fn layer_shell_wanted() -> bool {
-    std::env::var("COUCOU_LAYER_SHELL").map(|v| v != "0").unwrap_or(true)
+    std::env::var("COUCOU_LAYER_SHELL")
+        .map(|v| v != "0")
+        .unwrap_or(true)
 }
 
 /// True once the island window is a layer-shell surface.
@@ -565,7 +633,9 @@ pub fn make_non_activating(win: &WebviewWindow) {
             // On X11 a Dock is kept above everything and is the only kind of
             // window, besides the desktop, that "show desktop" leaves alone.
             // COUCOU_DOCK=0 falls back to a utility window.
-            let dock = std::env::var("COUCOU_DOCK").map(|v| v != "0").unwrap_or(true);
+            let dock = std::env::var("COUCOU_DOCK")
+                .map(|v| v != "0")
+                .unwrap_or(true);
             gw.set_type_hint(if dock {
                 gtk::gdk::WindowTypeHint::Dock
             } else {
@@ -678,7 +748,13 @@ fn start_pointer_watch() {
             // pull the island back to "inside".
             let _ = win.emit("pointer-inside", now_inside);
             if !now_inside {
-                let _ = win.emit("cursor", crate::island::CursorPayload { x: -10_000.0, y: -10_000.0 });
+                let _ = win.emit(
+                    "cursor",
+                    crate::island::CursorPayload {
+                        x: -10_000.0,
+                        y: -10_000.0,
+                    },
+                );
             }
         }
         gtk::glib::ControlFlow::Continue
@@ -717,7 +793,11 @@ pub fn set_activating(win: &WebviewWindow, activating: bool) {
     // refuses focus until we say otherwise — on a layer surface too.
     gw.set_accept_focus(activating);
     if LAYER_SURFACE.load(Ordering::Relaxed) {
-        let mode = if activating { layer::KEYBOARD_ON_DEMAND } else { layer::KEYBOARD_NONE };
+        let mode = if activating {
+            layer::KEYBOARD_ON_DEMAND
+        } else {
+            layer::KEYBOARD_NONE
+        };
         unsafe { layer::gtk_layer_set_keyboard_mode(gtk_window_ptr(&gw), mode) };
     }
 }
@@ -734,7 +814,9 @@ fn apply_input_region(gw: &impl IsA<gtk::Widget>, rect: Region) {
     match rect {
         None => gw.input_shape_combine_region(None),
         Some((x, y, w, h)) => {
-            let Some(gdk_window) = gw.window() else { return };
+            let Some(gdk_window) = gw.window() else {
+                return;
+            };
             let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
                 x.floor() as i32,
                 y.floor() as i32,
@@ -806,7 +888,9 @@ static MOCHI_SHAPE: Mutex<super::MouseShape> = Mutex::new(super::MouseShape::Emp
 /// Sets the window up for `mode` before it is ever shown. False means it can't
 /// be used (a layer surface can't be made from a window already shown).
 pub fn prepare_desktop_window(win: &WebviewWindow, mode: super::DesktopMode) -> bool {
-    let Ok(gw) = win.gtk_window() else { return false };
+    let Ok(gw) = win.gtk_window() else {
+        return false;
+    };
     gw.set_accept_focus(false);
     match mode {
         super::DesktopMode::Layer => {
@@ -868,7 +952,9 @@ fn apply_mouse_shape(gw: &impl IsA<gtk::Widget>, shape: super::MouseShape) {
         gw.input_shape_combine_region(None);
         return;
     }
-    let Some(gdk_window) = gw.window() else { return };
+    let Some(gdk_window) = gw.window() else {
+        return;
+    };
     match shape {
         super::MouseShape::Whole => {}
         super::MouseShape::Empty => {
@@ -956,7 +1042,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("runtime");
         std::fs::create_dir_all(&dir).unwrap();
-        let set = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let set =
+            |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
 
         set(0o700);
         assert!(is_private_dir(&dir));
@@ -1015,12 +1102,24 @@ mod tests {
     fn the_pictures_folder_comes_from_user_dirs() {
         let home = Path::new("/home/me");
         let text = "# written by xdg-user-dirs-update\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_PICTURES_DIR=\"$HOME/Images\"\n";
-        assert_eq!(xdg_user_dir(text, "XDG_PICTURES_DIR", home), Some(PathBuf::from("/home/me/Images")));
+        assert_eq!(
+            xdg_user_dir(text, "XDG_PICTURES_DIR", home),
+            Some(PathBuf::from("/home/me/Images"))
+        );
         let absolute = "XDG_PICTURES_DIR=\"/data/pics\"";
-        assert_eq!(xdg_user_dir(absolute, "XDG_PICTURES_DIR", home), Some(PathBuf::from("/data/pics")));
+        assert_eq!(
+            xdg_user_dir(absolute, "XDG_PICTURES_DIR", home),
+            Some(PathBuf::from("/data/pics"))
+        );
         // "$HOME/" means the folder is disabled; relative paths are not paths.
-        assert_eq!(xdg_user_dir("XDG_PICTURES_DIR=\"$HOME/\"", "XDG_PICTURES_DIR", home), None);
-        assert_eq!(xdg_user_dir("XDG_PICTURES_DIR=\"pics\"", "XDG_PICTURES_DIR", home), None);
+        assert_eq!(
+            xdg_user_dir("XDG_PICTURES_DIR=\"$HOME/\"", "XDG_PICTURES_DIR", home),
+            None
+        );
+        assert_eq!(
+            xdg_user_dir("XDG_PICTURES_DIR=\"pics\"", "XDG_PICTURES_DIR", home),
+            None
+        );
         assert_eq!(xdg_user_dir("", "XDG_PICTURES_DIR", home), None);
     }
 
@@ -1032,22 +1131,34 @@ mod tests {
                 "GDK_BACKEND" => Some("x11".into()),
                 "GDK_DPI_SCALE" => Some("0.8".into()),
                 "GST_REGISTRY" => Some("/home/u/.cache/coucou/gstreamer-registry.bin".into()),
-                "GST_PLUGIN_SYSTEM_PATH_1_0" => Some("/tmp/.mount_CoucouX/usr/lib/gstreamer-1.0".into()),
+                "GST_PLUGIN_SYSTEM_PATH_1_0" => {
+                    Some("/tmp/.mount_CoucouX/usr/lib/gstreamer-1.0".into())
+                }
                 "GST_PLUGIN_SYSTEM_PATH" => Some("/usr/lib/gstreamer-1.0".into()),
                 _ => None,
             }
         };
         // Coucou forced x11 over the user's wayland, and set the other two itself.
-        let inherited = [("GDK_BACKEND", Some(OsString::from("wayland"))), ("GDK_DPI_SCALE", None), ("GST_REGISTRY", None)];
+        let inherited = [
+            ("GDK_BACKEND", Some(OsString::from("wayland"))),
+            ("GDK_DPI_SCALE", None),
+            ("GST_REGISTRY", None),
+        ];
         let fixes = child_env(&inherited, current, Some(OsStr::new("/tmp/.mount_CoucouX")));
-        assert_eq!(fixes, vec![
-            ("GDK_BACKEND".to_string(), Some(OsString::from("wayland"))),
-            ("GDK_DPI_SCALE".to_string(), None),
-            ("GST_REGISTRY".to_string(), None),
-            ("GST_PLUGIN_SYSTEM_PATH_1_0".to_string(), None),
-        ]);
+        assert_eq!(
+            fixes,
+            vec![
+                ("GDK_BACKEND".to_string(), Some(OsString::from("wayland"))),
+                ("GDK_DPI_SCALE".to_string(), None),
+                ("GST_REGISTRY".to_string(), None),
+                ("GST_PLUGIN_SYSTEM_PATH_1_0".to_string(), None),
+            ]
+        );
         // Values the user set and Coucou kept (an explicit GDK_DPI_SCALE) stay.
-        let kept = [("GDK_BACKEND", Some(OsString::from("x11"))), ("GDK_DPI_SCALE", Some(OsString::from("0.8")))];
+        let kept = [
+            ("GDK_BACKEND", Some(OsString::from("x11"))),
+            ("GDK_DPI_SCALE", Some(OsString::from("0.8"))),
+        ];
         assert!(child_env(&kept, current, None).is_empty());
     }
 }
@@ -1064,7 +1175,9 @@ static PILL_SHAPE: Mutex<Vec<(f64, f64, f64, f64)>> = Mutex::new(Vec::new());
 
 /// Sets the pill's window up before it is ever shown. Main thread.
 pub fn prepare_pill_window(win: &WebviewWindow, mode: super::DesktopMode) -> bool {
-    let Ok(gw) = win.gtk_window() else { return false };
+    let Ok(gw) = win.gtk_window() else {
+        return false;
+    };
     gw.set_accept_focus(false);
     let reapply = |w: &gtk::ApplicationWindow| apply_rects(w, &PILL_SHAPE.lock().unwrap());
     match mode {
@@ -1136,7 +1249,9 @@ pub fn set_pill_input(win: &WebviewWindow, rects: Vec<(f64, f64, f64, f64)>) {
 
 fn apply_rects(gw: &impl IsA<gtk::Widget>, rects: &[(f64, f64, f64, f64)]) {
     use gtk::cairo::{RectangleInt, Region};
-    let Some(gdk_window) = gw.window() else { return };
+    let Some(gdk_window) = gw.window() else {
+        return;
+    };
     let region = Region::create_rectangle(&RectangleInt::new(0, 0, 0, 0));
     for &(x, y, w, h) in rects {
         let _ = region.union_rectangle(&RectangleInt::new(
@@ -1159,8 +1274,20 @@ mod claude_launch_tests {
         for (desktop, binary, protocol, expected, calls) in [
             (true, true, true, true, vec!["desktop"]),
             (false, true, true, true, vec!["desktop", "binary"]),
-            (false, false, true, true, vec!["desktop", "binary", "protocol"]),
-            (false, false, false, false, vec!["desktop", "binary", "protocol"]),
+            (
+                false,
+                false,
+                true,
+                true,
+                vec!["desktop", "binary", "protocol"],
+            ),
+            (
+                false,
+                false,
+                false,
+                false,
+                vec!["desktop", "binary", "protocol"],
+            ),
         ] {
             let seen = RefCell::new(Vec::new());
             let result = open_claude_with(

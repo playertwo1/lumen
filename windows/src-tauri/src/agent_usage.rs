@@ -138,7 +138,9 @@ fn sessions_root() -> PathBuf {
 }
 
 fn read_texts(root: &Path) -> (Vec<String>, bool) {
-    let Ok(root_meta) = fs::symlink_metadata(root) else { return (Vec::new(), false) };
+    let Ok(root_meta) = fs::symlink_metadata(root) else {
+        return (Vec::new(), false);
+    };
     if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
         return (Vec::new(), true);
     }
@@ -148,25 +150,28 @@ fn read_texts(root: &Path) -> (Vec<String>, bool) {
     files.sort();
 
     let mut total_bytes = 0u64;
-    let texts = files.into_iter().filter_map(|path| {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            partial = true;
-            return None;
-        };
-        if !meta.is_file()
-            || meta.len() > MAX_FILE_BYTES
-            || total_bytes.saturating_add(meta.len()) > MAX_TOTAL_BYTES
-        {
-            partial = true;
-            return None;
-        }
-        total_bytes += meta.len();
-        let Ok(text) = fs::read_to_string(&path) else {
-            partial = true;
-            return None;
-        };
-        Some(text)
-    }).collect();
+    let texts = files
+        .into_iter()
+        .filter_map(|path| {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                partial = true;
+                return None;
+            };
+            if !meta.is_file()
+                || meta.len() > MAX_FILE_BYTES
+                || total_bytes.saturating_add(meta.len()) > MAX_TOTAL_BYTES
+            {
+                partial = true;
+                return None;
+            }
+            total_bytes += meta.len();
+            let Ok(text) = fs::read_to_string(&path) else {
+                partial = true;
+                return None;
+            };
+            Some(text)
+        })
+        .collect();
     (texts, partial)
 }
 
@@ -205,8 +210,8 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>, partial: &mut bool) {
 }
 
 fn project_name(cwd: &str) -> Option<String> {
-    cwd.trim_end_matches(|c| c == '\\' || c == '/')
-        .rsplit(|c| c == '\\' || c == '/')
+    cwd.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
         .next()
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
@@ -294,7 +299,11 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
                             _ => "done",
                         };
                         note_latest(&mut file_last_event, &timestamp);
-                        file_marks.push((timestamp, payload.turn_id.filter(|id| !id.is_empty()), mark));
+                        file_marks.push((
+                            timestamp,
+                            payload.turn_id.filter(|id| !id.is_empty()),
+                            mark,
+                        ));
                     } else {
                         file_partial = true;
                     }
@@ -324,14 +333,17 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
             continue;
         };
         let session = sessions.entry(id).or_default();
-        if file_last_active.as_ref().is_some_and(|date| session.last_active.as_ref().map_or(true, |old| date > old)) {
+        if file_last_active
+            .as_ref()
+            .is_some_and(|date| session.last_active.as_ref().is_none_or(|old| date > old))
+        {
             session.last_active = file_last_active;
         }
         if file_project.as_ref().is_some_and(|candidate| {
             session
                 .project
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
         }) {
             session.project = file_project;
         }
@@ -339,7 +351,7 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
             session
                 .model
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
         }) {
             session.model = file_model;
         }
@@ -369,7 +381,9 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
             })
         })
         .collect();
-    snapshot.history.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.project.cmp(&b.project)));
+    snapshot
+        .history
+        .sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.project.cmp(&b.project)));
     let mut daily = BTreeMap::<String, u64>::new();
     let mut projects = BTreeMap::<String, u64>::new();
 
@@ -427,7 +441,10 @@ fn from_texts(rollouts: impl IntoIterator<Item = String>) -> Snapshot {
 /// the start). An end for another turn, even one read later, never closes it. Anything the
 /// source cannot back up (lost lines, an end without an id that could belong to an id-ed start)
 /// is `unknown`.
-fn turn_state(marks: &BTreeSet<(String, Option<String>, &'static str)>, partial: bool) -> &'static str {
+fn turn_state(
+    marks: &BTreeSet<(String, Option<String>, &'static str)>,
+    partial: bool,
+) -> &'static str {
     if partial {
         return "unknown";
     }
@@ -443,16 +460,19 @@ fn turn_state(marks: &BTreeSet<(String, Option<String>, &'static str)>, partial:
             continue;
         }
         open = true;
-        ambiguous |= id.is_some() && ends().any(|(end, end_id, _)| end_id.is_none() && end >= start);
+        ambiguous |=
+            id.is_some() && ends().any(|(end, end_id, _)| end_id.is_none() && end >= start);
     }
     if open {
         return if ambiguous { "unknown" } else { "active" };
     }
-    ends().max_by(|a, b| a.0.cmp(&b.0)).map_or("unknown", |(_, _, kind)| *kind)
+    ends()
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map_or("unknown", |(_, _, kind)| *kind)
 }
 
 fn note_latest(slot: &mut Option<String>, timestamp: &str) {
-    if slot.as_deref().map_or(true, |current| timestamp > current) {
+    if slot.as_deref().is_none_or(|current| timestamp > current) {
         *slot = Some(timestamp.to_owned());
     }
 }
@@ -461,7 +481,9 @@ fn valid_history_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('-')
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn session_directory(session_id: &str) -> Option<PathBuf> {
@@ -472,14 +494,21 @@ pub fn session_directory(session_id: &str) -> Option<PathBuf> {
     session_directory_from_texts(session_id, texts).filter(|cwd| cwd.is_dir())
 }
 
-fn session_directory_from_texts(session_id: &str, texts: impl IntoIterator<Item = String>) -> Option<PathBuf> {
+fn session_directory_from_texts(
+    session_id: &str,
+    texts: impl IntoIterator<Item = String>,
+) -> Option<PathBuf> {
     for text in texts {
         for line in text.lines() {
-            let Ok(line) = serde_json::from_str::<RolloutLine>(line) else { continue };
+            let Ok(line) = serde_json::from_str::<RolloutLine>(line) else {
+                continue;
+            };
             if line.kind.as_deref() != Some("session_meta") {
                 continue;
             }
-            let Some(payload) = line.payload else { continue };
+            let Some(payload) = line.payload else {
+                continue;
+            };
             let id = payload.session_id.or(payload.id).or(payload.thread_id);
             if id.as_deref() != Some(session_id) {
                 continue;
@@ -588,20 +617,33 @@ mod tests {
     #[test]
     fn session_directory_is_resolved_only_from_matching_safe_metadata() {
         // A drive path is absolute only on Windows; Linux needs a rooted path or `is_absolute` rejects it.
-        let cwd = if cfg!(windows) { r"C:\Synthetic\Garden" } else { "/tmp/Synthetic/Garden" };
+        let cwd = if cfg!(windows) {
+            r"C:\Synthetic\Garden"
+        } else {
+            "/tmp/Synthetic/Garden"
+        };
         let rollout = format!(
             r#"{{"timestamp":"2026-11-13T12:00:00Z","type":"session_meta","payload":{{"id":"synthetic-a","cwd":{}}}}}"#,
             serde_json::to_string(cwd).unwrap()
         );
-        assert_eq!(session_directory_from_texts("synthetic-a", [rollout.clone()]), Some(PathBuf::from(cwd)));
-        assert_eq!(session_directory_from_texts("other-session", [rollout.clone()]), None);
+        assert_eq!(
+            session_directory_from_texts("synthetic-a", [rollout.clone()]),
+            Some(PathBuf::from(cwd))
+        );
+        assert_eq!(
+            session_directory_from_texts("other-session", [rollout.clone()]),
+            None
+        );
         assert_eq!(session_directory_from_texts("--help", [rollout]), None);
         assert!(!valid_history_id("--help"));
         let relative = format!(
             r#"{{"timestamp":"2026-11-13T12:00:00Z","type":"session_meta","payload":{{"id":"synthetic-a","cwd":{}}}}}"#,
             serde_json::to_string("Synthetic/Garden").unwrap()
         );
-        assert_eq!(session_directory_from_texts("synthetic-a", [relative]), None);
+        assert_eq!(
+            session_directory_from_texts("synthetic-a", [relative]),
+            None
+        );
     }
 
     #[test]
@@ -613,24 +655,38 @@ mod tests {
         let aborted = r#"{"timestamp":"2026-11-13T10:04:00Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t3"}}"#;
         let state_of = |lines: &[&str]| {
             let snapshot = from_texts([lines.join("\n")]);
-            (snapshot.history[0].state, snapshot.history[0].last_active_at.clone())
+            (
+                snapshot.history[0].state,
+                snapshot.history[0].last_active_at.clone(),
+            )
         };
         // A started turn with no end is active, never "done" from an earlier turn.
-        assert_eq!(state_of(&[meta, started]), ("active", Some("2026-11-13T10:01:00Z".into())));
-        assert_eq!(state_of(&[meta, started, done]), ("done", Some("2026-11-13T10:02:00Z".into())));
+        assert_eq!(
+            state_of(&[meta, started]),
+            ("active", Some("2026-11-13T10:01:00Z".into()))
+        );
+        assert_eq!(
+            state_of(&[meta, started, done]),
+            ("done", Some("2026-11-13T10:02:00Z".into()))
+        );
         assert_eq!(state_of(&[meta, started, done, failed]).0, "error");
         assert_eq!(state_of(&[meta, done, failed, aborted]).0, "interrupted");
         // The latest marker wins even when it is read first.
         assert_eq!(state_of(&[aborted, meta, done]).0, "interrupted");
         // No terminal marker and no other record: unknown, and the time is the session start.
-        assert_eq!(state_of(&[meta]), ("unknown", Some("2026-11-13T10:00:00Z".into())));
+        assert_eq!(
+            state_of(&[meta]),
+            ("unknown", Some("2026-11-13T10:00:00Z".into()))
+        );
     }
 
     #[test]
     fn open_turns_stay_active_and_ids_decide_which_end_closes_which_start() {
         let line = |ts: &str, kind: &str, turn: Option<&str>, extra: &str| {
             let turn = turn.map_or(String::new(), |t| format!(r#","turn_id":"{t}""#));
-            format!(r#"{{"timestamp":"2026-11-13T{ts}Z","type":"event_msg","payload":{{"type":"{kind}"{turn}{extra}}}}}"#)
+            format!(
+                r#"{{"timestamp":"2026-11-13T{ts}Z","type":"event_msg","payload":{{"type":"{kind}"{turn}{extra}}}}}"#
+            )
         };
         let meta = r#"{"timestamp":"2026-11-13T10:00:00Z","type":"session_meta","payload":{"id":"synthetic-turns","cwd":"C:\\Synthetic\\Garden"}}"#.to_string();
         let broken = r#"{"timestamp":"#.to_string();
@@ -639,22 +695,97 @@ mod tests {
         let end = |ts: &str, kind: &str, id: Option<&str>| line(ts, kind, id, "");
 
         // The previous turn's end does not hide a newer open turn.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), end("10:02:00", "task_complete", Some("a")), start("10:03:00", Some("b"))]), "active");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                end("10:02:00", "task_complete", Some("a")),
+                start("10:03:00", Some("b"))
+            ]),
+            "active"
+        );
         // An old end read after a newer start (other turn id) does not close it either.
-        assert_eq!(state_of(vec![meta.clone(), start("10:03:00", Some("b")), start("10:01:00", Some("a")), end("10:02:00", "task_complete", Some("a"))]), "active");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:03:00", Some("b")),
+                start("10:01:00", Some("a")),
+                end("10:02:00", "task_complete", Some("a"))
+            ]),
+            "active"
+        );
         // Concurrent turns: one ended and one open is active; both ended picks the latest end.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), start("10:01:30", Some("b")), end("10:02:00", "task_complete", Some("a"))]), "active");
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), start("10:01:30", Some("b")), end("10:02:00", "task_complete", Some("a")), end("10:03:00", "turn_aborted", Some("b"))]), "interrupted");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                start("10:01:30", Some("b")),
+                end("10:02:00", "task_complete", Some("a"))
+            ]),
+            "active"
+        );
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                start("10:01:30", Some("b")),
+                end("10:02:00", "task_complete", Some("a")),
+                end("10:03:00", "turn_aborted", Some("b"))
+            ]),
+            "interrupted"
+        );
         // The matching end closes its own turn.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), end("10:02:00", "task_complete", Some("a"))]), "done");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                end("10:02:00", "task_complete", Some("a"))
+            ]),
+            "done"
+        );
         // Without ids, an end at or after the start closes it; an older end does not.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", None), end("10:02:00", "task_complete", None)]), "done");
-        assert_eq!(state_of(vec![meta.clone(), end("10:01:00", "task_complete", None), start("10:02:00", None)]), "active");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", None),
+                end("10:02:00", "task_complete", None)
+            ]),
+            "done"
+        );
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                end("10:01:00", "task_complete", None),
+                start("10:02:00", None)
+            ]),
+            "active"
+        );
         // An end without an id cannot be tied to an id-ed start: unknown.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), end("10:02:00", "task_complete", None)]), "unknown");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                end("10:02:00", "task_complete", None)
+            ]),
+            "unknown"
+        );
         // Lost lines (partial source) never support a state.
-        assert_eq!(state_of(vec![meta.clone(), start("10:01:00", Some("a")), broken.clone()]), "unknown");
-        assert_eq!(state_of(vec![meta.clone(), end("10:02:00", "task_complete", Some("a")), broken]), "unknown");
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                start("10:01:00", Some("a")),
+                broken.clone()
+            ]),
+            "unknown"
+        );
+        assert_eq!(
+            state_of(vec![
+                meta.clone(),
+                end("10:02:00", "task_complete", Some("a")),
+                broken
+            ]),
+            "unknown"
+        );
         // Duplicate rollouts of one session change nothing; two sessions stay separate.
         let one = [meta.clone(), start("10:01:00", Some("a"))].join("\n");
         assert_eq!(from_texts([one.clone(), one.clone()]).history.len(), 1);
@@ -664,7 +795,11 @@ mod tests {
         ].join("\n");
         let snapshot = from_texts([one, other]);
         assert_eq!(
-            snapshot.history.iter().map(|h| (h.session_id.as_str(), h.state)).collect::<Vec<_>>(),
+            snapshot
+                .history
+                .iter()
+                .map(|h| (h.session_id.as_str(), h.state))
+                .collect::<Vec<_>>(),
             [("synthetic-other", "done"), ("synthetic-turns", "active")]
         );
         // The error field is only tested for presence: null and false are not errors, anything else is.
@@ -675,7 +810,14 @@ mod tests {
             (r#","error":"boom""#, "error"),
             (r#","error":true"#, "error"),
         ] {
-            assert_eq!(state_of(vec![meta.clone(), line("10:02:00", "task_complete", Some("a"), extra)]), expected, "{extra}");
+            assert_eq!(
+                state_of(vec![
+                    meta.clone(),
+                    line("10:02:00", "task_complete", Some("a"), extra)
+                ]),
+                expected,
+                "{extra}"
+            );
         }
     }
 

@@ -67,7 +67,12 @@ pub struct Marks {
 /// Whether this copy must not be recorded: a password manager asked for it
 /// (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0), or it is a list of files.
 pub fn skip(marks: &Marks) -> bool {
-    marks.exclude_monitor || marks.has_files || matches!(marks.history, HistoryMark::Value(0) | HistoryMark::Unreadable)
+    marks.exclude_monitor
+        || marks.has_files
+        || matches!(
+            marks.history,
+            HistoryMark::Value(0) | HistoryMark::Unreadable
+        )
 }
 
 #[derive(Debug, Default)]
@@ -79,10 +84,14 @@ pub struct History {
 
 impl History {
     pub fn new() -> Self {
-        History { items: Vec::new(), next_id: 1 }
+        History {
+            items: Vec::new(),
+            next_id: 1,
+        }
     }
 
     /// Newest first, in the order they were last copied.
+    #[allow(dead_code)]
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -114,30 +123,68 @@ impl History {
         if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
             return None;
         }
-        if let Some(pos) = self.items.iter().position(|i| i.kind == Kind::Text && i.text == text) {
+        if let Some(pos) = self
+            .items
+            .iter()
+            .position(|i| i.kind == Kind::Text && i.text == text)
+        {
             return Some(self.bring_to_front(pos, now_ms));
         }
         let id = self.new_id();
         self.items.insert(
             0,
-            Item { id, kind: Kind::Text, text: text.to_string(), thumb: String::new(), width: 0, height: 0, key: 0, bytes: 0, pinned: false, at_ms: now_ms },
+            Item {
+                id,
+                kind: Kind::Text,
+                text: text.to_string(),
+                thumb: String::new(),
+                width: 0,
+                height: 0,
+                key: 0,
+                bytes: 0,
+                pinned: false,
+                at_ms: now_ms,
+            },
         );
         self.trim();
         Some(id)
     }
 
     /// A picture copy (its PNG bytes are kept by the caller under the returned id).
-    pub fn add_image(&mut self, key: u64, bytes: usize, width: u32, height: u32, thumb: String, now_ms: u64) -> Option<u64> {
+    pub fn add_image(
+        &mut self,
+        key: u64,
+        bytes: usize,
+        width: u32,
+        height: u32,
+        thumb: String,
+        now_ms: u64,
+    ) -> Option<u64> {
         if bytes == 0 || bytes > MAX_IMAGE_BYTES {
             return None;
         }
-        if let Some(pos) = self.items.iter().position(|i| i.kind == Kind::Image && i.key == key) {
+        if let Some(pos) = self
+            .items
+            .iter()
+            .position(|i| i.kind == Kind::Image && i.key == key)
+        {
             return Some(self.bring_to_front(pos, now_ms));
         }
         let id = self.new_id();
         self.items.insert(
             0,
-            Item { id, kind: Kind::Image, text: String::new(), thumb, width, height, key, bytes, pinned: false, at_ms: now_ms },
+            Item {
+                id,
+                kind: Kind::Image,
+                text: String::new(),
+                thumb,
+                width,
+                height,
+                key,
+                bytes,
+                pinned: false,
+                at_ms: now_ms,
+            },
         );
         self.trim();
         Some(id)
@@ -198,7 +245,11 @@ impl History {
             }
         }
         while self.images_total() > MAX_IMAGES_TOTAL {
-            match self.items.iter().rposition(|i| !i.pinned && i.kind == Kind::Image) {
+            match self
+                .items
+                .iter()
+                .rposition(|i| !i.pinned && i.kind == Kind::Image)
+            {
                 Some(pos) => {
                     self.items.remove(pos);
                 }
@@ -212,7 +263,11 @@ impl History {
         self.items
             .iter()
             .filter(|i| i.kind == Kind::Text)
-            .map(|i| StoredText { text: i.text.clone(), pinned: i.pinned, at_ms: i.at_ms })
+            .map(|i| StoredText {
+                text: i.text.clone(),
+                pinned: i.pinned,
+                at_ms: i.at_ms,
+            })
             .collect()
     }
 
@@ -288,7 +343,9 @@ mod tests {
         assert_eq!(h.add_image(7, 100, 10, 10, "x".into(), 3), Some(a));
         assert_eq!(h.items().len(), 2);
         assert_eq!(h.items()[0].id, a);
-        assert!(h.add_image(8, MAX_IMAGE_BYTES + 1, 1, 1, String::new(), 4).is_none());
+        assert!(h
+            .add_image(8, MAX_IMAGE_BYTES + 1, 1, 1, String::new(), 4)
+            .is_none());
         assert!(h.add_image(9, 0, 1, 1, String::new(), 4).is_none());
     }
 
@@ -313,13 +370,19 @@ mod tests {
         }
         assert_eq!(h.items().len(), MAX_ITEMS);
         assert!(h.contains(first));
-        assert_eq!(h.display_order()[0].id, first, "pinned come first in the list");
+        assert_eq!(
+            h.display_order()[0].id,
+            first,
+            "pinned come first in the list"
+        );
     }
 
     #[test]
     fn at_most_twenty_can_be_pinned() {
         let mut h = History::new();
-        let ids: Vec<u64> = (0..25).map(|n| h.add_text(&format!("t{n}"), n).unwrap()).collect();
+        let ids: Vec<u64> = (0..25)
+            .map(|n| h.add_text(&format!("t{n}"), n).unwrap())
+            .collect();
         for id in &ids[..MAX_PINNED] {
             assert!(h.set_pinned(*id, true));
         }
@@ -335,7 +398,9 @@ mod tests {
     fn pictures_past_the_memory_budget_drop_the_oldest_unpinned() {
         let mut h = History::new();
         let size = MAX_IMAGE_BYTES;
-        let ids: Vec<u64> = (0..8).map(|n| h.add_image(n, size, 1, 1, String::new(), n).unwrap()).collect();
+        let ids: Vec<u64> = (0..8)
+            .map(|n| h.add_image(n, size, 1, 1, String::new(), n).unwrap())
+            .collect();
         // 8 × 8 MB = 64 MB > 48 MB: the oldest ones went.
         assert!(h.images_total() <= MAX_IMAGES_TOTAL);
         assert!(!h.contains(ids[0]));
@@ -365,13 +430,32 @@ mod tests {
 
     #[test]
     fn a_password_manager_copy_is_skipped() {
-        let open = Marks { exclude_monitor: false, history: HistoryMark::Absent, has_files: false };
+        let open = Marks {
+            exclude_monitor: false,
+            history: HistoryMark::Absent,
+            has_files: false,
+        };
         assert!(!skip(&open));
-        assert!(skip(&Marks { exclude_monitor: true, ..open }));
-        assert!(skip(&Marks { history: HistoryMark::Value(0), ..open }));
-        assert!(skip(&Marks { history: HistoryMark::Unreadable, ..open }));
-        assert!(!skip(&Marks { history: HistoryMark::Value(1), ..open }));
-        assert!(skip(&Marks { has_files: true, ..open }));
+        assert!(skip(&Marks {
+            exclude_monitor: true,
+            ..open
+        }));
+        assert!(skip(&Marks {
+            history: HistoryMark::Value(0),
+            ..open
+        }));
+        assert!(skip(&Marks {
+            history: HistoryMark::Unreadable,
+            ..open
+        }));
+        assert!(!skip(&Marks {
+            history: HistoryMark::Value(1),
+            ..open
+        }));
+        assert!(skip(&Marks {
+            has_files: true,
+            ..open
+        }));
     }
 
     #[test]
@@ -392,12 +476,26 @@ mod tests {
     #[test]
     fn a_file_with_junk_in_it_cannot_break_the_rules() {
         let junk = vec![
-            StoredText { text: "  ".into(), pinned: true, at_ms: 0 },
-            StoredText { text: "ok".into(), pinned: false, at_ms: 0 },
+            StoredText {
+                text: "  ".into(),
+                pinned: true,
+                at_ms: 0,
+            },
+            StoredText {
+                text: "ok".into(),
+                pinned: false,
+                at_ms: 0,
+            },
         ];
         let h = History::from_stored(junk);
         assert_eq!(texts(&h), ["ok"]);
-        let many: Vec<StoredText> = (0..200).map(|n| StoredText { text: format!("{n}"), pinned: false, at_ms: 0 }).collect();
+        let many: Vec<StoredText> = (0..200)
+            .map(|n| StoredText {
+                text: format!("{n}"),
+                pinned: false,
+                at_ms: 0,
+            })
+            .collect();
         assert_eq!(History::from_stored(many).items().len(), MAX_ITEMS);
     }
 }

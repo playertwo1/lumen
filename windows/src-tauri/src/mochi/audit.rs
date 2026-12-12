@@ -218,7 +218,10 @@ fn normalize_controls_and_spaces(raw: &str) -> String {
     let mut last_space = true;
 
     for ch in raw.chars() {
-        if matches!(ch, '\r' | '\n' | '\t' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}') {
+        if matches!(
+            ch,
+            '\r' | '\n' | '\t' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        ) {
             if !last_space {
                 out.push(' ');
                 last_space = true;
@@ -329,7 +332,10 @@ fn scan_and_redact(s: &str) -> String {
             continue;
         }
 
-        let ch = rest.chars().next().expect("i < s.len() garante char válido");
+        let ch = rest
+            .chars()
+            .next()
+            .expect("i < s.len() garante char válido");
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -371,10 +377,11 @@ fn match_path_span(rest: &str, prev: Option<char>) -> Option<usize> {
     }
 
     // 2) Caminho UNC \\server\share\...
-    if rest.starts_with("\\\\") {
-        let after = &rest[2..];
+    if let Some(after) = rest.strip_prefix("\\\\") {
         let first = after.chars().next()?;
-        if !first.is_whitespace() && !matches!(first, '\\' | '/' | '"' | '\'' | '<' | '>' | ')' | ']') {
+        if !first.is_whitespace()
+            && !matches!(first, '\\' | '/' | '"' | '\'' | '<' | '>' | ')' | ']')
+        {
             let len = consume_path(rest, prev);
             if len > 2 {
                 return Some(len);
@@ -409,7 +416,10 @@ fn match_path_span(rest: &str, prev: Option<char>) -> Option<usize> {
             if tail.is_empty()
                 || tail.starts_with('\\')
                 || tail.starts_with('/')
-                || tail.chars().next().is_some_and(|c| !c.is_ascii_alphanumeric())
+                || tail
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_ascii_alphanumeric())
             {
                 let extra = if tail.starts_with('\\') || tail.starts_with('/') {
                     consume_path(tail, prev)
@@ -422,8 +432,7 @@ fn match_path_span(rest: &str, prev: Option<char>) -> Option<usize> {
     }
 
     // 5) Caminhos POSIX pessoais/raiz (/home/..., /Users/..., /root/..., ~/..., /var/folders/..., /tmp/..., /mnt/<drive>/...)
-    if rest.starts_with("/mnt/") {
-        let after_mnt = &rest["/mnt/".len()..];
+    if let Some(after_mnt) = rest.strip_prefix("/mnt/") {
         let mut chars = after_mnt.chars();
         if let (Some(drive), Some('/')) = (chars.next(), chars.next()) {
             if drive.is_ascii_alphabetic() {
@@ -467,7 +476,8 @@ fn consume_path(rest: &str, prev: Option<char>) -> usize {
 
     let mut end = 0;
     for (idx, ch) in rest.char_indices() {
-        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '}' | '>' | ',' | ';') {
+        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '}' | '>' | ',' | ';')
+        {
             break;
         }
         end = idx + ch.len_utf8();
@@ -599,7 +609,8 @@ fn find_closing_quote(s: &str, quote: char) -> Option<usize> {
 fn consume_kv_unquoted_value(s: &str) -> Option<usize> {
     let mut end = 0;
     for (idx, ch) in s.char_indices() {
-        if ch.is_whitespace() || matches!(ch, ',' | ';' | '&' | ')' | ']' | '}' | '>' | '"' | '\'') {
+        if ch.is_whitespace() || matches!(ch, ',' | ';' | '&' | ')' | ']' | '}' | '>' | '"' | '\'')
+        {
             break;
         }
         end = idx + ch.len_utf8();
@@ -647,8 +658,7 @@ fn has_secret_prefix(rest: &str) -> Option<usize> {
     ];
 
     for (prefix, min_tail, allow_dots) in PREFIXES {
-        if rest.starts_with(prefix) {
-            let tail = &rest[prefix.len()..];
+        if let Some(tail) = rest.strip_prefix(prefix) {
             let mut end = prefix.len();
             for (idx, ch) in tail.char_indices() {
                 let valid = if *allow_dots {
@@ -825,28 +835,92 @@ mod tests {
     #[test]
     fn redact_summary_masks_secrets_paths_controls_and_caps_length() {
         let cases = [
-            ("sk-secret-token-998877665544332211", &["sk-secret", "998877665544332211"][..], "[redigido]"),
+            (
+                "sk-secret-token-998877665544332211",
+                &["sk-secret", "998877665544332211"][..],
+                "[redigido]",
+            ),
             ("Bearer eyJhbGciOi...", &["eyJhbGciOi"][..], "[redigido]"),
             (
                 "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig123456",
                 &["eyJhbGci", "sig123456"],
                 "[redigido]",
             ),
-            ("ghp_1234567890abcdef1234567890", &["1234567890abcdef"], "[redigido]"),
-            ("gho_abcdefghijklmnopqrstuvwxyz", &["abcdefghijklmnopqrstuvwxyz"], "[redigido]"),
-            ("AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGt", &["AIzaSyDa", "3namBGt"], "[redigido]"),
-            ("xoxb-123456789012-abcdef", &["123456789012", "abcdef"], "[redigido]"),
-            ("token=meuSegredoSuperForte", &["meuSegredoSuperForte"], "[redigido]"),
-            ("api_key=chave123 apikey=chave456", &["chave123", "chave456"], "[redigido]"),
-            ("secret=segredo1 password=\"minha senha secreta\"", &["segredo1", "minha senha secreta"], "[redigido]"),
-            ("0123456789abcdef0123456789abcdef", &["0123456789abcdef"], "[redigido]"),
-            ("token_alfa_numerico_longo_998877", &["token_alfa_numerico_longo"], "[redigido]"),
-            (r"C:\Users\alice\Desktop\segredo.txt", &["alice", "segredo.txt", r"C:\Users"], "[caminho]"),
-            (r"D:\projetos\privado\dados.json", &["privado", "dados.json", r"D:\"], "[caminho]"),
-            (r"\\servidor\compartilhamento\segredo.docx", &["servidor", "segredo.docx"], "[caminho]"),
-            (r"%USERPROFILE%\Documents\chaves.txt", &["USERPROFILE", "chaves.txt"], "[caminho]"),
-            ("/home/alice/.ssh/id_rsa", &["alice", "id_rsa", "/home/"], "[caminho]"),
-            ("/Users/alice/Documents/notas.md", &["alice", "notas.md", "/Users/"], "[caminho]"),
+            (
+                "ghp_1234567890abcdef1234567890",
+                &["1234567890abcdef"],
+                "[redigido]",
+            ),
+            (
+                "gho_abcdefghijklmnopqrstuvwxyz",
+                &["abcdefghijklmnopqrstuvwxyz"],
+                "[redigido]",
+            ),
+            (
+                "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGt",
+                &["AIzaSyDa", "3namBGt"],
+                "[redigido]",
+            ),
+            (
+                "xoxb-123456789012-abcdef",
+                &["123456789012", "abcdef"],
+                "[redigido]",
+            ),
+            (
+                "token=meuSegredoSuperForte",
+                &["meuSegredoSuperForte"],
+                "[redigido]",
+            ),
+            (
+                "api_key=chave123 apikey=chave456",
+                &["chave123", "chave456"],
+                "[redigido]",
+            ),
+            (
+                "secret=segredo1 password=\"minha senha secreta\"",
+                &["segredo1", "minha senha secreta"],
+                "[redigido]",
+            ),
+            (
+                "0123456789abcdef0123456789abcdef",
+                &["0123456789abcdef"],
+                "[redigido]",
+            ),
+            (
+                "token_alfa_numerico_longo_998877",
+                &["token_alfa_numerico_longo"],
+                "[redigido]",
+            ),
+            (
+                r"C:\Users\alice\Desktop\segredo.txt",
+                &["alice", "segredo.txt", r"C:\Users"],
+                "[caminho]",
+            ),
+            (
+                r"D:\projetos\privado\dados.json",
+                &["privado", "dados.json", r"D:\"],
+                "[caminho]",
+            ),
+            (
+                r"\\servidor\compartilhamento\segredo.docx",
+                &["servidor", "segredo.docx"],
+                "[caminho]",
+            ),
+            (
+                r"%USERPROFILE%\Documents\chaves.txt",
+                &["USERPROFILE", "chaves.txt"],
+                "[caminho]",
+            ),
+            (
+                "/home/alice/.ssh/id_rsa",
+                &["alice", "id_rsa", "/home/"],
+                "[caminho]",
+            ),
+            (
+                "/Users/alice/Documents/notas.md",
+                &["alice", "notas.md", "/Users/"],
+                "[caminho]",
+            ),
         ];
 
         for (raw, forbidden, marker) in cases {
@@ -936,11 +1010,17 @@ mod tests {
 
         let reloaded = AuditLog::load_from(dir.audit_path());
         assert_eq!(reloaded.list(None).len(), MAX_AUDIT_ENTRIES);
-        assert_eq!(reloaded.list(Some(1))[0].summary, format!("entrada {}", MAX_AUDIT_ENTRIES + 5));
+        assert_eq!(
+            reloaded.list(Some(1))[0].summary,
+            format!("entrada {}", MAX_AUDIT_ENTRIES + 5)
+        );
 
         reloaded.clear().unwrap();
         assert!(reloaded.list(None).is_empty());
-        assert_eq!(std::fs::read_to_string(dir.audit_path()).unwrap().trim(), "[]");
+        assert_eq!(
+            std::fs::read_to_string(dir.audit_path()).unwrap().trim(),
+            "[]"
+        );
 
         let after_clear = AuditLog::load_from(dir.audit_path());
         assert!(after_clear.list(None).is_empty());
@@ -961,16 +1041,31 @@ mod tests {
     #[test]
     fn redact_summary_masks_spaced_quoted_secrets_and_wsl_mnt_paths() {
         let out_double = redact_summary("Falha com token = \"segredo123\" no config");
-        assert!(!out_double.contains("segredo123"), "vazou token: {out_double}");
-        assert!(out_double.contains("token = \"[redigido]\""), "formato inesperado: {out_double}");
+        assert!(
+            !out_double.contains("segredo123"),
+            "vazou token: {out_double}"
+        );
+        assert!(
+            out_double.contains("token = \"[redigido]\""),
+            "formato inesperado: {out_double}"
+        );
 
         let out_single = redact_summary("Erro em api_key= 'minhaChave' ao conectar");
-        assert!(!out_single.contains("minhaChave"), "vazou api_key: {out_single}");
-        assert!(out_single.contains("api_key= '[redigido]'"), "formato inesperado: {out_single}");
+        assert!(
+            !out_single.contains("minhaChave"),
+            "vazou api_key: {out_single}"
+        );
+        assert!(
+            out_single.contains("api_key= '[redigido]'"),
+            "formato inesperado: {out_single}"
+        );
 
         let out_wsl = redact_summary("Lendo /mnt/c/Users/alice/doc.txt localmente");
         assert!(!out_wsl.contains("alice"), "vazou caminho WSL: {out_wsl}");
         assert!(!out_wsl.contains("/mnt/c"), "vazou prefixo WSL: {out_wsl}");
-        assert!(out_wsl.contains("[caminho]"), "esperado [caminho]: {out_wsl}");
+        assert!(
+            out_wsl.contains("[caminho]"),
+            "esperado [caminho]: {out_wsl}"
+        );
     }
 }

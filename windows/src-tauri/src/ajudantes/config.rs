@@ -37,9 +37,18 @@ impl Ajudante {
     /// CI precisa de mais volta porque edita e confere).
     pub fn limites(self) -> Limites {
         match self {
-            Ajudante::Revisor => Limites { turnos: 15, prazo: Duration::from_secs(10 * 60) },
-            Ajudante::Triagem => Limites { turnos: 8, prazo: Duration::from_secs(5 * 60) },
-            Ajudante::ConsertaCi => Limites { turnos: 25, prazo: Duration::from_secs(20 * 60) },
+            Ajudante::Revisor => Limites {
+                turnos: 15,
+                prazo: Duration::from_secs(10 * 60),
+            },
+            Ajudante::Triagem => Limites {
+                turnos: 8,
+                prazo: Duration::from_secs(5 * 60),
+            },
+            Ajudante::ConsertaCi => Limites {
+                turnos: 25,
+                prazo: Duration::from_secs(20 * 60),
+            },
         }
     }
 }
@@ -120,7 +129,9 @@ pub fn remover(lista: &mut Vec<RepoConfig>, repo: &str) -> Result<(), &'static s
 
 /// O repositório está com o Autônomo ligado? Repositório fora da lista: não.
 pub fn autonomo_ligado(lista: &[RepoConfig], repo: &str) -> bool {
-    lista.iter().any(|c| mesmo_repo(&c.repo, repo) && c.autonomo && c.algum_ajudante())
+    lista
+        .iter()
+        .any(|c| mesmo_repo(&c.repo, repo) && c.autonomo && c.algum_ajudante())
 }
 
 /// O ajudante está ligado neste repositório? Fora da lista: não.
@@ -141,7 +152,10 @@ pub fn dir() -> PathBuf {
 /// Lê a lista; arquivo ausente ou ilegível é lista vazia (tudo desligado). Cada linha passa de novo
 /// pela validação, então um arquivo editado à mão não liga nada inválido.
 pub fn carregar_de(dir: &Path) -> Vec<RepoConfig> {
-    let arquivo: Arquivo = std::fs::read(dir.join(ARQUIVO)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let arquivo: Arquivo = std::fs::read(dir.join(ARQUIVO))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     let mut lista = Vec::new();
     for c in arquivo.repos {
         let _ = aplicar(&mut lista, c);
@@ -151,7 +165,10 @@ pub fn carregar_de(dir: &Path) -> Vec<RepoConfig> {
 
 /// Grava por um temporário e uma troca.
 pub fn salvar_em(dir: &Path, lista: &[RepoConfig]) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&Arquivo { repos: lista.to_vec() }).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&Arquivo {
+        repos: lista.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("{ARQUIVO}.tmp"));
     std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
@@ -163,7 +180,10 @@ mod tests {
     use super::*;
 
     fn cfg(repo: &str) -> RepoConfig {
-        RepoConfig { repo: repo.into(), ..RepoConfig::default() }
+        RepoConfig {
+            repo: repo.into(),
+            ..RepoConfig::default()
+        }
     }
 
     #[test]
@@ -181,16 +201,45 @@ mod tests {
     #[test]
     fn o_nome_do_repositorio_e_validado() {
         assert_eq!(limpar_repo(" dono/repo.x "), Ok("dono/repo.x".to_string()));
-        for ruim in ["", "dono", "dono/", "/repo", "a/b/c", "-x/repo", "dono/..", "dono/re po", "dono/repo;ls", "dono/re\npo", "do no/repo"] {
+        for ruim in [
+            "",
+            "dono",
+            "dono/",
+            "/repo",
+            "a/b/c",
+            "-x/repo",
+            "dono/..",
+            "dono/re po",
+            "dono/repo;ls",
+            "dono/re\npo",
+            "do no/repo",
+        ] {
             assert!(limpar_repo(ruim).is_err(), "{ruim:?}");
-            assert!(aplicar(&mut Vec::new(), RepoConfig { revisor: true, ..cfg(ruim) }).is_err(), "{ruim:?}");
+            assert!(
+                aplicar(
+                    &mut Vec::new(),
+                    RepoConfig {
+                        revisor: true,
+                        ..cfg(ruim)
+                    }
+                )
+                .is_err(),
+                "{ruim:?}"
+            );
         }
     }
 
     #[test]
     fn ligar_um_ajudante_nao_liga_os_outros_nem_o_autonomo() {
         let mut l = Vec::new();
-        aplicar(&mut l, RepoConfig { revisor: true, ..cfg("dono/repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
         assert!(ajudante_ligado(&l, "dono/repo", Ajudante::Revisor));
         assert!(!ajudante_ligado(&l, "dono/repo", Ajudante::Triagem));
         assert!(!ajudante_ligado(&l, "dono/repo", Ajudante::ConsertaCi));
@@ -201,12 +250,37 @@ mod tests {
     #[test]
     fn o_autonomo_so_vale_com_algum_ajudante_ligado() {
         let mut l = Vec::new();
-        aplicar(&mut l, RepoConfig { autonomo: true, ..cfg("dono/repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                autonomo: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
         assert!(l.is_empty(), "Autônomo sozinho não cria linha");
-        aplicar(&mut l, RepoConfig { triagem: true, autonomo: true, ..cfg("dono/repo") }).unwrap();
-        assert!(autonomo_ligado(&l, "DONO/Repo"), "GitHub não distingue maiúsculas");
+        aplicar(
+            &mut l,
+            RepoConfig {
+                triagem: true,
+                autonomo: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
+        assert!(
+            autonomo_ligado(&l, "DONO/Repo"),
+            "GitHub não distingue maiúsculas"
+        );
         // Desliga o único ajudante: o Autônomo cai junto e a linha some.
-        aplicar(&mut l, RepoConfig { autonomo: true, ..cfg("dono/repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                autonomo: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
         assert!(l.is_empty());
         assert!(!autonomo_ligado(&l, "dono/repo"));
     }
@@ -214,13 +288,35 @@ mod tests {
     #[test]
     fn regravar_troca_a_linha_e_tudo_desligado_a_remove() {
         let mut l = Vec::new();
-        aplicar(&mut l, RepoConfig { revisor: true, ..cfg("dono/repo") }).unwrap();
-        aplicar(&mut l, RepoConfig { revisor: true, conserta_ci: true, ..cfg("dono/Repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                conserta_ci: true,
+                ..cfg("dono/Repo")
+            },
+        )
+        .unwrap();
         assert_eq!(l.len(), 1);
         assert!(l[0].conserta_ci);
         aplicar(&mut l, cfg("dono/repo")).unwrap();
         assert!(l.is_empty());
-        aplicar(&mut l, RepoConfig { revisor: true, ..cfg("dono/repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
         remover(&mut l, "dono/repo").unwrap();
         assert!(l.is_empty());
     }
@@ -229,11 +325,32 @@ mod tests {
     fn o_limite_de_repositorios_vale() {
         let mut l = Vec::new();
         for i in 0..MAX_REPOS {
-            aplicar(&mut l, RepoConfig { revisor: true, ..cfg(&format!("dono/r{i}")) }).unwrap();
+            aplicar(
+                &mut l,
+                RepoConfig {
+                    revisor: true,
+                    ..cfg(&format!("dono/r{i}"))
+                },
+            )
+            .unwrap();
         }
-        assert!(aplicar(&mut l, RepoConfig { revisor: true, ..cfg("dono/extra") }).is_err());
+        assert!(aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                ..cfg("dono/extra")
+            }
+        )
+        .is_err());
         // Trocar uma linha existente continua valendo.
-        assert!(aplicar(&mut l, RepoConfig { triagem: true, ..cfg("dono/r0") }).is_ok());
+        assert!(aplicar(
+            &mut l,
+            RepoConfig {
+                triagem: true,
+                ..cfg("dono/r0")
+            }
+        )
+        .is_ok());
     }
 
     #[test]
@@ -241,7 +358,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-ajudantes-cfg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut l = Vec::new();
-        aplicar(&mut l, RepoConfig { revisor: true, autonomo: true, ..cfg("dono/repo") }).unwrap();
+        aplicar(
+            &mut l,
+            RepoConfig {
+                revisor: true,
+                autonomo: true,
+                ..cfg("dono/repo")
+            },
+        )
+        .unwrap();
         salvar_em(&dir, &l).unwrap();
         assert_eq!(carregar_de(&dir), l);
         // Um arquivo editado à mão com nome inválido não liga nada.
@@ -254,9 +379,15 @@ mod tests {
 
     #[test]
     fn o_arquivo_guarda_so_as_escolhas() {
-        let l = vec![RepoConfig { revisor: true, ..cfg("dono/repo") }];
+        let l = vec![RepoConfig {
+            revisor: true,
+            ..cfg("dono/repo")
+        }];
         let json = serde_json::to_string(&Arquivo { repos: l }).unwrap();
-        assert_eq!(json, r#"{"repos":[{"repo":"dono/repo","revisor":true,"triagem":false,"consertaCi":false,"autonomo":false}]}"#);
+        assert_eq!(
+            json,
+            r#"{"repos":[{"repo":"dono/repo","revisor":true,"triagem":false,"consertaCi":false,"autonomo":false}]}"#
+        );
     }
 
     #[test]

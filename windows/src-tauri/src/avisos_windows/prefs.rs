@@ -31,7 +31,12 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { enabled: false, skip_covered: true, off_apps: vec![], known_apps: vec![] }
+        Prefs {
+            enabled: false,
+            skip_covered: true,
+            off_apps: vec![],
+            known_apps: vec![],
+        }
     }
 }
 
@@ -42,7 +47,8 @@ impl Prefs {
         self.off_apps.sort();
         self.off_apps.dedup();
         self.off_apps.truncate(MAX_APPS);
-        self.known_apps.retain(|a| !a.id.is_empty() && a.id.len() <= 256);
+        self.known_apps
+            .retain(|a| !a.id.is_empty() && a.id.len() <= 256);
         for app in &mut self.known_apps {
             app.name = app.name.chars().take(80).collect();
         }
@@ -71,7 +77,10 @@ impl Prefs {
         if self.known_apps.len() >= MAX_APPS {
             return false;
         }
-        self.known_apps.push(KnownApp { id: id.to_string(), name: name.chars().take(80).collect() });
+        self.known_apps.push(KnownApp {
+            id: id.to_string(),
+            name: name.chars().take(80).collect(),
+        });
         true
     }
 
@@ -88,7 +97,11 @@ fn path() -> PathBuf {
 }
 
 pub fn load() -> Prefs {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok()).unwrap_or_default().cleaned()
+    std::fs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
+        .unwrap_or_default()
+        .cleaned()
 }
 
 pub fn save(prefs: &Prefs) {
@@ -101,7 +114,9 @@ pub fn save(prefs: &Prefs) {
         .and_then(|()| std::fs::rename(&temp, &path));
     if let Err(err) = written {
         let _ = std::fs::remove_file(&temp);
-        crate::log::line(format!("avisos-windows: não deu para gravar avisos-windows.json: {err}"));
+        crate::log::line(format!(
+            "avisos-windows: não deu para gravar avisos-windows.json: {err}"
+        ));
     }
 }
 
@@ -134,7 +149,16 @@ mod tests {
             enabled: true,
             skip_covered: false,
             off_apps: vec!["b".into(), "".into(), "a".into(), "b".into()],
-            known_apps: vec![KnownApp { id: "x".into(), name: "n".repeat(500) }, KnownApp { id: "x".into(), name: "y".into() }],
+            known_apps: vec![
+                KnownApp {
+                    id: "x".into(),
+                    name: "n".repeat(500),
+                },
+                KnownApp {
+                    id: "x".into(),
+                    name: "y".into(),
+                },
+            ],
         }
         .cleaned();
         assert_eq!(p.off_apps, ["a", "b"]);

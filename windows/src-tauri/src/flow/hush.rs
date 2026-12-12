@@ -34,15 +34,17 @@ fn send(job: Job) {
     static WORKER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
     let tx = WORKER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
-        let _ = std::thread::Builder::new().name("coucou-hush".into()).spawn(move || {
-            imp::restore_left_over();
-            for job in rx {
-                match job {
-                    Job::Mute => imp::mute_others(),
-                    Job::Restore => imp::restore(),
+        let _ = std::thread::Builder::new()
+            .name("coucou-hush".into())
+            .spawn(move || {
+                imp::restore_left_over();
+                for job in rx {
+                    match job {
+                        Job::Mute => imp::mute_others(),
+                        Job::Restore => imp::restore(),
+                    }
                 }
-            }
-        });
+            });
         Mutex::new(tx)
     });
     let _ = tx.lock().unwrap().send(job);
@@ -86,17 +88,22 @@ fn save_list(ids: &[String]) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn load_list() -> Vec<String> {
-    std::fs::read_to_string(list_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(list_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
 mod imp {
     use windows::core::Interface;
     use windows::Win32::Media::Audio::{
-        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
-        MMDeviceEnumerator,
+        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        ISimpleAudioVolume, MMDeviceEnumerator,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
 
     pub const SUPPORTED: bool = true;
 
@@ -105,20 +112,34 @@ mod imp {
         let mut out = Vec::new();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            let Ok(devices) =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
                 return out;
             };
-            let Ok(device) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else { return out };
-            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return out };
-            let Ok(list) = manager.GetSessionEnumerator() else { return out };
+            let Ok(device) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else {
+                return out;
+            };
+            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                return out;
+            };
+            let Ok(list) = manager.GetSessionEnumerator() else {
+                return out;
+            };
             for i in 0..list.GetCount().unwrap_or(0) {
-                let Ok(control) = list.GetSession(i) else { continue };
-                let Ok(control) = control.cast::<IAudioSessionControl2>() else { continue };
+                let Ok(control) = list.GetSession(i) else {
+                    continue;
+                };
+                let Ok(control) = control.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
                 // Windows' own sounds (notifications, errors) are left alone.
                 if control.IsSystemSoundsSession().0 == 0 {
                     continue;
                 }
-                let Ok(raw) = control.GetSessionInstanceIdentifier() else { continue };
+                let Ok(raw) = control.GetSessionInstanceIdentifier() else {
+                    continue;
+                };
                 let id = raw.to_string().unwrap_or_default();
                 CoTaskMemFree(Some(raw.0 as *const _));
                 let pid = control.GetProcessId().unwrap_or(0);

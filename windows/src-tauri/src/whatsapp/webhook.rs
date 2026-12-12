@@ -27,10 +27,13 @@ impl Listener {
         if port == 0 {
             return Err(());
         }
-        let std = StdListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).map_err(|_| ())?;
+        let std =
+            StdListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).map_err(|_| ())?;
         std.set_nonblocking(true).map_err(|_| ())?;
         let task = tauri::async_runtime::spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::from_std(std) else { return };
+            let Ok(listener) = tokio::net::TcpListener::from_std(std) else {
+                return;
+            };
             loop {
                 let Ok((stream, peer)) = listener.accept().await else {
                     tokio::time::sleep(Duration::from_millis(200)).await;

@@ -21,17 +21,26 @@ const MAX_ZIP: u64 = 150 * 1024 * 1024;
 pub enum Step {
     Idle,
     Checking,
-    Downloading { megabytes: u64 },
+    Downloading {
+        megabytes: u64,
+    },
     Verifying,
     Installing,
-    Done { version: String },
+    Done {
+        version: String,
+    },
     /// `reason`: noBuild | noChecksum | downloadFailed | badChecksum | unzipFailed.
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 impl Step {
     pub fn busy(&self) -> bool {
-        matches!(self, Step::Checking | Step::Downloading { .. } | Step::Verifying | Step::Installing)
+        matches!(
+            self,
+            Step::Checking | Step::Downloading { .. } | Step::Verifying | Step::Installing
+        )
     }
 }
 
@@ -44,7 +53,9 @@ fn github_client(timeout: Duration) -> Result<reqwest::Client, String> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             attempt.error("too many redirects")
-        } else if attempt.url().scheme() == "https" && crate::update::allowed_host(attempt.url().host_str()) {
+        } else if attempt.url().scheme() == "https"
+            && crate::update::allowed_host(attempt.url().host_str())
+        {
             attempt.follow()
         } else {
             attempt.stop()
@@ -59,12 +70,24 @@ fn github_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .map_err(|_| fail("downloadFailed"))
 }
 
-async fn get(client: &reqwest::Client, url: &str, accept: &str) -> Result<reqwest::Response, String> {
+async fn get(
+    client: &reqwest::Client,
+    url: &str,
+    accept: &str,
+) -> Result<reqwest::Response, String> {
     if !crate::update::allowed_url(url) {
         return Err(fail("downloadFailed"));
     }
-    let response = client.get(url).header("Accept", accept).send().await.map_err(|_| fail("downloadFailed"))?;
-    if response.status().as_u16() != 200 || response.url().scheme() != "https" || !crate::update::allowed_host(response.url().host_str()) {
+    let response = client
+        .get(url)
+        .header("Accept", accept)
+        .send()
+        .await
+        .map_err(|_| fail("downloadFailed"))?;
+    if response.status().as_u16() != 200
+        || response.url().scheme() != "https"
+        || !crate::update::allowed_host(response.url().host_str())
+    {
         return Err(fail("downloadFailed"));
     }
     Ok(response)
@@ -88,7 +111,10 @@ pub fn binary_from(zip: &[u8], os: &str, arch: &str) -> Result<Vec<u8>, String> 
     let entries = archive::entries(zip).ok_or_else(|| fail("unzipFailed"))?;
     let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
     let name = release::binary_entry(&names, os, arch).ok_or_else(|| fail("noBuild"))?;
-    let entry = entries.iter().find(|e| &e.name == name).ok_or_else(|| fail("noBuild"))?;
+    let entry = entries
+        .iter()
+        .find(|e| &e.name == name)
+        .ok_or_else(|| fail("noBuild"))?;
     archive::read(zip, entry).ok_or_else(|| fail("unzipFailed"))
 }
 
@@ -127,27 +153,40 @@ pub async fn run(progress: impl Fn(Step)) -> Result<String, String> {
 
     // 1. Which build: GOWA's latest release, the zip for this system.
     let meta = get(&client, release::LATEST_URL, "application/vnd.github+json").await?;
-    let meta = crate::net::read_capped(meta, crate::net::MAX_BODY).await.map_err(|_| fail("downloadFailed"))?;
+    let meta = crate::net::read_capped(meta, crate::net::MAX_BODY)
+        .await
+        .map_err(|_| fail("downloadFailed"))?;
     let (version, assets) = release::parse(&meta).ok_or_else(|| fail("noBuild"))?;
     let (zip, sums) = release::pick(&assets, os, arch).ok_or_else(|| fail("noBuild"))?;
     let checksums = match sums {
         Some(sums) => {
             let r = get(&client, &sums.url, "application/octet-stream").await?;
-            let body = crate::net::read_capped(r, 64 * 1024).await.map_err(|_| fail("downloadFailed"))?;
+            let body = crate::net::read_capped(r, 64 * 1024)
+                .await
+                .map_err(|_| fail("downloadFailed"))?;
             Some(String::from_utf8_lossy(&body).into_owned())
         }
         None => None,
     };
-    let expected = release::expected_sha256(zip, checksums.as_deref()).ok_or_else(|| fail("noChecksum"))?;
+    let expected =
+        release::expected_sha256(zip, checksums.as_deref()).ok_or_else(|| fail("noChecksum"))?;
     if zip.size > MAX_ZIP {
         return Err(fail("badChecksum"));
     }
 
     // 2. Download, kept in memory (never a half-written file on disk).
-    progress(Step::Downloading { megabytes: (zip.size / 1_000_000).max(1) });
+    progress(Step::Downloading {
+        megabytes: (zip.size / 1_000_000).max(1),
+    });
     let response = get(&client, &zip.url, "application/octet-stream").await?;
-    let limit = if zip.size > 0 { zip.size as usize } else { MAX_ZIP as usize };
-    let data = crate::net::read_capped(response, limit).await.map_err(|_| fail("downloadFailed"))?;
+    let limit = if zip.size > 0 {
+        zip.size as usize
+    } else {
+        MAX_ZIP as usize
+    };
+    let data = crate::net::read_capped(response, limit)
+        .await
+        .map_err(|_| fail("downloadFailed"))?;
 
     // 3. Verify: exactly the file GOWA published.
     progress(Step::Verifying);
@@ -156,7 +195,9 @@ pub async fn run(progress: impl Fn(Step)) -> Result<String, String> {
     // 4. Unzip, put the binary in place, make it runnable.
     progress(Step::Installing);
     let binary = binary_from(&data, os, arch)?;
-    tauri::async_runtime::spawn_blocking(move || put_in_place(&binary)).await.map_err(|_| fail("unzipFailed"))??;
+    tauri::async_runtime::spawn_blocking(move || put_in_place(&binary))
+        .await
+        .map_err(|_| fail("unzipFailed"))??;
     Ok(version)
 }
 
@@ -166,17 +207,45 @@ mod tests {
 
     #[test]
     fn the_zip_must_be_the_one_gowa_published() {
-        let asset = Asset { name: "whatsapp_9.6.0_linux_amd64.zip".into(), url: "https://github.com/x".into(), size: 3, digest: None };
+        let asset = Asset {
+            name: "whatsapp_9.6.0_linux_amd64.zip".into(),
+            url: "https://github.com/x".into(),
+            size: 3,
+            digest: None,
+        };
         let good = sha256(b"abc");
-        assert_eq!(good, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(verified(b"abc".to_vec(), &asset, &good), Ok(b"abc".to_vec()));
-        assert_eq!(verified(b"abd".to_vec(), &asset, &good), Err("badChecksum".into()));
-        assert_eq!(verified(b"abcd".to_vec(), &asset, &sha256(b"abcd")), Err("badChecksum".into()), "not the published size");
+        assert_eq!(
+            good,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            verified(b"abc".to_vec(), &asset, &good),
+            Ok(b"abc".to_vec())
+        );
+        assert_eq!(
+            verified(b"abd".to_vec(), &asset, &good),
+            Err("badChecksum".into())
+        );
+        assert_eq!(
+            verified(b"abcd".to_vec(), &asset, &sha256(b"abcd")),
+            Err("badChecksum".into()),
+            "not the published size"
+        );
     }
 
     #[test]
     fn the_binary_comes_out_of_a_real_zip_only() {
-        assert_eq!(binary_from(b"not a zip", "linux", "amd64"), Err("unzipFailed".into()));
-        assert!(!Step::Idle.busy() && Step::Verifying.busy() && !Step::Done { version: "1".into() }.busy());
+        assert_eq!(
+            binary_from(b"not a zip", "linux", "amd64"),
+            Err("unzipFailed".into())
+        );
+        assert!(
+            !Step::Idle.busy()
+                && Step::Verifying.busy()
+                && !Step::Done {
+                    version: "1".into()
+                }
+                .busy()
+        );
     }
 }

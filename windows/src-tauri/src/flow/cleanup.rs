@@ -30,23 +30,55 @@ pub fn ready(engine: SummaryEngine, settings: &Settings) -> bool {
     chat::summary_ready(settings, engine)
 }
 
-pub async fn clean(raw: &str, style: Style, app: Option<&str>, words: &[String], engine: SummaryEngine, settings: &Settings) -> String {
-    clean_with(raw, style, app, words, engine, ready(engine, settings), |system, user| async move {
-        if engine == SummaryEngine::Claude {
-            let timeout = if crate::claude::uses_relay() { RELAY_TIMEOUT } else { TIMEOUT };
-            crate::claude::complete(MODEL, &system, &user, 2048, timeout).await
-        } else {
-            match tokio::time::timeout(RELAY_TIMEOUT, chat::complete_summary(settings, engine, &system, &user, 2048, RELAY_TIMEOUT)).await {
-                Ok(reply) => reply,
-                Err(_) => Err(format!("no answer within {} s", RELAY_TIMEOUT.as_secs())),
+pub async fn clean(
+    raw: &str,
+    style: Style,
+    app: Option<&str>,
+    words: &[String],
+    engine: SummaryEngine,
+    settings: &Settings,
+) -> String {
+    clean_with(
+        raw,
+        style,
+        app,
+        words,
+        engine,
+        ready(engine, settings),
+        |system, user| async move {
+            if engine == SummaryEngine::Claude {
+                let timeout = if crate::claude::uses_relay() {
+                    RELAY_TIMEOUT
+                } else {
+                    TIMEOUT
+                };
+                crate::claude::complete(MODEL, &system, &user, 2048, timeout).await
+            } else {
+                match tokio::time::timeout(
+                    RELAY_TIMEOUT,
+                    chat::complete_summary(settings, engine, &system, &user, 2048, RELAY_TIMEOUT),
+                )
+                .await
+                {
+                    Ok(reply) => reply,
+                    Err(_) => Err(format!("no answer within {} s", RELAY_TIMEOUT.as_secs())),
+                }
             }
-        }
-    })
+        },
+    )
     .await
 }
 
 /// The clean-up with the engine call injected (`complete(system, user)`), so tests need no network.
-async fn clean_with<F, Fut>(raw: &str, style: Style, app: Option<&str>, words: &[String], engine: SummaryEngine, connected: bool, complete: F) -> String
+async fn clean_with<F, Fut>(
+    raw: &str,
+    style: Style,
+    app: Option<&str>,
+    words: &[String],
+    engine: SummaryEngine,
+    connected: bool,
+    complete: F,
+) -> String
 where
     F: FnOnce(String, String) -> Fut,
     Fut: std::future::Future<Output = Result<String, String>>,
@@ -55,7 +87,9 @@ where
         return raw.to_string();
     }
     if !connected {
-        crate::log::line(format!("flow: clean-up skipped: {engine:?} is not connected"));
+        crate::log::line(format!(
+            "flow: clean-up skipped: {engine:?} is not connected"
+        ));
         return raw.to_string();
     }
     let system = system(style, app, words);
@@ -72,7 +106,11 @@ fn wants_engine(raw: &str, style: Style, engine: SummaryEngine) -> bool {
 fn finish(reply: Result<String, String>, raw: &str) -> String {
     match reply {
         Ok(reply) => {
-            let cleaned = reply.replace("<dictation>", "").replace("</dictation>", "").trim().to_string();
+            let cleaned = reply
+                .replace("<dictation>", "")
+                .replace("</dictation>", "")
+                .trim()
+                .to_string();
             if plausible(&cleaned, raw) {
                 cleaned
             } else {
@@ -116,7 +154,10 @@ fn system(style: Style, app: Option<&str>, words: &[String]) -> String {
     }
     if !words.is_empty() {
         let list: Vec<&str> = words.iter().take(200).map(String::as_str).collect();
-        lines.push(format!("Spell these words exactly like this: {}.", list.join(", ")));
+        lines.push(format!(
+            "Spell these words exactly like this: {}.",
+            list.join(", ")
+        ));
     }
     lines.join("\n")
 }
@@ -127,10 +168,16 @@ mod tests {
 
     #[test]
     fn an_answer_instead_of_a_clean_up_is_not_used() {
-        assert!(plausible("On se voit à 4 h.", "euh on se voit à 3 h non à 4 h"));
+        assert!(plausible(
+            "On se voit à 4 h.",
+            "euh on se voit à 3 h non à 4 h"
+        ));
         assert!(!plausible("", "un deux trois"));
         assert!(!plausible(&"mot ".repeat(40), "un deux trois quatre"));
-        assert!(!plausible("ok", "un deux trois quatre cinq six sept huit neuf dix"));
+        assert!(!plausible(
+            "ok",
+            "un deux trois quatre cinq six sept huit neuf dix"
+        ));
     }
 
     #[test]
@@ -140,7 +187,11 @@ mod tests {
         assert!(wants_engine(long, Style::Polished, SummaryEngine::Claude));
         assert!(!wants_engine(long, Style::Verbatim, SummaryEngine::Claude));
         assert!(!wants_engine(long, Style::Natural, SummaryEngine::Off));
-        assert!(!wants_engine("deux trois", Style::Natural, SummaryEngine::Gemini));
+        assert!(!wants_engine(
+            "deux trois",
+            Style::Natural,
+            SummaryEngine::Gemini
+        ));
     }
 
     #[test]
@@ -148,8 +199,20 @@ mod tests {
         let raw = "un deux trois quatre";
         assert_eq!(finish(Err("no answer within 10 s".into()), raw), raw);
         assert_eq!(finish(Ok(String::new()), raw), raw);
-        assert_eq!(finish(Ok("Un deux trois quatre cinq six sept huit neuf dix onze douze treize".into()), raw), raw);
-        assert_eq!(finish(Ok("<dictation>Un deux trois quatre.</dictation>".into()), raw), "Un deux trois quatre.");
+        assert_eq!(
+            finish(
+                Ok("Un deux trois quatre cinq six sept huit neuf dix onze douze treize".into()),
+                raw
+            ),
+            raw
+        );
+        assert_eq!(
+            finish(
+                Ok("<dictation>Un deux trois quatre.</dictation>".into()),
+                raw
+            ),
+            "Un deux trois quatre."
+        );
     }
 
     #[test]
@@ -162,14 +225,32 @@ mod tests {
     }
 
     const RAW: &str = "euh on se voit à 3 h non à 4 h";
-    const ALL: [SummaryEngine; 4] = [SummaryEngine::Claude, SummaryEngine::ChatGpt, SummaryEngine::Gemini, SummaryEngine::Chat];
+    const ALL: [SummaryEngine; 4] = [
+        SummaryEngine::Claude,
+        SummaryEngine::ChatGpt,
+        SummaryEngine::Gemini,
+        SummaryEngine::Chat,
+    ];
 
-    fn run(style: Style, engine: SummaryEngine, connected: bool, reply: Result<String, String>) -> (String, Vec<(String, String)>) {
+    fn run(
+        style: Style,
+        engine: SummaryEngine,
+        connected: bool,
+        reply: Result<String, String>,
+    ) -> (String, Vec<(String, String)>) {
         let calls = std::sync::Mutex::new(Vec::new());
-        let out = tauri::async_runtime::block_on(clean_with(RAW, style, Some("Outlook"), &[], engine, connected, |system, user| {
-            calls.lock().unwrap().push((system, user));
-            async move { reply }
-        }));
+        let out = tauri::async_runtime::block_on(clean_with(
+            RAW,
+            style,
+            Some("Outlook"),
+            &[],
+            engine,
+            connected,
+            |system, user| {
+                calls.lock().unwrap().push((system, user));
+                async move { reply }
+            },
+        ));
         (out, calls.into_inner().unwrap())
     }
 
@@ -187,7 +268,12 @@ mod tests {
     #[test]
     fn a_disconnected_engine_pastes_the_words_without_calling_it() {
         for engine in ALL {
-            let (out, calls) = run(Style::Natural, engine, false, Ok("On se voit à 4 h.".into()));
+            let (out, calls) = run(
+                Style::Natural,
+                engine,
+                false,
+                Ok("On se voit à 4 h.".into()),
+            );
             assert_eq!(out, RAW, "{engine:?}");
             assert!(calls.is_empty(), "{engine:?}");
         }
@@ -207,11 +293,21 @@ mod tests {
     #[test]
     fn as_said_never_calls_an_engine() {
         for engine in ALL {
-            let (out, calls) = run(Style::Verbatim, engine, true, Ok("On se voit à 4 h.".into()));
+            let (out, calls) = run(
+                Style::Verbatim,
+                engine,
+                true,
+                Ok("On se voit à 4 h.".into()),
+            );
             assert_eq!(out, RAW, "{engine:?}");
             assert!(calls.is_empty(), "{engine:?}");
         }
-        let (out, calls) = run(Style::Natural, SummaryEngine::Off, true, Ok("On se voit à 4 h.".into()));
+        let (out, calls) = run(
+            Style::Natural,
+            SummaryEngine::Off,
+            true,
+            Ok("On se voit à 4 h.".into()),
+        );
         assert_eq!((out.as_str(), calls.len()), (RAW, 0));
     }
 }

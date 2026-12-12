@@ -67,7 +67,16 @@ struct Rt {
 }
 
 static RT: LazyLock<Mutex<Rt>> = LazyLock::new(|| {
-    Mutex::new(Rt { prefs: Prefs::default(), core: Core::default(), sent: SentIds::default(), since_ms: 0, seen: VecDeque::new(), hourly: VecDeque::new(), busy: false, route_missing: false })
+    Mutex::new(Rt {
+        prefs: Prefs::default(),
+        core: Core::default(),
+        sent: SentIds::default(),
+        since_ms: 0,
+        seen: VecDeque::new(),
+        hourly: VecDeque::new(),
+        busy: false,
+        route_missing: false,
+    })
 });
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -96,7 +105,10 @@ fn save_prefs(prefs: &Prefs) {
 /// O Lumen abre: lê a escolha do dono e começa a olhar o chat só dali para a frente.
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
-    let prefs = std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok()).unwrap_or_default();
+    let prefs = std::fs::read(prefs_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
+        .unwrap_or_default();
     let mut s = rt();
     s.prefs = prefs;
     s.since_ms = now_ms();
@@ -117,7 +129,10 @@ pub fn framed(body: &str) -> String {
 
 /// O teto por hora: puro, para o teste andar o relógio.
 pub fn allow_send(hourly: &mut VecDeque<i64>, now: i64) -> bool {
-    while hourly.front().is_some_and(|t| now.saturating_sub(*t) >= HOUR_MS) {
+    while hourly
+        .front()
+        .is_some_and(|t| now.saturating_sub(*t) >= HOUR_MS)
+    {
         hourly.pop_front();
     }
     if hourly.len() >= MAX_PER_HOUR {
@@ -136,7 +151,9 @@ async fn send(body: &str) -> bool {
     if !enabled() {
         return false;
     }
-    let Some((provider, me)) = pessoal::own_channel() else { return false };
+    let Some((provider, me)) = pessoal::own_channel() else {
+        return false;
+    };
     if !allow_send(&mut rt().hourly, now_ms()) {
         crate::log::line("chat-proprio: teto por hora, nada enviado");
         return false;
@@ -191,13 +208,22 @@ fn risk_word(risk: Risk) -> &'static str {
 }
 
 fn one_line(text: &str, max: usize) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
 }
 
 /// Quantos caracteres do resumo do pedido vão ao chat. O `delegar_codigo` (J11.5) mostra o projeto e o
 /// texto inteiro do pedido antes do "1": o dono não pode aprovar um texto cortado.
 fn summary_cap(tool: &str) -> usize {
-    if tool == crate::delegar::ID { 700 } else { 160 }
+    if tool == crate::delegar::ID {
+        700
+    } else {
+        160
+    }
 }
 
 /// Um pedido de ferramenta do Mochi abriu na ilha: abre o ticket e manda o cartão ao chat.
@@ -205,21 +231,44 @@ pub fn on_request(request_id: &str, payload: &Value) {
     if !enabled() {
         return;
     }
-    let risk = Risk::of(payload.get("mochi_risk").and_then(Value::as_str).unwrap_or(""));
-    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("");
-    let summary = one_line(payload.get("mochi_summary").and_then(Value::as_str).unwrap_or(""), summary_cap(tool));
+    let risk = Risk::of(
+        payload
+            .get("mochi_risk")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let tool = payload
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let summary = one_line(
+        payload
+            .get("mochi_summary")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        summary_cap(tool),
+    );
     let (code, alone) = {
         let mut s = rt();
-        let Some(code) = s.core.tickets.open(request_id, risk, now_ms()) else { return };
+        let Some(code) = s.core.tickets.open(request_id, risk, now_ms()) else {
+            return;
+        };
         (code, s.core.tickets.len() == 1)
     };
     let how = match (risk, alone) {
-        (Risk::High, true) => "Responda 1 e depois o PIN de 4 dígitos para permitir, ou 2 para negar.".to_string(),
-        (Risk::High, false) => format!("Responda 1{code} e depois o PIN para permitir, ou 2{code} para negar."),
+        (Risk::High, true) => {
+            "Responda 1 e depois o PIN de 4 dígitos para permitir, ou 2 para negar.".to_string()
+        }
+        (Risk::High, false) => {
+            format!("Responda 1{code} e depois o PIN para permitir, ou 2{code} para negar.")
+        }
         (_, true) => "Responda 1 para permitir ou 2 para negar.".to_string(),
         (_, false) => format!("Responda 1{code} para permitir ou 2{code} para negar."),
     };
-    spawn_send(format!("Pedido {code}: {summary}. Risco {}. {how}", risk_word(risk)));
+    spawn_send(format!(
+        "Pedido {code}: {summary}. Risco {}. {how}",
+        risk_word(risk)
+    ));
 }
 
 /// O pedido fechou (clique na ilha, prazo ou cancelamento): o ticket sai e "1" não vale mais.
@@ -231,7 +280,10 @@ pub fn on_closed(request_id: &str) {
 
 /// O laço de ferramentas parou para perguntar ao dono: registra a pergunta e a manda ao chat.
 pub fn question_set(text: &str, options: &[String]) {
-    rt().core.question = Some(Asked { asked_ms: now_ms(), options: options.to_vec() });
+    rt().core.question = Some(Asked {
+        asked_ms: now_ms(),
+        options: options.to_vec(),
+    });
     if !enabled() {
         return;
     }
@@ -273,7 +325,9 @@ pub async fn after_cycle(provider: Arc<Provider>, me: String) {
 
 async fn poll(provider: &Provider, me: &str) -> Result<(), WaError> {
     let since = rt().since_ms;
-    let messages = provider.bridge_messages(me, 30, Some(since), Some(me)).await?;
+    let messages = provider
+        .bridge_messages(me, 30, Some(since), Some(me))
+        .await?;
     let mut inputs = Vec::new();
     {
         let mut s = rt();
@@ -317,7 +371,9 @@ async fn run_actions(actions: Vec<Action>) {
                 send(&text).await;
             }
             Action::Decide { request_id, allow } => {
-                let done = APP.get().is_some_and(|app| crate::pipe::answer(app, &request_id, if allow { "allow" } else { "deny" }));
+                let done = APP.get().is_some_and(|app| {
+                    crate::pipe::answer(app, &request_id, if allow { "allow" } else { "deny" })
+                });
                 crate::log::line(match (done, allow) {
                     (false, _) => "chat-proprio: pedido já resolvido",
                     (true, true) => "chat-proprio: pedido permitido",
@@ -329,11 +385,13 @@ async fn run_actions(actions: Vec<Action>) {
                 }
             }
             Action::Waiting => {
-                let text = pessoal::with_store(|store| waiting_text(store, now_ms())).unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
+                let text = pessoal::with_store(|store| waiting_text(store, now_ms()))
+                    .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
             Action::Summarize(name) => {
-                let text = pessoal::with_store(|store| summary_text(store, &name)).unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
+                let text = pessoal::with_store(|store| summary_text(store, &name))
+                    .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
             // Uma rotina pode esperar cliques por minutos: roda à parte, sem parar a leitura do chat.
@@ -387,7 +445,10 @@ pub fn waiting_text(store: &Store, now: i64) -> String {
     let mut rows: Vec<(i64, String)> = store
         .chat_ids()
         .into_iter()
-        .filter(|c| kanban::column_of(store, c) == Some(Column::NeedsYou) && resposta::effective(store, c) == Effective::Needs)
+        .filter(|c| {
+            kanban::column_of(store, c) == Some(Column::NeedsYou)
+                && resposta::effective(store, c) == Effective::Needs
+        })
         .filter_map(|c| Some((store.chat(&c)?.messages.last()?.ts, chat_name(store, &c))))
         .collect();
     if rows.is_empty() {
@@ -409,22 +470,43 @@ pub fn waiting_text(store: &Store, now: i64) -> String {
 /// "resume a conversa com X": o resumo que o quadro já tem, sem chamar o modelo.
 pub fn summary_text(store: &Store, query: &str) -> String {
     let query = fold(query);
-    let hits: Vec<String> = store.chat_ids().into_iter().filter(|c| fold(&chat_name(store, c)).contains(&query)).collect();
+    let hits: Vec<String> = store
+        .chat_ids()
+        .into_iter()
+        .filter(|c| fold(&chat_name(store, c)).contains(&query))
+        .collect();
     match hits.as_slice() {
         [] => "Não achei conversa com esse nome.".into(),
         [chat] => match resposta::get(store, KIND_SUMMARY, chat) {
             Some(item) => {
                 let text: String = citacao::parts(&item.text)
                     .into_iter()
-                    .filter_map(|p| if let citacao::Part::Text(t) = p { Some(t) } else { None })
+                    .filter_map(|p| {
+                        if let citacao::Part::Text(t) = p {
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    })
                     .collect();
-                format!("{}: {}", one_line(&chat_name(store, chat), 40), one_line(&text, 900))
+                format!(
+                    "{}: {}",
+                    one_line(&chat_name(store, chat), 40),
+                    one_line(&text, 900)
+                )
             }
             None => "Essa conversa ainda não tem resumo pronto.".into(),
         },
         many => {
-            let names: Vec<String> = many.iter().take(5).map(|c| one_line(&chat_name(store, c), 40)).collect();
-            format!("Achei mais de uma: {}. Diga o nome completo.", names.join(", "))
+            let names: Vec<String> = many
+                .iter()
+                .take(5)
+                .map(|c| one_line(&chat_name(store, c), 40))
+                .collect();
+            format!(
+                "Achei mais de uma: {}. Diga o nome completo.",
+                names.join(", ")
+            )
         }
     }
 }
@@ -444,13 +526,23 @@ pub struct ChatProprioView {
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 fn view() -> ChatProprioView {
     let vault = pin::CredVault;
     let s = rt();
-    ChatProprioView { enabled: s.prefs.enabled, has_pin: pin::has_pin(&vault), locked: pin::is_locked(&vault), link_ready: pessoal::own_channel().is_some(), route_missing: s.route_missing }
+    ChatProprioView {
+        enabled: s.prefs.enabled,
+        has_pin: pin::has_pin(&vault),
+        locked: pin::is_locked(&vault),
+        link_ready: pessoal::own_channel().is_some(),
+        route_missing: s.route_missing,
+    }
 }
 
 #[tauri::command]
@@ -460,7 +552,10 @@ pub fn chat_proprio_settings(window: WebviewWindow) -> Result<ChatProprioView, S
 }
 
 #[tauri::command]
-pub fn chat_proprio_set_enabled(window: WebviewWindow, enabled: bool) -> Result<ChatProprioView, String> {
+pub fn chat_proprio_set_enabled(
+    window: WebviewWindow,
+    enabled: bool,
+) -> Result<ChatProprioView, String> {
     only_hub(&window)?;
     {
         let mut s = rt();
@@ -478,7 +573,10 @@ pub fn chat_proprio_set_enabled(window: WebviewWindow, enabled: bool) -> Result<
 
 /// Cria ou troca o PIN. Só daqui (Ajustes do PC); o WhatsApp nunca cria nem troca PIN.
 #[tauri::command]
-pub fn chat_proprio_set_pin(window: WebviewWindow, pin_text: String) -> Result<ChatProprioView, String> {
+pub fn chat_proprio_set_pin(
+    window: WebviewWindow,
+    pin_text: String,
+) -> Result<ChatProprioView, String> {
     only_hub(&window)?;
     let mut vault = pin::CredVault;
     pin::set(&mut vault, &pin_text, pin::ITERATIONS)?;
@@ -512,7 +610,9 @@ mod tests {
     #[test]
     fn every_message_carries_the_fixed_marker() {
         assert!(framed("oi").starts_with("◆ Lumen: "));
-        assert!(framed(&"x".repeat(5000)).chars().count() <= MAX_BODY_CHARS + MARK.chars().count() + 2);
+        assert!(
+            framed(&"x".repeat(5000)).chars().count() <= MAX_BODY_CHARS + MARK.chars().count() + 2
+        );
     }
 
     #[test]
@@ -528,14 +628,20 @@ mod tests {
     #[test]
     fn missing_route_is_recognised_from_the_bridge_answer() {
         assert!(route_missing_error(&WaError::Refused("HTTP 404".into())));
-        assert!(route_missing_error(&WaError::Refused("self-send is not enabled on this instance".into())));
+        assert!(route_missing_error(&WaError::Refused(
+            "self-send is not enabled on this instance".into()
+        )));
         assert!(!route_missing_error(&WaError::Unreachable));
     }
 
     fn fresh_store() -> Store {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!("lumen-chat-proprio-{}-{}.lumen", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let path = std::env::temp_dir().join(format!(
+            "lumen-chat-proprio-{}-{}.lumen",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_file(&path);
         Store::open(&path, [5u8; 32]).unwrap()
     }
@@ -545,7 +651,15 @@ mod tests {
         let msgs: Vec<StoredMessage> = texts
             .iter()
             .enumerate()
-            .map(|(i, (t, from_me))| StoredMessage { id: format!("m{i}"), sender: chat.into(), sender_name: name.into(), text: (*t).into(), ts: 1_000 + i as i64, from_me: *from_me, media: String::new() })
+            .map(|(i, (t, from_me))| StoredMessage {
+                id: format!("m{i}"),
+                sender: chat.into(),
+                sender_name: name.into(),
+                text: (*t).into(),
+                ts: 1_000 + i as i64,
+                from_me: *from_me,
+                media: String::new(),
+            })
             .collect();
         store.upsert(chat, name, msgs);
         store
@@ -554,30 +668,77 @@ mod tests {
     #[test]
     fn summary_lookup_never_calls_a_model_and_handles_misses() {
         let chat = "5500000000001@s.whatsapp.net";
-        let mut store = store_with(chat, "Maria Silva", &[("Pode me mandar o contrato?", false)]);
-        assert_eq!(summary_text(&store, "joao"), "Não achei conversa com esse nome.");
-        assert_eq!(summary_text(&store, "maria"), "Essa conversa ainda não tem resumo pronto.");
-        resposta::put(&mut store, KIND_SUMMARY, chat, "Quer o contrato até sexta.".into(), 5);
-        assert_eq!(summary_text(&store, "MARIA"), "Maria Silva: Quer o contrato até sexta.");
+        let mut store = store_with(
+            chat,
+            "Maria Silva",
+            &[("Pode me mandar o contrato?", false)],
+        );
+        assert_eq!(
+            summary_text(&store, "joao"),
+            "Não achei conversa com esse nome."
+        );
+        assert_eq!(
+            summary_text(&store, "maria"),
+            "Essa conversa ainda não tem resumo pronto."
+        );
+        resposta::put(
+            &mut store,
+            KIND_SUMMARY,
+            chat,
+            "Quer o contrato até sexta.".into(),
+            5,
+        );
+        assert_eq!(
+            summary_text(&store, "MARIA"),
+            "Maria Silva: Quer o contrato até sexta."
+        );
     }
 
     #[test]
     fn two_people_with_the_same_name_ask_for_the_full_name() {
-        let mut store = store_with("5500000000001@s.whatsapp.net", "Ana Costa", &[("oi", false)]);
-        store.upsert("5500000000002@s.whatsapp.net", "Ana Lima", vec![StoredMessage { id: "x".into(), sender: "5500000000002@s.whatsapp.net".into(), sender_name: "Ana Lima".into(), text: "oi".into(), ts: 5, from_me: false, media: String::new() }]);
+        let mut store = store_with(
+            "5500000000001@s.whatsapp.net",
+            "Ana Costa",
+            &[("oi", false)],
+        );
+        store.upsert(
+            "5500000000002@s.whatsapp.net",
+            "Ana Lima",
+            vec![StoredMessage {
+                id: "x".into(),
+                sender: "5500000000002@s.whatsapp.net".into(),
+                sender_name: "Ana Lima".into(),
+                text: "oi".into(),
+                ts: 5,
+                from_me: false,
+                media: String::new(),
+            }],
+        );
         let out = summary_text(&store, "ana");
-        assert!(out.starts_with("Achei mais de uma:") && out.contains("Ana Costa") && out.contains("Ana Lima"), "{out}");
+        assert!(
+            out.starts_with("Achei mais de uma:")
+                && out.contains("Ana Costa")
+                && out.contains("Ana Lima"),
+            "{out}"
+        );
     }
 
     #[test]
     fn waiting_list_has_names_and_hours_but_no_message_text() {
         let chat = "5500000000001@s.whatsapp.net";
-        let store = store_with(chat, "Maria Silva", &[("Texto secreto da mensagem?", false)]);
+        let store = store_with(
+            chat,
+            "Maria Silva",
+            &[("Texto secreto da mensagem?", false)],
+        );
         let out = waiting_text(&store, 1_000 + 3 * HOUR_MS);
         assert!(out.contains("Maria Silva") && out.contains("3 h"), "{out}");
         assert!(!out.contains("secreto"));
         let empty = fresh_store();
-        assert_eq!(waiting_text(&empty, 0), "Nada esperando resposta sua agora.");
+        assert_eq!(
+            waiting_text(&empty, 0),
+            "Nada esperando resposta sua agora."
+        );
     }
 
     #[test]
@@ -586,28 +747,49 @@ mod tests {
         assert_eq!(summary_cap("tarefas_concluir"), 160);
         let pedido = "x".repeat(crate::delegar::MAX_PEDIDO);
         let resumo = format!("Abrir Claude Code no projeto \"api\" com o pedido: \"{pedido}\"");
-        assert!(one_line(&resumo, summary_cap(crate::delegar::ID)).ends_with(&format!("{pedido}\"")));
-        assert!(!one_line(&resumo, summary_cap("tarefas_concluir")).ends_with(&format!("{pedido}\"")));
+        assert!(
+            one_line(&resumo, summary_cap(crate::delegar::ID)).ends_with(&format!("{pedido}\""))
+        );
+        assert!(
+            !one_line(&resumo, summary_cap("tarefas_concluir")).ends_with(&format!("{pedido}\""))
+        );
     }
 
     #[test]
     fn the_log_gets_fixed_words_only_never_text_or_a_pin() {
         // Toda chamada ao log deste módulo é um literal sem `{}`: nenhum texto de conversa, pedido ou PIN entra.
         let marker = concat!("log", "::line(");
-        for (name, source) in [("mod.rs", include_str!("mod.rs")), ("nucleo.rs", include_str!("nucleo.rs")), ("comando.rs", include_str!("comando.rs")), ("pedido.rs", include_str!("pedido.rs"))] {
+        for (name, source) in [
+            ("mod.rs", include_str!("mod.rs")),
+            ("nucleo.rs", include_str!("nucleo.rs")),
+            ("comando.rs", include_str!("comando.rs")),
+            ("pedido.rs", include_str!("pedido.rs")),
+        ] {
             let code = source.split("#[cfg(test)]").next().unwrap_or("");
             for (i, _) in code.match_indices(marker) {
                 let call = &code[i + marker.len()..];
                 let call = &call[..call.find(");").unwrap_or(call.len())];
                 // Só literais fixos (pode haver um `match` entre eles), nunca `format!` nem `{}` num literal.
-                assert!(!call.contains("format!"), "{name}: log com texto variável: {call}");
+                assert!(
+                    !call.contains("format!"),
+                    "{name}: log com texto variável: {call}"
+                );
                 for (k, literal) in call.split('"').enumerate() {
-                    assert!(k % 2 == 0 || !literal.contains('{'), "{name}: log com texto variável: {call}");
+                    assert!(
+                        k % 2 == 0 || !literal.contains('{'),
+                        "{name}: log com texto variável: {call}"
+                    );
                 }
             }
         }
         // O PIN não tem log nenhum: nem de contagem.
-        let pin_code = include_str!("pin.rs").split("#[cfg(test)]").next().unwrap_or("");
-        assert!(!pin_code.contains(concat!("log", "::")), "pin.rs não escreve em log");
+        let pin_code = include_str!("pin.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or("");
+        assert!(
+            !pin_code.contains(concat!("log", "::")),
+            "pin.rs não escreve em log"
+        );
     }
 }

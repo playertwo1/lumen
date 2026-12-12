@@ -44,7 +44,12 @@ struct Runtime {
     doser: Doser,
 }
 
-static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| Mutex::new(Runtime { state: estado::load_from(&estado::dir()), doser: Doser::default() }));
+static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
+    Mutex::new(Runtime {
+        state: estado::load_from(&estado::dir()),
+        doser: Doser::default(),
+    })
+});
 
 /// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois este estado.
 fn runtime() -> MutexGuard<'static, Runtime> {
@@ -59,11 +64,22 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
 pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
-    runtime().state.promises.iter().filter(|p| matches!(p.state, PState::Open | PState::Reminded) && chat_ids.contains(&p.chat_id)).count()
+    runtime()
+        .state
+        .promises
+        .iter()
+        .filter(|p| {
+            matches!(p.state, PState::Open | PState::Reminded) && chat_ids.contains(&p.chat_id)
+        })
+        .count()
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 fn persist(state: &State) {
@@ -85,7 +101,12 @@ pub fn after_cycle(app: &AppHandle) {
     let released = crate::whatsapp::pessoal::with_store(|store| {
         let mut rt = runtime();
         let Runtime { state, doser } = &mut *rt;
-        let env = Env { now_ms: now, zone: ZONE, quota, proposals: proposals.as_deref() };
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota,
+            proposals: proposals.as_deref(),
+        };
         let out = motor::tick(store, state, doser, &env);
         if out.changed {
             persist(state);
@@ -108,7 +129,9 @@ struct IslandNotice {
 fn deliver(app: &AppHandle, out: &Released) {
     let waiting = out.urgent.len();
     let others = out.group.len();
-    crate::log::line(format!("proativo: avisos urgentes={waiting} grupo={others}"));
+    crate::log::line(format!(
+        "proativo: avisos urgentes={waiting} grupo={others}"
+    ));
     let _ = app.emit_to("island", "proativo-aviso", IslandNotice { waiting, others });
     let _ = app.emit("proativo-changed", ());
     // J7.2: o mesmo aviso, na mesma dose, no chat "Mensagem para você mesmo" (se o dono ligou).
@@ -126,10 +149,24 @@ pub fn toast_text(waiting: usize, others: usize) -> (String, String) {
     let first = match waiting {
         0 => String::new(),
         1 => t("A conversation is waiting for your reply."),
-        n => tf("{n} conversations are waiting for your reply.", &[("n", &n.to_string())]),
+        n => tf(
+            "{n} conversations are waiting for your reply.",
+            &[("n", &n.to_string())],
+        ),
     };
-    let second = if others > 0 { tf("{n} new notices: promises and suggestions.", &[("n", &others.to_string())]) } else { String::new() };
-    let body = [first, second].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let second = if others > 0 {
+        tf(
+            "{n} new notices: promises and suggestions.",
+            &[("n", &others.to_string())],
+        )
+    } else {
+        String::new()
+    };
+    let body = [first, second]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     (title, body)
 }
 
@@ -205,26 +242,52 @@ struct Located<'a> {
 }
 
 fn locate<'a>(store: &'a Store, chat_id: &str) -> Option<Located<'a>> {
-    store.chat_ids().into_iter().find(|c| kanban::card_id(c) == chat_id).and_then(|chat| {
-        let copy = store.chat(&chat)?;
-        let name = if copy.name.trim().is_empty() { crate::whatsapp::model::display_number(&chat) } else { copy.name.clone() };
-        Some(Located { name, copy, chat })
-    })
+    store
+        .chat_ids()
+        .into_iter()
+        .find(|c| kanban::card_id(c) == chat_id)
+        .and_then(|chat| {
+            let copy = store.chat(&chat)?;
+            let name = if copy.name.trim().is_empty() {
+                crate::whatsapp::model::display_number(&chat)
+            } else {
+                copy.name.clone()
+            };
+            Some(Located { name, copy, chat })
+        })
 }
 
 fn promise_view(store: &Store, p: &estado::Promise) -> PromiseView {
     let (name, said, context) = match locate(store, &p.chat_id) {
         Some(loc) => {
             let at = loc.copy.messages.iter().position(|m| m.id == p.msg_id);
-            let said = at.map(|i| excerpt(&loc.copy.messages[i].text)).unwrap_or_default();
+            let said = at
+                .map(|i| excerpt(&loc.copy.messages[i].text))
+                .unwrap_or_default();
             let context = at
-                .map(|i| loc.copy.messages[i.saturating_sub(2)..i].iter().map(|m| Message { who: if m.from_me { "me" } else { "them" }, text: excerpt(&m.text) }).collect())
+                .map(|i| {
+                    loc.copy.messages[i.saturating_sub(2)..i]
+                        .iter()
+                        .map(|m| Message {
+                            who: if m.from_me { "me" } else { "them" },
+                            text: excerpt(&m.text),
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             (loc.name, said, context)
         }
         None => (String::new(), String::new(), Vec::new()),
     };
-    PromiseView { id: p.id.clone(), name, date: p.date.clone(), why: p.why.clone(), state: p.state, said, context }
+    PromiseView {
+        id: p.id.clone(),
+        name,
+        date: p.date.clone(),
+        why: p.why.clone(),
+        state: p.state,
+        said,
+        context,
+    }
 }
 
 fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
@@ -236,7 +299,12 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
     match a.kind {
         Kind::Waiting => {
             if let Some(l) = &loc {
-                text = l.copy.messages.last().map(|m| excerpt(&m.text)).unwrap_or_default();
+                text = l
+                    .copy
+                    .messages
+                    .last()
+                    .map(|m| excerpt(&m.text))
+                    .unwrap_or_default();
                 has_draft = resposta::live_draft(store, &l.chat, now).is_some();
             }
         }
@@ -244,36 +312,83 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
             if let Some(p) = state.promises.iter().find(|p| p.id == a.ref_id) {
                 let v = promise_view(store, p);
                 text = v.said;
-                return AvisoView { id: a.key.clone(), kind: a.kind, sub, at_ms: a.at_ms, name: v.name, text, has_draft, promise_id: p.id.clone() };
+                return AvisoView {
+                    id: a.key.clone(),
+                    kind: a.kind,
+                    sub,
+                    at_ms: a.at_ms,
+                    name: v.name,
+                    text,
+                    has_draft,
+                    promise_id: p.id.clone(),
+                };
             }
         }
         Kind::Suggestion if a.key.starts_with("sug:agenda:") => sub = "agenda",
         Kind::Suggestion => {
             sub = "rotina";
             if let Some(l) = &loc {
-                text = l.copy.messages.iter().find(|m| m.id == a.ref_id).map(|m| excerpt(&m.text)).unwrap_or_default();
+                text = l
+                    .copy
+                    .messages
+                    .iter()
+                    .find(|m| m.id == a.ref_id)
+                    .map(|m| excerpt(&m.text))
+                    .unwrap_or_default();
             }
         }
         Kind::Quota => {}
     }
-    AvisoView { id: a.key.clone(), kind: a.kind, sub, at_ms: a.at_ms, name, text, has_draft, promise_id: String::new() }
+    AvisoView {
+        id: a.key.clone(),
+        kind: a.kind,
+        sub,
+        at_ms: a.at_ms,
+        name,
+        text,
+        has_draft,
+        promise_id: String::new(),
+    }
 }
 
 /// A visão toda. Pura: o que entra é a cópia, o estado e o relógio.
 pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View {
-    let mut avisos: Vec<AvisoView> = state.avisos.iter().filter(|a| a.state == AState::New).map(|a| aviso_view(store, state, a, now)).collect();
+    let mut avisos: Vec<AvisoView> = state
+        .avisos
+        .iter()
+        .filter(|a| a.state == AState::New)
+        .map(|a| aviso_view(store, state, a, now))
+        .collect();
     avisos.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
-    let mut promises: Vec<PromiseView> = state.promises.iter().filter(|p| matches!(p.state, PState::Open | PState::Reminded)).map(|p| promise_view(store, p)).collect();
-    promises.sort_by(|a, b| (a.date.is_none(), a.date.clone()).cmp(&(b.date.is_none(), b.date.clone())));
+    let mut promises: Vec<PromiseView> = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .map(|p| promise_view(store, p))
+        .collect();
+    promises.sort_by(|a, b| {
+        (a.date.is_none(), a.date.clone()).cmp(&(b.date.is_none(), b.date.clone()))
+    });
     let names: HashMap<String, String> = store
         .chat_ids()
         .into_iter()
-        .filter_map(|c| {
-            let name = store.chat(&c).map(|x| x.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
-            Some((kanban::card_id(&c), name))
+        .map(|c| {
+            let name = store
+                .chat(&c)
+                .map(|x| x.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
+            (kanban::card_id(&c), name)
         })
         .collect();
-    let mut chats: Vec<ChatView> = names.into_iter().map(|(chat_id, name)| ChatView { hours: state.limit_hours(&chat_id), chat_id, name }).collect();
+    let mut chats: Vec<ChatView> = names
+        .into_iter()
+        .map(|(chat_id, name)| ChatView {
+            hours: state.limit_hours(&chat_id),
+            chat_id,
+            name,
+        })
+        .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
     let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
     View {
@@ -297,24 +412,25 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain)).unwrap_or_else(|| {
-        // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let quiet = {
-            let rt = runtime();
-            dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
-        };
-        View {
-            avisos: Vec::new(),
-            promises: Vec::new(),
-            chats: Vec::new(),
-            quiet_start: quiet.start_hour,
-            quiet_end: quiet.end_hour,
-            is_quiet: false,
-            default_hours: estado::DEFAULT_WAIT_H,
-            group_hours: dose::GROUP_MS / 3_600_000,
-            brain: "idle",
-        }
-    })
+    crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain))
+        .unwrap_or_else(|| {
+            // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
+            let quiet = {
+                let rt = runtime();
+                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+            };
+            View {
+                avisos: Vec::new(),
+                promises: Vec::new(),
+                chats: Vec::new(),
+                quiet_start: quiet.start_hour,
+                quiet_end: quiet.end_hour,
+                is_quiet: false,
+                default_hours: estado::DEFAULT_WAIT_H,
+                group_hours: dose::GROUP_MS / 3_600_000,
+                brain: "idle",
+            }
+        })
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -340,7 +456,11 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
     if window.label() != crate::island::WINDOW_LABEL {
         return Err("not from this window".into());
     }
-    Ok(motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE))
+    Ok(motor::is_quiet(
+        &runtime().state,
+        SystemClock.now_ms(),
+        ZONE,
+    ))
 }
 
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
@@ -348,7 +468,11 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
     only_hub(&window)?;
     change(|state| {
-        let aviso = state.avisos.iter_mut().find(|a| a.key == id).ok_or("aviso não encontrado")?;
+        let aviso = state
+            .avisos
+            .iter_mut()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
         Ok(())
     })
@@ -356,26 +480,44 @@ pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, Strin
 
 /// "Feita" ou "Dispensar" numa promessa.
 #[tauri::command]
-pub fn proativo_promise_close(window: WebviewWindow, id: String, done: bool) -> Result<View, String> {
+pub fn proativo_promise_close(
+    window: WebviewWindow,
+    id: String,
+    done: bool,
+) -> Result<View, String> {
     only_hub(&window)?;
     change(|state| {
         let promise = state.promise_mut(&id).ok_or("promessa não encontrada")?;
-        promise.state = if done { PState::Done } else { PState::Dismissed };
+        promise.state = if done {
+            PState::Done
+        } else {
+            PState::Dismissed
+        };
         Ok(())
     })
 }
 
 /// O dono preenche (ou corrige) a data de uma promessa. Só `aaaa-mm-dd`, de hoje em diante.
 #[tauri::command]
-pub fn proativo_promise_date(window: WebviewWindow, id: String, date: String) -> Result<View, String> {
+pub fn proativo_promise_date(
+    window: WebviewWindow,
+    id: String,
+    date: String,
+) -> Result<View, String> {
     only_hub(&window)?;
     let now = SystemClock.now_ms();
-    change(|state| motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from))
+    change(|state| {
+        motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from)
+    })
 }
 
 /// O limite de "conversa esperando" de uma conversa, em horas (1 a 72).
 #[tauri::command]
-pub fn proativo_set_limit(window: WebviewWindow, chat_id: String, hours: i64) -> Result<View, String> {
+pub fn proativo_set_limit(
+    window: WebviewWindow,
+    chat_id: String,
+    hours: i64,
+) -> Result<View, String> {
     only_hub(&window)?;
     change(|state| {
         if chat_id.is_empty() || chat_id.len() > 32 {
@@ -414,7 +556,15 @@ mod tests {
     const A: &str = "5500000000001@s.whatsapp.net";
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: String::new(), sender_name: String::new(), text: text.into(), ts, from_me, media: String::new() }
+        StoredMessage {
+            id: id.into(),
+            sender: String::new(),
+            sender_name: String::new(),
+            text: text.into(),
+            ts,
+            from_me,
+            media: String::new(),
+        }
     }
 
     fn store() -> Store {
@@ -429,10 +579,23 @@ mod tests {
         let clock = FakeClock::at(2026, 12, 2, 10, 0);
         let now = clock.now_ms();
         let mut store = store();
-        store.upsert(A, "Ana Sintetica", vec![msg("a1", false, "Consegue o contrato?", now - 120_000), msg("a2", false, "Preciso até sexta", now - 60_000), msg("a3", true, "te envio o contrato dia 11", now)]);
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![
+                msg("a1", false, "Consegue o contrato?", now - 120_000),
+                msg("a2", false, "Preciso até sexta", now - 60_000),
+                msg("a3", true, "te envio o contrato dia 11", now),
+            ],
+        );
         let mut state = State::default();
         let mut doser = Doser::default();
-        let env = Env { now_ms: now, zone: TZ, quota: Status::Ok, proposals: None };
+        let env = Env {
+            now_ms: now,
+            zone: TZ,
+            quota: Status::Ok,
+            proposals: None,
+        };
         motor::tick(&store, &mut state, &mut doser, &env);
         let view = build_view(&store, &state, now, Status::Ok);
         assert_eq!(view.promises.len(), 1);
@@ -440,7 +603,15 @@ mod tests {
         assert_eq!(view.promises[0].said, "te envio o contrato dia 11");
         assert_eq!(view.promises[0].context.len(), 2);
         assert_eq!(view.promises[0].context[0].who, "them");
-        assert_eq!((view.quiet_start, view.quiet_end, view.default_hours, view.group_hours), (22, 7, 4, 2));
+        assert_eq!(
+            (
+                view.quiet_start,
+                view.quiet_end,
+                view.default_hours,
+                view.group_hours
+            ),
+            (22, 7, 4, 2)
+        );
         assert_eq!(view.chats.len(), 1);
         assert_eq!(view.brain, "ok");
         // O estado em disco não leva o texto.
@@ -469,11 +640,25 @@ mod tests {
             ("sugestao", include_str!("sugestao.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
-            for banned in ["sleep(", "interval(", "thread::spawn", "spawn_blocking", "async_runtime::spawn", "set_interval", "Timer"] {
+            for banned in [
+                "sleep(",
+                "interval(",
+                "thread::spawn",
+                "spawn_blocking",
+                "async_runtime::spawn",
+                "set_interval",
+                "Timer",
+            ] {
                 assert!(!code.contains(banned), "{name}.rs usa {banned}");
             }
             for line in code.lines().filter(|l| l.contains("log::line")) {
-                assert!(!line.contains("text") && !line.contains("said") && !line.contains("name") && !line.contains("body"), "{name}.rs põe texto no log: {line}");
+                assert!(
+                    !line.contains("text")
+                        && !line.contains("said")
+                        && !line.contains("name")
+                        && !line.contains("body"),
+                    "{name}.rs põe texto no log: {line}"
+                );
             }
         }
         // Quem chama é o ciclo que já existia.

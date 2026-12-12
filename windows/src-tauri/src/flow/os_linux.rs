@@ -36,7 +36,9 @@ const XK_V: u32 = 0x0076;
 
 /// Whether this session is Wayland (where X11 sees only XWayland's windows).
 pub fn is_wayland() -> bool {
-    std::env::var("XDG_SESSION_TYPE").map(|v| v.eq_ignore_ascii_case("wayland")).unwrap_or(false)
+    std::env::var("XDG_SESSION_TYPE")
+        .map(|v| v.eq_ignore_ascii_case("wayland"))
+        .unwrap_or(false)
         || std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
@@ -51,8 +53,16 @@ impl Keymap {
     fn read(conn: &RustConnection) -> Option<Keymap> {
         let setup = conn.setup();
         let (min, max) = (setup.min_keycode, setup.max_keycode);
-        let reply = conn.get_keyboard_mapping(min, max - min + 1).ok()?.reply().ok()?;
-        Some(Keymap { min, per: reply.keysyms_per_keycode as usize, syms: reply.keysyms })
+        let reply = conn
+            .get_keyboard_mapping(min, max - min + 1)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(Keymap {
+            min,
+            per: reply.keysyms_per_keycode as usize,
+            syms: reply.keysyms,
+        })
     }
 
     fn syms(&self, keycode: u32) -> &[u32] {
@@ -65,11 +75,15 @@ impl Keymap {
     }
 
     fn keycode(&self, sym: u32) -> Option<u8> {
-        (0..self.syms.len() / self.per.max(1)).find(|&k| self.syms[k * self.per..(k + 1) * self.per].first() == Some(&sym)).map(|k| k as u8 + self.min)
+        (0..self.syms.len() / self.per.max(1))
+            .find(|&k| self.syms[k * self.per..(k + 1) * self.per].first() == Some(&sym))
+            .map(|k| k as u8 + self.min)
     }
 
     fn is_modifier(&self, keycode: u32) -> bool {
-        self.syms(keycode).iter().any(|&s| (0xffe1..=0xffee).contains(&s) || s == XK_ISO_LEVEL3_SHIFT || s == 0xff7e)
+        self.syms(keycode)
+            .iter()
+            .any(|&s| (0xffe1..=0xffee).contains(&s) || s == XK_ISO_LEVEL3_SHIFT || s == 0xff7e)
     }
 }
 
@@ -141,7 +155,11 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
     }
     let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let root = conn.setup().roots[screen].root;
-    let version = conn.xinput_xi_query_version(2, 0).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let version = conn
+        .xinput_xi_query_version(2, 0)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
     if version.major_version < 2 {
         return Err("XInput 2 is missing".into());
     }
@@ -149,7 +167,8 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
         deviceid: xinput::Device::ALL_MASTER.into(),
         mask: vec![xinput::XIEventMask::RAW_KEY_PRESS | xinput::XIEventMask::RAW_KEY_RELEASE],
     };
-    conn.xinput_xi_select_events(root, &[mask]).map_err(|e| e.to_string())?;
+    conn.xinput_xi_select_events(root, &[mask])
+        .map_err(|e| e.to_string())?;
     conn.flush().map_err(|e| e.to_string())?;
     let keymap = Keymap::read(&conn).ok_or("no keyboard map")?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -158,16 +177,33 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
         .name("coucou-flow-keys".into())
         .spawn(move || run(conn, keymap, members, tx, stop_thread))
         .map_err(|e| e.to_string())?;
-    Ok(KeyListener { stop, thread: Some(thread) })
+    Ok(KeyListener {
+        stop,
+        thread: Some(thread),
+    })
 }
 
-fn run(conn: RustConnection, keymap: Keymap, members: Vec<Vec<u32>>, tx: Sender<(KeyEvent, Instant)>, stop: Arc<AtomicBool>) {
+fn run(
+    conn: RustConnection,
+    keymap: Keymap,
+    members: Vec<Vec<u32>>,
+    tx: Sender<(KeyEvent, Instant)>,
+    stop: Arc<AtomicBool>,
+) {
     let fd = conn.stream().as_raw_fd();
-    let member = |code: u32| members.iter().position(|syms| syms.iter().any(|&s| keymap.has(code, s)));
+    let member = |code: u32| {
+        members
+            .iter()
+            .position(|syms| syms.iter().any(|&s| keymap.has(code, s)))
+    };
     let mut combo = Combo::new(members.len());
     while !stop.load(Ordering::Relaxed) {
         // Sleep in poll() until the server writes, waking now and then for `stop`.
-        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
         unsafe { libc::poll(&mut pfd, 1, 300) };
         loop {
             let event = match conn.poll_for_event() {
@@ -219,7 +255,19 @@ pub fn send_paste(shift: bool) -> Result<(), String> {
     let shift_code = keymap.keycode(XK_SHIFT_L).ok_or("no Shift key")?;
     let v = keymap.keycode(XK_V).ok_or("no V key")?;
     let press = |code: u8, down: bool| {
-        conn.xtest_fake_input(if down { xproto::KEY_PRESS_EVENT } else { xproto::KEY_RELEASE_EVENT }, code, 0, root, 0, 0, 0)
+        conn.xtest_fake_input(
+            if down {
+                xproto::KEY_PRESS_EVENT
+            } else {
+                xproto::KEY_RELEASE_EVENT
+            },
+            code,
+            0,
+            root,
+            0,
+            0,
+            0,
+        )
     };
     let mut seq = vec![(ctrl, true)];
     if shift {
@@ -238,13 +286,27 @@ pub fn send_paste(shift: bool) -> Result<(), String> {
 }
 
 fn atom(conn: &RustConnection, name: &str) -> Option<u32> {
-    Some(conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom)
+    Some(
+        conn.intern_atom(false, name.as_bytes())
+            .ok()?
+            .reply()
+            .ok()?
+            .atom,
+    )
 }
 
 /// WM_CLASS's class ("Slack", "gnome-terminal-server") → (id, name).
 fn class_of(conn: &RustConnection, window: u32) -> Option<(String, String)> {
-    let reply = conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
-    let parts: Vec<&[u8]> = reply.value.split(|&b| b == 0).filter(|p| !p.is_empty()).collect();
+    let reply = conn
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+        .ok()?
+        .reply()
+        .ok()?;
+    let parts: Vec<&[u8]> = reply
+        .value
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .collect();
     let class = String::from_utf8_lossy(parts.last()?).to_string();
     if class.is_empty() || class.eq_ignore_ascii_case("coucou") {
         return None;
@@ -265,7 +327,11 @@ pub fn foreground_app() -> Option<(String, String)> {
     let (conn, screen) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots[screen].root;
     let active = atom(&conn, "_NET_ACTIVE_WINDOW")?;
-    let reply = conn.get_property(false, root, active, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+    let reply = conn
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?;
     let window = reply.value32()?.next()?;
     if window == 0 {
         return None;
@@ -275,10 +341,17 @@ pub fn foreground_app() -> Option<(String, String)> {
 
 /// Apps with a window, for "Add an app" in Styles.
 pub fn running_apps() -> Vec<(String, String)> {
-    let Ok((conn, screen)) = x11rb::connect(None) else { return Vec::new() };
+    let Ok((conn, screen)) = x11rb::connect(None) else {
+        return Vec::new();
+    };
     let root = conn.setup().roots[screen].root;
-    let Some(list) = atom(&conn, "_NET_CLIENT_LIST") else { return Vec::new() };
-    let Ok(Ok(reply)) = conn.get_property(false, root, list, AtomEnum::WINDOW, 0, 1024).map(|c| c.reply()) else {
+    let Some(list) = atom(&conn, "_NET_CLIENT_LIST") else {
+        return Vec::new();
+    };
+    let Ok(Ok(reply)) = conn
+        .get_property(false, root, list, AtomEnum::WINDOW, 0, 1024)
+        .map(|c| c.reply())
+    else {
         return Vec::new();
     };
     let mut out: Vec<(String, String)> = Vec::new();
@@ -296,9 +369,30 @@ pub fn running_apps() -> Vec<(String, String)> {
 pub fn is_terminal(id: &str) -> bool {
     matches!(
         id,
-        "gnome-terminal-server" | "gnome-terminal" | "kgx" | "org.gnome.console" | "ptyxis" | "konsole" | "kitty"
-            | "alacritty" | "xterm" | "uxterm" | "terminator" | "tilix" | "org.wezfurlong.wezterm" | "wezterm"
-            | "foot" | "xfce4-terminal" | "mate-terminal" | "lxterminal" | "qterminal" | "blackbox"
-            | "com.raggesilver.blackbox" | "ghostty" | "com.mitchellh.ghostty" | "warp" | "terminal"
+        "gnome-terminal-server"
+            | "gnome-terminal"
+            | "kgx"
+            | "org.gnome.console"
+            | "ptyxis"
+            | "konsole"
+            | "kitty"
+            | "alacritty"
+            | "xterm"
+            | "uxterm"
+            | "terminator"
+            | "tilix"
+            | "org.wezfurlong.wezterm"
+            | "wezterm"
+            | "foot"
+            | "xfce4-terminal"
+            | "mate-terminal"
+            | "lxterminal"
+            | "qterminal"
+            | "blackbox"
+            | "com.raggesilver.blackbox"
+            | "ghostty"
+            | "com.mitchellh.ghostty"
+            | "warp"
+            | "terminal"
     )
 }

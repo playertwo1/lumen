@@ -65,7 +65,9 @@ pub const FENCE: &str = "```coucou-mail";
 
 /// The answer without its plan block, the plan, and why the block could not be read.
 pub fn extract(text: &str) -> (String, Option<Plan>, Option<String>) {
-    let Some(start) = text.find(FENCE) else { return (text.to_string(), None, None) };
+    let Some(start) = text.find(FENCE) else {
+        return (text.to_string(), None, None);
+    };
     let after = &text[start + FENCE.len()..];
     let end = after.find("```");
     let json = end.map_or(after, |e| &after[..e]);
@@ -85,8 +87,14 @@ pub fn extract(text: &str) -> (String, Option<Plan>, Option<String>) {
 
 fn int(v: Option<&Value>) -> Option<usize> {
     match v? {
-        Value::Number(n) => n.as_u64().map(|n| n as usize).or_else(|| n.as_f64().map(|f| f as usize)),
-        Value::String(s) => s.trim_matches(|c: char| c == '[' || c == ']' || c == ' ').parse().ok(),
+        Value::Number(n) => n
+            .as_u64()
+            .map(|n| n as usize)
+            .or_else(|| n.as_f64().map(|f| f as usize)),
+        Value::String(s) => s
+            .trim_matches(|c: char| c == '[' || c == ']' || c == ' ')
+            .parse()
+            .ok(),
         _ => None,
     }
 }
@@ -100,8 +108,17 @@ fn ints(v: Option<&Value>) -> Vec<usize> {
 
 fn strings(v: Option<&Value>) -> Vec<String> {
     match v {
-        Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
-        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).filter(|x| !x.is_empty()).map(String::from).collect(),
+        Some(Value::String(s)) => s
+            .split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -111,17 +128,31 @@ fn text(a: &Value, key: &str) -> String {
 }
 
 pub fn decode(json: &str) -> Result<Plan, String> {
-    let root: Value = serde_json::from_str(json.trim()).map_err(|_| "not a JSON object".to_string())?;
-    let list = root.get("actions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let root: Value =
+        serde_json::from_str(json.trim()).map_err(|_| "not a JSON object".to_string())?;
+    let list = root
+        .get("actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut steps = Vec::new();
     for (i, a) in list.iter().enumerate() {
         let index = i + 1;
-        let kind = a.get("type").and_then(Value::as_str).ok_or(format!("action {index} has no type"))?.to_lowercase();
+        let kind = a
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or(format!("action {index} has no type"))?
+            .to_lowercase();
         let need = |key: &str| -> Result<String, String> {
             let v = text(a, key);
-            if v.trim().is_empty() { Err(format!("action {index} ({kind}) needs \"{key}\"")) } else { Ok(v) }
+            if v.trim().is_empty() {
+                Err(format!("action {index} ({kind}) needs \"{key}\""))
+            } else {
+                Ok(v)
+            }
         };
-        let message = || int(a.get("message")).ok_or(format!("action {index} ({kind}) needs \"message\""));
+        let message =
+            || int(a.get("message")).ok_or(format!("action {index} ({kind}) needs \"message\""));
         let step = match kind.as_str() {
             "flag" | "important" | "junk" | "read" | "mark_read" | "move" => {
                 let messages = ints(a.get("messages").or_else(|| a.get("message")));
@@ -152,14 +183,23 @@ pub fn decode(json: &str) -> Result<Plan, String> {
                 })
             }
             "merge" | "mail_merge" => {
-                let recipients: Vec<Recipient> = a.get("recipients").and_then(Value::as_array).cloned().unwrap_or_default()
+                let recipients: Vec<Recipient> = a
+                    .get("recipients")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
                     .iter()
                     .filter_map(|r| {
                         let email = r.get("email")?.as_str()?.to_string();
                         (!email.is_empty()).then(|| Recipient {
                             email,
                             name: text(r, "name"),
-                            key: r.get("key").or_else(|| r.get("city")).and_then(Value::as_str).unwrap_or("").to_string(),
+                            key: r
+                                .get("key")
+                                .or_else(|| r.get("city"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
                         })
                     })
                     .collect();
@@ -168,9 +208,20 @@ pub fn decode(json: &str) -> Result<Plan, String> {
                 }
                 Step::Merge(Merge {
                     from_message: int(a.get("from_message").or_else(|| a.get("message"))),
-                    attachment: a.get("attachment").and_then(Value::as_str).map(String::from),
-                    split_pages: a.get("split_pages").and_then(Value::as_bool).unwrap_or(true),
-                    match_by_key: a.get("match").and_then(Value::as_str).unwrap_or("key").to_lowercase() != "order",
+                    attachment: a
+                        .get("attachment")
+                        .and_then(Value::as_str)
+                        .map(String::from),
+                    split_pages: a
+                        .get("split_pages")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                    match_by_key: a
+                        .get("match")
+                        .and_then(Value::as_str)
+                        .unwrap_or("key")
+                        .to_lowercase()
+                        != "order",
                     recipients,
                     subject: text(a, "subject"),
                     body: text(a, "body"),
@@ -185,7 +236,10 @@ pub fn decode(json: &str) -> Result<Plan, String> {
     if steps.is_empty() {
         return Err("no actions".into());
     }
-    Ok(Plan { summary: text(&root, "summary"), steps })
+    Ok(Plan {
+        summary: text(&root, "summary"),
+        steps,
+    })
 }
 
 // ── Mail merge ───────────────────────────────────────────────────────────────
@@ -206,7 +260,11 @@ pub fn assign(pages: &[String], recipients: &[Recipient], by_key: bool) -> Vec<A
         return recipients
             .iter()
             .enumerate()
-            .map(|(i, r)| Assignment { recipient: r.clone(), page: (i < pages.len()).then_some(i), ambiguous: false })
+            .map(|(i, r)| Assignment {
+                recipient: r.clone(),
+                page: (i < pages.len()).then_some(i),
+                ambiguous: false,
+            })
             .collect();
     }
     let mut taken = std::collections::HashSet::new();
@@ -215,14 +273,24 @@ pub fn assign(pages: &[String], recipients: &[Recipient], by_key: bool) -> Vec<A
         .map(|r| {
             let key = r.key.trim();
             if key.is_empty() {
-                return Assignment { recipient: r.clone(), page: None, ambiguous: false };
+                return Assignment {
+                    recipient: r.clone(),
+                    page: None,
+                    ambiguous: false,
+                };
             }
-            let hits: Vec<usize> = (0..pages.len()).filter(|&p| contains_word(&pages[p], key)).collect();
+            let hits: Vec<usize> = (0..pages.len())
+                .filter(|&p| contains_word(&pages[p], key))
+                .collect();
             let page = hits.iter().copied().find(|p| !taken.contains(p));
             if let Some(p) = page {
                 taken.insert(p);
             }
-            Assignment { recipient: r.clone(), page, ambiguous: page.is_some() && hits.len() > 1 }
+            Assignment {
+                recipient: r.clone(),
+                page,
+                ambiguous: page.is_some() && hits.len() > 1,
+            }
         })
         .collect()
 }
@@ -238,11 +306,24 @@ pub fn fill(template: &str, r: &Recipient) -> String {
 
 /// A file name for a recipient's page: "Plans - Bordeaux.pdf".
 pub fn page_file_name(base: &str, key: &str, page: usize) -> String {
-    let stem = base.strip_suffix(".pdf").or_else(|| base.strip_suffix(".PDF")).unwrap_or(base);
-    let label = if key.is_empty() { format!("p{}", page + 1) } else { key.to_string() };
+    let stem = base
+        .strip_suffix(".pdf")
+        .or_else(|| base.strip_suffix(".PDF"))
+        .unwrap_or(base);
+    let label = if key.is_empty() {
+        format!("p{}", page + 1)
+    } else {
+        key.to_string()
+    };
     let name: String = format!("{stem} - {label}")
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     format!("{name}.pdf")
 }
@@ -252,7 +333,12 @@ pub fn valid_address(s: &str) -> bool {
     let t = s.trim();
     let Some(at) = t.find('@') else { return false };
     let domain = &t[at + 1..];
-    at > 0 && !t.contains(' ') && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !domain.contains('@')
+    at > 0
+        && !t.contains(' ')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !domain.contains('@')
 }
 
 // ── What the AI is told ──────────────────────────────────────────────────────
@@ -293,7 +379,12 @@ pub fn snapshot(lines: &[Line], accounts: &[(String, String)]) -> String {
     for l in lines {
         out += &format!(
             "[{}] {} · {} · {} · from {} · \"{}\"",
-            l.number, l.date, if l.unread { "unread" } else { "read" }, l.account, l.sender, l.subject
+            l.number,
+            l.date,
+            if l.unread { "unread" } else { "read" },
+            l.account,
+            l.sender,
+            l.subject
         );
         if !l.attachments.is_empty() {
             out += &format!(" · attachments: {}", l.attachments.join(", "));
@@ -325,7 +416,10 @@ pub fn mentioned(query: &str, senders: &[String], subjects: &[String], limit: us
         .enumerate()
         .filter_map(|(i, (s, sub))| {
             let (s, sub) = (normalize(s), normalize(sub));
-            let score: usize = words.iter().map(|w| (if s.contains(w) { 2 } else { 0 }) + usize::from(sub.contains(w))).sum();
+            let score: usize = words
+                .iter()
+                .map(|w| (if s.contains(w) { 2 } else { 0 }) + usize::from(sub.contains(w)))
+                .sum();
             (score > 0).then_some((i, score))
         })
         .collect();
@@ -348,36 +442,85 @@ mod tests {
             {\"type\": \"save_attachments\", \"message\": 1, \"folder\": \"C:\\\\Plans\"}\n]}\n```\nClique sur Lancer.";
         let (prose, plan, error) = extract(answer);
         assert_eq!(error, None);
-        assert!(prose.starts_with("Je prépare") && prose.ends_with("Clique sur Lancer.") && !prose.contains("coucou-mail"));
+        assert!(
+            prose.starts_with("Je prépare")
+                && prose.ends_with("Clique sur Lancer.")
+                && !prose.contains("coucou-mail")
+        );
         let plan = plan.unwrap();
         assert_eq!(plan.summary, "3 mails");
         assert_eq!(plan.steps[0], Step::Sort(Action::Junk, vec![2, 3]));
-        assert_eq!(plan.steps[1], Step::Sort(Action::Move("Compta".into()), vec![4]));
+        assert_eq!(
+            plan.steps[1],
+            Step::Sort(Action::Move("Compta".into()), vec![4])
+        );
         assert_eq!(plan.steps[2], Step::Reply(1, "Merci !".into()));
-        let Step::Send(s) = &plan.steps[3] else { panic!() };
+        let Step::Send(s) = &plan.steps[3] else {
+            panic!()
+        };
         assert_eq!(s.to, vec!["a@b.fr", "c@d.fr"]);
         assert_eq!(s.attachments_from, Some(5));
-        let Step::Merge(m) = &plan.steps[4] else { panic!() };
+        let Step::Merge(m) = &plan.steps[4] else {
+            panic!()
+        };
         assert_eq!(m.recipients[1].key, "Lyon");
         assert!(m.match_by_key && m.split_pages);
         assert_eq!(plan.steps[5], Step::SaveAttachments(1, "C:\\Plans".into()));
         // Still streaming, broken, and an action that does not exist.
-        assert_eq!(extract("Ok\n```coucou-mail\n{\"actions\": ["), ("Ok".into(), None, None));
-        assert!(extract("```coucou-mail\n{\"actions\": [{\"type\": \"send\"}]}\n```").2.unwrap().contains("needs \"to\""));
-        assert!(extract("```coucou-mail\n{\"actions\": [{\"type\": \"delete\", \"messages\": [1]}]}\n```").2.unwrap().contains("unknown type"));
+        assert_eq!(
+            extract("Ok\n```coucou-mail\n{\"actions\": ["),
+            ("Ok".into(), None, None)
+        );
+        assert!(
+            extract("```coucou-mail\n{\"actions\": [{\"type\": \"send\"}]}\n```")
+                .2
+                .unwrap()
+                .contains("needs \"to\"")
+        );
+        assert!(extract(
+            "```coucou-mail\n{\"actions\": [{\"type\": \"delete\", \"messages\": [1]}]}\n```"
+        )
+        .2
+        .unwrap()
+        .contains("unknown type"));
     }
 
     #[test]
     fn each_recipient_gets_its_page() {
-        let pages: Vec<String> = ["Plan — BORDEAUX — RDC", "Plan Lyon 3e", "Plan Bordeaux annexe", "Marseille"].map(String::from).to_vec();
-        let r = |e: &str, k: &str| Recipient { email: e.into(), name: e.into(), key: k.into() };
-        let rs = vec![r("a@x.fr", "Bordeaux"), r("b@x.fr", "Lyon"), r("c@x.fr", "Nice"), r("d@x.fr", "Bordeaux")];
+        let pages: Vec<String> = [
+            "Plan — BORDEAUX — RDC",
+            "Plan Lyon 3e",
+            "Plan Bordeaux annexe",
+            "Marseille",
+        ]
+        .map(String::from)
+        .to_vec();
+        let r = |e: &str, k: &str| Recipient {
+            email: e.into(),
+            name: e.into(),
+            key: k.into(),
+        };
+        let rs = vec![
+            r("a@x.fr", "Bordeaux"),
+            r("b@x.fr", "Lyon"),
+            r("c@x.fr", "Nice"),
+            r("d@x.fr", "Bordeaux"),
+        ];
         let a = assign(&pages, &rs, true);
-        assert_eq!(a.iter().map(|x| x.page).collect::<Vec<_>>(), vec![Some(0), Some(1), None, Some(2)]);
+        assert_eq!(
+            a.iter().map(|x| x.page).collect::<Vec<_>>(),
+            vec![Some(0), Some(1), None, Some(2)]
+        );
         assert!(a[0].ambiguous && !a[1].ambiguous);
         let o = assign(&pages, &[rs.clone(), rs.clone()].concat(), false);
-        assert_eq!(o.iter().map(|x| x.page).collect::<Vec<_>>(), vec![Some(0), Some(1), Some(2), Some(3), None, None, None, None]);
-        assert_eq!(fill("Plan {key} pour {name}", &rs[0]), "Plan Bordeaux pour a@x.fr");
+        assert_eq!(
+            o.iter().map(|x| x.page).collect::<Vec<_>>(),
+            vec![Some(0), Some(1), Some(2), Some(3), None, None, None, None]
+        );
+        assert_eq!(
+            fill("Plan {key} pour {name}", &rs[0]),
+            "Plan Bordeaux pour a@x.fr"
+        );
         assert_eq!(page_file_name("Plans.pdf", "Lyon", 1), "Plans - Lyon.pdf");
         assert_eq!(page_file_name("a:b.pdf", "", 4), "a-b - p5.pdf");
         assert!(valid_address("lea@franchise.fr"));
@@ -388,14 +531,40 @@ mod tests {
 
     #[test]
     fn the_ai_gets_a_numbered_list() {
-        let lines = vec![Line { number: 1, sender: "Martin <m@archi.fr>".into(), subject: "Plans".into(), date: "2026-10-30 09:00".into(),
-            unread: true, account: "Pro".into(), attachments: vec!["plans.pdf".into()], text: Some("Voici\nles plans".into()) }];
+        let lines = vec![Line {
+            number: 1,
+            sender: "Martin <m@archi.fr>".into(),
+            subject: "Plans".into(),
+            date: "2026-10-30 09:00".into(),
+            unread: true,
+            account: "Pro".into(),
+            attachments: vec!["plans.pdf".into()],
+            text: Some("Voici\nles plans".into()),
+        }];
         let s = snapshot(&lines, &[("Pro".into(), "louis@pro.fr".into())]);
-        assert!(s.contains("Accounts: Pro <louis@pro.fr>") && s.contains("[1] 2026-10-30 09:00 · unread"));
-        assert!(s.contains("attachments: plans.pdf") && s.contains("text: Voici les plans") && s.ends_with("</mail>"));
-        assert!(INSTRUCTIONS.contains("coucou-mail") && INSTRUCTIONS.contains("Never invent an address"));
-        let hits = mentioned("le mail de Martin avec les plans", &["Anne <a@x.fr>".into(), "Martin <m@archi.fr>".into(), "Paul".into()],
-            &["Plans".into(), "Plans franchisés".into(), "Hello".into()], 3);
+        assert!(
+            s.contains("Accounts: Pro <louis@pro.fr>")
+                && s.contains("[1] 2026-10-30 09:00 · unread")
+        );
+        assert!(
+            s.contains("attachments: plans.pdf")
+                && s.contains("text: Voici les plans")
+                && s.ends_with("</mail>")
+        );
+        assert!(
+            INSTRUCTIONS.contains("coucou-mail")
+                && INSTRUCTIONS.contains("Never invent an address")
+        );
+        let hits = mentioned(
+            "le mail de Martin avec les plans",
+            &[
+                "Anne <a@x.fr>".into(),
+                "Martin <m@archi.fr>".into(),
+                "Paul".into(),
+            ],
+            &["Plans".into(), "Plans franchisés".into(), "Hello".into()],
+            3,
+        );
         assert_eq!(hits, vec![1, 0]);
     }
 }

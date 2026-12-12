@@ -63,7 +63,8 @@ impl Admission {
             return None;
         }
         // Looked at before this caller is counted: "is the pool getting full already?"
-        let hurried = s.total + 2 >= MAX_CONNECTIONS || s.strangers_unauth * 2 >= MAX_UNAUTH_STRANGERS;
+        let hurried =
+            s.total + 2 >= MAX_CONNECTIONS || s.strangers_unauth * 2 >= MAX_UNAUTH_STRANGERS;
         s.total += 1;
         *s.unauth.entry(ip).or_insert(0) += 1;
         if stranger {
@@ -156,10 +157,19 @@ mod tests {
         let a = Admission::new();
         let t1 = a.admit(ip("192.168.1.50")).unwrap();
         let _t2 = a.admit(ip("192.168.1.50")).unwrap();
-        assert!(a.admit(ip("192.168.1.50")).is_none(), "the third from one address");
-        assert!(a.admit(ip("192.168.1.51")).is_some(), "another address is not affected");
+        assert!(
+            a.admit(ip("192.168.1.50")).is_none(),
+            "the third from one address"
+        );
+        assert!(
+            a.admit(ip("192.168.1.51")).is_some(),
+            "another address is not affected"
+        );
         drop(t1);
-        assert!(a.admit(ip("192.168.1.50")).is_some(), "a closed connection frees its place");
+        assert!(
+            a.admit(ip("192.168.1.50")).is_some(),
+            "a closed connection frees its place"
+        );
     }
 
     #[test]
@@ -180,8 +190,14 @@ mod tests {
             }
         }
         assert_eq!(held.len(), MAX_UNAUTH_STRANGERS);
-        assert!(a.admit(ip("10.0.0.99")).is_none(), "the stranger pool is full");
-        assert!(held.len() < MAX_CONNECTIONS, "the pool leaves slots for known phones");
+        assert!(
+            a.admit(ip("10.0.0.99")).is_none(),
+            "the stranger pool is full"
+        );
+        assert!(
+            held.len() < MAX_CONNECTIONS,
+            "the pool leaves slots for known phones"
+        );
     }
 
     #[test]
@@ -199,9 +215,13 @@ mod tests {
         }
         assert_eq!(flood.len(), MAX_UNAUTH_STRANGERS, "the flood is capped");
         // The paired phone still gets in, and keeps getting in after it reconnects.
-        let phone = a.admit(ip("192.168.1.20")).expect("the paired phone is not locked out");
+        let phone = a
+            .admit(ip("192.168.1.20"))
+            .expect("the paired phone is not locked out");
         phone.authenticated();
-        let again = a.admit(ip("192.168.1.20")).expect("and can reconnect while the flood goes on");
+        let again = a
+            .admit(ip("192.168.1.20"))
+            .expect("and can reconnect while the flood goes on");
         again.authenticated();
         let (total, strangers) = a.counts();
         assert_eq!(strangers, MAX_UNAUTH_STRANGERS);
@@ -211,9 +231,14 @@ mod tests {
     #[test]
     fn a_flood_from_one_address_leaves_every_other_address_alone() {
         let a = Admission::new();
-        let _flood: Vec<_> = (0..20).filter_map(|_| a.admit(ip("192.168.1.66"))).collect();
+        let _flood: Vec<_> = (0..20)
+            .filter_map(|_| a.admit(ip("192.168.1.66")))
+            .collect();
         let newcomer = a.admit(ip("192.168.1.20"));
-        assert!(newcomer.is_some(), "a new phone, never seen before, still connects");
+        assert!(
+            newcomer.is_some(),
+            "a new phone, never seen before, still connects"
+        );
         assert_eq!(a.counts().1, MAX_UNAUTH_PER_ADDRESS + 1);
     }
 
@@ -259,7 +284,11 @@ mod tests {
     #[test]
     fn the_wait_is_shorter_when_the_pool_is_filling_up() {
         let a = Admission::new();
-        assert_eq!(a.admit(ip("192.168.1.1")).unwrap().wait(), PATIENT, "an empty server is patient");
+        assert_eq!(
+            a.admit(ip("192.168.1.1")).unwrap().wait(),
+            PATIENT,
+            "an empty server is patient"
+        );
         let mut held = Vec::new();
         for n in 0..2 {
             held.push(a.admit(ip(&format!("192.168.2.{n}"))).unwrap());
@@ -282,7 +311,9 @@ mod tests {
     fn at_most_eight_addresses_are_remembered() {
         let a = Admission::new();
         for n in 0..(KNOWN_ADDRESSES + 3) {
-            a.admit(ip(&format!("192.168.5.{n}"))).unwrap().authenticated();
+            a.admit(ip(&format!("192.168.5.{n}")))
+                .unwrap()
+                .authenticated();
         }
         assert!(!a.knows(ip("192.168.5.0")), "the oldest is forgotten");
         assert!(a.knows(ip(&format!("192.168.5.{}", KNOWN_ADDRESSES + 2))));

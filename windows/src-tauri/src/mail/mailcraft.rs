@@ -131,7 +131,11 @@ impl BackendConfig {
             _ => "control".to_string(),
         };
         let host = self.host.trim();
-        self.host = if host.is_empty() { "127.0.0.1".to_string() } else { host.to_string() };
+        self.host = if host.is_empty() {
+            "127.0.0.1".to_string()
+        } else {
+            host.to_string()
+        };
         if self.port == 0 {
             self.port = 7991;
         }
@@ -173,7 +177,8 @@ pub fn is_loopback_host(host: &str) -> bool {
 
 pub fn settings_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/MailCraft"))
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("Library/Application Support/MailCraft"))
     } else if cfg!(windows) {
         std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MailCraft"))
     } else {
@@ -198,7 +203,9 @@ pub fn resolve_cli_binary(bin: &str) -> PathBuf {
         return PathBuf::from(trimmed);
     }
     #[cfg(windows)]
-    if trimmed.eq_ignore_ascii_case("mailcraft-cli") || trimmed.eq_ignore_ascii_case("mailcraft-cli.exe") {
+    if trimmed.eq_ignore_ascii_case("mailcraft-cli")
+        || trimmed.eq_ignore_ascii_case("mailcraft-cli.exe")
+    {
         if let Some(found) = find_windows_mailcraft_cli() {
             return found;
         }
@@ -216,7 +223,12 @@ pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(&local).join("Programs").join("MailCraft").join(file_name));
+        candidates.push(
+            PathBuf::from(&local)
+                .join("Programs")
+                .join("MailCraft")
+                .join(file_name),
+        );
         candidates.push(PathBuf::from(local).join("MailCraft").join(file_name));
     }
     candidates
@@ -224,7 +236,9 @@ pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn find_windows_mailcraft_cli() -> Option<PathBuf> {
-    mailcraft_exe_candidates("mailcraft-cli.exe").into_iter().find(|p| p.is_file())
+    mailcraft_exe_candidates("mailcraft-cli.exe")
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 #[cfg(not(windows))]
@@ -234,7 +248,9 @@ fn find_windows_mailcraft_cli() -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn find_windows_mailcraft_app() -> Option<PathBuf> {
-    mailcraft_exe_candidates("mailcraft.exe").into_iter().find(|p| p.is_file())
+    mailcraft_exe_candidates("mailcraft.exe")
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 #[cfg(not(windows))]
@@ -254,12 +270,15 @@ fn mailcraft_gui_running() -> bool {
 pub fn open_app_with_control(port: u16) -> Result<String, String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
-        return Ok(format!("MailCraft já está aberto com o canal de controle na porta {port}."));
+        return Ok(format!(
+            "MailCraft já está aberto com o canal de controle na porta {port}."
+        ));
     }
     if mailcraft_gui_running() {
         return Err("O MailCraft está aberto sem o canal de controle. Feche o MailCraft e clique em Abrir MailCraft de novo.".to_string());
     }
-    let exe = find_windows_mailcraft_app().ok_or("Não encontrei o MailCraft (mailcraft.exe) instalado neste computador.")?;
+    let exe = find_windows_mailcraft_app()
+        .ok_or("Não encontrei o MailCraft (mailcraft.exe) instalado neste computador.")?;
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg("--control").arg(port.to_string());
     if let Some(dir) = exe.parent() {
@@ -273,8 +292,11 @@ pub fn open_app_with_control(port: u16) -> Result<String, String> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.spawn().map_err(|e| format!("Não foi possível abrir o MailCraft: {e}"))?;
-    Ok(format!("MailCraft aberto com o canal de controle na porta {port}."))
+    cmd.spawn()
+        .map_err(|e| format!("Não foi possível abrir o MailCraft: {e}"))?;
+    Ok(format!(
+        "MailCraft aberto com o canal de controle na porta {port}."
+    ))
 }
 
 /// Fecha o MailCraft aberto sem o canal de controle e o abre de novo com `--control <port>`.
@@ -305,7 +327,10 @@ pub fn key_path(settings: &Path, port: u16) -> PathBuf {
     settings.join(format!("control-key.local-{port}"))
 }
 
-pub fn lookup_control_key(port: u16, override_dir: Option<&Path>) -> Result<(String, Option<PathBuf>), String> {
+pub fn lookup_control_key(
+    port: u16,
+    override_dir: Option<&Path>,
+) -> Result<(String, Option<PathBuf>), String> {
     if let Ok(k) = std::env::var("MAILCRAFT_CONTROL_KEY") {
         let trimmed = k.trim().to_string();
         if !trimmed.is_empty() {
@@ -339,6 +364,7 @@ pub fn new_nonce() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+#[allow(dead_code)]
 pub fn compute_proof(key: &str, nonce: &str) -> String {
     let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
     let msg = format!("{LABEL}{nonce}");
@@ -359,7 +385,7 @@ pub fn verify_challenge_proof(key: &str, nonce: &str, given_hex: &str) -> bool {
 }
 
 fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.is_ascii() || s.len() % 2 != 0 {
+    if !s.is_ascii() || !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
@@ -376,16 +402,25 @@ pub fn ensure_allowed_command(command: &str, params: &Value) -> Result<(), Strin
         ));
     }
     if command == "mail.move" {
-        let one_id = params.get("ids").and_then(Value::as_array).is_some_and(|ids| ids.len() == 1 && ids[0].is_u64());
+        let one_id = params
+            .get("ids")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.len() == 1 && ids[0].is_u64());
         if !one_id || !params.get("folder").is_some_and(Value::is_u64) {
-            return Err("`mail.move` só desfaz um Apagar: uma mensagem, de volta para a Entrada.".to_string());
+            return Err(
+                "`mail.move` só desfaz um Apagar: uma mensagem, de volta para a Entrada."
+                    .to_string(),
+            );
         }
     }
     if command == "ui.closeWindow" {
         let save = params.get("save").and_then(Value::as_bool) == Some(true);
         let discard = params.get("discard").and_then(Value::as_bool) == Some(true);
         if !save || discard {
-            return Err("`ui.closeWindow` só pode ser usado com `save: true` para preservar rascunhos.".to_string());
+            return Err(
+                "`ui.closeWindow` só pode ser usado com `save: true` para preservar rascunhos."
+                    .to_string(),
+            );
         }
     }
     Ok(())
@@ -541,7 +576,11 @@ impl ControlSession {
         if command == "app.status" {
             return self.call_raw("app.status", params).await;
         }
-        self.call_raw("engine.execute", json!({ "command": command, "params": params })).await
+        self.call_raw(
+            "engine.execute",
+            json!({ "command": command, "params": params }),
+        )
+        .await
     }
 
     async fn roundtrip_raw(&mut self, json_line: &str) -> Result<Value, String> {
@@ -549,10 +588,17 @@ impl ControlSession {
         payload.push_str(json_line);
         payload.push('\n');
         tokio::time::timeout(IO_TIMEOUT, async {
-            self.writer.write_all(payload.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.writer
+                .write_all(payload.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
             self.writer.flush().await.map_err(|e| e.to_string())?;
             let mut buf = String::new();
-            let n = self.reader.read_line(&mut buf).await.map_err(|e| e.to_string())?;
+            let n = self
+                .reader
+                .read_line(&mut buf)
+                .await
+                .map_err(|e| e.to_string())?;
             if n == 0 {
                 return Err("Conexão encerrada pelo MailCraft.".to_string());
             }
@@ -656,24 +702,35 @@ impl McpSession {
 
     async fn call_tool(&mut self, tool_name: &str, arguments: Value) -> Result<Value, String> {
         if tool_name == "send_message" || tool_name == "click" || tool_name == "key" {
-            return Err(format!("Ferramenta MCP `{tool_name}` bloqueada pelo Lumen."));
+            return Err(format!(
+                "Ferramenta MCP `{tool_name}` bloqueada pelo Lumen."
+            ));
         }
         if tool_name == "execute" {
             let cmd = arguments
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let params = arguments.get("params").cloned().unwrap_or_else(|| json!({}));
+            let params = arguments
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             ensure_allowed_command(cmd, &params)?;
         }
         let res = self
-            .rpc("tools/call", json!({ "name": tool_name, "arguments": arguments }))
+            .rpc(
+                "tools/call",
+                json!({ "name": tool_name, "arguments": arguments }),
+            )
             .await?;
         let is_err = res.get("isError").and_then(Value::as_bool) == Some(true);
         let text = res
             .get("content")
             .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find_map(|c| c.get("text").and_then(Value::as_str)))
+            .and_then(|arr| {
+                arr.iter()
+                    .find_map(|c| c.get("text").and_then(Value::as_str))
+            })
             .unwrap_or("")
             .to_string();
         if is_err {
@@ -711,7 +768,11 @@ impl McpSession {
         let resp = tokio::time::timeout(IO_TIMEOUT, async {
             loop {
                 let mut buf = String::new();
-                let n = self.stdout.read_line(&mut buf).await.map_err(|e| e.to_string())?;
+                let n = self
+                    .stdout
+                    .read_line(&mut buf)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 if n == 0 {
                     // Dá tempo para a task de stderr ler o que o processo escreveu antes de sair.
                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -724,7 +785,10 @@ impl McpSession {
                     .map_err(|e| format!("JSON-RPC inválido do MCP: {e}"))?;
                 if val.get("id").and_then(Value::as_u64) == Some(id) {
                     if let Some(err) = val.get("error") {
-                        let msg = err.get("message").and_then(Value::as_str).unwrap_or("erro MCP");
+                        let msg = err
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("erro MCP");
                         return Err(msg.to_string());
                     }
                     return Ok(val.get("result").cloned().unwrap_or(Value::Null));
@@ -741,7 +805,10 @@ impl McpSession {
         out.push_str(line);
         out.push('\n');
         tokio::time::timeout(IO_TIMEOUT, async {
-            self.stdin.write_all(out.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.stdin
+                .write_all(out.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
             self.stdin.flush().await.map_err(|e| e.to_string())
         })
         .await
@@ -767,6 +834,7 @@ fn mcp_exit_message(tail: &Mutex<String>) -> String {
 
 // ── Fachada unificada Control / MCP ──────────────────────────────────────────
 
+#[allow(clippy::large_enum_variant)]
 enum Transport {
     Control(ControlSession),
     Mcp {
@@ -782,7 +850,11 @@ fn local_file_mcp_args() -> Option<(String, Vec<String>, String)> {
     let mailbox = default_mailbox_path(None)?;
     let cli_str = cli.to_string_lossy().to_string();
     let mb_str = mailbox.to_string_lossy().to_string();
-    Some((cli_str, vec!["mcp".to_string(), "--file".to_string(), mb_str.clone()], mb_str))
+    Some((
+        cli_str,
+        vec!["mcp".to_string(), "--file".to_string(), mb_str.clone()],
+        mb_str,
+    ))
 }
 
 impl Transport {
@@ -916,7 +988,10 @@ pub async fn status_with_key_dir(cfg: &BackendConfig, key_dir: Option<&Path>) ->
         .and_then(|v| v.get("mailbox").and_then(Value::as_str))
         .unwrap_or("unknown");
     let mailbox_state = if is_fallback && raw_state == "open" {
-        format!("open (leitura local; use --control {} para rascunhos)", cfg.port)
+        format!(
+            "open (leitura local; use --control {} para rascunhos)",
+            cfg.port
+        )
     } else {
         raw_state.to_string()
     };
@@ -945,25 +1020,39 @@ pub struct InboxListing {
     pub total_reported: usize,
 }
 
-pub async fn list_inbox(cfg: &BackendConfig, limit: usize) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
+pub async fn list_inbox(
+    cfg: &BackendConfig,
+    limit: usize,
+) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
     if cfg.is_nativo() {
         let l = nativo::listar(limit, "", Filter::All).await?;
         return Ok((l.messages, l.unread, l.accounts));
     }
-    let listing = list_messages_meta_with_key_dir(cfg, "inbox", "", limit, Filter::All, None).await?;
+    let listing =
+        list_messages_meta_with_key_dir(cfg, "inbox", "", limit, Filter::All, None).await?;
     Ok((listing.messages, listing.unread, listing.accounts))
 }
 
-pub async fn list_inbox_with_meta(cfg: &BackendConfig, limit: usize) -> Result<InboxListing, String> {
+pub async fn list_inbox_with_meta(
+    cfg: &BackendConfig,
+    limit: usize,
+) -> Result<InboxListing, String> {
     if cfg.is_nativo() {
         return nativo::listar(limit, "", Filter::All).await;
     }
     list_messages_meta_with_key_dir(cfg, "inbox", "", limit, Filter::All, None).await
 }
 
-pub async fn search_inbox(cfg: &BackendConfig, raw_query: &str, filter: Filter, limit: usize) -> Result<Vec<Message>, String> {
+pub async fn search_inbox(
+    cfg: &BackendConfig,
+    raw_query: &str,
+    filter: Filter,
+    limit: usize,
+) -> Result<Vec<Message>, String> {
     if cfg.is_nativo() {
-        return nativo::listar(limit, raw_query, filter).await.map(|l| l.messages);
+        return nativo::listar(limit, raw_query, filter)
+            .await
+            .map(|l| l.messages);
     }
     let parsed = Query::parse(raw_query);
     let mut parts = Vec::new();
@@ -983,7 +1072,8 @@ pub async fn search_inbox(cfg: &BackendConfig, raw_query: &str, filter: Filter, 
         parts.push("is:flagged".to_string());
     }
     let query = parts.join(" ");
-    let (mut list, _, _) = list_messages_with_key_dir(cfg, "inbox", &query, limit, filter, None).await?;
+    let (mut list, _, _) =
+        list_messages_with_key_dir(cfg, "inbox", &query, limit, filter, None).await?;
     if matches!(filter, Filter::Today) {
         let cutoff = super::now_ms() - 86_400_000;
         list.retain(|m| m.date >= cutoff);
@@ -1005,7 +1095,8 @@ pub async fn list_messages_with_key_dir(
     filter: Filter,
     key_dir: Option<&Path>,
 ) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
-    let listing = list_messages_meta_with_key_dir(cfg, folder, query, limit, filter, key_dir).await?;
+    let listing =
+        list_messages_meta_with_key_dir(cfg, folder, query, limit, filter, key_dir).await?;
     Ok((listing.messages, listing.unread, listing.accounts))
 }
 
@@ -1022,12 +1113,21 @@ async fn list_messages_meta_with_key_dir(
     let accounts = folders_val.as_ref().map(parse_accounts).unwrap_or_default();
     let default_label = accounts
         .first()
-        .map(|(_, email)| if email.is_empty() { "MailCraft".to_string() } else { email.clone() })
+        .map(|(_, email)| {
+            if email.is_empty() {
+                "MailCraft".to_string()
+            } else {
+                email.clone()
+            }
+        })
         .unwrap_or_else(|| "MailCraft".to_string());
 
-    let bounded_limit = limit.max(1).min(200);
+    let bounded_limit = limit.clamp(1, 200);
     let inbox_targets = if folder.eq_ignore_ascii_case("inbox") {
-        folders_val.as_ref().map(extract_inbox_folders).unwrap_or_default()
+        folders_val
+            .as_ref()
+            .map(extract_inbox_folders)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1065,7 +1165,11 @@ async fn list_messages_meta_with_key_dir(
             match tr.execute("mail.list", params).await {
                 Ok(v) => {
                     any_ok = true;
-                    let label = if acc_label.is_empty() { &default_label } else { acc_label };
+                    let label = if acc_label.is_empty() {
+                        &default_label
+                    } else {
+                        acc_label
+                    };
                     let parsed = parse_messages(&v, label);
                     let folder_total = v
                         .get("total")
@@ -1091,7 +1195,7 @@ async fn list_messages_meta_with_key_dir(
     } else if matches!(filter, Filter::Flagged) {
         msgs.retain(|m| m.flagged);
     }
-    msgs.sort_by(|a, b| b.date.cmp(&a.date));
+    msgs.sort_by_key(|a| std::cmp::Reverse(a.date));
     msgs.truncate(bounded_limit);
     let unread_from_folders = folders_val
         .as_ref()
@@ -1120,7 +1224,10 @@ fn parse_detail_value(v: &Value, max_chars: usize) -> DetailData {
             arr.iter()
                 .filter_map(|item| match item {
                     Value::String(s) => Some(strip_untrusted_frame(s)),
-                    Value::Object(o) => o.get("name").and_then(Value::as_str).map(strip_untrusted_frame),
+                    Value::Object(o) => o
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(strip_untrusted_frame),
                     _ => None,
                 })
                 .filter(|s| !s.is_empty())
@@ -1137,10 +1244,18 @@ fn parse_detail_value(v: &Value, max_chars: usize) -> DetailData {
                 .collect()
         })
         .unwrap_or_default();
-    DetailData { text, attachments, warnings }
+    DetailData {
+        text,
+        attachments,
+        warnings,
+    }
 }
 
-pub async fn message_detail(cfg: &BackendConfig, id: &str, max_chars: usize) -> Result<DetailData, String> {
+pub async fn message_detail(
+    cfg: &BackendConfig,
+    id: &str,
+    max_chars: usize,
+) -> Result<DetailData, String> {
     if nativo::e_nativo(id) {
         return nativo::detalhe(id, max_chars).await;
     }
@@ -1222,7 +1337,9 @@ pub async fn apply_action(cfg: &BackendConfig, id: &str, action: &Action) -> Res
         Action::MarkRead => ("mail.markRead", json!({ "ids": [numeric_id] })),
         Action::Important => ("mail.flag", json!({ "ids": [numeric_id] })),
         _ => {
-            return Err("Ação de triagem automática disponível apenas no Outlook secundário.".to_string());
+            return Err(
+                "Ação de triagem automática disponível apenas no Outlook secundário.".to_string(),
+            );
         }
     };
     let mut tr = Transport::connect(cfg, None).await?;
@@ -1241,14 +1358,24 @@ pub async fn discard(cfg: &BackendConfig, id: &str, junk: bool) -> Result<(), St
         .parse()
         .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
     let mut tr = Transport::connect(cfg, None).await?;
-    let res = tr.execute(if junk { "mail.junk" } else { "mail.delete" }, json!({ "ids": [numeric_id] })).await;
+    let res = tr
+        .execute(
+            if junk { "mail.junk" } else { "mail.delete" },
+            json!({ "ids": [numeric_id] }),
+        )
+        .await;
     tr.close().await;
     res.map(|_| ())
 }
 
 /// Desfaz `discard`: tira do Spam (`mail.notJunk`) ou devolve de Excluídos para a Entrada da conta
 /// `account` (a primeira, se não achar). O MailCraft mantém o id da mensagem quando ela muda de pasta.
-pub async fn restore(cfg: &BackendConfig, id: &str, account: &str, junk: bool) -> Result<(), String> {
+pub async fn restore(
+    cfg: &BackendConfig,
+    id: &str,
+    account: &str,
+    junk: bool,
+) -> Result<(), String> {
     restore_impl(cfg, id, account, junk, false).await
 }
 
@@ -1257,7 +1384,13 @@ pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> R
     restore_impl(cfg, id, account, false, true).await
 }
 
-async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, require_same_account: bool) -> Result<(), String> {
+async fn restore_impl(
+    cfg: &BackendConfig,
+    id: &str,
+    account: &str,
+    junk: bool,
+    require_same_account: bool,
+) -> Result<(), String> {
     if nativo::e_nativo(id) {
         // O id nativo já carrega a conta: volta sempre para a Entrada da mesma conta.
         return nativo::mover(id, Pasta::Entrada).await;
@@ -1268,16 +1401,29 @@ async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, 
         .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
     let mut tr = Transport::connect(cfg, None).await?;
     let res = if junk {
-        tr.execute("mail.notJunk", json!({ "ids": [numeric_id] })).await
+        tr.execute("mail.notJunk", json!({ "ids": [numeric_id] }))
+            .await
     } else {
         match tr.execute("folder.list", json!({})).await {
             Ok(folders) => {
                 let inboxes = extract_inbox_folders(&folders);
-                let same = inboxes.iter().find(|(_, email)| !account.trim().is_empty() && email.eq_ignore_ascii_case(account.trim()));
-                let target = if require_same_account { same } else { same.or(inboxes.first()) };
+                let same = inboxes.iter().find(|(_, email)| {
+                    !account.trim().is_empty() && email.eq_ignore_ascii_case(account.trim())
+                });
+                let target = if require_same_account {
+                    same
+                } else {
+                    same.or(inboxes.first())
+                };
                 match target {
-                    Some((inbox, _)) => tr.execute("mail.move", json!({ "folder": inbox, "ids": [numeric_id] })).await,
-                    None => Err("Não encontrei a Entrada no MailCraft para devolver a mensagem.".to_string()),
+                    Some((inbox, _)) => {
+                        tr.execute("mail.move", json!({ "folder": inbox, "ids": [numeric_id] }))
+                            .await
+                    }
+                    None => Err(
+                        "Não encontrei a Entrada no MailCraft para devolver a mensagem."
+                            .to_string(),
+                    ),
                 }
             }
             Err(e) => Err(e),
@@ -1291,7 +1437,9 @@ async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, 
 /// mesma conta. Uma mensagem por chamada (a trava de `ensure_allowed_command`). Sem pasta Arquivo
 /// na conta, nada é movido. O MailCraft mantém o id da mensagem; o Desfazer é o `restore`.
 pub async fn archive(
-    cfg: &BackendConfig, id: &str, account: &str,
+    cfg: &BackendConfig,
+    id: &str,
+    account: &str,
     before_move: impl FnOnce() -> Result<(), String> + Send,
 ) -> Result<(), String> {
     if nativo::e_nativo(id) {
@@ -1306,10 +1454,19 @@ pub async fn archive(
     let res = match tr.execute("folder.list", json!({})).await {
         Ok(folders) => match archive_folder_for(&folders, account) {
             Some(folder) => match before_move() {
-                Ok(()) => tr.execute("mail.move", json!({ "folder": folder, "ids": [numeric_id] })).await,
+                Ok(()) => {
+                    tr.execute(
+                        "mail.move",
+                        json!({ "folder": folder, "ids": [numeric_id] }),
+                    )
+                    .await
+                }
                 Err(e) => Err(e),
             },
-            None => Err("Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido.".to_string()),
+            None => Err(
+                "Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido."
+                    .to_string(),
+            ),
         },
         Err(e) => Err(e),
     };
@@ -1327,7 +1484,12 @@ pub async fn reveal(cfg: &BackendConfig, id: &str) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
     let mut tr = Transport::connect(cfg, None).await?;
-    let res = tr.execute("mail.select", json!({ "id": numeric_id, "elsewhere": true })).await;
+    let res = tr
+        .execute(
+            "mail.select",
+            json!({ "id": numeric_id, "elsewhere": true }),
+        )
+        .await;
     tr.close().await;
     res.map(|_| ())
 }
@@ -1341,7 +1503,9 @@ pub async fn clear_flag(cfg: &BackendConfig, id: &str) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
     let mut tr = Transport::connect(cfg, None).await?;
-    let res = tr.execute("mail.clearFlag", json!({ "ids": [numeric_id] })).await;
+    let res = tr
+        .execute("mail.clearFlag", json!({ "ids": [numeric_id] }))
+        .await;
     tr.close().await;
     res.map(|_| ())
 }
@@ -1362,7 +1526,12 @@ pub async fn prepare_draft_with_key_dir(
     key_dir: Option<&Path>,
 ) -> Result<DraftResult, String> {
     let mut tr = Transport::connect(cfg, key_dir).await?;
-    let opened = if let Some(reply_id) = req.reply_to_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let opened = if let Some(reply_id) = req
+        .reply_to_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let num: u64 = reply_id
             .parse()
             .map_err(|_| format!("ID de mensagem para resposta inválido: `{reply_id}`"))?;
@@ -1391,13 +1560,18 @@ pub async fn prepare_draft_with_key_dir(
     if !req.body.trim().is_empty() {
         set_params["body"] = json!(req.body);
     }
-    if set_params.as_object().is_some_and(|o| o.keys().any(|k| k != "compose")) {
+    if set_params
+        .as_object()
+        .is_some_and(|o| o.keys().any(|k| k != "compose"))
+    {
         if let Err(e) = tr.execute("compose.set", set_params).await {
             tr.close().await;
             return Err(e);
         }
     }
-    let save_params = compose_id.map(|cid| json!({ "compose": cid })).unwrap_or_else(|| json!({}));
+    let save_params = compose_id
+        .map(|cid| json!({ "compose": cid }))
+        .unwrap_or_else(|| json!({}));
     let save_res = tr.execute("compose.saveDraft", save_params).await;
     tr.close().await;
     save_res?;
@@ -1428,9 +1602,7 @@ pub fn strip_untrusted_frame(raw: &str) -> String {
 /// Encapsula conteúdo vindo de mensagens em tags `<mail_data untrusted="true">`,
 /// escapando tentativas de fechar a tag dentro do texto.
 pub fn frame_untrusted_xml(raw: &str) -> String {
-    let safe = raw
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let safe = raw.replace('<', "&lt;").replace('>', "&gt;");
     format!("<mail_data untrusted=\"true\">{safe}</mail_data>")
 }
 
@@ -1441,8 +1613,16 @@ fn parse_accounts(folders_val: &Value) -> Vec<(String, String)> {
         .map(|arr| {
             arr.iter()
                 .map(|a| {
-                    let name = a.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                    let email = a.get("email").and_then(Value::as_str).unwrap_or("").to_string();
+                    let name = a
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let email = a
+                        .get("email")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     (strip_untrusted_frame(&name), strip_untrusted_frame(&email))
                 })
                 .collect()
@@ -1497,7 +1677,11 @@ pub fn extract_archive_folders(folders_val: &Value) -> Vec<(u64, String)> {
     };
     let mut out = Vec::new();
     for acc in accounts {
-        let email = acc.get("email").and_then(Value::as_str).map(strip_untrusted_frame).unwrap_or_default();
+        let email = acc
+            .get("email")
+            .and_then(Value::as_str)
+            .map(strip_untrusted_frame)
+            .unwrap_or_default();
         if let Some(folders) = acc.get("folders").and_then(Value::as_array) {
             collect_kind(folders, "archive", &email, &mut out);
         }
@@ -1507,7 +1691,10 @@ pub fn extract_archive_folders(folders_val: &Value) -> Vec<(u64, String)> {
 
 fn collect_kind(folders: &[Value], kind: &str, account_email: &str, out: &mut Vec<(u64, String)>) {
     for f in folders {
-        if f.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case(kind)) {
+        if f.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.eq_ignore_ascii_case(kind))
+        {
             if let Some(id) = f.get("id").and_then(Value::as_u64) {
                 out.push((id, account_email.to_string()));
             }
@@ -1530,7 +1717,10 @@ fn sum_kind_inbox_unread(folders: &[Value]) -> Option<i64> {
     let mut total = 0i64;
     let mut found = false;
     for f in folders {
-        if f.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("inbox")) {
+        if f.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.eq_ignore_ascii_case("inbox"))
+        {
             if let Some(u) = f.get("unread").and_then(Value::as_i64) {
                 total += u;
                 found = true;
@@ -1583,14 +1773,25 @@ fn parse_messages(v: &Value, default_account: &str) -> Vec<Message> {
     let Some(items) = arr else {
         return Vec::new();
     };
-    items.iter().filter_map(|item| parse_one_message(item, default_account)).collect()
+    items
+        .iter()
+        .filter_map(|item| parse_one_message(item, default_account))
+        .collect()
 }
 
 fn parse_one_message(item: &Value, default_account: &str) -> Option<Message> {
     let id = item.get("id").and_then(Value::as_u64)?;
-    let from_raw = item.get("from").and_then(Value::as_str).map(strip_untrusted_frame).unwrap_or_default();
+    let from_raw = item
+        .get("from")
+        .and_then(Value::as_str)
+        .map(strip_untrusted_frame)
+        .unwrap_or_default();
     let (sender_name, address) = split_sender(&from_raw);
-    let subject = item.get("subject").and_then(Value::as_str).map(strip_untrusted_frame).unwrap_or_default();
+    let subject = item
+        .get("subject")
+        .and_then(Value::as_str)
+        .map(strip_untrusted_frame)
+        .unwrap_or_default();
     let date_iso = item.get("date").and_then(Value::as_str).unwrap_or("");
     let local = item
         .get("received")
@@ -1605,7 +1806,10 @@ fn parse_one_message(item: &Value, default_account: &str) -> Option<Message> {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.eq_ignore_ascii_case("none") && !s.is_empty(),
         Some(Value::Object(o)) => o.get("flagged").and_then(Value::as_bool).unwrap_or(true),
-        _ => item.get("flagged").and_then(Value::as_bool).unwrap_or(false),
+        _ => item
+            .get("flagged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     Some(Message {
         entry_id: id.to_string(),
@@ -1684,13 +1888,25 @@ mod tests {
                 { "id": 22, "kind": "mail", "folders": [ { "id": 23, "kind": "Archive", "folders": [] } ] } ] },
             { "email": "sem-arquivo@exemplo.test", "folders": [ { "id": 31, "kind": "inbox", "folders": [] } ] }
         ] });
-        assert_eq!(archive_folder_for(&folders, "pessoal@exemplo.test"), Some(12));
-        assert_eq!(archive_folder_for(&folders, " Trabalho@Exemplo.test "), Some(23));
-        assert_eq!(archive_folder_for(&folders, "sem-arquivo@exemplo.test"), None, "nunca a pasta de outra conta");
+        assert_eq!(
+            archive_folder_for(&folders, "pessoal@exemplo.test"),
+            Some(12)
+        );
+        assert_eq!(
+            archive_folder_for(&folders, " Trabalho@Exemplo.test "),
+            Some(23)
+        );
+        assert_eq!(
+            archive_folder_for(&folders, "sem-arquivo@exemplo.test"),
+            None,
+            "nunca a pasta de outra conta"
+        );
         assert_eq!(archive_folder_for(&folders, "outra@exemplo.test"), None);
         // O que o archive usa já é permitido, uma mensagem por vez, e nada pior foi liberado.
         assert!(ensure_allowed_command("mail.move", &json!({ "folder": 12, "ids": [7] })).is_ok());
-        assert!(ensure_allowed_command("mail.move", &json!({ "folder": 12, "ids": [7, 8] })).is_err());
+        assert!(
+            ensure_allowed_command("mail.move", &json!({ "folder": 12, "ids": [7, 8] })).is_err()
+        );
         assert!(ensure_allowed_command("mail.archive", &json!({})).is_err());
     }
 
@@ -1700,7 +1916,11 @@ mod tests {
         #[cfg(windows)]
         assert!(!candidates.is_empty(), "o Windows sempre tem ProgramFiles");
         for p in &candidates {
-            assert!(p.ends_with(Path::new("MailCraft").join("mailcraft.exe")), "caminho inesperado: {}", p.display());
+            assert!(
+                p.ends_with(Path::new("MailCraft").join("mailcraft.exe")),
+                "caminho inesperado: {}",
+                p.display()
+            );
         }
     }
 
@@ -1724,8 +1944,13 @@ mod tests {
 
         assert!(ensure_allowed_command("mail.list", &json!({})).is_ok());
         assert!(ensure_allowed_command("compose.saveDraft", &json!({"compose": 3})).is_ok());
-        assert!(ensure_allowed_command("ui.closeWindow", &json!({"compose": 3, "save": true})).is_ok());
-        assert!(ensure_allowed_command("ui.closeWindow", &json!({"compose": 3, "discard": true})).is_err());
+        assert!(
+            ensure_allowed_command("ui.closeWindow", &json!({"compose": 3, "save": true})).is_ok()
+        );
+        assert!(
+            ensure_allowed_command("ui.closeWindow", &json!({"compose": 3, "discard": true}))
+                .is_err()
+        );
 
         assert!(ensure_allowed_command("compose.send", &json!({"compose": 3})).is_err());
         assert!(ensure_allowed_command("send_message", &json!({})).is_err());
@@ -1734,18 +1959,23 @@ mod tests {
         assert!(ensure_allowed_command("mail.delete", &json!({"ids": [1]})).is_ok());
         assert!(ensure_allowed_command("mail.junk", &json!({"ids": [1]})).is_ok());
         assert!(ensure_allowed_command("mail.notJunk", &json!({"ids": [1]})).is_ok());
-        assert!(ensure_allowed_command("mail.select", &json!({"id": 1, "elsewhere": true})).is_ok());
+        assert!(
+            ensure_allowed_command("mail.select", &json!({"id": 1, "elsewhere": true})).is_ok()
+        );
         // Mover só desfaz um Apagar: uma mensagem, para uma pasta por id; nunca em lote.
         assert!(ensure_allowed_command("mail.move", &json!({"folder": 2, "ids": [1]})).is_ok());
         assert!(ensure_allowed_command("mail.move", &json!({"folder": 2, "ids": [1, 2]})).is_err());
         assert!(ensure_allowed_command("mail.move", &json!({"folder": 2})).is_err());
-        assert!(ensure_allowed_command("mail.move", &json!({"folder": "junk", "ids": [1]})).is_err());
+        assert!(
+            ensure_allowed_command("mail.move", &json!({"folder": "junk", "ids": [1]})).is_err()
+        );
         assert!(ensure_allowed_command("folder.delete", &json!({})).is_err());
     }
 
     #[test]
     fn mcp_command_parser_blocks_allow_flags() {
-        let ok = parse_mcp_command("mailcraft-cli mcp --connect 127.0.0.1:7991").expect("valid cmd");
+        let ok =
+            parse_mcp_command("mailcraft-cli mcp --connect 127.0.0.1:7991").expect("valid cmd");
         assert_eq!(ok.0, "mailcraft-cli");
         assert_eq!(ok.1, vec!["mcp", "--connect", "127.0.0.1:7991"]);
 
@@ -1774,10 +2004,16 @@ mod tests {
     #[test]
     fn mcp_exit_message_uses_stderr_tail_capped_to_300_chars() {
         let empty = Arc::new(std::sync::Mutex::new(String::new()));
-        assert_eq!(mcp_exit_message(&empty), "Servidor MCP encerrou a saída inesperadamente.");
+        assert_eq!(
+            mcp_exit_message(&empty),
+            "Servidor MCP encerrou a saída inesperadamente."
+        );
         let long = Arc::new(std::sync::Mutex::new("x".repeat(1000)));
         let msg = mcp_exit_message(&long);
-        assert_eq!(msg.len(), "Servidor MCP encerrou a saída inesperadamente: ".len() + 300);
+        assert_eq!(
+            msg.len(),
+            "Servidor MCP encerrou a saída inesperadamente: ".len() + 300
+        );
     }
 
     #[test]
@@ -1804,13 +2040,19 @@ mod tests {
             let mut reader = BufReader::new(r);
             let mut line = String::new();
             reader.read_line(&mut line).await.unwrap();
-            assert!(!line.contains("00112233445566778899aabbccddeeff"), "chave não pode ir no challenge");
+            assert!(
+                !line.contains("00112233445566778899aabbccddeeff"),
+                "chave não pode ir no challenge"
+            );
             w.write_all(b"{\"id\":0,\"ok\":true,\"result\":{\"proof\":\"deadbeef\"}}\n")
                 .await
                 .unwrap();
             let mut next = String::new();
             let n = reader.read_line(&mut next).await.unwrap_or(0);
-            assert_eq!(n, 0, "cliente deve desconectar sem enviar comandos nem chave");
+            assert_eq!(
+                n, 0,
+                "cliente deve desconectar sem enviar comandos nem chave"
+            );
         });
 
         let cfg = BackendConfig {
@@ -1819,7 +2061,11 @@ mod tests {
         };
         let err = status_with_key_dir(&cfg, Some(&dir)).await;
         assert!(!err.connected);
-        assert!(err.error.as_deref().unwrap_or("").contains("auth.challenge"));
+        assert!(err
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("auth.challenge"));
         server.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1837,7 +2083,9 @@ mod tests {
         let rec_clone = recorded_cmds.clone();
         let server = tokio::spawn(async move {
             for _conn in 0..3 {
-                let Ok((socket, _)) = listener.accept().await else { break };
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
                 let rec = rec_clone.clone();
                 let key = secret_key.to_string();
                 let (r, mut w) = socket.into_split();
@@ -1850,25 +2098,42 @@ mod tests {
                     if method == "auth.challenge" {
                         let nonce = v["params"]["nonce"].as_str().unwrap();
                         let proof = compute_proof(&key, nonce);
-                        w.write_all(format!("{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n").as_bytes())
-                            .await
-                            .unwrap();
+                        w.write_all(
+                            format!(
+                                "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
                         continue;
                     }
                     assert_eq!(v["key"].as_str(), Some(key.as_str()));
                     if method == "app.status" {
-                        w.write_all(b"{\"id\":1,\"ok\":true,\"result\":{\"mailbox\":\"open\"}}\n").await.unwrap();
+                        w.write_all(b"{\"id\":1,\"ok\":true,\"result\":{\"mailbox\":\"open\"}}\n")
+                            .await
+                            .unwrap();
                         continue;
                     }
                     let cmd = v["params"]["command"].as_str().unwrap_or("");
                     rec.lock().unwrap().push(cmd.to_string());
                     let resp = match cmd {
-                        "folder.list" => json!({"id": v["id"], "ok": true, "result": {"accounts": [{"id": 1, "name": "Pessoal", "email": "eu@example.com", "unread": 1}]}}),
-                        "mail.list" => json!({"id": v["id"], "ok": true, "result": {"folder": 1, "total": 1, "rows": 1, "messages": [{"id": 42, "from": "Ana Silva <ana@example.com>", "subject": "Contrato revisado", "date": "2026-11-14T10:30:00Z", "read": false, "flag": true}]}}),
-                        "mail.get" => json!({"id": v["id"], "ok": true, "result": {"id": 42, "body": "Olá, segue versão final.", "attachments": [{"index": 0, "name": "contrato.pdf"}]}}),
-                        "mail.reply" => json!({"id": v["id"], "ok": true, "result": {"compose": 7}}),
+                        "folder.list" => {
+                            json!({"id": v["id"], "ok": true, "result": {"accounts": [{"id": 1, "name": "Pessoal", "email": "eu@example.com", "unread": 1}]}})
+                        }
+                        "mail.list" => {
+                            json!({"id": v["id"], "ok": true, "result": {"folder": 1, "total": 1, "rows": 1, "messages": [{"id": 42, "from": "Ana Silva <ana@example.com>", "subject": "Contrato revisado", "date": "2026-11-14T10:30:00Z", "read": false, "flag": true}]}})
+                        }
+                        "mail.get" => {
+                            json!({"id": v["id"], "ok": true, "result": {"id": 42, "body": "Olá, segue versão final.", "attachments": [{"index": 0, "name": "contrato.pdf"}]}})
+                        }
+                        "mail.reply" => {
+                            json!({"id": v["id"], "ok": true, "result": {"compose": 7}})
+                        }
                         "compose.set" => json!({"id": v["id"], "ok": true, "result": {}}),
-                        "compose.saveDraft" => json!({"id": v["id"], "ok": true, "result": {"saved": true}}),
+                        "compose.saveDraft" => {
+                            json!({"id": v["id"], "ok": true, "result": {"saved": true}})
+                        }
                         other => panic!("comando inesperado {other}"),
                     };
                     w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
@@ -1880,9 +2145,10 @@ mod tests {
             port,
             ..BackendConfig::default()
         };
-        let (msgs, unread, accounts) = list_messages_with_key_dir(&cfg, "inbox", "", 10, Filter::All, Some(&dir))
-            .await
-            .unwrap();
+        let (msgs, unread, accounts) =
+            list_messages_with_key_dir(&cfg, "inbox", "", 10, Filter::All, Some(&dir))
+                .await
+                .unwrap();
         assert_eq!(unread, 1);
         assert_eq!(accounts.len(), 1);
         assert_eq!(msgs.len(), 1);
@@ -1892,7 +2158,9 @@ mod tests {
         assert!(msgs[0].unread);
         assert!(msgs[0].flagged);
 
-        let detail = message_detail_with_key_dir(&cfg, "42", 500, Some(&dir)).await.unwrap();
+        let detail = message_detail_with_key_dir(&cfg, "42", 500, Some(&dir))
+            .await
+            .unwrap();
         assert_eq!(detail.text, "Olá, segue versão final.");
         assert_eq!(detail.attachments, vec!["contrato.pdf"]);
 
@@ -1912,7 +2180,10 @@ mod tests {
         assert_eq!(draft.compose_id, Some(7));
 
         let cmds = recorded_cmds.lock().unwrap().clone();
-        assert!(!cmds.iter().any(|c| c.contains("send")), "nunca pode enviar: {cmds:?}");
+        assert!(
+            !cmds.iter().any(|c| c.contains("send")),
+            "nunca pode enviar: {cmds:?}"
+        );
         assert!(cmds.contains(&"compose.saveDraft".to_string()));
 
         drop(server);
@@ -1944,7 +2215,10 @@ mod tests {
         });
         assert_eq!(
             extract_inbox_folders(&folders_val),
-            vec![(11, "eu@live.example".to_string()), (3601, "eu@gmail.example".to_string())]
+            vec![
+                (11, "eu@live.example".to_string()),
+                (3601, "eu@gmail.example".to_string())
+            ]
         );
         assert_eq!(sum_inbox_unread(&folders_val), 332);
     }
@@ -1972,9 +2246,12 @@ mod tests {
                 if v["method"].as_str() == Some("auth.challenge") {
                     let nonce = v["params"]["nonce"].as_str().unwrap();
                     let proof = compute_proof(secret_key, nonce);
-                    w.write_all(format!("{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n").as_bytes())
-                        .await
-                        .unwrap();
+                    w.write_all(
+                        format!("{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n")
+                            .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
                     continue;
                 }
                 let id_num = v["params"]["params"]["id"].as_u64().unwrap_or(0);
@@ -1992,7 +2269,9 @@ mod tests {
             ..BackendConfig::default()
         };
         let ids = vec!["10".to_string(), "999".to_string(), "11".to_string()];
-        let details = message_details_with_key_dir(&cfg, &ids, 200, Some(&dir)).await.unwrap();
+        let details = message_details_with_key_dir(&cfg, &ids, 200, Some(&dir))
+            .await
+            .unwrap();
         assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(details.len(), 2);
         assert_eq!(details["10"].text, "Corpo #10");

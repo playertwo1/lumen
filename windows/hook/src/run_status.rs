@@ -11,7 +11,11 @@ fn structured_exit_code(value: &Value) -> Option<i64> {
         .and_then(Value::as_i64)
         .or_else(|| object.get("outcome").and_then(structured_exit_code))
         .or_else(|| {
-            object.get("output")?.as_array()?.iter().find_map(structured_exit_code)
+            object
+                .get("output")?
+                .as_array()?
+                .iter()
+                .find_map(structured_exit_code)
         })
 }
 
@@ -31,11 +35,13 @@ pub fn local_run_status(event: &str, map: &Map<String, Value>) -> Option<u8> {
     }
 
     if event == "PostToolUseFailure" {
-        return Some(if map.get("is_interrupt").and_then(Value::as_bool) == Some(true) {
-            2
-        } else {
-            1
-        });
+        return Some(
+            if map.get("is_interrupt").and_then(Value::as_bool) == Some(true) {
+                2
+            } else {
+                1
+            },
+        );
     }
     if event != "PostToolUse" {
         return None;
@@ -51,7 +57,10 @@ pub fn local_run_status(event: &str, map: &Map<String, Value>) -> Option<u8> {
         return Some(if code == 0 { 0 } else { 1 });
     }
 
-    if map.get("error").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+    if map
+        .get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
         || response
             .and_then(|v| v.get("error"))
             .and_then(Value::as_str)

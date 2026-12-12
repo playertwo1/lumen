@@ -106,14 +106,19 @@ fn plano(args: &Value) -> Result<Op, ToolError> {
         ("listar", _) => Ok(Op::Listar),
         ("abrir", Some(nome)) => Ok(Op::Abrir(nome.to_string())),
         ("abrir", None) => Err(ToolError::InvalidInput("abrir exige nome".into())),
-        _ => Err(ToolError::InvalidInput("ação de aplicativos desconhecida".into())),
+        _ => Err(ToolError::InvalidInput(
+            "ação de aplicativos desconhecida".into(),
+        )),
     }
 }
 
 fn dry_run(args: &Value) -> Result<String, ToolError> {
     Ok(match plano(args)? {
         Op::Listar => "Listar os aplicativos do Menu Iniciar.".to_string(),
-        Op::Abrir(nome) => format!("Abrir o aplicativo {}.", sanitize_external_text(&nome, MAX_NOME)),
+        Op::Abrir(nome) => format!(
+            "Abrir o aplicativo {}.",
+            sanitize_external_text(&nome, MAX_NOME)
+        ),
     })
 }
 
@@ -161,19 +166,20 @@ fn abrir(backend: &dyn AppBackend, nome: &str) -> Result<Value, ToolError> {
         0 => Err(ToolError::ExecutionFailed(NAO_ENCONTRADO.into())),
         1 => {
             let atalho = casados.remove(0);
-            let observado = if let Some(aumid) = atalho.lnk.to_str().and_then(|c| c.strip_prefix(STORE)) {
-                if !backend.ativar(aumid) {
-                    return Err(ToolError::ExecutionFailed(NAO_ABRIU.into()));
-                }
-                Some(true)
-            } else {
-                // Lido antes de abrir: sem ele não há processo para conferir depois.
-                let exe = backend.alvo(&atalho.lnk);
-                if !backend.abrir(&atalho.lnk) {
-                    return Err(ToolError::ExecutionFailed(NAO_ABRIU.into()));
-                }
-                exe.map(|exe| esperar(backend, &exe))
-            };
+            let observado =
+                if let Some(aumid) = atalho.lnk.to_str().and_then(|c| c.strip_prefix(STORE)) {
+                    if !backend.ativar(aumid) {
+                        return Err(ToolError::ExecutionFailed(NAO_ABRIU.into()));
+                    }
+                    Some(true)
+                } else {
+                    // Lido antes de abrir: sem ele não há processo para conferir depois.
+                    let exe = backend.alvo(&atalho.lnk);
+                    if !backend.abrir(&atalho.lnk) {
+                        return Err(ToolError::ExecutionFailed(NAO_ABRIU.into()));
+                    }
+                    exe.map(|exe| esperar(backend, &exe))
+                };
             Ok(json!({
                 "aberto": sanitize_external_text(&atalho.nome, MAX_NOME),
                 "observado": observado,
@@ -327,7 +333,12 @@ fn audit_summary(_args: &Value, result: &Result<Value, ToolError>) -> String {
     if let Some(opcoes) = out["escolher"].as_array() {
         return format!("escolha de aplicativo ({} opções)", opcoes.len());
     }
-    let nome: String = out["aberto"].as_str().unwrap_or_default().chars().take(60).collect();
+    let nome: String = out["aberto"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(60)
+        .collect();
     format!("abrir aplicativo: {nome}")
 }
 
@@ -340,17 +351,19 @@ mod win {
 
     use windows::core::{Interface, HSTRING, PCWSTR};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, STGM_READ,
+        CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
+        STGM_READ,
     };
     use windows::Win32::UI::Shell::{
-        ApplicationActivationManager, FOLDERID_AppsFolder, IApplicationActivationManager, IEnumShellItems,
-        IShellItem, IShellLinkW, SHGetKnownFolderItem, ShellLink, AO_NONE, BHID_EnumItems, KF_FLAG_DEFAULT,
-        SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+        ApplicationActivationManager, BHID_EnumItems, FOLDERID_AppsFolder,
+        IApplicationActivationManager, IEnumShellItems, IShellItem, IShellLinkW,
+        SHGetKnownFolderItem, ShellLink, AO_NONE, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY,
+        SIGDN_PARENTRELATIVEPARSING,
     };
 
     use super::{AppBackend, Atalho, STORE};
-    use crate::voice::wake::normalize;
     use crate::platform::{process_running, shell_open_uri};
+    use crate::voice::wake::normalize;
 
     pub struct Os;
 
@@ -366,14 +379,27 @@ mod win {
             // O Bloco de Notas do Windows 11 é app da Store e não tem `.lnk`: entra pelo executável do sistema.
             if let Some(root) = std::env::var_os("SystemRoot") {
                 let exe = PathBuf::from(root).join("System32").join("notepad.exe");
-                if exe.is_file() && !atalhos.iter().any(|a| a.nome.eq_ignore_ascii_case("bloco de notas")) {
-                    atalhos.push(Atalho { nome: "Bloco de Notas".into(), lnk: exe });
+                if exe.is_file()
+                    && !atalhos
+                        .iter()
+                        .any(|a| a.nome.eq_ignore_ascii_case("bloco de notas"))
+                {
+                    atalhos.push(Atalho {
+                        nome: "Bloco de Notas".into(),
+                        lnk: exe,
+                    });
                 }
             }
             // Apps da Store sem `.lnk` (Codex, Claude, Calculadora…) vêm da pasta de apps; o nome de um `.lnk` vence.
             for (nome, aumid) in apps_da_store() {
-                if !atalhos.iter().any(|a| normalize(&a.nome) == normalize(&nome)) {
-                    atalhos.push(Atalho { nome, lnk: PathBuf::from(format!("{STORE}{aumid}")) });
+                if !atalhos
+                    .iter()
+                    .any(|a| normalize(&a.nome) == normalize(&nome))
+                {
+                    atalhos.push(Atalho {
+                        nome,
+                        lnk: PathBuf::from(format!("{STORE}{aumid}")),
+                    });
                 }
             }
             atalhos
@@ -381,19 +407,27 @@ mod win {
 
         fn alvo(&self, lnk: &Path) -> Option<String> {
             // Um `.exe` direto (o Bloco de Notas) é o próprio alvo.
-            if lnk.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+            if lnk
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+            {
                 return Some(lnk.file_name()?.to_string_lossy().into_owned());
             }
             unsafe {
-                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
                 let persist: IPersistFile = link.cast().ok()?;
-                persist.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
+                persist
+                    .Load(&HSTRING::from(lnk.as_os_str()), STGM_READ)
+                    .ok()?;
                 let mut alvo = vec![0u16; 32768];
                 link.GetPath(&mut alvo, std::ptr::null_mut(), 0).ok()?;
                 let fim = alvo.iter().position(|c| *c == 0)?;
                 let caminho = PathBuf::from(String::from_utf16_lossy(&alvo[..fim]));
                 let nome = caminho.file_name()?.to_string_lossy().into_owned();
-                let exe = caminho.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+                let exe = caminho
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("exe"));
                 // Apps da Store têm `explorer.exe shell:AppsFolder\...` como alvo: o explorer está sempre aberto.
                 (exe && !nome.eq_ignore_ascii_case("explorer.exe")).then_some(nome)
             }
@@ -431,7 +465,9 @@ mod win {
     fn apps_da_store() -> Vec<(String, String)> {
         let mut lista = Vec::new();
         unsafe {
-            let Ok(pasta) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) else {
+            let Ok(pasta) =
+                SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
+            else {
                 return lista;
             };
             let Ok(itens) = pasta.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else {
@@ -444,7 +480,10 @@ mod win {
                     break;
                 }
                 let Some(item) = item[0].take() else { break };
-                if let (Some(nome), Some(aumid)) = (texto(&item, SIGDN_NORMALDISPLAY), texto(&item, SIGDN_PARENTRELATIVEPARSING)) {
+                if let (Some(nome), Some(aumid)) = (
+                    texto(&item, SIGDN_NORMALDISPLAY),
+                    texto(&item, SIGDN_PARENTRELATIVEPARSING),
+                ) {
                     if aumid.contains('!') {
                         lista.push((nome, aumid));
                     }
@@ -513,7 +552,9 @@ mod tests {
         }
 
         fn ativar(&self, aumid: &str) -> bool {
-            self.abertos.borrow_mut().push(PathBuf::from(format!("ativado:{aumid}")));
+            self.abertos
+                .borrow_mut()
+                .push(PathBuf::from(format!("ativado:{aumid}")));
             true
         }
 
@@ -545,7 +586,10 @@ mod tests {
         let menu = falso(&["Code Helper", "Visual Studio Code", "Code"]);
         let out = run_with(&menu, abre("code")).unwrap();
         assert_eq!(out["aberto"], "Code");
-        assert_eq!(*menu.abertos.borrow(), vec![PathBuf::from("C:\\Sintetico\\Menu\\Code.lnk")]);
+        assert_eq!(
+            *menu.abertos.borrow(),
+            vec![PathBuf::from("C:\\Sintetico\\Menu\\Code.lnk")]
+        );
     }
 
     #[test]
@@ -593,17 +637,32 @@ mod tests {
     #[test]
     fn a_store_app_opens_by_its_aumid_and_codex_finds_chatgpt() {
         let mut menu = falso(&["Claude Trabalho"]);
-        for (nome, aumid) in [("ChatGPT", "OpenAI.Codex_x!App"), ("Claude", "Claude_y!Claude")] {
-            menu.atalhos.push(Atalho { nome: nome.into(), lnk: PathBuf::from(format!("{STORE}{aumid}")) });
+        for (nome, aumid) in [
+            ("ChatGPT", "OpenAI.Codex_x!App"),
+            ("Claude", "Claude_y!Claude"),
+        ] {
+            menu.atalhos.push(Atalho {
+                nome: nome.into(),
+                lnk: PathBuf::from(format!("{STORE}{aumid}")),
+            });
         }
         let out = run_with(&menu, abre("Codex")).unwrap();
-        assert_eq!((&out["aberto"], &out["observado"]), (&json!("ChatGPT"), &json!(true)));
+        assert_eq!(
+            (&out["aberto"], &out["observado"]),
+            (&json!("ChatGPT"), &json!(true))
+        );
         assert!(verify(&json!({}), &out).is_ok());
         // "Claude Code" vira "claude": o nome exato vence o perfil "Claude Trabalho".
-        assert_eq!(run_with(&menu, abre("Claude Code")).unwrap()["aberto"], "Claude");
+        assert_eq!(
+            run_with(&menu, abre("Claude Code")).unwrap()["aberto"],
+            "Claude"
+        );
         assert_eq!(
             *menu.abertos.borrow(),
-            vec![PathBuf::from("ativado:OpenAI.Codex_x!App"), PathBuf::from("ativado:Claude_y!Claude")]
+            vec![
+                PathBuf::from("ativado:OpenAI.Codex_x!App"),
+                PathBuf::from("ativado:Claude_y!Claude")
+            ]
         );
         assert_eq!(menu.pausas.get(), 0);
     }
@@ -678,7 +737,9 @@ mod tests {
         let out = run_with(&menu, Op::Listar).unwrap();
         let apps = out["apps"].as_array().unwrap();
         assert!(apps.contains(&json!("Foo &lt;b&gt; Bar")));
-        assert!(apps.iter().all(|n| n.as_str().unwrap().chars().count() <= 64));
+        assert!(apps
+            .iter()
+            .all(|n| n.as_str().unwrap().chars().count() <= 64));
         assert!(!apps.iter().any(|n| n.as_str().unwrap().contains('\n')));
     }
 
@@ -702,9 +763,15 @@ mod tests {
         assert!(!resumo.contains("Sintetico"));
 
         let listagem = run_with(&menu, Op::Listar).unwrap();
-        assert_eq!(audit_summary(&json!({}), &Ok(listagem)), "listagem de aplicativos (1 itens)");
         assert_eq!(
-            audit_summary(&json!({}), &Err(ToolError::ExecutionFailed(NAO_ENCONTRADO.into()))),
+            audit_summary(&json!({}), &Ok(listagem)),
+            "listagem de aplicativos (1 itens)"
+        );
+        assert_eq!(
+            audit_summary(
+                &json!({}),
+                &Err(ToolError::ExecutionFailed(NAO_ENCONTRADO.into()))
+            ),
             "falha ao listar ou abrir aplicativos"
         );
     }
@@ -712,7 +779,10 @@ mod tests {
     #[test]
     fn schema_and_dry_run_refuse_wrong_combinations() {
         let s = tool().input_schema;
-        for ok in [json!({"acao": "listar"}), json!({"acao": "abrir", "nome": "Notepad"})] {
+        for ok in [
+            json!({"acao": "listar"}),
+            json!({"acao": "abrir", "nome": "Notepad"}),
+        ] {
             assert!(validate_schema(&s, &ok).is_ok(), "{ok}");
         }
         for bad in [
@@ -722,11 +792,17 @@ mod tests {
             json!({"acao": "abrir", "cmd": "cmd"}),
             json!({}),
         ] {
-            assert!(matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))), "{bad}");
+            assert!(
+                matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))),
+                "{bad}"
+            );
         }
         assert!(dry_run(&json!({"acao": "listar", "nome": "Notepad"})).is_ok());
         assert!(dry_run(&json!({"acao": "abrir"})).is_err());
-        assert_eq!(dry_run(&json!({"acao": "listar"})).unwrap(), "Listar os aplicativos do Menu Iniciar.");
+        assert_eq!(
+            dry_run(&json!({"acao": "listar"})).unwrap(),
+            "Listar os aplicativos do Menu Iniciar."
+        );
         assert_eq!(
             dry_run(&json!({"acao": "abrir", "nome": "Notepad"})).unwrap(),
             "Abrir o aplicativo Notepad."
@@ -748,7 +824,9 @@ mod tests {
         let registry = ToolRegistry::with_default_tools();
         assert!(registry.is_enabled("apps"));
         assert_eq!(
-            registry.get_if_available("apps", &ToolContext::new()).unwrap_err(),
+            registry
+                .get_if_available("apps", &ToolContext::new())
+                .unwrap_err(),
             ToolError::PrerequisiteMissing(SEM_MENU.into())
         );
         let ctx = ToolContext::new().with_capability("start_menu");

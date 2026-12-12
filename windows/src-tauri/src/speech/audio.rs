@@ -36,7 +36,12 @@ const HALF_TAPS: isize = 16;
 impl Resampler {
     pub fn new(input_rate: u32) -> Self {
         let step = input_rate as f64 / SAMPLE_RATE as f64;
-        Self { step, pos: HALF_TAPS as f64, buf: vec![0.0; HALF_TAPS as usize], cutoff: (1.0 / step).min(1.0) * 0.92 }
+        Self {
+            step,
+            pos: HALF_TAPS as f64,
+            buf: vec![0.0; HALF_TAPS as usize],
+            cutoff: (1.0 / step).min(1.0) * 0.92,
+        }
     }
 
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
@@ -57,15 +62,24 @@ impl Resampler {
                     continue;
                 }
                 let x = k as f64 - frac;
-                let sinc = if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * x * fc).sin() / (std::f64::consts::PI * x * fc) };
+                let sinc = if x.abs() < 1e-9 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * x * fc).sin() / (std::f64::consts::PI * x * fc)
+                };
                 // Blackman window over the 32 taps.
                 let n = (x + HALF_TAPS as f64) / (2.0 * HALF_TAPS as f64);
-                let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * n).cos() + 0.08 * (4.0 * std::f64::consts::PI * n).cos();
+                let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * n).cos()
+                    + 0.08 * (4.0 * std::f64::consts::PI * n).cos();
                 let c = sinc * w;
                 acc += self.buf[idx as usize] as f64 * c;
                 norm += c;
             }
-            out.push(if norm.abs() > 1e-9 { (acc / norm) as f32 } else { 0.0 });
+            out.push(if norm.abs() > 1e-9 {
+                (acc / norm) as f32
+            } else {
+                0.0
+            });
             self.pos += self.step;
         }
         // Keep what the next samples still need.
@@ -91,7 +105,11 @@ pub struct BandMeter {
 
 impl Default for BandMeter {
     fn default() -> Self {
-        Self { pending: Vec::with_capacity(FFT), ranges: bands::bin_ranges(FFT, SAMPLE_RATE as f64, bands::COUNT), levels: [0.0; bands::COUNT] }
+        Self {
+            pending: Vec::with_capacity(FFT),
+            ranges: bands::bin_ranges(FFT, SAMPLE_RATE as f64, bands::COUNT),
+            levels: [0.0; bands::COUNT],
+        }
     }
 }
 
@@ -188,7 +206,9 @@ pub struct InputDevice {
 }
 
 fn device_name(d: &cpal::Device) -> String {
-    d.description().map(|desc| desc.name().to_string()).unwrap_or_default()
+    d.description()
+        .map(|desc| desc.name().to_string())
+        .unwrap_or_default()
 }
 
 fn device_id(d: &cpal::Device) -> String {
@@ -203,10 +223,14 @@ pub fn input_devices() -> Vec<InputDevice> {
     if let Ok(devices) = host.input_devices() {
         for d in devices {
             let name = device_name(&d);
-            if name.is_empty() || is_monitor(&d) || out.iter().any(|x: &InputDevice| x.name == name) {
+            if name.is_empty() || is_monitor(&d) || out.iter().any(|x: &InputDevice| x.name == name)
+            {
                 continue;
             }
-            out.push(InputDevice { default: Some(&name) == default.as_ref(), name });
+            out.push(InputDevice {
+                default: Some(&name) == default.as_ref(),
+                name,
+            });
         }
     }
     out.sort_by_key(|d| !d.default);
@@ -244,7 +268,9 @@ fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
     let sink_id = device_id(&sink);
     let wanted = format!("{}.monitor", sink_id.rsplit(':').next().unwrap_or(&sink_id));
     let mut monitors: Vec<cpal::Device> = host.input_devices().ok()?.filter(is_monitor).collect();
-    let pos = monitors.iter().position(|d| device_id(d).ends_with(&wanted));
+    let pos = monitors
+        .iter()
+        .position(|d| device_id(d).ends_with(&wanted));
     match pos {
         Some(i) => Some(monitors.swap_remove(i)),
         None => monitors.into_iter().next(),
@@ -271,7 +297,10 @@ const STOP_WAIT: Duration = Duration::from_secs(1);
 impl Capture {
     /// Opens `source` and calls `sink` with 16 kHz mono samples from the audio
     /// thread. The stream lives on its own thread (cpal streams can't move).
-    pub fn start(source: Source, sink: impl FnMut(&[f32]) + Send + 'static) -> Result<Capture, String> {
+    pub fn start(
+        source: Source,
+        sink: impl FnMut(&[f32]) + Send + 'static,
+    ) -> Result<Capture, String> {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
@@ -305,7 +334,12 @@ impl Capture {
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Capture { stop: Some(stop_tx), done: Some(done_rx), thread: Some(thread), sink }),
+            Ok(Ok(())) => Ok(Capture {
+                stop: Some(stop_tx),
+                done: Some(done_rx),
+                thread: Some(thread),
+                sink,
+            }),
             Ok(Err(err)) => Err(err),
             Err(_) => Err("the audio device did not answer".into()),
         }
@@ -322,7 +356,9 @@ impl Capture {
         }
         if let (Some(done), Some(thread)) = (self.done.take(), self.thread.take()) {
             if !wait_or_leave(&done, thread, STOP_WAIT) {
-                crate::log::line("audio: the device did not close within 1 s; left to close on its own");
+                crate::log::line(
+                    "audio: the device did not close within 1 s; left to close on its own",
+                );
             }
         }
     }
@@ -330,7 +366,11 @@ impl Capture {
 
 /// Joins `thread` once `done` disconnects (the thread ended), or leaves it
 /// running after `wait`. True when it ended in time.
-fn wait_or_leave(done: &mpsc::Receiver<()>, thread: std::thread::JoinHandle<()>, wait: Duration) -> bool {
+fn wait_or_leave(
+    done: &mpsc::Receiver<()>,
+    thread: std::thread::JoinHandle<()>,
+    wait: Duration,
+) -> bool {
     match done.recv_timeout(wait) {
         Err(mpsc::RecvTimeoutError::Timeout) => false,
         _ => {
@@ -346,7 +386,10 @@ impl Drop for Capture {
     }
 }
 
-fn build_stream(source: &Source, mut sink: impl FnMut(&[f32]) + Send + 'static) -> Result<cpal::Stream, String> {
+fn build_stream(
+    source: &Source,
+    mut sink: impl FnMut(&[f32]) + Send + 'static,
+) -> Result<cpal::Stream, String> {
     let device = open_device(source).ok_or("no audio device")?;
     let supported = if *source == Source::System && cfg!(windows) {
         device.default_output_config().map_err(|e| e.to_string())?
@@ -401,7 +444,9 @@ fn build_stream(source: &Source, mut sink: impl FnMut(&[f32]) + Send + 'static) 
         ),
         cpal::SampleFormat::I24 => device.build_input_stream::<cpal::I24, _, _>(
             config,
-            move |data: &[cpal::I24], _| push(&mut data.iter().map(|&s| s.inner() as f32 / 8_388_608.0)),
+            move |data: &[cpal::I24], _| {
+                push(&mut data.iter().map(|&s| s.inner() as f32 / 8_388_608.0))
+            },
             err_fn,
             None,
         ),
@@ -447,7 +492,10 @@ pub fn split_for_model(samples: &[f32], rate: u32, max_seconds: f64) -> Vec<(usi
         let mut best_energy = f64::MAX;
         let mut at = search_from;
         while at + window <= start + max {
-            let e: f64 = samples[at..at + window].iter().map(|&s| (s as f64) * (s as f64)).sum();
+            let e: f64 = samples[at..at + window]
+                .iter()
+                .map(|&s| (s as f64) * (s as f64))
+                .sum();
             if e < best_energy {
                 best_energy = e;
                 best = at + window / 2;
@@ -516,11 +564,18 @@ pub fn read_wav(path: &Path) -> std::io::Result<Vec<f32>> {
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a WAV file"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a WAV file",
+        ));
     }
-    Ok(bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+    Ok(bytes[44..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .collect())
 }
-
 
 // ── Melhorar gravações baixas ─────────────────────────────────────────────
 // Política local e pura, usada só pelo ditado (prévia e transcrição final) quando
@@ -552,7 +607,7 @@ pub fn quiet_voice_gain(samples: &[f32]) -> Option<f32> {
     }
     let mut rms: Vec<f32> = Vec::new();
     let mut peaks: Vec<f32> = Vec::new();
-    for frame in samples.chunks_exact(BOOST_FRAME) {
+    for frame in samples.as_chunks::<BOOST_FRAME>().0 {
         let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
         if level >= BOOST_FLOOR_RMS {
             rms.push(level);
@@ -570,7 +625,9 @@ pub fn quiet_voice_gain(samples: &[f32]) -> Option<f32> {
     }
     // O pico robusto (percentil 99,9) da voz limita o ganho antes do limitador.
     let peak = peaks[(peaks.len() - 1) * 999 / 1000].max(1e-6);
-    let gain = (BOOST_TARGET_RMS / voice).min(BOOST_MAX_GAIN).min(BOOST_CEILING / peak);
+    let gain = (BOOST_TARGET_RMS / voice)
+        .min(BOOST_MAX_GAIN)
+        .min(BOOST_CEILING / peak);
     (gain >= BOOST_MIN_GAIN).then_some(gain)
 }
 
@@ -703,7 +760,9 @@ mod tests {
 
     fn tone(freq: f64, rate: u32, seconds: f64) -> Vec<f32> {
         (0..(rate as f64 * seconds) as usize)
-            .map(|i| (2.0 * std::f64::consts::PI * freq * i as f64 / rate as f64).sin() as f32 * 0.5)
+            .map(|i| {
+                (2.0 * std::f64::consts::PI * freq * i as f64 / rate as f64).sin() as f32 * 0.5
+            })
             .collect()
     }
 
@@ -715,7 +774,11 @@ mod tests {
         for chunk in input.chunks(480) {
             r.process(chunk, &mut out);
         }
-        assert!((out.len() as i64 - 16_000).abs() < 40, "{} samples", out.len());
+        assert!(
+            (out.len() as i64 - 16_000).abs() < 40,
+            "{} samples",
+            out.len()
+        );
         // Zero crossings of a 440 Hz tone over the middle half second.
         let mid = &out[4000..12000];
         let crossings = mid.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
@@ -730,7 +793,13 @@ mod tests {
         low.feed(&tone(150.0, 16_000, 0.5));
         let mut high = BandMeter::default();
         high.feed(&tone(5000.0, 16_000, 0.5));
-        let argmax = |l: &[f32; 9]| l.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+        let argmax = |l: &[f32; 9]| {
+            l.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                .unwrap()
+                .0
+        };
         assert!(argmax(&low.levels) <= 1);
         assert!(argmax(&high.levels) >= 7);
         let mut silent = BandMeter::default();
@@ -748,7 +817,10 @@ mod tests {
         assert_eq!(parts.len(), 2);
         let cut = parts[1].0 as f64 / rate as f64;
         assert!((25.0..=26.0).contains(&cut), "cut at {cut}");
-        assert_eq!(parts.iter().map(|p| p.1.len()).sum::<usize>(), samples.len());
+        assert_eq!(
+            parts.iter().map(|p| p.1.len()).sum::<usize>(),
+            samples.len()
+        );
         assert_eq!(split_for_model(&samples[..1000], rate, 28.0).len(), 1);
     }
 
@@ -763,6 +835,9 @@ mod tests {
         assert_eq!(back.len(), 4);
         assert!((back[1] - 0.5).abs() < 1e-3 && (back[2] + 0.5).abs() < 1e-3);
         let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]), 8);
+        assert_eq!(
+            u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]),
+            8
+        );
     }
 }

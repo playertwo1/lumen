@@ -48,7 +48,8 @@ impl TodoRecurrence {
         match self.frequency {
             TodoRepeatFrequency::Daily => Ok(()),
             TodoRepeatFrequency::Weekly => {
-                if self.weekdays.is_empty() || self.weekdays.iter().any(|&d| !(1..=7).contains(&d)) {
+                if self.weekdays.is_empty() || self.weekdays.iter().any(|&d| !(1..=7).contains(&d))
+                {
                     return Err("Recorrência semanal exige dias válidos (1..7).".into());
                 }
                 Ok(())
@@ -153,7 +154,9 @@ fn is_false(value: &bool) -> bool {
 
 impl TodoItem {
     pub fn is_tombstoned(&self) -> bool {
-        self.deleted_at.as_deref().is_some_and(|s| !s.trim().is_empty())
+        self.deleted_at
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
     }
 
     pub fn has_alarm_time(&self) -> bool {
@@ -332,7 +335,9 @@ impl TodoProposal {
             }
             _ => {
                 if self.due_date.is_some() {
-                    return Err("Apenas propostas com data explícita podem carregar due_date.".into());
+                    return Err(
+                        "Apenas propostas com data explícita podem carregar due_date.".into(),
+                    );
                 }
             }
         }
@@ -346,7 +351,9 @@ impl TodoProposal {
             }
             _ => {
                 if self.due_time.is_some() {
-                    return Err("Apenas propostas com horário explícito podem carregar due_time.".into());
+                    return Err(
+                        "Apenas propostas com horário explícito podem carregar due_time.".into(),
+                    );
                 }
             }
         }
@@ -464,10 +471,19 @@ pub fn known_time_zone(raw: Option<&str>) -> String {
 
 pub fn tz_offset_minutes(zone: &str) -> Option<i64> {
     match zone.trim() {
-        "America/Sao_Paulo" | "America/Fortaleza" | "America/Recife" | "America/Bahia"
-        | "America/Belem" | "America/Maceio" | "America/Araguaina" | "America/Santarem"
+        "America/Sao_Paulo"
+        | "America/Fortaleza"
+        | "America/Recife"
+        | "America/Bahia"
+        | "America/Belem"
+        | "America/Maceio"
+        | "America/Araguaina"
+        | "America/Santarem"
         | "America/Argentina/Buenos_Aires" => Some(-180),
-        "America/Manaus" | "America/Cuiaba" | "America/Campo_Grande" | "America/Porto_Velho"
+        "America/Manaus"
+        | "America/Cuiaba"
+        | "America/Campo_Grande"
+        | "America/Porto_Velho"
         | "America/Boa_Vista" => Some(-240),
         "America/Rio_Branco" | "America/Eirunepe" => Some(-300),
         "America/Noronha" => Some(-120),
@@ -514,6 +530,7 @@ pub fn today_date_string(now_ms: i64, zone: &str) -> String {
     format_date(y, m, d)
 }
 
+#[allow(dead_code)]
 pub fn date_for_shortcut(shortcut: TodoDateShortcut, now_ms: i64, zone: &str) -> String {
     let (y, m, d, _, _) = local_parts_at(now_ms, zone);
     let today_days = days_from_civil(y, m, d);
@@ -660,6 +677,7 @@ pub fn fold_pt(value: &str) -> String {
         .collect()
 }
 
+#[allow(dead_code)]
 pub fn search_todos<'a>(items: &'a [TodoItem], query: &str) -> Vec<&'a TodoItem> {
     let needle = fold_pt(query);
     if needle.is_empty() {
@@ -679,7 +697,10 @@ pub fn search_todos<'a>(items: &'a [TodoItem], query: &str) -> Vec<&'a TodoItem>
                 .as_ref()
                 .map(|s| s.excerpt.as_str())
                 .unwrap_or("");
-            let haystack = fold_pt(&format!("{} {} {} {}", item.text, item.due, excerpt, subtasks));
+            let haystack = fold_pt(&format!(
+                "{} {} {} {}",
+                item.text, item.due, excerpt, subtasks
+            ));
             haystack.contains(&needle)
         })
         .collect()
@@ -724,14 +745,29 @@ mod tests {
     fn shortcuts_match_sao_paulo_calendar() {
         // 2026-11-14 é sábado; em São Paulo 10:00 local = 13:00Z.
         let now_ms = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
-        assert_eq!(date_for_shortcut(TodoDateShortcut::Today, now_ms, TODO_TIME_ZONE), "2026-11-14");
-        assert_eq!(date_for_shortcut(TodoDateShortcut::Tomorrow, now_ms, TODO_TIME_ZONE), "2026-11-15");
-        assert_eq!(date_for_shortcut(TodoDateShortcut::InThreeDays, now_ms, TODO_TIME_ZONE), "2026-11-17");
-        assert_eq!(date_for_shortcut(TodoDateShortcut::NextMonday, now_ms, TODO_TIME_ZONE), "2026-11-16");
+        assert_eq!(
+            date_for_shortcut(TodoDateShortcut::Today, now_ms, TODO_TIME_ZONE),
+            "2026-11-14"
+        );
+        assert_eq!(
+            date_for_shortcut(TodoDateShortcut::Tomorrow, now_ms, TODO_TIME_ZONE),
+            "2026-11-15"
+        );
+        assert_eq!(
+            date_for_shortcut(TodoDateShortcut::InThreeDays, now_ms, TODO_TIME_ZONE),
+            "2026-11-17"
+        );
+        assert_eq!(
+            date_for_shortcut(TodoDateShortcut::NextMonday, now_ms, TODO_TIME_ZONE),
+            "2026-11-16"
+        );
 
         // Na segunda-feira (2026-11-16), "Semana que vem" pula +7 dias para 2026-11-23.
         let mon_ms = utc_ms_from_local(2026, 11, 16, 9, 0, TODO_TIME_ZONE);
-        assert_eq!(date_for_shortcut(TodoDateShortcut::NextMonday, mon_ms, TODO_TIME_ZONE), "2026-11-23");
+        assert_eq!(
+            date_for_shortcut(TodoDateShortcut::NextMonday, mon_ms, TODO_TIME_ZONE),
+            "2026-11-23"
+        );
     }
 
     #[test]
@@ -754,23 +790,51 @@ mod tests {
         let now_ms = utc_ms_from_local(2026, 11, 14, 13, 45, TODO_TIME_ZONE);
         // 14:30 com alerta 20 min -> 14:10 local.
         assert_eq!(
-            alarm_timestamp_ms_for(Some("2026-11-14"), Some("14:30"), TODO_TIME_ZONE, 20, None, now_ms),
+            alarm_timestamp_ms_for(
+                Some("2026-11-14"),
+                Some("14:30"),
+                TODO_TIME_ZONE,
+                20,
+                None,
+                now_ms
+            ),
             Some(utc_ms_from_local(2026, 11, 14, 14, 10, TODO_TIME_ZONE)),
         );
         // 14:00 com alerta 20 min (13:40 já passou, 14:00 ainda vai acontecer) -> avisa às 14:00.
         assert_eq!(
-            alarm_timestamp_ms_for(Some("2026-11-14"), Some("14:00"), TODO_TIME_ZONE, 20, None, now_ms),
+            alarm_timestamp_ms_for(
+                Some("2026-11-14"),
+                Some("14:00"),
+                TODO_TIME_ZONE,
+                20,
+                None,
+                now_ms
+            ),
             Some(utc_ms_from_local(2026, 11, 14, 14, 0, TODO_TIME_ZONE)),
         );
         // 13:30 já venceu -> None.
         assert_eq!(
-            alarm_timestamp_ms_for(Some("2026-11-14"), Some("13:30"), TODO_TIME_ZONE, 20, None, now_ms),
+            alarm_timestamp_ms_for(
+                Some("2026-11-14"),
+                Some("13:30"),
+                TODO_TIME_ZONE,
+                20,
+                None,
+                now_ms
+            ),
             None,
         );
         // Snooze explícito futuro prevalece.
         let snooze_iso = "2026-11-14T16:55:00Z";
         assert_eq!(
-            alarm_timestamp_ms_for(Some("2026-11-14"), Some("13:30"), TODO_TIME_ZONE, 20, Some(snooze_iso), now_ms),
+            alarm_timestamp_ms_for(
+                Some("2026-11-14"),
+                Some("13:30"),
+                TODO_TIME_ZONE,
+                20,
+                Some(snooze_iso),
+                now_ms
+            ),
             crate::whatsapp::gateway::rfc3339_ms(Some(snooze_iso)),
         );
     }
@@ -778,15 +842,37 @@ mod tests {
     #[test]
     fn buckets_and_accent_blind_search_work() {
         let now_ms = utc_ms_from_local(2026, 11, 14, 15, 0, TODO_TIME_ZONE);
-        assert_eq!(bucket_for(&item(Some("2026-11-14"), Some("18:00"), false), now_ms), TodoBucket::Today);
-        assert_eq!(bucket_for(&item(Some("2026-11-14"), Some("14:00"), false), now_ms), TodoBucket::Overdue);
-        assert_eq!(bucket_for(&item(Some("2026-11-13"), None, false), now_ms), TodoBucket::Overdue);
-        assert_eq!(bucket_for(&item(Some("2026-11-15"), None, false), now_ms), TodoBucket::Upcoming);
-        assert_eq!(bucket_for(&item(None, None, false), now_ms), TodoBucket::NoDate);
-        assert_eq!(bucket_for(&item(Some("2026-11-13"), None, true), now_ms), TodoBucket::Done);
+        assert_eq!(
+            bucket_for(&item(Some("2026-11-14"), Some("18:00"), false), now_ms),
+            TodoBucket::Today
+        );
+        assert_eq!(
+            bucket_for(&item(Some("2026-11-14"), Some("14:00"), false), now_ms),
+            TodoBucket::Overdue
+        );
+        assert_eq!(
+            bucket_for(&item(Some("2026-11-13"), None, false), now_ms),
+            TodoBucket::Overdue
+        );
+        assert_eq!(
+            bucket_for(&item(Some("2026-11-15"), None, false), now_ms),
+            TodoBucket::Upcoming
+        );
+        assert_eq!(
+            bucket_for(&item(None, None, false), now_ms),
+            TodoBucket::NoDate
+        );
+        assert_eq!(
+            bucket_for(&item(Some("2026-11-13"), None, true), now_ms),
+            TodoBucket::Done
+        );
 
         let mut list = vec![item(Some("2026-11-14"), None, true)];
-        list[0].subtasks.push(TodoSubtask { id: "s1".into(), text: "Moer grãos".into(), done: false });
+        list[0].subtasks.push(TodoSubtask {
+            id: "s1".into(),
+            text: "Moer grãos".into(),
+            done: false,
+        });
         assert_eq!(search_todos(&list, "cafe").len(), 1);
         assert_eq!(search_todos(&list, "graos").len(), 1);
         assert_eq!(search_todos(&list, "padaria").len(), 0);
@@ -800,7 +886,10 @@ mod tests {
             weekdays: Vec::new(),
             day_of_month: Some(31),
         };
-        assert_eq!(next_occurrence_date(&rec, jan31).as_deref(), Some("2026-02-28"));
+        assert_eq!(
+            next_occurrence_date(&rec, jan31).as_deref(),
+            Some("2026-02-28")
+        );
 
         let daily = TodoRecurrence {
             frequency: TodoRepeatFrequency::Daily,
@@ -809,7 +898,14 @@ mod tests {
         };
         let now_ms = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
         assert_eq!(
-            next_upcoming_occurrence_date(&daily, "2026-11-10", now_ms, TODO_TIME_ZONE, Some("09:00")).as_deref(),
+            next_upcoming_occurrence_date(
+                &daily,
+                "2026-11-10",
+                now_ms,
+                TODO_TIME_ZONE,
+                Some("09:00")
+            )
+            .as_deref(),
             Some("2026-11-15"),
         );
     }
@@ -835,7 +931,8 @@ mod tests {
     #[test]
     fn contrato_sync_v1_task_envelopes_match_the_model() {
         let raw = include_str!("../../tests/fixtures/contrato-sync-v1-task.json");
-        let envelopes: Vec<serde_json::Value> = serde_json::from_str(raw).expect("fixture is a JSON array");
+        let envelopes: Vec<serde_json::Value> =
+            serde_json::from_str(raw).expect("fixture is a JSON array");
         assert_eq!(envelopes.len(), 3);
 
         for env in &envelopes {
@@ -849,7 +946,9 @@ mod tests {
             assert_eq!(new, env["payload"]["version"].as_u64().unwrap());
         }
 
-        let item = |i: usize| -> TodoItem { serde_json::from_value(envelopes[i]["payload"].clone()).expect("payload is a TodoItem") };
+        let item = |i: usize| -> TodoItem {
+            serde_json::from_value(envelopes[i]["payload"].clone()).expect("payload is a TodoItem")
+        };
 
         // 8.1: tarefa criada no PC.
         let created = item(0);
@@ -861,7 +960,11 @@ mod tests {
         assert_eq!(created.priority, TodoPriority::High);
         assert_eq!(
             created.subtasks,
-            vec![TodoSubtask { id: "sub-syn-1".into(), text: "Separar tópicos".into(), done: false }]
+            vec![TodoSubtask {
+                id: "sub-syn-1".into(),
+                text: "Separar tópicos".into(),
+                done: false
+            }]
         );
         assert_eq!(created.recurrence, None);
         assert!(!created.done);
@@ -879,7 +982,11 @@ mod tests {
         assert_eq!(done.priority, TodoPriority::High);
         assert_eq!(
             done.subtasks,
-            vec![TodoSubtask { id: "sub-syn-1".into(), text: "Separar tópicos".into(), done: true }]
+            vec![TodoSubtask {
+                id: "sub-syn-1".into(),
+                text: "Separar tópicos".into(),
+                done: true
+            }]
         );
         assert_eq!(done.recurrence, None);
         assert!(done.done);
@@ -898,7 +1005,11 @@ mod tests {
         assert!(tombstone.subtasks.is_empty());
         assert_eq!(
             tombstone.recurrence,
-            Some(TodoRecurrence { frequency: TodoRepeatFrequency::Weekly, weekdays: vec![2, 5], day_of_month: None })
+            Some(TodoRecurrence {
+                frequency: TodoRepeatFrequency::Weekly,
+                weekdays: vec![2, 5],
+                day_of_month: None
+            })
         );
         assert_eq!(tombstone.series_id.as_deref(), Some("series-syn-002"));
         assert!(!tombstone.done);
@@ -906,7 +1017,10 @@ mod tests {
         assert_eq!(tombstone.source, None);
         assert!(!tombstone.source_stale);
         assert_eq!(tombstone.version, 4);
-        assert_eq!(tombstone.deleted_at.as_deref(), Some("2026-11-16T10:00:00Z"));
+        assert_eq!(
+            tombstone.deleted_at.as_deref(),
+            Some("2026-11-16T10:00:00Z")
+        );
     }
 
     #[test]
@@ -931,7 +1045,11 @@ mod tests {
         ];
         for (zona, minutos) in esperado {
             assert_eq!(tz_offset_minutes(zona), Some(minutos), "{zona}");
-            assert_eq!(known_time_zone(Some(zona)), zona, "{zona} não pode virar São Paulo");
+            assert_eq!(
+                known_time_zone(Some(zona)),
+                zona,
+                "{zona} não pode virar São Paulo"
+            );
         }
     }
 }
