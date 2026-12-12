@@ -19,7 +19,6 @@ mod agy_plan;
 mod agy_rules;
 mod agy_t3;
 mod ajudantes;
-#[cfg(windows)]
 mod app_profiles;
 mod avisos_windows;
 mod backup;
