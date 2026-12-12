@@ -27,8 +27,9 @@ pub mod store;
 pub mod triage;
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -689,14 +690,12 @@ async fn load_mailcraft_inbox_snapshot(
         }
     }
 
-    let listing = mailcraft::list_inbox_with_meta(backend, max_items).await?;
+    let snap = mailcraft::load_inbox_snapshot(backend, max_items, 600).await?;
+    let listing = snap.listing;
+    let details = snap.details;
     if !listing.accounts.is_empty() {
         rt().accounts = listing.accounts.clone();
     }
-    let ids: Vec<String> = listing.messages.iter().map(|m| m.entry_id.clone()).collect();
-    let details = mailcraft::message_details(backend, &ids, 600)
-        .await
-        .unwrap_or_default();
 
     let snapshot = InboxSnapshot {
         fetched_at_ms: now_ms(),
@@ -854,6 +853,87 @@ pub struct ClassifyResult {
     pub total_reported: Option<usize>,
 }
 
+async fn classify_ai_batches<F, Fut>(
+    ask: &[(usize, (Message, Option<mailcraft::DetailData>))],
+    facts: &[Facts],
+    verdicts: &mut [Option<classify::Verdict>],
+    max_concurrency: usize,
+    complete: Arc<F>,
+) -> Option<String>
+where
+    F: Fn(String, String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<String, String>> + Send + 'static,
+{
+    if ask.is_empty() {
+        return None;
+    }
+    let total_ask = ask.len();
+    let chunks: Vec<&[(usize, (Message, Option<mailcraft::DetailData>))]> =
+        ask.chunks(CLASSIFY_BATCH_SIZE).collect();
+    let concurrency = max_concurrency.max(1).min(chunks.len());
+    let sem = Arc::new(tokio::sync::Semaphore::new(concurrency));
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for (chunk_idx, chunk) in chunks.iter().enumerate() {
+        let pairs: Vec<_> = chunk.iter().map(|(_, p)| p.clone()).collect();
+        let (system, prompt) = classify::prompt(&pairs);
+        let permit_sem = Arc::clone(&sem);
+        let complete_fn = Arc::clone(&complete);
+        join_set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await.expect("semaphore open");
+            let res = complete_fn(system, prompt).await;
+            (chunk_idx, res)
+        });
+    }
+
+    let mut outcomes: Vec<Option<Result<String, String>>> = vec![None; chunks.len()];
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((chunk_idx, res)) = joined {
+            outcomes[chunk_idx] = Some(res);
+        }
+    }
+
+    let mut fallback_count = 0usize;
+    let mut succeeded_batches = 0usize;
+    let mut first_err: Option<String> = None;
+
+    for (chunk_idx, chunk) in chunks.iter().enumerate() {
+        let res = outcomes[chunk_idx]
+            .take()
+            .unwrap_or_else(|| Err("Falha interna ao classificar lote.".to_string()));
+        let answers = match res {
+            Ok(reply) => {
+                succeeded_batches += 1;
+                classify::parse(&reply)
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                HashMap::new()
+            }
+        };
+        for (local_idx, (global_idx, _)) in chunk.iter().enumerate() {
+            if let Some(verdict) = answers.get(&(local_idx + 1)).cloned() {
+                verdicts[*global_idx] = Some(verdict);
+            } else {
+                fallback_count += 1;
+                verdicts[*global_idx] = Some(classify::guess(&facts[*global_idx]));
+            }
+        }
+    }
+
+    if succeeded_batches == 0 {
+        first_err.map(|err| format!("A IA não respondeu ({err}); a triagem usou palavras-chave."))
+    } else if fallback_count > 0 {
+        Some(format!(
+            "Parte da triagem ({fallback_count} de {total_ask}) usou palavras-chave porque a IA não devolveu todas as linhas."
+        ))
+    } else {
+        None
+    }
+}
+
 /// Triagem da caixa do MailCraft: regras do usuário primeiro, depois a IA em lotes, e palavras-chave
 /// se a IA falhar. Só recomenda; nada é apagado nem movido.
 #[tauri::command]
@@ -886,52 +966,23 @@ pub async fn mail_classify(app: AppHandle, limit: Option<usize>) -> Result<Class
         facts.push(f);
     }
 
-    let mut note = None;
-    if !ask.is_empty() {
-        let chat = app
-            .try_state::<crate::Shared>()
-            .map(|s| s.settings.lock().unwrap().clone())
-            .unwrap_or_default();
-        let total_ask = ask.len();
-        let mut fallback_count = 0usize;
-        let mut succeeded_batches = 0usize;
-        let mut first_err: Option<String> = None;
-
-        for chunk in ask.chunks(CLASSIFY_BATCH_SIZE) {
-            let pairs: Vec<_> = chunk.iter().map(|(_, p)| p.clone()).collect();
-            let (system, prompt) = classify::prompt(&pairs);
-            let answers = match crate::chat::complete_oneshot(&chat, &system, &prompt, 2800, Duration::from_secs(90)).await {
-                Ok(reply) => {
-                    succeeded_batches += 1;
-                    classify::parse(&reply)
-                }
-                Err(e) => {
-                    if first_err.is_none() {
-                        first_err = Some(e);
-                    }
-                    HashMap::new()
-                }
-            };
-            for (local_idx, (global_idx, _)) in chunk.iter().enumerate() {
-                if let Some(verdict) = answers.get(&(local_idx + 1)).cloned() {
-                    verdicts[*global_idx] = Some(verdict);
-                } else {
-                    fallback_count += 1;
-                    verdicts[*global_idx] = Some(classify::guess(&facts[*global_idx]));
-                }
+    let note = if ask.is_empty() {
+        None
+    } else {
+        let chat = Arc::new(
+            app.try_state::<crate::Shared>()
+                .map(|s| s.settings.lock().unwrap().clone())
+                .unwrap_or_default(),
+        );
+        let concurrency = crate::chat::oneshot_batch_concurrency(&chat);
+        let complete = Arc::new(move |system: String, prompt: String| {
+            let chat = Arc::clone(&chat);
+            async move {
+                crate::chat::complete_oneshot(&chat, &system, &prompt, 2800, Duration::from_secs(90)).await
             }
-        }
-
-        if succeeded_batches == 0 {
-            if let Some(err) = first_err {
-                note = Some(format!("A IA não respondeu ({err}); a triagem usou palavras-chave."));
-            }
-        } else if fallback_count > 0 {
-            note = Some(format!(
-                "Parte da triagem ({fallback_count} de {total_ask}) usou palavras-chave porque a IA não devolveu todas as linhas."
-            ));
-        }
-    }
+        });
+        classify_ai_batches(&ask, &facts, &mut verdicts, concurrency, complete).await
+    };
 
     let items: Vec<classify::Item> = list
         .into_iter()
@@ -1760,6 +1811,219 @@ mod tests {
                 dir.join("plans.pdf").to_string_lossy().to_string(),
                 dir.join("résumé été.pdf").to_string_lossy().to_string(),
             ]
+        );
+    }
+
+    fn synthetic_ask_items(count: usize) -> (Vec<(usize, (Message, Option<mailcraft::DetailData>))>, Vec<Facts>) {
+        let mut ask = Vec::with_capacity(count);
+        let mut facts = Vec::with_capacity(count);
+        for i in 0..count {
+            let msg = Message {
+                entry_id: (i + 1).to_string(),
+                store_id: "mailcraft".into(),
+                account: "eu@example.test".into(),
+                sender_name: format!("Sender {i}"),
+                address: format!("s{i}@example.test"),
+                subject: format!("Assunto {i}"),
+                date: 1700000000000 + i as i64,
+                unread: true,
+                flagged: false,
+                local: "2026-12-01 10:00".into(),
+            };
+            let f = Facts {
+                sender_name: msg.sender_name.clone(),
+                address: msg.address.clone(),
+                subject: msg.subject.clone(),
+                account: msg.account.clone(),
+                text: None,
+            };
+            ask.push((i, (msg, None)));
+            facts.push(f);
+        }
+        (ask, facts)
+    }
+
+    fn batch_index_from_prompt(prompt: &str) -> usize {
+        // First message in batch k has subject "Assunto {k * CLASSIFY_BATCH_SIZE}".
+        let marker = "Assunto ";
+        let pos = prompt.find(marker).expect("prompt contains Assunto");
+        let rest = &prompt[pos + marker.len()..];
+        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let first_idx: usize = num_str.parse().unwrap();
+        first_idx / CLASSIFY_BATCH_SIZE
+    }
+
+    fn mock_batch_json(batch_idx: usize, count: usize, skip_last: usize) -> String {
+        let items: Vec<Value> = (1..=count.saturating_sub(skip_last))
+            .map(|n| {
+                json!({
+                    "n": n,
+                    "categoria": "notificacao",
+                    "acao": "ler",
+                    "motivo": format!("lote-{batch_idx}-item-{n}")
+                })
+            })
+            .collect();
+        serde_json::to_string(&items).unwrap()
+    }
+
+    #[tokio::test]
+    async fn classify_ai_batches_runs_concurrently_and_preserves_order_and_notes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // 1. All 4 batches succeed with reversed completion times and concurrency cap = 3.
+        let (ask, facts) = synthetic_ask_items(100);
+        let mut verdicts = vec![None; 100];
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak_in_flight = Arc::new(AtomicUsize::new(0));
+
+        let in_c = Arc::clone(&in_flight);
+        let peak_c = Arc::clone(&peak_in_flight);
+        let note = classify_ai_batches(
+            &ask,
+            &facts,
+            &mut verdicts,
+            3,
+            Arc::new(move |_sys: String, prompt: String| {
+                let in_c = Arc::clone(&in_c);
+                let peak_c = Arc::clone(&peak_c);
+                async move {
+                    let cur = in_c.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak_c.fetch_max(cur, Ordering::SeqCst);
+                    let b = batch_index_from_prompt(&prompt);
+                    // Earlier batches finish slower to verify deterministic reassembly.
+                    let delay_ms = match b {
+                        0 => 60,
+                        1 => 45,
+                        2 => 30,
+                        _ => 15,
+                    };
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    in_c.fetch_sub(1, Ordering::SeqCst);
+                    Ok(mock_batch_json(b, CLASSIFY_BATCH_SIZE, 0))
+                }
+            }),
+        )
+        .await;
+
+        assert!(note.is_none());
+        let peak = peak_in_flight.load(Ordering::SeqCst);
+        assert!(peak >= 2 && peak <= 3, "expected peak concurrency in 2..=3, got {peak}");
+        for (i, v) in verdicts.iter().enumerate() {
+            let b = i / CLASSIFY_BATCH_SIZE;
+            let local = (i % CLASSIFY_BATCH_SIZE) + 1;
+            let (cat, rec, why) = v.as_ref().expect("verdict populated");
+            assert_eq!(cat, "notificacao");
+            assert_eq!(rec, "ler");
+            assert_eq!(why, &format!("lote-{b}-item-{local}"));
+        }
+
+        // 2. Partial failure: batch 1 fails, batch 2 omits 2 lines => 27 of 100 fall back.
+        let mut partial_verdicts = vec![None; 100];
+        let partial_note = classify_ai_batches(
+            &ask,
+            &facts,
+            &mut partial_verdicts,
+            4,
+            Arc::new(|_sys: String, prompt: String| async move {
+                let b = batch_index_from_prompt(&prompt);
+                match b {
+                    1 => Err("rate limit".to_string()),
+                    2 => Ok(mock_batch_json(b, CLASSIFY_BATCH_SIZE, 2)),
+                    _ => Ok(mock_batch_json(b, CLASSIFY_BATCH_SIZE, 0)),
+                }
+            }),
+        )
+        .await;
+        assert_eq!(
+            partial_note.as_deref(),
+            Some("Parte da triagem (27 de 100) usou palavras-chave porque a IA não devolveu todas as linhas.")
+        );
+        assert!(partial_verdicts.iter().all(Option::is_some));
+
+        // 3. All batches fail (batch 3 fails faster than batch 0) => first_err MUST come from batch 0.
+        let mut fail_verdicts = vec![None; 100];
+        let fail_note = classify_ai_batches(
+            &ask,
+            &facts,
+            &mut fail_verdicts,
+            4,
+            Arc::new(|_sys: String, prompt: String| async move {
+                let b = batch_index_from_prompt(&prompt);
+                let delay_ms = (4 - b as u64) * 10;
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                Err(format!("erro lote {b}"))
+            }),
+        )
+        .await;
+        assert_eq!(
+            fail_note.as_deref(),
+            Some("A IA não respondeu (erro lote 0); a triagem usou palavras-chave.")
+        );
+        assert!(fail_verdicts.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn oneshot_batch_concurrency_respects_provider_class() {
+        let mut s = crate::settings::Settings::default();
+
+        s.chat_provider = "openai".to_string();
+        s.chat_subscriptions.insert("openai".to_string(), false);
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 4);
+
+        s.chat_provider = "chatgpt".to_string();
+        s.chat_subscriptions.insert("chatgpt".to_string(), false);
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 4);
+
+        s.chat_provider = "anthropic".to_string();
+        s.chat_subscriptions.insert("anthropic".to_string(), false);
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 4);
+
+        // CLI subscription caps concurrency at 2 to avoid process storms.
+        s.chat_subscriptions.insert("anthropic".to_string(), true);
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 2);
+
+        // Local servers cap concurrency at 1.
+        s.chat_provider = "ollama".to_string();
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 1);
+
+        s.chat_provider = "lmstudio".to_string();
+        assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 1);
+    }
+
+    #[tokio::test]
+    async fn benchmark_parallel_classify_batches_vs_sequential() {
+        let (ask, facts) = synthetic_ask_items(100);
+        let delay = Duration::from_millis(40);
+
+        let responder = Arc::new(move |_sys: String, prompt: String| async move {
+            let b = batch_index_from_prompt(&prompt);
+            tokio::time::sleep(delay).await;
+            Ok(mock_batch_json(b, CLASSIFY_BATCH_SIZE, 0))
+        });
+
+        let mut seq_verdicts = vec![None; 100];
+        let seq_start = std::time::Instant::now();
+        let seq_note = classify_ai_batches(&ask, &facts, &mut seq_verdicts, 1, Arc::clone(&responder)).await;
+        let seq_elapsed = seq_start.elapsed();
+
+        let mut par_verdicts = vec![None; 100];
+        let par_start = std::time::Instant::now();
+        let par_note = classify_ai_batches(&ask, &facts, &mut par_verdicts, 4, responder).await;
+        let par_elapsed = par_start.elapsed();
+
+        assert!(seq_note.is_none());
+        assert!(par_note.is_none());
+        assert_eq!(seq_verdicts, par_verdicts, "parallel verdicts must match sequential order exactly");
+        eprintln!(
+            "mail_classify 4-batch benchmark: sequential={:?}, parallel(4)={:?}, speedup={:.2}x",
+            seq_elapsed,
+            par_elapsed,
+            seq_elapsed.as_secs_f64() / par_elapsed.as_secs_f64().max(1e-6)
+        );
+        assert!(
+            par_elapsed * 2 < seq_elapsed,
+            "expected >2x speedup from parallel AI batches (seq={seq_elapsed:?}, par={par_elapsed:?})"
         );
     }
 }
