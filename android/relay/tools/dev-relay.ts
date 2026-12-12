@@ -132,6 +132,15 @@ export async function startRelay(options: { port?: number; host?: string; access
     });
 
     const verifier = await joinVerifier(joinHeader);
+    const room = rooms.get(action.room);
+    const live = room
+      ? [room.pc, room.phone].filter((p): p is Peer => Boolean(p && !p.replaced && p.ws.readyState === p.ws.OPEN))
+      : [];
+    if (live.length > 0 && live[0].verifier !== verifier) {
+      res.writeHead(403).end();
+      return;
+    }
+
     const shouldCreate = action.kind === "revoke" || (action.kind === "messages" && action.method === "POST");
     let store = mailboxes.get(action.room);
     if (!store) {
