@@ -2047,7 +2047,42 @@ function falasRows(): HTMLElement[] {
       toggle(settings.falaNomes ?? false, (v) => { settings.falaNomes = v; void save(); }),
     ),
     h("div", { class: "hint", text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada)." }),
+    h("div", { class: "row" },
+      h("label", { text: "Cutucadas" }),
+      toggle(settings.falaCutucadas ?? true, (v) => { settings.falaCutucadas = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." }),
+    caladasRow(),
   ];
+}
+
+/** Os tipos de cutucada calados com "Menos disso", cada um com "Reativar". Nada calado: a linha some. */
+function caladasRow(): HTMLElement {
+  const box = h("div", { class: "row" });
+  const NOMES: Record<string, string> = { compromisso: "Compromisso daqui a pouco", conversa: "Conversa esperando" };
+  const draw = () => {
+    clear(box);
+    const now = Date.now();
+    const vivas = Object.entries(settings.falaCaladas ?? {}).filter(([, ate]) => typeof ate === "number" && ate > now);
+    box.style.display = vivas.length > 0 ? "" : "none";
+    if (vivas.length === 0) return;
+    box.append(h("label", { text: "Calados por 7 dias" }));
+    for (const [kind, ate] of vivas) {
+      const dia = new Date(ate).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+      box.append(h("span", { class: "hint", text: `${NOMES[kind] ?? kind} (até ${dia})` }), h("button", {
+        text: "Reativar",
+        onclick: () => {
+          const next = { ...(settings.falaCaladas ?? {}) };
+          delete next[kind];
+          settings.falaCaladas = next;
+          void save();
+          draw();
+        },
+      }));
+    }
+  };
+  draw();
+  return box;
 }
 
 function recapRows(): HTMLElement[] {

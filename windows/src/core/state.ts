@@ -195,6 +195,10 @@ export interface Settings {
   falaBomDiaHora: number;
   /** As falas dizem o nome de quem espera resposta; desligado, só quantas conversas. */
   falaNomes: boolean;
+  /** Cutucadas (compromisso em 10 min, conversa esperando) abrem uma fala, até 3 por dia. Ligado por padrão. */
+  falaCutucadas: boolean;
+  /** "Menos disso": até quando (ms) cada tipo de cutucada está calado. */
+  falaCaladas: Record<string, number>;
   /** Notify when 5h or weekly quota reaches 50/40/30/20/10% remaining across Claude, Codex and Antigravity. */
   planThresholdAlerts: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -276,6 +280,8 @@ export const DEFAULT_SETTINGS: Settings = {
   falaBomDia: true,
   falaBomDiaHora: 8,
   falaNomes: false,
+  falaCutucadas: true,
+  falaCaladas: {},
   planThresholdAlerts: true,
   chatProvider: "anthropic",
   chatModels: {},

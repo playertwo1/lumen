@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO } from "../src/core/falas.ts";
+import {
+  bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
+  cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
+} from "../src/core/falas.ts";
 
 const MIN = 60_000;
 // Quinta, 10 de dezembro de 2026, 08:30 no relógio local.
@@ -75,4 +78,54 @@ test("fonte sem leitura some da fala, nunca vira zero", () => {
 test("um dia cheio leva as três linhas na ordem: agenda, tarefas, conversas", () => {
   const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)], tasks: [task("2", "2026-12-10")], waiting: [conversa("Lia")], unreadMail: 2 });
   assert.deepEqual(f.lines, ["Às 10:00, Revisão.", "1 tarefa para hoje.", "1 conversa esperando resposta, 2 e-mails não lidos."]);
+});
+
+test("o teto de cutucadas é de 3 por dia e recomeça no dia seguinte", () => {
+  assert.equal(CUTUCADAS_POR_DIA, 3);
+  let c = null;
+  for (let i = 0; i < 3; i++) {
+    assert.equal(podeCutucar(true, {}, "compromisso", c, NOW), true, `cutucada ${i + 1}`);
+    c = contarCutucada(c, NOW);
+  }
+  assert.equal(cutucadasHoje(c, NOW), 3);
+  assert.equal(podeCutucar(true, {}, "conversa", c, NOW), false, "a quarta do dia não abre a fala");
+  const amanha = new Date(2026, 11, 11, 8, 0);
+  assert.equal(cutucadasHoje(c, amanha), 0);
+  assert.equal(podeCutucar(true, {}, "conversa", c, amanha), true);
+  assert.deepEqual(contarCutucada(c, amanha), { day: "2026-12-11", n: 1 });
+});
+
+test("desligadas, nenhuma cutucada abre a fala", () => {
+  assert.equal(podeCutucar(false, {}, "compromisso", null, NOW), false);
+});
+
+test("Menos disso cala só aquele tipo por 7 dias e limpa prazos vencidos", () => {
+  const t0 = NOW.getTime();
+  const caladas = calar({ velho: t0 - 1 }, "conversa", t0);
+  assert.deepEqual(caladas, { conversa: t0 + CALAR_MS });
+  assert.equal(calada(caladas, "conversa", t0 + CALAR_MS - 1), true);
+  assert.equal(calada(caladas, "conversa", t0 + CALAR_MS), false, "no fim dos 7 dias volta");
+  assert.equal(calada(caladas, "compromisso", t0), false);
+  assert.equal(podeCutucar(true, caladas, "conversa", null, NOW), false);
+  assert.equal(podeCutucar(true, caladas, "compromisso", null, NOW), true);
+  assert.equal(calada(undefined, "conversa", t0), false);
+});
+
+test("compromisso daqui a pouco: Entrar só com link", () => {
+  const com = cutucadaCompromisso(ev("a", "Revisão da oficina", 10, 30, { link: "https://meet.example.test/x" }), NOW.getTime());
+  assert.equal(com.kind, "compromisso");
+  assert.equal(com.title, "Em 10 min");
+  assert.deepEqual(com.lines, ["Revisão da oficina, às 08:40."]);
+  assert.deepEqual(com.actions, ["entrar", "verAgenda", "menosDisso"]);
+  assert.equal(com.link, "https://meet.example.test/x");
+  const sem = cutucadaCompromisso(ev("b", "  ", 9.5), NOW.getTime());
+  assert.equal(sem.title, "Em 10 min");
+  assert.deepEqual(sem.lines[0], "Compromisso, às 08:39.");
+  assert.deepEqual(sem.actions, ["verAgenda", "depois", "menosDisso"]);
+});
+
+test("conversa esperando: só a contagem, nunca o nome", () => {
+  assert.deepEqual(cutucadaConversa(1).lines, ["Uma conversa espera a sua resposta faz um tempo."]);
+  assert.deepEqual(cutucadaConversa(3).lines, ["3 conversas esperam a sua resposta faz um tempo."]);
+  assert.deepEqual(cutucadaConversa(1).actions, ["responder", "depois", "menosDisso"]);
 });
