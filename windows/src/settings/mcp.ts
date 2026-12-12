@@ -4,6 +4,7 @@
 
 import { MochiBridge, type AgentHookPlan, type McpAgentStatus } from "../core/bridge";
 import { clear, h } from "../views/dom";
+import { alertBanner, statusBanner } from "../core/live-region";
 import { renderDiff, statusDot } from "./parts";
 import { t } from "../i18n/i18n";
 
@@ -122,7 +123,7 @@ function mcpAgentBlock(initial: McpAgentStatus, hookReady: boolean): HTMLElement
     } catch (err) {
       clear(body);
       body.append(
-        h("div", { class: "notice err", text: errorText(err) }),
+        alertBanner({ class: "notice err", text: errorText(err) }),
         h("div", { class: "row" }, h("button", { text: TEXT.back, onclick: draw })),
       );
       return;
@@ -144,11 +145,11 @@ function mcpAgentBlock(initial: McpAgentStatus, hookReady: boolean): HTMLElement
       try {
         const backups = await MochiBridge.mcpApply(status.id, install, plan.fingerprint);
         clear(body);
-        body.append(h("div", { class: "notice ok", text: TEXT.done(backups) }));
+        body.append(statusBanner({ class: "notice ok", text: TEXT.done(backups) }));
         globalThis.setTimeout(() => void refresh(), 2600);
       } catch (err) {
         confirm.disabled = false;
-        body.append(h("div", { class: "notice err", text: TEXT.failed(err) }));
+        body.append(alertBanner({ class: "notice err", text: TEXT.failed(err) }));
       }
     });
     body.append(h("div", { class: "row" }, confirm, h("button", { text: TEXT.cancel, onclick: draw })));

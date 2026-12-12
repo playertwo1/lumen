@@ -7,6 +7,7 @@
 // models of the chosen provider, asked for only once it is picked.
 
 import { h, svg, clear } from "./dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -91,7 +92,7 @@ function bubble(message: ChatMessage): HTMLElement {
 function typingDots(): HTMLElement {
   return h(
     "div",
-    { class: "chat-row" },
+    { class: "chat-row", role: "status", "aria-live": "polite", "aria-label": t(MOCHI_RUN_LABEL_KEY[MOCHI_RUN_THINKING_PHASE]) },
     h("div", { class: "typing" }, h("i"), h("i"), h("i")),
   );
 }
@@ -163,7 +164,7 @@ function buildPicker(onChange: () => void): Picker {
 
   function status(text: string, withSettings = false) {
     clear(list);
-    const line = h("div", { class: "picker-status", text });
+    const line = statusBanner({ class: "picker-status", text });
     if (withSettings) {
       line.append(
         h("button", {
@@ -283,7 +284,7 @@ export interface PromptOptions {
 export function buildPrompt(onHeightChange: () => void, options: PromptOptions = {}): ViewHost {
   const active = options.active ?? (() => State.view === "prompt");
   const chipRow = h("div", { class: "chip-row" });
-  const log = h("div", { class: "chat-log" });
+  const log = h("div", { class: "chat-log", role: "log", "aria-live": "polite", "aria-relevant": "additions" });
   const input = h("input", {
     type: "text",
     class: "chat-input",
@@ -320,7 +321,7 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     : null;
   if (fazer) modelRow.prepend(fazer.button);
 
-  const runStatus = h("span", { class: "mochi-run-status" });
+  const runStatus = h("span", { class: "mochi-run-status", role: "status", "aria-live": "polite" });
   const cancelBtn = h("button", {
     class: "mochi-cancel-btn",
     title: tl(STRINGS.cancelTitle),
@@ -333,7 +334,7 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   });
   const statusActions = h("div", { class: "mochi-status-actions" }, cancelBtn, pauseBtn);
   const statusRow = h("div", { class: "mochi-status-row" }, runStatus, statusActions);
-  const errorBanner = h("div", { class: "mochi-run-error" });
+  const errorBanner = alertBanner({ class: "mochi-run-error", style: "display:none" });
 
   const body = h("div", { class: "chat-body" });
   const picker = buildPicker(() => {
@@ -353,25 +354,41 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
   let renderedCount = -1;
   // A local model answers token by token: where its text so far is shown.
   let live: HTMLElement | null = null;
+  let lastRunStatus = "";
+  let lastRunError = "";
+  let announcedTyping = false;
 
   function syncControls() {
     const run = State.mochiRunState;
     if (run) {
       const label = t(MOCHI_RUN_LABEL_KEY[run.state]);
-      runStatus.textContent = run.tool ? `${label} (${run.tool})` : label;
+      const statusText = run.tool ? `${label} (${run.tool})` : label;
+      runStatus.textContent = statusText;
       runStatus.dataset.phase = run.state;
       runStatus.className = `mochi-run-status phase-${run.state}`;
       runStatus.style.display = "inline-flex";
+      if (statusText !== lastRunStatus) {
+        lastRunStatus = statusText;
+        announce(statusText, { politeness: "polite" });
+      }
     } else {
       runStatus.textContent = "";
       delete runStatus.dataset.phase;
       runStatus.className = "mochi-run-status";
       runStatus.style.display = "none";
+      lastRunStatus = "";
     }
 
     const showErr = run?.state === MOCHI_RUN_FAILED_PHASE && Boolean(run.detail);
-    errorBanner.textContent = showErr ? (run?.detail ?? "") : "";
+    const errText = showErr ? (run?.detail ?? "") : "";
+    errorBanner.textContent = errText;
     errorBanner.style.display = showErr ? "block" : "none";
+    if (showErr && errText && errText !== lastRunError) {
+      lastRunError = errText;
+      announce(errText, { politeness: "assertive" });
+    } else if (!showErr) {
+      lastRunError = "";
+    }
 
     cancelBtn.style.display = sending ? "inline-flex" : "none";
     cancelBtn.disabled = !sending;
@@ -434,7 +451,8 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       return; // nothing visible yet: the dots stay
     }
     if (!live) {
-      live = h("div", { class: "reply" });
+      // Suppress raw token-by-token screen reader chatter; the completed reply is announced once done.
+      live = h("div", { class: "reply", "aria-live": "off" });
       log.querySelector(".typing")?.parentElement?.remove();
       log.append(h("div", { class: "chat-row" }, live));
     }
@@ -453,6 +471,7 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
     fazer?.close();
     if (texto === undefined) input.value = "";
     sending = true;
+    log.setAttribute("aria-busy", "true");
     drawModelButton();
     Sound.play("send");
 
@@ -472,6 +491,7 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
 
     const anexo = attach?.current() ?? null;
     attach?.close();
+    let completedReply = "";
     try {
       const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows", anexo);
       // O anexo vale só para a pergunta que o levou.
@@ -479,7 +499,9 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       if (context?.kind === "capture") sentCapture = context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === win) State.windowContext = null;
-      State.chatHistory.push({ id: nextId++, role: "assistant", content: stripMochiToolMarkup(reply.text) });
+      const cleanReply = stripMochiToolMarkup(reply.text);
+      State.chatHistory.push({ id: nextId++, role: "assistant", content: cleanReply });
+      completedReply = splitReceipt(splitTodoProposal(splitPlan(cleanReply).prose).text).text.trim();
       if (State.mochiRunState?.state !== MOCHI_RUN_FAILED_PHASE) {
         State.applyMochiRunState({
           state: MOCHI_RUN_DONE_PHASE,
@@ -500,10 +522,12 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
       Sound.play("error");
     } finally {
       sending = false;
+      log.removeAttribute("aria-busy");
       live = null;
       renderedCount = -1; // the finished answer replaces the streamed one
       drawModelButton();
       syncControls();
+      if (completedReply) announce(completedReply, { politeness: "polite" });
       State.notify();
       onHeightChange();
       // Back to typing without a click. The field was disabled while the
@@ -545,7 +569,15 @@ export function buildPrompt(onHeightChange: () => void, options: PromptOptions =
         renderedCount = count;
         clear(log);
         for (const m of State.chatHistory) log.append(bubble(m));
-        if (thinking) log.append(typingDots());
+        if (thinking) {
+          log.append(typingDots());
+          if (!announcedTyping && !State.mochiRunState) {
+            announcedTyping = true;
+            announce(t(MOCHI_RUN_LABEL_KEY[MOCHI_RUN_THINKING_PHASE]), { politeness: "polite" });
+          }
+        } else {
+          announcedTyping = false;
+        }
         log.scrollTop = log.scrollHeight;
       }
 

@@ -4,6 +4,7 @@
 
 import "./hub.css";
 import { h, clear } from "../views/dom";
+import { announce } from "../core/live-region";
 import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictationModel, flowKeyId } from "../core/flow";
@@ -208,9 +209,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const openGroups = readOpenGroups();
   const labels = new Map<PageId, HTMLElement>();
   const searchRows = new Map<string, HTMLElement>();
-  const statusLine = h("div", { class: "hub-status" });
+  const statusLine = h("div", { class: "hub-status", role: "status", "aria-live": "polite" });
   const scroll = h("div", { class: "hub-scroll" });
   let rendering = 0;
+  let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const ctx: HubContext = {
     get status() {
@@ -396,9 +398,28 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     list[Math.min(list.length - 1, Math.max(0, to))].focus();
   });
 
+  function scheduleSearchAnnouncement(message: string) {
+    if (searchAnnounceTimer !== null) {
+      globalThis.clearTimeout(searchAnnounceTimer);
+      searchAnnounceTimer = null;
+    }
+    const timer = globalThis.setTimeout(() => {
+      searchAnnounceTimer = null;
+      announce(message, { politeness: "polite" });
+    }, 250);
+    if (typeof timer === "object" && timer !== null && "unref" in timer) {
+      (timer as { unref(): void }).unref();
+    }
+    searchAnnounceTimer = timer;
+  }
+
   function renderSearchResults() {
     clear(resultsContainer);
     searchRows.clear();
+    if (searchAnnounceTimer !== null) {
+      globalThis.clearTimeout(searchAnnounceTimer);
+      searchAnnounceTimer = null;
+    }
     const query = searchInput.value.trim();
     if (!query) {
       searchClear.style.display = "none";
@@ -412,9 +433,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     resultsContainer.style.display = "";
     searchHits = searchSettings(query, (pageId) => ALL.find((p) => p.id === pageId)?.title() ?? pageId);
     if (searchHits.length === 0) {
-      resultsContainer.append(h("div", { class: "hub-search-empty", text: t("No setting found") }));
+      const emptyMsg = t("No setting found");
+      resultsContainer.append(h("div", { class: "hub-search-empty", role: "status", text: emptyMsg }));
+      scheduleSearchAnnouncement(emptyMsg);
       return;
     }
+    scheduleSearchAnnouncement(
+      searchHits.length === 1
+        ? "1 resultado encontrado"
+        : `${searchHits.length} resultados encontrados`,
+    );
     for (const hit of searchHits) {
       const pageDef = ALL.find((p) => p.id === hit.entry.page);
       const row = h("button", { class: "hub-search-row" });

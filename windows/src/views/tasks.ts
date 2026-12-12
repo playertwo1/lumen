@@ -5,6 +5,7 @@
 // - chatTodoProposalCard: card editável dentro da bolha do chat para ```lumen-todo
 
 import { clear, h, svg } from "./dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Sound } from "../core/sound";
@@ -115,7 +116,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     );
   }
   const ambBanner = ambHints.length > 0
-    ? h("div", { class: "task-ambiguous-banner", text: ambHints.join(" · ") })
+    ? statusBanner({ class: "task-ambiguous-banner", text: ambHints.join(" · ") })
     : null;
 
   const dateInput = h("input", {
@@ -260,7 +261,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   const metaRow = h("div", { class: "task-meta-row" }, prioSelect, alertSelect, recSelect);
 
-  const errorEl = h("div", { class: "task-error", hidden: true });
+  const errorEl = alertBanner({ class: "task-error", hidden: true });
   const confirmBtn = h("button", {
     type: "button",
     class: "btn primary",
@@ -311,8 +312,10 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       Sound.play("approve");
       opts.onConfirmed(item);
     } catch (err) {
-      errorEl.textContent = String(err).replace(/^Error:\s*/, "");
+      const msg = String(err).replace(/^Error:\s*/, "");
+      errorEl.textContent = msg;
       errorEl.hidden = false;
+      announce(msg, { politeness: "assertive" });
       Sound.play("error");
     } finally {
       saving = false;
@@ -386,7 +389,8 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   }) as HTMLButtonElement;
 
   const bar = h("div", { class: "task-capture-bar" }, input, micBtn, proposeBtn);
-  const errorEl = h("div", { class: "task-error", hidden: true });
+  const errorEl = alertBanner({ class: "task-error", hidden: true });
+  let lastAnnouncedError = "";
 
   const openHubBtn = h("button", {
     type: "button",
@@ -440,6 +444,12 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       : "Ex.: enviar relatório sexta 14h";
     errorEl.textContent = statusError;
     errorEl.hidden = !statusError;
+    if (statusError && statusError !== lastAnnouncedError) {
+      lastAnnouncedError = statusError;
+      announce(statusError, { politeness: "assertive" });
+    } else if (!statusError) {
+      lastAnnouncedError = "";
+    }
     actions.holdOpen(recording || busy || input.value.trim().length > 0);
   }
 
@@ -689,8 +699,7 @@ export function chatTodoProposalCard(
   function renderSaved(item: TodoItem) {
     clear(slot);
     slot.append(
-      h(
-        "div",
+      statusBanner(
         { class: "chat-todo-done" },
         h("span", { text: `Salva: ${item.text} (${formatDueLabel(item)})` }),
         h("button", {
@@ -710,7 +719,7 @@ export function chatTodoProposalCard(
     onConfirmed: (item) => renderSaved(item),
     onDiscard: () => {
       clear(slot);
-      slot.append(h("div", { class: "chat-todo-discarded", text: "Proposta descartada." }));
+      slot.append(statusBanner({ class: "chat-todo-discarded", text: "Proposta descartada." }));
     },
   });
   slot.append(editor.el);
@@ -738,7 +747,7 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
   }
   const rows: Row[] = [];
   const list = h("div", { class: "chat-todo-items" });
-  const error = h("div", { class: "task-error" });
+  const error = alertBanner({ class: "task-error", hidden: true });
   error.hidden = true;
 
   for (const proposal of proposals) {
@@ -753,7 +762,7 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
       info.append(h("span", { class: "chat-todo-item-due", text: formatDueLabel({ due_date: row.date, due_time: time, alert_minutes: 0 }) }));
     }
     if (ambiguous) {
-      info.append(h("div", {
+      info.append(statusBanner({
         class: "task-ambiguous-banner",
         text: proposal.date_phrase ? `Data ambígua ("${proposal.date_phrase}"), confirme o dia` : "Data ambígua, confirme o dia",
       }));
@@ -781,7 +790,7 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
 
   discardBtn.addEventListener("click", () => {
     clear(slot);
-    slot.append(h("div", { class: "chat-todo-discarded", text: "Proposta descartada." }));
+    slot.append(statusBanner({ class: "chat-todo-discarded", text: "Proposta descartada." }));
   });
 
   createBtn.addEventListener("click", async () => {
@@ -806,15 +815,20 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
     }
     if (saved.length > 0) Sound.play("finish");
     clear(slot);
-    const done = h("div", { class: "chat-todo-done" });
-    done.append(h("span", { text: saved.length === 1 ? "1 tarefa salva." : `${saved.length} tarefas salvas.` }));
-    if (failed > 0) done.append(h("span", { class: "task-error", text: failed === 1 ? "1 não foi salva." : `${failed} não foram salvas.` }));
-    done.append(h("button", {
-      type: "button",
-      class: "btn secondary",
-      text: "Abrir em Tarefas",
-      onclick: () => void TasksBridge.openPage(saved[0]?.id ?? null),
-    }));
+    const savedText = saved.length === 1 ? "1 tarefa salva." : `${saved.length} tarefas salvas.`;
+    const failedText = failed === 1 ? "1 não foi salva." : `${failed} não foram salvas.`;
+    const done = statusBanner(
+      { class: "chat-todo-done" },
+      h("span", { text: savedText }),
+      failed > 0 ? h("span", { class: "task-error", role: "alert", text: failedText }) : null,
+      h("button", {
+        type: "button",
+        class: "btn secondary",
+        text: "Abrir em Tarefas",
+        onclick: () => void TasksBridge.openPage(saved[0]?.id ?? null),
+      }),
+    );
+    if (failed > 0) announce(failedText, { politeness: "assertive" });
     slot.append(done);
   });
 

@@ -5,6 +5,7 @@
 import { Bridge } from "../core/bridge";
 import { chatProprioProblem, isValidPin, pinLine, type ChatProprioView } from "../core/chat-proprio";
 import { h } from "../views/dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
@@ -13,7 +14,8 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
   let view: ChatProprioView | null = null;
 
   const enableSwitch = host.toggle(false, (on) => void act(() => Bridge.chatProprioSetEnabled(on)));
-  const problem = h("div", { class: "notice err" });
+  const problem = alertBanner({ class: "notice err", style: "display:none" });
+  let lastProblem = "";
   const pinState = h("div", { class: "hint" });
   const pinInput = h("input", {
     type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "off", spellcheck: "false",
@@ -34,20 +36,20 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
         draw();
       }
     } catch (err) {
-      note.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      note.append(alertBanner({ class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
     }
   }
 
   pinBtn.addEventListener("click", () => {
     const pin = pinInput.value;
     if (!isValidPin(pin)) {
-      note.replaceChildren(h("div", { class: "notice err", text: t("The PIN must have exactly 4 digits.") }));
+      note.replaceChildren(alertBanner({ class: "notice err", text: t("The PIN must have exactly 4 digits.") }));
       return;
     }
     pinInput.value = "";
     void act(async () => {
       const next = await Bridge.chatProprioSetPin(pin);
-      note.append(h("div", { class: "hint", text: t("PIN saved.") }));
+      note.append(statusBanner({ class: "hint", text: t("PIN saved.") }));
       return next;
     });
   });
@@ -63,6 +65,12 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     const text = chatProprioProblem(v);
     problem.textContent = text;
     problem.style.display = text ? "" : "none";
+    if (text && text !== lastProblem) {
+      lastProblem = text;
+      announce(text, { politeness: "assertive" });
+    } else if (!text) {
+      lastProblem = "";
+    }
     pinState.textContent = pinLine(v);
     pinBtn.textContent = v.hasPin ? t("Change PIN") : t("Create PIN");
     clearBtn.style.display = v.hasPin ? "" : "none";
