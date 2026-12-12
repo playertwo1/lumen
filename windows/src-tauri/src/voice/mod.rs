@@ -351,13 +351,19 @@ fn texto_da_fala(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(400).collect::<String>().trim().to_string()
 }
 
+/// A fala do Lumen só fala com a voz livre: sem outra voz em ação, sem o ditado e sem o Anotador gravando
+/// (a spec e a dica dos Ajustes prometem "nunca com o microfone em uso").
+fn pode_falar_fala(ativo: bool, ditando: bool, gravando: bool) -> bool {
+    !ativo && !ditando && !gravando
+}
+
 /// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): lê em voz alta a fala que a
 /// ilha abriu, pela mesma saída da voz (sistema ou ElevenLabs; "desligada" não fala). Não fala por cima de
 /// outra voz em ação nem com o Anotador gravando. Devolve se falou.
 #[tauri::command]
 pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
     let text = texto_da_fala(&text);
-    if text.is_empty() || ativo() || crate::notes::is_recording(&app) {
+    if text.is_empty() || !pode_falar_fala(ativo(), pill::dictating(&app), crate::notes::is_recording(&app)) {
         return false;
     }
     tauri::async_runtime::spawn_blocking(move || speak(&app, &text)).await.is_ok()
@@ -632,6 +638,14 @@ fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fala_do_lumen_nao_fala_com_o_microfone_em_uso() {
+        assert!(pode_falar_fala(false, false, false));
+        assert!(!pode_falar_fala(true, false, false), "outra voz em ação");
+        assert!(!pode_falar_fala(false, true, false), "o ditado está com o microfone");
+        assert!(!pode_falar_fala(false, false, true), "o Anotador está gravando");
+    }
 
     #[test]
     fn a_fala_is_said_without_control_characters_and_at_most_400_characters() {

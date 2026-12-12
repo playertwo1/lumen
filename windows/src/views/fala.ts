@@ -11,7 +11,12 @@ import type { ViewActions, ViewHost } from "./views";
 
 export function buildFalaView(actions: ViewActions): ViewHost {
   // A fala nova ("Até amanhã!") entra pela mesma vista que já está aberta.
-  const host = { alert: (view: "fala") => actions.setView(view) };
+  const host = {
+    alert: (view: "fala") => {
+      actions.setView(view);
+      return true;
+    },
+  };
   const titleEl = h("div", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
