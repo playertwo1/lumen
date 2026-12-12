@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
   cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
-  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO,
+  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO, podeFalar, textoParaFalar,
+  agoraEmPalavras, falaDaInstrucao, instrucoesDevidas, retratoDoDia,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
@@ -179,4 +180,59 @@ test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
   assert.deepEqual(adiadas(3, 0), { kind: "adiadas", title: "Até amanhã!", lines: ["3 tarefas foram para amanhã."], actions: ["desfazer", "depois"] });
   assert.deepEqual(adiadas(1, 1).lines, ["1 tarefa foi para amanhã.", "1 não deu para adiar; veja em Meu dia."]);
   assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
+});
+
+test("ler em voz alta: só ligado, das 7h às 22h, e nunca o Até amanhã", () => {
+  const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)] });
+  assert.equal(textoParaFalar(f), "Bom dia! Às 10:00, Revisão.");
+  assert.equal(podeFalar(false, f, NOW), false);
+  assert.equal(podeFalar(true, f, NOW), true);
+  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 6, 59)), false);
+  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 22, 0)), false);
+  assert.equal(podeFalar(true, adiadas(2, 0), NOW), false);
+});
+
+test("checagem com instrução: ligada, no dia certo, na janela de 1 h e uma vez por dia", () => {
+  const i = (extra = {}) => ({ id: "i1", texto: "Me avise do banco", hora: 8, minuto: 0, diasUteis: true, ligada: true, ...extra });
+  assert.deepEqual(instrucoesDevidas([i()], NOW, {}).map((x) => x.id), ["i1"]);
+  assert.deepEqual(instrucoesDevidas([i()], NOW, { i1: "2026-12-10" }), [], "já rodou hoje");
+  assert.deepEqual(instrucoesDevidas([i()], NOW, { i1: "2026-12-09" }).length, 1);
+  assert.deepEqual(instrucoesDevidas([i({ ligada: false })], NOW, {}), []);
+  assert.deepEqual(instrucoesDevidas([i({ texto: "  " })], NOW, {}), []);
+  assert.deepEqual(instrucoesDevidas([i({ hora: 8, minuto: 31 })], NOW, {}), [], "antes do horário");
+  assert.deepEqual(instrucoesDevidas([i({ hora: 7, minuto: 30 })], NOW, {}), [], "a janela de 1 h acabou às 08:30");
+  assert.deepEqual(instrucoesDevidas([i({ hora: 7, minuto: 31 })], NOW, {}).length, 1);
+  const sabado = new Date(2026, 11, 12, 8, 30);
+  assert.deepEqual(instrucoesDevidas([i()], sabado, {}), [], "só dias úteis");
+  assert.deepEqual(instrucoesDevidas([i({ diasUteis: false })], sabado, {}).length, 1);
+  assert.deepEqual(instrucoesDevidas(undefined, NOW, {}), []);
+});
+
+test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não respondeu", () => {
+  assert.equal(agoraEmPalavras(NOW), "quinta, 10/12/2026, 08:30");
+  const r = retratoDoDia({
+    now: NOW,
+    events: [ev("a", "Revisão", 90)],
+    tasks: [task("1", "2026-12-09"), task("2", "2026-12-10")],
+    waiting: [{ ...conversa("Lia"), summary: "Pediu o orçamento" }],
+    mails: [{ senderName: "Banco X", subject: "Boleto vence hoje" }],
+  });
+  assert.equal(r, [
+    "Agenda de hoje: 10:00 Revisão",
+    "Tarefas atrasadas: Tarefa 1",
+    "Tarefas de hoje: Tarefa 2",
+    "Conversas esperando resposta: Lia (Pediu o orçamento)",
+    "E-mails não lidos: Banco X: Boleto vence hoje",
+  ].join("\n"));
+  assert.equal(retratoDoDia({ now: NOW, events: null, tasks: null, waiting: null, mails: null }),
+    "Agenda: sem leitura\nTarefas: sem leitura\nConversas: sem leitura\nE-mails: sem leitura");
+  assert.equal(retratoDoDia({ now: NOW, events: [], tasks: [], waiting: [], mails: [] }),
+    "Agenda de hoje: nada\nTarefas atrasadas: nenhuma\nTarefas de hoje: nenhuma\nConversas esperando resposta: nenhuma\nE-mails não lidos: nenhum");
+});
+
+test("a fala da checagem leva o texto do modelo", () => {
+  const f = falaDaInstrucao("O banco mandou o boleto que vence hoje.");
+  assert.equal(f.kind, "instrucao");
+  assert.deepEqual(f.lines, ["O banco mandou o boleto que vence hoje."]);
+  assert.deepEqual(f.actions, ["verDia", "depois"]);
 });

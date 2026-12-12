@@ -144,6 +144,16 @@ export interface IntegrationInfo {
   configured: boolean;
 }
 
+/** Uma checagem com instrução, como fica no settings.json (`falas::Instrucao`). */
+export interface InstrucaoFala {
+  id: string;
+  texto: string;
+  hora: number;
+  minuto: number;
+  diasUteis: boolean;
+  ligada: boolean;
+}
+
 export interface Settings {
   soundEnabled: boolean;
   soundVolume: number;
@@ -203,6 +213,10 @@ export interface Settings {
   falaFecharDia: boolean;
   /** A hora (15 a 21) a partir da qual o fechar o dia sai. */
   falaFecharDiaHora: number;
+  /** Ler as falas em voz alta, pela voz escolhida em Ditado → Voz. Desligado por padrão. */
+  falaVoz: boolean;
+  /** Checagens com instrução (L-LB3): o texto do dono e o horário (src-tauri/src/falas.rs). */
+  falaInstrucoes: InstrucaoFala[];
   /** Notify when 5h or weekly quota reaches 50/40/30/20/10% remaining across Claude, Codex and Antigravity. */
   planThresholdAlerts: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -288,6 +302,8 @@ export const DEFAULT_SETTINGS: Settings = {
   falaCaladas: {},
   falaFecharDia: true,
   falaFecharDiaHora: 18,
+  falaVoz: false,
+  falaInstrucoes: [],
   planThresholdAlerts: true,
   chatProvider: "anthropic",
   chatModels: {},

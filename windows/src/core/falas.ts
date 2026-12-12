@@ -21,9 +21,19 @@ export const BOM_DIA_HORA_PADRAO = 8;
 
 export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso" | "adiarTudo" | "desfazer";
 
+/** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
+export interface InstrucaoDoDono {
+  id: string;
+  texto: string;
+  hora: number;
+  minuto: number;
+  diasUteis: boolean;
+  ligada: boolean;
+}
+
 /** Os tipos de cutucada (fala 2): cada um pode ser calado por 7 dias com "Menos disso". */
 export type Cutucada = "compromisso" | "conversa";
-export type FalaKind = "bomDia" | "fecharDia" | "adiadas" | Cutucada;
+export type FalaKind = "bomDia" | "fecharDia" | "adiadas" | "instrucao" | Cutucada;
 
 /** O que a vista "fala" mostra. */
 export interface Fala {
@@ -251,4 +261,83 @@ export function cutucadaCompromisso(event: IslandEvent, nowMs: number): Fala & {
 export function cutucadaConversa(waiting: number): Fala & { kind: "conversa" } {
   const line = waiting === 1 ? "Uma conversa espera a sua resposta faz um tempo." : `${waiting} conversas esperam a sua resposta faz um tempo.`;
   return { kind: "conversa", title: "Alguém espera você", lines: [line], actions: ["responder", "depois", "menosDisso"] };
+}
+
+// ── Ler em voz alta (fala 4) ──
+
+/** Fora das 7h às 22h (o silêncio padrão da J6) nada é dito em voz alta, mesmo com a opção ligada. */
+export function podeFalar(ligada: boolean, fala: Fala, now: Date): boolean {
+  const h = now.getHours();
+  return ligada && fala.kind !== "adiadas" && h >= 7 && h < 22;
+}
+
+/** O que é dito: o título e as linhas, sem os botões. */
+export function textoParaFalar(fala: Fala): string {
+  return [fala.title, ...fala.lines].join(" ");
+}
+
+// ── Checagem com instrução (fala 5, L-LB3) ──
+
+/** Quantas checagens o dono pode guardar, e o tamanho de cada instrução (os mesmos de falas.rs). */
+export const MAX_INSTRUCOES = 5;
+export const MAX_TEXTO_INSTRUCAO = 300;
+/** Uma checagem roda do horário até esta janela depois; perdida, fica para o dia seguinte. */
+export const JANELA_INSTRUCAO_MIN = 60;
+
+/** As checagens que devem rodar agora: ligadas, no dia certo, dentro da janela e ainda não rodadas hoje. */
+export function instrucoesDevidas(lista: InstrucaoDoDono[] | null | undefined, now: Date, ultimas: Record<string, string>): InstrucaoDoDono[] {
+  const hoje = dayKey(now);
+  const dow = now.getDay();
+  const agoraMin = now.getHours() * 60 + now.getMinutes();
+  return (lista ?? []).filter((i) => {
+    if (!i.ligada || !i.texto.trim() || ultimas[i.id] === hoje) return false;
+    if (i.diasUteis && (dow === 0 || dow === 6)) return false;
+    const inicio = i.hora * 60 + i.minuto;
+    return agoraMin >= inicio && agoraMin < inicio + JANELA_INSTRUCAO_MIN;
+  });
+}
+
+const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const dois = (n: number) => String(n).padStart(2, "0");
+
+/** "quinta, 10/12/2026, 08:30": a hora que vai ao modelo. */
+export function agoraEmPalavras(now: Date): string {
+  return `${DIAS[now.getDay()]}, ${dois(now.getDate())}/${dois(now.getMonth() + 1)}/${now.getFullYear()}, ${dois(now.getHours())}:${dois(now.getMinutes())}`;
+}
+
+/** O que vai ao modelo além da instrução: só o que a ilha já mostra, em linhas curtas. */
+export interface RetratoEntrada {
+  now: Date;
+  events: IslandEvent[] | null;
+  tasks: TodoItem[] | null;
+  waiting: KanbanCard[] | null;
+  mails: { senderName: string; subject: string }[] | null;
+}
+
+const curto = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** O retrato do dia em texto. Fonte sem leitura diz isso, para o modelo não concluir que não há nada. */
+export function retratoDoDia(e: RetratoEntrada): string {
+  const out: string[] = [];
+  if (e.events) {
+    const hoje = eventsOnDay(e.events, e.now);
+    out.push(`Agenda de hoje: ${hoje.length === 0 ? "nada" : hoje.map((ev) => `${eventTime(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`);
+  } else out.push("Agenda: sem leitura");
+  if (e.tasks) {
+    const { atrasadas, hoje } = tarefasDeHoje(e.tasks, dayKey(e.now));
+    const lista = (ts: TodoItem[]) => (ts.length === 0 ? "nenhuma" : ts.slice(0, 10).map((t) => curto(t.text.trim(), 80)).join("; "));
+    out.push(`Tarefas atrasadas: ${lista(atrasadas.filter((t) => !t.done))}`, `Tarefas de hoje: ${lista(hoje.filter((t) => !t.done))}`);
+  } else out.push("Tarefas: sem leitura");
+  if (e.waiting) {
+    out.push(`Conversas esperando resposta: ${e.waiting.length === 0 ? "nenhuma" : e.waiting.slice(0, 10).map((c) => `${curto(c.title.trim(), 40)}${c.summary ? ` (${curto(c.summary.trim(), 120)})` : ""}`).join("; ")}`);
+  } else out.push("Conversas: sem leitura");
+  if (e.mails) {
+    out.push(`E-mails não lidos: ${e.mails.length === 0 ? "nenhum" : e.mails.slice(0, 15).map((m) => `${curto(m.senderName.trim(), 40)}: ${curto(m.subject.trim(), 100)}`).join("; ")}`);
+  } else out.push("E-mails: sem leitura");
+  return out.join("\n");
+}
+
+/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust. */
+export function falaDaInstrucao(texto: string): Fala {
+  return { kind: "instrucao", title: "O Lumen deu uma olhada", lines: [texto], actions: ["verDia", "depois"] };
 }

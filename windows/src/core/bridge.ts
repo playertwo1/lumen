@@ -276,6 +276,13 @@ export interface OcrResult {
 }
 
 export const Bridge = {
+  /** Falas do Lumen: lê a fala em voz alta pela voz do app (voice::voice_say_fala). Devolve se falou. */
+  sayFala: (text: string) => call<boolean>("voice_say_fala", { text }),
+  /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
+  falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
+    call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", { id, contexto, dia, agora }),
+  /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
+  pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
   captureBegin: () => call<void>("capture_begin"),

@@ -216,6 +216,7 @@ async function main() {
   const checkBomDia = () => {
     void Falas.checkBomDia(island);
     void Falas.checkFecharDia(island);
+    void Falas.checkInstrucoes(island);
   };
   island.onGreetingDone = () => {
     checkRecap();

@@ -26,6 +26,7 @@ mod agy_t3;
 mod agy_rules;
 mod chat;
 mod chat_proprio;
+mod falas;
 mod claude;
 mod claude_code;
 mod computer_use;
@@ -1719,7 +1720,10 @@ pub fn run() {
             voice::voice_done,
             voice::command::voice_command,
             voice::voice_stop,
+            voice::voice_stop_fala,
             voice::voice_say_native,
+            voice::voice_say_fala,
+            falas::falas_instrucao_rodar,
             update::update_status,
             update::update_set_consent,
             update::update_check,
