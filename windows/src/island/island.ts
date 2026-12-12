@@ -55,7 +55,10 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
-import { PainelBridge, bigShape } from "../core/painel";
+import { PainelBridge, bigShape, type PainelArea } from "../core/painel";
+import type { PainelHandle } from "../painel/painel";
+import { Falas } from "../core/bom-dia";
+import { cutucadaCompromisso } from "../core/falas";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 import { reducedMotion } from "../core/motion";
 
@@ -230,7 +233,7 @@ export class Island {
   private islandPress: { x: number; y: number } | null = null;
   private islandDragging = false;
 
-  /** The next reveal from hidden makes no peek (music starting, as on macOS). */
+  /** The next reveal from hidden makes no sound: no peek (music starting, as on macOS) nor open. */
   private silentReveal = false;
 
   /** Drop sequence bookkeeping: last tick played, and whether the ✓ has fired. */
@@ -441,6 +444,7 @@ export class Island {
       closePainel: () => this.closePainel(),
       showCardFor: (pillId) => this.showCardFor(pillId),
       openChat: () => this.openChatFromPainel(),
+      openPainelAt: (area) => void this.openPainelAt(area),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
@@ -625,7 +629,7 @@ export class Island {
     const prev = State.mode;
     if (mode === prev) return;
     State.mode = mode;
-    if (mode === "expanded") Sound.play("open");
+    if (mode === "expanded" && !this.silentReveal) Sound.play("open");
     if (prev === "expanded") {
       Sound.play("close");
       // A folded card is still waiting: it keeps the island pinned.
@@ -935,6 +939,16 @@ export class Island {
    */
   eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
+    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso);
+    // passado o teto do dia ou calada, o aviso de sempre.
+    this.silentReveal = true;
+    let abriu = false;
+    try {
+      abriu = Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
+    } finally {
+      this.silentReveal = false;
+    }
+    if (abriu) return;
     const minutes = Math.max(1, Math.ceil((event.startMs - Date.now()) / 60_000));
     if (State.mode === "hidden") this.revealSilently();
     this.pushCompactNotice(`Em ${minutes} min · ${event.title}`, "#F5A524", { kind: "view", view: "agenda" }, 12_000);
@@ -1428,6 +1442,13 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.setView("painel");
+  }
+
+  /** A fala's buttons: the big panel, on the tab they name. */
+  async openPainelAt(area: PainelArea) {
+    await this.openPainel();
+    if (State.view !== "painel") return;
+    (this.views.get("painel") as unknown as PainelHandle | undefined)?.select(area);
   }
 
   /** Esc or a click on the character: back to the island it grew from, then the window follows. */

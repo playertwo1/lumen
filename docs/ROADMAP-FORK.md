@@ -148,6 +148,13 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 
 - [ ] **Silenciar o WhatsApp, pessoas e grupos** (pedido de 2026-12-11; [spec](superpowers/specs/2026-12-11-whatsapp-silenciar.md), [plano](superpowers/plans/2026-12-11-whatsapp-silenciar.md)). Código na branch `feat/whatsapp-silenciar`, sem validação real. Teste real: (1) Ajustes → WhatsApp → "1 hora", chegar mensagem e nada aparecer na ilha, e "Reativar agora" trazer a pílula de volta; (2) silenciar uma pessoa pela lista dos Ajustes e outra pelo botão na conversa aberta (ilha e painel), e as mensagens delas não aparecerem mais; (3) um silêncio por tempo acabar sozinho e a pílula voltar sem mensagem nova.
 
+- [ ] **Lumen proativo** (pedido e decisão do dono em 2026-12-12, inclusive voz e L-LB3; [spec](superpowers/specs/2026-12-12-lumen-proativo.md)). Um PR por item:
+  - [ ] **1. Bom dia na ilha** (código na branch `claude/project-thread-gj3sdr-bom-dia`; falta o teste real).
+  - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso"; código na branch `claude/project-thread-gj3sdr-cutucadas`, falta o teste real).
+  - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã"; código na branch `claude/project-thread-gj3sdr-fechar-dia`, falta o teste real).
+  - [ ] **4. Ler as falas em voz alta.**
+  - [ ] **5. L-LB3, rotina com instrução** (teto de 6 chamadas por dia, corte abaixo de 10 %).
+
 - [ ] **E-mail nativo e família Google** (pedido de 2026-12-12: o MailCraft "não está bom"; [spec](superpowers/specs/2026-12-12-email-nativo-google.md), [plano](superpowers/plans/2026-12-12-email-nativo-google.md)). Fonte "Contas conectadas" ao lado do MailCraft e do Outlook clássico; nada é enviado.
   - [ ] **PR 1, Outlook pela Microsoft Graph:** registrar o app na Microsoft (passo a passo na spec), conectar a conta, ver a caixa no painel, resumir, triar, Excluir com Desfazer e salvar rascunho sem enviar.
   - [ ] **PR 2, Gmail no login Google:** ativar a Gmail API e o escopo `gmail.modify` no projeto da Agenda, ligar o Gmail e repetir o teste do PR 1.

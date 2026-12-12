@@ -664,6 +664,8 @@ export const Bridge = {
   avisosWindowsCopy: (text: string) => call<boolean>("avisos_windows_copy", { text }),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
+  /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
+  proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
   // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),
@@ -692,6 +694,8 @@ export const Bridge = {
   /** A chat id, or (Settings) a phone number. */
   whatsappIgnore: (chat: string) => call<void>("whatsapp_ignore", { chat }),
   whatsappUnignore: (chat: string) => call<void>("whatsapp_unignore", { chat }),
+  /** As conversas silenciadas, com o nome para mostrar (só id e nome). */
+  whatsappIgnored: () => call<{ id: string; name: string }[]>("whatsapp_ignored"),
   /** Silêncio do WhatsApp inteiro até `until` (ms Unix): 0 desliga; SILENCE_FOREVER é "até reativar". */
   whatsappSetSilence: (until: number) => call<void>("whatsapp_set_silence", { until }),
   /** Settings only, from here down. */

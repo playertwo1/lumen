@@ -1247,6 +1247,42 @@ pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), Stri
     Ok(())
 }
 
+/// The silenced chats, with a name to show: for the big panel's "Silenciadas" list and its
+/// "Reativar" (the same list Settings shows). Only ids and names, nothing of the messages.
+#[tauri::command]
+pub fn whatsapp_ignored(window: WebviewWindow) -> Result<Vec<IgnoredChat>, String> {
+    if window.label() != crate::island::WINDOW_LABEL {
+        only(&window, crate::HUB_LABEL)?;
+    }
+    let ids = ctl().prefs.ignored.clone();
+    let known: std::collections::HashMap<String, String> = {
+        let c = ctl();
+        c.inbox.conversations.iter().map(|(id, conv)| (id.clone(), conv.name.clone())).collect()
+    };
+    let cached: std::collections::HashMap<String, String> =
+        panel_cache().chats.iter().map(|(jid, name, _)| (model::normalized(jid), name.clone())).collect();
+    Ok(ignored_rows(&ids, &known, &cached))
+}
+
+/// Each silenced id with the best name known: the inbox, then the panel's chat list, then the number.
+fn ignored_rows(
+    ids: &[String],
+    known: &std::collections::HashMap<String, String>,
+    cached: &std::collections::HashMap<String, String>,
+) -> Vec<IgnoredChat> {
+    ids.iter()
+        .map(|id| {
+            let name = [known.get(id), cached.get(id)]
+                .into_iter()
+                .flatten()
+                .find(|n| !model::unnamed(id, n))
+                .cloned()
+                .unwrap_or_else(|| model::display_number(id));
+            IgnoredChat { id: id.clone(), name }
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> {
     only(&window, crate::HUB_LABEL)?;
@@ -1689,6 +1725,23 @@ mod tests {
         let (fresh, _) = ingest(&mut c, vec![msg("5", "33612345678@s.whatsapp.net", "x")]);
         assert_eq!(fresh, None);
         assert!(c.island_view().conversations.is_empty());
+    }
+
+    #[test]
+    fn ignored_rows_take_the_best_known_name() {
+        let mut known = std::collections::HashMap::new();
+        let mut cached = std::collections::HashMap::new();
+        known.insert("5500000000001@s.whatsapp.net".to_string(), "Pessoa A".to_string());
+        cached.insert("120363000000000001@g.us".to_string(), "Grupo B".to_string());
+        let ids = vec![
+            "5500000000001@s.whatsapp.net".to_string(),
+            "120363000000000001@g.us".to_string(),
+            "5500000000002@s.whatsapp.net".to_string(),
+        ];
+        let rows = ignored_rows(&ids, &known, &cached);
+        assert_eq!(rows[0].name, "Pessoa A");
+        assert_eq!(rows[1].name, "Grupo B");
+        assert_eq!(rows[2].name, model::display_number("5500000000002@s.whatsapp.net"));
     }
 
     #[test]
