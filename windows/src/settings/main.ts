@@ -51,7 +51,7 @@ import { avisosWindowsSection } from "./avisos-windows";
 import { updateRows, updatesListener } from "./updates";
 import { backupRows } from "./backup";
 import { colorDot } from "./colors";
-import { renderDiff, statusDot } from "./parts";
+import { errorText, reviewDiffChange, statusDot } from "./parts";
 import {
   LANGUAGES, LUMEN_WINDOWS, N_, PRODUCT_NAME, isRtl, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t, tn,
 } from "../i18n/i18n";
@@ -135,62 +135,22 @@ const STATUS_LINE_CHANGE: Change = {
     : t("Done. The numbers appear after the next reply of a Claude Code session."),
 };
 
-/**
- * Shows the diff of a change in `body` and writes it only after an explicit
- * click, and only if settings.json still matches the diff that was shown.
- * `back` redraws the section; `applied` runs a moment after a successful write.
- */
-async function reviewChange(
-  body: HTMLElement,
-  change: Change,
-  install: boolean,
-  back: () => void,
-  applied: () => void,
-) {
-  let preview;
-  try {
-    preview = await change.preview(install);
-  } catch (err) {
-    // An unreadable or invalid settings.json stops here rather than being
-    // treated as empty and written over.
-    clear(body);
-    body.append(
-      h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
-      h("div", { class: "row" }, h("button", { text: t("Back"), onclick: back })),
-    );
-    return;
-  }
-  if (!preview) return;
-  clear(body);
-  body.append(
-    h("div", { class: "hint", text: install ? change.installText : change.removeText }),
-    renderDiff(preview.diff),
-    h("div", { class: "row" },
-      h("span", {
-        class: "path",
-        text: preview.backup
-          ? t("Backup → {path}", { path: preview.backup })
-          : t("No settings.json yet — nothing to back up."),
-      }),
+/** Shared options for a `~/.claude/settings.json` diff review. */
+function claudeDiffOptions(change: Change, install: boolean) {
+  return {
+    preview: () => change.preview(install),
+    apply: (fingerprint: string) => change.apply(install, fingerprint),
+    hint: install ? change.installText : change.removeText,
+    backupText: (backup: string) => (
+      backup
+        ? t("Backup → {path}", { path: backup })
+        : t("No settings.json yet — nothing to back up.")
     ),
-  );
-  const confirm = h("button", {
-    class: install ? "primary" : "danger",
-    text: install ? change.installButton : change.removeButton,
-  });
-  confirm.addEventListener("click", async () => {
-    confirm.disabled = true;
-    try {
-      const backup = await change.apply(install, preview.fingerprint);
-      clear(body);
-      body.append(h("div", { class: "notice ok", text: change.done(backup ?? "") }));
-      window.setTimeout(applied, 2600);
-    } catch (err) {
-      confirm.disabled = false;
-      body.append(h("div", { class: "notice err", text: t("Could not write: {error}", { error: String(err) }) }));
-    }
-  });
-  body.append(h("div", { class: "row" }, confirm, h("button", { text: t("Cancel"), onclick: back })));
+    confirmLabel: install ? change.installButton : change.removeButton,
+    confirmClass: (install ? "primary" : "danger") as "primary" | "danger",
+    doneText: (backup: string) => change.done(backup),
+    formatApplyError: (err: unknown) => t("Could not write: {error}", { error: String(err) }),
+  };
 }
 
 // ── Claude Code section ───────────────────────────────────────────────────────
@@ -253,7 +213,12 @@ function claudeSection(status: HookStatus): HTMLElement {
     const install = h("button", {
       class: "primary",
       text: status.installed ? t("Reinstall hooks…") : t("Install hooks…"),
-      onclick: () => void reviewChange(body, HOOKS_CHANGE, true, redraw, () => void rebuild()),
+      onclick: () => void reviewDiffChange({
+        container: body,
+        ...claudeDiffOptions(HOOKS_CHANGE, true),
+        onCancel: redraw,
+        onApplied: () => void rebuild(),
+      }),
     });
     // Writing hook commands that point at a relay which isn't there would give
     // every Claude Code session a broken hook and nothing to show for it.
@@ -266,7 +231,12 @@ function claudeSection(status: HookStatus): HTMLElement {
       actions.append(h("button", {
         class: "danger",
         text: t("Uninstall hooks…"),
-        onclick: () => void reviewChange(body, HOOKS_CHANGE, false, redraw, () => void rebuild()),
+        onclick: () => void reviewDiffChange({
+          container: body,
+          ...claudeDiffOptions(HOOKS_CHANGE, false),
+          onCancel: redraw,
+          onApplied: () => void rebuild(),
+        }),
       }));
     }
     body.append(actions);
@@ -331,10 +301,15 @@ function planSection(status: HookStatus): HTMLElement {
         void save();
       } else {
         // Turned on before the relay is in: install it first; it stays on once confirmed.
-        void reviewChange(body, STATUS_LINE_CHANGE, true, () => void rebuild(), () => {
-          settings.planRelayInstalled = true;
-          settings.showPlanInNotch = true;
-          void save().then(rebuild);
+        void reviewDiffChange({
+          container: body,
+          ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
+          onCancel: () => void rebuild(),
+          onApplied: () => {
+            settings.planRelayInstalled = true;
+            settings.showPlanInNotch = true;
+            void save().then(rebuild);
+          },
         });
       }
     });
@@ -346,10 +321,15 @@ function planSection(status: HookStatus): HTMLElement {
         settings.showPlanInCompactIsland = true;
         void save();
       } else {
-        void reviewChange(body, STATUS_LINE_CHANGE, true, () => void rebuild(), () => {
-          settings.planRelayInstalled = true;
-          settings.showPlanInCompactIsland = true;
-          void save().then(rebuild);
+        void reviewDiffChange({
+          container: body,
+          ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
+          onCancel: () => void rebuild(),
+          onApplied: () => {
+            settings.planRelayInstalled = true;
+            settings.showPlanInCompactIsland = true;
+            void save().then(rebuild);
+          },
         });
       }
     });
@@ -369,12 +349,22 @@ function planSection(status: HookStatus): HTMLElement {
           ? h("button", {
               class: "danger",
               text: t("Uninstall relay…"),
-              onclick: () => void reviewChange(body, STATUS_LINE_CHANGE, false, redraw, () => void rebuild()),
+              onclick: () => void reviewDiffChange({
+                container: body,
+                ...claudeDiffOptions(STATUS_LINE_CHANGE, false),
+                onCancel: redraw,
+                onApplied: () => void rebuild(),
+              }),
             })
           : h("button", {
               class: "primary",
               text: t("Install relay…"),
-              onclick: () => void reviewChange(body, STATUS_LINE_CHANGE, true, redraw, () => void rebuild()),
+              onclick: () => void reviewDiffChange({
+                container: body,
+                ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
+                onCancel: redraw,
+                onApplied: () => void rebuild(),
+              }),
             }),
       ),
       // Codex: nothing to install, Coucou asks the Codex CLI when the pill shows.
@@ -472,37 +462,21 @@ function subscriptionsSection(): HTMLElement {
             h("span", { class: "spacer" }),
             h("button", {
               text: isOAuth ? t("Use API key") : t("Use Google OAuth"),
-              onclick: async () => {
-                clear(box);
-                try {
-                  const plan = await Bridge.geminiAuthPreview(!isOAuth);
-                  const confirm = h("button", { class: "primary", text: t("Back up and write") });
-                  confirm.addEventListener("click", async () => {
-                    confirm.disabled = true;
-                    try {
-                      await Bridge.geminiAuthApply(!isOAuth, plan.fingerprint);
-                      await back();
-                    } catch (err) {
-                      confirm.disabled = false;
-                      box.append(h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }));
-                    }
-                  });
-                  box.append(
-                    renderDiff(plan.diff),
-                    h("div", { class: "row" }, h("span", {
-                      class: "path",
-                      text: plan.backup ? t("Backup → {path}", { path: plan.backup }) : t("No existing file — nothing to back up."),
-                    })),
-                    h("div", { class: "row" }, confirm, h("button", { text: t("Cancel"), onclick: () => void back() })),
-                  );
-                } catch (err) {
-                  // An unreadable settings.json stops here; it is never treated as empty.
-                  box.append(
-                    h("div", { class: "notice err", text: String(err).replace(/^Error:\s*/, "") }),
-                    h("div", { class: "row" }, h("button", { text: t("Cancel"), onclick: () => void back() })),
-                  );
-                }
-              },
+              onclick: () => void reviewDiffChange({
+                container: box,
+                preview: () => Bridge.geminiAuthPreview(!isOAuth),
+                apply: (fingerprint) => Bridge.geminiAuthApply(!isOAuth, fingerprint),
+                onCancel: () => void back(),
+                onApplied: back,
+                backupText: (backup) => (
+                  backup ? t("Backup → {path}", { path: backup }) : t("No existing file — nothing to back up.")
+                ),
+                confirmLabel: t("Back up and write"),
+                confirmClass: "primary",
+                errorButtonLabel: t("Cancel"),
+                formatApplyError: errorText,
+                clearBeforePreview: true,
+              }),
             }),
           ));
           lines.push(box);
