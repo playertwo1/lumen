@@ -78,7 +78,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | UI e build | em `windows/`: `npm run build` |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
-| Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
+| Relay | em `relay/`: `npm ci`, `npm run typecheck`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 

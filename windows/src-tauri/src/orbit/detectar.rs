@@ -133,7 +133,11 @@ mod tests {
 
     #[test]
     fn reads_a_config_flag_path() {
-        let dirs = dirs_from_cmdline("deno task --config=C:\\exemplo\\orbit-pj\\deno.json start");
+        #[cfg(windows)]
+        let line = "deno task --config=C:\\exemplo\\orbit-pj\\deno.json start";
+        #[cfg(not(windows))]
+        let line = "deno task --config=/exemplo/orbit-pj/deno.json start";
+        let dirs = dirs_from_cmdline(line);
         assert!(dirs.iter().any(|d| d.ends_with("orbit-pj")), "{dirs:?}");
     }
 }

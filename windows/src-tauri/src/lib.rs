@@ -40,7 +40,6 @@ mod delegar_contas;
 mod delegar_quadro;
 mod desktop;
 mod files;
-#[cfg(windows)]
 mod app_profiles;
 mod click_hold;
 mod fullscreen;
