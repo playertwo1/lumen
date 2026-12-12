@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   bomDia, bomDiaDevido, horaDoBomDia, BOM_DIA_HORA_PADRAO, CALAR_MS, CUTUCADAS_POR_DIA, calada, calar, contarCutucada,
   cutucadaCompromisso, cutucadaConversa, cutucadasHoje, podeCutucar,
+  adiadas, fecharDia, fecharDiaDevido, horaDoFecharDia, planoDeAdiar, FECHAR_DIA_HORA_PADRAO,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
@@ -12,7 +13,7 @@ const ev = (id, title, startMin, lenMin = 30, extra = {}) => ({
   id, source: "google", title, startMs: NOW.getTime() + startMin * MIN, endMs: NOW.getTime() + (startMin + lenMin) * MIN, allDay: false, tz: null, ...extra,
 });
 const task = (id, due_date, extra = {}) => ({
-  id, text: `Tarefa ${id}`, done: false, due_date, due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", ...extra,
+  id, text: `Tarefa ${id}`, done: false, due_date, due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", recurrence: null, ...extra,
 });
 const conversa = (title) => ({ id: title, kind: "conversa", column: "precisa", title });
 const base = { now: NOW, events: [], tasks: [], waiting: [], unreadMail: 0, showNames: false };
@@ -124,4 +125,54 @@ test("conversa esperando: só a contagem, nunca o nome", () => {
   assert.deepEqual(cutucadaConversa(1).lines, ["Uma conversa espera a sua resposta faz um tempo."]);
   assert.deepEqual(cutucadaConversa(3).lines, ["3 conversas esperam a sua resposta faz um tempo."]);
   assert.deepEqual(cutucadaConversa(1).actions, ["responder", "depois", "menosDisso"]);
+});
+
+test("fechar o dia: só em dia útil, uma vez, das 18h às 22h", () => {
+  const qui18 = new Date(2026, 11, 10, 18, 5);
+  assert.equal(fecharDiaDevido(qui18, "", 18), true);
+  assert.equal(fecharDiaDevido(qui18, "2026-12-10", 18), false, "já saiu hoje");
+  assert.equal(fecharDiaDevido(new Date(2026, 11, 10, 17, 59), "", 18), false);
+  assert.equal(fecharDiaDevido(new Date(2026, 11, 10, 22, 0), "", 18), false, "depois das 22h é silêncio");
+  assert.equal(fecharDiaDevido(new Date(2026, 11, 12, 18, 30), "", 18), false, "sábado");
+  assert.equal(fecharDiaDevido(new Date(2026, 11, 13, 18, 30), "", 18), false, "domingo");
+  assert.equal(fecharDiaDevido(new Date(2026, 11, 14, 18, 30), "", 18), true, "segunda");
+  for (const raw of [undefined, 14, 22, 18.5]) assert.equal(horaDoFecharDia(raw), FECHAR_DIA_HORA_PADRAO);
+  assert.equal(horaDoFecharDia(21), 21);
+});
+
+test("fechar o dia diz o que ficou e some sem nada de hoje", () => {
+  const noite = new Date(2026, 11, 10, 18, 30);
+  assert.equal(fecharDia([task("4", "2026-12-11"), task("2", "2026-12-10", { done: true })], noite), null);
+  const f = fecharDia([task("1", "2026-12-09"), task("2", "2026-12-10"), task("3", "2026-12-10")], noite);
+  assert.equal(f.title, "Fechando o dia");
+  assert.deepEqual(f.lines, ["Ficaram 2 tarefas de hoje e 1 atrasada."]);
+  assert.deepEqual(f.actions, ["adiarTudo", "verDia", "depois"]);
+  assert.deepEqual(fecharDia([task("2", "2026-12-10")], noite).lines, ["Ficou 1 tarefa de hoje."]);
+  assert.deepEqual(fecharDia([task("1", "2026-12-08"), task("0", "2026-12-07")], noite).lines, ["Ficaram 2 tarefas atrasadas."]);
+});
+
+test("adiar tudo leva hoje e atrasadas para amanhã com a mesma hora, sem mexer nas recorrentes", () => {
+  const noite = new Date(2026, 11, 10, 18, 30);
+  const rec = { freq: "daily", interval: 1 };
+  const plano = planoDeAdiar([
+    task("1", "2026-12-09"),
+    task("2", "2026-12-10", { due_time: "15:00" }),
+    task("3", "2026-12-10", { recurrence: rec }),
+    task("4", "2026-12-11"),
+    task("5", null),
+  ], noite);
+  assert.deepEqual(plano, [
+    { id: "1", antes: { due_date: "2026-12-09", due_time: null }, depois: { due_date: "2026-12-11", due_time: null } },
+    { id: "2", antes: { due_date: "2026-12-10", due_time: "15:00" }, depois: { due_date: "2026-12-11", due_time: "15:00" } },
+  ]);
+  // Só recorrentes: a fala aparece, mas sem "Adiar tudo".
+  assert.deepEqual(fecharDia([task("3", "2026-12-10", { recurrence: rec })], noite).actions, ["verDia", "depois"]);
+  // Virada do mês: amanhã é 1º de janeiro.
+  assert.equal(planoDeAdiar([task("x", "2026-12-31")], new Date(2026, 11, 31, 19, 0))[0].depois.due_date, "2027-01-01");
+});
+
+test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
+  assert.deepEqual(adiadas(3, 0), { kind: "adiadas", title: "Até amanhã!", lines: ["3 tarefas foram para amanhã."], actions: ["desfazer", "depois"] });
+  assert.deepEqual(adiadas(1, 1).lines, ["1 tarefa foi para amanhã.", "1 não deu para adiar; veja em Meu dia."]);
+  assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
 });

@@ -10,6 +10,8 @@ import { IlhaBridge } from "../core/ilha-info";
 import type { ViewActions, ViewHost } from "./views";
 
 export function buildFalaView(actions: ViewActions): ViewHost {
+  // A fala nova ("Até amanhã!") entra pela mesma vista que já está aberta.
+  const host = { alert: (view: "fala") => actions.setView(view) };
   const titleEl = h("div", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
@@ -24,6 +26,9 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     if (acao === "verAgenda") return actions.setView("agenda");
     if (acao === "entrar" && fala?.link) void IlhaBridge.join(fala.link);
     if (acao === "menosDisso") Falas.menosDisso();
+    // Adiar troca a fala por "Até amanhã!" (com Desfazer); a ilha continua aberta.
+    if (acao === "adiarTudo") return void Falas.adiarTudo(host);
+    if (acao === "desfazer") void Falas.desfazer();
     actions.collapse();
   }
 

@@ -150,7 +150,7 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 - [ ] **Lumen proativo** (pedido e decisão do dono em 2026-12-12, inclusive voz e L-LB3; [spec](superpowers/specs/2026-12-12-lumen-proativo.md)). Um PR por item:
   - [ ] **1. Bom dia na ilha** (código na branch `claude/project-thread-gj3sdr-bom-dia`; falta o teste real).
   - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso"; código na branch `claude/project-thread-gj3sdr-cutucadas`, falta o teste real).
-  - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã").
+  - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã"; código na branch `claude/project-thread-gj3sdr-fechar-dia`, falta o teste real).
   - [ ] **4. Ler as falas em voz alta.**
   - [ ] **5. L-LB3, rotina com instrução** (teto de 6 chamadas por dia, corte abaixo de 10 %).
 - [ ] **Ideias do LangBot** (pedido de 2026-12-11; [estudo](superpowers/specs/2026-12-11-estudo-langbot.md)). Cada uma com spec curta antes do código e num PR próprio. A L-LB3 espera a [decisão sobre a D10](#4-decisões-do-dono), a L-LB4 é referência da J13.4 e a L-LB6 está nas [parqueadas](#8-ideias-parqueadas).

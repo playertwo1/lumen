@@ -44,8 +44,8 @@ Falas de um motivo só, no momento certo:
 
 - Dias úteis, no horário escolhido (padrão 18:00), só se houver tarefa de hoje aberta ou atrasada.
 - Texto: "Ficaram {n} tarefas de hoje." (+ "e {m} atrasadas").
-- Botões: **Adiar tudo para amanhã** (adia para amanhã às 9:00 cada tarefa aberta de hoje e atrasada, com Desfazer por 10 s), **Ver meu dia**, **Depois**.
-- **Ligado por padrão.**
+- Botões: **Adiar tudo para amanhã** (adia para amanhã, com a mesma hora, cada tarefa aberta de hoje e atrasada; as recorrentes ficam como estão), **Ver meu dia**, **Depois**. Depois de adiar, a fala vira "Até amanhã!" com **Desfazer** enquanto estiver aberta.
+- **Ligado por padrão.** Ajuste em Ilha → Geral (15:00 a 21:00). Sai, como o bom dia, quando a ilha acorda, ao abrir o app e na releitura de 5 min da agenda com a ilha à vista; até as 22h.
 
 ## 4. Ler em voz alta
 
