@@ -19,7 +19,7 @@ export const BOM_DIA_ATE = 12;
 /** O horário padrão a partir do qual o bom dia sai (o mesmo do resumo do dia, J9.1). */
 export const BOM_DIA_HORA_PADRAO = 8;
 
-export type FalaAcao = "verDia" | "responder" | "depois" | "entrar" | "verAgenda" | "menosDisso" | "adiarTudo" | "desfazer";
+export type FalaAcao = "verDia" | "responder" | "reconectar" | "depois" | "entrar" | "verAgenda" | "menosDisso" | "adiarTudo" | "desfazer";
 
 /** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
 export interface InstrucaoDoDono {
@@ -43,6 +43,8 @@ export interface Fala {
   actions: FalaAcao[];
   /** O link de "Entrar" (compromisso com videochamada). */
   link?: string;
+  /** A página dos Ajustes que "Reconectar" abre. */
+  pagina?: string;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -72,6 +74,19 @@ export interface BomDiaEntrada {
   unreadMail: number | null;
   /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
   showNames: boolean;
+  /**
+   * As contas conectadas que não deu para ler (L-MB4, estudo do OpenMausBot): o nome e a página dos Ajustes
+   * em que se reconecta. Conta que nunca foi conectada não entra.
+   */
+  semLeitura?: { nome: string; pagina: string }[];
+}
+
+/** "Não consegui ler: Google Agenda e e-mail." */
+function linhaSemLeitura(fontes: { nome: string }[]): string | null {
+  const nomes = [...new Set(fontes.map((f) => f.nome.trim()).filter(Boolean))];
+  if (nomes.length === 0) return null;
+  const lista = nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
+  return `Não consegui ler: ${lista}.`;
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
@@ -109,26 +124,35 @@ function linhaConversas(waiting: KanbanCard[] | null, unreadMail: number | null,
 }
 
 /**
- * O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso.
- * `null` quando nenhuma fonte foi lida: não há o que dizer, e o dia fica por marcar.
+ * O bom dia: a agenda, as tarefas e quem espera, e por último o que não deu para ler (conta conectada sem
+ * resposta). Dia vazio diz isso, mas nunca junto de uma fonte que falhou: aí só aparece o que faltou.
+ * `null` quando nenhuma fonte foi lida e nenhuma conta ficou sem leitura: não há o que dizer, e o dia fica por marcar.
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
-  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null) return null;
+  const falta = linhaSemLeitura(e.semLeitura ?? []);
+  if (e.events == null && e.tasks == null && e.waiting == null && e.unreadMail == null && !falta) return null;
+  // Todas as linhas ficam; a do que faltou entra no fim, sem tirar nenhuma.
   const lines = [
     e.events ? linhaAgenda(e.events, e.now) : null,
     e.tasks ? linhaTarefas(e.tasks, e.now) : null,
     linhaConversas(e.waiting, e.unreadMail, e.showNames),
   ].filter((l): l is string => l != null);
+  if (falta) lines.push(falta);
+  // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
   const actions: FalaAcao[] = ["verDia"];
   if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
+  else if (falta) actions.push("reconectar");
   actions.push("depois");
-  return { kind: "bomDia", title: "Bom dia!", lines: lines.length > 0 ? lines : ["Nada marcado para hoje."], actions };
+  const fala: Fala = { kind: "bomDia", title: "Bom dia!", lines: lines.length > 0 ? lines : ["Nada marcado para hoje."], actions };
+  if (falta) fala.pagina = e.semLeitura?.[0]?.pagina;
+  return fala;
 }
 
 /** O rótulo de cada botão. */
 export const ROTULO_ACAO: Record<FalaAcao, string> = {
   verDia: "Ver meu dia",
   responder: "Responder",
+  reconectar: "Reconectar",
   depois: "Depois",
   entrar: "Entrar",
   verAgenda: "Ver agenda",

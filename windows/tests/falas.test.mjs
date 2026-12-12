@@ -262,3 +262,48 @@ test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o f
   assert.equal(instrucoesDevidas([i], new Date(2026, 11, 11, 8, 5), {}, { i1: { dia: "2026-12-10", n: 2, depoisMs: Date.now() * 2 } }).length, 1);
   assert.deepEqual(depoisDaTentativa("sem_cerebro", { dia: "2026-12-09", n: 2, depoisMs: 0 }, t0)?.n, 1, "o dia novo começa do zero");
 });
+
+test("o bom dia diz que conta conectada não deu para ler e oferece Reconectar (L-MB4)", () => {
+  const semLeitura = [{ nome: "Google Agenda", pagina: "agenda" }, { nome: "e-mail", pagina: "mailOverview" }];
+  const f = bomDia({ ...base, semLeitura });
+  assert.equal(f.lines.at(-1), "Não consegui ler: Google Agenda e e-mail.");
+  assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
+  assert.equal(f.pagina, "agenda");
+  const um = bomDia({ ...base, semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }, { nome: "e-mail", pagina: "mailOverview" }] });
+  assert.equal(um.lines.at(-1), "Não consegui ler: e-mail.");
+  assert.equal(um.pagina, "mailOverview");
+  // Com conversa esperando, "Responder" fica no lugar do botão; a linha continua.
+  const comConversa = bomDia({ ...base, waiting: [conversa("Lia")], semLeitura });
+  assert.deepEqual(comConversa.actions, ["verDia", "responder", "depois"]);
+  assert.equal(comConversa.lines.at(-1), "Não consegui ler: Google Agenda e e-mail.");
+  assert.ok(comConversa.lines.length <= 3);
+  // Tudo lido: nada muda.
+  const ok = bomDia({ ...base, semLeitura: [] });
+  assert.ok(!ok.actions.includes("reconectar"));
+  assert.equal(ok.pagina, undefined);
+  assert.deepEqual(bomDia(base), ok);
+});
+
+test("o que não deu para ler entra no fim e nenhuma das outras linhas se perde", () => {
+  const semLeitura = [{ nome: "e-mail", pagina: "mailOverview" }];
+  const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)], tasks: [task("2", "2026-12-10")], waiting: [conversa("Lia")], unreadMail: 2, semLeitura });
+  assert.deepEqual(f.lines, ["Às 10:00, Revisão.", "1 tarefa para hoje.", "1 conversa esperando resposta, 2 e-mails não lidos.", "Não consegui ler: e-mail."]);
+  assert.deepEqual(f.actions, ["verDia", "responder", "depois"]);
+});
+
+test("sem nenhuma linha, só a fonte que faltou aparece: nada de 'Nada marcado para hoje.' junto", () => {
+  const f = bomDia({ ...base, semLeitura: [{ nome: "Google Agenda", pagina: "agenda" }] });
+  assert.deepEqual(f.lines, ["Não consegui ler: Google Agenda."]);
+  assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
+  assert.equal(f.pagina, "agenda");
+});
+
+test("as quatro fontes sem resposta, mas uma conta sem leitura: a fala sai só com o que faltou e Reconectar", () => {
+  const f = bomDia({ now: NOW, events: null, tasks: null, waiting: null, unreadMail: null, showNames: false, semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }] });
+  assert.ok(f, "a fala não some");
+  assert.deepEqual(f.lines, ["Não consegui ler: e-mail."]);
+  assert.deepEqual(f.actions, ["verDia", "reconectar", "depois"]);
+  assert.equal(f.pagina, "mailOverview");
+  // Sem fonte nenhuma e sem conta sem leitura, continua não havendo o que dizer.
+  assert.equal(bomDia({ now: NOW, events: null, tasks: null, waiting: null, unreadMail: null, showNames: false, semLeitura: [] }), null);
+});
