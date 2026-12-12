@@ -1,6 +1,9 @@
 // A cutucada de compromisso (o aviso de 10 min virou fala) abre a fala sem som, como o aviso que ela
 // substitui (revealSilently não toca o peek). Driven through the real Island with the sound mocked.
 
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";

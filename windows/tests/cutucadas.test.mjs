@@ -1,6 +1,9 @@
 // The cutucadas (fala 2) through Falas.cutucar and cutucarConversa: the "só avisos importantes" profile,
 // the total of conversations waiting on the board, and the count of the day. Rust's answers are stubbed.
 
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, internals } from "./tauri.mjs";

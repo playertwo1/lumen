@@ -1,6 +1,9 @@
 // The checagens com instrução (fala 5) through the real bridge: nothing runs while paused, and an answer
 // waiting for a quiet island is never overwritten by another one. Rust's answers are stubbed.
 
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, internals, sent } from "./tauri.mjs";

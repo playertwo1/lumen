@@ -5,6 +5,7 @@
 import { onEvent, Bridge, type IntegrationUpdate } from "../core/bridge";
 import { gitHubAlert, type GitHubEvent } from "../core/github";
 import { availablePills } from "../core/pills";
+import { GithubContaBridge } from "../core/github-conta";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import type { Island } from "./island";
@@ -61,6 +62,8 @@ export async function refreshConfigured() {
     switch (def.connect.kind) {
       case "key":
         configured = (await Bridge.keyReady(def.connect.key)) ?? false;
+        // O GitHub também conta quando o GitHub CLI (`gh`) está logado e escolhido: aí não há chave colada.
+        if (!configured && def.id === GITHUB) configured = await ghLogado();
         break;
       case "hooks":
         // Without an answer from Rust (a plain browser), the Claude Code pill
@@ -80,6 +83,12 @@ export async function refreshConfigured() {
     State.integrations[def.id] = { ...info, configured };
   }
   State.notify();
+}
+
+/** O `gh` está escolhido e logado (a conta que o painel mostra como conectada). */
+async function ghLogado(): Promise<boolean> {
+  const res = await GithubContaBridge.estado();
+  return res.ok && res.value?.fonte === "gh" && res.value?.gh === "logado";
 }
 
 /** Only the hook-driven pills, for when the island opens: a few small file reads. */

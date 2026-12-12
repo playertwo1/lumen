@@ -14,8 +14,8 @@ import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
-export type PainelArea = "dia" | "whatsapp" | "email" | "agentes" | "github";
-export const AREAS: PainelArea[] = ["dia", "whatsapp", "email", "agentes", "github"];
+export type PainelArea = "dia" | "quadro" | "whatsapp" | "email" | "agentes" | "github";
+export const AREAS: PainelArea[] = ["dia", "quadro", "whatsapp", "email", "agentes", "github"];
 
 /** O que o painel mostra do quadro: conversas, e-mails e sessões delegadas nas colunas abertas (`is_shown_kind` no Rust). */
 export const OPEN_COLUMNS: KanbanColumn[] = ["precisa", "afazer", "esperando"];
@@ -682,6 +682,8 @@ export const PainelBridge = {
   waGenerate: (chat: string) => ask<string>("painel_wa_generate", { chat }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */
   approve: (card: KanbanCard, text: string) => ask<KanbanBoard>("painel_approve", { id: card.id, token: card.moveToken, text }),
+  /** "Mover para…" na aba Quadro: o mesmo token de uso único do Hub; devolve o quadro com os tokens novos. */
+  move: (card: KanbanCard, to: KanbanColumn) => ask<KanbanBoard>("painel_move", { id: card.id, token: card.moveToken, to }),
   mailState: () => ask<MailState>("painel_mail_state"),
   mailDetail: (card: KanbanCard) => ask<MailBody>("painel_mail_detail", { id: card.id }),
   /** Abre o rascunho de resposta no MailCraft (ou no Outlook). Nada é enviado. */

@@ -3,9 +3,13 @@
 // Rust opens the terminal (src-tauri/src/launch.rs); the session then shows in
 // the island through the hooks like any other.
 //
-// The Mac's project menu is a native menu; the island is a fixed-height
-// webview, so here the projects open in the card itself, in place of the text
+// The folder pill opens the system's folder picker, started in the last folder
+// chosen (kept in the webview's storage by core/launch.ts). The recent projects
+// open from the small arrow beside it, in the card itself, in place of the text
 // field, the way the chat's model picker opens in the chat.
+//
+// `variant: "big"` is the same card in the big panel's Agents tab: one builder,
+// so both stay the same.
 
 import { h, svg, clear } from "./dom";
 import { dictateButton } from "./dictate";
@@ -18,7 +22,16 @@ import { washRGBA } from "../core/layout";
 import type { ViewActions, ViewHost } from "./views";
 import { t, tl } from "../i18n/i18n";
 
-export function buildLaunch(actions: ViewActions): ViewHost {
+export interface LaunchOptions {
+  /** "big": the panel's Agents tab (no Mochi gap, the recent projects always in view). */
+  variant?: "island" | "big";
+}
+
+/** What the card needs from its host: the island, or the big panel. */
+export type LaunchActions = Pick<ViewActions, "blip" | "keyboard" | "holdOpen" | "launched">;
+
+export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {}): ViewHost {
+  const big = options.variant === "big";
   const title = h("div", { class: "launch-title", text: tl("New agent session") });
   const agentLabel = h("span", { class: "launch-agent-name" });
   const agentBtn = h(
@@ -30,11 +43,16 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   const projectLabel = h("span", { class: "launch-project-name" });
   const projectBtn = h(
     "button",
-    { class: "launch-project", "aria-haspopup": "listbox", "aria-expanded": "false" },
+    { class: "launch-project launch-folder-btn", "aria-label": t("Choose a folder…") },
     svg(ICONS.folder, 10),
     projectLabel,
-    svg(ICONS.chevronDown, 8, { stroke: 2.4 }),
   );
+  const recentBtn = h(
+    "button",
+    { class: "launch-recent", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Projetos recentes", title: "Projetos recentes" },
+    svg(ICONS.chevronDown, 8, { stroke: 2.4 }),
+  ) as HTMLButtonElement;
+  const folderGroup = h("span", { class: "launch-folder" }, projectBtn, recentBtn);
   const input = h("input", {
     type: "text",
     class: "chat-input",
@@ -45,17 +63,20 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   const bar = h("div", { class: "chat-bar launch-bar" }, input, dictateButton(input), send);
   const hint = h("div", { class: "launch-hint" });
   const menu = h("div", { class: "launch-menu picker-list", role: "listbox" });
+  // Big: the recent projects stay in view as chips under the field (one click picks one).
+  const recents = big ? h("div", { class: "launch-recents", role: "group", "aria-label": "Projetos recentes" }) : null;
   const body = h(
     "div",
     { class: "stack launch-body" },
-    h("div", { class: "launch-head" }, title, agentBtn, projectBtn),
+    h("div", { class: "launch-head" }, title, agentBtn, folderGroup),
     bar,
     hint,
+    recents,
     menu,
   );
-  const card = h("div", { class: "card wash launch-card" }, body);
+  const card = h("div", { class: big ? "card wash launch-card launch-big" : "card wash launch-card" }, body);
   card.style.setProperty("--wash", washRGBA("indigo"));
-  const el = h("div", { class: "view" }, card);
+  const el = big ? card : h("div", { class: "view" }, card);
 
   let failed: LaunchError | "noAgents" | null = null;
   let menuKind: "projects" | "agents" | null = null;
@@ -71,10 +92,10 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   function setMenu(kind: "projects" | "agents" | null) {
     menuKind = kind;
     body.classList.toggle("choosing", kind !== null);
-    projectBtn.setAttribute("aria-expanded", String(kind === "projects"));
+    recentBtn.setAttribute("aria-expanded", String(kind === "projects"));
     agentBtn.setAttribute("aria-expanded", String(kind === "agents"));
     if (kind) drawMenu();
-    else window.setTimeout(() => input.focus(), 0);
+    else if (!big) window.setTimeout(() => input.focus(), 0);
     sync();
   }
 
@@ -121,7 +142,10 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     menu.append(other);
   }
 
-  /** Another folder, in the system's picker. The island stays open meanwhile. */
+  /**
+   * The system's folder picker, opened in the last folder chosen (Rust falls back to the nearest
+   * folder that still exists, or the system's default). The island stays open meanwhile.
+   */
   async function chooseFolder() {
     if (menuKind) setMenu(null);
     actions.holdOpen(true);
@@ -130,7 +154,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     if (picked) Launch.choose(picked);
     failed = null;
     sync();
-    if (State.view === "launch") {
+    if (State.view === "launch" || big) {
       actions.keyboard(true);
       window.setTimeout(() => input.focus(), 80);
     }
@@ -170,6 +194,10 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   });
   projectBtn.addEventListener("click", () => {
     actions.blip();
+    void chooseFolder();
+  });
+  recentBtn.addEventListener("click", () => {
+    actions.blip();
     setMenu(menuKind === "projects" ? null : "projects");
   });
   send.addEventListener("click", () => void start());
@@ -194,7 +222,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     const agent = activeAgent();
     projectLabel.textContent = folder ? projectName(folder) : t("Choose a project");
     projectBtn.title = folder ?? "";
-    projectBtn.classList.toggle("open", menuKind === "projects");
+    recentBtn.classList.toggle("open", menuKind === "projects");
     agentLabel.textContent = agent ? agentName(agent) : t("Select an agent");
     agentBtn.disabled = !agentsLoaded || availableAgents.length === 0;
     agentBtn.classList.toggle("open", menuKind === "agents");
@@ -207,6 +235,27 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       : agentsLoaded ? t("Opens your terminal in the project with the selected agent.") : "";
     hint.textContent = message;
     hint.classList.toggle("is-failed", failed !== null);
+    if (recents) drawRecents();
+  }
+
+  function drawRecents() {
+    if (!recents) return;
+    clear(recents);
+    const list = Launch.projects.slice(0, 8);
+    if (list.length === 0) return;
+    recents.append(h("span", { class: "launch-recents-label", text: "Recentes" }));
+    for (const path of list) {
+      const on = path === Launch.folder;
+      const chip = h("button", { class: on ? "launch-chip on" : "launch-chip", title: path, "aria-pressed": String(on) },
+        svg(ICONS.folder, 10), h("span", { text: projectName(path) }));
+      chip.addEventListener("click", () => {
+        Launch.choose(path);
+        failed = null;
+        Sound.play("blip");
+        sync();
+      });
+      recents.append(chip);
+    }
   }
 
   function agentName(agent: LaunchAgent): string {
