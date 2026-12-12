@@ -151,10 +151,16 @@ class FalasController {
    * instrução salva pelo id, confere o teto do dia e a cota e chama o modelo; aqui só vai o retrato do dia.
    */
   async checkInstrucoes(host: FalaHost, now = new Date()) {
-    if (this.pendente && this.quiet()) {
-      const fala = this.pendente;
-      this.pendente = null;
-      this.show(host, fala);
+    // Com o Lumen pausado nada é checado nem chamado (o Rust também não chama o modelo).
+    if (State.paused) return;
+    // Uma fala achada espera a vez de sair: enquanto ela estiver pendente, nenhuma checagem nova gasta a cota,
+    // e a pendente nunca é trocada por outra.
+    if (this.pendente) {
+      if (this.quiet()) {
+        const fala = this.pendente;
+        this.pendente = null;
+        this.show(host, fala);
+      }
       return;
     }
     const tentativas = tentativasInstrucoes();
