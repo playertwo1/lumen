@@ -60,8 +60,14 @@ fn run(exe: &std::path::Path, args: &[&str], timeout: Duration) -> Option<String
 
 /// "1.5.15" (or a line that ends with it) as numbers.
 pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    let word = text.split_whitespace().rev().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
-    let mut it = word.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u64>().ok());
+    let word = text
+        .split_whitespace()
+        .rev()
+        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut it = word
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<u64>().ok());
     Some((it.next()??, it.next()??, it.next()??))
 }
 
@@ -88,10 +94,13 @@ fn group_name(group: &Value) -> Option<String> {
 /// group's name (sanitized) and its buckets' window, remaining fraction, reset and
 /// disabled flag.
 pub fn limits_only(stdout: &str) -> Option<Value> {
-    let answer = stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).find(|v| {
-        v.get("status").and_then(Value::as_str) == Some("SUCCESS")
-            && v.pointer("/command/name").and_then(Value::as_str) == Some("usage")
-    })?;
+    let answer = stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .find(|v| {
+            v.get("status").and_then(Value::as_str) == Some("SUCCESS")
+                && v.pointer("/command/name").and_then(Value::as_str) == Some("usage")
+        })?;
     let groups = answer.pointer("/command/data/groups")?.as_array()?;
     let groups: Vec<Value> = groups
         .iter()
@@ -136,7 +145,18 @@ pub fn read() -> Option<Value> {
     if parse_version(&run(&exe, &["--version"], VERSION_TIMEOUT)?)? < MIN_VERSION {
         return None;
     }
-    limits_only(&run(&exe, &["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"], TIMEOUT)?)
+    limits_only(&run(
+        &exe,
+        &[
+            "-p",
+            "/usage",
+            "--output-format",
+            "json",
+            "--print-timeout",
+            "20s",
+        ],
+        TIMEOUT,
+    )?)
 }
 
 #[cfg(test)]
@@ -183,10 +203,16 @@ mod tests {
             let doc = json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":name,"buckets":[]}]}}});
             limits_only(&doc.to_string()).unwrap()["groups"][0].clone()
         };
-        assert_eq!(answer("  Claude \n\t/  GPT\u{1b}[31m ")["name"], "Claude / GPT [31m");
+        assert_eq!(
+            answer("  Claude \n\t/  GPT\u{1b}[31m ")["name"],
+            "Claude / GPT [31m"
+        );
         assert_eq!(answer("a\u{202E}b\u{200B}c")["name"], "a b c");
         let long = answer(&"x".repeat(500));
-        assert_eq!(long["name"].as_str().unwrap().chars().count(), MAX_GROUP_NAME);
+        assert_eq!(
+            long["name"].as_str().unwrap().chars().count(),
+            MAX_GROUP_NAME
+        );
         // No usable name: the group has none, and the app shows "Grupo N".
         for none in ["", "   \n", "\u{0}\u{7}"] {
             assert!(answer(none).get("name").is_none(), "{none:?}");

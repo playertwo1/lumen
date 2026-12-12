@@ -27,7 +27,9 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 pub fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
     // The end record is the last 22 bytes, plus a comment of up to 64 KB.
     let lowest = zip.len().saturating_sub(22 + 65_535);
-    let end = (lowest..=zip.len().checked_sub(22)?).rev().find(|&i| u32_at(zip, i) == Some(0x0605_4b50))?;
+    let end = (lowest..=zip.len().checked_sub(22)?)
+        .rev()
+        .find(|&i| u32_at(zip, i) == Some(0x0605_4b50))?;
     let count = u16_at(zip, end + 10)? as usize;
     let mut at = u32_at(zip, end + 16)? as usize;
     let mut out = Vec::with_capacity(count);
@@ -44,11 +46,18 @@ pub fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
         let comment_len = u16_at(zip, at + 32)? as usize;
         let local_offset = u32_at(zip, at + 42)?;
         // Encrypted, or zip64 (sizes in an extra field): not GOWA's zips.
-        if flags & 1 != 0 || compressed == u32::MAX || size == u32::MAX || local_offset == u32::MAX {
+        if flags & 1 != 0 || compressed == u32::MAX || size == u32::MAX || local_offset == u32::MAX
+        {
             return None;
         }
         let name = String::from_utf8(zip.get(at + 46..at + 46 + name_len)?.to_vec()).ok()?;
-        out.push(Entry { name, method, compressed: compressed as usize, size: size as usize, local_offset: local_offset as usize });
+        out.push(Entry {
+            name,
+            method,
+            compressed: compressed as usize,
+            size: size as usize,
+            local_offset: local_offset as usize,
+        });
         at += 46 + name_len + extra_len + comment_len;
     }
     Some(out)
@@ -82,7 +91,11 @@ mod tests {
         let mut zip = Vec::new();
         let mut central = Vec::new();
         for (name, data, deflate) in files {
-            let body = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
+            let body = if *deflate {
+                miniz_oxide::deflate::compress_to_vec(data, 6)
+            } else {
+                data.to_vec()
+            };
             let method: u16 = if *deflate { 8 } else { 0 };
             let offset = zip.len() as u32;
             zip.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -122,9 +135,15 @@ mod tests {
     #[test]
     fn reads_stored_and_deflated_entries() {
         let binary: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
-        let zip = build(&[("README.md", b"hello", false), ("linux-amd64", &binary, true)]);
+        let zip = build(&[
+            ("README.md", b"hello", false),
+            ("linux-amd64", &binary, true),
+        ]);
         let list = entries(&zip).unwrap();
-        assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["README.md", "linux-amd64"]);
+        assert_eq!(
+            list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["README.md", "linux-amd64"]
+        );
         assert_eq!(read(&zip, &list[0]).unwrap(), b"hello");
         assert_eq!(read(&zip, &list[1]).unwrap(), binary);
     }

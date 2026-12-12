@@ -19,7 +19,15 @@ use crate::{chat, claude, log, openai_compat, secrets, Shared};
 pub const MAX_ALLOWED: usize = 50;
 const MAX_MODEL_CHARS: usize = 200;
 
-const PROVIDERS: [&str; 7] = ["anthropic", "google", "openai", "openrouter", "ollama", "lmstudio", "custom"];
+const PROVIDERS: [&str; 7] = [
+    "anthropic",
+    "google",
+    "openai",
+    "openrouter",
+    "ollama",
+    "lmstudio",
+    "custom",
+];
 
 pub struct AppChat {
     app: AppHandle,
@@ -28,7 +36,10 @@ pub struct AppChat {
 
 impl AppChat {
     pub fn new(app: AppHandle) -> Self {
-        Self { app, chat: Arc::new(Chat::default()) }
+        Self {
+            app,
+            chat: Arc::new(Chat::default()),
+        }
     }
 
     fn settings(&self) -> Settings {
@@ -39,15 +50,25 @@ impl AppChat {
 impl ChatBackend for AppChat {
     fn config(&self) -> ChatConfig {
         let s = self.settings();
-        ChatConfig { enabled: s.phone_chat, allowed: options(&s.phone_chat_models) }
+        ChatConfig {
+            enabled: s.phone_chat,
+            allowed: options(&s.phone_chat_models),
+        }
     }
 
-    fn send(&self, model_id: &str, text: String, deltas: UnboundedSender<String>) -> BoxFuture<Result<String, ChatFail>> {
+    fn send(
+        &self,
+        model_id: &str,
+        text: String,
+        deltas: UnboundedSender<String>,
+    ) -> BoxFuture<Result<String, ChatFail>> {
         let settings = self.settings();
         let chat = self.chat.clone();
         let id = model_id.to_string();
         Box::pin(async move {
-            let Some((provider, model)) = parse_model_id(&id) else { return Err(ChatFail::Internal) };
+            let Some((provider, model)) = parse_model_id(&id) else {
+                return Err(ChatFail::Internal);
+            };
             let ready = match key_name(provider) {
                 Some(claude::KEY) => claude::ready(),
                 Some(key) => secrets::present(key),
@@ -108,7 +129,11 @@ pub fn provider_name(provider: &str) -> String {
 pub fn parse_model_id(id: &str) -> Option<(&str, &str)> {
     let (provider, model) = id.split_once('/')?;
     let model = model.trim();
-    if !PROVIDERS.contains(&provider) || model.is_empty() || model.chars().count() > MAX_MODEL_CHARS || model.chars().any(char::is_control) {
+    if !PROVIDERS.contains(&provider)
+        || model.is_empty()
+        || model.chars().count() > MAX_MODEL_CHARS
+        || model.chars().any(char::is_control)
+    {
         return None;
     }
     Some((provider, model))
@@ -131,7 +156,11 @@ pub fn options(ids: &[String]) -> Vec<ModelOption> {
         .filter_map(|id| {
             let (provider, model) = parse_model_id(&id)?;
             let label = format!("{} · {}", provider_name(provider), model);
-            Some(ModelOption { provider: provider.to_string(), label, id })
+            Some(ModelOption {
+                provider: provider.to_string(),
+                label,
+                id,
+            })
         })
         .collect()
 }
@@ -144,7 +173,9 @@ pub fn classify(local: bool, err: &str) -> ChatFail {
     if has("401") || has("403") {
         return ChatFail::Auth;
     }
-    let has_status = err.split(|c: char| !c.is_ascii_digit()).any(|w| w.len() == 3 && w.starts_with(['4', '5']));
+    let has_status = err
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|w| w.len() == 3 && w.starts_with(['4', '5']));
     if local && !has_status {
         return ChatFail::Unreachable;
     }
@@ -165,16 +196,39 @@ mod tests {
     #[test]
     fn model_ids_need_a_known_provider_and_a_plain_model() {
         assert_eq!(parse_model_id("openai/gpt-4o"), Some(("openai", "gpt-4o")));
-        assert_eq!(parse_model_id("openrouter/openrouter/auto"), Some(("openrouter", "openrouter/auto")));
-        assert_eq!(parse_model_id("ollama/llama3.2:latest"), Some(("ollama", "llama3.2:latest")));
-        for bad in ["", "openai", "openai/", "openai/ ", "nope/gpt", "OpenAI/gpt", "openai/a\nb", &format!("openai/{}", "x".repeat(201))] {
+        assert_eq!(
+            parse_model_id("openrouter/openrouter/auto"),
+            Some(("openrouter", "openrouter/auto"))
+        );
+        assert_eq!(
+            parse_model_id("ollama/llama3.2:latest"),
+            Some(("ollama", "llama3.2:latest"))
+        );
+        for bad in [
+            "",
+            "openai",
+            "openai/",
+            "openai/ ",
+            "nope/gpt",
+            "OpenAI/gpt",
+            "openai/a\nb",
+            &format!("openai/{}", "x".repeat(201)),
+        ] {
             assert_eq!(parse_model_id(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn the_allowed_list_is_cleaned_and_capped() {
-        assert_eq!(clean_models(&ids(&["openai/gpt-4o", "bad", "openai/gpt-4o", "google/gemini"])), ids(&["openai/gpt-4o", "google/gemini"]));
+        assert_eq!(
+            clean_models(&ids(&[
+                "openai/gpt-4o",
+                "bad",
+                "openai/gpt-4o",
+                "google/gemini"
+            ])),
+            ids(&["openai/gpt-4o", "google/gemini"])
+        );
         let many: Vec<String> = (0..80).map(|i| format!("openai/m{i}")).collect();
         assert_eq!(clean_models(&many).len(), MAX_ALLOWED);
         assert!(clean_models(&[]).is_empty());
@@ -183,21 +237,58 @@ mod tests {
     #[test]
     fn what_the_phone_is_told_about_a_model_is_its_id_provider_and_label_only() {
         let o = options(&ids(&["anthropic/claude-x", "lmstudio/qwen"]));
-        assert_eq!(o[0], ModelOption { id: "anthropic/claude-x".into(), provider: "anthropic".into(), label: "Anthropic · claude-x".into() });
+        assert_eq!(
+            o[0],
+            ModelOption {
+                id: "anthropic/claude-x".into(),
+                provider: "anthropic".into(),
+                label: "Anthropic · claude-x".into()
+            }
+        );
         assert_eq!(o[1].label, "LM Studio · qwen");
     }
 
     #[test]
     fn failures_are_sorted_by_status_and_never_by_wording() {
-        assert_eq!(classify(false, "Claude API 401 Unauthorized: invalid x-api-key"), ChatFail::Auth);
-        assert_eq!(classify(false, "OpenAI rejected the API key (403). Check it in Settings."), ChatFail::Auth);
-        assert_eq!(classify(false, "OpenAI rate limit reached (429): slow down"), ChatFail::Provider);
-        assert_eq!(classify(false, "Claude API 500 Internal Server Error: boom"), ChatFail::Provider);
-        assert_eq!(classify(false, "Network error: connection refused"), ChatFail::Unreachable);
-        assert_eq!(classify(true, "Cannot reach http://127.0.0.1:11434. Is the server running?"), ChatFail::Unreachable);
-        assert_eq!(classify(true, "Ollama 500: model crashed"), ChatFail::Provider);
+        assert_eq!(
+            classify(false, "Claude API 401 Unauthorized: invalid x-api-key"),
+            ChatFail::Auth
+        );
+        assert_eq!(
+            classify(
+                false,
+                "OpenAI rejected the API key (403). Check it in Settings."
+            ),
+            ChatFail::Auth
+        );
+        assert_eq!(
+            classify(false, "OpenAI rate limit reached (429): slow down"),
+            ChatFail::Provider
+        );
+        assert_eq!(
+            classify(false, "Claude API 500 Internal Server Error: boom"),
+            ChatFail::Provider
+        );
+        assert_eq!(
+            classify(false, "Network error: connection refused"),
+            ChatFail::Unreachable
+        );
+        assert_eq!(
+            classify(
+                true,
+                "Cannot reach http://127.0.0.1:11434. Is the server running?"
+            ),
+            ChatFail::Unreachable
+        );
+        assert_eq!(
+            classify(true, "Ollama 500: model crashed"),
+            ChatFail::Provider
+        );
         // 4010 or 14012 are not 401
-        assert_eq!(classify(false, "something 14012 happened"), ChatFail::Provider);
+        assert_eq!(
+            classify(false, "something 14012 happened"),
+            ChatFail::Provider
+        );
     }
 
     #[test]

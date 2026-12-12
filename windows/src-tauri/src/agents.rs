@@ -25,6 +25,7 @@ const MARKER: &str = "coucou-hook";
 /// The shell an agent runs its hook commands through on Windows. On Linux every
 /// agent uses `sh` (or bash), so there is only one way to quote.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::enum_variant_names)]
 pub enum Shell {
     /// Git Bash on Windows (Claude Code), `sh` on Linux.
     Sh,
@@ -83,7 +84,8 @@ fn sh_quote(s: &str) -> String {
 
 /// A path no Windows shell would split or interpret.
 fn is_plain(path: &str) -> bool {
-    path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-'))
+    path.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-'))
 }
 
 // ── Agents ────────────────────────────────────────────────────────────────────
@@ -145,8 +147,16 @@ impl Agent {
             Agent::Copilot => vec![home.join(".copilot").join("hooks").join("coucou.json")],
             Agent::Muse => vec![home.join(".config").join("muse").join("settings.json")],
             // OpenCode and Amp read ~/.config on Windows too.
-            Agent::OpenCode => vec![home.join(".config").join("opencode").join("plugins").join("coucou.js")],
-            Agent::Amp => vec![home.join(".config").join("amp").join("plugins").join("coucou.ts")],
+            Agent::OpenCode => vec![home
+                .join(".config")
+                .join("opencode")
+                .join("plugins")
+                .join("coucou.js")],
+            Agent::Amp => vec![home
+                .join(".config")
+                .join("amp")
+                .join("plugins")
+                .join("coucou.ts")],
             Agent::Hermes => {
                 let dir = home.join(".hermes").join("plugins").join("coucou");
                 vec![dir.join("__init__.py"), dir.join("plugin.yaml")]
@@ -158,12 +168,19 @@ impl Agent {
     fn edits(self, home: &Path, relay: &Relay, install: bool) -> Vec<FileEdit<'static>> {
         let files = self.files(home);
         if let Some(contents) = self.plugin(relay) {
-            return files.into_iter().zip(contents).map(|(path, text)| plugin_edit(path, text, install)).collect();
+            return files
+                .into_iter()
+                .zip(contents)
+                .map(|(path, text)| plugin_edit(path, text, install))
+                .collect();
         }
         let path = files[0].clone();
         let label = path.display().to_string();
         let change = self.json_change(relay, install);
-        vec![FileEdit { path, edit: config_file::json_edit(label, change) }]
+        vec![FileEdit {
+            path,
+            edit: config_file::json_edit(label, change),
+        }]
     }
 
     /// For an agent that loads a plugin rather than running hook commands, the
@@ -174,7 +191,10 @@ impl Agent {
         match self {
             Agent::OpenCode => Some(vec![OPENCODE_PLUGIN.replace("{HOOK}", &hook)]),
             Agent::Amp => Some(vec![AMP_PLUGIN.replace("{HOOK}", &hook)]),
-            Agent::Hermes => Some(vec![HERMES_PLUGIN.replace("{HOOK}", &hook), HERMES_PLUGIN_YAML.to_string()]),
+            Agent::Hermes => Some(vec![
+                HERMES_PLUGIN.replace("{HOOK}", &hook),
+                HERMES_PLUGIN_YAML.to_string(),
+            ]),
             _ => None,
         }
     }
@@ -189,7 +209,8 @@ impl Agent {
                 let commands: Vec<(String, String, u64)> = GEMINI_EVENTS
                     .iter()
                     .map(|(event, said, timeout)| {
-                        let command = relay.command(Shell::PowerShell, &format!("--agent gemini {said}"));
+                        let command =
+                            relay.command(Shell::PowerShell, &format!("--agent gemini {said}"));
                         (event.to_string(), command, *timeout)
                     })
                     .collect();
@@ -214,7 +235,9 @@ impl Agent {
             (Agent::Copilot, true) => {
                 let entries: Vec<(String, Value)> = COPILOT_EVENTS
                     .iter()
-                    .map(|(event, timeout)| (event.to_string(), copilot_entry(relay, event, *timeout)))
+                    .map(|(event, timeout)| {
+                        (event.to_string(), copilot_entry(relay, event, *timeout))
+                    })
                     .collect();
                 Box::new(move |v| copilot_install(v, &entries).map(Some))
             }
@@ -230,9 +253,11 @@ impl Agent {
                 Box::new(move |v| muse_install(v, &commands).map(Some))
             }
             // Plugins are whole files (see `plugin`), never merged into JSON.
-            (Agent::OpenCode | Agent::Amp | Agent::Hermes, _) => {
-                Box::new(|_| Err(crate::i18n::t("This agent takes a plugin, not hook entries.")))
-            }
+            (Agent::OpenCode | Agent::Amp | Agent::Hermes, _) => Box::new(|_| {
+                Err(crate::i18n::t(
+                    "This agent takes a plugin, not hook entries.",
+                ))
+            }),
         }
     }
 
@@ -258,7 +283,12 @@ impl Agent {
             Agent::Copilot => json()
                 .get("hooks")
                 .and_then(Value::as_object)
-                .is_some_and(|h| h.values().filter_map(Value::as_array).flatten().any(copilot_entry_is_ours)),
+                .is_some_and(|h| {
+                    h.values()
+                        .filter_map(Value::as_array)
+                        .flatten()
+                        .any(copilot_entry_is_ours)
+                }),
             Agent::Muse => groups_have_ours(&json(), "muse"),
             Agent::OpenCode | Agent::Amp | Agent::Hermes => false,
         }
@@ -267,7 +297,10 @@ impl Agent {
     /// Whether the island can answer this agent's permission requests. Must
     /// match `takes_decisions` in the relay (hook/src/reply.rs).
     fn approvals(self) -> bool {
-        matches!(self, Agent::Codex | Agent::Copilot | Agent::Muse | Agent::OpenCode)
+        matches!(
+            self,
+            Agent::Codex | Agent::Copilot | Agent::Muse | Agent::OpenCode
+        )
     }
 }
 
@@ -336,7 +369,12 @@ pub fn list() -> Vec<AgentStatus> {
             id: a.id(),
             name: a.name(),
             installed: a.installed(&home),
-            path: a.files(&home).iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"),
+            path: a
+                .files(&home)
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
             hook_ready,
             approvals: a.approvals(),
             note: a.note(),
@@ -352,10 +390,22 @@ pub fn preview(id: &str, install: bool) -> Result<Plan, String> {
 /// Only ever called from an explicit click. Returns the backups taken, one per line.
 pub fn apply(id: &str, install: bool, fingerprint: &str) -> Result<String, String> {
     let agent = find(id)?;
-    apply_in(agent, &platform::home_dir(), &Relay::current(), install, fingerprint)
+    apply_in(
+        agent,
+        &platform::home_dir(),
+        &Relay::current(),
+        install,
+        fingerprint,
+    )
 }
 
-fn apply_in(agent: Agent, home: &Path, relay: &Relay, install: bool, fingerprint: &str) -> Result<String, String> {
+fn apply_in(
+    agent: Agent,
+    home: &Path,
+    relay: &Relay,
+    install: bool,
+    fingerprint: &str,
+) -> Result<String, String> {
     let backups = config_file::apply(&agent.edits(home, relay, install), fingerprint)?;
     // Hermes loads every folder under plugins/: an empty `coucou` one goes too.
     if agent == Agent::Hermes && !install {
@@ -363,17 +413,27 @@ fn apply_in(agent: Agent, home: &Path, relay: &Relay, install: bool, fingerprint
             let _ = std::fs::remove_dir(dir);
         }
     }
-    Ok(backups.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"))
+    Ok(backups
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 // ── Shared JSON helpers ───────────────────────────────────────────────────────
 
 pub(crate) fn unexpected(what: &str) -> String {
-    crate::i18n::tf("{what} has an unexpected type — Coucou has not touched it.", &[("what", what)])
+    crate::i18n::tf(
+        "{what} has an unexpected type — Coucou has not touched it.",
+        &[("what", what)],
+    )
 }
 
 /// `root[key]` as an object to edit: absent is empty, anything else is refused.
-pub(crate) fn object_at(root: &Map<String, Value>, key: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn object_at(
+    root: &Map<String, Value>,
+    key: &str,
+) -> Result<Map<String, Value>, String> {
     match root.get(key) {
         None => Ok(Map::new()),
         Some(Value::Object(m)) => Ok(m.clone()),
@@ -410,8 +470,11 @@ fn without_ours_in_groups(groups: &[Value], agent: &str) -> Vec<Value> {
             let Some(inner) = group.get("hooks").and_then(Value::as_array) else {
                 return Some(group.clone());
             };
-            let kept: Vec<Value> =
-                inner.iter().filter(|h| !is_our_command(h.get("command"), agent)).cloned().collect();
+            let kept: Vec<Value> = inner
+                .iter()
+                .filter(|h| !is_our_command(h.get("command"), agent))
+                .cloned()
+                .collect();
             if kept.len() == inner.len() {
                 return Some(group.clone());
             }
@@ -479,11 +542,21 @@ fn groups_have_ours(root: &Value, agent: &str) -> bool {
             || group
                 .get("hooks")
                 .and_then(Value::as_array)
-                .is_some_and(|inner| inner.iter().any(|h| is_our_command(h.get("command"), agent)))
+                .is_some_and(|inner| {
+                    inner
+                        .iter()
+                        .any(|h| is_our_command(h.get("command"), agent))
+                })
     };
     root.get("hooks")
         .and_then(Value::as_object)
-        .is_some_and(|hooks| hooks.values().filter_map(Value::as_array).flatten().any(ours))
+        .is_some_and(|hooks| {
+            hooks
+                .values()
+                .filter_map(Value::as_array)
+                .flatten()
+                .any(ours)
+        })
 }
 
 // ── Gemini CLI — ~/.gemini/settings.json ──────────────────────────────────────
@@ -529,9 +602,15 @@ const ANTIGRAVITY_LIFECYCLE_EVENTS: &[&str] = &["PreInvocation", "PostInvocation
 /// The group Coucou writes. For a T3 Code account (agy_t3.rs) `account` is its sanitized name:
 /// the relay then tags the events with it and never waits on the island, T3 approves by itself.
 pub(crate) fn antigravity_block(relay: &Relay, account: Option<&str>) -> Value {
-    let who = account.map(|a| format!(" --account {a}")).unwrap_or_default();
+    let who = account
+        .map(|a| format!(" --account {a}"))
+        .unwrap_or_default();
     let handler = |event: &str| {
-        let timeout = if event == "PreToolUse" && account.is_none() { crate::agy_approvals::HOOK_TIMEOUT } else { 10 };
+        let timeout = if event == "PreToolUse" && account.is_none() {
+            crate::agy_approvals::HOOK_TIMEOUT
+        } else {
+            10
+        };
         json!({
             "type": "command",
             "command": relay.command(Shell::Cmd, &format!("--agent antigravity{who} {event}")),
@@ -545,7 +624,10 @@ pub(crate) fn antigravity_block(relay: &Relay, account: Option<&str>) -> Value {
         if account.is_some() && *event == "PreToolUse" {
             continue;
         }
-        block.insert((*event).into(), json!([{ "matcher": "*", "hooks": [handler(event)] }]));
+        block.insert(
+            (*event).into(),
+            json!([{ "matcher": "*", "hooks": [handler(event)] }]),
+        );
     }
     for event in ANTIGRAVITY_LIFECYCLE_EVENTS {
         block.insert((*event).into(), json!([handler(event)]));
@@ -596,7 +678,9 @@ const CURSOR_EVENTS: &[&str] = &[
 ];
 
 fn cursor_install(root: &Value, command: &str) -> Result<Value, String> {
-    let events = CURSOR_EVENTS.iter().map(|e| (e.to_string(), json!({ "command": command })));
+    let events = CURSOR_EVENTS
+        .iter()
+        .map(|e| (e.to_string(), json!({ "command": command })));
     let mut root = groups_install(root, "cursor", events)?;
     root.entry("version").or_insert(json!(1));
     Ok(Value::Object(root))
@@ -667,7 +751,9 @@ fn copilot_entry(relay: &Relay, event: &str, timeout: u64) -> Value {
 }
 
 fn copilot_entry_is_ours(entry: &Value) -> bool {
-    ["bash", "powershell", "command"].iter().any(|k| is_our_command(entry.get(*k), "copilot"))
+    ["bash", "powershell", "command"]
+        .iter()
+        .any(|k| is_our_command(entry.get(*k), "copilot"))
 }
 
 fn copilot_install(root: &Value, entries: &[(String, Value)]) -> Result<Value, String> {
@@ -759,9 +845,10 @@ fn plugin_edit(path: PathBuf, content: String, install: bool) -> FileEdit<'stati
     let label = path.display().to_string();
     let name = label.clone();
     let edit = config_file::text_edit(label, move |current| match (install, current) {
-        (_, Some(text)) if !is_our_plugin(text) => {
-            Err(crate::i18n::tf("{name} wasn't written by Coucou — Coucou has not touched it.", &[("name", &name.to_string())]))
-        }
+        (_, Some(text)) if !is_our_plugin(text) => Err(crate::i18n::tf(
+            "{name} wasn't written by Coucou — Coucou has not touched it.",
+            &[("name", &name.to_string())],
+        )),
         (true, _) => Ok(Some(content.clone())),
         (false, _) => Ok(None),
     });
@@ -1042,11 +1129,17 @@ mod tests {
     use crate::config_file::tests::scratch;
 
     fn linux() -> Relay {
-        Relay { exe: "/home/me/.local/share/coucou/bin/coucou-hook".into(), windows: false }
+        Relay {
+            exe: "/home/me/.local/share/coucou/bin/coucou-hook".into(),
+            windows: false,
+        }
     }
 
     fn windows(exe: &str) -> Relay {
-        Relay { exe: exe.into(), windows: true }
+        Relay {
+            exe: exe.into(),
+            windows: true,
+        }
     }
 
     const WIN: &str = r"C:\Users\me\AppData\Local\Coucou\bin\coucou-hook.exe";
@@ -1098,10 +1191,16 @@ mod tests {
             format!("& '{WIN}' --agent gemini Stop")
         );
         // A plain path is left bare, so cmd and PowerShell both run it.
-        assert_eq!(w.command(Shell::Cmd, "--agent cursor"), format!("{WIN} --agent cursor"));
+        assert_eq!(
+            w.command(Shell::Cmd, "--agent cursor"),
+            format!("{WIN} --agent cursor")
+        );
 
         let spaced = windows(WIN_SPACE);
-        assert_eq!(spaced.command(Shell::Cmd, "x"), format!("\"{WIN_SPACE}\" x"));
+        assert_eq!(
+            spaced.command(Shell::Cmd, "x"),
+            format!("\"{WIN_SPACE}\" x")
+        );
         assert_eq!(
             spaced.command(Shell::PowerShell, "x"),
             r"& 'C:\Users\Jane O''Neil\AppData\Local\Coucou\bin\coucou-hook.exe' x"
@@ -1119,7 +1218,12 @@ mod tests {
     fn every_agent_id_is_a_valid_pill_name() {
         for agent in Agent::ALL {
             let id = agent.id();
-            assert!(id.len() <= 24 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+            assert!(
+                id.len() <= 24
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            );
             assert_eq!(Agent::from_id(id), Some(*agent));
         }
         assert!(find("claude").is_err());
@@ -1138,14 +1242,33 @@ mod tests {
         let cmd = before_tool[1]["hooks"][0]["command"].as_str().unwrap();
         assert!(cmd.ends_with("--agent gemini PreToolUse"), "{cmd}");
         assert!(installed["hooks"]["AfterModel"].is_null());
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn installing_twice_leaves_one_entry_per_event() {
-        let once = gemini_install(&json!({}), &[("BeforeTool".into(), "'x/coucou-hook' --agent gemini PreToolUse".into(), 5000)]).unwrap();
-        let twice = gemini_install(&once, &[("BeforeTool".into(), "'y/coucou-hook' --agent gemini PreToolUse".into(), 5000)]).unwrap();
+        let once = gemini_install(
+            &json!({}),
+            &[(
+                "BeforeTool".into(),
+                "'x/coucou-hook' --agent gemini PreToolUse".into(),
+                5000,
+            )],
+        )
+        .unwrap();
+        let twice = gemini_install(
+            &once,
+            &[(
+                "BeforeTool".into(),
+                "'y/coucou-hook' --agent gemini PreToolUse".into(),
+                5000,
+            )],
+        )
+        .unwrap();
         assert_eq!(twice["hooks"]["BeforeTool"].as_array().unwrap().len(), 1);
     }
 
@@ -1160,10 +1283,17 @@ mod tests {
                     Agent::Antigravity => &[r#"{"coucou":"nope"}"#],
                     _ => &[r#"{"hooks":"nope"}"#, r#"{"hooks":[1]}"#],
                 };
-                for odd in shaped.iter().copied().chain(["[1,2]", "{ broken", "\"text\""]) {
+                for odd in shaped
+                    .iter()
+                    .copied()
+                    .chain(["[1,2]", "{ broken", "\"text\""])
+                {
                     std::fs::write(&file, odd).unwrap();
                     let edits = agent.edits(&home, &linux(), true);
-                    assert!(config_file::preview(&edits).is_err(), "{agent:?} accepted {odd}");
+                    assert!(
+                        config_file::preview(&edits).is_err(),
+                        "{agent:?} accepted {odd}"
+                    );
                     assert_eq!(std::fs::read_to_string(&file).unwrap(), odd);
                 }
             }
@@ -1175,12 +1305,18 @@ mod tests {
     fn antigravity_gets_its_own_named_group_and_nothing_else_changes() {
         let existing = r#"{"my-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"/bin/guard"}]}]}}"#;
         let (home, installed, removed) = round_trip(Agent::Antigravity, Some(existing));
-        assert_eq!(installed["my-guard"]["PreToolUse"][0]["matcher"], "run_command");
+        assert_eq!(
+            installed["my-guard"]["PreToolUse"][0]["matcher"],
+            "run_command"
+        );
         let ours = &installed["coucou"];
         for event in ANTIGRAVITY_TOOL_EVENTS {
             assert_eq!(ours[event][0]["matcher"], "*");
             let cmd = ours[event][0]["hooks"][0]["command"].as_str().unwrap();
-            assert!(cmd.ends_with(&format!("--agent antigravity {event}")), "{cmd}");
+            assert!(
+                cmd.ends_with(&format!("--agent antigravity {event}")),
+                "{cmd}"
+            );
         }
         // PreToolUse may wait for a click on the island's card (agy_approvals.rs).
         assert_eq!(ours["PreToolUse"][0]["hooks"][0]["timeout"], 120);
@@ -1193,7 +1329,10 @@ mod tests {
             assert_eq!(ours[event][0]["timeout"], 10);
             assert!(ours[event][0]["command"].as_str().unwrap().contains(MARKER));
         }
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1222,9 +1361,15 @@ mod tests {
     #[test]
     fn on_windows_antigravity_runs_the_relay_path_quoted_only_when_needed() {
         let block = antigravity_block(&windows(WIN), None);
-        assert_eq!(block["Stop"][0]["command"], format!("{WIN} --agent antigravity Stop"));
+        assert_eq!(
+            block["Stop"][0]["command"],
+            format!("{WIN} --agent antigravity Stop")
+        );
         let block = antigravity_block(&windows(WIN_SPACE), None);
-        assert_eq!(block["Stop"][0]["command"], format!("\"{WIN_SPACE}\" --agent antigravity Stop"));
+        assert_eq!(
+            block["Stop"][0]["command"],
+            format!("\"{WIN_SPACE}\" --agent antigravity Stop")
+        );
     }
 
     #[test]
@@ -1233,12 +1378,29 @@ mod tests {
         let (home, installed, removed) = round_trip(Agent::Cursor, Some(existing));
         assert_eq!(installed["version"], 1);
         for event in CURSOR_EVENTS {
-            let last = installed["hooks"][event].as_array().unwrap().last().unwrap().clone();
-            assert!(last["command"].as_str().unwrap().ends_with("--agent cursor"), "{event}");
+            let last = installed["hooks"][event]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .clone();
+            assert!(
+                last["command"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("--agent cursor"),
+                "{event}"
+            );
         }
         assert_eq!(installed["hooks"]["stop"][0]["command"], "./notify.sh");
-        assert_eq!(installed["hooks"]["afterFileEdit"][0]["command"], "./format.sh");
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            installed["hooks"]["afterFileEdit"][0]["command"],
+            "./format.sh"
+        );
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1257,21 +1419,42 @@ mod tests {
         let (home, installed, removed) = round_trip(Agent::Codex, Some(existing));
         assert_eq!(installed["description"], "mine");
         for (event, timeout) in CODEX_EVENTS {
-            let ours = installed["hooks"][event].as_array().unwrap().last().unwrap()["hooks"][0].clone();
+            let ours = installed["hooks"][event]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["hooks"][0]
+                .clone();
             assert_eq!(ours["timeout"], *timeout, "{event}");
-            assert!(ours["command"].as_str().unwrap().ends_with("--agent codex"), "{event}");
-            assert_eq!(ours.get("statusMessage").is_some(), *event == "PermissionRequest");
+            assert!(
+                ours["command"].as_str().unwrap().ends_with("--agent codex"),
+                "{event}"
+            );
+            assert_eq!(
+                ours.get("statusMessage").is_some(),
+                *event == "PermissionRequest"
+            );
         }
         assert_eq!(installed["hooks"]["PreToolUse"][0]["matcher"], "Bash");
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         assert!(Agent::Codex.approvals());
         let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn on_windows_codex_gets_a_command_cmd_can_run() {
-        let after = codex_install(&json!({}), &windows(WIN_SPACE).command(Shell::Cmd, "--agent codex")).unwrap();
-        assert_eq!(after["hooks"]["Stop"][0]["hooks"][0]["command"], format!("\"{WIN_SPACE}\" --agent codex"));
+        let after = codex_install(
+            &json!({}),
+            &windows(WIN_SPACE).command(Shell::Cmd, "--agent codex"),
+        )
+        .unwrap();
+        assert_eq!(
+            after["hooks"]["Stop"][0]["hooks"][0]["command"],
+            format!("\"{WIN_SPACE}\" --agent codex")
+        );
     }
 
     #[test]
@@ -1281,7 +1464,10 @@ mod tests {
         for (event, timeout) in COPILOT_EVENTS {
             let entry = &installed["hooks"][event][0];
             assert_eq!(entry["timeoutSec"], *timeout);
-            assert!(entry["bash"].as_str().unwrap().ends_with(&format!("--agent copilot {event}")));
+            assert!(entry["bash"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("--agent copilot {event}")));
             // No PowerShell line on Linux.
             assert!(entry.get("powershell").is_none());
         }
@@ -1293,15 +1479,24 @@ mod tests {
     fn copilot_keeps_what_someone_else_added_to_the_file() {
         let existing = r#"{"version":1,"hooks":{"sessionStart":[{"type":"command","bash":"echo hi","timeoutSec":5}]}}"#;
         let (home, installed, removed) = round_trip(Agent::Copilot, Some(existing));
-        assert_eq!(installed["hooks"]["sessionStart"].as_array().unwrap().len(), 2);
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            installed["hooks"]["sessionStart"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn on_windows_copilot_gets_a_powershell_line_too() {
         let entry = copilot_entry(&windows(WIN), "preToolUse", 10);
-        assert_eq!(entry["powershell"], format!("& '{WIN}' --agent copilot preToolUse"));
+        assert_eq!(
+            entry["powershell"],
+            format!("& '{WIN}' --agent copilot preToolUse")
+        );
         assert_eq!(
             entry["bash"],
             "\"C:/Users/me/AppData/Local/Coucou/bin/coucou-hook.exe\" --agent copilot preToolUse"
@@ -1312,9 +1507,15 @@ mod tests {
     fn muse_hooks_use_milliseconds_and_a_schema_version_for_a_new_file() {
         let (home, installed, removed) = round_trip(Agent::Muse, None);
         assert_eq!(installed["schema_version"], 1);
-        assert_eq!(installed["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 120_000);
+        assert_eq!(
+            installed["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
+            120_000
+        );
         assert_eq!(installed["hooks"]["PreToolUse"][0]["matcher"], "*");
-        assert!(installed["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("--agent muse Stop"));
+        assert!(installed["hooks"]["Stop"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("--agent muse Stop"));
         // Only Coucou's hooks go; the file and its schema_version stay.
         assert_eq!(removed.unwrap(), json!({ "schema_version": 1 }));
         let _ = std::fs::remove_dir_all(home);
@@ -1322,13 +1523,20 @@ mod tests {
         let existing = r#"{"model":"m","hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"say done"}]}]}}"#;
         let (home, installed, removed) = round_trip(Agent::Muse, Some(existing));
         assert!(installed.get("schema_version").is_none());
-        assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
+        assert_eq!(
+            removed.unwrap(),
+            serde_json::from_str::<Value>(existing).unwrap()
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn only_codex_copilot_muse_and_opencode_take_approvals() {
-        let with: Vec<&str> = Agent::ALL.iter().filter(|a| a.approvals()).map(|a| a.id()).collect();
+        let with: Vec<&str> = Agent::ALL
+            .iter()
+            .filter(|a| a.approvals())
+            .map(|a| a.id())
+            .collect();
         assert_eq!(with, ["codex", "copilot", "muse", "opencode"]);
     }
 
@@ -1343,11 +1551,22 @@ mod tests {
             let main = std::fs::read_to_string(&agent.files(&home)[0]).unwrap();
             // The relay itself, at this machine's path, as a string literal: no
             // shell, no macOS path.
-            assert!(main.contains(r#""/home/me/.local/share/coucou/bin/coucou-hook""#), "{agent:?}");
-            assert!(!main.contains("/bin/sh") && !main.contains("nb-hook"), "{agent:?}");
-            assert!(main.contains(&format!("'--agent', '{}'", agent.id())), "{agent:?}");
+            assert!(
+                main.contains(r#""/home/me/.local/share/coucou/bin/coucou-hook""#),
+                "{agent:?}"
+            );
+            assert!(
+                !main.contains("/bin/sh") && !main.contains("nb-hook"),
+                "{agent:?}"
+            );
+            assert!(
+                main.contains(&format!("'--agent', '{}'", agent.id())),
+                "{agent:?}"
+            );
             // Never a verdict for the agent.
-            assert!(!main.contains("action: 'allow'") && !main.contains("register_approval_transport"));
+            assert!(
+                !main.contains("action: 'allow'") && !main.contains("register_approval_transport")
+            );
 
             let plan = config_file::preview(&agent.edits(&home, &relay, false)).unwrap();
             apply_in(agent, &home, &relay, false, &plan.fingerprint).unwrap();
@@ -1385,11 +1604,15 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "export const Mine = async () => ({});\n").unwrap();
         for install in [true, false] {
-            let err = config_file::preview(&Agent::OpenCode.edits(&home, &linux(), install)).unwrap_err();
+            let err =
+                config_file::preview(&Agent::OpenCode.edits(&home, &linux(), install)).unwrap_err();
             let brand = if cfg!(windows) { "Lumen" } else { "Coucou" };
             assert!(err.contains(&format!("wasn't written by {brand}")), "{err}");
         }
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "export const Mine = async () => ({});\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "export const Mine = async () => ({});\n"
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 

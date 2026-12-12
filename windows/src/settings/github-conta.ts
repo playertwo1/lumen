@@ -3,12 +3,18 @@
 
 import { h, clear } from "../views/dom";
 import {
-  AVANCADO, GithubContaBridge, ROTULOS, telaDaConta,
-  type AcaoConta, type ContaGithub,
+  AVANCADO,
+  GithubContaBridge,
+  ROTULOS,
+  telaDaConta,
+  type AcaoConta,
+  type ContaGithub,
 } from "../core/github-conta";
 
 export function githubContaSection(onChange?: () => void): HTMLElement {
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
   const card = h(
     "section",
     { class: "gh-conta" },
@@ -25,17 +31,21 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     aviso = "";
     draw();
     const r =
-      acao === "usar" ? await GithubContaBridge.usarGh()
-      : acao === "desconectar" ? await GithubContaBridge.desconectar()
-      : acao === "verificar" ? await GithubContaBridge.estado()
-      : await GithubContaBridge.entrar();
+      acao === "usar"
+        ? await GithubContaBridge.usarGh()
+        : acao === "desconectar"
+          ? await GithubContaBridge.desconectar()
+          : acao === "verificar"
+            ? await GithubContaBridge.estado()
+            : await GithubContaBridge.entrar();
     ocupado = false;
     if (!r.ok) {
       aviso = r.error;
     } else if (acao === "entrar") {
-      aviso = r.value === "terminal"
-        ? "Um terminal abriu para entrar no GitHub. Conclua no navegador e clique em Verificar de novo."
-        : "Abri a página do GitHub CLI. Instale, entre no GitHub e clique em Verificar de novo.";
+      aviso =
+        r.value === "terminal"
+          ? "Um terminal abriu para entrar no GitHub. Conclua no navegador e clique em Verificar de novo."
+          : "Abri a página do GitHub CLI. Instale, entre no GitHub e clique em Verificar de novo.";
     } else {
       conta = r.value as ContaGithub;
       if (acao === "usar" || acao === "desconectar") onChange?.();
@@ -46,23 +56,36 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   function draw() {
     clear(body);
     if (!conta) {
-      body.append(h("div", { class: "hint", text: aviso || "Procurando o GitHub CLI…" }));
+      body.append(
+        h("div", { class: "hint", text: aviso || "Procurando o GitHub CLI…" }),
+      );
       return;
     }
     const tela = telaDaConta(conta);
     body.append(
-      h("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" }, h("strong", { text: tela.texto })),
+      h(
+        "div",
+        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+        h("strong", { text: tela.texto }),
+      ),
     );
-    for (const n of tela.notas) body.append(h("div", { class: "hint", text: n }));
+    for (const n of tela.notas)
+      body.append(h("div", { class: "hint", text: n }));
     const linha = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
     for (const acao of tela.acoes) {
-      const b = h("button", { class: acao === "usar" || acao === "entrar" ? "primary" : "", text: ROTULOS[acao] });
+      const b = h("button", {
+        class: acao === "usar" || acao === "entrar" ? "primary" : "",
+        text: ROTULOS[acao],
+      });
       b.disabled = ocupado;
       b.addEventListener("click", () => void rodar(acao));
       linha.append(b);
     }
     body.append(linha);
-    if (aviso) body.append(h("div", { class: "notice err", role: "alert", text: aviso }));
+    if (aviso)
+      body.append(
+        h("div", { class: "notice err", role: "alert", text: aviso }),
+      );
     body.append(h("div", { class: "hint", text: AVANCADO }));
   }
 

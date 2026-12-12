@@ -9,7 +9,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "icons", "lumen");
+const OUT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "src-tauri",
+  "icons",
+  "lumen",
+);
 
 // Lumen crystal: violet facets and a warm, luminous core.
 const SS = 4; // supersampling factor
@@ -32,18 +38,70 @@ function insidePoly(x, y, points) {
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
     const [xi, yi] = points[i];
     const [xj, yj] = points[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)
+      inside = !inside;
   }
   return inside;
 }
 
 const FACETS = [
-  { color: VIOLET_DARK, shape: [[0, -0.30], [-0.13, -0.21], [-0.06, 0.03], [0, -0.04]] },
-  { color: VIOLET_LIGHT, shape: [[0, -0.30], [0.13, -0.21], [0.06, -0.04], [0, -0.12]] },
-  { color: [53, 34, 93], shape: [[-0.13, -0.21], [-0.21, 0.03], [-0.06, 0.18], [0, -0.04], [-0.06, 0.03]] },
-  { color: VIOLET, shape: [[0.13, -0.21], [0.21, 0.03], [0.09, 0.18], [0.06, -0.04], [0, -0.12]] },
-  { color: [61, 39, 117], shape: [[-0.06, 0.03], [0, -0.04], [0, 0.30], [-0.06, 0.30], [-0.16, 0.18]] },
-  { color: [37, 29, 71], shape: [[0, -0.04], [0.09, 0.18], [0.06, 0.30], [0, 0.30]] },
+  {
+    color: VIOLET_DARK,
+    shape: [
+      [0, -0.3],
+      [-0.13, -0.21],
+      [-0.06, 0.03],
+      [0, -0.04],
+    ],
+  },
+  {
+    color: VIOLET_LIGHT,
+    shape: [
+      [0, -0.3],
+      [0.13, -0.21],
+      [0.06, -0.04],
+      [0, -0.12],
+    ],
+  },
+  {
+    color: [53, 34, 93],
+    shape: [
+      [-0.13, -0.21],
+      [-0.21, 0.03],
+      [-0.06, 0.18],
+      [0, -0.04],
+      [-0.06, 0.03],
+    ],
+  },
+  {
+    color: VIOLET,
+    shape: [
+      [0.13, -0.21],
+      [0.21, 0.03],
+      [0.09, 0.18],
+      [0.06, -0.04],
+      [0, -0.12],
+    ],
+  },
+  {
+    color: [61, 39, 117],
+    shape: [
+      [-0.06, 0.03],
+      [0, -0.04],
+      [0, 0.3],
+      [-0.06, 0.3],
+      [-0.16, 0.18],
+    ],
+  },
+  {
+    color: [37, 29, 71],
+    shape: [
+      [0, -0.04],
+      [0.09, 0.18],
+      [0.06, 0.3],
+      [0, 0.3],
+    ],
+  },
 ];
 
 function renderCrystal(size, tile = true) {
@@ -51,8 +109,11 @@ function renderCrystal(size, tile = true) {
   const cx = size / 2;
   const cy = size / 2;
   const p = (x, y) => [cx + x * size, cy + y * size];
-  const facets = FACETS.map((facet) => ({ color: facet.color, shape: facet.shape.map(([x, y]) => p(x, y)) }));
-  const core = [p(0, -0.10), p(0.09, 0), p(0, 0.12), p(-0.09, 0)];
+  const facets = FACETS.map((facet) => ({
+    color: facet.color,
+    shape: facet.shape.map(([x, y]) => p(x, y)),
+  }));
+  const core = [p(0, -0.1), p(0.09, 0), p(0, 0.12), p(-0.09, 0)];
   const tileSize = size * 0.91;
   const tileOffset = (size - tileSize) / 2;
 
@@ -63,8 +124,18 @@ function renderCrystal(size, tile = true) {
         for (let sx = 0; sx < SS; sx++) {
           const px = x + (sx + 0.5) / SS;
           const py = y + (sy + 0.5) / SS;
-          let color = tile && insideRoundRect(px - tileOffset, py - tileOffset, tileSize, size * 0.18) ? TILE : null;
-          for (const facet of facets) if (insidePoly(px, py, facet.shape)) color = facet.color;
+          let color =
+            tile &&
+            insideRoundRect(
+              px - tileOffset,
+              py - tileOffset,
+              tileSize,
+              size * 0.18,
+            )
+              ? TILE
+              : null;
+          for (const facet of facets)
+            if (insidePoly(px, py, facet.shape)) color = facet.color;
           if (insidePoly(px, py, core)) color = px < cx ? CREAM : GOLD;
           if (!color) continue;
           sum[0] += color[0];
@@ -119,7 +190,10 @@ function encodePNG(size, rgba) {
   const raw = Buffer.alloc(size * (size * 4 + 1));
   for (let y = 0; y < size; y++) {
     raw[y * (size * 4 + 1)] = 0; // filter: none
-    Buffer.from(rgba.buffer, y * size * 4, size * 4).copy(raw, y * (size * 4 + 1) + 1);
+    Buffer.from(rgba.buffer, y * size * 4, size * 4).copy(
+      raw,
+      y * (size * 4 + 1) + 1,
+    );
   }
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -170,7 +244,9 @@ for (const [name, data] of Object.entries(files)) {
   console.log(`${name} — ${data.length} bytes`);
 }
 
-const ico = encodeICO([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: png(size) })));
+const ico = encodeICO(
+  [16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: png(size) })),
+);
 writeFileSync(join(OUT, "icon.ico"), ico);
 console.log(`icon.ico — ${ico.length} bytes`);
 

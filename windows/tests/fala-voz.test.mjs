@@ -8,14 +8,22 @@ import { calls, internals, sent } from "./tauri.mjs";
 const { Falas } = await import("../src/core/bom-dia.ts");
 const { State } = await import("../src/core/state.ts");
 
-const fala = { kind: "bomDia", title: "Bom dia!", lines: ["Nada marcado para hoje."], actions: ["depois"] };
+const fala = {
+  kind: "bomDia",
+  title: "Bom dia!",
+  lines: ["Nada marcado para hoje."],
+  actions: ["depois"],
+};
 
 const original = internals.invoke;
 let segurar = false;
 
 beforeEach(() => {
   // Às 10h de uma quinta: dentro da janela em que a fala pode ser lida (7h às 22h).
-  mock.timers.enable({ apis: ["setTimeout", "Date"], now: new Date(2026, 11, 10, 10, 0) });
+  mock.timers.enable({
+    apis: ["setTimeout", "Date"],
+    now: new Date(2026, 11, 10, 10, 0),
+  });
   calls.length = 0;
   segurar = false;
   internals.invoke = (cmd, args) => {
@@ -63,7 +71,11 @@ test("parar a fala nunca chama voice_stop, que também cancela a ferramenta do c
   Falas.show({ alert: () => true }, fala);
   await new Promise((r) => setImmediate(r));
   Falas.pararVoz();
-  assert.deepEqual(sent("voice_stop"), [], "o comando que cancela a ferramenta não é chamado");
+  assert.deepEqual(
+    sent("voice_stop"),
+    [],
+    "o comando que cancela a ferramenta não é chamado",
+  );
   assert.equal(sent("voice_stop_fala").length, 1);
 });
 

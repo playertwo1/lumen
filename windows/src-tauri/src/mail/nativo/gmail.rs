@@ -27,30 +27,51 @@ const ROTULOS_PERMITIDOS: &[&str] = &["UNREAD", "STARRED", "INBOX", "SPAM"];
 fn seg(id: &str) -> String {
     // Ids do Gmail são hexadecimais; qualquer outra coisa é escapada.
     id.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect()
 }
 
 fn esc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
 }
 
 fn get(caminho: String) -> Chamada {
-    Chamada { metodo: Method::GET, caminho, corpo: None, texto_puro: false }
+    Chamada {
+        metodo: Method::GET,
+        caminho,
+        corpo: None,
+        texto_puro: false,
+    }
 }
 
 fn post(caminho: String, corpo: Value) -> Chamada {
-    Chamada { metodo: Method::POST, caminho, corpo: Some(corpo), texto_puro: false }
+    Chamada {
+        metodo: Method::POST,
+        caminho,
+        corpo: Some(corpo),
+        texto_puro: false,
+    }
 }
 
 /// Os ids da Entrada (a lista do Gmail não traz cabeçalhos).
 pub fn listar_ids(limite: usize, busca: &str) -> Chamada {
-    let mut c = format!("/users/me/messages?labelIds=INBOX&maxResults={}", limite.clamp(1, 100));
+    let mut c = format!(
+        "/users/me/messages?labelIds=INBOX&maxResults={}",
+        limite.clamp(1, 100)
+    );
     let busca = busca.trim();
     if !busca.is_empty() {
         c.push_str(&format!("&q={}", esc(busca)));
@@ -67,7 +88,12 @@ pub fn busca_com_recorte(busca: &str, filtro: Filter, corte_ms: i64) -> String {
         Filter::Flagged => "is:starred".into(),
         Filter::Today => format!("after:{}", corte_ms / 1000),
     };
-    [busca.trim(), extra.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    [busca.trim(), extra.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn cabecalhos(id: &str) -> Chamada {
@@ -86,7 +112,10 @@ pub fn contagem_entrada() -> Chamada {
 }
 
 pub fn rotulos(id: &str, por: &[&str], tirar: &[&str]) -> Chamada {
-    post(format!("/users/me/messages/{}/modify", seg(id)), json!({ "addLabelIds": por, "removeLabelIds": tirar }))
+    post(
+        format!("/users/me/messages/{}/modify", seg(id)),
+        json!({ "addLabelIds": por, "removeLabelIds": tirar }),
+    )
 }
 
 pub fn lixeira(id: &str) -> Chamada {
@@ -113,7 +142,9 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
         ("GET", ["users", "me", "messages"]) => true,
         ("GET", ["users", "me", "messages", id]) => !id.is_empty(),
         ("GET", ["users", "me", "labels", "INBOX"]) => true,
-        ("POST", ["users", "me", "messages", _, "modify"]) => c.corpo.as_ref().is_some_and(rotulos_seguros),
+        ("POST", ["users", "me", "messages", _, "modify"]) => {
+            c.corpo.as_ref().is_some_and(rotulos_seguros)
+        }
         ("POST", ["users", "me", "messages", _, "trash"]) => true,
         ("POST", ["users", "me", "messages", _, "untrash"]) => true,
         ("POST", ["users", "me", "drafts"]) => true,
@@ -122,17 +153,27 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!("Chamada bloqueada pelo Lumen: {} {caminho}", c.metodo))
+        Err(format!(
+            "Chamada bloqueada pelo Lumen: {} {caminho}",
+            c.metodo
+        ))
     }
 }
 
 fn rotulos_seguros(corpo: &Value) -> bool {
-    let Some(o) = corpo.as_object() else { return false };
-    if o.keys().any(|k| k != "addLabelIds" && k != "removeLabelIds") {
+    let Some(o) = corpo.as_object() else {
+        return false;
+    };
+    if o.keys()
+        .any(|k| k != "addLabelIds" && k != "removeLabelIds")
+    {
         return false;
     }
     o.values().all(|v| {
-        v.as_array().is_some_and(|a| a.iter().all(|x| x.as_str().is_some_and(|s| ROTULOS_PERMITIDOS.contains(&s))))
+        v.as_array().is_some_and(|a| {
+            a.iter()
+                .all(|x| x.as_str().is_some_and(|s| ROTULOS_PERMITIDOS.contains(&s)))
+        })
     })
 }
 
@@ -141,7 +182,12 @@ fn rotulos_seguros(corpo: &Value) -> bool {
 pub fn ids(v: &Value) -> Vec<String> {
     v.get("messages")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|m| m.get("id").and_then(Value::as_str)).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -149,7 +195,11 @@ pub fn cabecalho<'a>(m: &'a Value, nome: &str) -> Option<&'a str> {
     m.pointer("/payload/headers")?
         .as_array()?
         .iter()
-        .find(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(nome)))?
+        .find(|h| {
+            h.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case(nome))
+        })?
         .get("value")?
         .as_str()
 }
@@ -167,10 +217,22 @@ pub fn remetente(raw: &str) -> (String, String) {
 }
 
 pub fn mensagem(m: &Value, conta_id: &str, email: &str, offset_min: i64) -> Option<Message> {
-    let id = m.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
-    let rotulos: Vec<&str> = m.get("labelIds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let date = m.get("internalDate").and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    let (sender_name, address) = remetente(&decodificar_cabecalho(cabecalho(m, "From").unwrap_or("")));
+    let id = m
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let rotulos: Vec<&str> = m
+        .get("labelIds")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let date = m
+        .get("internalDate")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let (sender_name, address) =
+        remetente(&decodificar_cabecalho(cabecalho(m, "From").unwrap_or("")));
     Some(Message {
         entry_id: super::id_composto(super::Provedor::Gmail, conta_id, id),
         store_id: super::STORE.to_string(),
@@ -186,7 +248,9 @@ pub fn mensagem(m: &Value, conta_id: &str, email: &str, offset_min: i64) -> Opti
 }
 
 pub fn nao_lidas(v: &Value) -> i64 {
-    v.get("messagesUnread").and_then(Value::as_i64).unwrap_or(-1)
+    v.get("messagesUnread")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
 }
 
 fn decodificar(data: &str, charset: &str) -> String {
@@ -201,8 +265,15 @@ fn decodificar(data: &str, charset: &str) -> String {
 /// Texto de bytes no charset da parte: UTF-8, ISO-8859-1 (latin1, byte a byte) e Windows-1252.
 /// Charset desconhecido (ou sem charset) segue com UTF-8 e troca o que não couber.
 pub fn texto_do_charset(bytes: &[u8], charset: &str) -> String {
-    match charset.trim().trim_matches('"').to_ascii_lowercase().as_str() {
-        "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin1" | "latin-1" => bytes.iter().map(|&b| char::from(b)).collect(),
+    match charset
+        .trim()
+        .trim_matches('"')
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin1" | "latin-1" => {
+            bytes.iter().map(|&b| char::from(b)).collect()
+        }
         "windows-1252" | "cp1252" | "x-cp1252" => bytes.iter().map(|&b| windows_1252(b)).collect(),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
@@ -229,7 +300,13 @@ fn charset_da_parte(p: &Value) -> String {
     let ct = p
         .get("headers")
         .and_then(Value::as_array)
-        .and_then(|hs| hs.iter().find(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case("Content-Type"))))
+        .and_then(|hs| {
+            hs.iter().find(|h| {
+                h.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.eq_ignore_ascii_case("Content-Type"))
+            })
+        })
         .and_then(|h| h.get("value").and_then(Value::as_str))
         .unwrap_or("");
     for parte in ct.split(';').skip(1) {
@@ -323,11 +400,23 @@ pub fn detalhe(m: &Value, max_chars: usize) -> DetailData {
     if let Some(p) = m.get("payload") {
         percorrer(p, &mut texto, &mut html, &mut anexos, 0);
     }
-    let corpo = texto.or_else(|| html.map(|h| sem_tags(&h))).unwrap_or_default();
-    DetailData { text: corpo.chars().take(max_chars.max(1)).collect(), attachments: anexos, warnings: Vec::new() }
+    let corpo = texto
+        .or_else(|| html.map(|h| sem_tags(&h)))
+        .unwrap_or_default();
+    DetailData {
+        text: corpo.chars().take(max_chars.max(1)).collect(),
+        attachments: anexos,
+        warnings: Vec::new(),
+    }
 }
 
-fn percorrer(p: &Value, texto: &mut Option<String>, html: &mut Option<String>, anexos: &mut Vec<String>, nivel: usize) {
+fn percorrer(
+    p: &Value,
+    texto: &mut Option<String>,
+    html: &mut Option<String>,
+    anexos: &mut Vec<String>,
+    nivel: usize,
+) {
     if nivel > 12 {
         return;
     }
@@ -360,7 +449,10 @@ fn sem_tags(html: &str) -> String {
         for tag in ["<style", "<script"] {
             if lower[i..].starts_with(tag) {
                 let fim = format!("</{}>", &tag[1..]);
-                i = lower[i..].find(&fim).map(|j| i + j + fim.len()).unwrap_or(bytes.len());
+                i = lower[i..]
+                    .find(&fim)
+                    .map(|j| i + j + fim.len())
+                    .unwrap_or(bytes.len());
             }
         }
         if i >= bytes.len() {
@@ -379,7 +471,13 @@ fn sem_tags(html: &str) -> String {
         i += c.len_utf8();
     }
     // `&amp;` por último: `&amp;lt;` tem de virar `&lt;` (texto), não `<`.
-    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -394,13 +492,21 @@ fn cabecalho_mime(v: &str) -> String {
 }
 
 /// A mensagem do rascunho em RFC 822, com corpo em base64 (UTF-8 seguro).
-pub fn montar_rfc822(para: &str, assunto: &str, corpo: &str, em_resposta_a: Option<&str>) -> String {
+pub fn montar_rfc822(
+    para: &str,
+    assunto: &str,
+    corpo: &str,
+    em_resposta_a: Option<&str>,
+) -> String {
     let mut s = String::new();
     if !para.trim().is_empty() {
         s.push_str(&format!("To: {}\r\n", cabecalho_mime(para.trim())));
     }
     s.push_str(&format!("Subject: {}\r\n", cabecalho_mime(assunto.trim())));
-    if let Some(id) = em_resposta_a.map(str::trim).filter(|i| !i.is_empty() && !i.contains(['\r', '\n'])) {
+    if let Some(id) = em_resposta_a
+        .map(str::trim)
+        .filter(|i| !i.is_empty() && !i.contains(['\r', '\n']))
+    {
         s.push_str(&format!("In-Reply-To: {id}\r\nReferences: {id}\r\n"));
     }
     s.push_str("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
@@ -413,20 +519,28 @@ pub fn montar_rfc822(para: &str, assunto: &str, corpo: &str, em_resposta_a: Opti
 }
 
 pub fn link(email: &str, id: &str) -> String {
-    format!("https://mail.google.com/mail/u/{}/#all/{}", esc(email), seg(id))
+    format!(
+        "https://mail.google.com/mail/u/{}/#all/{}",
+        esc(email),
+        seg(id)
+    )
 }
 
 // ── HTTP ──────────────────────────────────────────────────────────────────────
 
 pub async fn executar(token: &str, c: &Chamada) -> Result<Value, String> {
     chamada_permitida(c)?;
-    let url = Url::parse(&format!("{GMAIL}{}", c.caminho)).map_err(|_| "Endereço da Gmail API inválido.".to_string())?;
+    let url = Url::parse(&format!("{GMAIL}{}", c.caminho))
+        .map_err(|_| "Endereço da Gmail API inválido.".to_string())?;
     let http = net::client(&url, TIMEOUT)?;
     let mut req = http.request(c.metodo.clone(), url).bearer_auth(token);
     if let Some(corpo) = &c.corpo {
         req = req.json(corpo);
     }
-    let resp = req.send().await.map_err(|e| format!("Sem resposta do Google: {e}"))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Sem resposta do Google: {e}"))?;
     let status = resp.status();
     let body = net::read_capped(resp, MAX_RESPOSTA).await?;
     if status.as_u16() == 401 {
@@ -436,7 +550,10 @@ pub async fn executar(token: &str, c: &Chamada) -> Result<Value, String> {
         return Err(format!("O Google negou o Gmail ({}). Confira se a Gmail API está ativada no seu projeto do Google Cloud.", net::error_detail(&body)));
     }
     if !status.is_success() {
-        return Err(format!("Gmail API ({status}): {}", net::error_detail(&body)));
+        return Err(format!(
+            "Gmail API ({status}): {}",
+            net::error_detail(&body)
+        ));
     }
     if body.is_empty() {
         return Ok(Value::Null);
@@ -451,7 +568,10 @@ mod tests {
     #[test]
     fn lista_e_busca() {
         let c = listar_ids(500, "from:ana boleto");
-        assert_eq!(c.caminho, "/users/me/messages?labelIds=INBOX&maxResults=100&q=from%3Aana%20boleto");
+        assert_eq!(
+            c.caminho,
+            "/users/me/messages?labelIds=INBOX&maxResults=100&q=from%3Aana%20boleto"
+        );
         assert!(chamada_permitida(&c).is_ok());
         assert!(chamada_permitida(&cabecalhos("18c2a")).is_ok());
         assert!(chamada_permitida(&ler("18c2a")).is_ok());
@@ -471,8 +591,16 @@ mod tests {
             (Method::PUT, "/users/me/drafts/abc"),
         ];
         for (m, caminho) in casos {
-            let c = Chamada { metodo: m.clone(), caminho: caminho.into(), corpo: Some(json!({})), texto_puro: false };
-            assert!(chamada_permitida(&c).is_err(), "{m} {caminho} deveria ser recusado");
+            let c = Chamada {
+                metodo: m.clone(),
+                caminho: caminho.into(),
+                corpo: Some(json!({})),
+                texto_puro: false,
+            };
+            assert!(
+                chamada_permitida(&c).is_err(),
+                "{m} {caminho} deveria ser recusado"
+            );
         }
     }
 
@@ -488,9 +616,15 @@ mod tests {
 
     #[test]
     fn rascunho_de_resposta_na_mesma_conversa() {
-        let raw = montar_rfc822("ana@sintetico.test", "Re: Orçamento", "Olá, tudo bem?", Some("<abc@sintetico.test>"));
+        let raw = montar_rfc822(
+            "ana@sintetico.test",
+            "Re: Orçamento",
+            "Olá, tudo bem?",
+            Some("<abc@sintetico.test>"),
+        );
         assert!(raw.contains("Subject: =?UTF-8?B?"));
-        assert!(raw.contains("In-Reply-To: <abc@sintetico.test>\r\nReferences: <abc@sintetico.test>\r\n"));
+        assert!(raw
+            .contains("In-Reply-To: <abc@sintetico.test>\r\nReferences: <abc@sintetico.test>\r\n"));
         assert!(raw.contains(&STANDARD.encode("Olá, tudo bem?".as_bytes())));
         let c = rascunho(&raw, Some("t1"));
         assert_eq!(c.caminho, "/users/me/drafts");
@@ -517,7 +651,10 @@ mod tests {
         assert_eq!(msg.address, "ana@sintetico.test");
         assert!(msg.unread && msg.flagged);
         assert_eq!(msg.date, 1765505725000);
-        assert_eq!(ids(&json!({ "messages": [{ "id": "a" }, { "id": "b" }] })), vec!["a", "b"]);
+        assert_eq!(
+            ids(&json!({ "messages": [{ "id": "a" }, { "id": "b" }] })),
+            vec!["a", "b"]
+        );
         assert_eq!(nao_lidas(&json!({ "messagesUnread": 7 })), 7);
     }
 
@@ -568,16 +705,31 @@ mod tests {
     #[test]
     fn cabecalho_rfc2047_q_b_e_normal() {
         // Q: `_` é espaço, `=C3=A7` é ç.
-        assert_eq!(decodificar_cabecalho("=?UTF-8?Q?Or=C3=A7amento_de_maio?="), "Orçamento de maio");
+        assert_eq!(
+            decodificar_cabecalho("=?UTF-8?Q?Or=C3=A7amento_de_maio?="),
+            "Orçamento de maio"
+        );
         // B: base64 de "Olá, tudo bem?".
-        assert_eq!(decodificar_cabecalho("=?UTF-8?B?T2zDoSwgdHVkbyBiZW0/?="), "Olá, tudo bem?");
+        assert_eq!(
+            decodificar_cabecalho("=?UTF-8?B?T2zDoSwgdHVkbyBiZW0/?="),
+            "Olá, tudo bem?"
+        );
         // ISO-8859-1 em Q: é = 0xE9.
         assert_eq!(decodificar_cabecalho("=?ISO-8859-1?Q?caf=E9?="), "café");
         // Duas encoded-words coladas: o espaço entre elas some; texto em volta fica.
-        assert_eq!(decodificar_cabecalho("Re: =?UTF-8?Q?Ol=C3=A1?= =?UTF-8?Q?_mundo?= fim"), "Re: Olá mundo fim");
+        assert_eq!(
+            decodificar_cabecalho("Re: =?UTF-8?Q?Ol=C3=A1?= =?UTF-8?Q?_mundo?= fim"),
+            "Re: Olá mundo fim"
+        );
         // Valor sem encoded-word fica como está, e encoded-word quebrada também.
-        assert_eq!(decodificar_cabecalho("Assunto normal, com vírgula"), "Assunto normal, com vírgula");
-        assert_eq!(decodificar_cabecalho("=?UTF-8?X?abc?= ok"), "=?UTF-8?X?abc?= ok");
+        assert_eq!(
+            decodificar_cabecalho("Assunto normal, com vírgula"),
+            "Assunto normal, com vírgula"
+        );
+        assert_eq!(
+            decodificar_cabecalho("=?UTF-8?X?abc?= ok"),
+            "=?UTF-8?X?abc?= ok"
+        );
         // Na mensagem, o assunto e o remetente saem decodificados.
         let m = json!({
             "id": "18c2a", "labelIds": ["INBOX"], "internalDate": "0",
@@ -594,20 +746,35 @@ mod tests {
 
     #[test]
     fn sem_tags_decodifica_amp_por_ultimo() {
-        assert_eq!(sem_tags("<p>&amp;lt;b&gt; &lt;i&gt;&amp;nbsp;</p>"), "&lt;b> <i>&nbsp;");
-        assert_eq!(sem_tags("Preço&nbsp;R$&nbsp;5 &amp; frete"), "Preço R$ 5 & frete");
+        assert_eq!(
+            sem_tags("<p>&amp;lt;b&gt; &lt;i&gt;&amp;nbsp;</p>"),
+            "&lt;b> <i>&nbsp;"
+        );
+        assert_eq!(
+            sem_tags("Preço&nbsp;R$&nbsp;5 &amp; frete"),
+            "Preço R$ 5 & frete"
+        );
     }
 
     #[test]
     fn recorte_vira_busca_do_gmail() {
         assert_eq!(busca_com_recorte("", Filter::All, 0), "");
-        assert_eq!(busca_com_recorte(" boleto ", Filter::Unread, 0), "boleto is:unread");
+        assert_eq!(
+            busca_com_recorte(" boleto ", Filter::Unread, 0),
+            "boleto is:unread"
+        );
         assert_eq!(busca_com_recorte("", Filter::Flagged, 0), "is:starred");
-        assert_eq!(busca_com_recorte("", Filter::Today, 1_765_497_600_000), "after:1765497600");
+        assert_eq!(
+            busca_com_recorte("", Filter::Today, 1_765_497_600_000),
+            "after:1765497600"
+        );
     }
 
     #[test]
     fn link_do_gmail() {
-        assert_eq!(link("eu@gmail.test", "18c2a"), "https://mail.google.com/mail/u/eu%40gmail.test/#all/18c2a");
+        assert_eq!(
+            link("eu@gmail.test", "18c2a"),
+            "https://mail.google.com/mail/u/eu%40gmail.test/#all/18c2a"
+        );
     }
 }

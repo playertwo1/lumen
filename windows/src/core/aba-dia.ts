@@ -4,7 +4,12 @@
 // proposta de tarefa (`proposeFromText` e `confirmProposal`, o mesmo caminho da ilha). Quem desenha é
 // src/painel/aba-dia.ts; quem chama os comandos é src/painel/painel.ts.
 
-import { countdown, eventsOnDay, nextEvent, type IslandEvent } from "./ilha-info";
+import {
+  countdown,
+  eventsOnDay,
+  nextEvent,
+  type IslandEvent,
+} from "./ilha-info";
 import type { KanbanBoard, KanbanCard } from "./kanban";
 import { columnTitle, summaryLine } from "./kanban";
 import { OPEN_COLUMNS } from "./painel";
@@ -48,29 +53,52 @@ export interface LinhaPendencia {
 
 /** Os cartões que pedem a sua atenção no quadro: promessas e tarefas nas colunas abertas, na ordem do quadro. */
 export function pendencias(board: KanbanBoard | null): KanbanCard[] {
-  return (board?.cards ?? []).filter((c) => (c.kind === "promessa" || c.kind === "tarefa") && OPEN_COLUMNS.includes(c.column));
+  return (board?.cards ?? []).filter(
+    (c) =>
+      (c.kind === "promessa" || c.kind === "tarefa") &&
+      OPEN_COLUMNS.includes(c.column),
+  );
 }
 
 /** O texto de uma pendência: a coluna dela e o resumo do cartão (o que tiver). */
 export function linhaDaPendencia(card: KanbanCard): LinhaPendencia {
-  return { title: card.title, sub: [columnTitle(card.column), summaryLine(card)].filter(Boolean).join(" · ") };
+  return {
+    title: card.title,
+    sub: [columnTitle(card.column), summaryLine(card)]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }
 
 /** As tarefas que importam para hoje: as atrasadas e as de hoje. O resto (sem data ou futuras) fica de fora. */
-export function tarefasDeHoje(items: TodoItem[] | null, todayIso: string): { atrasadas: TodoItem[]; hoje: TodoItem[] } {
+export function tarefasDeHoje(
+  items: TodoItem[] | null,
+  todayIso: string,
+): { atrasadas: TodoItem[]; hoje: TodoItem[] } {
   const groups = groupTasks([...(items ?? [])], todayIso);
   return { atrasadas: groups.overdue, hoje: groups.today };
 }
 
 /** O número da faixa Hoje: atrasadas somadas às de hoje. */
-export function contadorTarefas(items: TodoItem[] | null, todayIso: string): number {
+export function contadorTarefas(
+  items: TodoItem[] | null,
+  todayIso: string,
+): number {
   const { atrasadas, hoje } = tarefasDeHoje(items, todayIso);
   return atrasadas.length + hoje.length;
 }
 
-/** Uma tarefa na lista: o texto, e o prazo e a prioridade numa linha (o que o editor da ilha já escreve). */
-export function linhaDaTarefa(item: TodoItem, now: number): { title: string; sub: string } {
-  return { title: item.text, sub: `${formatDueLabel(item, new Date(now))} · ${PRIORITY_LABELS[item.priority]}` };
+/** Uma tarefa na lista: o texto, e o prazo e a prioridade numa linha (omite "Normal", que é o padrão). */
+export function linhaDaTarefa(
+  item: TodoItem,
+  now: number,
+): { title: string; sub: string } {
+  const due = formatDueLabel(item, new Date(now));
+  const sub =
+    item.priority === "normal"
+      ? due
+      : `${due} · ${PRIORITY_LABELS[item.priority]}`;
+  return { title: item.text, sub };
 }
 
 /** Uma proposta é ambígua quando a data ou a hora não ficou clara: nada é gravado; o cartão leva a Tarefas. */
@@ -80,23 +108,46 @@ export function propostaAmbigua(proposal: TodoProposal): boolean {
 
 /** O prazo que a proposta traz ("Hoje · 14:30", "Sem data"), só com o que veio explícito. */
 export function prazoDaProposta(proposal: TodoProposal, now: number): string {
-  const due = proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date) ? proposal.due_date : null;
-  const time = due && proposal.time_state === "explicit" && isValidClockTime(proposal.due_time) ? proposal.due_time : null;
-  return formatDueLabel({ due_date: due, due_time: time, alert_minutes: 0 }, new Date(now));
+  const due =
+    proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date)
+      ? proposal.due_date
+      : null;
+  const time =
+    due &&
+    proposal.time_state === "explicit" &&
+    isValidClockTime(proposal.due_time)
+      ? proposal.due_time
+      : null;
+  return formatDueLabel(
+    { due_date: due, due_time: time, alert_minutes: 0 },
+    new Date(now),
+  );
 }
 
 /**
  * A entrada de `confirmProposal`, montada como `views/tasks.ts` monta: a data e a hora só entram quando
  * vieram explícitas (a hora só com uma data), e o aviso é o padrão da ilha. Nada de recorrência aqui.
  */
-export function entradaDaProposta(proposal: TodoProposal, shortcuts: TodoShortcutSettings | null): ConfirmProposalInput {
-  const due = proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date) ? proposal.due_date : null;
-  const time = due && proposal.time_state === "explicit" && isValidClockTime(proposal.due_time) ? proposal.due_time : null;
+export function entradaDaProposta(
+  proposal: TodoProposal,
+  shortcuts: TodoShortcutSettings | null,
+): ConfirmProposalInput {
+  const due =
+    proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date)
+      ? proposal.due_date
+      : null;
+  const time =
+    due &&
+    proposal.time_state === "explicit" &&
+    isValidClockTime(proposal.due_time)
+      ? proposal.due_time
+      : null;
   return {
     text: proposal.title.trim(),
     due_date: due,
     due_time: time,
-    alert_minutes: (shortcuts ?? DEFAULT_SHORTCUT_SETTINGS).default_alert_minutes,
+    alert_minutes: (shortcuts ?? DEFAULT_SHORTCUT_SETTINGS)
+      .default_alert_minutes,
     priority: proposal.priority,
     recurrence: null,
   };
@@ -119,7 +170,10 @@ export interface Remetente {
 }
 
 /** Os remetentes com mais e-mails na lista (até cinco), o mais frequente primeiro; empate pelo nome. */
-export function remetentesMais(names: readonly string[], limit = TOP_REMETENTES): Remetente[] {
+export function remetentesMais(
+  names: readonly string[],
+  limit = TOP_REMETENTES,
+): Remetente[] {
   const counts = new Map<string, number>();
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
   return [...counts]
@@ -129,13 +183,22 @@ export function remetentesMais(names: readonly string[], limit = TOP_REMETENTES)
 }
 
 /** O texto que vai ao modelo para "Criar tarefa" numa conversa: "<nome>: <última mensagem recebida>". */
-export function textoDaConversa(nome: string, mensagens: readonly { fromMe: boolean; text: string }[]): string {
-  const ultima = [...mensagens].reverse().find((m) => !m.fromMe && m.text.trim() !== "");
+export function textoDaConversa(
+  nome: string,
+  mensagens: readonly { fromMe: boolean; text: string }[],
+): string {
+  const ultima = [...mensagens]
+    .reverse()
+    .find((m) => !m.fromMe && m.text.trim() !== "");
   return ultima ? `${nome}: ${ultima.text.trim()}` : nome;
 }
 
 /** O texto que vai ao modelo para "Criar tarefa" num e-mail: "<assunto> (de <remetente>): <começo do texto>". */
-export function textoDoEmail(assunto: string, remetente: string, corpo: string | null): string {
+export function textoDoEmail(
+  assunto: string,
+  remetente: string,
+  corpo: string | null,
+): string {
   const cabeca = `${assunto} (de ${remetente})`;
   const trecho = (corpo ?? "").trim().slice(0, TRECHO_EMAIL);
   return trecho ? `${cabeca}: ${trecho}` : cabeca;

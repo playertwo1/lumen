@@ -67,7 +67,9 @@ pub enum LinkState {
     Unreachable,
     Unauthorized,
     /// The gateway's own error message.
-    Failed { detail: String },
+    Failed {
+        detail: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -79,9 +81,13 @@ pub enum WebhookState {
     /// The gateway accepted the address: messages come on their own.
     Registered,
     /// The gateway refused it (its message): polling instead.
-    Refused { detail: String },
+    Refused {
+        detail: String,
+    },
     /// The port is taken.
-    PortBusy { port: u16 },
+    PortBusy {
+        port: u16,
+    },
 }
 
 /// Why the last reply didn't go (shown under the field until the next try).
@@ -264,11 +270,16 @@ impl Ctl {
     }
 
     fn effective_url(&self) -> String {
-        if self.url.is_empty() { self.kind().default_url().to_string() } else { self.url.clone() }
+        if self.url.is_empty() {
+            self.kind().default_url().to_string()
+        } else {
+            self.url.clone()
+        }
     }
 
     fn webhook_alive(&self) -> bool {
-        self.last_webhook.is_some_and(|t| t.elapsed() < Duration::from_secs(300))
+        self.last_webhook
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(300))
     }
 
     fn island_view(&self) -> IslandView {
@@ -293,7 +304,10 @@ impl Ctl {
             .into_iter()
             .filter(|c| !self.prefs.ignored.contains(&c.id))
             .take(RECENT_CHATS)
-            .map(|c| IgnoredChat { id: c.id.clone(), name: c.name.clone() })
+            .map(|c| IgnoredChat {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            })
             .collect();
         SettingsView {
             prefs: self.prefs.clone(),
@@ -314,7 +328,12 @@ impl Ctl {
                 .iter()
                 .map(|id| IgnoredChat {
                     id: id.clone(),
-                    name: self.inbox.conversations.get(id).map(|c| c.name.clone()).unwrap_or_else(|| model::display_number(id)),
+                    name: self
+                        .inbox
+                        .conversations
+                        .get(id)
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| model::display_number(id)),
                 })
                 .collect(),
             recent,
@@ -363,7 +382,12 @@ fn arm_silence_timer(until: i64) {
         let name = {
             let c = ctl();
             let filters = c.filters();
-            let found = c.inbox.visible(&filters).into_iter().find(|conv| conv.unread > 0).map(|conv| conv.name.clone());
+            let found = c
+                .inbox
+                .visible(&filters)
+                .into_iter()
+                .find(|conv| conv.unread > 0)
+                .map(|conv| conv.name.clone());
             found
         };
         if let Some(name) = name {
@@ -382,7 +406,11 @@ fn sync_gowa(c: &Ctl) {
     let (binary, url) = (c.prefs.gowa_path.clone(), c.effective_url());
     // The vault is read off the controller lock and off the async threads: a slow vault must not freeze the UI.
     tauri::async_runtime::spawn_blocking(move || {
-        let credential = if wanted { crate::secrets::get_internal(CREDENTIAL_KEY).unwrap_or_default() } else { String::new() };
+        let credential = if wanted {
+            crate::secrets::get_internal(CREDENTIAL_KEY).unwrap_or_default()
+        } else {
+            String::new()
+        };
         process::sync(wanted, &binary, &url, &credential);
     });
 }
@@ -609,10 +637,10 @@ fn on_tick() {
         if c.link != LinkState::Connected {
             // Every 5 s while linking (QR, gateway coming up); every 30 s once the gateway has
             // been down for a minute.
-            (!(c.failures > 12 && c.tick % 6 != 0), false)
+            (!(c.failures > 12 && !c.tick.is_multiple_of(6)), false)
         } else {
             // Every minute: still linked? Every 20 s: new messages, unless the webhook delivers.
-            (c.tick % 12 == 0, c.tick % 4 == 0)
+            (c.tick.is_multiple_of(12), c.tick.is_multiple_of(4))
         }
     };
     if refresh_now {
@@ -712,7 +740,9 @@ fn apply(c: &mut Ctl, error: WaError) {
         WaError::Unreachable => LinkState::Unreachable,
         WaError::Unauthorized => LinkState::Unauthorized,
         WaError::NotLoggedIn => LinkState::NeedsQr,
-        WaError::Refused(why) => LinkState::Failed { detail: why.clone() },
+        WaError::Refused(why) => LinkState::Failed {
+            detail: why.clone(),
+        },
     };
     if error == WaError::NotLoggedIn {
         return;
@@ -737,7 +767,9 @@ async fn test_connection() -> TestResult {
         match c.provider.clone() {
             Some(p) => p,
             None => {
-                let Some(base) = provider::parse_base(&c.effective_url()) else { return TestResult::BadUrl };
+                let Some(base) = provider::parse_base(&c.effective_url()) else {
+                    return TestResult::BadUrl;
+                };
                 match Provider::new(c.kind(), base, credential) {
                     Ok(p) => Arc::new(p),
                     Err(_) => return TestResult::Unreachable,
@@ -758,7 +790,13 @@ async fn test_connection() -> TestResult {
     };
     match status {
         Ok(s) => match s.link {
-            Link::Connected => TestResult::Connected { who: s.me.as_deref().map(model::display_number).unwrap_or_default() },
+            Link::Connected => TestResult::Connected {
+                who: s
+                    .me
+                    .as_deref()
+                    .map(model::display_number)
+                    .unwrap_or_default(),
+            },
             Link::NeedsQr => TestResult::NeedsQr,
             Link::Connecting => TestResult::Connecting,
         },
@@ -774,7 +812,10 @@ async fn test_connection() -> TestResult {
 async fn register_webhook(provider: &Provider, gen: u64) {
     let (url, secret) = {
         let c = ctl();
-        (format!("http://127.0.0.1:{}{WEBHOOK_PATH}", c.prefs.port), c.secret.clone())
+        (
+            format!("http://127.0.0.1:{}{WEBHOOK_PATH}", c.prefs.port),
+            c.secret.clone(),
+        )
     };
     if secret.is_empty() {
         return;
@@ -809,7 +850,11 @@ fn received(gen: u64, kind: Kind, body: &[u8]) {
             c.webhook = WebhookState::Registered;
         }
         let me = c.me.clone();
-        let Some(WebhookEvent::Message(message)) = gateway::parse_webhook(kind, body, me.as_deref()) else { return };
+        let Some(WebhookEvent::Message(message)) =
+            gateway::parse_webhook(kind, body, me.as_deref())
+        else {
+            return;
+        };
         ingest(&mut c, vec![message])
     };
     after_ingest(gen, fresh, groups);
@@ -821,7 +866,9 @@ fn received(gen: u64, kind: Kind, body: &[u8]) {
 async fn backfill(provider: &Arc<Provider>, gen: u64) {
     let me = ctl().me.clone();
     let since = gateway::now_ms() - 12 * 3600 * 1000;
-    let Ok(messages) = provider.recent_messages(since, me.as_deref()).await else { return };
+    let Ok(messages) = provider.recent_messages(since, me.as_deref()).await else {
+        return;
+    };
     let groups = {
         let mut c = ctl();
         if c.generation != gen {
@@ -829,11 +876,17 @@ async fn backfill(provider: &Arc<Provider>, gen: u64) {
         }
         let filters = c.filters();
         // History: kept, never counted as unread, never announced.
-        let chats: Vec<String> = messages.iter().map(|m| model::normalized(&m.chat)).collect();
+        let chats: Vec<String> = messages
+            .iter()
+            .map(|m| model::normalized(&m.chat))
+            .collect();
         for message in messages {
             c.inbox.add(message, &filters, None, true);
         }
-        let groups = chats.iter().filter_map(|chat| needs_name(&mut c, chat)).collect::<Vec<_>>();
+        let groups = chats
+            .iter()
+            .filter_map(|chat| needs_name(&mut c, chat))
+            .collect::<Vec<_>>();
         c.last_poll_ms = gateway::now_ms();
         groups
     };
@@ -891,7 +944,13 @@ fn ingest(c: &mut Ctl, messages: Vec<Message>) -> (Option<String>, Vec<String>) 
             fresh = Some(key);
         }
     }
-    let name = fresh.map(|key| c.inbox.conversations.get(&key).map(|conv| conv.name.clone()).unwrap_or_else(|| model::display_number(&key)));
+    let name = fresh.map(|key| {
+        c.inbox
+            .conversations
+            .get(&key)
+            .map(|conv| conv.name.clone())
+            .unwrap_or_else(|| model::display_number(&key))
+    });
     (name, groups)
 }
 
@@ -924,7 +983,9 @@ fn name_groups(provider: Arc<Provider>, gen: u64, groups: Vec<String>) {
     }
     spawn(async move {
         for chat in groups {
-            let Some(name) = provider.group_name(&chat).await else { continue };
+            let Some(name) = provider.group_name(&chat).await else {
+                continue;
+            };
             let mut c = ctl();
             if c.generation != gen {
                 return;
@@ -944,7 +1005,12 @@ fn mark_read(c: &mut Ctl, chat: &str) -> Option<(String, Option<String>)> {
     let key = model::normalized(chat);
     let conv = c.inbox.conversations.get(&key)?;
     let had_unread = conv.unread > 0;
-    let last = conv.messages.iter().rev().find(|m| !m.from_me).map(|m| m.id.clone());
+    let last = conv
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.from_me)
+        .map(|m| m.id.clone());
     c.inbox.mark_read(&key);
     if c.inbox.visible_unread(&c.filters()) == 0 {
         pill(PillEvent::Read);
@@ -961,7 +1027,11 @@ fn open(chat: &str) {
         c.send_error = None;
         c.open_chat = Some(model::normalized(chat));
         let Some(p) = c.provider.clone() else { return };
-        let receipt = if c.prefs.mark_read_on_open { mark_read(&mut c, chat) } else { None };
+        let receipt = if c.prefs.mark_read_on_open {
+            mark_read(&mut c, chat)
+        } else {
+            None
+        };
         (p, c.generation, receipt, c.me.clone())
     };
     changed();
@@ -970,7 +1040,9 @@ fn open(chat: &str) {
         if let Some((key, last)) = receipt {
             let _ = provider.mark_read(&key, last.as_deref()).await;
         }
-        let Ok(history) = provider.messages(&chat, 10, me.as_deref()).await else { return };
+        let Ok(history) = provider.messages(&chat, 10, me.as_deref()).await else {
+            return;
+        };
         {
             let mut c = ctl();
             if c.generation != gen {
@@ -998,7 +1070,9 @@ async fn send(chat: &str, text: &str) -> bool {
     let key = model::normalized(chat);
     let (provider, gen, body, me) = {
         let mut c = ctl();
-        let Some(p) = c.provider.clone() else { return false };
+        let Some(p) = c.provider.clone() else {
+            return false;
+        };
         if c.sending {
             return false;
         }
@@ -1033,14 +1107,35 @@ async fn send(chat: &str, text: &str) -> bool {
         c.sending = false;
         match result {
             Ok(id) => {
-                let id = id.unwrap_or_else(|| format!("coucou-{}-{}", gateway::now_ms(), c.inbox.conversations.len()));
-                let mut mine = Message::new(&id, &key, me.as_deref().unwrap_or(""), &body, gateway::now_ms());
+                let id = id.unwrap_or_else(|| {
+                    format!(
+                        "coucou-{}-{}",
+                        gateway::now_ms(),
+                        c.inbox.conversations.len()
+                    )
+                });
+                let mut mine = Message::new(
+                    &id,
+                    &key,
+                    me.as_deref().unwrap_or(""),
+                    &body,
+                    gateway::now_ms(),
+                );
                 mine.from_me = true;
-                mine.chat_name = c.inbox.conversations.get(&key).map(|conv| conv.name.clone());
+                mine.chat_name = c
+                    .inbox
+                    .conversations
+                    .get(&key)
+                    .map(|conv| conv.name.clone());
                 let filters = c.filters();
                 c.inbox.add(mine, &filters, None, false);
                 // Replying reads the conversation, whatever the setting.
-                let last = c.inbox.conversations.get(&key).and_then(|conv| conv.messages.iter().rev().find(|m| !m.from_me)).map(|m| m.id.clone());
+                let last = c
+                    .inbox
+                    .conversations
+                    .get(&key)
+                    .and_then(|conv| conv.messages.iter().rev().find(|m| !m.from_me))
+                    .map(|m| m.id.clone());
                 if c.inbox.visible_unread(&filters) == 0 {
                     pill(PillEvent::Read);
                 }
@@ -1158,9 +1253,15 @@ fn install() {
                     // Back to http://127.0.0.1:3000.
                     let _ = crate::secrets::set_internal(URL_KEY, "");
                     c.url.clear();
-                    c.install = Step::Done { version: version.clone() };
+                    c.install = Step::Done {
+                        version: version.clone(),
+                    };
                 }
-                crate::log::line(format!("whatsapp: GOWA {version} installed ({} {})", gateway::release::this_os(), gateway::release::this_arch()));
+                crate::log::line(format!(
+                    "whatsapp: GOWA {version} installed ({} {})",
+                    gateway::release::this_os(),
+                    gateway::release::this_arch()
+                ));
                 // Starts it; the QR follows.
                 settings_changed();
             }
@@ -1175,7 +1276,11 @@ fn install() {
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn only(window: &WebviewWindow, label: &str) -> Result<(), String> {
-    if window.label() == label { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[tauri::command]
@@ -1218,7 +1323,11 @@ pub fn whatsapp_open_app(window: WebviewWindow) -> Result<bool, String> {
 
 /// Enter or the send button in the island's card: the only way a message leaves Coucou.
 #[tauri::command]
-pub async fn whatsapp_send(window: WebviewWindow, chat: String, text: String) -> Result<bool, String> {
+pub async fn whatsapp_send(
+    window: WebviewWindow,
+    chat: String,
+    text: String,
+) -> Result<bool, String> {
     only(&window, crate::island::WINDOW_LABEL)?;
     Ok(send(&chat, &text).await)
 }
@@ -1257,10 +1366,17 @@ pub fn whatsapp_ignored(window: WebviewWindow) -> Result<Vec<IgnoredChat>, Strin
     let ids = ctl().prefs.ignored.clone();
     let known: std::collections::HashMap<String, String> = {
         let c = ctl();
-        c.inbox.conversations.iter().map(|(id, conv)| (id.clone(), conv.name.clone())).collect()
+        c.inbox
+            .conversations
+            .iter()
+            .map(|(id, conv)| (id.clone(), conv.name.clone()))
+            .collect()
     };
-    let cached: std::collections::HashMap<String, String> =
-        panel_cache().chats.iter().map(|(jid, name, _)| (model::normalized(jid), name.clone())).collect();
+    let cached: std::collections::HashMap<String, String> = panel_cache()
+        .chats
+        .iter()
+        .map(|(jid, name, _)| (model::normalized(jid), name.clone()))
+        .collect();
     Ok(ignored_rows(&ids, &known, &cached))
 }
 
@@ -1278,7 +1394,10 @@ fn ignored_rows(
                 .find(|n| !model::unnamed(id, n))
                 .cloned()
                 .unwrap_or_else(|| model::display_number(id));
-            IgnoredChat { id: id.clone(), name }
+            IgnoredChat {
+                id: id.clone(),
+                name,
+            }
         })
         .collect()
 }
@@ -1301,7 +1420,10 @@ pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), Str
         c.prefs.silenced_until = until;
         c.prefs = c.prefs.clone().cleaned();
         prefs::save(&c.prefs);
-        (gateway::now_ms() < c.prefs.silenced_until, c.prefs.silenced_until)
+        (
+            gateway::now_ms() < c.prefs.silenced_until,
+            c.prefs.silenced_until,
+        )
     };
     if silenced {
         // What is unread goes out of sight with the pill.
@@ -1314,7 +1436,12 @@ pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), Str
 
 /// The switches: on/off, mute groups, read receipts on opening.
 #[tauri::command]
-pub fn whatsapp_set_options(window: WebviewWindow, enabled: bool, mute_groups: bool, mark_read_on_open: bool) -> Result<(), String> {
+pub fn whatsapp_set_options(
+    window: WebviewWindow,
+    enabled: bool,
+    mute_groups: bool,
+    mark_read_on_open: bool,
+) -> Result<(), String> {
     only(&window, crate::HUB_LABEL)?;
     let restart = {
         let mut c = ctl();
@@ -1325,7 +1452,11 @@ pub fn whatsapp_set_options(window: WebviewWindow, enabled: bool, mute_groups: b
         prefs::save(&c.prefs);
         restart
     };
-    if restart { settings_changed() } else { changed() }
+    if restart {
+        settings_changed()
+    } else {
+        changed()
+    }
     Ok(())
 }
 
@@ -1430,7 +1561,8 @@ struct PanelCache {
     previews: Previews,
 }
 
-static PANEL_CACHE: LazyLock<Mutex<PanelCache>> = LazyLock::new(|| Mutex::new(PanelCache::default()));
+static PANEL_CACHE: LazyLock<Mutex<PanelCache>> =
+    LazyLock::new(|| Mutex::new(PanelCache::default()));
 
 fn panel_cache() -> MutexGuard<'static, PanelCache> {
     PANEL_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1438,7 +1570,13 @@ fn panel_cache() -> MutexGuard<'static, PanelCache> {
 
 /// Junta a lista do gateway com o que a caixa já sabe (não lidas, última mensagem, nomes): a mais
 /// recente primeiro, sem as ignoradas nem o que não é conversa (Status, canais), no máximo `limit`.
-pub fn merge_rows(list: &[(String, String, i64)], inbox: &Inbox, previews: &Previews, filters: &Filters, limit: usize) -> Vec<ChatRow> {
+pub fn merge_rows(
+    list: &[(String, String, i64)],
+    inbox: &Inbox,
+    previews: &Previews,
+    filters: &Filters,
+    limit: usize,
+) -> Vec<ChatRow> {
     let mut rows: std::collections::HashMap<String, ChatRow> = std::collections::HashMap::new();
     for (jid, name, last_ms) in list {
         let id = model::normalized(jid);
@@ -1447,7 +1585,11 @@ pub fn merge_rows(list: &[(String, String, i64)], inbox: &Inbox, previews: &Prev
         }
         let row = rows.entry(id.clone()).or_insert_with(|| ChatRow {
             is_group: model::is_group(&id),
-            name: if model::unnamed(&id, name) { model::display_number(&id) } else { name.clone() },
+            name: if model::unnamed(&id, name) {
+                model::display_number(&id)
+            } else {
+                name.clone()
+            },
             id,
             last_activity: 0,
             unread: 0,
@@ -1483,7 +1625,11 @@ pub fn merge_rows(list: &[(String, String, i64)], inbox: &Inbox, previews: &Prev
         }
     }
     let mut out: Vec<ChatRow> = rows.into_values().collect();
-    out.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
+    out.sort_by(|a, b| {
+        b.last_activity
+            .cmp(&a.last_activity)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     out.truncate(limit);
     out
 }
@@ -1498,36 +1644,71 @@ pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
         }
         (c.provider.clone(), c.generation, c.me.clone())
     };
-    let Some(provider) = provider else { return Err("O WhatsApp não está ligado.".into()) };
+    let Some(provider) = provider else {
+        return Err("O WhatsApp não está ligado.".into());
+    };
     let listed = provider.chat_list(PANEL_CHATS).await;
-    if let Ok(list) = &listed {
-        panel_cache().chats = list.clone();
-    }
     // As últimas mensagens das conversas que ainda não têm prévia (só as do topo, poucas por vez).
-    let wanted: Vec<String> = if listed.is_ok() {
+    let wanted: Vec<String> = {
         let c = ctl();
-        let cache = panel_cache();
-        merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS)
+        if c.generation != gen {
+            return Err("O WhatsApp foi reiniciado. Tente de novo.".into());
+        }
+        let mut cache = panel_cache();
+        if let Ok(list) = &listed {
+            cache.chats = list.clone();
+            merge_rows(
+                &cache.chats,
+                &c.inbox,
+                &cache.previews,
+                &c.filters(),
+                PANEL_CHATS,
+            )
             .into_iter()
-            .filter(|r| r.last.as_ref().is_none_or(|l| l.date + 1000 < r.last_activity))
+            .filter(|r| {
+                r.last
+                    .as_ref()
+                    .is_none_or(|l| l.date + 1000 < r.last_activity)
+            })
             .take(PREVIEWS_PER_CALL)
             .map(|r| r.id)
             .collect()
-    } else {
-        vec![]
-    };
-    for chat in wanted {
-        let Ok(mut latest) = provider.messages(&chat, 1, me.as_deref()).await else { continue };
-        if let Some(m) = latest.pop() {
-            panel_cache().previews.insert(model::normalized(&chat), m);
+        } else {
+            vec![]
         }
-    }
+    };
+    let fetched_previews = provider::fetch_bounded(
+        wanted,
+        provider::BATCH_CONCURRENCY,
+        |chat| {
+            let provider = provider.clone();
+            let me = me.clone();
+            async move {
+                let mut latest = provider.messages(&chat, 1, me.as_deref()).await?;
+                Ok::<(String, Option<Message>), WaError>((chat, latest.pop()))
+            }
+        },
+        |_| false,
+    )
+    .await
+    .unwrap_or_default();
     let c = ctl();
     if c.generation != gen {
         return Err("O WhatsApp foi reiniciado. Tente de novo.".into());
     }
-    let cache = panel_cache();
-    let rows = merge_rows(&cache.chats, &c.inbox, &cache.previews, &c.filters(), PANEL_CHATS);
+    let mut cache = panel_cache();
+    for preview in fetched_previews {
+        if let Ok((chat, Some(m))) = preview {
+            cache.previews.insert(model::normalized(&chat), m);
+        }
+    }
+    let rows = merge_rows(
+        &cache.chats,
+        &c.inbox,
+        &cache.previews,
+        &c.filters(),
+        PANEL_CHATS,
+    );
     if listed.is_err() && rows.is_empty() {
         return Err("Não consegui ler as conversas agora.".into());
     }
@@ -1540,8 +1721,14 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
     let key = model::normalized(chat);
     let (provider, gen, me, name) = {
         let c = ctl();
-        let Some(p) = c.provider.clone() else { return Err("O WhatsApp não está ligado.".into()) };
-        let listed = panel_cache().chats.iter().find(|(jid, _, _)| model::normalized(jid) == key).map(|(_, n, _)| n.clone());
+        let Some(p) = c.provider.clone() else {
+            return Err("O WhatsApp não está ligado.".into());
+        };
+        let listed = panel_cache()
+            .chats
+            .iter()
+            .find(|(jid, _, _)| model::normalized(jid) == key)
+            .map(|(_, n, _)| n.clone());
         (p, c.generation, c.me.clone(), listed)
     };
     let fetched = provider.messages(&key, PANEL_MESSAGES, me.as_deref()).await;
@@ -1559,7 +1746,12 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
         }
     }
     match c.inbox.conversations.get(&key) {
-        Some(conv) => Ok(ConversationView { id: conv.id.clone(), name: conv.name.clone(), is_group: conv.is_group, messages: conv.messages.clone() }),
+        Some(conv) => Ok(ConversationView {
+            id: conv.id.clone(),
+            name: conv.name.clone(),
+            is_group: conv.is_group,
+            messages: conv.messages.clone(),
+        }),
         None if fetched.is_err() => Err("Não consegui ler esta conversa agora.".into()),
         None => Err("Conversa não encontrada.".into()),
     }
@@ -1568,7 +1760,9 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
 /// As últimas `last` mensagens da conversa na caixa, as mais antigas primeiro.
 pub fn panel_thread(chat: &str, last: usize) -> Vec<Message> {
     let c = ctl();
-    let Some(conv) = c.inbox.conversations.get(&model::normalized(chat)) else { return vec![] };
+    let Some(conv) = c.inbox.conversations.get(&model::normalized(chat)) else {
+        return vec![];
+    };
     let skip = conv.messages.len().saturating_sub(last);
     conv.messages[skip..].to_vec()
 }
@@ -1586,11 +1780,20 @@ pub fn panel_media_kind(media: &model::Media) -> Option<&'static str> {
 
 /// Quem lê a mídia de uma mensagem da caixa: o gateway ligado. O chat e o tipo da mídia vêm da
 /// caixa, nunca da página.
-pub fn panel_media_target(chat: &str, message_id: &str) -> Option<(Arc<Provider>, String, &'static str)> {
+pub fn panel_media_target(
+    chat: &str,
+    message_id: &str,
+) -> Option<(Arc<Provider>, String, &'static str)> {
     let key = model::normalized(chat);
     let c = ctl();
     let provider = c.provider.clone()?;
-    let message = c.inbox.conversations.get(&key)?.messages.iter().find(|m| m.id == message_id)?;
+    let message = c
+        .inbox
+        .conversations
+        .get(&key)?
+        .messages
+        .iter()
+        .find(|m| m.id == message_id)?;
     Some((provider, key, panel_media_kind(&message.media)?))
 }
 
@@ -1619,17 +1822,38 @@ mod tests {
             (G.to_string(), "Grupo Teste".to_string(), 2_000),
             ("status@broadcast".to_string(), "Status".to_string(), 9_000),
             ("1203@newsletter".to_string(), "Canal".to_string(), 9_500),
-            ("5500000000009@s.whatsapp.net".to_string(), "Ignorada".to_string(), 8_000),
+            (
+                "5500000000009@s.whatsapp.net".to_string(),
+                "Ignorada".to_string(),
+                8_000,
+            ),
         ];
         let mut inbox = Inbox::default();
         let mut filters = Filters::default();
-        filters.ignored.insert("5500000000009@s.whatsapp.net".to_string());
-        inbox.add(live_msg("a1", A, "oi, tudo bem?", 3_000, false), &filters, None, false);
+        filters
+            .ignored
+            .insert("5500000000009@s.whatsapp.net".to_string());
+        inbox.add(
+            live_msg("a1", A, "oi, tudo bem?", 3_000, false),
+            &filters,
+            None,
+            false,
+        );
         let mut previews = std::collections::HashMap::new();
-        previews.insert(G.to_string(), live_msg("g1", G, "reuniao amanha", 2_000, false));
+        previews.insert(
+            G.to_string(),
+            live_msg("g1", G, "reuniao amanha", 2_000, false),
+        );
         let rows = merge_rows(&list, &inbox, &previews, &filters, 100);
-        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [A, G, B], "ordem pela última atividade; Status, canal e ignorada fora");
-        assert_eq!((rows[0].name.as_str(), rows[0].unread), ("Ana Sintetica", 1));
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [A, G, B],
+            "ordem pela última atividade; Status, canal e ignorada fora"
+        );
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].unread),
+            ("Ana Sintetica", 1)
+        );
         assert_eq!(rows[0].last.as_ref().unwrap().text, "oi, tudo bem?");
         assert!(rows[1].is_group && rows[1].last.as_ref().unwrap().text == "reuniao amanha");
         assert_eq!(rows[2].name, "+5500000000003", "sem nome, o número");
@@ -1641,22 +1865,34 @@ mod tests {
         assert_eq!(only_inbox.len(), 1);
         // O formato que a página recebe.
         let json = serde_json::to_value(&rows[0]).unwrap();
-        assert_eq!((json["lastActivity"].as_i64(), json["isGroup"].as_bool()), (Some(3_000), Some(false)));
+        assert_eq!(
+            (json["lastActivity"].as_i64(), json["isGroup"].as_bool()),
+            (Some(3_000), Some(false))
+        );
         assert_eq!(json["last"]["fromMe"], false);
     }
 
     #[test]
-    fn the_inbox_keeps_50_messages_for_the_open_conversation_and_what_the_phone_sent_arrives_as_mine() {
+    fn the_inbox_keeps_50_messages_for_the_open_conversation_and_what_the_phone_sent_arrives_as_mine(
+    ) {
         const A: &str = "5500000000001@s.whatsapp.net";
         let mut inbox = Inbox::default();
         let filters = Filters::default();
         for n in 1..=60 {
-            inbox.add(live_msg(&format!("m{n}"), A, &format!("t{n}"), n, n % 7 == 0), &filters, None, true);
+            inbox.add(
+                live_msg(&format!("m{n}"), A, &format!("t{n}"), n, n % 7 == 0),
+                &filters,
+                None,
+                true,
+            );
         }
         let conv = inbox.conversations.get(A).unwrap();
         assert_eq!(conv.messages.len(), 50);
         assert_eq!(conv.messages[0].id, "m11");
-        assert!(conv.messages.iter().any(|m| m.from_me), "o que o dono respondeu pelo celular entra");
+        assert!(
+            conv.messages.iter().any(|m| m.from_me),
+            "o que o dono respondeu pelo celular entra"
+        );
         assert_eq!(conv.unread, 0, "histórico nunca conta como não lido");
     }
 
@@ -1705,11 +1941,26 @@ mod tests {
         c.open_chat = Some("33612345678@s.whatsapp.net".into());
         let (fresh, _) = ingest(&mut c, vec![msg("2", "33612345678@c.us", "again")]);
         assert_eq!(fresh, None);
-        assert_eq!(c.inbox.conversations["33612345678@s.whatsapp.net"].unread, 0, "read on screen");
-        assert_eq!(c.inbox.conversations["33612345678@s.whatsapp.net"].messages.len(), 2);
+        assert_eq!(
+            c.inbox.conversations["33612345678@s.whatsapp.net"].unread, 0,
+            "read on screen"
+        );
+        assert_eq!(
+            c.inbox.conversations["33612345678@s.whatsapp.net"]
+                .messages
+                .len(),
+            2
+        );
         c.open_chat = None;
-        let (fresh, _) = ingest(&mut c, vec![msg("2b", "33612345678@s.whatsapp.net", "and again")]);
-        assert_eq!(fresh.as_deref(), Some("Marie"), "the person still names the chat");
+        let (fresh, _) = ingest(
+            &mut c,
+            vec![msg("2b", "33612345678@s.whatsapp.net", "and again")],
+        );
+        assert_eq!(
+            fresh.as_deref(),
+            Some("Marie"),
+            "the person still names the chat"
+        );
         // A muted group without a mention stays quiet, but is asked its name once.
         let (fresh, groups) = ingest(&mut c, vec![msg("3", "120363@g.us", "hi all")]);
         assert_eq!(fresh, None);
@@ -1731,7 +1982,10 @@ mod tests {
     fn ignored_rows_take_the_best_known_name() {
         let mut known = std::collections::HashMap::new();
         let mut cached = std::collections::HashMap::new();
-        known.insert("5500000000001@s.whatsapp.net".to_string(), "Pessoa A".to_string());
+        known.insert(
+            "5500000000001@s.whatsapp.net".to_string(),
+            "Pessoa A".to_string(),
+        );
         cached.insert("120363000000000001@g.us".to_string(), "Grupo B".to_string());
         let ids = vec![
             "5500000000001@s.whatsapp.net".to_string(),
@@ -1741,43 +1995,65 @@ mod tests {
         let rows = ignored_rows(&ids, &known, &cached);
         assert_eq!(rows[0].name, "Pessoa A");
         assert_eq!(rows[1].name, "Grupo B");
-        assert_eq!(rows[2].name, model::display_number("5500000000002@s.whatsapp.net"));
+        assert_eq!(
+            rows[2].name,
+            model::display_number("5500000000002@s.whatsapp.net")
+        );
     }
 
     #[test]
     fn settings_recent_chats_leave_out_the_ignored_and_the_silence_hides_the_island_only() {
         let mut c = fresh_ctl();
         let mut batch: Vec<Message> = (0..55)
-            .map(|n| msg(&format!("r{n}"), &format!("5500000{n:05}@s.whatsapp.net"), &format!("t{n}")))
+            .map(|n| {
+                msg(
+                    &format!("r{n}"),
+                    &format!("5500000{n:05}@s.whatsapp.net"),
+                    &format!("t{n}"),
+                )
+            })
             .collect();
         batch.push(msg("x", "5500000000003@s.whatsapp.net", "hi"));
         ingest(&mut c, batch);
         c.prefs.ignored = vec!["5500000000003@s.whatsapp.net".into()];
         let recent = c.settings_view().recent;
         assert_eq!(recent.len(), RECENT_CHATS, "at most fifty");
-        assert!(recent.iter().all(|chat| chat.id != "5500000000003@s.whatsapp.net"), "ignored chats are not offered");
+        assert!(
+            recent
+                .iter()
+                .all(|chat| chat.id != "5500000000003@s.whatsapp.net"),
+            "ignored chats are not offered"
+        );
 
         c.prefs.ignored.clear();
         c.prefs.silenced_until = prefs::SILENCE_FOREVER;
-        assert!(c.island_view().conversations.is_empty(), "silenced: the island shows nothing");
+        assert!(
+            c.island_view().conversations.is_empty(),
+            "silenced: the island shows nothing"
+        );
         assert_eq!(c.island_view().silenced_until, prefs::SILENCE_FOREVER);
-        assert_eq!(c.settings_view().recent.len(), RECENT_CHATS, "Settings still lists them");
+        assert_eq!(
+            c.settings_view().recent.len(),
+            RECENT_CHATS,
+            "Settings still lists them"
+        );
     }
 
     #[test]
     fn island_keeps_unread_available_to_clear_after_disconnect() {
         let mut c = fresh_ctl();
         c.prefs.enabled = true;
-        c.provider = Some(Arc::new(Provider::new(
-            Kind::Gowa,
-            "http://127.0.0.1:47823".parse().unwrap(),
-            None,
-        ).unwrap()));
+        c.provider = Some(Arc::new(
+            Provider::new(Kind::Gowa, "http://127.0.0.1:47823".parse().unwrap(), None).unwrap(),
+        ));
         c.link = LinkState::NeedsQr;
-        ingest(&mut c, vec![
-            msg("1", "5500000000001@s.whatsapp.net", "hello"),
-            msg("2", "120363@g.us", "muted"),
-        ]);
+        ingest(
+            &mut c,
+            vec![
+                msg("1", "5500000000001@s.whatsapp.net", "hello"),
+                msg("2", "120363@g.us", "muted"),
+            ],
+        );
         let view = c.island_view();
         assert!(view.on);
         assert_eq!(view.link, LinkState::NeedsQr);
@@ -1788,7 +2064,10 @@ mod tests {
         let view = c.island_view();
         assert_eq!(view.unread, 0);
         assert_eq!(view.conversations.len(), 2);
-        assert!(view.conversations.iter().all(|chat| chat.messages.len() == 1));
+        assert!(view
+            .conversations
+            .iter()
+            .all(|chat| chat.messages.len() == 1));
 
         c.pill_active = false;
         assert!(!c.island_view().on);
@@ -1798,20 +2077,45 @@ mod tests {
     fn errors_light_the_pill_on_the_second_failure_only() {
         let mut c = fresh_ctl();
         apply(&mut c, WaError::NotLoggedIn);
-        assert_eq!((c.link.clone(), c.failures, c.down), (LinkState::NeedsQr, 0, false));
+        assert_eq!(
+            (c.link.clone(), c.failures, c.down),
+            (LinkState::NeedsQr, 0, false)
+        );
         apply(&mut c, WaError::Unauthorized);
         assert_eq!((c.failures, c.down), (1, false));
         apply(&mut c, WaError::Refused("NOPE".into()));
-        assert_eq!((c.link.clone(), c.failures, c.down), (LinkState::Failed { detail: "NOPE".into() }, 2, true));
+        assert_eq!(
+            (c.link.clone(), c.failures, c.down),
+            (
+                LinkState::Failed {
+                    detail: "NOPE".into()
+                },
+                2,
+                true
+            )
+        );
     }
 
     #[test]
     fn mark_read_sends_a_receipt_only_for_something_unread() {
         let mut c = fresh_ctl();
-        ingest(&mut c, vec![msg("a", "336@s.whatsapp.net", "1"), msg("b", "336@s.whatsapp.net", "2")]);
-        assert_eq!(mark_read(&mut c, "336@s.whatsapp.net"), Some(("336@s.whatsapp.net".into(), Some("b".into()))));
+        ingest(
+            &mut c,
+            vec![
+                msg("a", "336@s.whatsapp.net", "1"),
+                msg("b", "336@s.whatsapp.net", "2"),
+            ],
+        );
+        assert_eq!(
+            mark_read(&mut c, "336@s.whatsapp.net"),
+            Some(("336@s.whatsapp.net".into(), Some("b".into())))
+        );
         assert_eq!(c.inbox.conversations["336@s.whatsapp.net"].unread, 0);
-        assert_eq!(mark_read(&mut c, "336@s.whatsapp.net"), None, "nothing new: no receipt");
+        assert_eq!(
+            mark_read(&mut c, "336@s.whatsapp.net"),
+            None,
+            "nothing new: no receipt"
+        );
         assert_eq!(mark_read(&mut c, "999@s.whatsapp.net"), None);
     }
 
@@ -1820,16 +2124,31 @@ mod tests {
         for key in [URL_KEY, CREDENTIAL_KEY, SECRET_KEY] {
             assert!(crate::secrets::is_internal(key), "{key}");
             assert!(!crate::secrets::KNOWN_KEYS.contains(&key), "{key}");
-            assert!(crate::secrets::set(key, "x").is_err(), "{key}: secret_set must refuse it");
+            assert!(
+                crate::secrets::set(key, "x").is_err(),
+                "{key}: secret_set must refuse it"
+            );
             assert!(!crate::secrets::present(key), "{key}");
         }
-        assert_eq!(crate::secrets::INTERNAL_KEYS.iter().filter(|k| k.starts_with("whatsapp-")).count(), 3);
+        assert_eq!(
+            crate::secrets::INTERNAL_KEYS
+                .iter()
+                .filter(|k| k.starts_with("whatsapp-"))
+                .count(),
+            3
+        );
     }
 
     #[test]
     fn ignore_entries() {
-        assert_eq!(chat_from_entry("+33 6 12 34 56 78").as_deref(), Some("33612345678@s.whatsapp.net"));
-        assert_eq!(chat_from_entry(" 120363@g.us ").as_deref(), Some("120363@g.us"));
+        assert_eq!(
+            chat_from_entry("+33 6 12 34 56 78").as_deref(),
+            Some("33612345678@s.whatsapp.net")
+        );
+        assert_eq!(
+            chat_from_entry(" 120363@g.us ").as_deref(),
+            Some("120363@g.us")
+        );
         assert_eq!(chat_from_entry("abc"), None);
         assert_eq!(chat_from_entry("a b@g.us"), None);
         assert_eq!(chat_from_entry(""), None);
@@ -1837,16 +2156,39 @@ mod tests {
 
     #[test]
     fn the_arrow_opens_a_persons_chat_in_whatsapp_and_anything_else_as_it_is() {
-        assert_eq!(app_link(Some("447700900123@s.whatsapp.net")), "whatsapp://send?phone=447700900123");
-        assert_eq!(app_link(Some("447700900123:3@s.whatsapp.net")), "whatsapp://send?phone=447700900123");
-        assert_eq!(app_link(Some("447700900123@c.us")), "whatsapp://send?phone=447700900123");
-        assert_eq!(app_link(Some("120363012345678901@g.us")), "whatsapp://", "a group has no number");
-        assert_eq!(app_link(Some("123456789012345@lid")), "whatsapp://", "a hidden number stays hidden");
+        assert_eq!(
+            app_link(Some("447700900123@s.whatsapp.net")),
+            "whatsapp://send?phone=447700900123"
+        );
+        assert_eq!(
+            app_link(Some("447700900123:3@s.whatsapp.net")),
+            "whatsapp://send?phone=447700900123"
+        );
+        assert_eq!(
+            app_link(Some("447700900123@c.us")),
+            "whatsapp://send?phone=447700900123"
+        );
+        assert_eq!(
+            app_link(Some("120363012345678901@g.us")),
+            "whatsapp://",
+            "a group has no number"
+        );
+        assert_eq!(
+            app_link(Some("123456789012345@lid")),
+            "whatsapp://",
+            "a hidden number stays hidden"
+        );
         assert_eq!(app_link(Some("12@s.whatsapp.net")), "whatsapp://");
         assert_eq!(app_link(None), "whatsapp://");
         // Without the app, WhatsApp Web at the same chat.
-        assert_eq!(web_link(Some("447700900123@s.whatsapp.net")), "https://web.whatsapp.com/send?phone=447700900123");
-        assert_eq!(web_link(Some("120363012345678901@g.us")), "https://web.whatsapp.com");
+        assert_eq!(
+            web_link(Some("447700900123@s.whatsapp.net")),
+            "https://web.whatsapp.com/send?phone=447700900123"
+        );
+        assert_eq!(
+            web_link(Some("120363012345678901@g.us")),
+            "https://web.whatsapp.com"
+        );
         assert_eq!(web_link(None), "https://web.whatsapp.com");
     }
 
@@ -1859,9 +2201,347 @@ mod tests {
         assert_eq!(json["webhook"]["state"], "off");
         assert_eq!(json["install"]["step"], "idle");
         assert_eq!(json["defaultUrl"], "http://127.0.0.1:3000");
-        assert_eq!(serde_json::to_value(SendError::Refused { detail: "x".into() }).unwrap()["code"], "refused");
-        assert_eq!(serde_json::to_value(WebhookState::PortBusy { port: 1 }).unwrap()["state"], "portBusy");
-        assert_eq!(serde_json::to_value(LinkState::NeedsQr).unwrap()["state"], "needsQr");
-        assert_eq!(serde_json::to_value(TestResult::Connected { who: "+1".into() }).unwrap()["result"], "connected");
+        assert_eq!(
+            serde_json::to_value(SendError::Refused { detail: "x".into() }).unwrap()["code"],
+            "refused"
+        );
+        assert_eq!(
+            serde_json::to_value(WebhookState::PortBusy { port: 1 }).unwrap()["state"],
+            "portBusy"
+        );
+        assert_eq!(
+            serde_json::to_value(LinkState::NeedsQr).unwrap()["state"],
+            "needsQr"
+        );
+        assert_eq!(
+            serde_json::to_value(TestResult::Connected { who: "+1".into() }).unwrap()["result"],
+            "connected"
+        );
+    }
+
+    static PANEL_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    fn reset_panel_state(provider: Option<Arc<Provider>>) -> u64 {
+        let mut c = ctl();
+        *c = fresh_ctl();
+        c.prefs.enabled = provider.is_some();
+        c.pill_active = true;
+        c.provider = provider;
+        c.generation = 1;
+        *panel_cache() = PanelCache::default();
+        c.generation
+    }
+
+    #[test]
+    fn panel_chats_fetches_20_previews_concurrently_skips_errors_and_preserves_order() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let chat_count = PREVIEWS_PER_CALL;
+        let base_ts = 1_700_000_500i64;
+        let chats_json: Vec<String> = (0..chat_count)
+            .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i:02}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
+            .collect();
+        let chats_body = format!(
+            r#"{{"chats":[{}],"count":{chat_count}}}"#,
+            chats_json.join(",")
+        );
+
+        let (base, stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/api/chats") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.starts_with("/api/messages") {
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
+                let idx: usize = jid.get(11..13).and_then(|s| s.parse().ok()).unwrap_or(0);
+                // Earlier chats are slower than later chats to verify deterministic row order.
+                let delay = Duration::from_millis(20 + ((chat_count - 1 - idx) * 2) as u64);
+                if idx == 5 {
+                    return MockReply::Json {
+                        status: "500 Internal Server Error",
+                        body: r#"{"error":"failed preview"}"#.into(),
+                        delay,
+                    };
+                }
+                let ts = base_ts + 100 - idx as i64;
+                let body = format!(
+                    r#"{{"messages":[{{"id":"P{idx:02}","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{ts},"type":"text","content_text":"previa {idx:02}","is_from_me":false}}],"count":1}}"#
+                );
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay,
+                };
+            }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Orbit, base, None).unwrap());
+        reset_panel_state(Some(provider));
+
+        let started = std::time::Instant::now();
+        let rows = block_on(panel_chats()).unwrap();
+        let elapsed = started.elapsed();
+
+        let peak = stats.max_in_flight();
+        assert!(
+            peak > 1 && peak <= provider::BATCH_CONCURRENCY,
+            "expected 1 < peak <= {}, got {peak}",
+            provider::BATCH_CONCURRENCY
+        );
+        assert_eq!(stats.message_requests(), chat_count);
+        // Sequential sum of delays is 20*(20+58)/2 = 780ms; bounded concurrent should finish well under 450ms.
+        assert!(
+            elapsed < Duration::from_millis(450),
+            "expected concurrent speedup, elapsed={elapsed:?}"
+        );
+        assert_eq!(rows.len(), chat_count);
+        for (idx, row) in rows.iter().enumerate() {
+            assert_eq!(row.id, format!("55000000000{idx:02}@s.whatsapp.net"));
+            if idx == 5 {
+                assert!(row.last.is_none(), "failed preview must be skipped");
+            } else {
+                assert_eq!(
+                    row.last.as_ref().map(|m| m.id.as_str()),
+                    Some(format!("P{idx:02}").as_str())
+                );
+            }
+        }
+        reset_panel_state(None);
+    }
+
+    #[test]
+    fn panel_chats_does_not_write_stale_previews_when_generation_changes_mid_batch() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let chat_count = 8usize;
+        let base_ts = 1_700_000_500i64;
+        let chats_json: Vec<String> = (0..chat_count)
+            .map(|i| format!(r#"{{"jid":"55000000000{i:02}@s.whatsapp.net","name":"Contato {i:02}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
+            .collect();
+        let chats_body = format!(
+            r#"{{"chats":[{}],"count":{chat_count}}}"#,
+            chats_json.join(",")
+        );
+
+        let restarted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let restarted_srv = restarted.clone();
+        let (base, _stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/api/chats") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: chats_body.clone(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.starts_with("/api/messages") {
+                // Simulate a WhatsApp stop/restart while preview requests are in flight.
+                if !restarted_srv.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    let mut c = ctl();
+                    c.generation = c.generation.wrapping_add(1);
+                    *panel_cache() = PanelCache::default();
+                }
+                let jid = target
+                    .split("chat_jid=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
+                let body = format!(
+                    r#"{{"messages":[{{"id":"STALE","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"stale","is_from_me":false}}],"count":1}}"#
+                );
+                return MockReply::Json {
+                    status: "200 OK",
+                    body,
+                    delay: Duration::from_millis(20),
+                };
+            }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Orbit, base, None).unwrap());
+        reset_panel_state(Some(provider));
+
+        let err = block_on(panel_chats()).unwrap_err();
+        assert_eq!(err, "O WhatsApp foi reiniciado. Tente de novo.");
+        assert!(restarted.load(std::sync::atomic::Ordering::SeqCst));
+        let cache = panel_cache();
+        assert!(
+            cache.previews.is_empty(),
+            "stale previews must never populate reset cache"
+        );
+        assert!(cache.chats.is_empty(), "reset cache chats must stay empty");
+        drop(cache);
+        reset_panel_state(None);
+    }
+
+    #[test]
+    fn benchmark_all_three_workflows_against_fixed_latency_mock_bridge() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let per_req = Duration::from_millis(20);
+        let base_ts = 1_700_000_500i64;
+        let make_bridge = |count: usize| {
+            let chats_json: Vec<String> = (0..count)
+                .map(|i| format!(r#"{{"jid":"5500000000{i:03}@s.whatsapp.net","name":"Contato {i:03}","last_message_time":{}}}"#, base_ts + 100 - i as i64))
+                .collect();
+            let chats_body = format!(r#"{{"chats":[{}],"count":{count}}}"#, chats_json.join(","));
+            concurrent_fake_bridge(move |_method, target| {
+                if target.starts_with("/api/chats") {
+                    return MockReply::Json {
+                        status: "200 OK",
+                        body: chats_body.clone(),
+                        delay: Duration::ZERO,
+                    };
+                }
+                if target.starts_with("/api/messages") {
+                    let jid = target
+                        .split("chat_jid=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .unwrap_or("")
+                        .replace("%40", "@");
+                    let body = format!(
+                        r#"{{"messages":[{{"id":"BM","chat_jid":"{jid}","sender_jid":"{jid}","timestamp":{base_ts},"type":"text","content_text":"bench","is_from_me":false}}],"count":1}}"#
+                    );
+                    return MockReply::Json {
+                        status: "200 OK",
+                        body,
+                        delay: per_req,
+                    };
+                }
+                MockReply::Json {
+                    status: "404 Not Found",
+                    body: r#"{"error":"not found"}"#.into(),
+                    delay: Duration::ZERO,
+                }
+            })
+        };
+
+        // 1. Fallback polling: 8 active chats (recent_messages)
+        let (base8, stats8) = make_bridge(8);
+        let p8 = Provider::new(Kind::Orbit, base8, None).unwrap();
+        let p8_ref = &p8;
+        let seq8 = std::time::Instant::now();
+        let jids8: Vec<String> = (0..8)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids8,
+            1,
+            |j| async move { p8_ref.messages(&j, 10, None).await },
+            |_| true,
+        ))
+        .unwrap();
+        let seq8_ms = seq8.elapsed().as_millis();
+        let conc8 = std::time::Instant::now();
+        let msgs8 = block_on(p8.recent_messages((base_ts - 10) * 1000, None)).unwrap();
+        let conc8_ms = conc8.elapsed().as_millis();
+        assert_eq!(msgs8.len(), 8);
+        assert!(
+            conc8_ms * 2 < seq8_ms,
+            "8-chat poll speedup too small: seq={seq8_ms}ms conc={conc8_ms}ms"
+        );
+
+        // 2. Panel previews: 20 chats (panel_chats)
+        let (base20, stats20) = make_bridge(PREVIEWS_PER_CALL);
+        let p20 = Arc::new(Provider::new(Kind::Orbit, base20, None).unwrap());
+        let p20_ref = &p20;
+        let seq20 = std::time::Instant::now();
+        let jids20: Vec<String> = (0..PREVIEWS_PER_CALL)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids20,
+            1,
+            |j| async move { p20_ref.messages(&j, 1, None).await },
+            |_| false,
+        ))
+        .unwrap();
+        let seq20_ms = seq20.elapsed().as_millis();
+        reset_panel_state(Some(p20));
+        let conc20 = std::time::Instant::now();
+        let rows20 = block_on(panel_chats()).unwrap();
+        let conc20_ms = conc20.elapsed().as_millis();
+        reset_panel_state(None);
+        assert_eq!(rows20.len(), PREVIEWS_PER_CALL);
+        assert!(
+            conc20_ms * 2 < seq20_ms,
+            "20-chat panel speedup too small: seq={seq20_ms}ms conc={conc20_ms}ms"
+        );
+
+        // 3. Personal bridge sync: 40 chats (pessoal::fetch)
+        let (base40, stats40) = make_bridge(40);
+        let p40 = Provider::new(Kind::Pessoal, base40, None).unwrap();
+        let p40_ref = &p40;
+        let seq40 = std::time::Instant::now();
+        let jids40: Vec<String> = (0..40)
+            .map(|i| format!("5500000000{i:03}@s.whatsapp.net"))
+            .collect();
+        block_on(provider::fetch_bounded(
+            jids40,
+            1,
+            |j| async move { p40_ref.bridge_messages(&j, 200, None, None).await },
+            |_| true,
+        ))
+        .unwrap();
+        let seq40_ms = seq40.elapsed().as_millis();
+        let conc40 = std::time::Instant::now();
+        let fetched40 = block_on(pessoal::fetch(
+            &p40,
+            &pessoal::PessoalPrefs::default(),
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            None,
+            base_ts * 1000,
+        ))
+        .unwrap();
+        let conc40_ms = conc40.elapsed().as_millis();
+        assert_eq!(fetched40.fetched.len(), 40);
+        assert!(
+            conc40_ms * 2 < seq40_ms,
+            "40-chat pessoal speedup too small: seq={seq40_ms}ms conc={conc40_ms}ms"
+        );
+
+        println!(
+            "BENCHMARK (20ms/req, cap={}):\n  recent_messages (8 chats):  seq={}ms -> conc={}ms (peak_in_flight={})\n  panel_chats    (20 chats):  seq={}ms -> conc={}ms (peak_in_flight={})\n  pessoal::fetch (40 chats):  seq={}ms -> conc={}ms (peak_in_flight={})",
+            provider::BATCH_CONCURRENCY,
+            seq8_ms, conc8_ms, stats8.max_in_flight(),
+            seq20_ms, conc20_ms, stats20.max_in_flight(),
+            seq40_ms, conc40_ms, stats40.max_in_flight(),
+        );
     }
 }

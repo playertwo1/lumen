@@ -38,7 +38,8 @@ import type { HubContext } from "../shell";
 import { button } from "../ui";
 
 /** Os filhos que existem: `append` do DOM não aceita `null`. */
-const some = (...nodes: (Node | null)[]): Node[] => nodes.filter((n): n is Node => n !== null);
+const some = (...nodes: (Node | null)[]): Node[] =>
+  nodes.filter((n): n is Node => n !== null);
 
 const DURATIONS = [15, 30, 45, 60, 90, 120];
 
@@ -47,16 +48,46 @@ const DURATIONS = [15, 30, 45, 60, 90, 120];
  * motivo ao lado: o dono preenche. "Criar" só liga com título, data e hora; com convidados o botão
  * muda e pede o clique de novo. `onDone` roda quando o evento nasce ou a proposta é dispensada.
  */
-export function proposalCard(initial: Proposal, onDone: (created: boolean) => void): HTMLElement {
+export function proposalCard(
+  initial: Proposal,
+  onDone: (created: boolean) => void,
+): HTMLElement {
   let proposal = initial;
   let busy = false;
   const box = h("div", { class: "ag-card", "data-origin": proposal.origin });
-  const title = h("input", { type: "text", class: "hub-input", value: proposal.title, maxlength: "200", "aria-label": t("Title") }) as HTMLInputElement;
-  const date = h("input", { type: "date", class: "hub-input", value: proposal.date ?? "", "aria-label": t("Date") }) as HTMLInputElement;
-  const time = h("input", { type: "time", class: "hub-input", value: proposal.time ?? "", "aria-label": t("Time") }) as HTMLInputElement;
-  const duration = h("select", { class: "hub-input", "aria-label": t("Duration") }) as HTMLSelectElement;
-  const lengths = DURATIONS.includes(proposal.durationMin) ? DURATIONS : [...DURATIONS, proposal.durationMin].sort((a, b) => a - b);
-  for (const m of lengths) duration.append(h("option", { value: String(m), text: t("{count} min", { count: String(m) }) }));
+  const title = h("input", {
+    type: "text",
+    class: "hub-input",
+    value: proposal.title,
+    maxlength: "200",
+    "aria-label": t("Title"),
+  }) as HTMLInputElement;
+  const date = h("input", {
+    type: "date",
+    class: "hub-input",
+    value: proposal.date ?? "",
+    "aria-label": t("Date"),
+  }) as HTMLInputElement;
+  const time = h("input", {
+    type: "time",
+    class: "hub-input",
+    value: proposal.time ?? "",
+    "aria-label": t("Time"),
+  }) as HTMLInputElement;
+  const duration = h("select", {
+    class: "hub-input",
+    "aria-label": t("Duration"),
+  }) as HTMLSelectElement;
+  const lengths = DURATIONS.includes(proposal.durationMin)
+    ? DURATIONS
+    : [...DURATIONS, proposal.durationMin].sort((a, b) => a - b);
+  for (const m of lengths)
+    duration.append(
+      h("option", {
+        value: String(m),
+        text: t("{count} min", { count: String(m) }),
+      }),
+    );
   duration.value = String(proposal.durationMin);
   const guests = h("input", {
     type: "text",
@@ -73,20 +104,32 @@ export function proposalCard(initial: Proposal, onDone: (created: boolean) => vo
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const invite = h("label", { class: "ag-invite" });
   const inviteBox = h("input", { type: "checkbox" }) as HTMLInputElement;
-  invite.append(inviteBox, h("span", { text: t("I confirm: these people will receive an invitation.") }));
+  invite.append(
+    inviteBox,
+    h("span", {
+      text: t("I confirm: these people will receive an invitation."),
+    }),
+  );
   const create = button("", () => void submit(), "primary", true);
   const dismiss = button(t("Dismiss"), () => void drop(), "", true);
 
   const dateNote = ambiguityNote(proposal.dateNote, "date");
   const timeNote = ambiguityNote(proposal.timeNote, "time");
-  const zoneNote = proposal.zone ? t("The text says {zone}: date and time count there.", { zone: proposal.zone.label }) : null;
+  const zoneNote = proposal.zone
+    ? t("The text says {zone}: date and time count there.", {
+        zone: proposal.zone.label,
+      })
+    : null;
 
   function sync() {
     const list = parseGuests(guests.value);
     invite.hidden = list.length === 0;
     if (list.length === 0) inviteBox.checked = false;
     create.textContent = createLabel(list);
-    const ready = cardReady(title.value, date.value, time.value) && (list.length === 0 || inviteBox.checked) && !busy;
+    const ready =
+      cardReady(title.value, date.value, time.value) &&
+      (list.length === 0 || inviteBox.checked) &&
+      !busy;
     create.disabled = !ready;
     create.setAttribute("aria-disabled", String(!ready));
   }
@@ -98,7 +141,11 @@ export function proposalCard(initial: Proposal, onDone: (created: boolean) => vo
     if (busy) return;
     const list = parseGuests(guests.value);
     // O botão desligado já barra o clique; aqui se confere de novo.
-    if (!cardReady(title.value, date.value, time.value) || (list.length > 0 && !inviteBox.checked)) return;
+    if (
+      !cardReady(title.value, date.value, time.value) ||
+      (list.length > 0 && !inviteBox.checked)
+    )
+      return;
     busy = true;
     sync();
     message.textContent = t("Creating…");
@@ -121,8 +168,20 @@ export function proposalCard(initial: Proposal, onDone: (created: boolean) => vo
       clear(box);
       box.append(
         ...some(
-          h("div", { class: "hub-note", role: "status", text: t("Event created in Google Calendar.") }),
-          r.value.created.link ? h("a", { class: "ag-link", href: r.value.created.link, target: "_blank", rel: "noopener noreferrer", text: t("Open the event") }) : null,
+          h("div", {
+            class: "hub-note",
+            role: "status",
+            text: t("Event created in Google Calendar."),
+          }),
+          r.value.created.link
+            ? h("a", {
+                class: "ag-link",
+                href: r.value.created.link,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                text: t("Open the event"),
+              })
+            : null,
         ),
       );
       onDone(true);
@@ -150,19 +209,29 @@ export function proposalCard(initial: Proposal, onDone: (created: boolean) => vo
 
   box.append(
     ...some(
-    h("div", { class: "hub-note", text: proposal.from ? `${originLabel(proposal.origin)} · ${proposal.from}` : originLabel(proposal.origin) }),
-    proposal.excerpt ? h("div", { class: "ag-excerpt", text: proposal.excerpt }) : null,
-    h("div", { class: "ag-fields" }, title, date, time, duration),
-    dateNote ? h("div", { class: "hub-note ag-why", text: dateNote }) : null,
-    timeNote ? h("div", { class: "hub-note ag-why", text: timeNote }) : null,
-    zoneNote ? h("div", { class: "hub-note", text: zoneNote }) : null,
-    guests,
-    invite,
-    message,
-    h("div", { class: "ag-actions" }, create, dismiss),
-    h("div", { class: "hub-note", text: t("Nothing is created until you click.") }),
-  
-  ));
+      h("div", {
+        class: "hub-note",
+        text: proposal.from
+          ? `${originLabel(proposal.origin)} · ${proposal.from}`
+          : originLabel(proposal.origin),
+      }),
+      proposal.excerpt
+        ? h("div", { class: "ag-excerpt", text: proposal.excerpt })
+        : null,
+      h("div", { class: "ag-fields" }, title, date, time, duration),
+      dateNote ? h("div", { class: "hub-note ag-why", text: dateNote }) : null,
+      timeNote ? h("div", { class: "hub-note ag-why", text: timeNote }) : null,
+      zoneNote ? h("div", { class: "hub-note", text: zoneNote }) : null,
+      guests,
+      invite,
+      message,
+      h("div", { class: "ag-actions" }, create, dismiss),
+      h("div", {
+        class: "hub-note",
+        text: t("Nothing is created until you click."),
+      }),
+    ),
+  );
   sync();
   return box;
 }
@@ -172,7 +241,9 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "agenda",
       t("Agenda"),
-      t("Your day and week with Google Calendar and Cal.com together. Nothing is created without your click."),
+      t(
+        "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.",
+      ),
       [],
       true,
     ),
@@ -184,7 +255,15 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   const days = h("div", { class: "ag-days" });
   const proposalsBox = h("div", { class: "ag-proposals" });
   const planBox = h("div", { class: "ag-plan" });
-  page.append(message, bar, sourcesBox, connectBox, days, proposalsBox, planBox);
+  page.append(
+    message,
+    bar,
+    sourcesBox,
+    connectBox,
+    days,
+    proposalsBox,
+    planBox,
+  );
 
   let mode: "day" | "week" = "day";
   let anchor = dateIn(Date.now(), OWNER_ZONE);
@@ -197,43 +276,81 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   function drawBar() {
     clear(bar);
     const step = mode === "day" ? 1 : 7;
-    const seg = h("div", { class: "ag-mode", role: "group", "aria-label": t("View") });
-    for (const [id, label] of [["day", t("Day")], ["week", t("Week")]] as const) {
-      const b = button(label, () => {
-        mode = id;
-        void load();
-      }, id === mode ? "primary" : "", true);
+    const seg = h("div", {
+      class: "ag-mode",
+      role: "group",
+      "aria-label": t("View"),
+    });
+    for (const [id, label] of [
+      ["day", t("Day")],
+      ["week", t("Week")],
+    ] as const) {
+      const b = button(
+        label,
+        () => {
+          mode = id;
+          void load();
+        },
+        id === mode ? "primary" : "",
+        true,
+      );
       b.setAttribute("aria-pressed", String(id === mode));
       seg.append(b);
     }
     bar.append(
       seg,
-      button(t("Previous"), () => {
-        anchor = addDays(anchor, -step);
-        void load();
-      }, "", true),
-      button(t("Today"), () => {
-        anchor = dateIn(Date.now(), OWNER_ZONE);
-        void load();
-      }, "", true),
-      button(t("Next"), () => {
-        anchor = addDays(anchor, step);
-        void load();
-      }, "", true),
+      button(
+        t("Previous"),
+        () => {
+          anchor = addDays(anchor, -step);
+          void load();
+        },
+        "",
+        true,
+      ),
+      button(
+        t("Today"),
+        () => {
+          anchor = dateIn(Date.now(), OWNER_ZONE);
+          void load();
+        },
+        "",
+        true,
+      ),
+      button(
+        t("Next"),
+        () => {
+          anchor = addDays(anchor, step);
+          void load();
+        },
+        "",
+        true,
+      ),
       button(t("Plan the day"), () => void loadPlan(), "primary", true),
     );
   }
 
   /** O chip de uma fonte desconectada vira botão que leva ao "Conectar" dela. */
-  function chipAction(s: { id: string; state: string }): { label: string; run: () => Promise<void> } | null {
-    if (s.id === "google" && (s.state === "not_connected" || s.state === "reconnect")) {
+  function chipAction(s: {
+    id: string;
+    state: string;
+  }): { label: string; run: () => Promise<void> } | null {
+    if (
+      s.id === "google" &&
+      (s.state === "not_connected" || s.state === "reconnect")
+    ) {
       return { label: "Conectar Google Agenda", run: openGoogleWizard };
     }
-    if (s.id === "orbit" && s.state === "not_connected") return { label: "Conectar o Orbit", run: connectOrbit };
+    if (s.id === "orbit" && s.state === "not_connected")
+      return { label: "Conectar o Orbit", run: connectOrbit };
     return null;
   }
 
-  const plainButton = (text: string, onclick: () => void, kind: "" | "primary" | "danger" = "") => button(text, onclick, kind, true);
+  const plainButton = (
+    text: string,
+    onclick: () => void,
+    kind: "" | "primary" | "danger" = "",
+  ) => button(text, onclick, kind, true);
 
   async function openGoogleWizard() {
     clear(connectBox);
@@ -272,25 +389,56 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
       const action = chipAction(s);
       if (action) {
         sourcesBox.append(
-          h("button", { type: "button", class: "hub-tag ag-source ag-source-action", "data-state": s.state, "data-source": s.id, text: action.label, onclick: () => void action.run() }),
+          h("button", {
+            type: "button",
+            class: "hub-tag ag-source ag-source-action",
+            "data-state": s.state,
+            "data-source": s.id,
+            text: action.label,
+            onclick: () => void action.run(),
+          }),
         );
         continue;
       }
-      sourcesBox.append(h("span", { class: "hub-tag ag-source", "data-state": s.state, text: note ? `${sourceName(s.id)}: ${note}` : sourceName(s.id) }));
+      sourcesBox.append(
+        h("span", {
+          class: "hub-tag ag-source",
+          "data-state": s.state,
+          text: note ? `${sourceName(s.id)}: ${note}` : sourceName(s.id),
+        }),
+      );
     }
     for (const date of visibleDays(mode, anchor)) {
       const list = eventsOfDay(view.events, date);
       const body = h("div", { class: "ag-events" });
-      if (list.length === 0) body.append(h("div", { class: "hub-note", text: t("Nothing scheduled") }));
+      if (list.length === 0)
+        body.append(
+          h("div", { class: "hub-note", text: t("Nothing scheduled") }),
+        );
       for (const e of list) {
         body.append(
-          h("div", { class: "ag-event", "data-source": e.source },
-            h("b", { class: "ag-event-title", text: e.title || t("(no title)") }),
-            h("span", { class: "hub-note", text: `${whenLabel(e)} · ${sourceName(e.source)}` }),
+          h(
+            "div",
+            { class: "ag-event", "data-source": e.source },
+            h("b", {
+              class: "ag-event-title",
+              text: e.title || t("(no title)"),
+            }),
+            h("span", {
+              class: "hub-note",
+              text: `${whenLabel(e)} · ${sourceName(e.source)}`,
+            }),
           ),
         );
       }
-      days.append(h("section", { class: "ag-day", "aria-label": dayTitle(date) }, h("b", { text: dayTitle(date) }), body));
+      days.append(
+        h(
+          "section",
+          { class: "ag-day", "aria-label": dayTitle(date) },
+          h("b", { text: dayTitle(date) }),
+          body,
+        ),
+      );
     }
   }
 
@@ -314,7 +462,12 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     if (!r.ok || r.value.length === 0) return;
     proposalsBox.append(
       h("b", { text: t("Proposed events") }),
-      h("div", { class: "hub-note", text: t("Commitments found in your personal WhatsApp conversations and e-mails. Each one waits for your click.") }),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Commitments found in your personal WhatsApp conversations and e-mails. Each one waits for your click.",
+        ),
+      }),
     );
     for (const p of r.value) {
       const card = proposalCard(p, (created) => {
@@ -350,46 +503,104 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     const p = plan;
     planBox.append(
       h("b", { text: `${t("Plan for")} ${dayTitle(p.date)}` }),
-      h("div", { class: "hub-note", text: t("A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.", { from: String(p.quiet.startHour), to: String(p.quiet.endHour) }) }),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.",
+          { from: String(p.quiet.startHour), to: String(p.quiet.endHour) },
+        ),
+      }),
     );
     if (p.todoCount === 0) {
-      planBox.append(h("div", { class: "hub-note", text: t("No cards in “To do” on the board. Nothing to plan.") }));
+      planBox.append(
+        h("div", {
+          class: "hub-note",
+          text: t("No cards in “To do” on the board. Nothing to plan."),
+        }),
+      );
     }
     if (!p.complete) {
-      planBox.append(h("div", { class: "hub-warn", role: "alert", text: t("A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.") }));
+      planBox.append(
+        h("div", {
+          class: "hub-warn",
+          role: "alert",
+          text: t(
+            "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.",
+          ),
+        }),
+      );
     }
     const list = h("div", { class: "ag-blocks" });
     blocks.forEach((b, i) => {
       list.append(
-        h("div", { class: "ag-block" },
+        h(
+          "div",
+          { class: "ag-block" },
           h("span", { class: "ag-block-time", text: blockLabel(b) }),
           h("span", { class: "ag-block-title", text: b.title }),
           button("−15", () => move(i, -1), "", true),
           button("+15", () => move(i, 1), "", true),
-          button(t("Remove"), () => {
-            blocks.splice(i, 1);
-            drawPlan();
-          }, "", true),
+          button(
+            t("Remove"),
+            () => {
+              blocks.splice(i, 1);
+              drawPlan();
+            },
+            "",
+            true,
+          ),
         ),
       );
     });
     planBox.append(list);
     if (p.leftOut.length > 0) {
       planBox.append(
-        h("div", { class: "hub-note", text: t("Did not fit today: {titles}", { titles: p.leftOut.map((l) => l.title).join(", ") }) }),
+        h("div", {
+          class: "hub-note",
+          text: t("Did not fit today: {titles}", {
+            titles: p.leftOut.map((l) => l.title).join(", "),
+          }),
+        }),
       );
     }
     const fits = blocksFit(p, blocks, []);
-    if (blocks.length > 0 && !fits) planBox.append(h("div", { class: "hub-warn", role: "alert", text: t("Blocks must stay inside the working hours and not overlap.") }));
-    const accept = button(t("Accept plan"), () => void acceptPlan(), "primary", true);
+    if (blocks.length > 0 && !fits)
+      planBox.append(
+        h("div", {
+          class: "hub-warn",
+          role: "alert",
+          text: t("Blocks must stay inside the working hours and not overlap."),
+        }),
+      );
+    const accept = button(
+      t("Accept plan"),
+      () => void acceptPlan(),
+      "primary",
+      true,
+    );
     const ok = blocks.length > 0 && fits && p.complete && !busy;
     accept.disabled = !ok;
     accept.setAttribute("aria-disabled", String(!ok));
-    planBox.append(h("div", { class: "ag-actions" }, accept, button(t("Close"), () => {
-      plan = null;
-      drawPlan();
-    }, "", true)));
-    if (outcome) planBox.append(h("div", { class: "hub-note", role: "status", text: outcome }));
+    planBox.append(
+      h(
+        "div",
+        { class: "ag-actions" },
+        accept,
+        button(
+          t("Close"),
+          () => {
+            plan = null;
+            drawPlan();
+          },
+          "",
+          true,
+        ),
+      ),
+    );
+    if (outcome)
+      planBox.append(
+        h("div", { class: "hub-note", role: "status", text: outcome }),
+      );
   }
 
   function move(i: number, steps: number) {
@@ -407,11 +618,18 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     if (!r.ok) {
       drawPlan(r.error);
     } else if (r.value.error) {
-      drawPlan(t("{count} created; stopped: {error}", { count: String(r.value.created), error: r.value.error }));
+      drawPlan(
+        t("{count} created; stopped: {error}", {
+          count: String(r.value.created),
+          error: r.value.error,
+        }),
+      );
     } else {
       plan = null;
       drawPlan();
-      message.textContent = t("{count} blocks added to your calendar", { count: String(r.value.created) });
+      message.textContent = t("{count} blocks added to your calendar", {
+        count: String(r.value.created),
+      });
       await load();
       return;
     }

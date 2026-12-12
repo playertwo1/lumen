@@ -9,7 +9,9 @@ export type PlanWindowKey = "fiveHour" | "sevenDay";
 export type QuotaThreshold = 50 | 40 | 30 | 20 | 10;
 
 /** Patamares monitorados (% restante antes de zerar), do menor (mais urgente) ao maior. */
-export const QUOTA_THRESHOLDS_ASC: readonly QuotaThreshold[] = [10, 20, 30, 40, 50];
+export const QUOTA_THRESHOLDS_ASC: readonly QuotaThreshold[] = [
+  10, 20, 30, 40, 50,
+];
 
 export interface QuotaThresholdStyle {
   threshold: QuotaThreshold;
@@ -105,7 +107,9 @@ export interface PlanThresholdAlert {
   toastBody: string;
 }
 
-export function quotaThresholdForRemaining(remainingPct: number): QuotaThreshold | null {
+export function quotaThresholdForRemaining(
+  remainingPct: number,
+): QuotaThreshold | null {
   if (!Number.isFinite(remainingPct)) return null;
   const clamped = Math.max(0, Math.min(100, remainingPct));
   for (const t of QUOTA_THRESHOLDS_ASC) {
@@ -114,11 +118,16 @@ export function quotaThresholdForRemaining(remainingPct: number): QuotaThreshold
   return null;
 }
 
-export function quotaThresholdStyle(threshold: QuotaThreshold): QuotaThresholdStyle {
+export function quotaThresholdStyle(
+  threshold: QuotaThreshold,
+): QuotaThresholdStyle {
   return THRESHOLD_STYLES[threshold];
 }
 
-export function remainingPctForWindow(window: PlanWindow, now = Date.now()): number {
+export function remainingPctForWindow(
+  window: PlanWindow,
+  now = Date.now(),
+): number {
   return Math.max(0, Math.min(100, 100 - effectivePct(window, now)));
 }
 
@@ -134,14 +143,17 @@ export function formatPlanAlert(
   const windowLabel = WINDOW_LABEL[windowKey];
   const style = quotaThresholdStyle(threshold);
   const roundedRemaining = Math.max(0, Math.min(100, Math.round(remainingPct)));
-  const statusText = roundedRemaining <= 0 ? "cota zerada" : `restam ${roundedRemaining}%`;
+  const statusText =
+    roundedRemaining <= 0 ? "cota zerada" : `restam ${roundedRemaining}%`;
   const islandText = `${providerLabel} · ${windowLabel}: ${statusText}`;
-  const toastTitle = style.level >= 5
-    ? `Lumen · Cota crítica (${providerLabel})`
-    : `Lumen · Cota em ${threshold}% (${providerLabel})`;
-  const toastBody = roundedRemaining <= 0
-    ? `Janela ${windowLabel}: cota zerada antes do próximo reset.`
-    : `Janela ${windowLabel}: restam ${roundedRemaining}% antes de zerar.`;
+  const toastTitle =
+    style.level >= 5
+      ? `Lumen · Cota crítica (${providerLabel})`
+      : `Lumen · Cota em ${threshold}% (${providerLabel})`;
+  const toastBody =
+    roundedRemaining <= 0
+      ? `Janela ${windowLabel}: cota zerada antes do próximo reset.`
+      : `Janela ${windowLabel}: restam ${roundedRemaining}% antes de zerar.`;
 
   return {
     provider,
@@ -167,14 +179,17 @@ export function restorePlanAlertState(raw: string | null): PlanAlertStateMap {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return {};
     const out: PlanAlertStateMap = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (!v || typeof v !== "object" || Array.isArray(v)) continue;
       const rec = v as Record<string, unknown>;
       if (
-        typeof rec.resetsAt === "number" && Number.isFinite(rec.resetsAt) &&
-        typeof rec.lowestAlerted === "number" && (QUOTA_THRESHOLDS_ASC as readonly number[]).includes(rec.lowestAlerted)
+        typeof rec.resetsAt === "number" &&
+        Number.isFinite(rec.resetsAt) &&
+        typeof rec.lowestAlerted === "number" &&
+        (QUOTA_THRESHOLDS_ASC as readonly number[]).includes(rec.lowestAlerted)
       ) {
         out[k] = {
           resetsAt: rec.resetsAt,
@@ -203,7 +218,11 @@ export class PlanThresholdTracker {
     this.state = {};
   }
 
-  evaluate(provider: PlanProvider, usage: PlanUsage | null | undefined, now = Date.now()): PlanThresholdAlert[] {
+  evaluate(
+    provider: PlanProvider,
+    usage: PlanUsage | null | undefined,
+    now = Date.now(),
+  ): PlanThresholdAlert[] {
     if (!usage) return [];
     const alerts: PlanThresholdAlert[] = [];
 
@@ -236,7 +255,10 @@ export class PlanThresholdTracker {
       const currentPrev = this.state[key];
       if (currentPrev && threshold >= currentPrev.lowestAlerted) {
         // Atualiza resetsAt caso tenha oscilado dentro da tolerância, sem disparar de novo.
-        this.state[key] = { resetsAt: w.resetsAt, lowestAlerted: currentPrev.lowestAlerted };
+        this.state[key] = {
+          resetsAt: w.resetsAt,
+          lowestAlerted: currentPrev.lowestAlerted,
+        };
         continue;
       }
 
@@ -244,11 +266,22 @@ export class PlanThresholdTracker {
         resetsAt: w.resetsAt,
         lowestAlerted: threshold,
       };
-      alerts.push(formatPlanAlert(provider, windowKey, threshold, remaining, effUsed, w.resetsAt));
+      alerts.push(
+        formatPlanAlert(
+          provider,
+          windowKey,
+          threshold,
+          remaining,
+          effUsed,
+          w.resetsAt,
+        ),
+      );
     }
 
     // Ordena do mais urgente (menor % restante) para o menos urgente.
-    alerts.sort((a, b) => a.threshold - b.threshold || a.remainingPct - b.remainingPct);
+    alerts.sort(
+      (a, b) => a.threshold - b.threshold || a.remainingPct - b.remainingPct,
+    );
     return alerts;
   }
 }

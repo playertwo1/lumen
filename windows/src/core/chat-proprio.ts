@@ -21,15 +21,24 @@ export function isValidPin(pin: string): boolean {
 
 /** O estado do PIN, em palavras. */
 export function pinLine(v: ChatProprioView): string {
-  if (!v.hasPin) return t("No PIN created: high-risk actions can’t be approved from WhatsApp.");
-  if (v.locked) return t("PIN created, but high-risk approval from WhatsApp is blocked after 3 wrong PINs.");
+  if (!v.hasPin)
+    return t(
+      "No PIN created: high-risk actions can’t be approved from WhatsApp.",
+    );
+  if (v.locked)
+    return t(
+      "PIN created, but high-risk approval from WhatsApp is blocked after 3 wrong PINs.",
+    );
   return t("PIN created.");
 }
 
 /** O que falta para o chat próprio funcionar, ou vazio. */
 export function chatProprioProblem(v: ChatProprioView): string {
   if (!v.enabled) return "";
-  if (v.routeMissing) return t("The bridge has no send-to-yourself route. Update the bridge and restart it.");
+  if (v.routeMissing)
+    return t(
+      "The bridge has no send-to-yourself route. Update the bridge and restart it.",
+    );
   if (!v.linkReady) return t("Needs the personal WhatsApp connected.");
   return "";
 }

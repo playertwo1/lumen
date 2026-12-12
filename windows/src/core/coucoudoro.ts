@@ -28,7 +28,11 @@ export interface CoucoudoroSnapshot {
 }
 
 export const IDLE_COUCOUDORO: CoucoudoroSnapshot = {
-  phase: "idle", paused: false, deadline: null, pausedRemaining: null, notice: null,
+  phase: "idle",
+  paused: false,
+  deadline: null,
+  pausedRemaining: null,
+  notice: null,
 };
 
 // shortcut: fixed 25/5 minutes, until Settings gets the two fields (CoucoudoroSettings on the Mac,
@@ -60,13 +64,26 @@ export const FocusLog = { entries: [] as FocusEntry[] };
 /** What was stored, kept only where it has the right shape; the newest 500. */
 export function parseFocusLog(raw: unknown): FocusEntry[] {
   if (!Array.isArray(raw)) return [];
-  const ok = raw.filter((e): e is FocusEntry =>
-    e != null && typeof e.at === "number" && typeof e.seconds === "number" &&
-    (e.project == null || typeof e.project === "string") && (e.note == null || typeof e.note === "string"));
-  return ok.slice(-500).map((e) => ({ at: e.at, seconds: e.seconds, project: e.project ?? null, note: e.note ?? null }));
+  const ok = raw.filter(
+    (e): e is FocusEntry =>
+      e != null &&
+      typeof e.at === "number" &&
+      typeof e.seconds === "number" &&
+      (e.project == null || typeof e.project === "string") &&
+      (e.note == null || typeof e.note === "string"),
+  );
+  return ok.slice(-500).map((e) => ({
+    at: e.at,
+    seconds: e.seconds,
+    project: e.project ?? null,
+    note: e.note ?? null,
+  }));
 }
 
-export function entriesOfDay(entries: readonly FocusEntry[], now: number): FocusEntry[] {
+export function entriesOfDay(
+  entries: readonly FocusEntry[],
+  now: number,
+): FocusEntry[] {
   const day = new Date(now).toDateString();
   return entries.filter((e) => new Date(e.at).toDateString() === day);
 }
@@ -75,7 +92,8 @@ export function entriesOfDay(entries: readonly FocusEntry[], now: number): Focus
 export function daySummary(entries: readonly FocusEntry[], now: number) {
   const today = entriesOfDay(entries, now);
   const per = new Map<string, number>();
-  for (const e of today) if (e.project) per.set(e.project, (per.get(e.project) ?? 0) + e.seconds);
+  for (const e of today)
+    if (e.project) per.set(e.project, (per.get(e.project) ?? 0) + e.seconds);
   return {
     seconds: today.reduce((n, e) => n + e.seconds, 0),
     cycles: today.length,
@@ -89,10 +107,17 @@ export function sanitize(raw: CoucoudoroConfig): CoucoudoroConfig {
 }
 
 /** A fresh work phase, from the full work length, whatever came before. */
-export function start(raw: CoucoudoroConfig, now: number): [CoucoudoroSnapshot, CoucoudoroEvent[]] {
+export function start(
+  raw: CoucoudoroConfig,
+  now: number,
+): [CoucoudoroSnapshot, CoucoudoroEvent[]] {
   const config = sanitize(raw);
   const snap: CoucoudoroSnapshot = {
-    phase: "work", paused: false, deadline: now + config.work * 1000, pausedRemaining: null, notice: "workStarts",
+    phase: "work",
+    paused: false,
+    deadline: now + config.work * 1000,
+    pausedRemaining: null,
+    notice: "workStarts",
   };
   return [snap, ["workStarts"]];
 }
@@ -104,14 +129,22 @@ export function stop(): CoucoudoroSnapshot {
 export function pause(s: CoucoudoroSnapshot, now: number): CoucoudoroSnapshot {
   if (s.phase === "idle" || s.paused) return s;
   return {
-    ...s, paused: true, pausedRemaining: Math.max(0, ((s.deadline ?? now) - now) / 1000), deadline: null,
+    ...s,
+    paused: true,
+    pausedRemaining: Math.max(0, ((s.deadline ?? now) - now) / 1000),
+    deadline: null,
   };
 }
 
 export function resume(s: CoucoudoroSnapshot, now: number): CoucoudoroSnapshot {
   if (!s.paused) return s;
   const left = Math.max(0, s.pausedRemaining ?? 0);
-  return { ...s, paused: false, pausedRemaining: null, deadline: now + left * 1000 };
+  return {
+    ...s,
+    paused: false,
+    pausedRemaining: null,
+    deadline: now + left * 1000,
+  };
 }
 
 /**
@@ -120,12 +153,22 @@ export function resume(s: CoucoudoroSnapshot, now: number): CoucoudoroSnapshot {
  * contains `now`.
  */
 export function tick(
-  s: CoucoudoroSnapshot, raw: CoucoudoroConfig, now: number,
+  s: CoucoudoroSnapshot,
+  raw: CoucoudoroConfig,
+  now: number,
 ): [CoucoudoroSnapshot, CoucoudoroEvent[]] {
   if (s.phase === "idle" || s.paused || s.deadline == null) return [s, []];
   if (now < s.deadline) return [s, []];
   const landed = land(s.phase, s.deadline, now, sanitize(raw));
-  return [{ ...s, phase: landed.phase, deadline: landed.deadline, notice: landed.event }, [landed.event]];
+  return [
+    {
+      ...s,
+      phase: landed.phase,
+      deadline: landed.deadline,
+      notice: landed.event,
+    },
+    [landed.event],
+  ];
 }
 
 /** Seconds left, or null when there is no session. */
@@ -149,7 +192,10 @@ export function clock(seconds: number): string {
  * does not stretch the session.
  */
 function land(
-  phase: CoucoudoroPhase, phaseEnd: number, now: number, config: CoucoudoroConfig,
+  phase: CoucoudoroPhase,
+  phaseEnd: number,
+  now: number,
+  config: CoucoudoroConfig,
 ): { phase: CoucoudoroPhase; deadline: number; event: CoucoudoroEvent } {
   const work = Math.max(1, Math.round(config.work));
   const rest = Math.max(1, Math.round(config.rest));
@@ -157,18 +203,43 @@ function land(
   const secs = (ms: number) => Math.max(0, Math.floor(ms / 1000));
   if (phase === "work") {
     const restEnd = phaseEnd + rest * 1000;
-    if (now < restEnd) return { phase: "rest", deadline: restEnd, event: "restStarts" };
+    if (now < restEnd)
+      return { phase: "rest", deadline: restEnd, event: "restStarts" };
     const over = secs(now - restEnd);
     const origin = restEnd + Math.floor(over / cycle) * cycle * 1000;
-    if (over % cycle < work) return { phase: "work", deadline: origin + work * 1000, event: "workStarts" };
-    return { phase: "rest", deadline: origin + cycle * 1000, event: "restStarts" };
+    if (over % cycle < work)
+      return {
+        phase: "work",
+        deadline: origin + work * 1000,
+        event: "workStarts",
+      };
+    return {
+      phase: "rest",
+      deadline: origin + cycle * 1000,
+      event: "restStarts",
+    };
   }
   // After rest (idle counts as a rest that just ended): the cycle is work then rest.
   const workEnd = phaseEnd + work * 1000;
-  if (phase === "rest" && now < workEnd) return { phase: "work", deadline: workEnd, event: "workStarts" };
-  if (phase === "idle") return { phase: "work", deadline: phaseEnd + work * 1000, event: "workStarts" };
+  if (phase === "rest" && now < workEnd)
+    return { phase: "work", deadline: workEnd, event: "workStarts" };
+  if (phase === "idle")
+    return {
+      phase: "work",
+      deadline: phaseEnd + work * 1000,
+      event: "workStarts",
+    };
   const over = secs(now - workEnd);
   const origin = workEnd + Math.floor(over / cycle) * cycle * 1000;
-  if (over % cycle < rest) return { phase: "rest", deadline: origin + rest * 1000, event: "restStarts" };
-  return { phase: "work", deadline: origin + cycle * 1000, event: "workStarts" };
+  if (over % cycle < rest)
+    return {
+      phase: "rest",
+      deadline: origin + rest * 1000,
+      event: "restStarts",
+    };
+  return {
+    phase: "work",
+    deadline: origin + cycle * 1000,
+    event: "workStarts",
+  };
 }

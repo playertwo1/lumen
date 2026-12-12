@@ -18,16 +18,58 @@ const MAX_CHARS: usize = 400;
 
 /// Verbos de compromisso, em primeira pessoa e sem acento.
 const COMMIT: [&str; 29] = [
-    "te mando", "te envio", "te passo", "te retorno", "te respondo", "te ligo", "te aviso", "te falo", "te encaminho", "te entrego", "te devolvo", "te confirmo",
-    "vejo isso", "olho isso", "resolvo isso", "vou te mandar", "vou te enviar", "vou te passar", "vou te retornar", "vou te responder", "vou te ligar", "vou te avisar",
-    "vou ver", "vou olhar", "vou resolver", "vou mandar", "vou enviar", "fico de te", "prometo",
+    "te mando",
+    "te envio",
+    "te passo",
+    "te retorno",
+    "te respondo",
+    "te ligo",
+    "te aviso",
+    "te falo",
+    "te encaminho",
+    "te entrego",
+    "te devolvo",
+    "te confirmo",
+    "vejo isso",
+    "olho isso",
+    "resolvo isso",
+    "vou te mandar",
+    "vou te enviar",
+    "vou te passar",
+    "vou te retornar",
+    "vou te responder",
+    "vou te ligar",
+    "vou te avisar",
+    "vou ver",
+    "vou olhar",
+    "vou resolver",
+    "vou mandar",
+    "vou enviar",
+    "fico de te",
+    "prometo",
 ];
 
 /// Passado e condicional: a frase não promete nada agora.
-const NOT_NOW: [&str; 8] = ["ontem", "semana passada", "mandei", "enviei", "retornei", "respondi", "caso ", "quando voce"];
+const NOT_NOW: [&str; 8] = [
+    "ontem",
+    "semana passada",
+    "mandei",
+    "enviei",
+    "retornei",
+    "respondi",
+    "caso ",
+    "quando voce",
+];
 
 /// Quando o dono promete sem dizer o dia.
-const VAGUE: [&str; 6] = ["depois", "mais tarde", "logo mais", "em breve", "quando puder", "assim que"];
+const VAGUE: [&str; 6] = [
+    "depois",
+    "mais tarde",
+    "logo mais",
+    "em breve",
+    "quando puder",
+    "assim que",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum When {
@@ -44,7 +86,10 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
         return None;
     }
     let folded = fold_pt(text);
-    if folded.starts_with("se ") || folded.contains(" se ") || NOT_NOW.iter().any(|w| folded.contains(w)) {
+    if folded.starts_with("se ")
+        || folded.contains(" se ")
+        || NOT_NOW.iter().any(|w| folded.contains(w))
+    {
         return None;
     }
     if !COMMIT.iter().any(|w| folded.contains(w)) && !bare_verb(&folded) {
@@ -64,7 +109,9 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
                 Some(When::Clear(extrai::date_string((y, m, d))))
             }
             Field::Ambiguous(why) => Some(When::Missing(why)),
-            Field::Absent if VAGUE.iter().any(|w| folded.contains(w)) => Some(When::Missing("vaga")),
+            Field::Absent if VAGUE.iter().any(|w| folded.contains(w)) => {
+                Some(When::Missing("vaga"))
+            }
             Field::Absent => None,
         },
     }
@@ -72,8 +119,14 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
 
 /// "mando", "envio", "retorno" no começo de uma oração curta ("mando sexta", "envio amanhã").
 fn bare_verb(folded: &str) -> bool {
-    let first = folded.split(|c: char| !c.is_alphabetic()).find(|w| !w.is_empty()).unwrap_or("");
-    matches!(first, "mando" | "envio" | "retorno" | "entrego" | "resolvo" | "aviso" | "ligo")
+    let first = folded
+        .split(|c: char| !c.is_alphabetic())
+        .find(|w| !w.is_empty())
+        .unwrap_or("");
+    matches!(
+        first,
+        "mando" | "envio" | "retorno" | "entrego" | "resolvo" | "aviso" | "ligo"
+    )
 }
 
 #[cfg(test)]
@@ -84,7 +137,10 @@ mod tests {
 
     // Quarta-feira, 2 de dezembro de 2026, 10h em São Paulo.
     fn ctx(clock: &FakeClock) -> Ctx<'static> {
-        Ctx { now_ms: clock.now_ms(), zone: ZONE }
+        Ctx {
+            now_ms: clock.now_ms(),
+            zone: ZONE,
+        }
     }
 
     fn wed() -> FakeClock {
@@ -95,8 +151,15 @@ mod tests {
     fn fifteen_synthetic_phrases_promise_not_promise_and_ambiguous() {
         let clock = wed();
         let c = ctx(&clock);
-        let clear = |s: &str, date: &str| assert_eq!(detect(s, c), Some(When::Clear(date.into())), "{s}");
-        let missing = |s: &str| assert!(matches!(detect(s, c), Some(When::Missing(_))), "{s}: {:?}", detect(s, c));
+        let clear =
+            |s: &str, date: &str| assert_eq!(detect(s, c), Some(When::Clear(date.into())), "{s}");
+        let missing = |s: &str| {
+            assert!(
+                matches!(detect(s, c), Some(When::Missing(_))),
+                "{s}: {:?}",
+                detect(s, c)
+            )
+        };
         let none = |s: &str| assert_eq!(detect(s, c), None, "{s}");
 
         // Promessas com data clara (6).
@@ -124,23 +187,41 @@ mod tests {
         let clock = wed();
         let c = ctx(&clock);
         assert_eq!(detect("se der eu te mando amanhã", c), None);
-        assert_eq!(detect("te mando o arquivo", c), None, "sem nenhuma data nem palavra vaga");
+        assert_eq!(
+            detect("te mando o arquivo", c),
+            None,
+            "sem nenhuma data nem palavra vaga"
+        );
         assert_eq!(detect("", c), None);
-        assert_eq!(detect(&"te mando amanhã ".repeat(60), c), None, "frase longa demais");
+        assert_eq!(
+            detect(&"te mando amanhã ".repeat(60), c),
+            None,
+            "frase longa demais"
+        );
     }
 
     #[test]
     fn a_time_without_a_day_means_today_and_a_past_hour_is_left_to_the_owner() {
         let clock = wed();
         let c = ctx(&clock);
-        assert_eq!(detect("te mando às 17h", c), Some(When::Clear("2026-12-02".into())));
-        assert!(matches!(detect("te mando às 8h", c), Some(When::Missing(_))), "8h de hoje já passou");
+        assert_eq!(
+            detect("te mando às 17h", c),
+            Some(When::Clear("2026-12-02".into()))
+        );
+        assert!(
+            matches!(detect("te mando às 8h", c), Some(When::Missing(_))),
+            "8h de hoje já passou"
+        );
     }
 
     #[test]
     fn this_file_never_writes_to_the_log() {
         let src = include_str!("promessa.rs");
         let code = src.split("#[cfg(test)]").next().unwrap();
-        assert!(!code.contains("log::line") && !code.contains("println!") && !code.contains("eprintln!"));
+        assert!(
+            !code.contains("log::line")
+                && !code.contains("println!")
+                && !code.contains("eprintln!")
+        );
     }
 }

@@ -17,9 +17,11 @@ export class IslandStateMachine {
     return this.homeDelay;
   }
   set homeToPetitDelay(seconds: number) {
-    if (!Number.isFinite(seconds) || seconds < 0 || seconds === this.homeDelay) return;
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds === this.homeDelay)
+      return;
     this.homeDelay = seconds;
-    if (this.state === "home" && this.homeCollapse != null) this.scheduleHomeCollapse();
+    if (this.state === "home" && this.homeCollapse != null)
+      this.scheduleHomeCollapse();
   }
   /** petit → hidden delay, seconds. */
   petitToHiddenDelay = 60;
@@ -116,7 +118,8 @@ export class IslandStateMachine {
   /** Greeting animation finished (T.end). Doesn't override a running hover timer. */
   greetComplete() {
     if (this.state !== "coucou") return;
-    if (this.greetCollapse == null) this.scheduleGreetCollapse(this.greetAutoCollapseDelay);
+    if (this.greetCollapse == null)
+      this.scheduleGreetCollapse(this.greetAutoCollapseDelay);
   }
 
   /** Non-alert work event: show compact from hidden. */
@@ -135,7 +138,8 @@ export class IslandStateMachine {
     if (!this.byHover) return;
     this.byHover = false;
     // The short countdown already running becomes the normal one.
-    if (this.state === "home" && this.homeCollapse != null) this.scheduleHomeCollapse();
+    if (this.state === "home" && this.homeCollapse != null)
+      this.scheduleHomeCollapse();
   }
 
   /** Alert or explicit request: open straight to expanded. */
@@ -191,7 +195,13 @@ export class IslandStateMachine {
     this.clear("hoverOpen");
     this.hoverOpen = window.setTimeout(() => {
       this.hoverOpen = null;
-      if (this.state !== "petit" || this.pinned || !this.openOnHover || this.canOpenOnHover?.() === false) return;
+      if (
+        this.state !== "petit" ||
+        this.pinned ||
+        !this.openOnHover ||
+        this.canOpenOnHover?.() === false
+      )
+        return;
       this.cancelTimers();
       this.byHover = true;
       this.transition("home");
@@ -206,7 +216,9 @@ export class IslandStateMachine {
     }, delay * 1000);
   }
 
-  private clear(which: "petitHide" | "homeCollapse" | "greetCollapse" | "hoverOpen") {
+  private clear(
+    which: "petitHide" | "homeCollapse" | "greetCollapse" | "hoverOpen",
+  ) {
     const id = this[which];
     if (id != null) window.clearTimeout(id);
     this[which] = null;

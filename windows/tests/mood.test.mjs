@@ -5,7 +5,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { BotEngine } = await import("../src/mochi/engine.ts");
-const { CALM, dropAt, dropGone, heatWave, isCalm, nextHop, restingHop, throwDrop } = await import("../src/mochi/mood.ts");
+const {
+  CALM,
+  dropAt,
+  dropGone,
+  heatWave,
+  isCalm,
+  nextHop,
+  restingHop,
+  throwDrop,
+} = await import("../src/mochi/mood.ts");
 
 // The engine's clock is performance.now(): step it by hand, one frame at a time.
 let clock = 1_000_000;
@@ -116,15 +125,28 @@ test("the minis in the pills never feel the PC", () => {
 
 /** A canvas context that takes any call and counts fills and strokes. */
 function fakeCanvas() {
-  globalThis.Path2D ??= class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} closePath() {} ellipse() {} arc() {} rect() {} addPath() {} };
+  globalThis.Path2D ??= class {
+    moveTo() {}
+    lineTo() {}
+    quadraticCurveTo() {}
+    bezierCurveTo() {}
+    closePath() {}
+    ellipse() {}
+    arc() {}
+    rect() {}
+    addPath() {}
+  };
   const counts = { fill: 0, stroke: 0 };
-  const ctx = new Proxy({}, {
-    get(target, prop) {
-      if (prop in target) return target[prop];
-      if (prop === "fill" || prop === "stroke") return () => counts[prop]++;
-      return () => ({ addColorStop() {} });
+  const ctx = new Proxy(
+    {},
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        if (prop === "fill" || prop === "stroke") return () => counts[prop]++;
+        return () => ({ addColorStop() {} });
+      },
     },
-  });
+  );
   return { ctx, counts };
 }
 

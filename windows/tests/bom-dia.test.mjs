@@ -15,12 +15,25 @@ const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
 const DAY = "2026-12-10";
 const at = (hour) => new Date(2026, 11, 10, hour, 0);
-const tarefa = (id, due_date) => ({ id, text: `Tarefa ${id}`, done: false, due_date, due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z" });
+const tarefa = (id, due_date) => ({
+  id,
+  text: `Tarefa ${id}`,
+  done: false,
+  due_date,
+  due_time: null,
+  priority: "normal",
+  alert_minutes: 20,
+  created_at: "2026-12-01T00:00:00Z",
+});
 
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
 });
 
 const original = internals.invoke;

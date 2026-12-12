@@ -163,9 +163,18 @@ fn record(app: &AppHandle, copy: watch::Copied) {
                 true
             }
             watch::Copied::Png { bytes } => {
-                let Some((w, h)) = image::png_size(&bytes) else { return false };
-                let Some(thumb) = image::thumbnail_data_url(&bytes) else { return false };
-                let Some(id) = s.history.add_image(image::content_key(&bytes), bytes.len(), w, h, thumb, now) else { return false };
+                let Some((w, h)) = image::png_size(&bytes) else {
+                    return false;
+                };
+                let Some(thumb) = image::thumbnail_data_url(&bytes) else {
+                    return false;
+                };
+                let Some(id) =
+                    s.history
+                        .add_image(image::content_key(&bytes), bytes.len(), w, h, thumb, now)
+                else {
+                    return false;
+                };
                 s.images.insert(id, bytes);
                 forget_gone_images(s);
                 true
@@ -193,7 +202,10 @@ fn listen(app: &AppHandle) {
 
 /// Text on the clipboard that is not recorded in the history (a copied code, a read text).
 pub fn write_text_own(text: &str) -> bool {
-    let ok = arboard::Clipboard::new().ok().and_then(|mut c| c.set_text(text).ok()).is_some();
+    let ok = arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut c| c.set_text(text).ok())
+        .is_some();
     if ok {
         watch::mark_own();
     }
@@ -203,7 +215,11 @@ pub fn write_text_own(text: &str) -> bool {
 // ── Commands (the island only) ────────────────────────────────────────────────
 
 fn island_only(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[derive(Serialize)]
@@ -269,9 +285,14 @@ pub fn clipboard_copy(window: WebviewWindow, id: u64) -> Result<bool, String> {
         let item = s.history.get(id)?;
         Some((item.kind, item.text.clone(), s.images.get(&id).cloned()))
     });
-    let Some((kind, text, png)) = found else { return Ok(false) };
+    let Some((kind, text, png)) = found else {
+        return Ok(false);
+    };
     let ok = match kind {
-        Kind::Text => arboard::Clipboard::new().ok().and_then(|mut c| c.set_text(text).ok()).is_some(),
+        Kind::Text => arboard::Clipboard::new()
+            .ok()
+            .and_then(|mut c| c.set_text(text).ok())
+            .is_some(),
         Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
     };
     if ok {
@@ -321,7 +342,11 @@ pub fn clipboard_clear(window: WebviewWindow) -> Result<(), String> {
 
 /// The switch. Off: the listener closes and nothing new is recorded (what was kept stays until cleared).
 #[tauri::command]
-pub fn clipboard_set_enabled(window: WebviewWindow, app: AppHandle, enabled: bool) -> Result<bool, String> {
+pub fn clipboard_set_enabled(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<bool, String> {
     island_only(&window)?;
     with(|s| s.enabled = enabled);
     if let Ok(json) = serde_json::to_vec(&Prefs { enabled }) {
@@ -344,7 +369,11 @@ mod tests {
     }
 
     fn sample() -> Vec<StoredText> {
-        vec![StoredText { text: "segredo do cliente".into(), pinned: true, at_ms: 9 }]
+        vec![StoredText {
+            text: "segredo do cliente".into(),
+            pinned: true,
+            at_ms: 9,
+        }]
     }
 
     #[test]

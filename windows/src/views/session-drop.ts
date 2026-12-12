@@ -30,13 +30,20 @@ export function buildSessionDropList(): SessionDropList {
       el.classList.toggle("on", targets.length > 0);
       if (targets.length === 0) return;
       const layout = dropTargetsLayout(targets.length);
-      const nextKey = targets.map((t) => `${t.id}\u0000${t.name}\u0000${t.color}`).join("\u0001");
+      const nextKey = targets
+        .map((t) => `${t.id}\u0000${t.name}\u0000${t.color}`)
+        .join("\u0001");
       if (nextKey !== key) {
         key = nextKey;
         rows.forEach((r) => r.remove());
         rows = targets.map((task, i) => {
           const r = layout.rows[i];
-          const row = h("div", { class: "sd-row" }, dot(task.color, 7), h("span", { text: task.name }));
+          const row = h(
+            "div",
+            { class: "sd-row" },
+            dot(task.color, 7),
+            h("span", { text: task.name }),
+          );
           row.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
           el.append(row);
           return row;
@@ -44,7 +51,12 @@ export function buildSessionDropList(): SessionDropList {
         const t = layout.title;
         title.style.cssText = `left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px`;
       }
-      rows.forEach((row, i) => row.classList.toggle("over", State.dropSessionTarget === targets[i]?.id));
+      rows.forEach((row, i) =>
+        row.classList.toggle(
+          "over",
+          State.dropSessionTarget === targets[i]?.id,
+        ),
+      );
     },
   };
 }

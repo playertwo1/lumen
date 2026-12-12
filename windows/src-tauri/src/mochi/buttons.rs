@@ -15,14 +15,17 @@ use super::approval_bridge::TauriApprovalRequester;
 use super::registry::{ToolContext, ToolError};
 use super::{host, MochiRuntime};
 use crate::flow::Flow;
-use std::sync::Arc;
 use crate::i18n::n_;
+use std::sync::Arc;
 
 /// Como o pedido é montado: fixo, ou a partir de uma leitura feita antes pela mesma ferramenta.
 enum Plan {
     Fixed(fn() -> Value),
     /// `read` e `then` passam pelo mesmo pipeline; `Err` vira a mensagem do botão, sem executar nada.
-    Reads { read: fn() -> Value, then: fn(&Value) -> Result<Value, String> },
+    Reads {
+        read: fn() -> Value,
+        then: fn(&Value) -> Result<Value, String>,
+    },
 }
 
 struct Spec {
@@ -48,14 +51,18 @@ fn volume_step(read: &Value, delta: i64) -> Result<Value, String> {
 }
 
 fn mute_toggle(read: &Value) -> Result<Value, String> {
-    let mudo = read["mudo"].as_bool().ok_or("não consegui ler o estado do som")?;
+    let mudo = read["mudo"]
+        .as_bool()
+        .ok_or("não consegui ler o estado do som")?;
     Ok(json!({ "acao": if mudo { "reativar_som" } else { "silenciar" } }))
 }
 
 /// Janelas já abertas de Codex, Claude Code e Antigravity, uma de cada, lado a lado. Não abre aplicativo
 /// e não adivinha: com menos de duas dessas janelas abertas, recusa e diz o que falta.
 fn arrange_side_by_side(read: &Value) -> Result<Value, String> {
-    let janelas = read["janelas"].as_array().ok_or("não consegui listar as janelas")?;
+    let janelas = read["janelas"]
+        .as_array()
+        .ok_or("não consegui listar as janelas")?;
     let alvos: Vec<i64> = PROGRAMAR
         .iter()
         .filter_map(|nome| {
@@ -72,30 +79,102 @@ fn arrange_side_by_side(read: &Value) -> Result<Value, String> {
 }
 
 const SPECS: &[Spec] = &[
-    Spec { id: "media_prev", icon: "prev", label: n_("Previous track"), tool: "midia",
-        plan: Plan::Fixed(|| json!({ "acao": "anterior" })) },
-    Spec { id: "media_play", icon: "play", label: n_("Play"), tool: "midia",
-        plan: Plan::Fixed(|| json!({ "acao": "tocar" })) },
-    Spec { id: "media_pause", icon: "pause", label: n_("Pause"), tool: "midia",
-        plan: Plan::Fixed(|| json!({ "acao": "pausar" })) },
-    Spec { id: "media_next", icon: "next", label: n_("Next track"), tool: "midia",
-        plan: Plan::Fixed(|| json!({ "acao": "proxima" })) },
-    Spec { id: "volume_down", icon: "volumeDown", label: n_("Volume down"), tool: "audio",
-        plan: Plan::Reads { read: || json!({ "acao": "ler" }), then: |r| volume_step(r, -VOLUME_STEP) } },
-    Spec { id: "volume_up", icon: "volumeUp", label: n_("Volume up"), tool: "audio",
-        plan: Plan::Reads { read: || json!({ "acao": "ler" }), then: |r| volume_step(r, VOLUME_STEP) } },
-    Spec { id: "mute", icon: "volumeMute", label: n_("Mute"), tool: "audio",
-        plan: Plan::Reads { read: || json!({ "acao": "ler" }), then: mute_toggle } },
-    Spec { id: "brightness_low", icon: "sunDim", label: n_("Dim screen"), tool: "brilho",
-        plan: Plan::Fixed(|| json!({ "nivel": BRILHO_BAIXO })) },
-    Spec { id: "brightness_full", icon: "sun", label: n_("Full brightness"), tool: "brilho",
-        plan: Plan::Fixed(|| json!({ "nivel": BRILHO_CHEIO })) },
-    Spec { id: "windows_side_by_side", icon: "columns", label: n_("Windows side by side"), tool: "janelas",
-        plan: Plan::Reads { read: || json!({ "acao": "listar" }), then: arrange_side_by_side } },
-    Spec { id: "windows_undo", icon: "undo", label: n_("Undo"), tool: "janelas",
-        plan: Plan::Fixed(|| json!({ "acao": "desfazer" })) },
-    Spec { id: "lock", icon: "lock", label: n_("Lock screen"), tool: "bloquear_tela",
-        plan: Plan::Fixed(|| json!({})) },
+    Spec {
+        id: "media_prev",
+        icon: "prev",
+        label: n_("Previous track"),
+        tool: "midia",
+        plan: Plan::Fixed(|| json!({ "acao": "anterior" })),
+    },
+    Spec {
+        id: "media_play",
+        icon: "play",
+        label: n_("Play"),
+        tool: "midia",
+        plan: Plan::Fixed(|| json!({ "acao": "tocar" })),
+    },
+    Spec {
+        id: "media_pause",
+        icon: "pause",
+        label: n_("Pause"),
+        tool: "midia",
+        plan: Plan::Fixed(|| json!({ "acao": "pausar" })),
+    },
+    Spec {
+        id: "media_next",
+        icon: "next",
+        label: n_("Next track"),
+        tool: "midia",
+        plan: Plan::Fixed(|| json!({ "acao": "proxima" })),
+    },
+    Spec {
+        id: "volume_down",
+        icon: "volumeDown",
+        label: n_("Volume down"),
+        tool: "audio",
+        plan: Plan::Reads {
+            read: || json!({ "acao": "ler" }),
+            then: |r| volume_step(r, -VOLUME_STEP),
+        },
+    },
+    Spec {
+        id: "volume_up",
+        icon: "volumeUp",
+        label: n_("Volume up"),
+        tool: "audio",
+        plan: Plan::Reads {
+            read: || json!({ "acao": "ler" }),
+            then: |r| volume_step(r, VOLUME_STEP),
+        },
+    },
+    Spec {
+        id: "mute",
+        icon: "volumeMute",
+        label: n_("Mute"),
+        tool: "audio",
+        plan: Plan::Reads {
+            read: || json!({ "acao": "ler" }),
+            then: mute_toggle,
+        },
+    },
+    Spec {
+        id: "brightness_low",
+        icon: "sunDim",
+        label: n_("Dim screen"),
+        tool: "brilho",
+        plan: Plan::Fixed(|| json!({ "nivel": BRILHO_BAIXO })),
+    },
+    Spec {
+        id: "brightness_full",
+        icon: "sun",
+        label: n_("Full brightness"),
+        tool: "brilho",
+        plan: Plan::Fixed(|| json!({ "nivel": BRILHO_CHEIO })),
+    },
+    Spec {
+        id: "windows_side_by_side",
+        icon: "columns",
+        label: n_("Windows side by side"),
+        tool: "janelas",
+        plan: Plan::Reads {
+            read: || json!({ "acao": "listar" }),
+            then: arrange_side_by_side,
+        },
+    },
+    Spec {
+        id: "windows_undo",
+        icon: "undo",
+        label: n_("Undo"),
+        tool: "janelas",
+        plan: Plan::Fixed(|| json!({ "acao": "desfazer" })),
+    },
+    Spec {
+        id: "lock",
+        icon: "lock",
+        label: n_("Lock screen"),
+        tool: "bloquear_tela",
+        plan: Plan::Fixed(|| json!({})),
+    },
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -125,13 +204,21 @@ fn info(runtime: &MochiRuntime, ctx: &ToolContext, spec: &Spec) -> ButtonInfo {
             .err()
             .map(|e| e.to_string())
     };
-    ButtonInfo { id: spec.id, icon: spec.icon, label: spec.label, available: reason.is_none(), reason }
+    ButtonInfo {
+        id: spec.id,
+        icon: spec.icon,
+        label: spec.label,
+        available: reason.is_none(),
+        reason,
+    }
 }
 
 /// The buttons to show: all, in declared order, when nothing was chosen; else the chosen ids in the order
 /// given. Unknown ids (a button a later version dropped) and repeats are skipped, never an error.
 fn choose(chosen: Option<&[String]>) -> Vec<&'static Spec> {
-    let Some(ids) = chosen else { return SPECS.iter().collect() };
+    let Some(ids) = chosen else {
+        return SPECS.iter().collect();
+    };
     let mut seen = HashSet::new();
     ids.iter()
         .filter(|id| seen.insert(id.as_str()))
@@ -139,8 +226,15 @@ fn choose(chosen: Option<&[String]>) -> Vec<&'static Spec> {
         .collect()
 }
 
-pub(crate) fn list_for(runtime: &MochiRuntime, ctx: &ToolContext, chosen: Option<&[String]>) -> Vec<ButtonInfo> {
-    choose(chosen).into_iter().map(|s| info(runtime, ctx, s)).collect()
+pub(crate) fn list_for(
+    runtime: &MochiRuntime,
+    ctx: &ToolContext,
+    chosen: Option<&[String]>,
+) -> Vec<ButtonInfo> {
+    choose(chosen)
+        .into_iter()
+        .map(|s| info(runtime, ctx, s))
+        .collect()
 }
 
 /// Cliques em andamento: um segundo clique no mesmo botão não executa de novo.
@@ -152,13 +246,20 @@ impl Busy {
     fn take(id: &'static str) -> Option<Self> {
         let mut guard = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         // Preguiçoso de propósito: um `Busy` criado e descartado aqui trancaria o mutex de novo no `Drop`.
-        guard.get_or_insert_with(HashSet::new).insert(id).then(|| Busy(id))
+        guard
+            .get_or_insert_with(HashSet::new)
+            .insert(id)
+            .then(|| Busy(id))
     }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        if let Some(set) = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        if let Some(set) = RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
             set.remove(self.0);
         }
     }
@@ -169,8 +270,15 @@ pub async fn mochi_buttons(
     runtime: tauri::State<'_, MochiRuntime>,
     flow: tauri::State<'_, Arc<Flow>>,
 ) -> Result<Vec<ButtonInfo>, String> {
-    let chosen = flow.store.lock().unwrap_or_else(PoisonError::into_inner).prefs.command_buttons.clone();
-    let ctx = host::context(crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)).await;
+    let chosen = flow
+        .store
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .prefs
+        .command_buttons
+        .clone();
+    let ctx =
+        host::context(crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)).await;
     Ok(list_for(&runtime, &ctx, chosen.as_deref()))
 }
 
@@ -184,7 +292,14 @@ pub struct CatalogEntry {
 
 #[tauri::command]
 pub fn mochi_button_catalog() -> Vec<CatalogEntry> {
-    SPECS.iter().map(|s| CatalogEntry { id: s.id, icon: s.icon, label: s.label }).collect()
+    SPECS
+        .iter()
+        .map(|s| CatalogEntry {
+            id: s.id,
+            icon: s.icon,
+            label: s.label,
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -193,14 +308,21 @@ pub async fn mochi_button_run(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<ButtonResult, String> {
-    let spec = SPECS.iter().find(|s| s.id == id).ok_or_else(|| "botão desconhecido".to_string())?;
+    let spec = SPECS
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "botão desconhecido".to_string())?;
     let Some(_busy) = Busy::take(spec.id) else {
-        return Ok(ButtonResult { ok: false, text: "já em andamento".into() });
+        return Ok(ButtonResult {
+            ok: false,
+            text: "já em andamento".into(),
+        });
     };
     let runtime: MochiRuntime = runtime.inner().clone();
     let (run_id, cancel_rx) = runtime.begin_run();
     let requester = TauriApprovalRequester::for_run(app, runtime.clone(), run_id);
-    let ctx = host::context(crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)).await;
+    let ctx =
+        host::context(crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)).await;
     let result = run_plan(&runtime, &requester, &ctx, spec, cancel_rx).await;
     runtime.finish_run(run_id);
     Ok(match result {
@@ -244,9 +366,14 @@ mod tests {
     }
 
     fn all_caps() -> ToolContext {
-        ["audio_endpoint", "internal_display", "media_session", "display"]
-            .into_iter()
-            .fold(ToolContext::new(), |c, cap| c.with_capability(cap))
+        [
+            "audio_endpoint",
+            "internal_display",
+            "media_session",
+            "display",
+        ]
+        .into_iter()
+        .fold(ToolContext::new(), |c, cap| c.with_capability(cap))
     }
 
     /// Uma leitura plausível de cada ferramenta, para exercitar o segundo passo dos botões que leem antes.
@@ -272,7 +399,10 @@ mod tests {
                 assert_eq!(s.tool, "bloquear_tela", "{}", s.id);
                 continue;
             };
-            let validate = |v: &Value| crate::mochi::validate_schema(&def.input_schema, v).unwrap_or_else(|e| panic!("{}: {e}", s.id));
+            let validate = |v: &Value| {
+                crate::mochi::validate_schema(&def.input_schema, v)
+                    .unwrap_or_else(|e| panic!("{}: {e}", s.id))
+            };
             match &s.plan {
                 Plan::Fixed(args) => validate(&args()),
                 Plan::Reads { read, then } => {
@@ -291,23 +421,42 @@ mod tests {
 
     #[test]
     fn volume_steps_stay_inside_zero_to_one_hundred() {
-        assert_eq!(volume_step(&json!({ "nivel": 40 }), 10).unwrap()["nivel"], 50);
-        assert_eq!(volume_step(&json!({ "nivel": 5 }), -10).unwrap()["nivel"], 0);
-        assert_eq!(volume_step(&json!({ "nivel": 98 }), 10).unwrap()["nivel"], 100);
+        assert_eq!(
+            volume_step(&json!({ "nivel": 40 }), 10).unwrap()["nivel"],
+            50
+        );
+        assert_eq!(
+            volume_step(&json!({ "nivel": 5 }), -10).unwrap()["nivel"],
+            0
+        );
+        assert_eq!(
+            volume_step(&json!({ "nivel": 98 }), 10).unwrap()["nivel"],
+            100
+        );
         assert!(volume_step(&json!({}), 10).is_err());
     }
 
     #[test]
     fn mute_toggles_from_the_state_just_read() {
-        assert_eq!(mute_toggle(&json!({ "mudo": false })).unwrap()["acao"], "silenciar");
-        assert_eq!(mute_toggle(&json!({ "mudo": true })).unwrap()["acao"], "reativar_som");
+        assert_eq!(
+            mute_toggle(&json!({ "mudo": false })).unwrap()["acao"],
+            "silenciar"
+        );
+        assert_eq!(
+            mute_toggle(&json!({ "mudo": true })).unwrap()["acao"],
+            "reativar_som"
+        );
         assert!(mute_toggle(&json!({})).is_err());
     }
 
     #[test]
     fn side_by_side_picks_the_three_windows_in_order_and_refuses_with_fewer_than_two() {
         let todas = arrange_side_by_side(&sample("janelas")).unwrap();
-        assert_eq!(todas["alvos"], json!([2, 3, 1]), "Codex, Claude, Antigravity");
+        assert_eq!(
+            todas["alvos"],
+            json!([2, 3, 1]),
+            "Codex, Claude, Antigravity"
+        );
         let duas = json!({ "janelas": [{ "alvo": 7, "titulo": "Claude" }, { "alvo": 9, "titulo": "Codex" }] });
         assert_eq!(arrange_side_by_side(&duas).unwrap()["alvos"], json!([9, 7]));
         let uma = json!({ "janelas": [{ "alvo": 0, "titulo": "Codex" }, { "alvo": 1, "titulo": "Notepad" }] });
@@ -329,7 +478,9 @@ mod tests {
     #[test]
     fn paused_turns_every_button_off() {
         let rt = runtime();
-        let ctx = ToolContext::new().with_capability("media_session").with_paused(true);
+        let ctx = ToolContext::new()
+            .with_capability("media_session")
+            .with_paused(true);
         assert!(list_for(&rt, &ctx, None).iter().all(|b| !b.available));
     }
 
@@ -349,6 +500,10 @@ mod tests {
         assert!(choose(Some(&[])).is_empty(), "an empty choice: none");
         let picked = ids(&["lock", "media_next", "lock", "gone", "mute"]);
         let got: Vec<_> = choose(Some(&picked)).iter().map(|s| s.id).collect();
-        assert_eq!(got, ["lock", "media_next", "mute"], "order kept, repeat and unknown id dropped");
+        assert_eq!(
+            got,
+            ["lock", "media_next", "mute"],
+            "order kept, repeat and unknown id dropped"
+        );
     }
 }

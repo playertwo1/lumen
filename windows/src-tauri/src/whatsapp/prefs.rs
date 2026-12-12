@@ -77,7 +77,11 @@ fn path() -> PathBuf {
 }
 
 pub fn load() -> Prefs {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok()).unwrap_or_default().cleaned()
+    std::fs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
+        .unwrap_or_default()
+        .cleaned()
 }
 
 pub fn save(prefs: &Prefs) {
@@ -102,8 +106,17 @@ mod tests {
     fn defaults_and_cleaning() {
         let p: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p, Prefs::default());
-        assert!(!p.enabled && p.mute_groups && p.mark_read_on_open && p.port == DEFAULT_PORT && p.gateway == "gowa");
-        let odd: Prefs = serde_json::from_str(r#"{"gateway":"evil","port":80,"ignored":["b","a","b",""],"gowaPath":"  /x/gowa "}"#).unwrap();
+        assert!(
+            !p.enabled
+                && p.mute_groups
+                && p.mark_read_on_open
+                && p.port == DEFAULT_PORT
+                && p.gateway == "gowa"
+        );
+        let odd: Prefs = serde_json::from_str(
+            r#"{"gateway":"evil","port":80,"ignored":["b","a","b",""],"gowaPath":"  /x/gowa "}"#,
+        )
+        .unwrap();
         let odd = odd.cleaned();
         assert_eq!((odd.gateway.as_str(), odd.port), ("gowa", DEFAULT_PORT));
         assert_eq!(odd.ignored, ["a", "b"]);

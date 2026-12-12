@@ -17,7 +17,12 @@ const PROJECTS_KEY = "coucou.launch.projects";
 const FOLDER_KEY = "coucou.launch.folder";
 const AGENT_KEY = "coucou.launch.agent";
 
-export const LAUNCH_AGENTS = ["claude", "codex", "antigravity", "hermes"] as const;
+export const LAUNCH_AGENTS = [
+  "claude",
+  "codex",
+  "antigravity",
+  "hermes",
+] as const;
 export type LaunchAgent = (typeof LAUNCH_AGENTS)[number];
 
 export interface LaunchAgentStatus {
@@ -25,7 +30,12 @@ export interface LaunchAgentStatus {
   available: boolean;
 }
 
-export type LaunchError = "invalidFolder" | "invalidPrompt" | "agentUnavailable" | "terminalStartFailed" | "synthetic";
+export type LaunchError =
+  | "invalidFolder"
+  | "invalidPrompt"
+  | "agentUnavailable"
+  | "terminalStartFailed"
+  | "synthetic";
 
 export interface LaunchResult {
   ok: boolean;
@@ -35,7 +45,8 @@ export interface LaunchResult {
 /** The folder without its trailing separators ("C:\" and "/" stay as they are). */
 export function normalizeFolder(path: string): string {
   let p = path.trim();
-  while (p.length > 1 && /[\\/]$/.test(p) && !/^[A-Za-z]:\\$/.test(p)) p = p.slice(0, -1);
+  while (p.length > 1 && /[\\/]$/.test(p) && !/^[A-Za-z]:\\$/.test(p))
+    p = p.slice(0, -1);
   return p;
 }
 
@@ -57,7 +68,10 @@ export function isRootOrHome(path: string): boolean {
  */
 export function isTemp(path: string): boolean {
   const p = normalizeFolder(path);
-  return /^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Temp(?:\\|$)/i.test(p) || /^\/(?:var\/)?tmp(?:\/|$)/.test(p);
+  return (
+    /^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Temp(?:\\|$)/i.test(p) ||
+    /^\/(?:var\/)?tmp(?:\/|$)/.test(p)
+  );
 }
 
 /**
@@ -65,11 +79,21 @@ export function isTemp(path: string): boolean {
  * ignored on Windows, where paths ignore it), ten at most. The home folder,
  * a root, a temp folder or a relative path leaves the list as it is.
  */
-export function rememberProject(folder: string, list: readonly string[], windows: boolean, max = MAX_PROJECTS): string[] {
+export function rememberProject(
+  folder: string,
+  list: readonly string[],
+  windows: boolean,
+  max = MAX_PROJECTS,
+): string[] {
   const path = normalizeFolder(folder);
-  const absolute = path.startsWith("/") || /^[A-Za-z]:\\/.test(path) || path.startsWith("\\\\");
-  if (!path || !absolute || isRootOrHome(path) || isTemp(path)) return [...list];
-  const same = (a: string) => (windows ? a.toLowerCase() === path.toLowerCase() : a === path);
+  const absolute =
+    path.startsWith("/") ||
+    /^[A-Za-z]:\\/.test(path) ||
+    path.startsWith("\\\\");
+  if (!path || !absolute || isRootOrHome(path) || isTemp(path))
+    return [...list];
+  const same = (a: string) =>
+    windows ? a.toLowerCase() === path.toLowerCase() : a === path;
   return [path, ...list.filter((p) => !same(p))].slice(0, max);
 }
 
@@ -99,7 +123,11 @@ function readProjects(): string[] {
   try {
     const list = JSON.parse(read(PROJECTS_KEY) ?? "[]");
     // Temp folders remembered before isTemp existed are dropped here.
-    return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && !isTemp(p)).slice(0, MAX_PROJECTS) : [];
+    return Array.isArray(list)
+      ? list
+          .filter((p): p is string => typeof p === "string" && !isTemp(p))
+          .slice(0, MAX_PROJECTS)
+      : [];
   } catch {
     return [];
   }
@@ -119,7 +147,9 @@ export class Launcher {
     this.projects = readProjects();
     this.folder = read(FOLDER_KEY) || this.projects[0] || null;
     const savedAgent = read(AGENT_KEY);
-    this.agent = LAUNCH_AGENTS.includes(savedAgent as LaunchAgent) ? (savedAgent as LaunchAgent) : "claude";
+    this.agent = LAUNCH_AGENTS.includes(savedAgent as LaunchAgent)
+      ? (savedAgent as LaunchAgent)
+      : "claude";
   }
 
   /** Each Claude Code session teaches it a project. */
@@ -160,7 +190,9 @@ export const MAX_DROP_TARGETS = 3;
 
 /** The pills a file can go to: those with a session in a terminal or an editor. */
 export function dropTargets(tasks: readonly AgentTask[]): AgentTask[] {
-  return tasks.filter((t) => !!t.sessionId && t.id !== CLAUDE_DESKTOP_ID).slice(0, MAX_DROP_TARGETS);
+  return tasks
+    .filter((t) => !!t.sessionId && t.id !== CLAUDE_DESKTOP_ID)
+    .slice(0, MAX_DROP_TARGETS);
 }
 
 export interface Rect {
@@ -175,22 +207,44 @@ export interface Rect {
  * 10…630 × 42…166): on its right, 22 from the edge, 150 wide, centred
  * vertically — the Mac's SessionDropTargets.
  */
-export const DROP_LIST = { right: 608, w: 150, titleH: 14, rowH: 22, gap: 5, centreY: 104 } as const;
+export const DROP_LIST = {
+  right: 608,
+  w: 150,
+  titleH: 14,
+  rowH: 22,
+  gap: 5,
+  centreY: 104,
+} as const;
 
-export function dropTargetsLayout(count: number): { title: Rect; rows: Rect[] } {
+export function dropTargetsLayout(count: number): {
+  title: Rect;
+  rows: Rect[];
+} {
   const n = Math.max(0, Math.min(count, MAX_DROP_TARGETS));
   const { right, w, titleH, rowH, gap, centreY } = DROP_LIST;
   const height = titleH + n * (gap + rowH);
   const top = Math.round(centreY - height / 2);
   const x = right - w;
-  const rows = Array.from({ length: n }, (_, i) => ({ x, y: top + titleH + gap + i * (rowH + gap), w, h: rowH }));
+  const rows = Array.from({ length: n }, (_, i) => ({
+    x,
+    y: top + titleH + gap + i * (rowH + gap),
+    w,
+    h: rowH,
+  }));
   return { title: { x, y: top, w, h: titleH }, rows };
 }
 
 /** The row under the pointer (island points), with 4 points of slack, or null. */
-export function dropTargetAt(x: number, y: number, count: number): number | null {
+export function dropTargetAt(
+  x: number,
+  y: number,
+  count: number,
+): number | null {
   const rows = dropTargetsLayout(count).rows;
-  const i = rows.findIndex((r) => x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4);
+  const i = rows.findIndex(
+    (r) =>
+      x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4,
+  );
   return i >= 0 ? i : null;
 }
 

@@ -23,8 +23,16 @@ export interface MusicState {
 }
 
 export const IDLE_MUSIC: MusicState = {
-  running: false, app: "", title: "", artist: "", album: "", duration: 0,
-  playing: false, position: 0, positionAt: 0, artKey: "",
+  running: false,
+  app: "",
+  title: "",
+  artist: "",
+  album: "",
+  duration: 0,
+  playing: false,
+  position: 0,
+  positionAt: 0,
+  artKey: "",
 };
 
 export interface LyricLine {
@@ -56,9 +64,18 @@ export function musicPosition(s: MusicState, nowMs: number): number {
 }
 
 /** O relógio parado ou religado onde está: o que o clique em tocar/pausar faz antes de o player confirmar. */
-export function withMusicPlaying(s: MusicState, playing: boolean, nowMs: number): MusicState {
+export function withMusicPlaying(
+  s: MusicState,
+  playing: boolean,
+  nowMs: number,
+): MusicState {
   if (s.playing === playing) return s;
-  return { ...s, position: musicPosition(s, nowMs), positionAt: nowMs, playing };
+  return {
+    ...s,
+    position: musicPosition(s, nowMs),
+    positionAt: nowMs,
+    playing,
+  };
 }
 
 /** A chave da faixa para a letra (artista, título e duração em segundos). */
@@ -67,7 +84,10 @@ export function lyricsKey(s: MusicState): string {
 }
 
 /** O índice da linha em cena: a última que já começou. -1 antes da primeira (ou sem letra). */
-export function currentLineIndex(lines: readonly LyricLine[] | null, position: number): number {
+export function currentLineIndex(
+  lines: readonly LyricLine[] | null,
+  position: number,
+): number {
   if (!lines || lines.length === 0 || !(position >= lines[0].t)) return -1;
   let lo = 0;
   let hi = lines.length - 1;
@@ -85,7 +105,8 @@ export function lyricWindow(
   position: number,
 ): { current: string; next: string } {
   const i = currentLineIndex(lines, position);
-  if (!lines || i < 0) return { current: "", next: lines?.find((l) => l.text)?.text ?? "" };
+  if (!lines || i < 0)
+    return { current: "", next: lines?.find((l) => l.text)?.text ?? "" };
   const next = lines.slice(i + 1).find((l) => l.text)?.text ?? "";
   return { current: lines[i].text, next };
 }
@@ -95,7 +116,17 @@ export function lyricWindow(
  * salvo pedido de permissão ou pergunta de um agente e o que a pessoa mesma pediu.
  */
 export const AUTOMATIC_VIEWS: ReadonlySet<string> = new Set([
-  "finished", "error", "confused", "update", "recap", "whatsNew", "taskReminder", "fala", "mail", "note", "greeting",
+  "finished",
+  "error",
+  "confused",
+  "update",
+  "recap",
+  "whatsNew",
+  "taskReminder",
+  "fala",
+  "mail",
+  "note",
+  "greeting",
 ]);
 
 /** Esta abertura automática passa no perfil "só avisos importantes"? */

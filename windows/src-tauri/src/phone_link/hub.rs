@@ -49,8 +49,13 @@ const DIFF_ASKS_PER_10S: usize = 20;
 /// Service cards (cap `services`): read-only snapshots of what the island's service pills show, one switch per
 /// service. These are the only ids the link will ever carry.
 pub const SERVICE_IDS: [&str; 7] = [
-    "integration_stripe", "integration_github", "integration_vercel", "integration_n8n",
-    "integration_resend", "integration_notion", "integration_calcom",
+    "integration_stripe",
+    "integration_github",
+    "integration_vercel",
+    "integration_n8n",
+    "integration_resend",
+    "integration_notion",
+    "integration_calcom",
 ];
 const MAX_SERVICE_ITEMS: usize = 3;
 const MAX_SERVICE_TITLE_CHARS: usize = 24;
@@ -68,8 +73,17 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 
 /// The states the phone draws; anything else is sent as `idle`.
 const STATES: &[&str] = &[
-    "idle", "working", "thinking", "searching", "approval", "question", "error", "finished",
-    "ratelimit", "sleeping", "dizzy",
+    "idle",
+    "working",
+    "thinking",
+    "searching",
+    "approval",
+    "question",
+    "error",
+    "finished",
+    "ratelimit",
+    "sleeping",
+    "dizzy",
 ];
 
 /// How a decision gets back to the agent. The app's implementation answers the
@@ -163,8 +177,19 @@ pub struct ApprovalIn {
 /// The values the island stores for Mochi's wardrobe ("auto" follows the seasons on the phone's own calendar).
 /// Same raw values as the Mac and the PC; anything else is not sent.
 pub const OUTFIT_CHOICES: [&str; 13] = [
-    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
-    "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
+    "auto",
+    "none",
+    "partyHat",
+    "beanie",
+    "crown",
+    "sunglasses",
+    "roundGlasses",
+    "bow",
+    "scarf",
+    "witchHat",
+    "pumpkin",
+    "santaHat",
+    "bunnyEars",
 ];
 
 fn clean_services(cards: Vec<ServiceIn>) -> Vec<ServiceIn> {
@@ -173,16 +198,30 @@ fn clean_services(cards: Vec<ServiceIn>) -> Vec<ServiceIn> {
         if !SERVICE_IDS.contains(&c.id.as_str()) || out.iter().any(|o| o.id == c.id) {
             continue;
         }
-        let one_line = |s: &str, max: usize| -> String { clip(&s.chars().filter(|c| !c.is_control()).collect::<String>(), max).trim().to_string() };
+        let one_line = |s: &str, max: usize| -> String {
+            clip(
+                &s.chars().filter(|c| !c.is_control()).collect::<String>(),
+                max,
+            )
+            .trim()
+            .to_string()
+        };
         out.push(ServiceIn {
             id: c.id,
             title: one_line(&c.title, MAX_SERVICE_TITLE_CHARS),
             headline: one_line(&c.headline, MAX_SERVICE_HEADLINE_CHARS),
-            reason: c.reason.as_deref().map(|r| one_line(r, MAX_SERVICE_REASON_CHARS)).filter(|r| !r.is_empty()),
+            reason: c
+                .reason
+                .as_deref()
+                .map(|r| one_line(r, MAX_SERVICE_REASON_CHARS))
+                .filter(|r| !r.is_empty()),
             items: c
                 .items
                 .iter()
-                .map(|i| ServiceItemIn { label: one_line(&i.label, MAX_SERVICE_ITEM_CHARS), detail: one_line(&i.detail, MAX_SERVICE_ITEM_CHARS) })
+                .map(|i| ServiceItemIn {
+                    label: one_line(&i.label, MAX_SERVICE_ITEM_CHARS),
+                    detail: one_line(&i.detail, MAX_SERVICE_ITEM_CHARS),
+                })
                 .filter(|i| !i.label.is_empty())
                 .take(MAX_SERVICE_ITEMS)
                 .collect(),
@@ -210,7 +249,11 @@ fn services_line(cards: &[ServiceIn], allowed: &[String]) -> Option<Arc<str>> {
     if list.is_empty() {
         return None;
     }
-    Some(json!({ "type": "services", "services": list }).to_string().into())
+    Some(
+        json!({ "type": "services", "services": list })
+            .to_string()
+            .into(),
+    )
 }
 
 fn window_json(w: &WindowIn) -> Option<serde_json::Value> {
@@ -236,7 +279,11 @@ fn plan_json(p: &PlanIn) -> Option<serde_json::Value> {
     }
     // "plus", "pro", "max 5x": letters, digits, spaces and dashes only, short.
     if let Some(name) = p.plan_type.as_deref() {
-        let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-').take(20).collect();
+        let clean: String = name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
+            .take(20)
+            .collect();
         if !clean.trim().is_empty() {
             v["plan"] = json!(clean.trim());
         }
@@ -348,7 +395,9 @@ fn valid_week(s: &str) -> bool {
     b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
-        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
         && (1..=12).contains(&s[5..7].parse::<u8>().unwrap_or(0))
         && (1..=31).contains(&s[8..10].parse::<u8>().unwrap_or(0))
 }
@@ -373,7 +422,11 @@ fn recap_lines(r: &RecapIn) -> Option<RecapLines> {
     });
     // An agent's name: letters, digits, spaces and a few marks, short.
     if let Some(name) = r.top_agent.as_deref() {
-        let clean: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_')).take(24).collect();
+        let clean: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
+            .take(24)
+            .collect();
         if !clean.trim().is_empty() {
             v["topAgent"] = json!(clean.trim());
         }
@@ -383,7 +436,10 @@ fn recap_lines(r: &RecapIn) -> Option<RecapLines> {
     if let Some(name) = r.top_project.as_deref().and_then(project_name) {
         v["project"] = json!(name);
     }
-    Some(RecapLines { plain, with_project: v.to_string().into() })
+    Some(RecapLines {
+        plain,
+        with_project: v.to_string().into(),
+    })
 }
 
 /// One line of a service card.
@@ -466,7 +522,13 @@ struct Session {
 
 impl Session {
     fn same_content(&self, other: &Session) -> bool {
-        Session { updated_at: 0, ..self.clone() } == Session { updated_at: 0, ..other.clone() }
+        Session {
+            updated_at: 0,
+            ..self.clone()
+        } == Session {
+            updated_at: 0,
+            ..other.clone()
+        }
     }
 }
 
@@ -486,7 +548,10 @@ pub enum Out {
     /// One JSON line, without its newline.
     Line(Arc<str>),
     /// Tell the phone why, then close.
-    Close { code: &'static str, message: &'static str },
+    Close {
+        code: &'static str,
+        message: &'static str,
+    },
 }
 
 struct Sub {
@@ -569,7 +634,10 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(host: Arc<dyn Host>) -> Arc<Hub> {
-        Arc::new(Hub { host, inner: Mutex::new(Inner::default()) })
+        Arc::new(Hub {
+            host,
+            inner: Mutex::new(Inner::default()),
+        })
     }
 
     /// The island's current picture. Sends the phones only what changed.
@@ -583,7 +651,11 @@ impl Hub {
             .take(MAX_SESSIONS)
             .map(|s| {
                 let mut fresh = Session {
-                    state: if STATES.contains(&s.state.as_str()) { s.state } else { "idle".into() },
+                    state: if STATES.contains(&s.state.as_str()) {
+                        s.state
+                    } else {
+                        "idle".into()
+                    },
                     pill_id: s.pill_id,
                     agent: clip(&s.agent, 64),
                     status_text: clip(&s.status_text, MAX_TEXT_CHARS),
@@ -591,7 +663,11 @@ impl Hub {
                     step_count: s.step_count,
                     updated_at: now,
                     steps: clean_steps(&s.steps),
-                    final_line: s.final_line.as_deref().map(|l| clip(l, MAX_TEXT_CHARS)).filter(|l| !l.trim().is_empty()),
+                    final_line: s
+                        .final_line
+                        .as_deref()
+                        .map(|l| clip(l, MAX_TEXT_CHARS))
+                        .filter(|l| !l.trim().is_empty()),
                     project: s.project.as_deref().and_then(project_name),
                     color: s.color.filter(|c| is_color(c)),
                     files: clean_files(&s.files),
@@ -645,13 +721,39 @@ impl Hub {
     /// Registers a connection that has authenticated. The returned lines bring it
     /// up to date: the sessions, then the request still waiting, if any.
     #[cfg(test)]
-    pub fn subscribe(&self, tx: mpsc::Sender<Out>, now: u64, details: bool) -> (u64, Arc<AtomicBool>) {
-        self.subscribe_with(tx, now, Caps { details, ..Caps::default() })
+    pub fn subscribe(
+        &self,
+        tx: mpsc::Sender<Out>,
+        now: u64,
+        details: bool,
+    ) -> (u64, Arc<AtomicBool>) {
+        self.subscribe_with(
+            tx,
+            now,
+            Caps {
+                details,
+                ..Caps::default()
+            },
+        )
     }
 
     /// Like [`subscribe`], for a phone that may also have been offered `answers` and `prefs`.
-    pub fn subscribe_with(&self, tx: mpsc::Sender<Out>, now: u64, caps: Caps) -> (u64, Arc<AtomicBool>) {
-        let Caps { details, answers, prefs, diffs, usage, recap, relay, services } = caps;
+    pub fn subscribe_with(
+        &self,
+        tx: mpsc::Sender<Out>,
+        now: u64,
+        caps: Caps,
+    ) -> (u64, Arc<AtomicBool>) {
+        let Caps {
+            details,
+            answers,
+            prefs,
+            diffs,
+            usage,
+            recap,
+            relay,
+            services,
+        } = caps;
         let mut inner = self.inner.lock().unwrap();
         expire(&mut inner, now);
         let id = inner.next_sub;
@@ -687,7 +789,20 @@ impl Hub {
             }
         }
         let evicted = Arc::new(AtomicBool::new(false));
-        inner.subs.push(Sub { id, tx, evicted: evicted.clone(), details, answers, prefs, diffs, usage, recap, relay, services, diff_asks: Vec::new() });
+        inner.subs.push(Sub {
+            id,
+            tx,
+            evicted: evicted.clone(),
+            details,
+            answers,
+            prefs,
+            diffs,
+            usage,
+            recap,
+            relay,
+            services,
+            diff_asks: Vec::new(),
+        });
         (id, evicted)
     }
 
@@ -698,7 +813,9 @@ impl Hub {
     /// The access key was rotated: phones that negotiated `relay` are told the new one, inside the authenticated
     /// channel, so they follow without scanning again. Returns how many were told.
     pub fn send_relay_access(&self, access: &str) -> usize {
-        let line: Arc<str> = json!({ "type": "relayAccess", "access": access }).to_string().into();
+        let line: Arc<str> = json!({ "type": "relayAccess", "access": access })
+            .to_string()
+            .into();
         let mut told = 0;
         self.inner.lock().unwrap().subs.retain(|s| {
             if !s.relay {
@@ -782,7 +899,11 @@ impl Hub {
                 return true;
             }
             // Nothing left to show: an empty list takes the cards away.
-            let line = after.unwrap_or_else(|| json!({ "type": "services", "services": [] }).to_string().into());
+            let line = after.unwrap_or_else(|| {
+                json!({ "type": "services", "services": [] })
+                    .to_string()
+                    .into()
+            });
             let kept = s.tx.try_send(Out::Line(line)).is_ok();
             if !kept {
                 s.evicted.store(true, Ordering::SeqCst);
@@ -800,7 +921,8 @@ impl Hub {
             return;
         }
         inner.usage = line.clone();
-        let shared: Arc<str> = line.unwrap_or_else(|| json!({ "type": "usage" }).to_string().into());
+        let shared: Arc<str> =
+            line.unwrap_or_else(|| json!({ "type": "usage" }).to_string().into());
         inner.subs.retain(|s| {
             if !s.usage {
                 return true;
@@ -842,7 +964,9 @@ impl Hub {
     pub fn request_diff(&self, sub_id: u64, pill_id: &str, file_id: u64, now: u64) {
         {
             let mut inner = self.inner.lock().unwrap();
-            let Some(sub) = inner.subs.iter_mut().find(|s| s.id == sub_id && s.diffs) else { return };
+            let Some(sub) = inner.subs.iter_mut().find(|s| s.id == sub_id && s.diffs) else {
+                return;
+            };
             sub.diff_asks.retain(|t| now.saturating_sub(*t) < 10_000);
             if sub.diff_asks.len() >= DIFF_ASKS_PER_10S {
                 return;
@@ -857,7 +981,9 @@ impl Hub {
     /// the limits whatever the island sent, in parts that each fit a line.
     pub fn send_diff(&self, sub_id: u64, diff: DiffIn) {
         let mut inner = self.inner.lock().unwrap();
-        let Some(sub) = inner.subs.iter().find(|s| s.id == sub_id && s.diffs) else { return };
+        let Some(sub) = inner.subs.iter().find(|s| s.id == sub_id && s.diffs) else {
+            return;
+        };
         let truncated = diff.lines.len() > MAX_DIFF_LINES;
         let rows: Vec<serde_json::Value> = diff
             .lines
@@ -871,9 +997,19 @@ impl Hub {
                 json!([kind, clip(text, MAX_DIFF_LINE_CHARS)])
             })
             .collect();
-        let parts: Vec<&[serde_json::Value]> = if rows.is_empty() { vec![&[][..]] } else { rows.chunks(PART_LINES).collect() };
+        let parts: Vec<&[serde_json::Value]> = if rows.is_empty() {
+            vec![&[][..]]
+        } else {
+            rows.chunks(PART_LINES).collect()
+        };
         let total = parts.len();
-        let name = clean_files(&[FileIn { name: diff.name.clone(), ..FileIn::default() }]).first().map(|f| f.name.clone()).unwrap_or_default();
+        let name = clean_files(&[FileIn {
+            name: diff.name.clone(),
+            ..FileIn::default()
+        }])
+        .first()
+        .map(|f| f.name.clone())
+        .unwrap_or_default();
         let mut ok = true;
         for (i, part) in parts.iter().enumerate() {
             let line = json!({
@@ -893,7 +1029,9 @@ impl Hub {
     /// What Mochi wears on the computer ("auto" or an outfit, see [`OUTFIT_CHOICES`]); anything else is ignored.
     /// Only phones that have `prefs` hear of it, and a new one at once.
     pub fn publish_outfit(&self, outfit: &str) {
-        let Some(choice) = OUTFIT_CHOICES.iter().find(|c| **c == outfit) else { return };
+        let Some(choice) = OUTFIT_CHOICES.iter().find(|c| **c == outfit) else {
+            return;
+        };
         let mut inner = self.inner.lock().unwrap();
         if inner.outfit == Some(*choice) {
             return;
@@ -932,7 +1070,13 @@ impl Hub {
         if let Some(q) = usable {
             let texts: Vec<&str> = q.questions.iter().map(|i| i.question.as_str()).collect();
             let question = Question {
-                fingerprint: fingerprint(&q.pill_id, &q.session_id, "AskUserQuestion", &texts.join("\n"), &q.request_id),
+                fingerprint: fingerprint(
+                    &q.pill_id,
+                    &q.session_id,
+                    "AskUserQuestion",
+                    &texts.join("\n"),
+                    &q.request_id,
+                ),
                 request_id: q.request_id,
                 pill_id: q.pill_id,
                 items: q.questions,
@@ -952,7 +1096,9 @@ impl Hub {
             let mut inner = self.inner.lock().unwrap();
             let (late, answers) = match &inner.question {
                 Some(q) if constant_eq(q.fingerprint.as_bytes(), fingerprint.as_bytes()) => {
-                    let Some(answers) = build_answers(&q.items, picks) else { return Outcome::Invalid };
+                    let Some(answers) = build_answers(&q.items, picks) else {
+                        return Outcome::Invalid;
+                    };
                     (now.saturating_sub(q.created_at) > APPROVAL_TTL_MS, answers)
                 }
                 _ => return Outcome::NoMatch,
@@ -987,13 +1133,19 @@ fn fits_the_limits(items: &[QuestionItemIn]) -> bool {
         })
 }
 
-fn build_answers(items: &[QuestionItemIn], picks: &[Vec<String>]) -> Option<serde_json::Map<String, serde_json::Value>> {
+fn build_answers(
+    items: &[QuestionItemIn],
+    picks: &[Vec<String>],
+) -> Option<serde_json::Map<String, serde_json::Value>> {
     if picks.len() != items.len() {
         return None;
     }
     let mut out = serde_json::Map::new();
     for (item, chosen) in items.iter().zip(picks) {
-        if chosen.is_empty() || chosen.len() > item.options.len() || (!item.multi_select && chosen.len() != 1) {
+        if chosen.is_empty()
+            || chosen.len() > item.options.len()
+            || (!item.multi_select && chosen.len() != 1)
+        {
             return None;
         }
         for (n, label) in chosen.iter().enumerate() {
@@ -1001,7 +1153,11 @@ fn build_answers(items: &[QuestionItemIn], picks: &[Vec<String>]) -> Option<serd
                 return None;
             }
         }
-        let value = if item.multi_select { json!(chosen) } else { json!(chosen[0]) };
+        let value = if item.multi_select {
+            json!(chosen)
+        } else {
+            json!(chosen[0])
+        };
         out.insert(item.question.clone(), value);
     }
     Some(out)
@@ -1037,12 +1193,20 @@ fn broadcast_to_answers(inner: &mut Inner, line: &str) {
 }
 
 fn expire(inner: &mut Inner, now: u64) {
-    if inner.question.as_ref().is_some_and(|q| now.saturating_sub(q.created_at) > APPROVAL_TTL_MS) {
+    if inner
+        .question
+        .as_ref()
+        .is_some_and(|q| now.saturating_sub(q.created_at) > APPROVAL_TTL_MS)
+    {
         let q = inner.question.take().expect("checked above");
         let line = resolved_line(&q.fingerprint);
         broadcast_to_answers(inner, &line);
     }
-    if inner.approval.as_ref().is_some_and(|a| now.saturating_sub(a.created_at) > APPROVAL_TTL_MS) {
+    if inner
+        .approval
+        .as_ref()
+        .is_some_and(|a| now.saturating_sub(a.created_at) > APPROVAL_TTL_MS)
+    {
         let a = inner.approval.take().expect("checked above");
         let line = resolved_line(&a.fingerprint);
         broadcast(inner, &line);
@@ -1127,10 +1291,13 @@ fn session_line(sessions: &[Session], details: bool, diffs: bool) -> String {
 
 /// Every phone gets the picture it asked for: the v1 line, or the one with details and/or file changes.
 fn broadcast_sessions(inner: &mut Inner) {
-    let mut lines: std::collections::HashMap<(bool, bool), Arc<str>> = std::collections::HashMap::new();
+    let mut lines: std::collections::HashMap<(bool, bool), Arc<str>> =
+        std::collections::HashMap::new();
     let sessions = std::mem::take(&mut inner.sessions);
     for s in &inner.subs {
-        lines.entry((s.details, s.diffs)).or_insert_with(|| session_line(&sessions, s.details, s.diffs).into());
+        lines
+            .entry((s.details, s.diffs))
+            .or_insert_with(|| session_line(&sessions, s.details, s.diffs).into());
     }
     inner.sessions = sessions;
     inner.subs.retain(|s| {
@@ -1148,8 +1315,18 @@ fn clean_files(files: &[FileIn]) -> Vec<FileIn> {
     let kept: Vec<FileIn> = files
         .iter()
         .filter_map(|f| {
-            let last = f.name.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").trim();
-            let name: String = last.chars().filter(|c| !c.is_control()).take(MAX_FILE_NAME_CHARS).collect();
+            let last = f
+                .name
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            let name: String = last
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_FILE_NAME_CHARS)
+                .collect();
             (!name.is_empty()).then(|| FileIn { name, ..f.clone() })
         })
         .collect();
@@ -1158,14 +1335,22 @@ fn clean_files(files: &[FileIn]) -> Vec<FileIn> {
 
 /// The last MAX_STEPS non-empty steps, each cut to MAX_TEXT_CHARS.
 fn clean_steps(steps: &[String]) -> Vec<String> {
-    let kept: Vec<String> = steps.iter().filter(|s| !s.trim().is_empty()).map(|s| clip(s, MAX_TEXT_CHARS)).collect();
+    let kept: Vec<String> = steps
+        .iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| clip(s, MAX_TEXT_CHARS))
+        .collect();
     kept[kept.len().saturating_sub(MAX_STEPS)..].to_vec()
 }
 
 /// Only the last segment of a folder path: never a path, never anything that could hold a user name or
 /// a drive. None when nothing usable is left.
 pub fn project_name(path: &str) -> Option<String> {
-    let last = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("");
+    let last = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
     let clean: String = last.chars().filter(|c| !c.is_control()).collect();
     let clean = clip(clean.trim(), MAX_PROJECT_CHARS);
     (!clean.is_empty() && clean != "." && clean != "..").then_some(clean)
@@ -1200,7 +1385,13 @@ fn clip(s: &str, max: usize) -> String {
 /// joined by U+001F. `input_key` is the island's request id, so two requests for
 /// the same command still have different fingerprints and a late decision for the
 /// first can never answer the second.
-pub fn fingerprint(pill_id: &str, session_id: &str, tool: &str, command: &str, input_key: &str) -> String {
+pub fn fingerprint(
+    pill_id: &str,
+    session_id: &str,
+    tool: &str,
+    command: &str,
+    input_key: &str,
+) -> String {
     let joined = [pill_id, session_id, tool, command, input_key].join("\u{1f}");
     hex(digest::digest(&digest::SHA256, joined.as_bytes()).as_ref())
 }
@@ -1221,13 +1412,19 @@ mod tests {
     use std::sync::Mutex as StdMutex;
 
     #[derive(Default)]
-    struct Recorder(StdMutex<Vec<(String, bool)>>, StdMutex<Vec<(u64, String, u64)>>);
+    struct Recorder(
+        StdMutex<Vec<(String, bool)>>,
+        StdMutex<Vec<(u64, String, u64)>>,
+    );
     impl Host for Recorder {
         fn decide(&self, request_id: &str, allow: bool) {
             self.0.lock().unwrap().push((request_id.to_string(), allow));
         }
         fn get_diff(&self, sub_id: u64, pill_id: &str, file_id: u64) {
-            self.1.lock().unwrap().push((sub_id, pill_id.to_string(), file_id));
+            self.1
+                .lock()
+                .unwrap()
+                .push((sub_id, pill_id.to_string(), file_id));
         }
     }
 
@@ -1247,7 +1444,12 @@ mod tests {
     }
 
     fn session(state: &str) -> SessionIn {
-        SessionIn { pill_id: "integration_claude".into(), agent: "Claude Code".into(), state: state.into(), ..Default::default() }
+        SessionIn {
+            pill_id: "integration_claude".into(),
+            agent: "Claude Code".into(),
+            state: state.into(),
+            ..Default::default()
+        }
     }
 
     fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<serde_json::Value> {
@@ -1261,7 +1463,14 @@ mod tests {
     }
 
     fn fp_of(hub: &Hub) -> String {
-        hub.inner.lock().unwrap().approval.as_ref().unwrap().fingerprint.clone()
+        hub.inner
+            .lock()
+            .unwrap()
+            .approval
+            .as_ref()
+            .unwrap()
+            .fingerprint
+            .clone()
     }
 
     // ── session details (cap `details`) ─────────────────────────────────────────────
@@ -1296,7 +1505,18 @@ mod tests {
         let s = &first_sessions(&mut rx)[0];
         let mut keys: Vec<&str> = s.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["agent", "pillId", "state", "statusText", "stepCount", "stepIndex", "updatedAt"]);
+        assert_eq!(
+            keys,
+            [
+                "agent",
+                "pillId",
+                "state",
+                "statusText",
+                "stepCount",
+                "stepIndex",
+                "updatedAt"
+            ]
+        );
     }
 
     #[test]
@@ -1311,7 +1531,12 @@ mod tests {
         hub.publish(vec![rich("integration_claude")], None, 1_000);
         let p = &first_sessions(&mut plain)[0];
         let r = &first_sessions(&mut rich_rx)[0];
-        assert!(p.get("steps").is_none() && p.get("finalLine").is_none() && p.get("project").is_none() && p.get("color").is_none());
+        assert!(
+            p.get("steps").is_none()
+                && p.get("finalLine").is_none()
+                && p.get("project").is_none()
+                && p.get("color").is_none()
+        );
         assert_eq!(r["steps"], json!(["Read · a.rs", "Edit · a.rs"]));
         assert_eq!(r["finalLine"], "All done");
         assert_eq!(r["project"], "coucou");
@@ -1348,7 +1573,10 @@ mod tests {
     #[test]
     fn only_the_last_twenty_steps_are_kept_each_cut_short_and_empties_dropped() {
         let mut s = rich("a");
-        s.steps = (0..30).map(|i| format!("step {i}")).chain([String::new(), "   ".into(), "x".repeat(500)]).collect();
+        s.steps = (0..30)
+            .map(|i| format!("step {i}"))
+            .chain([String::new(), "   ".into(), "x".repeat(500)])
+            .collect();
         let steps = clean_steps(&s.steps);
         assert_eq!(steps.len(), MAX_STEPS);
         assert_eq!(steps.last().unwrap().chars().count(), MAX_TEXT_CHARS);
@@ -1358,10 +1586,19 @@ mod tests {
 
     #[test]
     fn the_project_is_a_folder_name_never_a_path() {
-        assert_eq!(project_name("/home/me/work/coucou").as_deref(), Some("coucou"));
-        assert_eq!(project_name("/home/me/work/coucou/").as_deref(), Some("coucou"));
+        assert_eq!(
+            project_name("/home/me/work/coucou").as_deref(),
+            Some("coucou")
+        );
+        assert_eq!(
+            project_name("/home/me/work/coucou/").as_deref(),
+            Some("coucou")
+        );
         assert_eq!(project_name("C:\\Users\\me\\proj").as_deref(), Some("proj"));
-        assert_eq!(project_name("C:\\Users\\me\\proj\\").as_deref(), Some("proj"));
+        assert_eq!(
+            project_name("C:\\Users\\me\\proj\\").as_deref(),
+            Some("proj")
+        );
         assert_eq!(project_name("proj").as_deref(), Some("proj"));
         assert_eq!(project_name("/a/b\tc\n").as_deref(), Some("bc"));
         for none in ["", "/", "\\", "..", "/a/..", ".", "   "] {
@@ -1369,7 +1606,11 @@ mod tests {
         }
         let long = project_name(&format!("/x/{}", "é".repeat(200))).unwrap();
         assert_eq!(long.chars().count(), MAX_PROJECT_CHARS);
-        for p in ["/home/me/secret/app", "C:\\Users\\me\\app", "relative/dir/app"] {
+        for p in [
+            "/home/me/secret/app",
+            "C:\\Users\\me\\app",
+            "relative/dir/app",
+        ] {
             let name = project_name(p).unwrap();
             assert!(!name.contains('/') && !name.contains('\\') && name == "app");
         }
@@ -1380,7 +1621,16 @@ mod tests {
         for ok in ["#8AB4F8", "#000000", "#abcdef"] {
             assert!(is_color(ok), "{ok}");
         }
-        for bad in ["", "red", "8AB4F8", "#12", "#GGGGGG", "#12345678", "#8AB4F8;", "url(x)"] {
+        for bad in [
+            "",
+            "red",
+            "8AB4F8",
+            "#12",
+            "#GGGGGG",
+            "#12345678",
+            "#8AB4F8;",
+            "url(x)",
+        ] {
             assert!(!is_color(bad), "{bad}");
         }
         let (hub, _) = hub();
@@ -1395,7 +1645,9 @@ mod tests {
     #[test]
     fn sixteen_sessions_of_full_steps_still_fit_in_one_line() {
         let big = |i: usize| SessionIn {
-            steps: (0..30).map(|n| format!("{n}: {}", "é".repeat(300))).collect(),
+            steps: (0..30)
+                .map(|n| format!("{n}: {}", "é".repeat(300)))
+                .collect(),
             final_line: Some("f".repeat(400)),
             ..rich(&format!("agent_{i}"))
         };
@@ -1404,7 +1656,9 @@ mod tests {
         hub.publish(sessions, None, 1_000);
         let (tx, mut rx) = mpsc::channel(8);
         hub.subscribe(tx, 1_001, true);
-        let Out::Line(line) = rx.try_recv().unwrap() else { panic!() };
+        let Out::Line(line) = rx.try_recv().unwrap() else {
+            panic!()
+        };
         assert!(line.len() <= DETAILS_LINE_BUDGET, "{} bytes", line.len());
         assert!(line.len() < 64 * 1024);
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -1435,11 +1689,21 @@ mod tests {
             let (tx, mut rx) = mpsc::channel(16);
             hub.subscribe(tx, 0, false);
             drain(&mut rx);
-            let command = format!("{}{}", "a".repeat(MAX_COMMAND_CHARS - 1), "é".repeat(len - MAX_COMMAND_CHARS + 1));
+            let command = format!(
+                "{}{}",
+                "a".repeat(MAX_COMMAND_CHARS - 1),
+                "é".repeat(len - MAX_COMMAND_CHARS + 1)
+            );
             hub.publish(vec![], Some(approval("r1", &command)), 1_000);
-            let line = drain(&mut rx).into_iter().find(|l| l["type"] == "approval").expect("the approval is sent");
+            let line = drain(&mut rx)
+                .into_iter()
+                .find(|l| l["type"] == "approval")
+                .expect("the approval is sent");
             assert_eq!(line["truncated"], true, "{len} characters");
-            assert_eq!(line["command"].as_str().unwrap().chars().count(), MAX_COMMAND_CHARS);
+            assert_eq!(
+                line["command"].as_str().unwrap().chars().count(),
+                MAX_COMMAND_CHARS
+            );
             let fp = fp_of(&hub);
             // Allow is refused, whatever the phone says; nothing reaches the agent and the request stays pending.
             assert_eq!(hub.decide(&fp, "allow", 2_000), Outcome::TooLong);
@@ -1459,7 +1723,10 @@ mod tests {
             hub.subscribe(tx, 0, false);
             drain(&mut rx);
             hub.publish(vec![], Some(approval("r1", &"é".repeat(len))), 1_000);
-            let line = drain(&mut rx).into_iter().find(|l| l["type"] == "approval").unwrap();
+            let line = drain(&mut rx)
+                .into_iter()
+                .find(|l| l["type"] == "approval")
+                .unwrap();
             assert_eq!(line["truncated"], false, "{len} characters");
             assert_eq!(hub.decide(&fp_of(&hub), "allow", 2_000), Outcome::Applied);
             assert_eq!(rec.0.lock().unwrap().len(), 1);
@@ -1472,7 +1739,10 @@ mod tests {
         hub.publish(vec![], Some(approval("r1", &"x".repeat(10_000))), 1_000);
         let (tx, mut rx) = mpsc::channel(16);
         hub.subscribe(tx, 1_001, false);
-        let line = drain(&mut rx).into_iter().find(|l| l["type"] == "approval").expect("the pending request is offered");
+        let line = drain(&mut rx)
+            .into_iter()
+            .find(|l| l["type"] == "approval")
+            .expect("the pending request is offered");
         assert_eq!(line["truncated"], true);
     }
 
@@ -1496,7 +1766,10 @@ mod tests {
         let other = fingerprint("integration_claude", "s1", "Bash", "npm test", "r2");
         assert_eq!(hub.decide(&other, "allow", 1_500), Outcome::NoMatch);
         assert_eq!(hub.decide("", "allow", 1_500), Outcome::NoMatch);
-        assert_eq!(hub.decide(&"0".repeat(64), "allow", 1_500), Outcome::NoMatch);
+        assert_eq!(
+            hub.decide(&"0".repeat(64), "allow", 1_500),
+            Outcome::NoMatch
+        );
         assert!(rec.0.lock().unwrap().is_empty());
         // The real one is still pending afterwards.
         assert_eq!(hub.decide(&fp_of(&hub), "deny", 1_600), Outcome::Applied);
@@ -1528,16 +1801,25 @@ mod tests {
         let (hub, rec) = hub();
         hub.publish(vec![], Some(approval("r1", "npm test")), 1_000);
         let fp = fp_of(&hub);
-        assert_eq!(hub.decide(&fp, "allow", 1_000 + APPROVAL_TTL_MS + 1), Outcome::Late);
+        assert_eq!(
+            hub.decide(&fp, "allow", 1_000 + APPROVAL_TTL_MS + 1),
+            Outcome::Late
+        );
         assert!(rec.0.lock().unwrap().is_empty());
-        assert_eq!(hub.decide(&fp, "allow", 1_000 + APPROVAL_TTL_MS + 2), Outcome::NoMatch);
+        assert_eq!(
+            hub.decide(&fp, "allow", 1_000 + APPROVAL_TTL_MS + 2),
+            Outcome::NoMatch
+        );
     }
 
     #[test]
     fn exactly_at_the_limit_is_still_in_time() {
         let (hub, rec) = hub();
         hub.publish(vec![], Some(approval("r1", "npm test")), 1_000);
-        assert_eq!(hub.decide(&fp_of(&hub), "allow", 1_000 + APPROVAL_TTL_MS), Outcome::Applied);
+        assert_eq!(
+            hub.decide(&fp_of(&hub), "allow", 1_000 + APPROVAL_TTL_MS),
+            Outcome::Applied
+        );
         assert_eq!(rec.0.lock().unwrap().len(), 1);
     }
 
@@ -1596,11 +1878,23 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(16);
         hub.subscribe(tx, 2_000, false);
         let lines = drain(&mut rx);
-        assert_eq!(lines.iter().map(|l| l["type"].as_str().unwrap()).collect::<Vec<_>>(), ["sessions", "approval"]);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|l| l["type"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["sessions", "approval"]
+        );
         // A request already past its time is not offered.
         let (tx, mut rx) = mpsc::channel(16);
         hub.subscribe(tx, 1_000 + APPROVAL_TTL_MS + 1, false);
-        assert_eq!(drain(&mut rx).iter().filter(|l| l["type"] == "approval").count(), 0);
+        assert_eq!(
+            drain(&mut rx)
+                .iter()
+                .filter(|l| l["type"] == "approval")
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -1610,14 +1904,21 @@ mod tests {
         hub.subscribe(tx, 0, false);
         drain(&mut rx);
         let many: Vec<SessionIn> = (0..40)
-            .map(|i| SessionIn { pill_id: format!("agent_{i}"), state: "not-a-state".into(), ..Default::default() })
+            .map(|i| SessionIn {
+                pill_id: format!("agent_{i}"),
+                state: "not-a-state".into(),
+                ..Default::default()
+            })
             .chain([SessionIn::default()]) // no pill id: dropped
             .collect();
         hub.publish(many, Some(approval("r1", &"é".repeat(5_000))), 1_000);
         let lines = drain(&mut rx);
         assert_eq!(lines[0]["sessions"].as_array().unwrap().len(), MAX_SESSIONS);
         assert_eq!(lines[0]["sessions"][0]["state"], "idle");
-        assert_eq!(lines[1]["command"].as_str().unwrap().chars().count(), MAX_COMMAND_CHARS);
+        assert_eq!(
+            lines[1]["command"].as_str().unwrap().chars().count(),
+            MAX_COMMAND_CHARS
+        );
     }
 
     #[test]
@@ -1628,7 +1929,14 @@ mod tests {
         assert_eq!(hub.clients(), 1);
         for i in 0..5 {
             hub.publish(vec![session("working")], None, 1_000);
-            hub.publish(vec![SessionIn { status_text: format!("{i}"), ..session("working") }], None, 1_000);
+            hub.publish(
+                vec![SessionIn {
+                    status_text: format!("{i}"),
+                    ..session("working")
+                }],
+                None,
+                1_000,
+            );
         }
         assert_eq!(hub.clients(), 0);
     }
@@ -1640,9 +1948,19 @@ mod tests {
         let (_, evicted) = hub.subscribe(tx, 0, false);
         assert!(!evicted.load(Ordering::SeqCst));
         for i in 0..4 {
-            hub.publish(vec![SessionIn { status_text: format!("{i}"), ..session("working") }], None, 1_000);
+            hub.publish(
+                vec![SessionIn {
+                    status_text: format!("{i}"),
+                    ..session("working")
+                }],
+                None,
+                1_000,
+            );
         }
-        assert!(evicted.load(Ordering::SeqCst), "a dropped phone must be told apart from a healthy one");
+        assert!(
+            evicted.load(Ordering::SeqCst),
+            "a dropped phone must be told apart from a healthy one"
+        );
         // A healthy phone is never marked.
         let (tx, mut rx) = mpsc::channel(16);
         let (_, ok) = hub.subscribe(tx, 0, false);
@@ -1682,7 +2000,10 @@ mod tests {
     impl Host for AnswerRecorder {
         fn decide(&self, _: &str, _: bool) {}
         fn answer(&self, request_id: &str, answers: &serde_json::Map<String, serde_json::Value>) {
-            self.0.lock().unwrap().push((request_id.to_string(), serde_json::Value::Object(answers.clone())));
+            self.0.lock().unwrap().push((
+                request_id.to_string(),
+                serde_json::Value::Object(answers.clone()),
+            ));
         }
     }
 
@@ -1693,7 +2014,16 @@ mod tests {
             pill_id: "integration_claude".into(),
             questions: vec![QuestionItemIn {
                 question: "Which?".into(),
-                options: vec![OptionIn { label: "A".into(), description: String::new() }, OptionIn { label: "B".into(), description: "bee".into() }],
+                options: vec![
+                    OptionIn {
+                        label: "A".into(),
+                        description: String::new(),
+                    },
+                    OptionIn {
+                        label: "B".into(),
+                        description: "bee".into(),
+                    },
+                ],
                 multi_select: false,
             }],
         }
@@ -1703,12 +2033,26 @@ mod tests {
         let rec = Arc::new(AnswerRecorder::default());
         let hub = Hub::new(rec.clone());
         let (tx, rx) = mpsc::channel(16);
-        hub.subscribe_with(tx, 1_000, Caps { answers: true, ..Caps::default() });
+        hub.subscribe_with(
+            tx,
+            1_000,
+            Caps {
+                answers: true,
+                ..Caps::default()
+            },
+        );
         (hub, rec, rx)
     }
 
     fn qfp(hub: &Hub) -> String {
-        hub.inner.lock().unwrap().question.as_ref().unwrap().fingerprint.clone()
+        hub.inner
+            .lock()
+            .unwrap()
+            .question
+            .as_ref()
+            .unwrap()
+            .fingerprint
+            .clone()
     }
 
     #[test]
@@ -1716,7 +2060,10 @@ mod tests {
         let (hub, rec, mut rx) = qhub();
         hub.publish_question(Some(ask("r1")), 1_000);
         let fp = qfp(&hub);
-        assert_eq!(hub.answer(&fp, &[vec!["A".into()]], 1_000 + APPROVAL_TTL_MS + 1), Outcome::Late);
+        assert_eq!(
+            hub.answer(&fp, &[vec!["A".into()]], 1_000 + APPROVAL_TTL_MS + 1),
+            Outcome::Late
+        );
         assert!(rec.0.lock().unwrap().is_empty());
         let lines = drain(&mut rx);
         assert_eq!(lines.last().unwrap()["type"], "approvalResolved");
@@ -1731,11 +2078,21 @@ mod tests {
         hub.publish_question(Some(ask("r2")), 1_002);
         let second = qfp(&hub);
         assert_ne!(first, second);
-        assert_eq!(hub.answer(&first, &[vec!["A".into()]], 1_003), Outcome::NoMatch, "the old one cannot be answered any more");
+        assert_eq!(
+            hub.answer(&first, &[vec!["A".into()]], 1_003),
+            Outcome::NoMatch,
+            "the old one cannot be answered any more"
+        );
         hub.publish_question(None, 1_004);
-        assert_eq!(hub.answer(&second, &[vec!["A".into()]], 1_005), Outcome::NoMatch);
+        assert_eq!(
+            hub.answer(&second, &[vec!["A".into()]], 1_005),
+            Outcome::NoMatch
+        );
         assert!(rec.0.lock().unwrap().is_empty());
-        let types: Vec<String> = drain(&mut rx).iter().map(|l| l["type"].as_str().unwrap().to_string()).collect();
+        let types: Vec<String> = drain(&mut rx)
+            .iter()
+            .map(|l| l["type"].as_str().unwrap().to_string())
+            .collect();
         assert_eq!(types.iter().filter(|t| *t == "question").count(), 2);
         assert_eq!(types.iter().filter(|t| *t == "approvalResolved").count(), 2);
     }
@@ -1747,9 +2104,18 @@ mod tests {
         hub.publish_question(Some(ask("r1")), 1_000);
         assert!(hub.inner.lock().unwrap().approval.is_some());
         let fp = qfp(&hub);
-        assert_eq!(hub.answer(&fp, &[vec!["B".into()]], 1_001), Outcome::Applied);
-        assert!(hub.inner.lock().unwrap().approval.is_some(), "the permission request is untouched");
-        assert_eq!(rec.0.lock().unwrap()[0], ("r1".to_string(), json!({ "Which?": "B" })));
+        assert_eq!(
+            hub.answer(&fp, &[vec!["B".into()]], 1_001),
+            Outcome::Applied
+        );
+        assert!(
+            hub.inner.lock().unwrap().approval.is_some(),
+            "the permission request is untouched"
+        );
+        assert_eq!(
+            rec.0.lock().unwrap()[0],
+            ("r1".to_string(), json!({ "Which?": "B" }))
+        );
     }
 
     #[test]
@@ -1757,7 +2123,14 @@ mod tests {
         let (hub, _rec, _rx) = qhub();
         hub.publish_question(Some(ask("r1")), 1_000);
         let (tx, mut rx) = mpsc::channel(16);
-        hub.subscribe_with(tx, 1_000 + APPROVAL_TTL_MS + 1, Caps { answers: true, ..Caps::default() });
+        hub.subscribe_with(
+            tx,
+            1_000 + APPROVAL_TTL_MS + 1,
+            Caps {
+                answers: true,
+                ..Caps::default()
+            },
+        );
         assert!(drain(&mut rx).iter().all(|l| l["type"] != "question"));
     }
     // ── prefs (the outfit) ──────────────────────────────────────────────────────────
@@ -1767,13 +2140,28 @@ mod tests {
         let (hub, _) = hub();
         hub.publish_outfit("beanie");
         let (tx, mut rx) = mpsc::channel(16);
-        hub.subscribe_with(tx, 1_000, Caps { prefs: true, ..Caps::default() });
+        hub.subscribe_with(
+            tx,
+            1_000,
+            Caps {
+                prefs: true,
+                ..Caps::default()
+            },
+        );
         let first = drain(&mut rx);
-        assert!(first.iter().any(|l| l["type"] == "prefs" && l["outfit"] == "beanie"), "{first:?}");
+        assert!(
+            first
+                .iter()
+                .any(|l| l["type"] == "prefs" && l["outfit"] == "beanie"),
+            "{first:?}"
+        );
         hub.publish_outfit("crown");
         let next = drain(&mut rx);
         assert_eq!(next.len(), 1);
-        assert_eq!(next[0], serde_json::json!({ "type": "prefs", "outfit": "crown" }));
+        assert_eq!(
+            next[0],
+            serde_json::json!({ "type": "prefs", "outfit": "crown" })
+        );
         hub.publish_outfit("crown"); // the same again: nothing new
         assert!(drain(&mut rx).is_empty());
     }
@@ -1783,7 +2171,15 @@ mod tests {
         let (hub, _) = hub();
         hub.publish_outfit("scarf");
         let (tx, mut rx) = mpsc::channel(16);
-        hub.subscribe_with(tx, 1_000, Caps { details: true, answers: true, ..Caps::default() });
+        hub.subscribe_with(
+            tx,
+            1_000,
+            Caps {
+                details: true,
+                answers: true,
+                ..Caps::default()
+            },
+        );
         hub.publish_outfit("bow");
         assert!(drain(&mut rx).iter().all(|l| l["type"] != "prefs"));
     }
@@ -1792,7 +2188,14 @@ mod tests {
     fn only_the_known_wardrobe_values_are_sent() {
         let (hub, _) = hub();
         let (tx, mut rx) = mpsc::channel(16);
-        hub.subscribe_with(tx, 1_000, Caps { prefs: true, ..Caps::default() });
+        hub.subscribe_with(
+            tx,
+            1_000,
+            Caps {
+                prefs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         for bad in ["", "topHat", "Beanie", "beanie ", "../../etc", "auto\nauto"] {
             hub.publish_outfit(bad);
@@ -1807,18 +2210,33 @@ mod tests {
     #[test]
     fn the_outfit_list_is_the_one_of_the_island() {
         let ts = include_str!("../../../src/mochi/wardrobe.ts");
-        let body = ts.split("export const OUTFIT_SELECTIONS = [").nth(1).unwrap().split("] as const").next().unwrap();
+        let body = ts
+            .split("export const OUTFIT_SELECTIONS = [")
+            .nth(1)
+            .unwrap()
+            .split("] as const")
+            .next()
+            .unwrap();
         let ids: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
         assert_eq!(ids, OUTFIT_CHOICES.to_vec());
     }
     // ── file changes (cap `diffs`) ──────────────────────────────────────────────────
 
     fn with_files(files: Vec<FileIn>) -> SessionIn {
-        SessionIn { files, ..session("working") }
+        SessionIn {
+            files,
+            ..session("working")
+        }
     }
 
     fn file(id: u64, name: &str) -> FileIn {
-        FileIn { id, name: name.into(), added: 2, removed: 1, ..FileIn::default() }
+        FileIn {
+            id,
+            name: name.into(),
+            added: 2,
+            removed: 1,
+            ..FileIn::default()
+        }
     }
 
     fn sub_with(hub: &Hub, caps: Caps) -> (u64, mpsc::Receiver<Out>) {
@@ -1830,42 +2248,103 @@ mod tests {
     #[test]
     fn only_phones_that_negotiated_relay_hear_of_a_new_access_key() {
         let (hub, _) = hub();
-        let (_, mut with) = sub_with(&hub, Caps { relay: true, ..Caps::default() });
+        let (_, mut with) = sub_with(
+            &hub,
+            Caps {
+                relay: true,
+                ..Caps::default()
+            },
+        );
         let (_, mut without) = sub_with(&hub, Caps::default());
         drain(&mut with);
         drain(&mut without);
         let access = "C".repeat(43);
         assert_eq!(hub.send_relay_access(&access), 1);
         let told = drain(&mut with);
-        assert_eq!(told, vec![serde_json::json!({ "type": "relayAccess", "access": access })]);
-        assert!(drain(&mut without).is_empty(), "a phone that did not ask is never sent it");
+        assert_eq!(
+            told,
+            vec![serde_json::json!({ "type": "relayAccess", "access": access })]
+        );
+        assert!(
+            drain(&mut without).is_empty(),
+            "a phone that did not ask is never sent it"
+        );
     }
 
     #[test]
     fn the_list_of_files_goes_to_a_phone_with_diffs_and_to_nobody_else() {
         let (hub, _) = hub();
         let (_, mut plain) = sub_with(&hub, Caps::default());
-        let (_, mut details) = sub_with(&hub, Caps { details: true, ..Caps::default() });
-        let (_, mut diffs) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (_, mut details) = sub_with(
+            &hub,
+            Caps {
+                details: true,
+                ..Caps::default()
+            },
+        );
+        let (_, mut diffs) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut plain);
         drain(&mut details);
         drain(&mut diffs);
-        hub.publish(vec![with_files(vec![file(3, "/home/me/private/proj/src/app.ts"), FileIn { too_large: true, is_new: true, ..file(4, "C:\\Users\\me\\notes.md") }])], None, 1_000);
+        hub.publish(
+            vec![with_files(vec![
+                file(3, "/home/me/private/proj/src/app.ts"),
+                FileIn {
+                    too_large: true,
+                    is_new: true,
+                    ..file(4, "C:\\Users\\me\\notes.md")
+                },
+            ])],
+            None,
+            1_000,
+        );
         let p = &drain(&mut plain)[0]["sessions"][0];
         assert!(p.get("files").is_none(), "{p}");
         assert!(drain(&mut details)[0]["sessions"][0].get("files").is_none());
         let d = &drain(&mut diffs)[0]["sessions"][0];
-        assert_eq!(d["files"][0], serde_json::json!({ "id": 3, "name": "app.ts", "added": 2, "removed": 1 }));
-        assert_eq!(d["files"][1], serde_json::json!({ "id": 4, "name": "notes.md", "added": 2, "removed": 1, "tooLarge": true, "isNew": true }));
-        assert!(d.get("steps").is_none(), "diffs alone brings no details: {d}");
-        assert!(!d.to_string().contains("private") && !d.to_string().contains("Users"), "never a path: {d}");
+        assert_eq!(
+            d["files"][0],
+            serde_json::json!({ "id": 3, "name": "app.ts", "added": 2, "removed": 1 })
+        );
+        assert_eq!(
+            d["files"][1],
+            serde_json::json!({ "id": 4, "name": "notes.md", "added": 2, "removed": 1, "tooLarge": true, "isNew": true })
+        );
+        assert!(
+            d.get("steps").is_none(),
+            "diffs alone brings no details: {d}"
+        );
+        assert!(
+            !d.to_string().contains("private") && !d.to_string().contains("Users"),
+            "never a path: {d}"
+        );
     }
 
     #[test]
     fn a_phone_with_both_gets_details_and_files_and_a_new_one_is_brought_up_to_date() {
         let (hub, _) = hub();
-        hub.publish(vec![SessionIn { steps: vec!["Edit · a.rs".into()], ..with_files(vec![file(1, "a.rs")]) }], None, 1_000);
-        let (_, mut rx) = sub_with(&hub, Caps { details: true, diffs: true, ..Caps::default() });
+        hub.publish(
+            vec![SessionIn {
+                steps: vec!["Edit · a.rs".into()],
+                ..with_files(vec![file(1, "a.rs")])
+            }],
+            None,
+            1_000,
+        );
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                details: true,
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         let first = &drain(&mut rx)[0]["sessions"][0];
         assert_eq!(first["files"][0]["name"], "a.rs");
         assert_eq!(first["steps"][0], "Edit · a.rs");
@@ -1874,39 +2353,89 @@ mod tests {
     #[test]
     fn at_most_twenty_files_each_with_a_cut_name() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
-        let many: Vec<FileIn> = (0..30).map(|i| file(i, &format!("{}{i}.rs", "n".repeat(200)))).collect();
+        let many: Vec<FileIn> = (0..30)
+            .map(|i| file(i, &format!("{}{i}.rs", "n".repeat(200))))
+            .collect();
         hub.publish(vec![with_files(many)], None, 1_000);
-        let files = drain(&mut rx)[0]["sessions"][0]["files"].as_array().unwrap().clone();
+        let files = drain(&mut rx)[0]["sessions"][0]["files"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert_eq!(files.len(), MAX_FILES);
         assert_eq!(files[0]["id"], 10, "the newest ones are kept");
-        assert!(files.iter().all(|f| f["name"].as_str().unwrap().chars().count() <= 80));
+        assert!(files
+            .iter()
+            .all(|f| f["name"].as_str().unwrap().chars().count() <= 80));
     }
 
     #[test]
     fn a_change_in_the_files_alone_is_sent() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         hub.publish(vec![with_files(vec![file(1, "a.rs")])], None, 1_000);
         drain(&mut rx);
-        hub.publish(vec![with_files(vec![file(1, "a.rs"), file(2, "b.rs")])], None, 1_001);
+        hub.publish(
+            vec![with_files(vec![file(1, "a.rs"), file(2, "b.rs")])],
+            None,
+            1_001,
+        );
         assert_eq!(drain(&mut rx).len(), 1);
     }
 
     fn lines(n: usize) -> Vec<(String, String)> {
-        (0..n).map(|i| ((if i % 2 == 0 { "+" } else { "-" }).to_string(), format!("line {i}"))).collect()
+        (0..n)
+            .map(|i| {
+                (
+                    (if i % 2 == 0 { "+" } else { "-" }).to_string(),
+                    format!("line {i}"),
+                )
+            })
+            .collect()
     }
 
     fn diff_in(rows: Vec<(String, String)>) -> DiffIn {
-        DiffIn { pill_id: "integration_claude".into(), file_id: 3, name: "/x/y/app.ts".into(), added: 5, removed: 4, lines: rows, ..DiffIn::default() }
+        DiffIn {
+            pill_id: "integration_claude".into(),
+            file_id: 3,
+            name: "/x/y/app.ts".into(),
+            added: 5,
+            removed: 4,
+            lines: rows,
+            ..DiffIn::default()
+        }
     }
 
     #[test]
     fn a_diff_goes_to_the_phone_that_asked_cut_to_the_limits_in_parts() {
         let (hub, _) = hub();
-        let (id, mut rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
-        let (_, mut other) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (id, mut rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
+        let (_, mut other) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         drain(&mut other);
         let mut rows = lines(250);
@@ -1916,35 +2445,71 @@ mod tests {
         let parts = drain(&mut rx);
         assert!(drain(&mut other).is_empty(), "only the phone that asked");
         assert_eq!(parts.len(), 2);
-        assert_eq!((parts[0]["part"].as_u64(), parts[0]["parts"].as_u64()), (Some(0), Some(2)));
+        assert_eq!(
+            (parts[0]["part"].as_u64(), parts[0]["parts"].as_u64()),
+            (Some(0), Some(2))
+        );
         assert_eq!(parts[0]["lines"].as_array().unwrap().len(), 100);
-        assert_eq!(parts[1]["lines"].as_array().unwrap().len(), 100, "200 lines at most");
+        assert_eq!(
+            parts[1]["lines"].as_array().unwrap().len(),
+            100,
+            "200 lines at most"
+        );
         assert_eq!(parts[0]["truncated"], true);
         assert_eq!(parts[0]["name"], "app.ts");
-        assert_eq!(parts[0]["lines"][0][1].as_str().unwrap().chars().count(), 400);
-        assert_eq!(parts[0]["lines"][1][0], " ", "an unknown kind is a context line");
+        assert_eq!(
+            parts[0]["lines"][0][1].as_str().unwrap().chars().count(),
+            400
+        );
+        assert_eq!(
+            parts[0]["lines"][1][0], " ",
+            "an unknown kind is a context line"
+        );
         assert!(parts.iter().all(|p| p.to_string().len() < 60 * 1024));
     }
 
     #[test]
     fn a_small_diff_is_one_part_and_an_empty_one_still_answers() {
         let (hub, _) = hub();
-        let (id, mut rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (id, mut rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         hub.send_diff(id, diff_in(lines(3)));
         let one = drain(&mut rx);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0]["truncated"], false);
-        hub.send_diff(id, DiffIn { gone: true, ..diff_in(vec![]) });
+        hub.send_diff(
+            id,
+            DiffIn {
+                gone: true,
+                ..diff_in(vec![])
+            },
+        );
         let gone = drain(&mut rx);
         assert_eq!(gone.len(), 1);
-        assert_eq!((gone[0]["gone"].clone(), gone[0]["parts"].clone()), (serde_json::json!(true), serde_json::json!(1)));
+        assert_eq!(
+            (gone[0]["gone"].clone(), gone[0]["parts"].clone()),
+            (serde_json::json!(true), serde_json::json!(1))
+        );
     }
 
     #[test]
     fn a_phone_without_diffs_is_never_sent_one_and_cannot_ask() {
         let (hub, host) = hub();
-        let (id, mut rx) = sub_with(&hub, Caps { details: true, answers: true, prefs: true, ..Caps::default() });
+        let (id, mut rx) = sub_with(
+            &hub,
+            Caps {
+                details: true,
+                answers: true,
+                prefs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         hub.request_diff(id, "integration_claude", 3, 1_000);
         assert!(host.1.lock().unwrap().is_empty());
@@ -1955,12 +2520,21 @@ mod tests {
     #[test]
     fn a_request_reaches_the_island_with_the_connection_and_is_rate_limited() {
         let (hub, host) = hub();
-        let (id, _rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (id, _rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         for _ in 0..30 {
             hub.request_diff(id, "integration_claude", 3, 5_000);
         }
         assert_eq!(host.1.lock().unwrap().len(), DIFF_ASKS_PER_10S);
-        assert_eq!(host.1.lock().unwrap()[0], (id, "integration_claude".to_string(), 3));
+        assert_eq!(
+            host.1.lock().unwrap()[0],
+            (id, "integration_claude".to_string(), 3)
+        );
         hub.request_diff(id, "integration_claude", 3, 16_000); // ten seconds later: asking is allowed again
         assert_eq!(host.1.lock().unwrap().len(), DIFF_ASKS_PER_10S + 1);
     }
@@ -1968,7 +2542,13 @@ mod tests {
     #[test]
     fn an_answer_for_a_phone_that_left_goes_nowhere() {
         let (hub, _) = hub();
-        let (id, rx) = sub_with(&hub, Caps { diffs: true, ..Caps::default() });
+        let (id, rx) = sub_with(
+            &hub,
+            Caps {
+                diffs: true,
+                ..Caps::default()
+            },
+        );
         hub.unsubscribe(id);
         drop(rx);
         hub.send_diff(id, diff_in(lines(3))); // must not panic
@@ -1976,42 +2556,87 @@ mod tests {
     // ── plan usage (cap `usage`) ────────────────────────────────────────────────────
 
     fn win(pct: f64, at: u64) -> Option<WindowIn> {
-        Some(WindowIn { used_pct: pct, resets_at: at })
+        Some(WindowIn {
+            used_pct: pct,
+            resets_at: at,
+        })
     }
 
     fn usage_in() -> UsageIn {
         UsageIn {
-            claude: Some(PlanIn { five_hour: win(42.4, 1_900_000_000_000), seven_day: win(7.0, 1_900_500_000_000), updated_at: 5, ..PlanIn::default() }),
-            codex: Some(PlanIn { seven_day: win(99.6, 1_900_500_000_000), reset_credits: Some(2), plan_type: Some("plus\n<b>".into()), ..PlanIn::default() }),
+            claude: Some(PlanIn {
+                five_hour: win(42.4, 1_900_000_000_000),
+                seven_day: win(7.0, 1_900_500_000_000),
+                updated_at: 5,
+                ..PlanIn::default()
+            }),
+            codex: Some(PlanIn {
+                seven_day: win(99.6, 1_900_500_000_000),
+                reset_credits: Some(2),
+                plan_type: Some("plus\n<b>".into()),
+                ..PlanIn::default()
+            }),
         }
     }
 
     #[test]
     fn a_phone_with_usage_gets_rounded_percentages_and_only_those() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { usage: true, ..Caps::default() });
-        let (_, mut other) = sub_with(&hub, Caps { details: true, diffs: true, answers: true, prefs: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                usage: true,
+                ..Caps::default()
+            },
+        );
+        let (_, mut other) = sub_with(
+            &hub,
+            Caps {
+                details: true,
+                diffs: true,
+                answers: true,
+                prefs: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         drain(&mut other);
         hub.publish_usage(usage_in());
         let u = drain(&mut rx);
         assert_eq!(u.len(), 1);
         assert_eq!(u[0]["type"], "usage");
-        assert_eq!(u[0]["claude"]["fiveHour"], serde_json::json!({ "pct": 42, "resetsAt": 1_900_000_000_000u64 }));
+        assert_eq!(
+            u[0]["claude"]["fiveHour"],
+            serde_json::json!({ "pct": 42, "resetsAt": 1_900_000_000_000u64 })
+        );
         assert_eq!(u[0]["claude"]["updatedAt"], 5);
         assert_eq!(u[0]["codex"]["sevenDay"]["pct"], 100);
         assert!(u[0]["codex"].get("fiveHour").is_none());
         assert_eq!(u[0]["codex"]["resetCredits"], 2);
-        assert_eq!(u[0]["codex"]["plan"], "plusb", "only letters, digits, spaces and dashes");
-        assert!(drain(&mut other).is_empty(), "a phone without usage never hears of it");
+        assert_eq!(
+            u[0]["codex"]["plan"], "plusb",
+            "only letters, digits, spaces and dashes"
+        );
+        assert!(
+            drain(&mut other).is_empty(),
+            "a phone without usage never hears of it"
+        );
     }
 
     #[test]
     fn a_new_phone_is_brought_up_to_date_and_a_repeat_is_not_sent() {
         let (hub, _) = hub();
         hub.publish_usage(usage_in());
-        let (_, mut rx) = sub_with(&hub, Caps { usage: true, ..Caps::default() });
-        assert!(drain(&mut rx).iter().any(|l| l["type"] == "usage" && l["claude"].is_object()));
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                usage: true,
+                ..Caps::default()
+            },
+        );
+        assert!(drain(&mut rx)
+            .iter()
+            .any(|l| l["type"] == "usage" && l["claude"].is_object()));
         hub.publish_usage(usage_in());
         assert!(drain(&mut rx).is_empty());
     }
@@ -2019,23 +2644,68 @@ mod tests {
     #[test]
     fn nothing_known_clears_it_and_junk_numbers_are_left_out() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { usage: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                usage: true,
+                ..Caps::default()
+            },
+        );
         hub.publish_usage(usage_in());
         drain(&mut rx);
         hub.publish_usage(UsageIn::default());
         let cleared = drain(&mut rx);
         assert_eq!(cleared, vec![serde_json::json!({ "type": "usage" })]);
-        let junk = UsageIn { claude: Some(PlanIn { five_hour: win(f64::NAN, 5), seven_day: win(10.0, 0), ..PlanIn::default() }), codex: None };
+        let junk = UsageIn {
+            claude: Some(PlanIn {
+                five_hour: win(f64::NAN, 5),
+                seven_day: win(10.0, 0),
+                ..PlanIn::default()
+            }),
+            codex: None,
+        };
         hub.publish_usage(junk);
-        assert!(drain(&mut rx).is_empty(), "nothing usable: still cleared, nothing new to say");
-        hub.publish_usage(UsageIn { claude: Some(PlanIn { five_hour: win(-20.0, 7), ..PlanIn::default() }), codex: None });
+        assert!(
+            drain(&mut rx).is_empty(),
+            "nothing usable: still cleared, nothing new to say"
+        );
+        hub.publish_usage(UsageIn {
+            claude: Some(PlanIn {
+                five_hour: win(-20.0, 7),
+                ..PlanIn::default()
+            }),
+            codex: None,
+        });
         assert_eq!(drain(&mut rx)[0]["claude"]["fiveHour"]["pct"], 0);
-        let (_, mut late) = sub_with(&hub, Caps { usage: true, ..Caps::default() });
-        assert!(drain(&mut late).iter().any(|l| l["claude"]["fiveHour"]["pct"] == 0), "a new phone is told what there is");
+        let (_, mut late) = sub_with(
+            &hub,
+            Caps {
+                usage: true,
+                ..Caps::default()
+            },
+        );
+        assert!(
+            drain(&mut late)
+                .iter()
+                .any(|l| l["claude"]["fiveHour"]["pct"] == 0),
+            "a new phone is told what there is"
+        );
         hub.publish_usage(UsageIn::default());
-        assert_eq!(drain(&mut late), vec![serde_json::json!({ "type": "usage" })]);
-        let (_, mut after) = sub_with(&hub, Caps { usage: true, ..Caps::default() });
-        assert!(drain(&mut after).iter().all(|l| l["type"] != "usage"), "after a clear a new phone is told nothing");
+        assert_eq!(
+            drain(&mut late),
+            vec![serde_json::json!({ "type": "usage" })]
+        );
+        let (_, mut after) = sub_with(
+            &hub,
+            Caps {
+                usage: true,
+                ..Caps::default()
+            },
+        );
+        assert!(
+            drain(&mut after).iter().all(|l| l["type"] != "usage"),
+            "after a clear a new phone is told nothing"
+        );
     }
     // ── weekly recap (cap `recap`) ──────────────────────────────────────────────────
 
@@ -2058,8 +2728,24 @@ mod tests {
     #[test]
     fn a_phone_with_recap_gets_counts_and_no_project() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
-        let (_, mut other) = sub_with(&hub, Caps { details: true, diffs: true, answers: true, prefs: true, usage: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
+        let (_, mut other) = sub_with(
+            &hub,
+            Caps {
+                details: true,
+                diffs: true,
+                answers: true,
+                prefs: true,
+                usage: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         drain(&mut other);
         hub.publish_recap(recap_in());
@@ -2073,32 +2759,84 @@ mod tests {
             }),
             "counts and the busiest agent's name, nothing else"
         );
-        assert!(drain(&mut other).is_empty(), "a phone without recap never hears of it");
+        assert!(
+            drain(&mut other).is_empty(),
+            "a phone without recap never hears of it"
+        );
     }
 
     #[test]
     fn the_project_goes_only_to_a_phone_that_also_has_details_and_only_as_a_folder_name() {
         let (hub, _) = hub();
-        let (_, mut plain) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
-        let (_, mut detailed) = sub_with(&hub, Caps { recap: true, details: true, ..Caps::default() });
+        let (_, mut plain) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
+        let (_, mut detailed) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                details: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut plain);
         drain(&mut detailed);
         hub.publish_recap(recap_in());
         assert!(drain(&mut plain)[0].get("project").is_none());
-        assert_eq!(drain(&mut detailed)[0]["project"], "coucou", "the folder, never the path");
+        assert_eq!(
+            drain(&mut detailed)[0]["project"],
+            "coucou",
+            "the folder, never the path"
+        );
         // A phone arriving later is told the form it may have.
-        let (_, mut late) = sub_with(&hub, Caps { recap: true, details: true, ..Caps::default() });
-        assert_eq!(drain(&mut late).iter().find(|l| l["type"] == "recap").unwrap()["project"], "coucou");
-        let (_, mut late_plain) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
-        assert!(drain(&mut late_plain).iter().find(|l| l["type"] == "recap").unwrap().get("project").is_none());
+        let (_, mut late) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                details: true,
+                ..Caps::default()
+            },
+        );
+        assert_eq!(
+            drain(&mut late)
+                .iter()
+                .find(|l| l["type"] == "recap")
+                .unwrap()["project"],
+            "coucou"
+        );
+        let (_, mut late_plain) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
+        assert!(drain(&mut late_plain)
+            .iter()
+            .find(|l| l["type"] == "recap")
+            .unwrap()
+            .get("project")
+            .is_none());
     }
 
     #[test]
     fn a_new_phone_gets_the_week_and_a_repeat_is_not_sent() {
         let (hub, _) = hub();
         hub.publish_recap(recap_in());
-        let (_, mut rx) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
-        assert!(drain(&mut rx).iter().any(|l| l["type"] == "recap" && l["sessions"] == 12));
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
+        assert!(drain(&mut rx)
+            .iter()
+            .any(|l| l["type"] == "recap" && l["sessions"] == 12));
         hub.publish_recap(recap_in());
         assert!(drain(&mut rx).is_empty());
         let mut next = recap_in();
@@ -2110,9 +2848,22 @@ mod tests {
     #[test]
     fn numbers_are_clamped_and_a_week_with_nothing_or_no_date_clears_it() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
-        let wild = RecapIn { minutes: 1e12, sessions: 1e12, files: f64::NAN, lines_added: -5.0, lines_removed: f64::INFINITY, ..recap_in() };
+        let wild = RecapIn {
+            minutes: 1e12,
+            sessions: 1e12,
+            files: f64::NAN,
+            lines_added: -5.0,
+            lines_removed: f64::INFINITY,
+            ..recap_in()
+        };
         hub.publish_recap(wild);
         let r = &drain(&mut rx)[0];
         assert_eq!(r["minutes"], 10_080);
@@ -2121,38 +2872,98 @@ mod tests {
         assert_eq!(r["added"], 0);
         assert_eq!(r["removed"], 0);
         // No session this week: the phone is told there is nothing.
-        hub.publish_recap(RecapIn { sessions: 0.0, ..recap_in() });
+        hub.publish_recap(RecapIn {
+            sessions: 0.0,
+            ..recap_in()
+        });
         assert_eq!(drain(&mut rx), vec![serde_json::json!({ "type": "recap" })]);
         // Not a date: nothing is sent, because nothing is still nothing.
-        for bad in ["", "2026-13-01", "2026-10-32", "2026/10/05", "2026-10-5", "<script>1", "2026-10-05\n"] {
-            hub.publish_recap(RecapIn { week: bad.into(), ..recap_in() });
+        for bad in [
+            "",
+            "2026-13-01",
+            "2026-10-32",
+            "2026/10/05",
+            "2026-10-5",
+            "<script>1",
+            "2026-10-05\n",
+        ] {
+            hub.publish_recap(RecapIn {
+                week: bad.into(),
+                ..recap_in()
+            });
             assert!(drain(&mut rx).is_empty(), "{bad:?}");
         }
-        let (_, mut after) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
-        assert!(drain(&mut after).iter().all(|l| l["type"] != "recap"), "after a clear a new phone is told nothing");
+        let (_, mut after) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
+        assert!(
+            drain(&mut after).iter().all(|l| l["type"] != "recap"),
+            "after a clear a new phone is told nothing"
+        );
     }
 
     #[test]
     fn the_agent_name_is_short_and_plain_and_may_be_left_out() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { recap: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
-        hub.publish_recap(RecapIn { top_agent: Some("A very long agent name that goes on and on".into()), ..recap_in() });
-        assert_eq!(drain(&mut rx)[0]["topAgent"].as_str().unwrap().chars().count(), 24);
-        hub.publish_recap(RecapIn { top_agent: Some("\n\t<>".into()), ..recap_in() });
+        hub.publish_recap(RecapIn {
+            top_agent: Some("A very long agent name that goes on and on".into()),
+            ..recap_in()
+        });
+        assert_eq!(
+            drain(&mut rx)[0]["topAgent"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            24
+        );
+        hub.publish_recap(RecapIn {
+            top_agent: Some("\n\t<>".into()),
+            ..recap_in()
+        });
         assert!(drain(&mut rx)[0].get("topAgent").is_none());
     }
 
     #[test]
     fn nothing_but_counts_names_and_a_date_ever_leaves() {
         let (hub, _) = hub();
-        let (_, mut rx) = sub_with(&hub, Caps { recap: true, details: true, ..Caps::default() });
+        let (_, mut rx) = sub_with(
+            &hub,
+            Caps {
+                recap: true,
+                details: true,
+                ..Caps::default()
+            },
+        );
         drain(&mut rx);
         hub.publish_recap(recap_in());
         let line = drain(&mut rx).remove(0);
-        let mut keys: Vec<&str> = line.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut keys: Vec<&str> = line
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["added", "allowed", "commands", "denied", "files", "minutes", "project", "removed", "sessions", "topAgent", "type", "week"]);
+        assert_eq!(
+            keys,
+            [
+                "added", "allowed", "commands", "denied", "files", "minutes", "project", "removed",
+                "sessions", "topAgent", "type", "week"
+            ]
+        );
     }
 
     // ── service cards (cap `services`) ──────────────────────────────────────────────
@@ -2163,12 +2974,21 @@ mod tests {
             title: id.trim_start_matches("integration_").into(),
             headline: headline.into(),
             reason: None,
-            items: items.iter().map(|(l, d)| ServiceItemIn { label: (*l).into(), detail: (*d).into() }).collect(),
+            items: items
+                .iter()
+                .map(|(l, d)| ServiceItemIn {
+                    label: (*l).into(),
+                    detail: (*d).into(),
+                })
+                .collect(),
         }
     }
 
     fn allowed(ids: &[&str]) -> Caps {
-        Caps { services: ids.iter().map(|s| s.to_string()).collect(), ..Caps::default() }
+        Caps {
+            services: ids.iter().map(|s| s.to_string()).collect(),
+            ..Caps::default()
+        }
     }
 
     #[test]
@@ -2178,7 +2998,10 @@ mod tests {
         let (_, mut none) = sub_with(&hub, Caps::default());
         drain(&mut rx);
         drain(&mut none);
-        hub.publish_services(vec![card("integration_stripe", "12.50 EUR", &[("Payment", "+9.00")]), card("integration_notion", "3 pages", &[("Secret plan", "1h")])]);
+        hub.publish_services(vec![
+            card("integration_stripe", "12.50 EUR", &[("Payment", "+9.00")]),
+            card("integration_notion", "3 pages", &[("Secret plan", "1h")]),
+        ]);
         let got = drain(&mut rx);
         assert_eq!(got.len(), 1);
         let list = got[0]["services"].as_array().unwrap();
@@ -2191,13 +3014,22 @@ mod tests {
     #[test]
     fn a_new_phone_is_brought_up_to_date_and_a_change_elsewhere_is_not_sent_to_it() {
         let (hub, _) = hub();
-        hub.publish_services(vec![card("integration_stripe", "1", &[]), card("integration_github", "2 stars", &[])]);
+        hub.publish_services(vec![
+            card("integration_stripe", "1", &[]),
+            card("integration_github", "2 stars", &[]),
+        ]);
         let (_, mut rx) = sub_with(&hub, allowed(&["integration_stripe"]));
         assert!(drain(&mut rx).iter().any(|l| l["type"] == "services"));
         // GitHub changes; this phone only has Stripe: it hears nothing.
-        hub.publish_services(vec![card("integration_stripe", "1", &[]), card("integration_github", "3 stars", &[])]);
+        hub.publish_services(vec![
+            card("integration_stripe", "1", &[]),
+            card("integration_github", "3 stars", &[]),
+        ]);
         assert!(drain(&mut rx).is_empty());
-        hub.publish_services(vec![card("integration_stripe", "2", &[]), card("integration_github", "3 stars", &[])]);
+        hub.publish_services(vec![
+            card("integration_stripe", "2", &[]),
+            card("integration_github", "3 stars", &[]),
+        ]);
         assert_eq!(drain(&mut rx).len(), 1);
     }
 
@@ -2208,7 +3040,10 @@ mod tests {
         hub.publish_services(vec![card("integration_stripe", "1", &[])]);
         drain(&mut rx);
         hub.publish_services(vec![]);
-        assert_eq!(drain(&mut rx), vec![serde_json::json!({ "type": "services", "services": [] })]);
+        assert_eq!(
+            drain(&mut rx),
+            vec![serde_json::json!({ "type": "services", "services": [] })]
+        );
     }
 
     #[test]
@@ -2219,15 +3054,37 @@ mod tests {
         let long = "x".repeat(300);
         hub.publish_services(vec![
             card("integration_evil", "no", &[]),
-            ServiceIn { reason: Some(format!("a\nb {long}")), ..card("integration_stripe", &format!("{long}\n"), &[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("", "empty label")]) },
+            ServiceIn {
+                reason: Some(format!("a\nb {long}")),
+                ..card(
+                    "integration_stripe",
+                    &format!("{long}\n"),
+                    &[
+                        ("a", "1"),
+                        ("b", "2"),
+                        ("c", "3"),
+                        ("d", "4"),
+                        ("", "empty label"),
+                    ],
+                )
+            },
             card("integration_stripe", "a duplicate", &[]),
         ]);
         let v = &drain(&mut rx)[0]["services"][0];
         assert_eq!(v["headline"].as_str().unwrap().chars().count(), 40);
-        assert!(v["reason"].as_str().unwrap().chars().count() <= 80 && !v["reason"].as_str().unwrap().contains('\n'));
+        assert!(
+            v["reason"].as_str().unwrap().chars().count() <= 80
+                && !v["reason"].as_str().unwrap().contains('\n')
+        );
         assert_eq!(v["items"].as_array().unwrap().len(), 3);
         assert_eq!(drain(&mut rx).len(), 0);
-        assert!(!hub.inner.lock().unwrap().services.iter().any(|s| s.id == "integration_evil"));
+        assert!(!hub
+            .inner
+            .lock()
+            .unwrap()
+            .services
+            .iter()
+            .any(|s| s.id == "integration_evil"));
     }
 
     #[test]

@@ -2,13 +2,21 @@
 // name. Pure: no DOM, no Tauri; tests/phone-recap.test.mjs runs it as it is. The week is the same one the recap card on the island shows.
 
 import type { PhoneLinkRecap } from "../core/bridge";
-import { dayKey, previousWeekStart, summarize, type RecapHistory } from "./summary";
+import {
+  dayKey,
+  previousWeekStart,
+  summarize,
+  type RecapHistory,
+} from "./summary";
 
 /**
  * Last week's numbers for the phone, or null when the week had no session (the phone then shows no recap). `hideProjects` (the recap's own
  * privacy choice) keeps the project out; Rust adds it for a phone only if that phone may see session details.
  */
-export function recapForPhone(history: RecapHistory | null | undefined, now: Date): PhoneLinkRecap | null {
+export function recapForPhone(
+  history: RecapHistory | null | undefined,
+  now: Date,
+): PhoneLinkRecap | null {
   if (!history) return null;
   const start = previousWeekStart(now);
   const week = summarize(history, start);
@@ -25,7 +33,8 @@ export function recapForPhone(history: RecapHistory | null | undefined, now: Dat
     denied: week.permissionsDenied,
   };
   if (week.topAgent) recap.topAgent = week.topAgent;
-  if (week.topProject && !history.prefs?.hideProjects) recap.topProject = week.topProject;
+  if (week.topProject && !history.prefs?.hideProjects)
+    recap.topProject = week.topProject;
   return recap;
 }
 

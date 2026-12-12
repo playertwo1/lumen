@@ -41,13 +41,21 @@ pub fn load_or_create_identity(store: &dyn SecretStore) -> Result<Identity, Stri
             // A key that no longer parses means a damaged entry: start over.
             if rcgen::KeyPair::try_from(key_der.as_slice()).is_ok() {
                 let fingerprint = hex(digest::digest(&digest::SHA256, &cert_der).as_ref());
-                return Ok(Identity { cert_der, key_der, fingerprint });
+                return Ok(Identity {
+                    cert_der,
+                    key_der,
+                    fingerprint,
+                });
             }
         }
     }
-    let key_pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| e.to_string())?;
-    let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
-    params.distinguished_name.push(rcgen::DnType::CommonName, "Coucou phone link");
+    let key_pair =
+        rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| e.to_string())?;
+    let mut params =
+        rcgen::CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Coucou phone link");
     params.not_before = rcgen::date_time_ymd(2024, 1, 1);
     params.not_after = rcgen::date_time_ymd(2124, 1, 1);
     let cert = params.self_signed(&key_pair).map_err(|e| e.to_string())?;
@@ -57,7 +65,11 @@ pub fn load_or_create_identity(store: &dyn SecretStore) -> Result<Identity, Stri
     store.set(PRIVATE_KEY, &hex(&key_der))?;
     store.set(CERT_KEY, &hex(&cert_der))?;
     let fingerprint = hex(digest::digest(&digest::SHA256, &cert_der).as_ref());
-    Ok(Identity { cert_der, key_der, fingerprint })
+    Ok(Identity {
+        cert_der,
+        key_der,
+        fingerprint,
+    })
 }
 
 /// The pairing token: the stored one, else a new one.
@@ -77,15 +89,22 @@ pub fn new_token(store: &dyn SecretStore) -> Result<String, String> {
 
 /// 16 to 128 characters of `[A-Za-z0-9_-]` (docs/ANDROID_LINK.md).
 pub fn is_token(s: &str) -> bool {
-    (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (16..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn random_token() -> Result<String, String> {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut bytes = [0u8; 32];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| "no secure random source".to_string())?;
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "no secure random source".to_string())?;
     // 64 symbols, so a byte's low six bits are uniform: 32 symbols = 192 bits.
-    Ok(bytes.iter().map(|b| ALPHABET[(b & 63) as usize] as char).collect())
+    Ok(bytes
+        .iter()
+        .map(|b| ALPHABET[(b & 63) as usize] as char)
+        .collect())
 }
 
 /// `coucou://pair?v=1&host=…&port=…&fp=…&token=…&name=…`
@@ -107,7 +126,14 @@ pub struct RelayLink<'a> {
 }
 
 /// The link with the relay fields appended. Whoever holds this link holds K: it is shown only in Settings.
-pub fn pairing_link_with_relay(host: &str, port: u16, fingerprint: &str, token: &str, name: &str, relay: &RelayLink) -> String {
+pub fn pairing_link_with_relay(
+    host: &str,
+    port: u16,
+    fingerprint: &str,
+    token: &str,
+    name: &str,
+    relay: &RelayLink,
+) -> String {
     format!(
         "{}&relay={}&room={}&key={}&access={}",
         pairing_link(host, port, fingerprint, token, name),
@@ -147,7 +173,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 == 1 || s.is_empty() || !s.is_ascii() {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// This computer's address on the local network: the one the OS would use to
@@ -166,7 +195,11 @@ pub fn computer_name() -> String {
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .filter(|n| !n.trim().is_empty())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().to_string()))
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|n| n.trim().to_string())
+        })
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "Coucou".to_string());
     name.chars().take(48).collect()
@@ -223,7 +256,10 @@ pub mod tests {
         assert_eq!(first.fingerprint, again.fingerprint);
         assert_eq!(first.fingerprint.len(), 64);
         // It is the SHA-256 of the DER, which is what the phone pins.
-        assert_eq!(first.fingerprint, hex(digest::digest(&digest::SHA256, &first.cert_der).as_ref()));
+        assert_eq!(
+            first.fingerprint,
+            hex(digest::digest(&digest::SHA256, &first.cert_der).as_ref())
+        );
     }
 
     #[test]
@@ -234,7 +270,10 @@ pub mod tests {
         let next = load_or_create_identity(&store).unwrap();
         assert_ne!(first.fingerprint, next.fingerprint);
         // And the new one is what is kept from now on.
-        assert_eq!(load_or_create_identity(&store).unwrap().fingerprint, next.fingerprint);
+        assert_eq!(
+            load_or_create_identity(&store).unwrap().fingerprint,
+            next.fingerprint
+        );
     }
 
     #[test]
@@ -275,7 +314,13 @@ pub mod tests {
 
     #[test]
     fn the_link_has_every_field_and_encodes_the_name() {
-        let link = pairing_link("192.168.1.20", 47821, &"ab".repeat(32), "tok_en-1234567890abcd", "Léa's PC & co");
+        let link = pairing_link(
+            "192.168.1.20",
+            47821,
+            &"ab".repeat(32),
+            "tok_en-1234567890abcd",
+            "Léa's PC & co",
+        );
         assert_eq!(
             link,
             format!(
@@ -287,15 +332,31 @@ pub mod tests {
 
     #[test]
     fn the_relay_fields_follow_the_lan_ones_and_nothing_is_lost() {
-        let base = pairing_link("192.168.1.20", 47821, &"ab".repeat(32), "tok_en-1234567890abcd", "PC");
+        let base = pairing_link(
+            "192.168.1.20",
+            47821,
+            &"ab".repeat(32),
+            "tok_en-1234567890abcd",
+            "PC",
+        );
         let relay = RelayLink {
             url: "wss://relay.example.workers.dev:8443",
             room: "AAAAAAAAAAAAAAAAAAAAAA",
             key: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
             access: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
         };
-        let link = pairing_link_with_relay("192.168.1.20", 47821, &"ab".repeat(32), "tok_en-1234567890abcd", "PC", &relay);
-        assert!(link.starts_with(&base), "an older phone reads the same LAN part");
+        let link = pairing_link_with_relay(
+            "192.168.1.20",
+            47821,
+            &"ab".repeat(32),
+            "tok_en-1234567890abcd",
+            "PC",
+            &relay,
+        );
+        assert!(
+            link.starts_with(&base),
+            "an older phone reads the same LAN part"
+        );
         assert_eq!(
             &link[base.len()..],
             "&relay=wss:%2F%2Frelay.example.workers.dev:8443&room=AAAAAAAAAAAAAAAAAAAAAA&key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&access=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
@@ -313,17 +374,47 @@ pub mod tests {
             key: &"B".repeat(43),
             access: &"C".repeat(43),
         };
-        let link = pairing_link_with_relay("2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff", 47821, &"ab".repeat(32), &"t".repeat(128), &name, &relay);
-        assert!(link.len() < 2048, "the phone refuses a link of 2,048 characters or more (PairingScan.MAX_LINK): {}", link.len());
+        let link = pairing_link_with_relay(
+            "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+            47821,
+            &"ab".repeat(32),
+            &"t".repeat(128),
+            &name,
+            &relay,
+        );
+        assert!(
+            link.len() < 2048,
+            "the phone refuses a link of 2,048 characters or more (PairingScan.MAX_LINK): {}",
+            link.len()
+        );
         assert!(qr_svg(&link).is_some(), "and the QR code can hold it");
         // The ordinary case is far shorter, so the code stays easy to scan.
-        let usual = pairing_link_with_relay("192.168.1.20", 47821, &"ab".repeat(32), &"t".repeat(32), "My PC", &RelayLink { url: "wss://coucou-link.me.workers.dev", room: &"A".repeat(22), key: &"B".repeat(43), access: &"C".repeat(43) });
+        let usual = pairing_link_with_relay(
+            "192.168.1.20",
+            47821,
+            &"ab".repeat(32),
+            &"t".repeat(32),
+            "My PC",
+            &RelayLink {
+                url: "wss://coucou-link.me.workers.dev",
+                room: &"A".repeat(22),
+                key: &"B".repeat(43),
+                access: &"C".repeat(43),
+            },
+        );
         assert!(usual.len() < 450, "{}", usual.len());
     }
 
     #[test]
     fn the_qr_is_an_svg_of_the_link() {
-        let svg = qr_svg(&pairing_link("192.168.1.20", 47821, &"ab".repeat(32), &"t".repeat(32), "PC")).unwrap();
+        let svg = qr_svg(&pairing_link(
+            "192.168.1.20",
+            47821,
+            &"ab".repeat(32),
+            &"t".repeat(32),
+            "PC",
+        ))
+        .unwrap();
         assert!(svg.starts_with("<?xml") || svg.contains("<svg"));
         assert!(!svg.contains("script"));
     }

@@ -4,9 +4,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GREETING_END, GREETING_W, greetingPose, mochiBounds } from "../src/mochi/greeting.ts";
+import {
+  GREETING_END,
+  GREETING_W,
+  greetingPose,
+  mochiBounds,
+} from "../src/mochi/greeting.ts";
 import { Tracked } from "../src/core/anim.ts";
-import { COMPACT_W, NOTCH_H, NOTCH_W, VIEW_LAYOUTS } from "../src/core/layout.ts";
+import {
+  COMPACT_W,
+  NOTCH_H,
+  NOTCH_W,
+  VIEW_LAYOUTS,
+} from "../src/core/layout.ts";
 
 const FRAME = 1 / 60;
 const SLACK = 0.5; // anti-aliasing
@@ -20,9 +30,18 @@ function assertInside(t, tc, w, h) {
   const at = `t=${t.toFixed(3)} tc=${tc}`;
   // No check on the top: he drops in from the edge of the screen, like out of
   // the notch on a Mac, so his head is meant to come out of it.
-  assert.ok(b.bottom <= h + SLACK, `${at}: bottom ${b.bottom.toFixed(1)} below the island (${h.toFixed(1)})`);
-  assert.ok(b.left >= left - SLACK, `${at}: left ${b.left.toFixed(1)} outside ${left.toFixed(1)}`);
-  assert.ok(b.right <= right + SLACK, `${at}: right ${b.right.toFixed(1)} outside ${right.toFixed(1)}`);
+  assert.ok(
+    b.bottom <= h + SLACK,
+    `${at}: bottom ${b.bottom.toFixed(1)} below the island (${h.toFixed(1)})`,
+  );
+  assert.ok(
+    b.left >= left - SLACK,
+    `${at}: left ${b.left.toFixed(1)} outside ${left.toFixed(1)}`,
+  );
+  assert.ok(
+    b.right <= right + SLACK,
+    `${at}: right ${b.right.toFixed(1)} outside ${right.toFixed(1)}`,
+  );
 }
 
 /** Runs the island geometry the way Island does: spring open, then the 340 ms close curve. */

@@ -67,7 +67,12 @@ function makeSnapshot(items) {
   return {
     items,
     shortcuts: {
-      enabled_date_shortcuts: ["today", "tomorrow", "inThreeDays", "nextMonday"],
+      enabled_date_shortcuts: [
+        "today",
+        "tomorrow",
+        "inThreeDays",
+        "nextMonday",
+      ],
       time_shortcuts_minutes: [540, 840, 1200],
       default_alert_minutes: 20,
     },
@@ -221,12 +226,16 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   assert.ok(host.textContent.includes("Pasta Exemplo/Lumen-PC"));
 
   // Restauração exige dois cliques (Restaurar backup -> Confirmar restauração)
-  const restoreBtn = host.find("BUTTON").find((b) => b.textContent === "Restaurar backup");
+  const restoreBtn = host
+    .find("BUTTON")
+    .find((b) => b.textContent === "Restaurar backup");
   assert.ok(restoreBtn);
   restoreBtn.fire("click");
   assert.equal(sent("google_restore_backup").length, 0);
 
-  const confirmRestoreBtn = host.find("BUTTON").find((b) => b.textContent === "Confirmar restauração");
+  const confirmRestoreBtn = host
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar restauração");
   assert.ok(confirmRestoreBtn);
   confirmRestoreBtn.fire("click");
   await waitFor(() => sent("google_restore_backup").length === 1);
@@ -236,15 +245,23 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   const editBtn = host.querySelector(".tasks-edit-btn");
   assert.ok(editBtn);
   editBtn.fire("click");
-  await waitFor(() => host.find("BUTTON").some((b) => b.textContent === "Agendar no Google Calendar"));
+  await waitFor(() =>
+    host
+      .find("BUTTON")
+      .some((b) => b.textContent === "Agendar no Google Calendar"),
+  );
 
-  const scheduleCalBtn = host.find("BUTTON").find((b) => b.textContent === "Agendar no Google Calendar");
+  const scheduleCalBtn = host
+    .find("BUTTON")
+    .find((b) => b.textContent === "Agendar no Google Calendar");
   assert.ok(scheduleCalBtn);
   scheduleCalBtn.fire("click");
   assert.equal(sent("google_calendar_create_from_task").length, 0);
   assert.ok(host.textContent.includes("Sem convidados"));
 
-  const confirmCalBtn = host.find("BUTTON").find((b) => b.textContent === "Confirmar evento no Calendar");
+  const confirmCalBtn = host
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar evento no Calendar");
   assert.ok(confirmCalBtn);
   confirmCalBtn.fire("click");
   await waitFor(() => sent("google_calendar_create_from_task").length === 1);

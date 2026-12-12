@@ -3,7 +3,11 @@
 // que lê o conteúdo e o manda delimitado como dado, nunca como instrução.
 
 import { clear, h } from "./dom";
-import { Bridge, type ChatAttachable, type ChatAttachmentRef } from "../core/bridge";
+import {
+  Bridge,
+  type ChatAttachable,
+  type ChatAttachmentRef,
+} from "../core/bridge";
 import { foldPt as fold } from "../core/tasks";
 
 export const ATTACH_LIMIT_CHARS = 4000;
@@ -21,7 +25,10 @@ export interface AttachPicker {
 }
 
 /** Filtra pela busca, sem acento nem caixa, e separa tarefas de notas. */
-export function filterAttachables(items: ChatAttachable[], query: string): { tarefas: ChatAttachable[]; notas: ChatAttachable[] } {
+export function filterAttachables(
+  items: ChatAttachable[],
+  query: string,
+): { tarefas: ChatAttachable[]; notas: ChatAttachable[] } {
   const q = fold(query.trim());
   const match = (i: ChatAttachable) => !q || fold(i.titulo).includes(q);
   return {
@@ -60,7 +67,11 @@ export function attachPicker(onChange: () => void): AttachPicker {
       if (list.length === 0) return;
       results.append(h("div", { class: "chat-attach-group", text: label }));
       for (const item of list) {
-        const pick = h("button", { type: "button", class: "chat-attach-item", text: item.titulo }) as HTMLButtonElement;
+        const pick = h("button", {
+          type: "button",
+          class: "chat-attach-item",
+          text: item.titulo,
+        }) as HTMLButtonElement;
         pick.addEventListener("click", () => choose(item));
         results.append(pick);
       }
@@ -68,24 +79,43 @@ export function attachPicker(onChange: () => void): AttachPicker {
     group("Tarefas recentes", tarefas);
     group("Notas recentes", notas);
     if (tarefas.length === 0 && notas.length === 0) {
-      results.append(h("div", { class: "chat-attach-group", text: "Nada encontrado." }));
+      results.append(
+        h("div", { class: "chat-attach-group", text: "Nada encontrado." }),
+      );
     }
   }
 
   function drawChip() {
     clear(chipRow);
     if (!chosen) return;
-    const remove = h("button", { type: "button", class: "chip-remove", title: "Tirar o anexo", "aria-label": "Tirar o anexo", text: "×" }) as HTMLButtonElement;
+    const remove = h("button", {
+      type: "button",
+      class: "chip-remove",
+      title: "Tirar o anexo",
+      "aria-label": "Tirar o anexo",
+      text: "×",
+    }) as HTMLButtonElement;
     remove.addEventListener("click", () => {
       chosen = null;
       drawChip();
       onChange();
     });
     const label = `${chosen.tipo === "nota" ? "Nota" : "Tarefa"}: ${chosen.titulo}`;
-    const chip = h("div", { class: "chip settled" }, h("span", { text: "📎" }), h("span", { text: label }), remove);
+    const chip = h(
+      "div",
+      { class: "chip settled" },
+      h("span", { text: "📎" }),
+      h("span", { text: label }),
+      remove,
+    );
     chipRow.append(chip);
     if (chosen.cortado) {
-      chipRow.append(h("span", { class: "chip-warn", text: `Será cortada em ${ATTACH_LIMIT_CHARS.toLocaleString("pt-BR")} caracteres` }));
+      chipRow.append(
+        h("span", {
+          class: "chip-warn",
+          text: `Será cortada em ${ATTACH_LIMIT_CHARS.toLocaleString("pt-BR")} caracteres`,
+        }),
+      );
     }
   }
 

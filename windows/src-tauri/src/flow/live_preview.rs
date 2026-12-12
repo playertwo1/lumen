@@ -59,7 +59,11 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(profile: DictationProfile, boost: bool) -> Self {
-        Self { session: Arc::default(), profile, boost }
+        Self {
+            session: Arc::default(),
+            profile,
+            boost,
+        }
     }
 }
 
@@ -110,10 +114,15 @@ fn select(samples: &[f32], cursor: usize, requested: usize) -> Slice {
     let ready = part.len() == MAX_PCM;
     // Short RMS frames avoid treating a single click as continued speech.
     let frame = SECOND / 50;
-    let speech_end = part.chunks_exact(frame).rposition(|chunk| {
-        chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= LEVEL * LEVEL
-    }).map(|i| (i + 1) * frame);
-    let Some(last_voice) = speech_end else { return Slice::Skip(end) };
+    let speech_end = part
+        .chunks_exact(frame)
+        .rposition(|chunk| {
+            chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= LEVEL * LEVEL
+        })
+        .map(|i| (i + 1) * frame);
+    let Some(last_voice) = speech_end else {
+        return Slice::Skip(end);
+    };
     let boundary = ready || part.len() - last_voice >= TAIL;
     if !boundary && end.saturating_sub(requested.max(cursor)) < GROWTH {
         return Slice::Wait;
@@ -123,8 +132,15 @@ fn select(samples: &[f32], cursor: usize, requested: usize) -> Slice {
 
 fn tail(text: &str, max: usize) -> String {
     let mut chars = text.char_indices().rev().skip(max);
-    let Some((i, _)) = chars.next() else { return text.trim().into() };
-    text[i..].chars().skip(1).collect::<String>().trim_start().into()
+    let Some((i, _)) = chars.next() else {
+        return text.trim().into();
+    };
+    text[i..]
+        .chars()
+        .skip(1)
+        .collect::<String>()
+        .trim_start()
+        .into()
 }
 
 impl Preview {
@@ -133,9 +149,14 @@ impl Preview {
             return;
         }
         let (permit, pcm, end, boundary) = {
-            let Ok(mut session) = self.session.try_lock() else { return };
-            if session.closed || session.disabled
-                || session.probe.is_some_and(|last| last.elapsed() < Duration::from_millis(220))
+            let Ok(mut session) = self.session.try_lock() else {
+                return;
+            };
+            if session.closed
+                || session.disabled
+                || session
+                    .probe
+                    .is_some_and(|last| last.elapsed() < Duration::from_millis(220))
             {
                 return;
             }
@@ -147,7 +168,9 @@ impl Preview {
                     return;
                 }
                 Slice::Text { end, boundary } => {
-                    let Some(permit) = Permit::try_acquire() else { return };
+                    let Some(permit) = Permit::try_acquire() else {
+                        return;
+                    };
                     session.requested = end;
                     let mut pcm = samples[session.cursor..end].to_vec();
                     if self.boost {
@@ -227,10 +250,22 @@ mod tests {
         let mut audio = vec![0.1; SECOND];
         assert_eq!(select(&audio, 0, 0), Slice::Wait);
         audio.extend(vec![0.1; SECOND / 2]);
-        assert_eq!(select(&audio, 0, 0), Slice::Text { end: audio.len(), boundary: false });
+        assert_eq!(
+            select(&audio, 0, 0),
+            Slice::Text {
+                end: audio.len(),
+                boundary: false
+            }
+        );
         assert_eq!(select(&audio, 0, audio.len()), Slice::Wait);
         audio.extend(vec![0.0; TAIL]);
-        assert_eq!(select(&audio, 0, SECOND * 3 / 2), Slice::Text { end: audio.len(), boundary: true });
+        assert_eq!(
+            select(&audio, 0, SECOND * 3 / 2),
+            Slice::Text {
+                end: audio.len(),
+                boundary: true
+            }
+        );
         assert_eq!(select(&audio, audio.len(), audio.len()), Slice::Wait);
     }
 
@@ -276,8 +311,17 @@ mod tests {
 
     #[test]
     fn silence_skips_and_long_speech_never_copies_unbounded_audio() {
-        assert_eq!(select(&vec![0.0; SECOND * 3], 0, 0), Slice::Skip(SECOND * 3));
-        assert_eq!(select(&vec![0.1; SECOND * 60], 0, 0), Slice::Text { end: MAX_PCM, boundary: true });
+        assert_eq!(
+            select(&vec![0.0; SECOND * 3], 0, 0),
+            Slice::Skip(SECOND * 3)
+        );
+        assert_eq!(
+            select(&vec![0.1; SECOND * 60], 0, 0),
+            Slice::Text {
+                end: MAX_PCM,
+                boundary: true
+            }
+        );
         assert_eq!(tail("Olá, João!", 5), "João!");
     }
 }

@@ -5,7 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFpsMeter } from "../src/hub/fpsMeter.ts";
-import { frameDue, frameInterval, onScreen, shouldAnimate } from "../src/hub/frames.ts";
+import {
+  frameDue,
+  frameInterval,
+  onScreen,
+  shouldAnimate,
+} from "../src/hub/frames.ts";
 
 test("the loop runs only with something to draw, the window shown and the page visible", () => {
   assert.equal(shouldAnimate(3, "visible", true), true);
@@ -16,7 +21,14 @@ test("the loop runs only with something to draw, the window shown and the page v
   assert.equal(shouldAnimate(3, "hidden", false), false);
 });
 
-const box = (top, left, width, height) => ({ top, left, width, height, bottom: top + height, right: left + width });
+const box = (top, left, width, height) => ({
+  top,
+  left,
+  width,
+  height,
+  bottom: top + height,
+  right: left + width,
+});
 
 test("a canvas in the window is drawn", () => {
   assert.equal(onScreen(box(0, 0, 800, 200), 1100, 720), true);
@@ -76,5 +88,8 @@ test("o contador de quadros do modo dev informa a média por segundo", () => {
   // 5 s a 120 Hz: o primeiro relatório sai no quadro que fecha a janela.
   for (let i = 0; i <= 600; i++) meter.tick(i * (1000 / 120));
   assert.equal(reports.length, 1);
-  assert.ok(Math.abs(reports[0] - 120) < 0.5, `esperava ~120, veio ${reports[0]}`);
+  assert.ok(
+    Math.abs(reports[0] - 120) < 0.5,
+    `esperava ~120, veio ${reports[0]}`,
+  );
 });

@@ -27,7 +27,7 @@ class MochiConstTest {
 
     @Test fun stateTintsAndEyesMatchReference() {
         val block = src.substringAfter("export const BOT_STATES").substringBefore("/** State")
-        val re = Regex("""(\w+): \{ \.\.\.base, color: C\.\w+, tint: ([\d.]+), eye: "(\w+)"""")
+        val re = Regex("""(\w+):\s*\{\s*\.\.\.base,\s*color:\s*C\.\w+,\s*tint:\s*([\d.]+),\s*eye:\s*"(\w+)"""")
         val rows = re.findAll(block).toList()
         assertEquals(11, rows.size)
         for (m in rows) {

@@ -27,13 +27,46 @@ const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
 setLanguage("pt-BR");
 
-const waiting = { id: "espera:c1:m1", kind: "waiting", sub: "", atMs: 1, name: "Ana Sintetica", text: "Pode mandar o contrato?", hasDraft: true, promiseId: "" };
+const waiting = {
+  id: "espera:c1:m1",
+  kind: "waiting",
+  sub: "",
+  atMs: 1,
+  name: "Ana Sintetica",
+  text: "Pode mandar o contrato?",
+  hasDraft: true,
+  promiseId: "",
+};
 const view = (extra = {}) => ({
   avisos: [waiting],
   promises: [
-    { id: "pr-1", name: "Ana Sintetica", date: "2026-12-11", why: null, state: "open", said: "te envio o contrato dia 11", context: [{ who: "them", text: "Consegue o contrato?" }] },
-    { id: "pr-2", name: "Bruno Sintetico", date: null, why: "semana", state: "open", said: "te mando sexta", context: [] },
-    { id: "pr-3", name: "Caio Sintetico", date: "2026-12-01", why: null, state: "done", said: "feita", context: [] },
+    {
+      id: "pr-1",
+      name: "Ana Sintetica",
+      date: "2026-12-11",
+      why: null,
+      state: "open",
+      said: "te envio o contrato dia 11",
+      context: [{ who: "them", text: "Consegue o contrato?" }],
+    },
+    {
+      id: "pr-2",
+      name: "Bruno Sintetico",
+      date: null,
+      why: "semana",
+      state: "open",
+      said: "te mando sexta",
+      context: [],
+    },
+    {
+      id: "pr-3",
+      name: "Caio Sintetico",
+      date: "2026-12-01",
+      why: null,
+      state: "done",
+      said: "feita",
+      context: [],
+    },
   ],
   chats: [{ chatId: "c1", name: "Ana Sintetica", hours: 4 }],
   quietStart: 22,
@@ -46,11 +79,20 @@ const view = (extra = {}) => ({
 });
 
 test("os rótulos dizem a conversa e a data, e o limite fica entre 1 e 72 h", () => {
-  assert.equal(avisos.avisoTitle(waiting), "Ana Sintetica espera a sua resposta");
+  assert.equal(
+    avisos.avisoTitle(waiting),
+    "Ana Sintetica espera a sua resposta",
+  );
   assert.equal(avisos.avisoNote(waiting), "Há um rascunho pronto no quadro.");
-  assert.equal(avisos.avisoNote({ ...waiting, hasDraft: false }), "Ainda sem rascunho. Abra o quadro para ver o resumo.");
+  assert.equal(
+    avisos.avisoNote({ ...waiting, hasDraft: false }),
+    "Ainda sem rascunho. Abra o quadro para ver o resumo.",
+  );
   assert.equal(avisos.promiseWhen({ date: "2026-12-11" }), "11/12/2026");
-  assert.equal(avisos.promiseWhen({ date: null }), "Sem data ainda: escolha uma");
+  assert.equal(
+    avisos.promiseWhen({ date: null }),
+    "Sem data ainda: escolha uma",
+  );
   assert.equal(avisos.clampHours(0), 1);
   assert.equal(avisos.clampHours(500), 72);
   assert.equal(avisos.clampHours(Number.NaN), 1);
@@ -59,10 +101,22 @@ test("os rótulos dizem a conversa e a data, e o limite fica entre 1 e 72 h", ()
 });
 
 test("a ilha só recebe contagem: nem nome nem texto de conversa", () => {
-  assert.equal(avisos.islandText({ waiting: 1, others: 0 }), "Lumen: uma conversa está esperando");
-  assert.equal(avisos.islandText({ waiting: 3, others: 0 }), "Lumen: 3 conversas estão esperando");
-  assert.equal(avisos.islandText({ waiting: 1, others: 2 }), "Lumen: 3 avisos novos");
-  assert.equal(avisos.islandText({ waiting: 0, others: 1 }), "Lumen: 1 avisos novos");
+  assert.equal(
+    avisos.islandText({ waiting: 1, others: 0 }),
+    "Lumen: uma conversa está esperando",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 3, others: 0 }),
+    "Lumen: 3 conversas estão esperando",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 1, others: 2 }),
+    "Lumen: 3 avisos novos",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 1 }),
+    "Lumen: 1 avisos novos",
+  );
 });
 
 test("a página mostra os avisos e as promessas abertas, e dispensar chama só o comando de dispensar", async () => {
@@ -83,8 +137,15 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
   assert.match(text, /te envio o contrato dia 11/);
   assert.match(text, /Sem data ainda: escolha uma/);
   assert.doesNotMatch(text, /Caio Sintetico/, "promessa feita não aparece");
-  assert.deepEqual(calls.map((c) => c[0]), ["proativo_view"], "abrir a página só lê");
-  page.find("button").find((b) => b.textContent === "Dispensar").fire("click");
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["proativo_view"],
+    "abrir a página só lê",
+  );
+  page
+    .find("button")
+    .find((b) => b.textContent === "Dispensar")
+    .fire("click");
   await flush();
   assert.equal(calls.at(-1)[0], "proativo_dismiss");
   assert.deepEqual(calls.at(-1)[1], { id: "espera:c1:m1" });
@@ -101,9 +162,13 @@ test("os ajustes mandam o silêncio e o limite; a promessa sem data só segue co
   const page = root();
   await avisosPage(page, makeCtx());
   await flush();
-  const dates = page.find("input").filter((n) => n.getAttribute("type") === "date");
+  const dates = page
+    .find("input")
+    .filter((n) => n.getAttribute("type") === "date");
   assert.equal(dates.length, 2);
-  const save = page.find("button").filter((n) => n.textContent === "Salvar data");
+  const save = page
+    .find("button")
+    .filter((n) => n.textContent === "Salvar data");
   const before = calls.length;
   save[1].fire("click"); // a promessa sem data, sem escolher nenhuma data
   await flush();
@@ -111,14 +176,21 @@ test("os ajustes mandam o silêncio e o limite; a promessa sem data só segue co
   dates[1].value = "2026-12-12";
   save[1].fire("click");
   await flush();
-  assert.deepEqual(calls.at(-1), ["proativo_promise_date", { id: "pr-2", date: "2026-12-12" }]);
+  assert.deepEqual(calls.at(-1), [
+    "proativo_promise_date",
+    { id: "pr-2", date: "2026-12-12" },
+  ]);
   internals.invoke = originalInvoke;
 });
 
 test("não há timer na página nem no módulo puro (D10: 0 % de CPU com a ilha escondida)", () => {
   for (const file of ["../src/hub/pages/avisos.ts", "../src/core/avisos.ts"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/, file);
+    assert.doesNotMatch(
+      src,
+      /setInterval|setTimeout|requestAnimationFrame/,
+      file,
+    );
   }
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   assert.match(main, /proativo-aviso/);
@@ -130,29 +202,51 @@ test("J10.4: Virar tarefa abre o cartão com a data da promessa e só grava no c
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push([cmd, args]);
-    if (cmd === "tasks_confirm_proposal") return { id: "t-1", text: args.input.text };
+    if (cmd === "tasks_confirm_proposal")
+      return { id: "t-1", text: args.input.text };
     return view();
   };
   const page = root();
   await avisosPage(page, makeCtx());
   await flush();
   const before = calls.length;
-  page.find("button").filter((b) => b.textContent === "Virar tarefa")[0].fire("click");
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Virar tarefa")[0]
+    .fire("click");
   await flush();
   assert.equal(calls.length, before, "abrir o cartão não grava nada");
-  const title = page.find("input").find((n) => n.getAttribute("aria-label") === "Título da tarefa");
+  const title = page
+    .find("input")
+    .find((n) => n.getAttribute("aria-label") === "Título da tarefa");
   assert.equal(title.value, "Cumprir promessa a Ana Sintetica");
-  assert.ok(!title.value.includes("contrato"), "a frase da conversa não vai para o título");
-  const confirm = page.find("button").find((b) => b.textContent === "Confirmar tarefa");
+  assert.ok(
+    !title.value.includes("contrato"),
+    "a frase da conversa não vai para o título",
+  );
+  const confirm = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar tarefa");
   confirm.fire("click");
   await flush();
   const saved = calls.filter(([c]) => c === "tasks_confirm_proposal");
   assert.equal(saved.length, 1);
-  assert.deepEqual(saved[0][1].input, { text: "Cumprir promessa a Ana Sintetica", due_date: "2026-12-11" });
+  assert.deepEqual(saved[0][1].input, {
+    text: "Cumprir promessa a Ana Sintetica",
+    due_date: "2026-12-11",
+  });
   internals.invoke = originalInvoke;
 });
 
 test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
-  const draft = avisos.promiseTaskDraft({ id: "p", name: "", date: null, why: "semana", state: "open", said: "sexta", context: [] });
+  const draft = avisos.promiseTaskDraft({
+    id: "p",
+    name: "",
+    date: null,
+    why: "semana",
+    state: "open",
+    said: "sexta",
+    context: [],
+  });
   assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
 });

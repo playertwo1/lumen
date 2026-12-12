@@ -25,7 +25,10 @@ import {
 } from "../src/views/tasks.ts";
 import { PANEL_H, VIEW_LAYOUTS } from "../src/core/layout.ts";
 
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 
 const initialDom = setupDom(false);
@@ -60,7 +63,12 @@ function makeSnapshot(overrides = {}) {
   return {
     items: [fakeTodo()],
     shortcuts: {
-      enabled_date_shortcuts: ["today", "tomorrow", "inThreeDays", "nextMonday"],
+      enabled_date_shortcuts: [
+        "today",
+        "tomorrow",
+        "inThreeDays",
+        "nextMonday",
+      ],
       time_shortcuts_minutes: [540, 840, 1200],
       default_alert_minutes: 20,
     },
@@ -141,7 +149,12 @@ test("agrupa Hoje, Próximas, Atrasadas, Sem data e Concluídas ignorando tombst
     fakeTodo({ id: "hoje", due_date: "2026-11-14" }),
     fakeTodo({ id: "proxima", due_date: "2026-11-18" }),
     fakeTodo({ id: "semdata", due_date: null, due_time: null }),
-    fakeTodo({ id: "feita", due_date: "2026-11-14", done: true, done_at: "2026-11-14T11:00:00Z" }),
+    fakeTodo({
+      id: "feita",
+      due_date: "2026-11-14",
+      done: true,
+      done_at: "2026-11-14T11:00:00Z",
+    }),
     fakeTodo({ id: "apagada", deleted_at: "2026-11-14T12:00:00Z" }),
   ];
   assert.equal(bucketFor(items[0], "2026-11-14"), "overdue");
@@ -151,11 +164,26 @@ test("agrupa Hoje, Próximas, Atrasadas, Sem data e Concluídas ignorando tombst
   assert.equal(bucketFor(items[4], "2026-11-14"), "done");
 
   const grouped = groupTasks(items, "2026-11-14");
-  assert.deepEqual(grouped.overdue.map((i) => i.id), ["atrasada"]);
-  assert.deepEqual(grouped.today.map((i) => i.id), ["hoje"]);
-  assert.deepEqual(grouped.upcoming.map((i) => i.id), ["proxima"]);
-  assert.deepEqual(grouped.unscheduled.map((i) => i.id), ["semdata"]);
-  assert.deepEqual(grouped.done.map((i) => i.id), ["feita"]);
+  assert.deepEqual(
+    grouped.overdue.map((i) => i.id),
+    ["atrasada"],
+  );
+  assert.deepEqual(
+    grouped.today.map((i) => i.id),
+    ["hoje"],
+  );
+  assert.deepEqual(
+    grouped.upcoming.map((i) => i.id),
+    ["proxima"],
+  );
+  assert.deepEqual(
+    grouped.unscheduled.map((i) => i.id),
+    ["semdata"],
+  );
+  assert.deepEqual(
+    grouped.done.map((i) => i.id),
+    ["feita"],
+  );
 });
 
 test("atalhos de data e horário (L4.2) calculam Hoje, Amanhã, +3 dias, Próxima segunda e 9h/14h/20h", () => {
@@ -187,9 +215,18 @@ test("busca sem acento e case-insensitive inclui título e subtarefas", () => {
     }),
     fakeTodo({ id: "outra", text: "Comprar café" }),
   ];
-  assert.deepEqual(searchTodos(items, "revisao medica").map((i) => i.id), ["consulta"]);
-  assert.deepEqual(searchTodos(items, "EXAME SANGUE").map((i) => i.id), ["consulta"]);
-  assert.deepEqual(searchTodos(items, "cafe").map((i) => i.id), ["outra"]);
+  assert.deepEqual(
+    searchTodos(items, "revisao medica").map((i) => i.id),
+    ["consulta"],
+  );
+  assert.deepEqual(
+    searchTodos(items, "EXAME SANGUE").map((i) => i.id),
+    ["consulta"],
+  );
+  assert.deepEqual(
+    searchTodos(items, "cafe").map((i) => i.id),
+    ["outra"],
+  );
 });
 
 test("splitTodoProposal extrai proposta do chat e descarta datas ambíguas sem adivinhar", () => {
@@ -260,7 +297,9 @@ test("chatTodoProposalCard nunca grava sem clique explícito em Confirmar", asyn
   amanha.fire("click");
   h14.fire("click");
 
-  const confirmBtn = card.find("BUTTON").find((b) => b.textContent === "Confirmar");
+  const confirmBtn = card
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await new Promise((r) => setTimeout(r, 0));
@@ -269,13 +308,24 @@ test("chatTodoProposalCard nunca grava sem clique explícito em Confirmar", asyn
   assert.equal(confirmCalls.length, 1);
   assert.equal(confirmCalls[0].input.due_date, dateForShortcut("tomorrow"));
   assert.equal(confirmCalls[0].input.due_time, "14:00");
-  assert.equal(formatDueLabel({ due_date: "2099-01-02", due_time: "09:00", alert_minutes: 20 }), "02/01/2099 · 09:00 · aviso 20m");
+  assert.equal(
+    formatDueLabel({
+      due_date: "2099-01-02",
+      due_time: "09:00",
+      alert_minutes: 20,
+    }),
+    "02/01/2099 · 09:00 · aviso 20m",
+  );
 });
 
 test("L6.3: local_only, sync ausente e saved_on_pc exibem 'Salvo neste PC' e nunca 'Sincronizado'", async () => {
-  const localPage = await openTasksPage(makeSnapshot({ sync: makeSync({ state: "local_only", paired: false }) }));
+  const localPage = await openTasksPage(
+    makeSnapshot({ sync: makeSync({ state: "local_only", paired: false }) }),
+  );
   const localBar = localPage.querySelector(".tasks-sync-bar");
-  assert.ok(localBar.textContent.includes("Salvo neste PC · celular não pareado"));
+  assert.ok(
+    localBar.textContent.includes("Salvo neste PC · celular não pareado"),
+  );
   assert.equal(localPage.querySelector(".tasks-sync-now-btn"), null);
   assert.equal(localPage.textContent.includes("Sincronizado"), false);
   for (const pill of localPage.find(".tasks-item-sync")) {
@@ -286,7 +336,11 @@ test("L6.3: local_only, sync ausente e saved_on_pc exibem 'Salvo neste PC' e nun
   const legacySnap = makeSnapshot();
   delete legacySnap.sync;
   const legacyPage = await openTasksPage(legacySnap);
-  assert.ok(legacyPage.querySelector(".tasks-sync-bar").textContent.includes("Salvo neste PC · celular não pareado"));
+  assert.ok(
+    legacyPage
+      .querySelector(".tasks-sync-bar")
+      .textContent.includes("Salvo neste PC · celular não pareado"),
+  );
   assert.equal(legacyPage.textContent.includes("Sincronizado"), false);
 
   // saved_on_pc com alterações pendentes
@@ -301,7 +355,11 @@ test("L6.3: local_only, sync ausente e saved_on_pc exibem 'Salvo neste PC' e nun
     }),
   );
   const pendingBar = pendingPage.querySelector(".tasks-sync-bar");
-  assert.ok(pendingBar.textContent.includes("Salvo neste PC · 2 alterações pendentes para enviar"));
+  assert.ok(
+    pendingBar.textContent.includes(
+      "Salvo neste PC · 2 alterações pendentes para enviar",
+    ),
+  );
   assert.ok(pendingPage.querySelector(".tasks-sync-now-btn"));
   assert.equal(pendingPage.textContent.includes("Sincronizado"), false);
 });
@@ -338,7 +396,11 @@ test("L6.3: waiting_phone mantém item em 'Salvo neste PC' até 'Sincronizar ago
   );
 
   const bar = page.querySelector(".tasks-sync-bar");
-  assert.ok(bar.textContent.includes("Salvo neste PC · aguardando o celular abrir a caixa"));
+  assert.ok(
+    bar.textContent.includes(
+      "Salvo neste PC · aguardando o celular abrir a caixa",
+    ),
+  );
   assert.equal(page.textContent.includes("Sincronizado"), false);
   for (const pill of page.find(".tasks-item-sync")) {
     assert.equal(pill.textContent, "Salvo neste PC");
@@ -383,7 +445,11 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
       sync: makeSync({ state: "revoked", paired: true, revoked: true }),
     }),
   );
-  assert.ok(revokedPage.querySelector(".tasks-sync-bar").textContent.includes("Salvo neste PC · pareamento revogado"));
+  assert.ok(
+    revokedPage
+      .querySelector(".tasks-sync-bar")
+      .textContent.includes("Salvo neste PC · pareamento revogado"),
+  );
   assert.equal(revokedPage.textContent.includes("Sincronizado"), false);
 
   const errorPage = await openTasksPage(
@@ -403,7 +469,11 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
     },
   );
   const barText = errorPage.querySelector(".tasks-sync-bar").textContent;
-  assert.ok(barText.includes("Salvo neste PC · falha na última sincronização (Tempo esgotado no servidor)"));
+  assert.ok(
+    barText.includes(
+      "Salvo neste PC · falha na última sincronização (Tempo esgotado no servidor)",
+    ),
+  );
   assert.ok(barText.includes("1 atualização em quarentena"));
   assert.ok(barText.includes("2 mensagens inválidas ignoradas"));
   assert.equal(errorPage.textContent.includes("Sincronizado"), false);
@@ -470,7 +540,13 @@ test("L6.3: resolução inline de conflitos chama tasks_resolve_conflict com con
         });
       } else if (conflictId === "conf-2" && choice === "remote") {
         currentSnap = makeSnapshot({
-          items: [fakeTodo({ id: "t-conf", text: "Texto deste PC", subtasks: [{ id: "s1", text: "Subtarefa celular", done: false }] })],
+          items: [
+            fakeTodo({
+              id: "t-conf",
+              text: "Texto deste PC",
+              subtasks: [{ id: "s1", text: "Subtarefa celular", done: false }],
+            }),
+          ],
           sync: makeSync({
             state: "saved_on_pc",
             paired: true,
@@ -491,21 +567,35 @@ test("L6.3: resolução inline de conflitos chama tasks_resolve_conflict com con
   assert.ok(cards[0].textContent.includes("No celular: Texto do celular"));
   assert.ok(cards[1].textContent.includes("Conflito de edição (Subtarefa)"));
 
-  const keepLocal = cards[0].find("BUTTON").find((b) => b.textContent === "Manter texto deste PC");
+  const keepLocal = cards[0]
+    .find("BUTTON")
+    .find((b) => b.textContent === "Manter texto deste PC");
   assert.ok(keepLocal);
   keepLocal.fire("click");
   await flush();
 
-  assert.deepEqual(sent("tasks_resolve_conflict")[0], { conflictId: "conf-1", choice: "local" });
-  assert.equal(page.querySelector(".tasks-item-title").textContent, "Texto deste PC");
+  assert.deepEqual(sent("tasks_resolve_conflict")[0], {
+    conflictId: "conf-1",
+    choice: "local",
+  });
+  assert.equal(
+    page.querySelector(".tasks-item-title").textContent,
+    "Texto deste PC",
+  );
   assert.equal(page.find(".tasks-conflict-card").length, 1);
 
-  const useRemote = page.find(".tasks-conflict-card")[0].find("BUTTON").find((b) => b.textContent === "Usar texto do celular");
+  const useRemote = page
+    .find(".tasks-conflict-card")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent === "Usar texto do celular");
   assert.ok(useRemote);
   useRemote.fire("click");
   await flush();
 
-  assert.deepEqual(sent("tasks_resolve_conflict")[1], { conflictId: "conf-2", choice: "remote" });
+  assert.deepEqual(sent("tasks_resolve_conflict")[1], {
+    conflictId: "conf-2",
+    choice: "remote",
+  });
   assert.equal(page.find(".tasks-conflict-card").length, 0);
 });
 
@@ -523,7 +613,9 @@ test("L6.3: task-dismiss dispensa lembrete ativo na Ilha apenas para o taskId co
       forceHome: () => island.expand("taskReminder"),
       forcePetit: () => island.setMode("compact"),
     };
-    island.setMode = (mode) => { State.mode = mode; };
+    island.setMode = (mode) => {
+      State.mode = mode;
+    };
     island.animateGeometry = () => {};
     island.expand = (view) => {
       State.view = view;
@@ -577,9 +669,13 @@ test("L6.4: taskSyncState aciona gesto P3 (saved vs synced) na Bússola e fallba
   const island = Object.create(Island.prototype);
   let syncStateCalled = null;
   let ensured = 0;
-  island.ensureRunning = () => { ensured++; };
+  island.ensureRunning = () => {
+    ensured++;
+  };
   island.engine = {
-    triggerTaskSync: (state) => { syncStateCalled = state; },
+    triggerTaskSync: (state) => {
+      syncStateCalled = state;
+    },
     triggerEmote: () => {},
   };
 
@@ -594,7 +690,9 @@ test("L6.4: taskSyncState aciona gesto P3 (saved vs synced) na Bússola e fallba
   // Fallback quando triggerTaskSync não existe na engine
   let emoteCalled = null;
   island.engine = {
-    triggerEmote: (emote) => { emoteCalled = emote; },
+    triggerEmote: (emote) => {
+      emoteCalled = emote;
+    },
   };
   island.taskSyncState("synced");
   assert.equal(emoteCalled, "happy");
@@ -670,7 +768,9 @@ test("Hub Tarefas: inspetor de proposta da IA preserva ambiguidade e só grava n
   assert.equal(page.querySelector(".tasks-workspace.has-inspector"), null);
 
   const captureInput = page.querySelector(".tasks-capture-input");
-  const proposeBtn = page.find("BUTTON").find((b) => b.textContent === "Propor");
+  const proposeBtn = page
+    .find("BUTTON")
+    .find((b) => b.textContent === "Propor");
   assert.ok(captureInput && proposeBtn);
   captureInput.value = "Enviar guia fiscal sexta";
   proposeBtn.fire("click");
@@ -680,7 +780,11 @@ test("Hub Tarefas: inspetor de proposta da IA preserva ambiguidade e só grava n
   assert.equal(sent("tasks_confirm_proposal").length, 0);
   assert.equal(inspector.hidden, false);
   assert.ok(page.querySelector(".tasks-workspace.has-inspector"));
-  assert.equal(inspector.querySelector("H2")?.textContent ?? inspector.find("H2")[0]?.textContent, "Confirmar proposta");
+  assert.equal(
+    inspector.querySelector("H2")?.textContent ??
+      inspector.find("H2")[0]?.textContent,
+    "Confirmar proposta",
+  );
   const alertEl = inspector.querySelector(".tasks-inspector-alert");
   assert.ok(alertEl?.textContent.includes("sexta"));
 
@@ -691,7 +795,9 @@ test("Hub Tarefas: inspetor de proposta da IA preserva ambiguidade e só grava n
   amanha.fire("click");
   h14.fire("click");
 
-  const confirmBtn = inspector.find("BUTTON").find((b) => b.textContent === "Confirmar tarefa");
+  const confirmBtn = inspector
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar tarefa");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await flush();
@@ -717,7 +823,10 @@ test("Hub Tarefas: Editar abre inspetor lateral sem injetar editor inline no car
     },
   });
 
-  const editBtn = page.find(".tasks-item")[0].find("BUTTON").find((b) => b.textContent === "Editar");
+  const editBtn = page
+    .find(".tasks-item")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent === "Editar");
   assert.ok(editBtn);
   editBtn.fire("click");
   await flush();
@@ -731,7 +840,9 @@ test("Hub Tarefas: Editar abre inspetor lateral sem injetar editor inline no car
   titleInput.value = "Revisar orçamento Q4";
   titleInput.fire("input");
 
-  const saveBtn = inspector.find("BUTTON").find((b) => b.textContent === "Salvar alterações");
+  const saveBtn = inspector
+    .find("BUTTON")
+    .find((b) => b.textContent === "Salvar alterações");
   assert.ok(saveBtn);
   saveBtn.fire("click");
   await flush();
@@ -752,9 +863,18 @@ test("Agenda tátil: buildMonthGrid gera 42 dias Dom-Sáb e rótulos de calendá
   assert.equal(cells[29].inMonth, true);
   assert.equal(cells[30].inMonth, false);
 
-  assert.equal(formatCalendarButtonLabel(null, new Date(2026, 10, 15, 9, 0)), "Abrir calendário");
-  assert.equal(formatCalendarButtonLabel("2026-11-15", new Date(2026, 10, 15, 9, 0)), "Hoje · 15/11");
-  assert.equal(formatCalendarButtonLabel("2026-11-16", new Date(2026, 10, 15, 9, 0)), "Amanhã · 16/11");
+  assert.equal(
+    formatCalendarButtonLabel(null, new Date(2026, 10, 15, 9, 0)),
+    "Abrir calendário",
+  );
+  assert.equal(
+    formatCalendarButtonLabel("2026-11-15", new Date(2026, 10, 15, 9, 0)),
+    "Hoje · 15/11",
+  );
+  assert.equal(
+    formatCalendarButtonLabel("2026-11-16", new Date(2026, 10, 15, 9, 0)),
+    "Amanhã · 16/11",
+  );
   assert.equal(formatClockButtonLabel(null), "Abrir relógio");
   assert.equal(formatClockButtonLabel("14:35"), "14:35");
 });
@@ -782,18 +902,26 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
       priority: "normal",
     }),
     tasks_save_shortcut_settings: ({ settings }) => {
-      currentSnap = makeSnapshot({ items: currentSnap.items, shortcuts: settings });
+      currentSnap = makeSnapshot({
+        items: currentSnap.items,
+        shortcuts: settings,
+      });
       return settings;
     },
     tasks_confirm_proposal: ({ input }) => {
       const created = { ...savedItem, ...input };
-      currentSnap = makeSnapshot({ items: [created], shortcuts: currentSnap.shortcuts });
+      currentSnap = makeSnapshot({
+        items: [created],
+        shortcuts: currentSnap.shortcuts,
+      });
       return created;
     },
   });
 
   const captureInput = page.querySelector(".tasks-capture-input");
-  const proposeBtn = page.find("BUTTON").find((b) => b.textContent === "Propor");
+  const proposeBtn = page
+    .find("BUTTON")
+    .find((b) => b.textContent === "Propor");
   captureInput.value = "Consulta médica";
   proposeBtn.fire("click");
   await flush();
@@ -809,12 +937,20 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
   assert.equal(dateOrTimeInputs.length, 0);
 
   // Botão que já abre o calendário
-  const calTrigger = inspector.find(".tasks-picker-btn").find((b) => b.textContent.includes("Abrir calendário"));
+  const calTrigger = inspector
+    .find(".tasks-picker-btn")
+    .find((b) => b.textContent.includes("Abrir calendário"));
   assert.ok(calTrigger);
   calTrigger.fire("click");
   const calPop = inspector.querySelector(".tasks-calendar-popover");
   assert.ok(calPop);
-  const nov20Btn = calPop.find(".tasks-cal-day").find((b) => b.getAttribute("data-iso")?.endsWith("-20") && !b.classList.contains("out"));
+  const nov20Btn = calPop
+    .find(".tasks-cal-day")
+    .find(
+      (b) =>
+        b.getAttribute("data-iso")?.endsWith("-20") &&
+        !b.classList.contains("out"),
+    );
   assert.ok(nov20Btn);
   const pickedDate = nov20Btn.getAttribute("data-iso");
   nov20Btn.fire("click");
@@ -826,16 +962,25 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
   addPresetBtn.fire("click");
   const presetClock = inspector.querySelector(".tasks-clock-popover");
   assert.ok(presetClock);
-  const pmBtn = presetClock.querySelector(".tasks-clock-period").find(".tasks-chip").find((b) => b.textContent === "12h–23h");
+  const pmBtn = presetClock
+    .querySelector(".tasks-clock-period")
+    .find(".tasks-chip")
+    .find((b) => b.textContent === "12h–23h");
   assert.ok(pmBtn);
   pmBtn.fire("click");
-  const h16Node = presetClock.find(".tasks-clock-num").find((b) => b.textContent === "16");
+  const h16Node = presetClock
+    .find(".tasks-clock-num")
+    .find((b) => b.textContent === "16");
   assert.ok(h16Node);
   h16Node.fire("click");
-  const m30Node = presetClock.find(".tasks-clock-num").find((b) => b.textContent === "30");
+  const m30Node = presetClock
+    .find(".tasks-clock-num")
+    .find((b) => b.textContent === "30");
   assert.ok(m30Node);
   m30Node.fire("click");
-  const savePresetBtn = presetClock.find("BUTTON").find((b) => b.textContent === "Salvar predefinido 16:30");
+  const savePresetBtn = presetClock
+    .find("BUTTON")
+    .find((b) => b.textContent === "Salvar predefinido 16:30");
   assert.ok(savePresetBtn);
   savePresetBtn.fire("click");
   await flush();
@@ -843,7 +988,9 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
   const savedShortcuts = sent("tasks_save_shortcut_settings");
   assert.equal(savedShortcuts.length, 1);
   assert.ok(savedShortcuts[0].settings.time_shortcuts_minutes.includes(990));
-  assert.ok(inspector.find(".tasks-chip").some((b) => b.textContent === "16:30"));
+  assert.ok(
+    inspector.find(".tasks-chip").some((b) => b.textContent === "16:30"),
+  );
 
   // Botão que já abre o relógio para ajustar um horário pontual (15:25)
   const clockTrigger = inspector.find(".tasks-picker-btn")[1];
@@ -851,16 +998,31 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
   clockTrigger.fire("click");
   const clockPop = inspector.querySelector(".tasks-clock-popover");
   assert.ok(clockPop);
-  clockPop.querySelector(".tasks-clock-period").find(".tasks-chip").find((b) => b.textContent === "12h–23h").fire("click");
-  clockPop.find(".tasks-clock-num").find((b) => b.textContent === "15").fire("click");
-  clockPop.find(".tasks-clock-num").find((b) => b.textContent === "25").fire("click");
-  const applyTimeBtn = clockPop.find("BUTTON").find((b) => b.textContent === "Definir 15:25");
+  clockPop
+    .querySelector(".tasks-clock-period")
+    .find(".tasks-chip")
+    .find((b) => b.textContent === "12h–23h")
+    .fire("click");
+  clockPop
+    .find(".tasks-clock-num")
+    .find((b) => b.textContent === "15")
+    .fire("click");
+  clockPop
+    .find(".tasks-clock-num")
+    .find((b) => b.textContent === "25")
+    .fire("click");
+  const applyTimeBtn = clockPop
+    .find("BUTTON")
+    .find((b) => b.textContent === "Definir 15:25");
   assert.ok(applyTimeBtn);
   applyTimeBtn.fire("click");
   assert.equal(inspector.querySelector(".tasks-clock-popover"), null);
 
   // Confirmar proposta envia dia e hora escolhidos nos popovers
-  inspector.find("BUTTON").find((b) => b.textContent === "Confirmar tarefa").fire("click");
+  inspector
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar tarefa")
+    .fire("click");
   await flush();
 
   const confirmed = sent("tasks_confirm_proposal");
@@ -886,7 +1048,9 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
         items: [
           {
             ...item,
-            subtasks: item.subtasks.map((s) => (s.id === subtaskId ? { ...s, done: !s.done } : s)),
+            subtasks: item.subtasks.map((s) =>
+              s.id === subtaskId ? { ...s, done: !s.done } : s,
+            ),
           },
         ],
       });
@@ -897,7 +1061,10 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
 
   // "Testar aviso" não polui mais cada linha da lista
   const rowCard = page.find(".tasks-item")[0];
-  assert.equal(rowCard.find("BUTTON").some((b) => b.textContent === "Testar aviso"), false);
+  assert.equal(
+    rowCard.find("BUTTON").some((b) => b.textContent === "Testar aviso"),
+    false,
+  );
 
   rowCard.querySelector(".tasks-edit-btn").fire("click");
   await flush();
@@ -908,19 +1075,26 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
   titleInput.fire("input");
 
   // "Testar aviso" fica acessível dentro do inspetor de edição
-  const previewBtn = inspector.find("BUTTON").find((b) => b.textContent === "Testar aviso");
+  const previewBtn = inspector
+    .find("BUTTON")
+    .find((b) => b.textContent === "Testar aviso");
   assert.ok(previewBtn);
   previewBtn.fire("click");
   await flush();
   assert.equal(sent("tasks_preview_reminder").length, 1);
 
   // Alternar subtarefa dispara reload(), mas não apaga o título em edição
-  const subCheckbox = inspector.querySelector(".tasks-inspector-subtasks").find("INPUT")[0];
+  const subCheckbox = inspector
+    .querySelector(".tasks-inspector-subtasks")
+    .find("INPUT")[0];
   subCheckbox.fire("change");
   await flush();
 
   assert.equal(sent("tasks_toggle_subtask").length, 1);
-  assert.equal(inspector.querySelector(".hub-input").value, "Preparar pauta final da semana");
+  assert.equal(
+    inspector.querySelector(".hub-input").value,
+    "Preparar pauta final da semana",
+  );
 });
 
 // ── J10: tarefas pelo chat ───────────────────────────────────────────────────
@@ -930,11 +1104,22 @@ const { splitReceipt } = await import("../src/core/tasks.ts");
 const { filterAttachables } = await import("../src/views/attach.ts");
 
 function listFence(itens) {
-  return ["Veja:", "```lumen-todo", JSON.stringify({ itens }), "```"].join("\n");
+  return ["Veja:", "```lumen-todo", JSON.stringify({ itens }), "```"].join(
+    "\n",
+  );
 }
 
 test("J10.2: o bloco de um item continua abrindo o cartão de uma tarefa", () => {
-  const md = ["Ok.", "```lumen-todo", JSON.stringify({ title: "Pagar guia", date_state: "unspecified", time_state: "unspecified" }), "```"].join("\n");
+  const md = [
+    "Ok.",
+    "```lumen-todo",
+    JSON.stringify({
+      title: "Pagar guia",
+      date_state: "unspecified",
+      time_state: "unspecified",
+    }),
+    "```",
+  ].join("\n");
   const out = splitTodoProposal(md);
   assert.equal(out.proposal.title, "Pagar guia");
   assert.deepEqual(out.proposals, []);
@@ -942,15 +1127,28 @@ test("J10.2: o bloco de um item continua abrindo o cartão de uma tarefa", () =>
 
 test("J10.2: uma lista vira várias propostas, corta em 10 e só a ambígua fica marcada como ambígua", () => {
   const itens = [
-    { title: "Pagar a conta", date_state: "ambiguous", date_phrase: "sexta", due_date: "2026-12-11" },
-    { title: "Mandar o orçamento", date_state: "explicit", due_date: "2026-12-08" },
+    {
+      title: "Pagar a conta",
+      date_state: "ambiguous",
+      date_phrase: "sexta",
+      due_date: "2026-12-11",
+    },
+    {
+      title: "Mandar o orçamento",
+      date_state: "explicit",
+      due_date: "2026-12-08",
+    },
     { title: "" },
     ...Array.from({ length: 10 }, (_, i) => ({ title: `Extra ${i}` })),
   ];
   const { text, proposal, proposals } = splitTodoProposal(listFence(itens));
   assert.equal(text, "Veja:");
   assert.equal(proposal, null);
-  assert.equal(proposals.length, 9, "13 itens cortados em 10, e o sem título descartado");
+  assert.equal(
+    proposals.length,
+    9,
+    "13 itens cortados em 10, e o sem título descartado",
+  );
   assert.equal(proposals[0].date_state, "ambiguous");
   assert.equal(proposals[0].due_date, null);
   assert.equal(proposals[1].due_date, "2026-12-08");
@@ -958,11 +1156,25 @@ test("J10.2: uma lista vira várias propostas, corta em 10 e só a ambígua fica
 });
 
 test("J10.5: a linha do resultado sai do texto e vira lista; bloco ilegível some sem linha", () => {
-  const md = "Pronto.\n\n```lumen-recibo\n" + JSON.stringify({ linhas: [{ ok: true, texto: "Tarefa concluída: Pão" }, { ok: false, texto: "Falhou: concluir tarefa." }] }) + "\n```";
+  const md =
+    "Pronto.\n\n```lumen-recibo\n" +
+    JSON.stringify({
+      linhas: [
+        { ok: true, texto: "Tarefa concluída: Pão" },
+        { ok: false, texto: "Falhou: concluir tarefa." },
+      ],
+    }) +
+    "\n```";
   const { text, lines } = splitReceipt(md);
   assert.equal(text, "Pronto.");
-  assert.deepEqual(lines, [{ ok: true, texto: "Tarefa concluída: Pão" }, { ok: false, texto: "Falhou: concluir tarefa." }]);
-  assert.deepEqual(splitReceipt("A\n```lumen-recibo\nnão é json\n```"), { text: "A", lines: [] });
+  assert.deepEqual(lines, [
+    { ok: true, texto: "Tarefa concluída: Pão" },
+    { ok: false, texto: "Falhou: concluir tarefa." },
+  ]);
+  assert.deepEqual(splitReceipt("A\n```lumen-recibo\nnão é json\n```"), {
+    text: "A",
+    lines: [],
+  });
 });
 
 test("J10.2: o cartão de várias tarefas não grava sem clique e cria só as marcadas", async () => {
@@ -970,36 +1182,75 @@ test("J10.2: o cartão de várias tarefas não grava sem clique e cria só as ma
   customInvoke = (cmd, args) => {
     if (cmd !== "tasks_confirm_proposal") return undefined;
     n += 1;
-    return fakeTodo({ id: `s-${n}`, text: args.input.text, due_date: args.input.due_date });
+    return fakeTodo({
+      id: `s-${n}`,
+      text: args.input.text,
+      due_date: args.input.due_date,
+    });
   };
-  const { proposals } = splitTodoProposal(listFence([
-    { title: "Comprar pão" },
-    { title: "Pagar a conta", date_state: "ambiguous", date_phrase: "sexta" },
-    { title: "Mandar o orçamento", date_state: "explicit", due_date: "2026-12-08", time_state: "explicit", due_time: "09:30" },
-  ]));
+  const { proposals } = splitTodoProposal(
+    listFence([
+      { title: "Comprar pão" },
+      { title: "Pagar a conta", date_state: "ambiguous", date_phrase: "sexta" },
+      {
+        title: "Mandar o orçamento",
+        date_state: "explicit",
+        due_date: "2026-12-08",
+        time_state: "explicit",
+        due_time: "09:30",
+      },
+    ]),
+  );
   const card = chatTodoListCard(proposals);
   assert.equal(calls.length, 0, "montar o cartão não grava");
-  const checks = card.find("INPUT").filter((i) => i.getAttribute("type") === "checkbox");
-  assert.deepEqual(checks.map((c) => c.checked), [true, false, true], "a ambígua começa desmarcada");
+  const checks = card
+    .find("INPUT")
+    .filter((i) => i.getAttribute("type") === "checkbox");
+  assert.deepEqual(
+    checks.map((c) => c.checked),
+    [true, false, true],
+    "a ambígua começa desmarcada",
+  );
   assert.ok(card.textContent.includes('Data ambígua ("sexta")'));
   checks[0].checked = false;
   checks[0].fire("change");
-  card.find("BUTTON").find((b) => b.textContent === "Criar selecionadas").fire("click");
+  card
+    .find("BUTTON")
+    .find((b) => b.textContent === "Criar selecionadas")
+    .fire("click");
   await flush();
   await flush();
   const saved = sent("tasks_confirm_proposal").map((a) => a.input);
-  assert.deepEqual(saved, [{ text: "Mandar o orçamento", due_date: "2026-12-08", due_time: "09:30", priority: "normal" }]);
+  assert.deepEqual(saved, [
+    {
+      text: "Mandar o orçamento",
+      due_date: "2026-12-08",
+      due_time: "09:30",
+      priority: "normal",
+    },
+  ]);
   assert.ok(card.textContent.includes("1 tarefa salva."));
 });
 
 test("J10.8: a busca do anexo ignora acento e caixa e separa tarefas de notas", () => {
   const items = [
-    { tipo: "tarefa", id: "t1", titulo: "Reunião com o síndico", cortado: false },
+    {
+      tipo: "tarefa",
+      id: "t1",
+      titulo: "Reunião com o síndico",
+      cortado: false,
+    },
     { tipo: "nota", id: "n1", titulo: "Notas da reuniao", cortado: true },
     { tipo: "tarefa", id: "t2", titulo: "Comprar pão", cortado: false },
   ];
   const out = filterAttachables(items, "REUNIAO");
-  assert.deepEqual(out.tarefas.map((i) => i.id), ["t1"]);
-  assert.deepEqual(out.notas.map((i) => i.id), ["n1"]);
+  assert.deepEqual(
+    out.tarefas.map((i) => i.id),
+    ["t1"],
+  );
+  assert.deepEqual(
+    out.notas.map((i) => i.id),
+    ["n1"],
+  );
   assert.equal(filterAttachables(items, "").tarefas.length, 2);
 });

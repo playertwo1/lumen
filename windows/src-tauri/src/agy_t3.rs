@@ -46,7 +46,10 @@ pub struct AccountStatus {
 }
 
 fn providers_dir(home: &Path) -> PathBuf {
-    home.join(".t3").join("userdata").join("providers").join("antigravity")
+    home.join(".t3")
+        .join("userdata")
+        .join("providers")
+        .join("antigravity")
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -100,10 +103,23 @@ pub fn detect(home: &Path) -> Vec<Account> {
                 .and_then(Value::as_object)
                 .map(|m| {
                     m.iter()
-                        .filter(|(_, v)| v.get("driver").and_then(Value::as_str) == Some("antigravity"))
+                        .filter(|(_, v)| {
+                            v.get("driver").and_then(Value::as_str) == Some("antigravity")
+                        })
                         .map(|(id, v)| {
-                            let shown = v.get("displayName").and_then(Value::as_str).unwrap_or_default().trim();
-                            (id.clone(), if shown.is_empty() { id.clone() } else { shown.to_string() })
+                            let shown = v
+                                .get("displayName")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .trim();
+                            (
+                                id.clone(),
+                                if shown.is_empty() {
+                                    id.clone()
+                                } else {
+                                    shown.to_string()
+                                },
+                            )
                         })
                         .collect()
                 })
@@ -141,7 +157,12 @@ pub fn detect(home: &Path) -> Vec<Account> {
             }
         }
     }
-    found.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()).then(a.folder.cmp(&b.folder)));
+    found.sort_by(|a, b| {
+        a.label
+            .to_lowercase()
+            .cmp(&b.label.to_lowercase())
+            .then(a.folder.cmp(&b.folder))
+    });
     found
 }
 
@@ -158,11 +179,16 @@ fn edits(account: &Account, relay: &Relay, install: bool) -> Vec<FileEdit<'stati
     let label = account.file.display().to_string();
     let block = agents::antigravity_block(relay, Some(&account.account));
     let edit = if install {
-        config_file::json_edit(label, move |v| agents::antigravity_install(v, &block).map(Some))
+        config_file::json_edit(label, move |v| {
+            agents::antigravity_install(v, &block).map(Some)
+        })
     } else {
         config_file::json_edit(label, |v| agents::antigravity_uninstall(v).map(Some))
     };
-    vec![FileEdit { path: account.file.clone(), edit }]
+    vec![FileEdit {
+        path: account.file.clone(),
+        edit,
+    }]
 }
 
 /// Only a folder `detect` found: whatever the window sends never becomes a path.
@@ -197,15 +223,33 @@ fn preview_in(home: &Path, relay: &Relay, folder: &str, install: bool) -> Result
 /// Only ever called from an explicit click, with the fingerprint of the preview the user saw.
 pub fn apply(folder: &str, install: bool, fingerprint: &str) -> Result<String, String> {
     if install && !settings::hook_exe_path().exists() {
-        return Err(crate::i18n::t("The relay isn't installed yet. Restart Coucou."));
+        return Err(crate::i18n::t(
+            "The relay isn't installed yet. Restart Coucou.",
+        ));
     }
-    apply_in(&platform::home_dir(), &Relay::current(), folder, install, fingerprint)
+    apply_in(
+        &platform::home_dir(),
+        &Relay::current(),
+        folder,
+        install,
+        fingerprint,
+    )
 }
 
-fn apply_in(home: &Path, relay: &Relay, folder: &str, install: bool, fingerprint: &str) -> Result<String, String> {
+fn apply_in(
+    home: &Path,
+    relay: &Relay,
+    folder: &str,
+    install: bool,
+    fingerprint: &str,
+) -> Result<String, String> {
     let account = find(home, folder)?;
     let backups = config_file::apply(&edits(&account, relay, install), fingerprint)?;
-    Ok(backups.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"))
+    Ok(backups
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 #[cfg(test)]
@@ -215,7 +259,10 @@ mod tests {
     use serde_json::json;
 
     fn relay() -> Relay {
-        Relay { exe: "/opt/coucou/coucou-hook".into(), windows: false }
+        Relay {
+            exe: "/opt/coucou/coucou-hook".into(),
+            windows: false,
+        }
     }
 
     /// A fake home with T3's settings and one folder per account id.
@@ -230,7 +277,11 @@ mod tests {
             let config = providers_dir(&home).join(sha256_hex(id)).join("config");
             std::fs::create_dir_all(&config).unwrap();
             if with_hooks {
-                std::fs::write(config.join("hooks.json"), r#"{"agent-habitat":{"Stop":[{"command":"habitat"}]}}"#).unwrap();
+                std::fs::write(
+                    config.join("hooks.json"),
+                    r#"{"agent-habitat":{"Stop":[{"command":"habitat"}]}}"#,
+                )
+                .unwrap();
             }
         }
         home
@@ -262,12 +313,23 @@ mod tests {
 
     #[test]
     fn accounts_come_from_settings_and_need_their_folder() {
-        let home = fake_home("t3-detect", Some(settings()), &["antigravity", "antigravity_b", "claude_x"], true);
+        let home = fake_home(
+            "t3-detect",
+            Some(settings()),
+            &["antigravity", "antigravity_b", "claude_x"],
+            true,
+        );
         let found = detect(&home);
-        let names: Vec<_> = found.iter().map(|a| (a.label.as_str(), a.account.as_str())).collect();
+        let names: Vec<_> = found
+            .iter()
+            .map(|a| (a.label.as_str(), a.account.as_str()))
+            .collect();
         assert_eq!(names, vec![("Conta A", "Conta-A"), ("conta-b!", "conta-b")]);
         assert_eq!(found[0].folder, sha256_hex("antigravity"));
-        assert!(found[0].file.ends_with("config/hooks.json") || found[0].file.ends_with(r"config\hooks.json"));
+        assert!(
+            found[0].file.ends_with("config/hooks.json")
+                || found[0].file.ends_with(r"config\hooks.json")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -292,14 +354,22 @@ mod tests {
 
     #[test]
     fn install_keeps_other_groups_tags_the_account_and_remove_undoes_it() {
-        let home = fake_home("t3-install", Some(settings()), &["antigravity", "antigravity_b"], true);
+        let home = fake_home(
+            "t3-install",
+            Some(settings()),
+            &["antigravity", "antigravity_b"],
+            true,
+        );
         let folder = sha256_hex("antigravity_b");
         let file = find(&home, &folder).unwrap().file;
         let before: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
 
         let plan = preview_in(&home, &relay(), &folder, true).unwrap();
         // Nothing is written by a preview.
-        assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap(), before);
+        assert_eq!(
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            before
+        );
         let backups = apply_in(&home, &relay(), &folder, true, &plan.fingerprint).unwrap();
         assert!(!backups.is_empty());
 
@@ -307,17 +377,29 @@ mod tests {
         assert_eq!(after["agent-habitat"], before["agent-habitat"]);
         // T3 has its own approval control: no PreToolUse on its accounts.
         assert!(after["coucou"].get("PreToolUse").is_none());
-        for event in ["PostToolUse"] {
-            let cmd = after["coucou"][event][0]["hooks"][0]["command"].as_str().unwrap();
-            assert!(cmd.ends_with(&format!("--agent antigravity --account conta-b {event}")), "{cmd}");
-        }
+        let event = "PostToolUse";
+        let cmd = after["coucou"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            cmd.ends_with(&format!("--agent antigravity --account conta-b {event}")),
+            "{cmd}"
+        );
         for event in ["PreInvocation", "PostInvocation", "Stop"] {
-            assert!(after["coucou"][event][0]["command"].as_str().unwrap().contains("--account conta-b"));
+            assert!(after["coucou"][event][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("--account conta-b"));
         }
-        assert!(after["coucou"]["Stop"][0]["command"].as_str().unwrap().contains("--account conta-b"));
+        assert!(after["coucou"]["Stop"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("--account conta-b"));
         assert!(installed(&find(&home, &folder).unwrap()));
         // The other account is untouched.
-        assert!(!installed(&find(&home, &sha256_hex("antigravity")).unwrap()));
+        assert!(!installed(
+            &find(&home, &sha256_hex("antigravity")).unwrap()
+        ));
 
         let plan = preview_in(&home, &relay(), &folder, false).unwrap();
         apply_in(&home, &relay(), &folder, false, &plan.fingerprint).unwrap();

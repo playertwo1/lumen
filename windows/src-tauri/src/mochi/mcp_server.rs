@@ -45,12 +45,16 @@ struct AuthRequest {
     token: String,
 }
 
+#[cfg(test)]
+type ApprovalRequesterFactory =
+    Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>;
+
 #[derive(Clone)]
 enum McpRequesterSource {
     App(AppHandle),
     Custom(Arc<dyn ApprovalRequester>),
     #[cfg(test)]
-    Factory(Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>),
+    Factory(ApprovalRequesterFactory),
 }
 
 struct McpActiveRunGuard<'a> {
@@ -67,6 +71,7 @@ impl Drop for McpActiveRunGuard<'_> {
 /// Handle de ciclo de vida do servidor MCP local.
 #[derive(Debug)]
 pub struct McpServerHandle {
+    #[cfg(test)]
     port: u16,
     endpoint_path: PathBuf,
     shutdown_tx: watch::Sender<bool>,
@@ -75,12 +80,6 @@ pub struct McpServerHandle {
 }
 
 impl McpServerHandle {
-    /// Caminho padrão do arquivo de descoberta em `local_dir()`.
-    #[allow(dead_code)]
-    pub fn default_endpoint_path() -> PathBuf {
-        default_endpoint_path()
-    }
-
     /// Inicia o listener loopback em `127.0.0.1:0`, grava o endpoint e aceita clientes autenticados.
     pub async fn start(
         runtime: MochiRuntime,
@@ -95,18 +94,24 @@ impl McpServerHandle {
     }
 
     /// Inicia o servidor com um `ApprovalRequester` explícito (isolando testes unitários da UI Tauri).
+    #[cfg(test)]
     pub async fn start_with_requester(
         runtime: MochiRuntime,
         requester: Arc<dyn ApprovalRequester>,
         endpoint_path: PathBuf,
     ) -> Result<Self, String> {
-        Self::start_with_source(runtime, McpRequesterSource::Custom(requester), endpoint_path).await
+        Self::start_with_source(
+            runtime,
+            McpRequesterSource::Custom(requester),
+            endpoint_path,
+        )
+        .await
     }
 
     #[cfg(test)]
     pub(crate) async fn start_with_requester_factory(
         runtime: MochiRuntime,
-        factory: Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync>,
+        factory: ApprovalRequesterFactory,
         endpoint_path: PathBuf,
     ) -> Result<Self, String> {
         Self::start_with_source(runtime, McpRequesterSource::Factory(factory), endpoint_path).await
@@ -145,6 +150,7 @@ impl McpServerHandle {
         ));
 
         Ok(Self {
+            #[cfg(test)]
             port,
             endpoint_path,
             shutdown_tx,
@@ -153,13 +159,9 @@ impl McpServerHandle {
         })
     }
 
+    #[cfg(test)]
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    #[allow(dead_code)]
-    pub fn endpoint_path(&self) -> &Path {
-        &self.endpoint_path
     }
 
     /// Encerra o servidor e remove o arquivo de descoberta.
@@ -526,7 +528,10 @@ async fn dispatch_rpc_request(
         "ping" => rpc_ok(id, json!({})),
         "tools/list" => {
             let tools: Vec<Value> = runtime
-                .list_available(&super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await)
+                .list_available(
+                    &super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+                        .await,
+                )
                 .into_iter()
                 .map(|desc| {
                     json!({
@@ -551,11 +556,7 @@ async fn dispatch_rpc_request(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             else {
-                return rpc_error(
-                    id,
-                    -32602,
-                    "Invalid params: 'params.name' é obrigatório.",
-                );
+                return rpc_error(id, -32602, "Invalid params: 'params.name' é obrigatório.");
             };
             let arguments = match params_obj.get("arguments") {
                 None | Some(Value::Null) => json!({}),
@@ -601,7 +602,8 @@ async fn dispatch_rpc_request(
                     name,
                     arguments,
                     // A pausa rápida corta também os pedidos que chegam pelo MCP.
-                    &super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await,
+                    &super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+                        .await,
                     requester_arc.as_ref(),
                     combined_rx,
                 )
@@ -668,10 +670,7 @@ mod tests {
         }
     }
 
-    async fn start_test_server(
-        runtime: MochiRuntime,
-        endpoint_path: PathBuf,
-    ) -> McpServerHandle {
+    async fn start_test_server(runtime: MochiRuntime, endpoint_path: PathBuf) -> McpServerHandle {
         McpServerHandle::start_with_requester(
             runtime,
             Arc::new(DefaultDenyRequester),
@@ -687,11 +686,7 @@ mod tests {
         bootstrap_default_if_first_run(&perms_path, &marker_path).unwrap();
         let permissions = PermissionEngine::load_from(perms_path);
         let audit = AuditLog::load_from(dir.join("audit.jsonl"));
-        MochiRuntime::new_with_parts(
-            Arc::new(registry),
-            Arc::new(permissions),
-            Arc::new(audit),
-        )
+        MochiRuntime::new_with_parts(Arc::new(registry), Arc::new(permissions), Arc::new(audit))
     }
 
     async fn connect_and_auth(
@@ -916,7 +911,14 @@ mod tests {
         let tools = list["result"]["tools"].as_array().unwrap();
         // bloquear_tela depende só do Windows; as demais ferramentas precisam de capacidade do computador.
         let nomes: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(nomes, if cfg!(windows) { vec!["bloquear_tela", "ping"] } else { vec!["ping"] });
+        assert_eq!(
+            nomes,
+            if cfg!(windows) {
+                vec!["bloquear_tela", "ping"]
+            } else {
+                vec!["ping"]
+            }
+        );
         let ping = tools.iter().find(|t| t["name"] == "ping").unwrap();
         assert!(ping["inputSchema"].is_object());
 
@@ -1043,7 +1045,10 @@ mod tests {
         assert_eq!(parsed.version, 1);
         assert_eq!(parsed.port, handle1.port());
         assert_eq!(parsed.token.len(), 64);
-        assert!(parsed.token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(parsed
+            .token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
         assert_eq!(parsed.pid, std::process::id());
 
         handle1.shutdown();
@@ -1099,7 +1104,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancel_execution_while_mcp_awaits_click_cleans_pending_and_never_persists_always_allow() {
+    async fn cancel_execution_while_mcp_awaits_click_cleans_pending_and_never_persists_always_allow(
+    ) {
         use crate::mochi::approval_bridge::request_via_pending_for_run;
         use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest};
         use crate::pipe::Pending;
@@ -1166,15 +1172,14 @@ mod tests {
 
         let pending_for_factory = Arc::clone(&pending);
         let waiting_for_factory = Arc::clone(&waiting_tx);
-        let factory: Arc<dyn Fn(&MochiRuntime, u64) -> Arc<dyn ApprovalRequester> + Send + Sync> =
-            Arc::new(move |rt, run_id| {
-                Arc::new(McpPendingRequester {
-                    pending: Arc::clone(&pending_for_factory),
-                    runtime: rt.clone(),
-                    run_id,
-                    waiting_tx: Arc::clone(&waiting_for_factory),
-                })
-            });
+        let factory: ApprovalRequesterFactory = Arc::new(move |rt, run_id| {
+            Arc::new(McpPendingRequester {
+                pending: Arc::clone(&pending_for_factory),
+                runtime: rt.clone(),
+                run_id,
+                waiting_tx: Arc::clone(&waiting_for_factory),
+            })
+        });
 
         let handle = McpServerHandle::start_with_requester_factory(
             runtime.clone(),
@@ -1242,7 +1247,10 @@ mod tests {
         }
         impl ApprovalRequester for Contador {
             fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
-                self.pedidos.lock().unwrap().push((prompt.tool_id.clone(), prompt.risk));
+                self.pedidos
+                    .lock()
+                    .unwrap()
+                    .push((prompt.tool_id.clone(), prompt.risk));
                 // Mesmo respondendo "sempre permitir", o alto não é lembrado.
                 Box::pin(async { UserApprovalReply::AllowAlways })
             }
@@ -1269,20 +1277,29 @@ mod tests {
         let dir = TestDir::new("j11-risco");
         let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
         let mut registry = ToolRegistry::new();
-        registry.register_and_enable(sintetica("j11_baixa", RiskLevel::Low)).unwrap();
-        registry.register_and_enable(sintetica("j11_media", RiskLevel::Medium)).unwrap();
-        registry.register_and_enable(sintetica("j11_alta", RiskLevel::High)).unwrap();
+        registry
+            .register_and_enable(sintetica("j11_baixa", RiskLevel::Low))
+            .unwrap();
+        registry
+            .register_and_enable(sintetica("j11_media", RiskLevel::Medium))
+            .unwrap();
+        registry
+            .register_and_enable(sintetica("j11_alta", RiskLevel::High))
+            .unwrap();
         crate::delegar::register(&mut registry);
         let runtime = test_runtime(&dir.path, registry);
         let pedidos = Arc::new(std::sync::Mutex::new(Vec::new()));
         let handle = McpServerHandle::start_with_requester(
             runtime,
-            Arc::new(Contador { pedidos: Arc::clone(&pedidos) }),
+            Arc::new(Contador {
+                pedidos: Arc::clone(&pedidos),
+            }),
             endpoint_path.clone(),
         )
         .await
         .unwrap();
-        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
         let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
 
         let mut next_id = 0;
@@ -1291,7 +1308,14 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": next_id, "method": "tools/call", "params": { "name": nome, "arguments": {} } })
         };
         let mut erro = Vec::new();
-        for nome in ["j11_baixa", "j11_baixa", "j11_media", "j11_media", "j11_alta", "j11_alta"] {
+        for nome in [
+            "j11_baixa",
+            "j11_baixa",
+            "j11_media",
+            "j11_media",
+            "j11_alta",
+            "j11_alta",
+        ] {
             let resp = rpc_roundtrip(&mut reader, &mut writer, chamar(nome)).await;
             erro.push(resp["result"]["isError"].as_bool().unwrap());
         }
@@ -1308,9 +1332,22 @@ mod tests {
         );
 
         // O CLI não vê nem chama o `delegar_codigo`: ele só existe no chat do Lumen.
-        let lista = rpc_roundtrip(&mut reader, &mut writer, json!({ "jsonrpc": "2.0", "id": 90, "method": "tools/list" })).await;
-        let nomes: Vec<&str> = lista["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        assert!(nomes.contains(&"j11_baixa") && !nomes.contains(&crate::delegar::ID), "{nomes:?}");
+        let lista = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({ "jsonrpc": "2.0", "id": 90, "method": "tools/list" }),
+        )
+        .await;
+        let nomes: Vec<&str> = lista["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(
+            nomes.contains(&"j11_baixa") && !nomes.contains(&crate::delegar::ID),
+            "{nomes:?}"
+        );
         let resp = rpc_roundtrip(
             &mut reader,
             &mut writer,
@@ -1318,7 +1355,11 @@ mod tests {
         )
         .await;
         assert_eq!(resp["result"]["isError"], true);
-        assert_eq!(pedidos.lock().unwrap().len(), 3, "nenhum clique foi pedido para uma ferramenta que o CLI não enxerga");
+        assert_eq!(
+            pedidos.lock().unwrap().len(),
+            3,
+            "nenhum clique foi pedido para uma ferramenta que o CLI não enxerga"
+        );
 
         handle.shutdown();
     }

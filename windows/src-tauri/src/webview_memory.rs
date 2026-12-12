@@ -13,13 +13,18 @@ use tauri::WebviewWindow;
 #[cfg(windows)]
 pub fn set_low(win: &WebviewWindow, low: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use wv2_core::Interface;
     let label = win.label().to_string();
     let result = win.with_webview(move |webview| unsafe {
-        let Ok(core) = webview.controller().CoreWebView2() else { return };
-        let Ok(core) = core.cast::<ICoreWebView2_19>() else { return }; // an old WebView2 runtime
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+            return;
+        }; // an old WebView2 runtime
         let level = if low {
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
         } else {

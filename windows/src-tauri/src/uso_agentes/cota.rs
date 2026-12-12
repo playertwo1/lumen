@@ -65,7 +65,10 @@ impl ClaudeQuotaCache {
         self.updated_at = now_sec;
     }
 
-    pub fn to_fields(&self, now_sec: u64) -> (Option<f64>, Option<i64>, Option<f64>, Option<i64>, bool) {
+    pub fn to_fields(
+        &self,
+        now_sec: u64,
+    ) -> (Option<f64>, Option<i64>, Option<f64>, Option<i64>, bool) {
         let stale = self.updated_at == 0 || (now_sec.saturating_sub(self.updated_at) > 3600);
         // Janela que já zerou depois da última leitura: uso 0% e próximo reset desconhecido.
         let window = |pct: Option<f64>, reset: Option<u64>| match reset {
@@ -161,7 +164,7 @@ pub fn read_codex_rollout_quota(sessions_dir: &Path, now_sec: u64) -> CodexQuota
     let mut files = Vec::new();
     collect_jsonl_files(sessions_dir, &mut files);
     // Sort descending by mtime
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     if files.len() > 256 {
         files.truncate(256);
     }
@@ -231,7 +234,6 @@ pub fn read_codex_rollout_quota(sessions_dir: &Path, now_sec: u64) -> CodexQuota
         stale,
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -62,7 +62,13 @@ impl Tickets {
         }
         let code = (b'a' + self.next % 26) as char;
         self.next = self.next.wrapping_add(1);
-        self.list.push(Ticket { request_id: request_id.to_string(), code, risk, deadline_ms: now + TTL_MS, awaiting_pin: false });
+        self.list.push(Ticket {
+            request_id: request_id.to_string(),
+            code,
+            risk,
+            deadline_ms: now + TTL_MS,
+            awaiting_pin: false,
+        });
         Some(code)
     }
 
@@ -97,13 +103,19 @@ impl Tickets {
             (_, 0) => Pick::None,
             (None, 1) => Pick::One(0),
             (None, _) => Pick::Ambiguous,
-            (Some(c), _) => self.list.iter().position(|t| t.code == c).map_or(Pick::Unknown, Pick::One),
+            (Some(c), _) => self
+                .list
+                .iter()
+                .position(|t| t.code == c)
+                .map_or(Pick::Unknown, Pick::One),
         }
     }
 
     /// Um ticket esperando PIN, para os quatro dígitos soltos.
     pub fn awaiting_pin(&self, now: i64) -> Option<usize> {
-        self.list.iter().position(|t| t.awaiting_pin && t.deadline_ms > now)
+        self.list
+            .iter()
+            .position(|t| t.awaiting_pin && t.deadline_ms > now)
     }
 }
 

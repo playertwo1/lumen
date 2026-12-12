@@ -9,7 +9,11 @@
 import { dayMonth, t, tn } from "../i18n/i18n";
 
 export type CIState = "pending" | "success" | "failure" | "unknown";
-export type ReviewState = "approved" | "changesRequested" | "pending" | "unknown";
+export type ReviewState =
+  | "approved"
+  | "changesRequested"
+  | "pending"
+  | "unknown";
 export type GitHubSection = "myPRs" | "toReview" | "mainCI" | "activity";
 
 export interface GitHubPR {
@@ -72,25 +76,62 @@ export type GitHubEvent =
 /** Every word the GitHub card shows, in the current language (src/i18n). */
 export const GH_STRINGS = {
   title: "GitHub",
-  get overview() { return t("Overview"); },
-  get totalStars() { return t("Total stars"); },
-  get repositories() { return t("Repositories"); },
-  get myPRs() { return t("My PRs"); },
-  get toReview() { return t("To review"); },
-  get mainCI() { return t("Default branch CI"); },
-  get activity() { return t("Activity"); },
-  get nothingHere() { return t("Nothing here"); },
-  get loading() { return t("Loading…"); },
-  get draft() { return t("Draft"); },
-  get failing() { return t("failing"); },
-  get running() { return t("running"); },
-  get passing() { return t("passing"); },
-  get allGreen() { return t("all green"); },
-  get noRepos() { return t("no repos"); },
-  get unknown() { return t("unknown"); },
-  get noContributions() { return t("No contributions"); },
-  get oneContribution() { return tn("{count} contribution", "{count} contributions", 1); },
-  contributions: (n: number) => tn("{count} contribution", "{count} contributions", n),
+  get overview() {
+    return t("Overview");
+  },
+  get totalStars() {
+    return t("Total stars");
+  },
+  get repositories() {
+    return t("Repositories");
+  },
+  get myPRs() {
+    return t("My PRs");
+  },
+  get toReview() {
+    return t("To review");
+  },
+  get mainCI() {
+    return t("Default branch CI");
+  },
+  get activity() {
+    return t("Activity");
+  },
+  get nothingHere() {
+    return t("Nothing here");
+  },
+  get loading() {
+    return t("Loading…");
+  },
+  get draft() {
+    return t("Draft");
+  },
+  get failing() {
+    return t("failing");
+  },
+  get running() {
+    return t("running");
+  },
+  get passing() {
+    return t("passing");
+  },
+  get allGreen() {
+    return t("all green");
+  },
+  get noRepos() {
+    return t("no repos");
+  },
+  get unknown() {
+    return t("unknown");
+  },
+  get noContributions() {
+    return t("No contributions");
+  },
+  get oneContribution() {
+    return tn("{count} contribution", "{count} contributions", 1);
+  },
+  contributions: (n: number) =>
+    tn("{count} contribution", "{count} contributions", n),
   pastYear: (total: string) => t("{total} past year", { total }),
   repos: (n: number) => tn("{count} repo", "{count} repos", n),
 };
@@ -105,35 +146,52 @@ export const CI_COLORS: Record<CIState, string> = {
 /** contributionColor() — GitHub's dark-theme greens, empty days barely visible. */
 export function contributionColor(level: number): string {
   switch (level) {
-    case 1: return "#0E4429";
-    case 2: return "#006D32";
-    case 3: return "#26A641";
-    case 4: return "#39D353";
-    default: return "rgba(255,255,255,0.06)";
+    case 1:
+      return "#0E4429";
+    case 2:
+      return "#006D32";
+    case 3:
+      return "#26A641";
+    case 4:
+      return "#39D353";
+    default:
+      return "rgba(255,255,255,0.06)";
   }
 }
 
 // ── Reading what Rust sent ────────────────────────────────────────────────────
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v != null;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v != null;
 
 export function readPulse(data: Record<string, unknown>): GitHubPulse | null {
   const p = data.pulse;
-  if (!isObj(p) || !Array.isArray(p.myPRs) || !Array.isArray(p.toReview) || !Array.isArray(p.mainCI)) {
+  if (
+    !isObj(p) ||
+    !Array.isArray(p.myPRs) ||
+    !Array.isArray(p.toReview) ||
+    !Array.isArray(p.mainCI)
+  ) {
     return null;
   }
   return p as unknown as GitHubPulse;
 }
 
-export function readActivity(data: Record<string, unknown>): GitHubActivity | null {
+export function readActivity(
+  data: Record<string, unknown>,
+): GitHubActivity | null {
   const a = data.activity;
-  if (!isObj(a) || !Array.isArray(a.weeks) || typeof a.total !== "number") return null;
+  if (!isObj(a) || !Array.isArray(a.weeks) || typeof a.total !== "number")
+    return null;
   return a as unknown as GitHubActivity;
 }
 
 export function readStats(data: Record<string, unknown>): GitHubStats | null {
   if (data.totalRepos == null) return null;
-  return { totalRepos: Number(data.totalRepos ?? 0), totalStars: Number(data.totalStars ?? 0) };
+  return {
+    totalRepos: Number(data.totalRepos ?? 0),
+    totalStars: Number(data.totalStars ?? 0),
+  };
 }
 
 // ── Card summaries ────────────────────────────────────────────────────────────
@@ -152,22 +210,39 @@ export function myPRsValue(prs: GitHubPR[]): string {
   if (n === 0) return "0";
   const failing = prs.filter((p) => p.ci === "failure").length;
   if (failing > 0) return `${n} · ${failing} ${GH_STRINGS.failing}`;
-  if (prs.some((p) => p.ci === "pending")) return `${n} · ${GH_STRINGS.running}`;
+  if (prs.some((p) => p.ci === "pending"))
+    return `${n} · ${GH_STRINGS.running}`;
   return String(n);
 }
 
 /** The "Default branch CI" row: which icon, its colour and the value. */
-export function mainCISummary(repos: GitHubRepoCI[]): { failing: boolean; color: string; value: string } {
+export function mainCISummary(repos: GitHubRepoCI[]): {
+  failing: boolean;
+  color: string;
+  value: string;
+} {
   const worst = worstCI(repos.map((r) => r.ci));
   switch (worst) {
     case "failure": {
       const n = repos.filter((r) => r.ci === "failure").length;
-      return { failing: true, color: CI_COLORS.failure, value: `${n} ${GH_STRINGS.failing}` };
+      return {
+        failing: true,
+        color: CI_COLORS.failure,
+        value: `${n} ${GH_STRINGS.failing}`,
+      };
     }
     case "pending":
-      return { failing: false, color: CI_COLORS.pending, value: GH_STRINGS.running };
+      return {
+        failing: false,
+        color: CI_COLORS.pending,
+        value: GH_STRINGS.running,
+      };
     case "success":
-      return { failing: false, color: CI_COLORS.success, value: GH_STRINGS.allGreen };
+      return {
+        failing: false,
+        color: CI_COLORS.success,
+        value: GH_STRINGS.allGreen,
+      };
     default:
       return {
         failing: false,
@@ -180,10 +255,14 @@ export function mainCISummary(repos: GitHubRepoCI[]): { failing: boolean; color:
 /** The word at the end of a default-branch row; nothing when unknown. */
 export function ciWord(ci: CIState): string | null {
   switch (ci) {
-    case "failure": return GH_STRINGS.failing;
-    case "pending": return GH_STRINGS.running;
-    case "success": return GH_STRINGS.passing;
-    default: return null;
+    case "failure":
+      return GH_STRINGS.failing;
+    case "pending":
+      return GH_STRINGS.running;
+    case "success":
+      return GH_STRINGS.passing;
+    default:
+      return null;
   }
 }
 
@@ -230,28 +309,44 @@ export function profileUrl(login: string): string {
 /** 7 pt squares, 1.5 pt apart, in the 202 pt the card has: 23 weeks. */
 export const GRID_SQUARE = 7;
 export const GRID_GAP = 1.5;
-export const GRID_WEEKS = Math.floor((202 + GRID_GAP) / (GRID_SQUARE + GRID_GAP));
+export const GRID_WEEKS = Math.floor(
+  (202 + GRID_GAP) / (GRID_SQUARE + GRID_GAP),
+);
 
 /** The last `n` weeks, oldest first; the last may be incomplete. */
-export function lastWeeks(activity: GitHubActivity, n: number): ContributionDay[][] {
+export function lastWeeks(
+  activity: GitHubActivity,
+  n: number,
+): ContributionDay[][] {
   if (n <= 0) return [];
   return activity.weeks.slice(Math.max(0, activity.weeks.length - n));
 }
 
 /** The last `n` days, oldest first, each level graded against the busiest of those
  *  days: GitHub's own levels are year quartiles. */
-export function lastDays(activity: GitHubActivity, n: number): ContributionDay[] {
+export function lastDays(
+  activity: GitHubActivity,
+  n: number,
+): ContributionDay[] {
   if (n <= 0) return [];
   const all = activity.weeks.flat();
   const days = all.slice(Math.max(0, all.length - n));
   const busiest = Math.max(0, ...days.map((d) => d.count));
   if (busiest === 0) return days;
-  return days.map((d) => ({ ...d, level: d.count === 0 ? 0 : Math.max(1, Math.ceil((4 * d.count) / busiest)) }));
+  return days.map((d) => ({
+    ...d,
+    level: d.count === 0 ? 0 : Math.max(1, Math.ceil((4 * d.count) / busiest)),
+  }));
 }
 
 /** One column of the grid: seven slots, Sunday first, null where a day is missing. */
-export function weekColumn(week: ContributionDay[]): (ContributionDay | null)[] {
-  return Array.from({ length: 7 }, (_, dow) => week.find((d) => d.weekday === dow) ?? null);
+export function weekColumn(
+  week: ContributionDay[],
+): (ContributionDay | null)[] {
+  return Array.from(
+    { length: 7 },
+    (_, dow) => week.find((d) => d.weekday === dow) ?? null,
+  );
 }
 
 /** "2026-01-05" → "Jan 5"; anything else is returned as is. */
@@ -260,7 +355,13 @@ export function dayLabel(date: string): string {
   if (parts.length !== 3) return date;
   const month = Number(parts[1]);
   const day = Number(parts[2]);
-  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(day)) return date;
+  if (
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isInteger(day)
+  )
+    return date;
   return dayMonth(month - 1, day);
 }
 
@@ -281,7 +382,8 @@ export function activityHeader(
   stats: GitHubStats | null,
   picked: ContributionDay | null,
 ): string {
-  if (picked) return `${dayLabel(picked.date)} · ${contributionsLabel(picked.count)}`;
+  if (picked)
+    return `${dayLabel(picked.date)} · ${contributionsLabel(picked.count)}`;
   if (!activity) return "";
   const total = GH_STRINGS.pastYear(totalLabel(activity.total));
   return stats ? `${total} · ${GH_STRINGS.repos(stats.totalRepos)}` : total;
@@ -302,13 +404,22 @@ export function gitHubAlert(events: GitHubEvent[]): GitHubAlert | null {
     switch (e.kind) {
       case "ciFailed":
       case "mainFailed":
-        if (level < 3) { level = 3; alert = { badge: "error", sound: "error" }; }
+        if (level < 3) {
+          level = 3;
+          alert = { badge: "error", sound: "error" };
+        }
         break;
       case "reviewRequested":
-        if (level < 2) { level = 2; alert = { badge: "finished", sound: "question" }; }
+        if (level < 2) {
+          level = 2;
+          alert = { badge: "finished", sound: "question" };
+        }
         break;
       case "ciPassed":
-        if (level < 1) { level = 1; alert = { badge: "finished", sound: "finish" }; }
+        if (level < 1) {
+          level = 1;
+          alert = { badge: "finished", sound: "finish" };
+        }
         break;
     }
   }

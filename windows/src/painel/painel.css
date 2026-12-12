@@ -1,3 +1,6 @@
+@import "../focus-tokens.css";
+@import "../core/targets.css";
+
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
    ilha), a frase do Esc e as abas no meio, as pílulas à direita e, embaixo, duas colunas: a lista e o
    detalhe. Usa as cores e as peças da ilha (style.css): cartões escuros, pílulas, o verde dos
@@ -25,8 +28,9 @@
 
 /* O foco do teclado se vê em tudo que o painel tem (os botões usam all: unset, que o apagaria). */
 .pn :focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 /* ── Topo ── */
@@ -120,21 +124,22 @@
   color: #c4c8cf;
 }
 
-/* A frase curta de resultado (ou de erro) logo abaixo das abas; não ocupa espaço. */
+/* A frase curta de resultado (ou de erro) logo abaixo do topo, no fluxo normal para não cobrir cabeçalhos. */
 .pn-flash {
   display: none;
-  position: absolute;
-  z-index: 2;
-  top: 148px;
-  left: 190px;
-  right: 380px;
+  flex-shrink: 0;
   text-align: center;
   font: 500 13px var(--font);
   color: var(--amber);
 }
 
 .pn-flash.on {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 12px;
 }
 
 .pn-link {
@@ -241,6 +246,38 @@
   color: var(--green-2);
 }
 
+.pn-launch-toggle {
+  all: unset;
+  box-sizing: border-box;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink-2);
+  font: 500 12.5px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pn-launch-toggle:hover,
+.pn-launch-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--ink);
+}
+
+.pn-launch-toggle.on {
+  background: rgba(129, 140, 248, 0.2);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #e0e7ff;
+}
+
 .pn-rows {
   min-height: 0;
   overflow-y: auto;
@@ -338,6 +375,7 @@
 /* ── Títulos e textos do detalhe ── */
 
 .pn-title {
+  margin: 0;
   font: 700 22px var(--font);
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -406,7 +444,7 @@
   gap: 8px;
   padding: 9px 18px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   background: rgba(255, 255, 255, 0.03);
   color: var(--ink);
   font: 500 13.5px var(--font);
@@ -668,7 +706,16 @@
 
 .pn-chips {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.pn-senders {
+  flex-wrap: wrap;
+}
+
+.pn-senders .pn-chip {
+  white-space: nowrap;
 }
 
 .pn-chip {
@@ -701,10 +748,12 @@
 
 .pn-triage-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1.4fr) auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  column-gap: 12px;
+  row-gap: 6px;
+  padding: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
@@ -713,22 +762,44 @@
   border-radius: 14px 14px 0 0;
 }
 
+.pn-triage-row > .pn-avatar {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin-top: 2px;
+}
+
 .pn-triage-who {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
   min-width: 0;
 }
 
-.pn-triage-who span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.pn-triage-subject {
+  color: var(--ink-2);
+}
+
+.pn-triage-actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .pn-triage-why {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  grid-column: 2 / -1;
+  grid-row: 2;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .pn-triage-row .pn-btn {
@@ -889,7 +960,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 220px;
+    grid-template-columns: 88px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -918,12 +989,6 @@
     font-size: 11px;
   }
 
-  .pn-flash {
-    top: 136px;
-    left: 150px;
-    right: 310px;
-  }
-
   .pn-pane {
     padding: 14px 12px;
   }
@@ -943,8 +1008,9 @@
   }
 
   .pn-triage-row {
-    gap: 8px;
-    padding: 8px;
+    column-gap: 8px;
+    row-gap: 4px;
+    padding: 10px 8px;
   }
 
   /* A faixa Hoje numa coluna do meio estreita (ilha de 1500 px ou menos): o topo cresce com o conteúdo
@@ -988,12 +1054,42 @@
   }
 }
 
+@media (max-width: 1360px) {
+  .pn-tabs {
+    gap: 2px;
+  }
+
+  .pn-tab {
+    gap: 4px;
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+
+  .pn-tab-badge {
+    min-width: 15px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+}
+
 /* Foto e áudio dentro da bolha do WhatsApp (só leitura, carregados sob demanda). */
 .pn-media-bubble {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 6px;
+}
+
+.pn-photo-btn {
+  all: unset;
+  display: block;
+  border-radius: 16px;
+  cursor: zoom-in;
+}
+
+.pn-photo-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 .pn-photo {
@@ -1018,15 +1114,54 @@
   overflow-wrap: anywhere;
 }
 
-.pn-zoom {
+dialog.pn-zoom {
   position: fixed;
   inset: 0;
   z-index: 50;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  border: 0;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.82);
+  cursor: zoom-out;
+}
+
+dialog.pn-zoom[open] {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.82);
-  cursor: zoom-out;
+}
+
+dialog.pn-zoom::backdrop {
+  background: transparent;
+}
+
+.pn-zoom-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.88);
+  color: #f4f6fa;
+  cursor: pointer;
+}
+
+.pn-zoom-close:hover {
+  background: rgba(40, 44, 52, 0.96);
+}
+
+.pn-zoom-close:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 .pn-zoom-img {
@@ -1115,6 +1250,13 @@
 .pn-chat-bottom .pn-row-sub {
   flex: 1;
   min-width: 0;
+}
+
+.pn-chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .pn-chat-time {
@@ -1224,15 +1366,14 @@
 
 /* ── Agentes sem sessão (Hoje nos agentes e as cotas) e a aba GitHub ── */
 
-/* A coluna da esquerda na aba Agentes é uma área só que rola inteira: as sessões em cima e, embaixo, as
-   cotas. Sem alturas mínimas que cortem: em 1920 × 1080 a 1× as sessões ocupam o que sobra (como antes);
-   em tela baixa, a coluna rola e nenhuma linha fica pela metade. */
+/* A coluna da esquerda na aba Agentes: as sessões ocupam o espaço disponível e rolam por dentro,
+   mantendo as cotas dos planos visíveis embaixo mesmo em 1280 × 800. */
 .pn-col {
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .pn-col > .pn-pane {
@@ -1240,15 +1381,29 @@
 }
 
 .pn-col > .pn-list {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 14px 14px;
+  gap: 8px;
 }
 
 .pn-col > .pn-list .pn-rows {
-  overflow: visible;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-col > .pn-list .pn-empty {
+  padding: 10px 10px;
 }
 
 .pn-cotas {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  max-height: 46%;
+  padding: 14px 14px;
+  gap: 8px;
 }
 
 .pn-cotas .pn-pane-head {
@@ -1603,35 +1758,34 @@
 .pn-dia-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px;
+  gap: 8px;
+  padding: 6px 8px;
   border-radius: 14px;
+}
+
+.pn-dia-row > .pn-btn {
+  flex: none;
+  padding: 6px 12px;
 }
 
 /* O título e o subtítulo quebram em linhas em vez de cortar (o compromisso, o prazo, a coluna). */
 .pn-dia-row .pn-row-title,
 .pn-dia-row .pn-row-sub {
   white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* O Pergunte ao Lumen e os atalhos, dentro da Nova tarefa: botões comuns, em linha, que quebram. */
-.pn-dia-acts-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 8px;
+  overflow-wrap: break-word;
 }
 
 /* A coluna da direita: a Nova tarefa com o tamanho do que tem; a lista de tarefas toma o resto e rola. */
 .pn-dia .pn-col > .pn-dia-nova {
   flex: none;
+  padding: 14px 16px;
 }
 
 .pn-dia .pn-col > .pn-dia-tarefas {
   flex: 1 1 0;
   /* Com a coluna rolada, a lista tem de mostrar umas três tarefas (a Nova tarefa pode passar da altura). */
-  min-height: 240px;
+  min-height: 200px;
+  padding: 14px 16px;
 }
 
 /* A regra das colunas (.pn-col > .pn-list .pn-rows) deixa a lista visível; aqui ela tem de rolar. */
@@ -1697,6 +1851,7 @@
 
 /* O círculo de concluir: 20 px, borda de 1,5 px; o ✓ verde só aparece ao passar o mouse (ou focar). */
 .pn-check {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   width: 20px;
@@ -1709,6 +1864,18 @@
   background: transparent;
   color: var(--green-2);
   cursor: pointer;
+}
+
+.pn-check::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
 }
 
 .pn-check svg {

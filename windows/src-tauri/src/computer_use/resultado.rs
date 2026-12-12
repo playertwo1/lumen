@@ -58,19 +58,33 @@ mod tests {
 
     #[test]
     fn o_resultado_diz_a_via_usada() {
-        let r = ResultadoAcao { via: Via::MouseTeclado, desfecho: Desfecho::EfeitoConfirmado };
+        let r = ResultadoAcao {
+            via: Via::MouseTeclado,
+            desfecho: Desfecho::EfeitoConfirmado,
+        };
         let v = r.como_json();
         assert_eq!(v["via"], "mouse_teclado");
         assert_eq!(v["sucesso"], true);
         assert!(v["viaTexto"].as_str().unwrap().contains("mouse"));
-        let a = ResultadoAcao { via: Via::Acessibilidade, desfecho: Desfecho::AcaoEnviada };
+        let a = ResultadoAcao {
+            via: Via::Acessibilidade,
+            desfecho: Desfecho::AcaoEnviada,
+        };
         assert_eq!(a.como_json()["via"], "acessibilidade");
     }
 
     #[test]
     fn so_efeito_confirmado_conta_como_sucesso() {
-        for d in [Desfecho::AcaoEnviada, Desfecho::ElementoNaoEncontrado, Desfecho::Timeout] {
-            assert!(!ResultadoAcao { via: Via::Acessibilidade, desfecho: d }.sucesso());
+        for d in [
+            Desfecho::AcaoEnviada,
+            Desfecho::ElementoNaoEncontrado,
+            Desfecho::Timeout,
+        ] {
+            assert!(!ResultadoAcao {
+                via: Via::Acessibilidade,
+                desfecho: d
+            }
+            .sucesso());
         }
     }
 }

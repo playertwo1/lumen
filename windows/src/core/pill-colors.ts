@@ -10,8 +10,16 @@
  * Same list as PillColors.palette on macOS.
  */
 export const PILL_PALETTE: readonly string[] = [
-  "#F5F6F8", "#F4505E", "#F29B38", "#FACC15", "#4ADE80",
-  "#2DD4BF", "#38BDF8", "#818CF8", "#C084FC", "#E879F9",
+  "#F5F6F8",
+  "#F4505E",
+  "#F29B38",
+  "#FACC15",
+  "#4ADE80",
+  "#2DD4BF",
+  "#38BDF8",
+  "#818CF8",
+  "#C084FC",
+  "#E879F9",
 ];
 
 /** "#RRGGBB" in upper case, or null for anything that is not six hex digits. */
@@ -38,7 +46,11 @@ export function parsePillColors(raw: unknown): Record<string, string> {
 }
 
 /** The colour a pill is painted with: the user's when there is one, else the catalog's. */
-export function pillColor(id: string, catalogColor: string, colors: unknown): string {
+export function pillColor(
+  id: string,
+  catalogColor: string,
+  colors: unknown,
+): string {
   return parsePillColors(colors)[id] ?? catalogColor;
 }
 
@@ -48,7 +60,10 @@ export function pillColor(id: string, catalogColor: string, colors: unknown): st
  * preference never stores a default.
  */
 export function withPillColor(
-  colors: unknown, id: string, hex: string | null, catalogColor: string,
+  colors: unknown,
+  id: string,
+  hex: string | null,
+  catalogColor: string,
 ): Record<string, string> {
   const next = parsePillColors(colors);
   const picked = normalizeHex(hex);

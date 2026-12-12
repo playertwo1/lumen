@@ -31,7 +31,10 @@ pub fn fingerprint_id(fingerprint: &str) -> Option<String> {
 /// The TXT record: `v` and `fp`, nothing else.
 pub fn txt(fingerprint: &str) -> Option<Vec<(String, String)>> {
     let id = fingerprint_id(fingerprint)?;
-    Some(vec![("v".to_string(), TXT_VERSION.to_string()), ("fp".to_string(), id)])
+    Some(vec![
+        ("v".to_string(), TXT_VERSION.to_string()),
+        ("fp".to_string(), id),
+    ])
 }
 
 /// A DNS host label from the computer's name: ASCII letters, digits and hyphens, at most 63, "coucou" if nothing is left.
@@ -63,7 +66,11 @@ pub fn advert(name: &str, port: u16, fingerprint: &str) -> Option<Advert> {
     let instance: String = name.trim().chars().take(48).collect();
     let instance = instance.trim().to_string();
     Some(Advert {
-        instance: if instance.is_empty() { "Coucou".to_string() } else { instance },
+        instance: if instance.is_empty() {
+            "Coucou".to_string()
+        } else {
+            instance
+        },
         host: format!("{}.local.", host_label(name)),
         port,
         txt: txt(fingerprint)?,
@@ -84,13 +91,17 @@ pub struct Advertiser {
 
 impl Advertiser {
     pub fn new(publisher: Arc<dyn Publisher>) -> Self {
-        Self { publisher, current: Mutex::new(None) }
+        Self {
+            publisher,
+            current: Mutex::new(None),
+        }
     }
 
     /// Announces the computer. A failure is returned for the log and changes nothing else: the link works without it
     /// (the phone still has the saved address).
     pub fn start(&self, name: &str, port: u16, fingerprint: &str) -> Result<(), String> {
-        let ad = advert(name, port, fingerprint).ok_or("the certificate fingerprint is not valid")?;
+        let ad =
+            advert(name, port, fingerprint).ok_or("the certificate fingerprint is not valid")?;
         let mut cur = self.current.lock().unwrap();
         if let Some(old) = cur.take() {
             self.publisher.withdraw(&old);
@@ -120,7 +131,9 @@ pub struct MdnsPublisher {
 
 impl MdnsPublisher {
     pub fn new() -> Self {
-        Self { daemon: Mutex::new(None) }
+        Self {
+            daemon: Mutex::new(None),
+        }
     }
 }
 
@@ -130,9 +143,16 @@ impl Publisher for MdnsPublisher {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
         // The server listens on IPv4 only; announcing an IPv6 address would send the phone to a dead end.
         let _ = daemon.disable_interface(IfKind::IPv6);
-        let info = ServiceInfo::new(SERVICE_TYPE, &ad.instance, &ad.host, "", ad.port, ad.txt.as_slice())
-            .map_err(|e| e.to_string())?
-            .enable_addr_auto();
+        let info = ServiceInfo::new(
+            SERVICE_TYPE,
+            &ad.instance,
+            &ad.host,
+            "",
+            ad.port,
+            ad.txt.as_slice(),
+        )
+        .map_err(|e| e.to_string())?
+        .enable_addr_auto();
         if let Err(e) = daemon.register(info) {
             let _ = daemon.shutdown();
             return Err(e.to_string());
@@ -142,7 +162,9 @@ impl Publisher for MdnsPublisher {
     }
 
     fn withdraw(&self, ad: &Advert) {
-        let Some(daemon) = self.daemon.lock().unwrap().take() else { return };
+        let Some(daemon) = self.daemon.lock().unwrap().take() else {
+            return;
+        };
         let fullname = format!("{}.{}", ad.instance, SERVICE_TYPE);
         // A goodbye packet lets phones forget the service at once; then the daemon thread ends.
         if let Ok(done) = daemon.unregister(&fullname) {
@@ -172,18 +194,27 @@ pub mod tests {
             if *self.fail.lock().unwrap() {
                 return Err("no network".into());
             }
-            self.log.lock().unwrap().push(format!("publish {} {} {:?}", ad.instance, ad.port, ad.txt));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("publish {} {} {:?}", ad.instance, ad.port, ad.txt));
             Ok(())
         }
         fn withdraw(&self, ad: &Advert) {
-            self.log.lock().unwrap().push(format!("withdraw {}", ad.instance));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("withdraw {}", ad.instance));
         }
     }
 
     #[test]
     fn the_id_is_the_first_sixteen_hex_characters_in_lowercase() {
         assert_eq!(fingerprint_id(FP).as_deref(), Some("ab12cd34ef56ab78"));
-        assert_eq!(fingerprint_id(&FP.to_lowercase()).as_deref(), Some("ab12cd34ef56ab78"));
+        assert_eq!(
+            fingerprint_id(&FP.to_lowercase()).as_deref(),
+            Some("ab12cd34ef56ab78")
+        );
         assert_eq!(FP_ID_LEN, 16);
     }
 
@@ -197,7 +228,13 @@ pub mod tests {
     #[test]
     fn the_txt_record_is_the_version_and_the_id_and_nothing_else() {
         let t = txt(FP).unwrap();
-        assert_eq!(t, vec![("v".to_string(), "1".to_string()), ("fp".to_string(), "ab12cd34ef56ab78".to_string())]);
+        assert_eq!(
+            t,
+            vec![
+                ("v".to_string(), "1".to_string()),
+                ("fp".to_string(), "ab12cd34ef56ab78".to_string())
+            ]
+        );
     }
 
     #[test]
@@ -206,13 +243,27 @@ pub mod tests {
         // not even inputs. Check the output anyway, as the rule is what matters.
         let ad = advert("Rhytam-PC", 47821, FP).unwrap();
         let everything = format!("{:?}", ad).to_lowercase();
-        for secret in [TOKEN.to_lowercase(), "coucou://".to_string(), "token".to_string(), "password".to_string()] {
-            assert!(!everything.contains(&secret), "announcement contains {secret}");
+        for secret in [
+            TOKEN.to_lowercase(),
+            "coucou://".to_string(),
+            "token".to_string(),
+            "password".to_string(),
+        ] {
+            assert!(
+                !everything.contains(&secret),
+                "announcement contains {secret}"
+            );
         }
         // The full certificate fingerprint is not in it either, only the short id.
         assert!(!everything.contains(&FP.to_lowercase()));
-        assert!(ad.txt.iter().all(|(k, v)| (k == "v" || k == "fp") && v.len() <= FP_ID_LEN));
-        assert!(!ad.instance.contains('/') && !ad.instance.contains('\\'), "no path");
+        assert!(ad
+            .txt
+            .iter()
+            .all(|(k, v)| (k == "v" || k == "fp") && v.len() <= FP_ID_LEN));
+        assert!(
+            !ad.instance.contains('/') && !ad.instance.contains('\\'),
+            "no path"
+        );
     }
 
     #[test]

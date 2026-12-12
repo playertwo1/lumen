@@ -14,12 +14,23 @@ const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 
 // Quinta-feira, 10 de dezembro de 2026, às 09h05: dentro da janela de 9h das duas instruções.
 const NOW = new Date(2026, 11, 10, 9, 5);
-const instrucao = (id) => ({ id, texto: `Me avise de ${id}`, hora: 9, minuto: 0, diasUteis: false, ligada: true });
+const instrucao = (id) => ({
+  id,
+  texto: `Me avise de ${id}`,
+  hora: 9,
+  minuto: 0,
+  diasUteis: false,
+  ligada: true,
+});
 
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
 });
 
 const original = internals.invoke;
@@ -66,16 +77,27 @@ test("com o Lumen pausado nenhuma instrução é checada nem chamada", async () 
 test("uma fala pendente não é trocada: a próxima checagem espera ela sair", async () => {
   State.mode = "expanded";
   State.view = "chat"; // ocupado: a resposta fica pendente
-  respostas.push({ fim: "avisou", texto: "Primeiro aviso" }, { fim: "avisou", texto: "Segundo aviso" });
+  respostas.push(
+    { fim: "avisou", texto: "Primeiro aviso" },
+    { fim: "avisou", texto: "Segundo aviso" },
+  );
   await Falas.checkInstrucoes(host, NOW);
   assert.equal(sent("falas_instrucao_rodar").length, 1);
   await Falas.checkInstrucoes(host, NOW);
-  assert.equal(sent("falas_instrucao_rodar").length, 1, "enquanto houver pendente, nenhuma chamada nova");
+  assert.equal(
+    sent("falas_instrucao_rodar").length,
+    1,
+    "enquanto houver pendente, nenhuma chamada nova",
+  );
 
   State.mode = "hidden";
   State.view = "overview";
   await Falas.checkInstrucoes(host, NOW);
-  assert.match(Falas.current.lines.join(" "), /Primeiro aviso/, "a pendente é a que sai");
+  assert.match(
+    Falas.current.lines.join(" "),
+    /Primeiro aviso/,
+    "a pendente é a que sai",
+  );
   assert.doesNotMatch(Falas.current.lines.join(" "), /Segundo aviso/);
 });
 
@@ -85,18 +107,38 @@ test("sem armazenamento, a tentativa que falhou vale nesta sessão: o mesmo disp
   const armazenamento = globalThis.localStorage;
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: { getItem: () => null, setItem: () => { throw new Error("cheio"); }, removeItem: () => {} },
+    value: {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("cheio");
+      },
+      removeItem: () => {},
+    },
   });
   try {
-    respostas.push({ fim: "falhou", texto: null }, { fim: "avisou", texto: "Na espera certa" });
+    respostas.push(
+      { fim: "falhou", texto: null },
+      { fim: "avisou", texto: "Na espera certa" },
+    );
     await Falas.checkInstrucoes(host, NOW);
     assert.equal(sent("falas_instrucao_rodar").length, 1);
     await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 10));
-    assert.equal(sent("falas_instrucao_rodar").length, 1, "dentro dos 15 min da tentativa, nada de nova chamada");
+    assert.equal(
+      sent("falas_instrucao_rodar").length,
+      1,
+      "dentro dos 15 min da tentativa, nada de nova chamada",
+    );
     await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 21));
-    assert.equal(sent("falas_instrucao_rodar").length, 2, "passada a espera, tenta de novo");
+    assert.equal(
+      sent("falas_instrucao_rodar").length,
+      2,
+      "passada a espera, tenta de novo",
+    );
     assert.match(Falas.current.lines.join(" "), /Na espera certa/);
   } finally {
-    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: armazenamento });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: armazenamento,
+    });
   }
 });

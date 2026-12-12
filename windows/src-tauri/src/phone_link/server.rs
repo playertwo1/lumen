@@ -113,8 +113,22 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn with_features(hub: Arc<Hub>, token: String, name: String, chat: Option<Arc<ChatLink>>, features: Arc<dyn Features>) -> Arc<Shared> {
-        Arc::new(Shared { hub, token: Mutex::new(token), name, clock: now_ms, chat, features, admission: Admission::new() })
+    pub fn with_features(
+        hub: Arc<Hub>,
+        token: String,
+        name: String,
+        chat: Option<Arc<ChatLink>>,
+        features: Arc<dyn Features>,
+    ) -> Arc<Shared> {
+        Arc::new(Shared {
+            hub,
+            token: Mutex::new(token),
+            name,
+            clock: now_ms,
+            chat,
+            features,
+            admission: Admission::new(),
+        })
     }
 }
 
@@ -151,7 +165,9 @@ pub struct Handle {
 impl Handle {
     pub fn stop(self) {
         self.accept.abort();
-        self.shared.hub.kick_all("closed", "the phone link was turned off");
+        self.shared
+            .hub
+            .kick_all("closed", "the phone link was turned off");
         if let Some(chat) = &self.shared.chat {
             chat.shutdown();
         }
@@ -187,7 +203,9 @@ pub fn serve(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<Shared>) 
                 continue; // dropped before any byte is read
             }
             // The slot is held until the connection ends (the ticket drops), whatever way it ends.
-            let Some(ticket) = shared.admission.admit(peer.ip()) else { continue };
+            let Some(ticket) = shared.admission.admit(peer.ip()) else {
+                continue;
+            };
             let (shared, acceptor) = (shared.clone(), acceptor.clone());
             tokio::spawn(async move {
                 let _ = tcp.set_nodelay(true);
@@ -195,7 +213,10 @@ pub fn serve(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<Shared>) 
             });
         }
     });
-    Handle { accept, shared: for_handle }
+    Handle {
+        accept,
+        shared: for_handle,
+    }
 }
 
 /// The local network only: private, loopback and link-local addresses.
@@ -207,13 +228,21 @@ pub fn is_local(ip: IpAddr) -> bool {
                 return is_local(IpAddr::V4(v4));
             }
             let first = v6.segments()[0];
-            v6.is_loopback() || (first & 0xfe00) == 0xfc00 /* fc00::/7 */ || (first & 0xffc0) == 0xfe80 /* fe80::/10 */
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 /* fc00::/7 */ || (first & 0xffc0) == 0xfe80
+            /* fe80::/10 */
         }
     }
 }
 
-async fn one_connection(tcp: TcpStream, acceptor: TlsAcceptor, shared: &Arc<Shared>, ticket: Arc<Ticket>) {
-    let Ok(Ok(tls)) = tokio::time::timeout(ticket.wait(), acceptor.accept(tcp)).await else { return };
+async fn one_connection(
+    tcp: TcpStream,
+    acceptor: TlsAcceptor,
+    shared: &Arc<Shared>,
+    ticket: Arc<Ticket>,
+) {
+    let Ok(Ok(tls)) = tokio::time::timeout(ticket.wait(), acceptor.accept(tcp)).await else {
+        return;
+    };
     run_with(tls, shared, Some(ticket)).await;
 }
 
@@ -230,9 +259,16 @@ where
     while let Some(out) = rx.recv().await {
         let (line, last) = match out {
             Out::Line(l) => (l.to_string(), false),
-            Out::Close { code, message } => (json!({ "type": "error", "code": code, "message": message }).to_string(), true),
+            Out::Close { code, message } => (
+                json!({ "type": "error", "code": code, "message": message }).to_string(),
+                true,
+            ),
         };
-        if write.write_all(line.as_bytes()).await.is_err() || write.write_all(b"\n").await.is_err() || write.flush().await.is_err() || last {
+        if write.write_all(line.as_bytes()).await.is_err()
+            || write.write_all(b"\n").await.is_err()
+            || write.flush().await.is_err()
+            || last
+        {
             break;
         }
     }
@@ -240,8 +276,12 @@ where
     let _ = write.shutdown().await;
 }
 
-async fn read_loop<R>(read: R, tx: mpsc::Sender<Out>, shared: Arc<Shared>, ticket: Option<Arc<Ticket>>)
-where
+async fn read_loop<R>(
+    read: R,
+    tx: mpsc::Sender<Out>,
+    shared: Arc<Shared>,
+    ticket: Option<Arc<Ticket>>,
+) where
     R: AsyncRead + Unpin,
 {
     let mut lines = LineReader::new(read);
@@ -252,21 +292,34 @@ where
     let hello = match tokio::time::timeout(hello_wait, lines.next()).await {
         Ok(Next::Line(l)) => l,
         Ok(Next::TooLong) => {
-            let _ = tx.send(Out::Close { code: "protocol", message: "line too long" }).await;
+            let _ = tx
+                .send(Out::Close {
+                    code: "protocol",
+                    message: "line too long",
+                })
+                .await;
             return;
         }
         _ => return,
     };
-    let Ok(hello) = serde_json::from_slice::<serde_json::Value>(&hello) else { return };
+    let Ok(hello) = serde_json::from_slice::<serde_json::Value>(&hello) else {
+        return;
+    };
     if hello["type"] != "hello" {
         return;
     }
     let sent_token = hello["token"].as_str().unwrap_or("").to_string();
     let expected = shared.token.lock().unwrap().clone();
-    let good = hello["v"].as_u64() == Some(PROTOCOL) && constant_eq(sent_token.as_bytes(), expected.as_bytes());
+    let good = hello["v"].as_u64() == Some(PROTOCOL)
+        && constant_eq(sent_token.as_bytes(), expected.as_bytes());
     if !good {
         tokio::time::sleep(AUTH_PENALTY).await;
-        let _ = tx.send(Out::Close { code: "auth", message: "bad token or version" }).await;
+        let _ = tx
+            .send(Out::Close {
+                code: "auth",
+                message: "bad token or version",
+            })
+            .await;
         return;
     }
     // A valid hello: from here on this connection no longer counts against the unauthenticated limits, and the
@@ -276,9 +329,15 @@ where
     }
     // Capabilities: offered only if the phone asked and the user's switch is on right now. A phone
     // that sends none (an older app) is never sent, and never answered, anything about chat.
-    let asked_chat = hello["caps"].as_array().is_some_and(|c| c.iter().any(|x| x == "chat"));
+    let asked_chat = hello["caps"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|x| x == "chat"));
     let chat = shared.chat.clone().filter(|c| asked_chat && c.enabled());
-    let asked = |cap: &str| hello["caps"].as_array().is_some_and(|c| c.iter().any(|x| x == cap));
+    let asked = |cap: &str| {
+        hello["caps"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == cap))
+    };
     let details = asked("details") && shared.features.details();
     let answers = asked("answers") && shared.features.answers();
     // The outfit is no secret and says nothing about the user's work: offered whenever the phone asks.
@@ -287,7 +346,11 @@ where
     let usage = asked("usage") && shared.features.usage();
     let recap = asked("recap") && shared.features.recap();
     let relay = asked("relay") && shared.features.relay();
-    let services: Vec<String> = if asked("services") { shared.features.services() } else { Vec::new() };
+    let services: Vec<String> = if asked("services") {
+        shared.features.services()
+    } else {
+        Vec::new()
+    };
     let mut offered: Vec<&str> = Vec::new();
     if chat.is_some() {
         offered.push("chat");
@@ -321,19 +384,39 @@ where
         welcome["caps"] = json!(offered);
     }
     let _ = say(welcome).await;
-    let (id, evicted) = shared.hub.subscribe_with(tx.clone(), (shared.clock)(), crate::phone_link::hub::Caps { details, answers, prefs, diffs, usage, recap, relay, services });
+    let (id, evicted) = shared.hub.subscribe_with(
+        tx.clone(),
+        (shared.clock)(),
+        crate::phone_link::hub::Caps {
+            details,
+            answers,
+            prefs,
+            diffs,
+            usage,
+            recap,
+            relay,
+            services,
+        },
+    );
 
     // 2. the conversation
     loop {
         let line = match tokio::time::timeout(IDLE_TIMEOUT, lines.next()).await {
             Ok(Next::Line(l)) => l,
             Ok(Next::TooLong) => {
-                let _ = tx.send(Out::Close { code: "protocol", message: "line too long" }).await;
+                let _ = tx
+                    .send(Out::Close {
+                        code: "protocol",
+                        message: "line too long",
+                    })
+                    .await;
                 break;
             }
             _ => break, // closed, failed or silent for too long
         };
-        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(&line) else { break };
+        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            break;
+        };
         // The hub stopped sending to this phone because it could not keep up:
         // close, and the phone reconnects to a fresh picture (it pings every 20 s).
         if evicted.load(Ordering::SeqCst) {
@@ -361,7 +444,9 @@ where
             Some("getDiff") if diffs => {
                 // Which file of which session; what it holds is the island's (hub.rs checks the rate and the limits).
                 let pill = msg["pillId"].as_str().unwrap_or("");
-                if let (false, true, Some(file)) = (pill.is_empty(), pill.len() <= 64, msg["fileId"].as_u64()) {
+                if let (false, true, Some(file)) =
+                    (pill.is_empty(), pill.len() <= 64, msg["fileId"].as_u64())
+                {
                     shared.hub.request_diff(id, pill, file, (shared.clock)());
                 }
             }
@@ -393,7 +478,9 @@ fn parse_picks(v: &serde_json::Value) -> Option<Vec<Vec<String>>> {
             if list.len() > super::hub::MAX_OPTIONS {
                 return None;
             }
-            list.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<String>>>()
+            list.iter()
+                .map(|x| x.as_str().map(str::to_string))
+                .collect::<Option<Vec<String>>>()
         })
         .collect()
 }
@@ -411,7 +498,9 @@ struct LineReader<R> {
 
 impl<R: AsyncRead + Unpin> LineReader<R> {
     fn new(read: R) -> Self {
-        Self { inner: BufReader::new(read) }
+        Self {
+            inner: BufReader::new(read),
+        }
     }
 
     async fn next(&mut self) -> Next {
@@ -425,7 +514,11 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             }
             if buf.last() != Some(&b'\n') {
                 // No newline within the limit: too long (or the phone vanished mid-line).
-                return if buf.len() > MAX_LINE { Next::TooLong } else { Next::Closed };
+                return if buf.len() > MAX_LINE {
+                    Next::TooLong
+                } else {
+                    Next::Closed
+                };
             }
             buf.pop();
             if buf.last() == Some(&b'\r') {
@@ -447,10 +540,28 @@ mod tests {
 
     #[test]
     fn only_the_local_network_may_connect() {
-        for ok in ["192.168.1.20", "10.0.0.5", "172.16.3.4", "172.31.255.255", "127.0.0.1", "169.254.7.7", "::1", "fd12:3456::1", "fe80::1", "::ffff:192.168.0.9"] {
+        for ok in [
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.3.4",
+            "172.31.255.255",
+            "127.0.0.1",
+            "169.254.7.7",
+            "::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "::ffff:192.168.0.9",
+        ] {
             assert!(is_local(ok.parse().unwrap()), "{ok}");
         }
-        for no in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1", "::ffff:8.8.8.8", "0.0.0.0"] {
+        for no in [
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.64.0.1",
+            "2001:db8::1",
+            "::ffff:8.8.8.8",
+            "0.0.0.0",
+        ] {
             assert!(!is_local(no.parse().unwrap()), "{no}");
         }
     }

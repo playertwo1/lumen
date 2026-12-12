@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, copyFileSync, createReadStream } from "node:fs";
-import { dirname, resolve, join, extname } from "node:path";
+import { basename, dirname, resolve, join, extname } from "node:path";
 import { projectCatalog } from "./scripts/i18n-projection.mjs";
 
 // ───────────────────────────────────────────────────────────────────────────────
@@ -64,8 +64,18 @@ export default defineConfig({
         if (process.platform !== "win32" || !/[\\/]src[\\/]i18n[\\/](strings|extra)\.json$/.test(id)) return null;
         return JSON.stringify(projectCatalog(JSON.parse(readFileSync(id, "utf8"))));
       },
-      transformIndexHtml(html) {
-        return process.platform === "win32" ? html.replace(/<title>.*?<\/title>/i, "<title>Lumen</title>") : html;
+      transformIndexHtml(html, ctx) {
+        if (process.platform !== "win32") return html;
+        const titles: Record<string, string> = {
+          "index.html": "Lumen - Ilha",
+          "settings.html": "Lumen",
+          "pill.html": "Lumen - Ditado",
+        };
+        const name = basename((ctx.filename || ctx.path || "").replace(/\\/g, "/"));
+        const title = titles[name] ?? "Lumen";
+        return html
+          .replace(/<html\b([^>]*?)\blang="[^"]*"/i, '<html$1lang="pt-BR"')
+          .replace(/<title>.*?<\/title>/i, `<title>${title}</title>`);
       },
     },
     ...(process.platform === "win32" ? [] : [sharedSounds()]),

@@ -28,12 +28,21 @@ class FakeElement {
     this.scrollTop = 0;
     this.scrollHeight = 0;
     this.style = { setProperty: (k, v) => (this.style[k] = v) };
-    const el = this;
     this.classList = {
-      add: (c) => (el.className = [...new Set([...el.className.split(" ").filter(Boolean), c])].join(" ")),
-      remove: (c) => (el.className = el.className.split(" ").filter((x) => x && x !== c).join(" ")),
-      contains: (c) => el.className.split(" ").includes(c),
-      toggle: (c, on) => ((on ?? !el.classList.contains(c)) ? el.classList.add(c) : el.classList.remove(c)),
+      add: (c) =>
+        (this.className = [
+          ...new Set([...this.className.split(" ").filter(Boolean), c]),
+        ].join(" ")),
+      remove: (c) =>
+        (this.className = this.className
+          .split(" ")
+          .filter((x) => x && x !== c)
+          .join(" ")),
+      contains: (c) => this.className.split(" ").includes(c),
+      toggle: (c, on) =>
+        (on ?? !this.classList.contains(c))
+          ? this.classList.add(c)
+          : this.classList.remove(c),
     };
   }
   set innerHTML(_) {
@@ -70,6 +79,9 @@ class FakeElement {
   getAttribute(k) {
     return this.attributes.get(k) ?? null;
   }
+  hasAttribute(k) {
+    return this.attributes.has(k);
+  }
   removeAttribute(k) {
     this.attributes.delete(k);
   }
@@ -80,10 +92,55 @@ class FakeElement {
   addEventListener(type, fn) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    this.listeners.set(
+      type,
+      list.filter((f) => f !== fn),
+    );
+  }
+  get open() {
+    return this.attributes.has("open");
+  }
+  showModal() {
+    this.setAttribute("open", "");
+  }
+  close() {
+    if (!this.open) return;
+    this.removeAttribute("open");
+    this.fire("close");
+  }
   /** Calls the listeners of `type` with a minimal event. */
-  fire(type) {
-    const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
-    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  fire(type, init = {}) {
+    let stopped = false;
+    const event = {
+      type,
+      target: this,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+      stopImmediatePropagation() {
+        stopped = true;
+      },
+      ...init,
+    };
+    const bubbles =
+      type === "click" ||
+      type === "focusin" ||
+      type === "focusout" ||
+      type === "keydown";
+    let cur = this;
+    while (cur) {
+      event.currentTarget = cur;
+      for (const fn of cur.listeners?.get(type) ?? []) fn(event);
+      if (!bubbles || stopped) break;
+      cur = cur.parentNode;
+    }
     return event;
   }
   append(...nodes) {
@@ -94,9 +151,20 @@ class FakeElement {
     }
   }
   prepend(...nodes) {
-    const added = nodes.map((n) => (typeof n === "string" ? new FakeText(n) : n));
+    const added = nodes.map((n) =>
+      typeof n === "string" ? new FakeText(n) : n,
+    );
     for (const node of added) node.parentNode = this;
     this.childNodes.unshift(...added);
+  }
+  insertBefore(node, ref) {
+    const n = typeof node === "string" ? new FakeText(node) : node;
+    if (n.parentNode) n.parentNode.removeChild(n);
+    n.parentNode = this;
+    const idx = ref ? this.childNodes.indexOf(ref) : -1;
+    if (idx === -1) this.childNodes.push(n);
+    else this.childNodes.splice(idx, 0, n);
+    return n;
   }
   replaceChildren(...nodes) {
     // As in a real DOM, the old children no longer have a parent.
@@ -121,17 +189,61 @@ class FakeElement {
   }
   /** ID or compound class selector. */
   querySelector(selector) {
-    if (selector.startsWith("#")) return [...this.walk()].find((e) => e.id === selector.slice(1)) ?? null;
+    const attribute = selector.match(
+      /^\[([^=\]]+)(?:=["']?([^\]]+?)["']?)?\]$/,
+    );
+    if (attribute) {
+      const [, name, value] = attribute;
+      return (
+        [...this.walk()].find(
+          (e) =>
+            e.attributes.has(name) &&
+            (value === undefined || e.getAttribute(name) === value),
+        ) ?? null
+      );
+    }
+    if (selector.startsWith("#"))
+      return [...this.walk()].find((e) => e.id === selector.slice(1)) ?? null;
     const wanted = selector.split(".").filter(Boolean);
-    return [...this.walk()].find((e) => wanted.every((c) => e.classList.contains(c))) ?? null;
+    return (
+      [...this.walk()].find((e) =>
+        wanted.every((c) => e.classList.contains(c)),
+      ) ?? null
+    );
   }
-  get id() { return this.getAttribute("id") ?? ""; }
-  set id(value) { this.setAttribute("id", value); }
+  querySelectorAll(selector) {
+    const attribute = selector.match(
+      /^\[([^=\]]+)(?:=["']?([^\]]+?)["']?)?\]$/,
+    );
+    if (attribute) {
+      const [, name, value] = attribute;
+      return [...this.walk()].filter(
+        (e) =>
+          e.attributes.has(name) &&
+          (value === undefined || e.getAttribute(name) === value),
+      );
+    }
+    if (selector.startsWith(".")) {
+      const wanted = selector.split(".").filter(Boolean);
+      return [...this.walk()].filter((e) =>
+        wanted.every((c) => e.classList.contains(c)),
+      );
+    }
+    return [...this.walk()].filter((e) => e.tagName === selector.toUpperCase());
+  }
+  get id() {
+    return this.getAttribute("id") ?? "";
+  }
+  set id(value) {
+    this.setAttribute("id", value);
+  }
   scrollIntoView() {}
   contains(node) {
     return node === this || [...this.walk()].includes(node);
   }
-  focus() { document.activeElement = this; }
+  focus() {
+    document.activeElement = this;
+  }
   select() {}
   /** Every descendant element, depth first. */
   *walk() {

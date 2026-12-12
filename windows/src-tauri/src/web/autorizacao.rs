@@ -64,7 +64,13 @@ fn host_valido(h: &str) -> bool {
     if h.is_empty() || h.len() > MAX_DOMINIO {
         return false;
     }
-    h.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    h.split('.').all(|l| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
 }
 
 /// Endereços numéricos que o navegador aceitaria de formas disfarçadas (`2130706433`, `0x7f.1`, `127.1`):
@@ -72,7 +78,9 @@ fn host_valido(h: &str) -> bool {
 fn numerico_disfarcado(h: &str) -> bool {
     let ultimo = h.rsplit('.').next().unwrap_or("");
     let numero = !ultimo.is_empty() && ultimo.chars().all(|c| c.is_ascii_digit());
-    let hex = ultimo.len() > 2 && ultimo.starts_with("0x") && ultimo[2..].chars().all(|c| c.is_ascii_hexdigit());
+    let hex = ultimo.len() > 2
+        && ultimo.starts_with("0x")
+        && ultimo[2..].chars().all(|c| c.is_ascii_hexdigit());
     (numero || hex) && h.parse::<Ipv4Addr>().is_err()
 }
 
@@ -101,7 +109,10 @@ fn separar_host(autoridade: &str) -> Result<String, &'static str> {
 }
 
 fn porta_valida(p: &str) -> bool {
-    !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+    !p.is_empty()
+        && p.len() <= 5
+        && p.chars().all(|c| c.is_ascii_digit())
+        && p.parse::<u32>().is_ok_and(|n| n <= 65535)
 }
 
 /// Confere um endereço de página. Só `http` e `https`, sem usuário e senha, com servidor válido.
@@ -113,7 +124,9 @@ pub fn analisar_url(bruto: &str) -> Result<Alvo, Recusa> {
     if !so_ascii_visivel(bruto) || bruto.contains('\\') {
         return Err(Recusa::Invalido("tem espaço, controle ou barra invertida"));
     }
-    let (esquema, resto) = bruto.split_once("://").ok_or(Recusa::Invalido("só http e https"))?;
+    let (esquema, resto) = bruto
+        .split_once("://")
+        .ok_or(Recusa::Invalido("só http e https"))?;
     let esquema = esquema.to_ascii_lowercase();
     if esquema != "http" && esquema != "https" {
         return Err(Recusa::Invalido("só http e https"));
@@ -127,14 +140,18 @@ pub fn analisar_url(bruto: &str) -> Result<Alvo, Recusa> {
     let host = host.to_ascii_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host).to_string();
     if host.contains(':') {
-        host.parse::<Ipv6Addr>().map_err(|_| Recusa::Invalido("endereço IPv6 inválido"))?;
+        host.parse::<Ipv6Addr>()
+            .map_err(|_| Recusa::Invalido("endereço IPv6 inválido"))?;
     } else if !host_valido(&host) {
         return Err(Recusa::Invalido("servidor inválido"));
     } else if numerico_disfarcado(&host) {
         return Err(Recusa::Invalido("endereço numérico fora do padrão"));
     }
     let autoridade = autoridade.to_ascii_lowercase();
-    Ok(Alvo { url: format!("{esquema}://{autoridade}{depois}"), host })
+    Ok(Alvo {
+        url: format!("{esquema}://{autoridade}{depois}"),
+        host,
+    })
 }
 
 fn ip_de(host: &str) -> Option<IpAddr> {
@@ -156,7 +173,13 @@ fn ipv4_privado(a: Ipv4Addr) -> bool {
 
 /// `localhost`, endereços do próprio computador, da rede local e nomes locais.
 pub fn e_rede_local(host: &str) -> bool {
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".internal") || host.ends_with(".lan") || host.ends_with(".home.arpa") {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
+    {
         return true;
     }
     match ip_de(host) {
@@ -165,7 +188,11 @@ pub fn e_rede_local(host: &str) -> bool {
             Some(v4) => ipv4_privado(v4),
             None => {
                 let s = a.segments();
-                a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80
+                a.is_loopback()
+                    || a.is_unspecified()
+                    || a.is_multicast()
+                    || (s[0] & 0xfe00) == 0xfc00
+                    || (s[0] & 0xffc0) == 0xfe80
             }
         },
         None => false,
@@ -182,7 +209,11 @@ pub fn normalizar_dominio(bruto: &str) -> Option<String> {
         return None;
     }
     let t = t.strip_prefix("*.").unwrap_or(t);
-    let com_esquema = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    let com_esquema = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("https://{t}")
+    };
     let host = analisar_url(&com_esquema).ok()?.host;
     if host.len() > MAX_DOMINIO {
         return None;
@@ -198,7 +229,9 @@ pub fn normalizar_dominio(bruto: &str) -> Option<String> {
 pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for bruto in lista {
-        let Some(d) = normalizar_dominio(bruto) else { continue };
+        let Some(d) = normalizar_dominio(bruto) else {
+            continue;
+        };
         if out.contains(&d) {
             continue;
         }
@@ -213,7 +246,9 @@ pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
 impl Config {
     fn na_lista(&self, host: &str) -> bool {
         let e_ip = ip_de(host).is_some();
-        self.dominios.iter().any(|d| host == d || (!e_ip && ip_de(d).is_none() && host.ends_with(&format!(".{d}"))))
+        self.dominios
+            .iter()
+            .any(|d| host == d || (!e_ip && ip_de(d).is_none() && host.ends_with(&format!(".{d}"))))
     }
 
     /// A decisão para uma visita: chave ligada, domínio na lista (o subdomínio vale) e, se for da rede
@@ -238,8 +273,14 @@ pub fn arquivo() -> PathBuf {
 
 /// Arquivo ausente ou ilegível é tudo desligado e lista vazia.
 pub fn carregar_de(path: &Path) -> Config {
-    let c: Config = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Config { ligado: c.ligado, dominios: filtrar_dominios(&c.dominios) }
+    let c: Config = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    Config {
+        ligado: c.ligado,
+        dominios: filtrar_dominios(&c.dominios),
+    }
 }
 
 pub fn salvar_em(path: &Path, c: &Config) -> Result<(), String> {
@@ -255,7 +296,10 @@ mod tests {
     use super::*;
 
     fn cfg(d: &[&str]) -> Config {
-        Config { ligado: true, dominios: d.iter().map(|s| s.to_string()).collect() }
+        Config {
+            ligado: true,
+            dominios: d.iter().map(|s| s.to_string()).collect(),
+        }
     }
 
     fn alvo(u: &str) -> Alvo {
@@ -266,27 +310,53 @@ mod tests {
     fn por_padrao_tudo_desligado_e_lista_vazia() {
         let c = Config::default();
         assert!(!c.ligado && c.dominios.is_empty());
-        assert_eq!(c.autoriza(&alvo("https://exemplo.com")), Err(Recusa::Desligado));
-        assert_eq!(carregar_de(Path::new("C:\\nao\\existe\\x.json")), Config::default());
+        assert_eq!(
+            c.autoriza(&alvo("https://exemplo.com")),
+            Err(Recusa::Desligado)
+        );
+        assert_eq!(
+            carregar_de(Path::new("C:\\nao\\existe\\x.json")),
+            Config::default()
+        );
     }
 
     #[test]
     fn ligado_mas_fora_da_lista_recusa_com_explicacao() {
-        let r = cfg(&[]).autoriza(&alvo("https://exemplo.com/a")).unwrap_err();
+        let r = cfg(&[])
+            .autoriza(&alvo("https://exemplo.com/a"))
+            .unwrap_err();
         assert_eq!(r, Recusa::ForaDaLista("exemplo.com".into()));
         let m = r.explicacao();
-        assert!(m.contains("exemplo.com") && m.contains("lista de domínios permitidos") && m.contains("só o dono"));
+        assert!(
+            m.contains("exemplo.com")
+                && m.contains("lista de domínios permitidos")
+                && m.contains("só o dono")
+        );
     }
 
     #[test]
     fn subdominio_maiuscula_porta_e_esquema_valem_para_o_dominio_listado() {
         let c = cfg(&["exemplo.com"]);
-        for u in ["https://exemplo.com", "http://EXEMPLO.com/x?y=1#z", "https://www.Exemplo.com:8443/a", "https://a.b.exemplo.com.", "HTTPS://exemplo.COM"] {
+        for u in [
+            "https://exemplo.com",
+            "http://EXEMPLO.com/x?y=1#z",
+            "https://www.Exemplo.com:8443/a",
+            "https://a.b.exemplo.com.",
+            "HTTPS://exemplo.COM",
+        ] {
             assert_eq!(c.autoriza(&alvo(u)), Ok(()), "{u}");
         }
         // Parecido não é igual.
-        for u in ["https://exemplo.com.evil.org", "https://meuexemplo.com", "https://exemplo.org", "https://exemplo.com.br"] {
-            assert!(matches!(c.autoriza(&alvo(u)), Err(Recusa::ForaDaLista(_))), "{u}");
+        for u in [
+            "https://exemplo.com.evil.org",
+            "https://meuexemplo.com",
+            "https://exemplo.org",
+            "https://exemplo.com.br",
+        ] {
+            assert!(
+                matches!(c.autoriza(&alvo(u)), Err(Recusa::ForaDaLista(_))),
+                "{u}"
+            );
         }
     }
 
@@ -319,7 +389,12 @@ mod tests {
         ] {
             assert!(analisar_url(u).is_err(), "{u:?}");
         }
-        assert_eq!(analisar_url("hTTps://Exemplo.COM:8080/Caminho?Q=1").unwrap().url, "https://exemplo.com:8080/Caminho?Q=1");
+        assert_eq!(
+            analisar_url("hTTps://Exemplo.COM:8080/Caminho?Q=1")
+                .unwrap()
+                .url,
+            "https://exemplo.com:8080/Caminho?Q=1"
+        );
     }
 
     #[test]
@@ -342,15 +417,32 @@ mod tests {
             "http://impressora.local",
             "http://roteador.lan",
         ] {
-            assert!(matches!(c.autoriza(&alvo(u)), Err(Recusa::RedeLocal(_))), "{u}");
+            assert!(
+                matches!(c.autoriza(&alvo(u)), Err(Recusa::RedeLocal(_))),
+                "{u}"
+            );
         }
         // Disfarces numéricos nem chegam à decisão.
-        for u in ["http://2130706433", "http://0x7f.0.0.1", "http://127.1", "http://0177.0.0.1.", "http://0x7f000001"] {
-            assert!(analisar_url(u).is_err() || e_rede_local(&analisar_url(u).unwrap().host), "{u}");
+        for u in [
+            "http://2130706433",
+            "http://0x7f.0.0.1",
+            "http://127.1",
+            "http://0177.0.0.1.",
+            "http://0x7f000001",
+        ] {
+            assert!(
+                analisar_url(u).is_err() || e_rede_local(&analisar_url(u).unwrap().host),
+                "{u}"
+            );
         }
-        assert!(analisar_url("http://2130706433").is_err() && analisar_url("http://127.1").is_err());
+        assert!(
+            analisar_url("http://2130706433").is_err() && analisar_url("http://127.1").is_err()
+        );
         // IP público sem estar na lista também é recusado, mas como "fora da lista".
-        assert!(matches!(c.autoriza(&alvo("http://8.8.8.8")), Err(Recusa::ForaDaLista(_))));
+        assert!(matches!(
+            c.autoriza(&alvo("http://8.8.8.8")),
+            Err(Recusa::ForaDaLista(_))
+        ));
         // O dono listou: vale, e só aquele endereço.
         let dono = cfg(&["localhost", "192.168.0.10"]);
         assert_eq!(dono.autoriza(&alvo("http://localhost:8080/x")), Ok(()));
@@ -364,20 +456,57 @@ mod tests {
 
     #[test]
     fn a_normalizacao_do_dominio_da_lista() {
-        assert_eq!(normalizar_dominio("  Exemplo.COM "), Some("exemplo.com".into()));
-        assert_eq!(normalizar_dominio("https://www.Exemplo.com:8443/caminho?x=1"), Some("www.exemplo.com".into()));
-        assert_eq!(normalizar_dominio("*.exemplo.com"), Some("exemplo.com".into()));
-        assert_eq!(normalizar_dominio("http://docs.exemplo.com"), Some("docs.exemplo.com".into()));
-        assert_eq!(normalizar_dominio("localhost:3000"), Some("localhost".into()));
-        assert_eq!(normalizar_dominio("192.168.0.10"), Some("192.168.0.10".into()));
-        for ruim in ["", "  ", "com", "file:///x", "javascript:alert(1)", "data:text/html,x", "https://a@b.com", "ex emplo.com", "-x.com", "a..com", "http://2130706433", &"a".repeat(300)] {
+        assert_eq!(
+            normalizar_dominio("  Exemplo.COM "),
+            Some("exemplo.com".into())
+        );
+        assert_eq!(
+            normalizar_dominio("https://www.Exemplo.com:8443/caminho?x=1"),
+            Some("www.exemplo.com".into())
+        );
+        assert_eq!(
+            normalizar_dominio("*.exemplo.com"),
+            Some("exemplo.com".into())
+        );
+        assert_eq!(
+            normalizar_dominio("http://docs.exemplo.com"),
+            Some("docs.exemplo.com".into())
+        );
+        assert_eq!(
+            normalizar_dominio("localhost:3000"),
+            Some("localhost".into())
+        );
+        assert_eq!(
+            normalizar_dominio("192.168.0.10"),
+            Some("192.168.0.10".into())
+        );
+        for ruim in [
+            "",
+            "  ",
+            "com",
+            "file:///x",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "https://a@b.com",
+            "ex emplo.com",
+            "-x.com",
+            "a..com",
+            "http://2130706433",
+            &"a".repeat(300),
+        ] {
             assert_eq!(normalizar_dominio(ruim), None, "{ruim:?}");
         }
     }
 
     #[test]
     fn a_lista_descarta_invalidos_repetidos_e_o_excesso() {
-        let mut l: Vec<String> = vec!["Exemplo.com".into(), "https://exemplo.com/x".into(), "".into(), "com".into(), "file:///x".into()];
+        let mut l: Vec<String> = vec![
+            "Exemplo.com".into(),
+            "https://exemplo.com/x".into(),
+            "".into(),
+            "com".into(),
+            "file:///x".into(),
+        ];
         l.extend((0..80).map(|i| format!("site{i}.com")));
         let f = filtrar_dominios(&l);
         assert_eq!(f.len(), MAX_DOMINIOS);
@@ -389,9 +518,26 @@ mod tests {
     fn grava_e_le_de_volta_revalidando() {
         let dir = std::env::temp_dir().join(format!("lumen-web-{}", std::process::id()));
         let p = dir.join("navegacao-web.json");
-        salvar_em(&p, &Config { ligado: true, dominios: vec!["exemplo.com".into()] }).unwrap();
-        assert_eq!(carregar_de(&p), Config { ligado: true, dominios: vec!["exemplo.com".into()] });
-        std::fs::write(&p, br#"{"ligado":true,"dominios":["com","Outro.org","file:///x"]}"#).unwrap();
+        salvar_em(
+            &p,
+            &Config {
+                ligado: true,
+                dominios: vec!["exemplo.com".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            carregar_de(&p),
+            Config {
+                ligado: true,
+                dominios: vec!["exemplo.com".into()]
+            }
+        );
+        std::fs::write(
+            &p,
+            br#"{"ligado":true,"dominios":["com","Outro.org","file:///x"]}"#,
+        )
+        .unwrap();
         assert_eq!(carregar_de(&p).dominios, vec!["outro.org".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }

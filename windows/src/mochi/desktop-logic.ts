@@ -74,8 +74,14 @@ export interface Point {
  * Whether Mochi should be asleep: no agent activity for longer than
  * SLEEP_TIMEOUT (strictly), and the pointer not close to him.
  */
-export function shouldSleep(sinceAgentActive: number, mouseDistanceToCenter: number): boolean {
-  return sinceAgentActive > SLEEP_TIMEOUT && mouseDistanceToCenter >= SLEEP_MOUSE_DISTANCE;
+export function shouldSleep(
+  sinceAgentActive: number,
+  mouseDistanceToCenter: number,
+): boolean {
+  return (
+    sinceAgentActive > SLEEP_TIMEOUT &&
+    mouseDistanceToCenter >= SLEEP_MOUSE_DISTANCE
+  );
 }
 
 /** Hit test of the round body inside the square window (window-local). */
@@ -88,12 +94,19 @@ export function isOverBody(local: Point, panelSize = PANEL_SIZE): boolean {
 }
 
 /** Eye-tracking origin: the window centre, in the same space as the cursor. */
-export function lookOrigin(panelMinX: number, panelMinY: number, panelSize = PANEL_SIZE): Point {
+export function lookOrigin(
+  panelMinX: number,
+  panelMinY: number,
+  panelSize = PANEL_SIZE,
+): Point {
   return { x: panelMinX + panelSize / 2, y: panelMinY + panelSize / 2 };
 }
 
 /** BotCanvasView.lookX / lookY: x right +, y up +. */
-export function gaze(bot: Point, mouse: Point): { lookX: number; lookY: number } {
+export function gaze(
+  bot: Point,
+  mouse: Point,
+): { lookX: number; lookY: number } {
   return {
     lookX: Math.tanh((mouse.x - bot.x) / 260),
     lookY: -Math.tanh((mouse.y - bot.y) / 200),
@@ -142,7 +155,9 @@ export function pointerDistance(
   panelSize = PANEL_SIZE,
 ): number {
   if (cursorPoll) {
-    return cursor ? Math.hypot(cursor.x - panelSize / 2, cursor.y - panelSize / 2) : Infinity;
+    return cursor
+      ? Math.hypot(cursor.x - panelSize / 2, cursor.y - panelSize / 2)
+      : Infinity;
   }
   return sincePointerMs < POINTER_MEMORY_MS ? 0 : Infinity;
 }
@@ -152,13 +167,23 @@ export function pointerDistance(
  * reads in display coordinates — once the compositor has applied it. Until
  * then the pointer is still relative to the small surface at `origin`.
  */
-export function layerDragTopLeft(origin: Point, client: Point, grab: Point, overlayApplied: boolean): Point {
+export function layerDragTopLeft(
+  origin: Point,
+  client: Point,
+  grab: Point,
+  overlayApplied: boolean,
+): Point {
   const base = overlayApplied ? { x: 0, y: 0 } : origin;
   return { x: base.x + client.x - grab.x, y: base.y + client.y - grab.y };
 }
 
 /** X11 drag: screen coordinates are global there; the window moves in physical pixels. */
-export function windowDragTopLeft(origin: Point, screen: Point, screenAtPress: Point, dpr: number): Point {
+export function windowDragTopLeft(
+  origin: Point,
+  screen: Point,
+  screenAtPress: Point,
+  dpr: number,
+): Point {
   return {
     x: origin.x + (screen.x - screenAtPress.x) * dpr,
     y: origin.y + (screen.y - screenAtPress.y) * dpr,
@@ -295,7 +320,8 @@ export class DesktopMochiController {
     const prev = this.lastState;
     this.lastState = state;
     if (prev == null || prev === state) return;
-    if (state === "finished" && this.phase === "onDesktop") this.port.emote("happy", 1.2);
+    if (state === "finished" && this.phase === "onDesktop")
+      this.port.emote("happy", 1.2);
   }
 
   private landed() {

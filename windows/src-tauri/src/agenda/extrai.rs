@@ -22,7 +22,10 @@
 // Privacidade (D2, D24): o texto só passa por aqui na memória; nada dele é registrado. O título
 // sugerido sai das palavras do próprio texto e vai só para o cartão do Hub.
 
-use crate::tasks::model::{civil_from_days, days_from_civil, days_in_month, local_parts_at, utc_ms_from_local, weekday_from_days};
+use crate::tasks::model::{
+    civil_from_days, days_from_civil, days_in_month, local_parts_at, utc_ms_from_local,
+    weekday_from_days,
+};
 
 pub type Ymd = (i64, i64, i64);
 pub type Hm = (i64, i64);
@@ -175,8 +178,18 @@ fn is_sym(toks: &[Tok], i: usize, c: char) -> bool {
 // ── Datas ─────────────────────────────────────────────────────────────────────
 
 const MONTHS: [(&str, i64); 12] = [
-    ("janeiro", 1), ("fevereiro", 2), ("marco", 3), ("abril", 4), ("maio", 5), ("junho", 6),
-    ("julho", 7), ("agosto", 8), ("setembro", 9), ("outubro", 10), ("novembro", 11), ("dezembro", 12),
+    ("janeiro", 1),
+    ("fevereiro", 2),
+    ("marco", 3),
+    ("abril", 4),
+    ("maio", 5),
+    ("junho", 6),
+    ("julho", 7),
+    ("agosto", 8),
+    ("setembro", 9),
+    ("outubro", 10),
+    ("novembro", 11),
+    ("dezembro", 12),
 ];
 
 fn month_of(w: &str) -> Option<i64> {
@@ -199,11 +212,18 @@ fn weekday_of(w: &str) -> Option<u8> {
 #[derive(Clone, Debug, PartialEq)]
 enum DateCand {
     /// Dia, mês e ano (se dito).
-    Ymd { y: Option<i64>, m: i64, d: i64 },
+    Ymd {
+        y: Option<i64>,
+        m: i64,
+        d: i64,
+    },
     DayOfMonth(i64),
     /// Hoje (0), amanhã (1), depois de amanhã (2).
     Rel(i64),
-    Weekday { wd: u8, qualified: bool },
+    Weekday {
+        wd: u8,
+        qualified: bool,
+    },
 }
 
 fn year_from(n: u32, digits: usize) -> Option<i64> {
@@ -217,10 +237,21 @@ fn year_from(n: u32, digits: usize) -> Option<i64> {
 /// Uma data que começa em `i`, e quantos pedaços ela usa.
 fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
     // aaaa-mm-dd
-    if let (Some((y, 4)), true, Some((m, _)), true, Some((d, _))) =
-        (num(toks, i), is_sym(toks, i + 1, '-'), num(toks, i + 2), is_sym(toks, i + 3, '-'), num(toks, i + 4))
-    {
-        return Some((DateCand::Ymd { y: Some(y as i64), m: m as i64, d: d as i64 }, 5));
+    if let (Some((y, 4)), true, Some((m, _)), true, Some((d, _))) = (
+        num(toks, i),
+        is_sym(toks, i + 1, '-'),
+        num(toks, i + 2),
+        is_sym(toks, i + 3, '-'),
+        num(toks, i + 4),
+    ) {
+        return Some((
+            DateCand::Ymd {
+                y: Some(y as i64),
+                m: m as i64,
+                d: d as i64,
+            },
+            5,
+        ));
     }
     // "dia 3", "dia 3 de dezembro"; "dia 10/12" fica para a regra de dd/mm.
     if is_word(toks, i, "dia") {
@@ -228,7 +259,14 @@ fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
             if digits <= 2 && !is_sym(toks, i + 2, '/') {
                 if is_word(toks, i + 2, "de") {
                     if let Some(m) = word(toks, i + 3).and_then(month_of) {
-                        return Some((DateCand::Ymd { y: None, m, d: d as i64 }, 4));
+                        return Some((
+                            DateCand::Ymd {
+                                y: None,
+                                m,
+                                d: d as i64,
+                            },
+                            4,
+                        ));
                     }
                 }
                 return Some((DateCand::DayOfMonth(d as i64), 2));
@@ -236,14 +274,30 @@ fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
         }
     }
     // dd/mm[/aaaa]
-    if let (Some((d, dd)), true, Some((m, md))) = (num(toks, i), is_sym(toks, i + 1, '/'), num(toks, i + 2)) {
+    if let (Some((d, dd)), true, Some((m, md))) =
+        (num(toks, i), is_sym(toks, i + 1, '/'), num(toks, i + 2))
+    {
         if dd <= 2 && md <= 2 {
             if is_sym(toks, i + 3, '/') {
                 if let Some(y) = num(toks, i + 4).and_then(|(y, yd)| year_from(y, yd)) {
-                    return Some((DateCand::Ymd { y: Some(y), m: m as i64, d: d as i64 }, 5));
+                    return Some((
+                        DateCand::Ymd {
+                            y: Some(y),
+                            m: m as i64,
+                            d: d as i64,
+                        },
+                        5,
+                    ));
                 }
             }
-            return Some((DateCand::Ymd { y: None, m: m as i64, d: d as i64 }, 3));
+            return Some((
+                DateCand::Ymd {
+                    y: None,
+                    m: m as i64,
+                    d: d as i64,
+                },
+                3,
+            ));
         }
     }
     // "3 de dezembro [de 2026]"
@@ -252,17 +306,33 @@ fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
             if let Some(m) = word(toks, i + 2).and_then(month_of) {
                 if is_word(toks, i + 3, "de") {
                     if let Some(y) = num(toks, i + 4).and_then(|(y, yd)| year_from(y, yd)) {
-                        return Some((DateCand::Ymd { y: Some(y), m, d: d as i64 }, 5));
+                        return Some((
+                            DateCand::Ymd {
+                                y: Some(y),
+                                m,
+                                d: d as i64,
+                            },
+                            5,
+                        ));
                     }
                 }
-                return Some((DateCand::Ymd { y: None, m, d: d as i64 }, 3));
+                return Some((
+                    DateCand::Ymd {
+                        y: None,
+                        m,
+                        d: d as i64,
+                    },
+                    3,
+                ));
             }
         }
     }
     match word(toks, i) {
         Some("hoje") => Some((DateCand::Rel(0), 1)),
         Some("amanha") => Some((DateCand::Rel(1), 1)),
-        Some("depois") if is_word(toks, i + 1, "de") && is_word(toks, i + 2, "amanha") => Some((DateCand::Rel(2), 3)),
+        Some("depois") if is_word(toks, i + 1, "de") && is_word(toks, i + 2, "amanha") => {
+            Some((DateCand::Rel(2), 3))
+        }
         Some(w) => {
             let wd = weekday_of(w)?;
             let mut used = 1;
@@ -273,8 +343,13 @@ fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
             }
             let after = i + used;
             let que_vem = is_word(toks, after, "que") && is_word(toks, after + 1, "vem");
-            let qualified = que_vem || is_word(toks, after, "seguinte") || (i > 0 && matches!(word(toks, i - 1), Some("proxima") | Some("proximo")));
-            Some((DateCand::Weekday { wd, qualified }, if que_vem { used + 2 } else { used }))
+            let qualified = que_vem
+                || is_word(toks, after, "seguinte")
+                || (i > 0 && matches!(word(toks, i - 1), Some("proxima") | Some("proximo")));
+            Some((
+                DateCand::Weekday { wd, qualified },
+                if que_vem { used + 2 } else { used },
+            ))
         }
         None => None,
     }
@@ -284,8 +359,11 @@ fn date_at(toks: &[Tok], i: usize) -> Option<(DateCand, usize)> {
 fn next_week_said(toks: &[Tok]) -> bool {
     (0..toks.len()).any(|i| {
         (is_word(toks, i, "semana")
-            && ((is_word(toks, i + 1, "que") && is_word(toks, i + 2, "vem")) || is_word(toks, i + 1, "seguinte") || is_word(toks, i + 1, "proxima")))
-            || (matches!(word(toks, i), Some("proxima") | Some("proximo")) && is_word(toks, i + 1, "semana"))
+            && ((is_word(toks, i + 1, "que") && is_word(toks, i + 2, "vem"))
+                || is_word(toks, i + 1, "seguinte")
+                || is_word(toks, i + 1, "proxima")))
+            || (matches!(word(toks, i), Some("proxima") | Some("proximo"))
+                && is_word(toks, i + 1, "semana"))
     })
 }
 
@@ -296,7 +374,8 @@ enum Resolved {
 
 fn resolve_date(cand: &DateCand, today: i64, has_hour: bool, next_week: bool) -> Resolved {
     let (ty, tm, td) = civil_from_days(today);
-    let valid = |y: i64, m: i64, d: i64| (1..=12).contains(&m) && (1..=days_in_month(y, m)).contains(&d);
+    let valid =
+        |y: i64, m: i64, d: i64| (1..=12).contains(&m) && (1..=days_in_month(y, m)).contains(&d);
     let day = |days: i64| Resolved::Clear(civil_from_days(days));
     match cand {
         DateCand::Ymd { y, m, d } => {
@@ -336,7 +415,11 @@ fn resolve_date(cand: &DateCand, today: i64, has_hour: bool, next_week: bool) ->
             }
             if *qualified {
                 // "terça que vem": só é certo quando a desta semana já passou (ou é hoje).
-                return if wd <= today_wd { day(today + (wd - today_wd + 7)) } else { Resolved::Ambiguous("semana") };
+                return if wd <= today_wd {
+                    day(today + (wd - today_wd + 7))
+                } else {
+                    Resolved::Ambiguous("semana")
+                };
             }
             if !has_hour {
                 return Resolved::Ambiguous("semana");
@@ -389,7 +472,10 @@ fn apply_period(h: i64, period: &str) -> Option<i64> {
 
 /// O período ("da tarde") logo depois de uma hora, e quantos pedaços usa.
 fn period_after(toks: &[Tok], i: usize) -> (Option<&'static str>, usize) {
-    if matches!(word(toks, i), Some("da") | Some("de") | Some("do") | Some("na") | Some("pela")) {
+    if matches!(
+        word(toks, i),
+        Some("da") | Some("de") | Some("do") | Some("na") | Some("pela")
+    ) {
         if let Some(p) = word(toks, i + 1).and_then(period_of) {
             return (Some(p), 2);
         }
@@ -487,7 +573,15 @@ fn time_at(toks: &[Tok], i: usize, prefixed: bool) -> Option<(TimeCand, usize)> 
 
 fn zone_at(toks: &[Tok], i: usize) -> Option<(Zone, usize)> {
     let w = word(toks, i)?;
-    let fixed = |name: &str, label: &str| Some((Zone { name: name.into(), label: label.into() }, 1));
+    let fixed = |name: &str, label: &str| {
+        Some((
+            Zone {
+                name: name.into(),
+                label: label.into(),
+            },
+            1,
+        ))
+    };
     match w {
         "utc" | "gmt" => {
             let sign = if is_sym(toks, i + 1, '+') {
@@ -501,8 +595,18 @@ fn zone_at(toks: &[Tok], i: usize) -> Option<(Zone, usize)> {
                 if let Some((n, _)) = num(toks, i + 2) {
                     if n <= 14 {
                         let total = sign * n as i64 * 60;
-                        let name = format!("{}{:02}:00", if total < 0 { '-' } else { '+' }, total.abs() / 60);
-                        return Some((Zone { label: format!("{} {}", w.to_uppercase(), name), name }, 3));
+                        let name = format!(
+                            "{}{:02}:00",
+                            if total < 0 { '-' } else { '+' },
+                            total.abs() / 60
+                        );
+                        return Some((
+                            Zone {
+                                label: format!("{} {}", w.to_uppercase(), name),
+                                name,
+                            },
+                            3,
+                        ));
                     }
                 }
             }
@@ -550,18 +654,24 @@ const INTENTS: &[(&str, &str)] = &[
 ];
 
 const TITLE_STOP: &[&str] = &[
-    "dia", "as", "das", "hoje", "amanha", "depois", "na", "no", "para", "pra", "em", "de", "que", "e", "ou", "segunda", "terca", "quarta",
-    "quinta", "sexta", "sabado", "domingo", "semana",
+    "dia", "as", "das", "hoje", "amanha", "depois", "na", "no", "para", "pra", "em", "de", "que",
+    "e", "ou", "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo", "semana",
 ];
 
 fn folded_words(text: &str, max: usize) -> Vec<String> {
-    text.split_whitespace().take(max).map(|w| fold(w.trim_matches(|c: char| !c.is_alphanumeric()))).collect()
+    text.split_whitespace()
+        .take(max)
+        .map(|w| fold(w.trim_matches(|c: char| !c.is_alphanumeric())))
+        .collect()
 }
 
 fn intent_label(folded: &[String]) -> Option<(usize, &'static str)> {
     let found = |generic: bool| {
         folded.iter().enumerate().find_map(|(i, w)| {
-            INTENTS.iter().find(|(k, l)| k == w && (*l == "Compromisso") == generic).map(|(_, label)| (i, *label))
+            INTENTS
+                .iter()
+                .find(|(k, l)| k == w && (*l == "Compromisso") == generic)
+                .map(|(_, label)| (i, *label))
         })
     };
     // Um substantivo ("reunião") vale mais que o verbo ("marcar").
@@ -571,7 +681,9 @@ fn intent_label(folded: &[String]) -> Option<(usize, &'static str)> {
 fn suggest_title(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().take(120).collect();
     let folded = folded_words(text, 120);
-    let Some((at, label)) = intent_label(&folded) else { return "Evento".to_string() };
+    let Some((at, label)) = intent_label(&folded) else {
+        return "Evento".to_string();
+    };
     let mut title = label.to_string();
     // "com o contador", "com a Ana Souza": até 3 palavras depois do "com", sem passar de uma data.
     if let Some(offset) = folded.iter().skip(at + 1).take(8).position(|w| w == "com") {
@@ -579,7 +691,11 @@ fn suggest_title(text: &str) -> String {
         let mut taken = vec!["com".to_string()];
         for (j, w) in folded.iter().enumerate().skip(start + 1) {
             let original = words[j].trim_matches(|c: char| !c.is_alphanumeric());
-            if taken.len() > 3 || original.is_empty() || TITLE_STOP.contains(&w.as_str()) || original.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if taken.len() > 3
+                || original.is_empty()
+                || TITLE_STOP.contains(&w.as_str())
+                || original.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
                 break;
             }
             taken.push(original.to_string());
@@ -638,13 +754,16 @@ pub fn extract(text: &str, ctx: Ctx) -> Extraction {
             i += used;
             continue;
         }
-        let prefixed = matches!(word(&toks, i), Some("as") | Some("das")) && num(&toks, i + 1).is_some();
+        let prefixed =
+            matches!(word(&toks, i), Some("as") | Some("das")) && num(&toks, i + 1).is_some();
         let start = if prefixed { i + 1 } else { i };
         if let Some((cand, used)) = time_at(&toks, start, prefixed) {
             let mut next = start + used;
             times.push(cand);
             // Uma faixa: "das 14h às 15h", "14h-15h", "14h até 15h".
-            let after = if matches!(word(&toks, next), Some("as") | Some("ate") | Some("a")) || is_sym(&toks, next, '-') {
+            let after = if matches!(word(&toks, next), Some("as") | Some("ate") | Some("a"))
+                || is_sym(&toks, next, '-')
+            {
                 Some(next + 1)
             } else {
                 None
@@ -667,7 +786,11 @@ pub fn extract(text: &str, ctx: Ctx) -> Extraction {
         }
         if word(&toks, i).and_then(period_of).is_some() {
             // "de tarde", "à tarde"; "boa tarde" é cumprimento.
-            let marked = i > 0 && matches!(word(&toks, i - 1), Some("de") | Some("da") | Some("na") | Some("pela") | Some("a"));
+            let marked = i > 0
+                && matches!(
+                    word(&toks, i - 1),
+                    Some("de") | Some("da") | Some("na") | Some("pela") | Some("a")
+                );
             if marked {
                 period_only = true;
             }
@@ -688,7 +811,11 @@ pub fn extract(text: &str, ctx: Ctx) -> Extraction {
         "varias_datas",
     );
     let mut time = if times.is_empty() {
-        if period_only { Field::Ambiguous("periodo") } else { Field::Absent }
+        if period_only {
+            Field::Ambiguous("periodo")
+        } else {
+            Field::Absent
+        }
     } else {
         merge(
             &times
@@ -713,7 +840,14 @@ pub fn extract(text: &str, ctx: Ctx) -> Extraction {
         }
     }
 
-    Extraction { date, time, end_time, zone, intent: has_intent(text), title: suggest_title(text) }
+    Extraction {
+        date,
+        time,
+        end_time,
+        zone,
+        intent: has_intent(text),
+        title: suggest_title(text),
+    }
 }
 
 /// Data como `aaaa-mm-dd` e hora como `hh:mm`: o formato do fluxo da L7.
@@ -733,27 +867,42 @@ mod tests {
 
     /// Sábado, 5/12/2026, 10:00 no fuso do dono.
     fn sat() -> Ctx<'static> {
-        Ctx { now_ms: utc_ms_from_local(2026, 12, 5, 10, 0, ZONE), zone: ZONE }
+        Ctx {
+            now_ms: utc_ms_from_local(2026, 12, 5, 10, 0, ZONE),
+            zone: ZONE,
+        }
     }
 
     /// Segunda, 7/12/2026, 10:00.
     fn mon() -> Ctx<'static> {
-        Ctx { now_ms: utc_ms_from_local(2026, 12, 7, 10, 0, ZONE), zone: ZONE }
+        Ctx {
+            now_ms: utc_ms_from_local(2026, 12, 7, 10, 0, ZONE),
+            zone: ZONE,
+        }
     }
 
     #[test]
     fn explicit_date_and_time_are_clear() {
-        let e = extract("Vamos marcar a reunião dia 15/12 às 14h30, pode ser?", sat());
+        let e = extract(
+            "Vamos marcar a reunião dia 15/12 às 14h30, pode ser?",
+            sat(),
+        );
         assert_eq!(e.date, Field::Clear((2026, 12, 15)));
         assert_eq!(e.time, Field::Clear((14, 30)));
         assert!(e.complete() && e.intent);
         assert_eq!(e.title, "Reunião");
         let iso = extract("consulta 2027-01-09 15:00", sat());
-        assert_eq!((iso.date, iso.time), (Field::Clear((2027, 1, 9)), Field::Clear((15, 0))));
+        assert_eq!(
+            (iso.date, iso.time),
+            (Field::Clear((2027, 1, 9)), Field::Clear((15, 0)))
+        );
         let named = extract("almoço 3 de janeiro de 2027 às 12h", sat());
         assert_eq!(named.date, Field::Clear((2027, 1, 3)));
         // "3 de janeiro" dito em dezembro já passou neste ano: nunca se adivinha o ano seguinte.
-        assert_eq!(extract("almoço 3 de janeiro às 12h", sat()).date, Field::Ambiguous("data_passada"));
+        assert_eq!(
+            extract("almoço 3 de janeiro às 12h", sat()).date,
+            Field::Ambiguous("data_passada")
+        );
     }
 
     #[test]
@@ -774,15 +923,30 @@ mod tests {
         assert_eq!(e.time, Field::Absent);
         assert!(!e.complete());
         // "sexta que vem" numa segunda: pode ser a desta semana ou a outra.
-        assert_eq!(extract("reunião sexta que vem às 10h", mon()).date, Field::Ambiguous("semana"));
+        assert_eq!(
+            extract("reunião sexta que vem às 10h", mon()).date,
+            Field::Ambiguous("semana")
+        );
         // Num sábado, a sexta desta semana já passou: só pode ser a seguinte.
-        assert_eq!(extract("reunião sexta que vem às 10h", sat()).date, Field::Clear((2026, 12, 11)));
+        assert_eq!(
+            extract("reunião sexta que vem às 10h", sat()).date,
+            Field::Clear((2026, 12, 11))
+        );
         // Com a semana dita, é claro.
-        assert_eq!(extract("reunião semana que vem sexta", mon()).date, Field::Clear((2026, 12, 18)));
+        assert_eq!(
+            extract("reunião semana que vem sexta", mon()).date,
+            Field::Clear((2026, 12, 18))
+        );
         // O mesmo dia da semana de hoje.
-        assert_eq!(extract("reunião segunda 9h", mon()).date, Field::Ambiguous("mesmo_dia_da_semana"));
+        assert_eq!(
+            extract("reunião segunda 9h", mon()).date,
+            Field::Ambiguous("mesmo_dia_da_semana")
+        );
         // Duas datas.
-        assert_eq!(extract("reunião terça ou quarta às 15h", sat()).date, Field::Ambiguous("varias_datas"));
+        assert_eq!(
+            extract("reunião terça ou quarta às 15h", sat()).date,
+            Field::Ambiguous("varias_datas")
+        );
     }
 
     #[test]
@@ -790,13 +954,31 @@ mod tests {
         let e = extract("reunião amanhã de tarde", sat());
         assert_eq!(e.date, Field::Clear((2026, 12, 6)));
         assert_eq!(e.time, Field::Ambiguous("periodo"));
-        assert_eq!(extract("reunião amanhã às 3", sat()).time, Field::Ambiguous("manha_ou_tarde"));
-        assert_eq!(extract("reunião amanhã às 3 da tarde", sat()).time, Field::Clear((15, 0)));
-        assert_eq!(extract("reunião amanhã 3pm", sat()).time, Field::Clear((15, 0)));
-        assert_eq!(extract("reunião amanhã 14h ou 16h", sat()).time, Field::Ambiguous("varias_horas"));
-        assert_eq!(extract("almoço amanhã meio-dia", sat()).time, Field::Clear((12, 0)));
+        assert_eq!(
+            extract("reunião amanhã às 3", sat()).time,
+            Field::Ambiguous("manha_ou_tarde")
+        );
+        assert_eq!(
+            extract("reunião amanhã às 3 da tarde", sat()).time,
+            Field::Clear((15, 0))
+        );
+        assert_eq!(
+            extract("reunião amanhã 3pm", sat()).time,
+            Field::Clear((15, 0))
+        );
+        assert_eq!(
+            extract("reunião amanhã 14h ou 16h", sat()).time,
+            Field::Ambiguous("varias_horas")
+        );
+        assert_eq!(
+            extract("almoço amanhã meio-dia", sat()).time,
+            Field::Clear((12, 0))
+        );
         // Boa tarde é cumprimento, não período.
-        assert_eq!(extract("boa tarde, reunião amanhã", sat()).time, Field::Absent);
+        assert_eq!(
+            extract("boa tarde, reunião amanhã", sat()).time,
+            Field::Absent
+        );
     }
 
     #[test]
@@ -809,7 +991,10 @@ mod tests {
     #[test]
     fn absent_date_and_time() {
         let e = extract("Oi, tudo bem? Preciso falar sobre o contrato.", sat());
-        assert_eq!((e.date.clone(), e.time.clone(), e.zone.clone()), (Field::Absent, Field::Absent, None));
+        assert_eq!(
+            (e.date.clone(), e.time.clone(), e.zone.clone()),
+            (Field::Absent, Field::Absent, None)
+        );
         assert!(!e.intent && !e.complete());
         // Duração não é hora.
         assert_eq!(extract("a reunião dura 1 hora", sat()).time, Field::Absent);
@@ -823,27 +1008,66 @@ mod tests {
         let t = extract("reunião com o contador dia 3 às 14h", sat());
         assert_eq!(t.date, Field::Clear((2027, 1, 3)));
         assert_eq!(t.title, "Reunião com o contador");
-        assert_eq!(extract("reunião dia 20 às 14h", sat()).date, Field::Clear((2026, 12, 20)));
-        assert_eq!(extract("reunião dia 5 às 14h", sat()).date, Field::Ambiguous("dia_do_mes"));
-        assert_eq!(extract("reunião dia 31/02 às 14h", sat()).date, Field::Ambiguous("data_invalida"));
+        assert_eq!(
+            extract("reunião dia 20 às 14h", sat()).date,
+            Field::Clear((2026, 12, 20))
+        );
+        assert_eq!(
+            extract("reunião dia 5 às 14h", sat()).date,
+            Field::Ambiguous("dia_do_mes")
+        );
+        assert_eq!(
+            extract("reunião dia 31/02 às 14h", sat()).date,
+            Field::Ambiguous("data_invalida")
+        );
         // Passou: não se grava.
-        assert_eq!(extract("reunião 01/12 às 14h", sat()).date, Field::Ambiguous("data_passada"));
+        assert_eq!(
+            extract("reunião 01/12 às 14h", sat()).date,
+            Field::Ambiguous("data_passada")
+        );
         // Hoje, numa hora que já passou.
-        assert_eq!(extract("reunião hoje às 9h", sat()).time, Field::Ambiguous("horario_passou"));
-        assert_eq!(extract("reunião hoje às 18h", sat()).time, Field::Clear((18, 0)));
+        assert_eq!(
+            extract("reunião hoje às 9h", sat()).time,
+            Field::Ambiguous("horario_passou")
+        );
+        assert_eq!(
+            extract("reunião hoje às 18h", sat()).time,
+            Field::Clear((18, 0))
+        );
     }
 
     #[test]
     fn a_different_zone_is_read_and_kept() {
         let e = extract("call terça 15h UTC", sat());
-        assert_eq!(e.zone, Some(Zone { name: "UTC".into(), label: "UTC".into() }));
-        assert_eq!((e.date, e.time), (Field::Clear((2026, 12, 8)), Field::Clear((15, 0))));
-        assert_eq!(extract("call amanhã 10h GMT-5", sat()).zone.map(|z| z.name), Some("-05:00".to_string()));
-        assert_eq!(extract("call amanhã 10h CET", sat()).zone.map(|z| z.name), Some("+01:00".to_string()));
+        assert_eq!(
+            e.zone,
+            Some(Zone {
+                name: "UTC".into(),
+                label: "UTC".into()
+            })
+        );
+        assert_eq!(
+            (e.date, e.time),
+            (Field::Clear((2026, 12, 8)), Field::Clear((15, 0)))
+        );
+        assert_eq!(
+            extract("call amanhã 10h GMT-5", sat()).zone.map(|z| z.name),
+            Some("-05:00".to_string())
+        );
+        assert_eq!(
+            extract("call amanhã 10h CET", sat()).zone.map(|z| z.name),
+            Some("+01:00".to_string())
+        );
         // 12h UTC de hoje são 9h no fuso do dono: já passou às 10h dele? Não: 12h UTC = 9h BRT, passou.
-        assert_eq!(extract("call hoje 12h UTC", sat()).time, Field::Ambiguous("horario_passou"));
+        assert_eq!(
+            extract("call hoje 12h UTC", sat()).time,
+            Field::Ambiguous("horario_passou")
+        );
         // 15h UTC de hoje são 12h BRT: ainda não chegou.
-        assert_eq!(extract("call hoje 15h UTC", sat()).time, Field::Clear((15, 0)));
+        assert_eq!(
+            extract("call hoje 15h UTC", sat()).time,
+            Field::Clear((15, 0))
+        );
         assert_eq!(extract("call amanhã 10h", sat()).zone, None);
     }
 

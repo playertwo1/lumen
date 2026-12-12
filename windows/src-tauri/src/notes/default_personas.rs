@@ -1,6 +1,8 @@
 // Catálogo oficial das 15 personas padrão pt-BR da Segunda Mente (seed v6).
 
-use super::personas::{extract_comment_policy_from_text, strip_comment_policy_from_text, PersonaProfile};
+use super::personas::{
+    extract_comment_policy_from_text, strip_comment_policy_from_text, PersonaProfile,
+};
 
 pub const CURRENT_SEED_VERSION: u32 = 6;
 

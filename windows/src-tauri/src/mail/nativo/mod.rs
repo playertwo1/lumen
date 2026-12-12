@@ -24,7 +24,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::mailcraft::{DetailData, DraftRequest, DraftResult, InboxListing, MailCraftStatus};
 use super::triage::{Action, Filter, Query};
 use crate::secrets::{clear_internal, read_internal, set_internal};
-use crate::tasks::model::{civil_from_days, days_from_civil, effective_offset_minutes, now_utc_ms, TODO_TIME_ZONE};
+use crate::tasks::model::{
+    civil_from_days, days_from_civil, effective_offset_minutes, now_utc_ms, TODO_TIME_ZONE,
+};
 
 /// `store_id` das mensagens lidas daqui.
 pub const STORE: &str = "nativo";
@@ -81,7 +83,9 @@ pub fn separar_id(s: &str) -> Option<(Provedor, &str, &str)> {
         "gm" => Provedor::Gmail,
         _ => return None,
     };
-    let conta = it.next().filter(|c| c.len() == 16 && c.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let conta = it
+        .next()
+        .filter(|c| c.len() == 16 && c.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let id = it.next().filter(|i| !i.is_empty())?;
     Some((p, conta, id))
 }
@@ -118,7 +122,11 @@ pub fn hora_local(ms: i64, offset_min: i64) -> String {
     let secs = ms / 1000 + offset_min * 60;
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let s = secs.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", s / 3600, (s % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        s / 3600,
+        (s % 3600) / 60
+    )
 }
 
 fn offset() -> i64 {
@@ -128,12 +136,17 @@ fn offset() -> i64 {
 // ── Contas (em disco, sem token) ──────────────────────────────────────────────
 
 fn contas_path() -> PathBuf {
-    crate::platform::config_dir().join("mail").join("contas.json")
+    crate::platform::config_dir()
+        .join("mail")
+        .join("contas.json")
 }
 
 pub fn contas() -> Vec<Conta> {
     let _g = CONTAS.lock().unwrap_or_else(|e| e.into_inner());
-    std::fs::read(contas_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(contas_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn salvar_contas(lista: &[Conta]) -> Result<(), String> {
@@ -147,13 +160,18 @@ fn salvar_contas(lista: &[Conta]) -> Result<(), String> {
 }
 
 fn conta(id: &str) -> Result<Conta, String> {
-    contas().into_iter().find(|c| c.id == id).ok_or_else(|| "Esta conta não está mais conectada ao Lumen.".to_string())
+    contas()
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| "Esta conta não está mais conectada ao Lumen.".to_string())
 }
 
 fn novo_id_conta() -> Result<String, String> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut b = [0u8; 8];
-    SystemRandom::new().fill(&mut b).map_err(|_| "Não foi possível gerar o id da conta.".to_string())?;
+    SystemRandom::new()
+        .fill(&mut b)
+        .map_err(|_| "Não foi possível gerar o id da conta.".to_string())?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
@@ -190,7 +208,9 @@ async fn token(c: &Conta) -> Result<String, String> {
     }
     let _g = RENOVANDO.lock().await;
     let atual = read_internal(&chave(&c.id, "access"))?.filter(|s| !s.is_empty());
-    let expira: i64 = read_internal(&chave(&c.id, "expira"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
+    let expira: i64 = read_internal(&chave(&c.id, "expira"))?
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     if let Some(a) = atual {
         if expira - now_utc_ms() > RENOVAR_ANTES_MS {
             return Ok(a);
@@ -199,7 +219,11 @@ async fn token(c: &Conta) -> Result<String, String> {
     let refresh = read_internal(&chave(&c.id, "refresh"))?
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("O login de {} venceu. Conecte a conta de novo.", c.email))?;
-    let client_id = if c.client_id.is_empty() { ms_client_id()? } else { c.client_id.clone() };
+    let client_id = if c.client_id.is_empty() {
+        ms_client_id()?
+    } else {
+        c.client_id.clone()
+    };
     let t = oauth::renovar(&client_id, &refresh)
         .await
         .map_err(|e| format!("{}: {e} Conecte a conta de novo.", c.email))?;
@@ -217,7 +241,12 @@ async fn chamar(c: &Conta, ch: &graph::Chamada) -> Result<Value, String> {
 
 /// As mensagens da Entrada do Gmail: a lista só traz ids, então os cabeçalhos vêm em lotes de 10
 /// pedidos ao mesmo tempo.
-async fn listar_gmail(c: &Conta, limite: usize, busca: &str, off: i64) -> Result<Vec<super::outlook::Message>, String> {
+async fn listar_gmail(
+    c: &Conta,
+    limite: usize,
+    busca: &str,
+    off: i64,
+) -> Result<Vec<super::outlook::Message>, String> {
     let ids = gmail::ids(&chamar(c, &gmail::listar_ids(limite, busca)).await?);
     let tok = token(c).await?;
     let mut out = Vec::with_capacity(ids.len());
@@ -237,7 +266,8 @@ async fn listar_gmail(c: &Conta, limite: usize, busca: &str, off: i64) -> Result
 }
 
 fn alvo(entry_id: &str) -> Result<(Conta, String), String> {
-    let (_, conta_id, id) = separar_id(entry_id).ok_or_else(|| format!("Id de mensagem inválido: `{entry_id}`"))?;
+    let (_, conta_id, id) =
+        separar_id(entry_id).ok_or_else(|| format!("Id de mensagem inválido: `{entry_id}`"))?;
     Ok((conta(conta_id)?, id.to_string()))
 }
 
@@ -255,7 +285,9 @@ fn kql(raw: &str) -> String {
 pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
     let lista = contas();
     if lista.is_empty() {
-        return Err("Nenhuma conta conectada. Conecte o Outlook em E-mail → Contas conectadas.".into());
+        return Err(
+            "Nenhuma conta conectada. Conecte o Outlook em E-mail → Contas conectadas.".into(),
+        );
     }
     let limite = limite.clamp(1, 200);
     let termos = kql(busca);
@@ -276,11 +308,22 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
     for c in &lista {
         out.accounts.push((c.nome.clone(), c.email.clone()));
         let lido = match c.provedor {
-            Provedor::Outlook => chamar(c, &graph::listar_entrada(limite.min(100), &termos, &recorte))
-                .await
-                .map(|v| graph::mensagens(&v, &c.id, &c.email, off)),
+            Provedor::Outlook => chamar(
+                c,
+                &graph::listar_entrada(limite.min(100), &termos, &recorte),
+            )
+            .await
+            .map(|v| graph::mensagens(&v, &c.id, &c.email, off)),
             // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
-            Provedor::Gmail => listar_gmail(c, limite.min(100), &gmail::busca_com_recorte(busca, filtro, corte), off).await,
+            Provedor::Gmail => {
+                listar_gmail(
+                    c,
+                    limite.min(100),
+                    &gmail::busca_com_recorte(busca, filtro, corte),
+                    off,
+                )
+                .await
+            }
         };
         let msgs = match lido {
             Ok(m) => m,
@@ -295,11 +338,18 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
             Provedor::Outlook => graph::contagem_entrada(),
             Provedor::Gmail => gmail::contagem_entrada(),
         };
-        let contagem = if termos.is_empty() { chamar(c, &pedido).await.ok() } else { None };
-        let n = contagem.as_ref().map(|v| match c.provedor {
-            Provedor::Outlook => graph::nao_lidas(v),
-            Provedor::Gmail => gmail::nao_lidas(v),
-        }).filter(|&n| n >= 0);
+        let contagem = if termos.is_empty() {
+            chamar(c, &pedido).await.ok()
+        } else {
+            None
+        };
+        let n = contagem
+            .as_ref()
+            .map(|v| match c.provedor {
+                Provedor::Outlook => graph::nao_lidas(v),
+                Provedor::Gmail => gmail::nao_lidas(v),
+            })
+            .filter(|&n| n >= 0);
         nao_lidas += n.unwrap_or_else(|| msgs.iter().filter(|m| m.unread).count() as i64);
         let total = contagem
             .as_ref()
@@ -318,7 +368,7 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
         Filter::Today => out.messages.retain(|m| m.date >= corte),
         _ => {}
     }
-    out.messages.sort_by(|a, b| b.date.cmp(&a.date));
+    out.messages.sort_by_key(|a| std::cmp::Reverse(a.date));
     out.messages.truncate(limite);
     out.unread = nao_lidas;
     out.total_reported = out.total_reported.max(out.messages.len());
@@ -328,11 +378,21 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
 pub async fn detalhe(entry_id: &str, max_chars: usize) -> Result<DetailData, String> {
     let (c, id) = alvo(entry_id)?;
     if c.provedor == Provedor::Gmail {
-        return Ok(gmail::detalhe(&chamar(&c, &gmail::ler(&id)).await?, max_chars));
+        return Ok(gmail::detalhe(
+            &chamar(&c, &gmail::ler(&id)).await?,
+            max_chars,
+        ));
     }
     let corpo = chamar(&c, &graph::ler(&id)).await?;
-    let tem_anexo = corpo.get("hasAttachments").and_then(Value::as_bool).unwrap_or(false);
-    let anexos = if tem_anexo { chamar(&c, &graph::anexos(&id)).await.unwrap_or(Value::Null) } else { Value::Null };
+    let tem_anexo = corpo
+        .get("hasAttachments")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let anexos = if tem_anexo {
+        chamar(&c, &graph::anexos(&id)).await.unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
     Ok(graph::detalhe(&corpo, &anexos, max_chars))
 }
 
@@ -377,12 +437,18 @@ pub async fn mover(entry_id: &str, pasta: graph::Pasta) -> Result<(), String> {
     // Gmail: pastas são rótulos; Excluídos é a Lixeira (30 dias para voltar).
     match pasta {
         Pasta::Excluidos => chamar(&c, &gmail::lixeira(&id)).await.map(|_| ()),
-        Pasta::Spam => chamar(&c, &gmail::rotulos(&id, &["SPAM"], &["INBOX"])).await.map(|_| ()),
-        Pasta::Arquivo => chamar(&c, &gmail::rotulos(&id, &[], &["INBOX"])).await.map(|_| ()),
+        Pasta::Spam => chamar(&c, &gmail::rotulos(&id, &["SPAM"], &["INBOX"]))
+            .await
+            .map(|_| ()),
+        Pasta::Arquivo => chamar(&c, &gmail::rotulos(&id, &[], &["INBOX"]))
+            .await
+            .map(|_| ()),
         Pasta::Entrada => {
             // Volta de onde estiver: tira da Lixeira (sem efeito se não estava) e do Spam.
             let _ = chamar(&c, &gmail::tirar_da_lixeira(&id)).await;
-            chamar(&c, &gmail::rotulos(&id, &["INBOX"], &["SPAM"])).await.map(|_| ())
+            chamar(&c, &gmail::rotulos(&id, &["INBOX"], &["SPAM"]))
+                .await
+                .map(|_| ())
         }
     }
 }
@@ -404,11 +470,21 @@ pub async fn revelar(entry_id: &str) -> Result<(), String> {
 }
 
 fn link_seguro(link: &str) -> bool {
-    ["https://outlook.live.com/", "https://outlook.office.com/", "https://outlook.office365.com/"].iter().any(|p| link.starts_with(p))
+    [
+        "https://outlook.live.com/",
+        "https://outlook.office.com/",
+        "https://outlook.office365.com/",
+    ]
+    .iter()
+    .any(|p| link.starts_with(p))
 }
 
 pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
-    let resposta = req.reply_to_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let resposta = req
+        .reply_to_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let (c, ch) = match resposta {
         Some(rid) => {
             let (c, id) = alvo(rid)?;
@@ -419,10 +495,16 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
             (c, ch)
         }
         None => {
-            let c = contas().into_iter().next().ok_or("Nenhuma conta conectada para salvar o rascunho.")?;
+            let c = contas()
+                .into_iter()
+                .next()
+                .ok_or("Nenhuma conta conectada para salvar o rascunho.")?;
             let ch = match c.provedor {
                 Provedor::Outlook => graph::rascunho_novo(&req.to, &req.subject, &req.body),
-                Provedor::Gmail => gmail::rascunho(&gmail::montar_rfc822(&req.to, &req.subject, &req.body, None), None),
+                Provedor::Gmail => gmail::rascunho(
+                    &gmail::montar_rfc822(&req.to, &req.subject, &req.body, None),
+                    None,
+                ),
             };
             (c, ch)
         }
@@ -433,17 +515,31 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
         provider: STORE.into(),
         compose_id: None,
         opened_window: false,
-        note: format!("Rascunho salvo em Rascunhos de {} para você revisar. Nada foi enviado.", c.email),
+        note: format!(
+            "Rascunho salvo em Rascunhos de {} para você revisar. Nada foi enviado.",
+            c.email
+        ),
     })
 }
 
 /// Resposta no Gmail: mesma conversa (`threadId`), `In-Reply-To` e "Re:" no assunto do original.
-async fn rascunho_resposta_gmail(c: &Conta, id: &str, req: &DraftRequest) -> Result<graph::Chamada, String> {
+async fn rascunho_resposta_gmail(
+    c: &Conta,
+    id: &str,
+    req: &DraftRequest,
+) -> Result<graph::Chamada, String> {
     let orig = chamar(c, &gmail::cabecalhos(id)).await?;
     let thread = orig.get("threadId").and_then(Value::as_str);
-    let de = gmail::cabecalho(&orig, "From").map(|f| gmail::remetente(f).1).unwrap_or_default();
-    let para = if req.to.trim().is_empty() { de } else { req.to.clone() };
-    let assunto_orig = gmail::decodificar_cabecalho(gmail::cabecalho(&orig, "Subject").unwrap_or(""));
+    let de = gmail::cabecalho(&orig, "From")
+        .map(|f| gmail::remetente(f).1)
+        .unwrap_or_default();
+    let para = if req.to.trim().is_empty() {
+        de
+    } else {
+        req.to.clone()
+    };
+    let assunto_orig =
+        gmail::decodificar_cabecalho(gmail::cabecalho(&orig, "Subject").unwrap_or(""));
     let assunto = if !req.subject.trim().is_empty() {
         req.subject.clone()
     } else if assunto_orig.to_ascii_lowercase().starts_with("re:") {
@@ -451,7 +547,12 @@ async fn rascunho_resposta_gmail(c: &Conta, id: &str, req: &DraftRequest) -> Res
     } else {
         format!("Re: {assunto_orig}")
     };
-    let raw = gmail::montar_rfc822(&para, &assunto, &req.body, gmail::cabecalho(&orig, "Message-ID"));
+    let raw = gmail::montar_rfc822(
+        &para,
+        &assunto,
+        &req.body,
+        gmail::cabecalho(&orig, "Message-ID"),
+    );
     Ok(gmail::rascunho(&raw, thread))
 }
 
@@ -470,8 +571,16 @@ pub async fn status() -> MailCraftStatus {
         key_found: !lista.is_empty(),
         key_path: None,
         accounts: lista.len(),
-        mailbox_state: if lista.is_empty() { "sem contas".into() } else { "ok".into() },
-        error: if lista.is_empty() { Some("Nenhuma conta conectada.".into()) } else { erro },
+        mailbox_state: if lista.is_empty() {
+            "sem contas".into()
+        } else {
+            "ok".into()
+        },
+        error: if lista.is_empty() {
+            Some("Nenhuma conta conectada.".into())
+        } else {
+            erro
+        },
     }
 }
 
@@ -491,19 +600,31 @@ fn previa(id: &str) -> String {
 
 #[tauri::command]
 pub fn mail_contas() -> EstadoContas {
-    EstadoContas { contas: contas(), ms_client_id: read_internal(KEY_MS_CLIENT).ok().flatten().map(|s| previa(&s)) }
+    EstadoContas {
+        contas: contas(),
+        ms_client_id: read_internal(KEY_MS_CLIENT)
+            .ok()
+            .flatten()
+            .map(|s| previa(&s)),
+    }
 }
 
 /// Só um login que deu certo pode mudar o ID do aplicativo salvo: login cancelado ou com erro sai
 /// aqui, antes de `gravar` rodar.
-fn ao_concluir_login<T, R>(entrou: Result<T, String>, gravar: impl FnOnce(T) -> Result<R, String>) -> Result<R, String> {
+fn ao_concluir_login<T, R>(
+    entrou: Result<T, String>,
+    gravar: impl FnOnce(T) -> Result<R, String>,
+) -> Result<R, String> {
     gravar(entrou?)
 }
 
 /// Contas de antes do ID por conta não têm o campo: herdam o ID que estava salvo quando entraram.
 fn herdar_id_antigo(lista: &mut [Conta], anterior: Option<&str>) {
     let Some(anterior) = anterior else { return };
-    for c in lista.iter_mut().filter(|c| c.provedor == Provedor::Outlook && c.client_id.is_empty()) {
+    for c in lista
+        .iter_mut()
+        .filter(|c| c.provedor == Provedor::Outlook && c.client_id.is_empty())
+    {
         c.client_id = anterior.to_string();
     }
 }
@@ -511,7 +632,11 @@ fn herdar_id_antigo(lista: &mut [Conta], anterior: Option<&str>) {
 /// Abre o login da Microsoft no navegador e, ao voltar, guarda a conta. `client_id` vazio usa o já salvo.
 #[tauri::command]
 pub async fn mail_conectar_outlook(client_id: Option<String>) -> Result<Conta, String> {
-    let client_id = match client_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let client_id = match client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(raw) => oauth::validar_client_id(raw)?,
         None => ms_client_id()?,
     };
@@ -523,17 +648,30 @@ pub async fn mail_conectar_outlook(client_id: Option<String>) -> Result<Conta, S
     .await;
     ao_concluir_login(entrada, |(t, eu)| {
         let email = graph::email_de(&eu).ok_or("A Microsoft não informou o e-mail da conta.")?;
-        let nome = eu.get("displayName").and_then(Value::as_str).unwrap_or("").to_string();
+        let nome = eu
+            .get("displayName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let mut lista = contas();
         let anterior = read_internal(KEY_MS_CLIENT)?.filter(|s| !s.is_empty());
         herdar_id_antigo(&mut lista, anterior.as_deref());
-        let existente = lista.iter().position(|c| c.provedor == Provedor::Outlook && c.email.eq_ignore_ascii_case(&email));
+        let existente = lista
+            .iter()
+            .position(|c| c.provedor == Provedor::Outlook && c.email.eq_ignore_ascii_case(&email));
         let id = match existente {
             Some(i) => lista[i].id.clone(),
             None => novo_id_conta()?,
         };
         guardar_tokens(&id, &t)?;
-        let conta = Conta { id, provedor: Provedor::Outlook, email, nome, conectada_em: now_utc_ms(), client_id: client_id.clone() };
+        let conta = Conta {
+            id,
+            provedor: Provedor::Outlook,
+            email,
+            nome,
+            conectada_em: now_utc_ms(),
+            client_id: client_id.clone(),
+        };
         match existente {
             Some(i) => lista[i] = conta.clone(),
             None => lista.push(conta.clone()),
@@ -550,12 +688,21 @@ pub async fn mail_conectar_outlook(client_id: Option<String>) -> Result<Conta, S
 pub async fn mail_conectar_gmail() -> Result<Conta, String> {
     let email = crate::google::sign_in_gmail().await?;
     let mut lista = contas();
-    let existente = lista.iter().position(|c| c.provedor == Provedor::Gmail && c.email.eq_ignore_ascii_case(&email));
+    let existente = lista
+        .iter()
+        .position(|c| c.provedor == Provedor::Gmail && c.email.eq_ignore_ascii_case(&email));
     let id = match existente {
         Some(i) => lista[i].id.clone(),
         None => novo_id_conta()?,
     };
-    let conta = Conta { id, provedor: Provedor::Gmail, email, nome: String::new(), conectada_em: now_utc_ms(), client_id: String::new() };
+    let conta = Conta {
+        id,
+        provedor: Provedor::Gmail,
+        email,
+        nome: String::new(),
+        conectada_em: now_utc_ms(),
+        client_id: String::new(),
+    };
     match existente {
         Some(i) => lista[i] = conta.clone(),
         None => lista.push(conta.clone()),
@@ -586,16 +733,28 @@ mod tests {
     #[test]
     fn id_composto_ida_e_volta() {
         let gm = id_composto(Provedor::Gmail, "0123456789abcdef", "18c2a");
-        assert_eq!(separar_id(&gm), Some((Provedor::Gmail, "0123456789abcdef", "18c2a")));
+        assert_eq!(
+            separar_id(&gm),
+            Some((Provedor::Gmail, "0123456789abcdef", "18c2a"))
+        );
         let id = id_composto(Provedor::Outlook, "0123456789abcdef", "AAk/x:=");
         assert_eq!(id, "ms:0123456789abcdef:AAk/x:=");
-        assert_eq!(separar_id(&id), Some((Provedor::Outlook, "0123456789abcdef", "AAk/x:=")));
+        assert_eq!(
+            separar_id(&id),
+            Some((Provedor::Outlook, "0123456789abcdef", "AAk/x:="))
+        );
         assert!(e_nativo(&id));
     }
 
     #[test]
     fn ids_do_mailcraft_e_do_outlook_classico_nao_sao_nativos() {
-        for id in ["123", "00000000ABCDEF", "ms:curto:x", "ms:0123456789abcdef:", "gx:0123456789abcdef:x"] {
+        for id in [
+            "123",
+            "00000000ABCDEF",
+            "ms:curto:x",
+            "ms:0123456789abcdef:",
+            "gx:0123456789abcdef:x",
+        ] {
             assert!(!e_nativo(id), "{id}");
         }
     }
@@ -635,7 +794,10 @@ mod tests {
             Ok(())
         });
         assert!(cancelado.is_err());
-        assert!(!gravou, "login cancelado não pode gravar o ID do aplicativo");
+        assert!(
+            !gravou,
+            "login cancelado não pode gravar o ID do aplicativo"
+        );
 
         let ok = ao_concluir_login(Ok(7), |x| {
             gravou = true;
@@ -657,7 +819,8 @@ mod tests {
 
     #[test]
     fn conta_de_antes_carrega_sem_o_campo() {
-        let antiga = br#"{"id":"0123456789abcdef","provedor":"outlook","email":"eu@sintetico.test"}"#;
+        let antiga =
+            br#"{"id":"0123456789abcdef","provedor":"outlook","email":"eu@sintetico.test"}"#;
         let c: Conta = serde_json::from_slice(antiga).unwrap();
         assert_eq!(c.client_id, "");
     }

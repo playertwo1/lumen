@@ -8,7 +8,13 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  FilaAtencao, resumoTitulo, grupoLinha, silencioDe, type Decisao, type FonteAtencao, type Silencio,
+  FilaAtencao,
+  resumoTitulo,
+  grupoLinha,
+  silencioDe,
+  type Decisao,
+  type FonteAtencao,
+  type Silencio,
 } from "../core/atencao";
 import { AVISOS_WINDOWS_ID, AvisosWindows } from "../core/avisos-windows";
 import { Sound } from "../core/sound";
@@ -38,7 +44,10 @@ export function registerAtencaoHandlers(island: AtencaoHost) {
 /** O estado de agora: o bloqueio que o Rust anunciou e o que o Windows diz neste instante. */
 export async function silencioAgora(): Promise<Silencio> {
   const estado = await Bridge.quietState();
-  return silencioDe({ locked: bloqueada || (estado?.locked ?? false), busy: estado?.busy ?? null });
+  return silencioDe({
+    locked: bloqueada || (estado?.locked ?? false),
+    busy: estado?.busy ?? null,
+  });
 }
 
 export interface InfoAtencao {
@@ -52,10 +61,19 @@ export interface InfoAtencao {
  * pouco: só entra na lista) ou "fila" (calada: `repetir` roda quando o dono voltar, ou vira o resumo).
  * `limitar: false` deixa o ritmo das aparições com quem já o controla (WhatsApp, e-mail).
  */
-export async function portao(info: InfoAtencao, repetir: () => void, limitar = true): Promise<Decisao> {
+export async function portao(
+  info: InfoAtencao,
+  repetir: () => void,
+  limitar = true,
+): Promise<Decisao> {
   const silencio = await silencioAgora();
   const agora = Date.now();
-  const decisao = fila.oferecer({ ...info, quando: agora, carga: repetir }, silencio, agora, limitar);
+  const decisao = fila.oferecer(
+    { ...info, quando: agora, carga: repetir },
+    silencio,
+    agora,
+    limitar,
+  );
   if (decisao === "fila") agendar();
   return decisao;
 }

@@ -10,7 +10,13 @@ use super::estado::check_root;
 /// Os lugares prováveis, em ordem, a partir da pasta pessoal.
 pub fn candidate_dirs(home: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for base in [home.join("projetos"), home.to_path_buf(), home.join("Documents"), home.join("Documentos"), home.join("Desktop")] {
+    for base in [
+        home.join("projetos"),
+        home.to_path_buf(),
+        home.join("Documents"),
+        home.join("Documentos"),
+        home.join("Desktop"),
+    ] {
         out.push(base.join("orbit-pj"));
         out.push(base.join("orbit"));
     }
@@ -51,7 +57,11 @@ pub fn dirs_from_cmdline(line: &str) -> Vec<PathBuf> {
         if !path.is_absolute() {
             continue;
         }
-        out.extend(path.ancestors().filter(|p| p.components().count() > 1).map(Path::to_path_buf));
+        out.extend(
+            path.ancestors()
+                .filter(|p| p.components().count() > 1)
+                .map(Path::to_path_buf),
+        );
     }
     out
 }
@@ -60,7 +70,9 @@ pub fn dirs_from_cmdline(line: &str) -> Vec<PathBuf> {
 /// rodando agora), depois os lugares prováveis.
 pub fn find(home: &Path, cmdlines: &[String]) -> Option<PathBuf> {
     let running = cmdlines.iter().flat_map(|l| dirs_from_cmdline(l));
-    running.chain(candidate_dirs(home)).find_map(|dir| check_root(&dir.to_string_lossy()).ok())
+    running
+        .chain(candidate_dirs(home))
+        .find_map(|dir| check_root(&dir.to_string_lossy()).ok())
 }
 
 /// As linhas de comando dos `deno.exe` rodando agora. Só no Windows; falha vira lista vazia.
@@ -69,9 +81,15 @@ pub fn running_deno_cmdlines() -> Vec<String> {
     use std::os::windows::process::CommandExt;
     let script = "Get-CimInstance Win32_Process -Filter \"Name='deno.exe'\" | ForEach-Object { $_.CommandLine }";
     let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     match cmd.output() {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
+        Ok(out) => String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
         Err(_) => Vec::new(),
     }
 }
@@ -92,7 +110,8 @@ mod tests {
     }
 
     fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("lumen-orbit-detect-{tag}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("lumen-orbit-detect-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -102,7 +121,10 @@ mod tests {
     fn finds_the_folder_in_a_likely_place() {
         let home = temp("home");
         make_orbit(&home.join("projetos").join("orbit-pj"));
-        assert_eq!(find(&home, &[]), Some(home.join("projetos").join("orbit-pj")));
+        assert_eq!(
+            find(&home, &[]),
+            Some(home.join("projetos").join("orbit-pj"))
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -119,7 +141,10 @@ mod tests {
         let home = temp("empty");
         let elsewhere = temp("elsewhere").join("orbit-pj");
         make_orbit(&elsewhere);
-        let line = format!("\"C:\\deno\\deno.exe\" run -A \"{}\"", elsewhere.join("src").join("mcp.ts").display());
+        let line = format!(
+            "\"C:\\deno\\deno.exe\" run -A \"{}\"",
+            elsewhere.join("src").join("mcp.ts").display()
+        );
         assert_eq!(find(&home, &[line]), Some(elsewhere.clone()));
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_dir_all(elsewhere.parent().unwrap());
@@ -133,7 +158,11 @@ mod tests {
 
     #[test]
     fn reads_a_config_flag_path() {
-        let dirs = dirs_from_cmdline("deno task --config=C:\\exemplo\\orbit-pj\\deno.json start");
+        #[cfg(windows)]
+        let line = "deno task --config=C:\\exemplo\\orbit-pj\\deno.json start";
+        #[cfg(not(windows))]
+        let line = "deno task --config=/exemplo/orbit-pj/deno.json start";
+        let dirs = dirs_from_cmdline(line);
         assert!(dirs.iter().any(|d| d.ends_with("orbit-pj")), "{dirs:?}");
     }
 }

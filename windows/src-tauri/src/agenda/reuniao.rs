@@ -4,21 +4,30 @@
 
 /// `url` é um link de reunião de um host reconhecido (https, sem usuário e senha)?
 pub fn is_meeting_url(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url.trim()) else { return false };
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
     if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return false;
     }
-    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else { return false };
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
     let path = parsed.path();
     let under = |root: &str| host == root || host.ends_with(&format!(".{root}"));
     if host == "meet.google.com" {
         return path.len() > 1;
     }
     if under("zoom.us") || under("zoomgov.com") {
-        return path.starts_with("/j/") || path.starts_with("/my/") || path.starts_with("/wc/") || path.starts_with("/s/");
+        return path.starts_with("/j/")
+            || path.starts_with("/my/")
+            || path.starts_with("/wc/")
+            || path.starts_with("/s/");
     }
     if host == "teams.microsoft.com" {
-        return path.starts_with("/l/meetup-join/") || path.starts_with("/meet/") || path.starts_with("/l/meeting/");
+        return path.starts_with("/l/meetup-join/")
+            || path.starts_with("/meet/")
+            || path.starts_with("/l/meeting/");
     }
     if host == "teams.live.com" {
         return path.starts_with("/meet/");
@@ -31,8 +40,10 @@ pub fn find_meeting_link(text: &str) -> Option<String> {
     let mut rest = text;
     while let Some(at) = rest.find("https://") {
         let tail = &rest[at..];
-        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '\\')).unwrap_or(tail.len());
-        let candidate = tail[..end].trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '!' | '?'));
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '\\'))
+            .unwrap_or(tail.len());
+        let candidate = tail[..end].trim_end_matches(['.', ',', ';', ')', ']', '!', '?']);
         if is_meeting_url(candidate) {
             return Some(candidate.to_string());
         }
@@ -52,9 +63,18 @@ mod tests {
 
     #[test]
     fn recognises_meet_zoom_and_teams_links_in_free_text() {
-        assert_eq!(find_meeting_link("Entre em https://meet.google.com/abc-defg-hij, às 15h."), Some("https://meet.google.com/abc-defg-hij".into()));
-        assert_eq!(find_meeting_link("<a href=\"https://us02web.zoom.us/j/123456789?pwd=x\">Zoom</a>"), Some("https://us02web.zoom.us/j/123456789?pwd=x".into()));
-        assert!(find_meeting_link("https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=1").is_some());
+        assert_eq!(
+            find_meeting_link("Entre em https://meet.google.com/abc-defg-hij, às 15h."),
+            Some("https://meet.google.com/abc-defg-hij".into())
+        );
+        assert_eq!(
+            find_meeting_link("<a href=\"https://us02web.zoom.us/j/123456789?pwd=x\">Zoom</a>"),
+            Some("https://us02web.zoom.us/j/123456789?pwd=x".into())
+        );
+        assert!(find_meeting_link(
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=1"
+        )
+        .is_some());
         assert!(find_meeting_link("https://teams.live.com/meet/9421?p=x").is_some());
     }
 
@@ -71,8 +91,15 @@ mod tests {
 
     #[test]
     fn skips_an_unrelated_link_and_finds_the_meeting_after_it() {
-        let text = "Pauta: https://docs.example.com/x e a sala https://meet.google.com/xyz-abcd-efg.";
-        assert_eq!(find_meeting_link(text), Some("https://meet.google.com/xyz-abcd-efg".into()));
-        assert_eq!(first_meeting_link([None, Some("nada"), Some(text)]), Some("https://meet.google.com/xyz-abcd-efg".into()));
+        let text =
+            "Pauta: https://docs.example.com/x e a sala https://meet.google.com/xyz-abcd-efg.";
+        assert_eq!(
+            find_meeting_link(text),
+            Some("https://meet.google.com/xyz-abcd-efg".into())
+        );
+        assert_eq!(
+            first_meeting_link([None, Some("nada"), Some(text)]),
+            Some("https://meet.google.com/xyz-abcd-efg".into())
+        );
     }
 }

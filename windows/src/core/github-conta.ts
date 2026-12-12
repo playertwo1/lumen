@@ -32,21 +32,37 @@ export const ROTULOS: Record<AcaoConta, string> = {
   desconectar: "Desconectar",
 };
 
-export const AVANCADO = "Avançado: se preferir, cole um token nos campos do cartão GitHub, mais abaixo. O token colado fica só no cofre do sistema.";
+export const AVANCADO =
+  "Avançado: se preferir, cole um token nos campos do cartão GitHub, mais abaixo. O token colado fica só no cofre do sistema.";
 
-const INSTALAR = "O GitHub CLI não está instalado. Instale em https://cli.github.com e clique em Verificar de novo.";
-const SEM_LOGIN = "O GitHub CLI está instalado, mas sem login. Clique em Entrar no GitHub, conclua no navegador e depois em Verificar de novo.";
+const INSTALAR =
+  "O GitHub CLI não está instalado. Instale em https://cli.github.com e clique em Verificar de novo.";
+const SEM_LOGIN =
+  "O GitHub CLI está instalado, mas sem login. Clique em Entrar no GitHub, conclua no navegador e depois em Verificar de novo.";
 
 /** O que a tela mostra para o que o Rust respondeu. */
 export function telaDaConta(c: ContaGithub): TelaConta {
   const notas: string[] = [];
   if (c.erro) notas.push(c.erro);
-  if (c.fonte === "colado") notas.push("Há um token colado em uso. Conectar pelo GitHub CLI passa a valer no lugar dele.");
+  if (c.fonte === "colado")
+    notas.push(
+      "Há um token colado em uso. Conectar pelo GitHub CLI passa a valer no lugar dele.",
+    );
   if (c.gh === "logado" && c.login) {
     if (c.fonte === "gh") {
-      return { estado: "conectado", texto: `Conectado como ${c.login} (pelo GitHub CLI)`, acoes: ["verificar", "desconectar"], notas };
+      return {
+        estado: "conectado",
+        texto: `Conectado como ${c.login} (pelo GitHub CLI)`,
+        acoes: ["verificar", "desconectar"],
+        notas,
+      };
     }
-    return { estado: "encontrada", texto: `Conta encontrada: ${c.login}`, acoes: ["usar", "verificar"], notas };
+    return {
+      estado: "encontrada",
+      texto: `Conta encontrada: ${c.login}`,
+      acoes: ["usar", "verificar"],
+      notas,
+    };
   }
   const texto = c.gh === "ausente" ? INSTALAR : SEM_LOGIN;
   if (c.fonte === "gh") {
@@ -61,8 +77,12 @@ export function telaDaConta(c: ContaGithub): TelaConta {
 }
 
 export const GithubContaBridge = {
-  estado: (): Promise<AskResult<ContaGithub>> => ask<ContaGithub>("github_conta_estado"),
-  usarGh: (): Promise<AskResult<ContaGithub>> => ask<ContaGithub>("github_conta_usar_gh"),
-  desconectar: (): Promise<AskResult<ContaGithub>> => ask<ContaGithub>("github_conta_desconectar"),
-  entrar: (): Promise<AskResult<"terminal" | "instalar">> => ask<"terminal" | "instalar">("github_conta_entrar"),
+  estado: (): Promise<AskResult<ContaGithub>> =>
+    ask<ContaGithub>("github_conta_estado"),
+  usarGh: (): Promise<AskResult<ContaGithub>> =>
+    ask<ContaGithub>("github_conta_usar_gh"),
+  desconectar: (): Promise<AskResult<ContaGithub>> =>
+    ask<ContaGithub>("github_conta_desconectar"),
+  entrar: (): Promise<AskResult<"terminal" | "instalar">> =>
+    ask<"terminal" | "instalar">("github_conta_entrar"),
 };

@@ -13,7 +13,9 @@ export async function loadSubscriptions(): Promise<SubscriptionStatus[]> {
   return rows;
 }
 
-export function setSubscriptions(next: SubscriptionStatus[] | null | undefined) {
+export function setSubscriptions(
+  next: SubscriptionStatus[] | null | undefined,
+) {
   if (next) rows = next;
 }
 
@@ -30,5 +32,7 @@ export function subscribedProviders(): Set<string> {
 export function chipLabel(settings: Settings, model: string): string {
   const sub = subscription(settings.chatProvider);
   if (!sub?.on) return model;
-  return settings.chatProvider === "anthropic" && model ? `${model} · ${sub.tool}` : sub.tool;
+  return settings.chatProvider === "anthropic" && model
+    ? `${model} · ${sub.tool}`
+    : sub.tool;
 }

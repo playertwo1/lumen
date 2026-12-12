@@ -93,7 +93,10 @@ impl Store {
         }
     }
 
-    pub fn set_backend(&mut self, config: super::mailcraft::BackendConfig) -> super::mailcraft::BackendConfig {
+    pub fn set_backend(
+        &mut self,
+        config: super::mailcraft::BackendConfig,
+    ) -> super::mailcraft::BackendConfig {
         let normalized = config.normalized();
         self.backend = normalized.clone();
         self.write("backend.json", &self.backend);
@@ -111,7 +114,13 @@ impl Store {
 
     pub fn add_banned(&mut self, word: &str) {
         let w = word.trim();
-        if w.is_empty() || self.settings.banned.iter().any(|b| super::triage::normalize(b) == super::triage::normalize(w)) {
+        if w.is_empty()
+            || self
+                .settings
+                .banned
+                .iter()
+                .any(|b| super::triage::normalize(b) == super::triage::normalize(w))
+        {
             return;
         }
         self.settings.banned.push(w.to_string());
@@ -120,7 +129,13 @@ impl Store {
 
     pub fn add_vip(&mut self, entry: &str) {
         let e = entry.trim();
-        if e.is_empty() || self.settings.vip.iter().any(|v| super::triage::normalize(v) == super::triage::normalize(e)) {
+        if e.is_empty()
+            || self
+                .settings
+                .vip
+                .iter()
+                .any(|v| super::triage::normalize(v) == super::triage::normalize(e))
+        {
             return;
         }
         self.settings.vip.push(e.to_string());
@@ -132,7 +147,11 @@ impl Store {
     }
 
     pub fn mark_seen(&mut self, ids: &[String]) {
-        let fresh: Vec<String> = ids.iter().filter(|i| !self.seen_set.contains(*i)).cloned().collect();
+        let fresh: Vec<String> = ids
+            .iter()
+            .filter(|i| !self.seen_set.contains(*i))
+            .cloned()
+            .collect();
         if fresh.is_empty() {
             return;
         }
@@ -165,8 +184,12 @@ impl Store {
         // The newest routine history fills the space left by outstanding batch recoveries.
         let mut room = KEEP.saturating_sub(journal.iter().filter(|e| pending(e)).count());
         journal.retain(|e| {
-            if pending(e) { return true; }
-            if room == 0 { return false; }
+            if pending(e) {
+                return true;
+            }
+            if room == 0 {
+                return false;
+            }
             room -= 1;
             true
         });
@@ -184,25 +207,34 @@ impl Store {
     /// Persist the recovery entry before attempting a remote move.
     pub fn begin_batch_item(&mut self, entry: JournalEntry) -> Result<(), String> {
         if self.journal.iter().filter(|e| pending(e)).count() >= KEEP {
-            return Err("Diário cheio de itens pendentes. Desfaça um lote antes de arquivar mais.".into());
+            return Err(
+                "Diário cheio de itens pendentes. Desfaça um lote antes de arquivar mais.".into(),
+            );
         }
-        if self.journal.iter().any(|e| pending(e) && e.entry_id == entry.entry_id
-            && e.account.eq_ignore_ascii_case(&entry.account))
-        {
+        if self.journal.iter().any(|e| {
+            pending(e)
+                && e.entry_id == entry.entry_id
+                && e.account.eq_ignore_ascii_case(&entry.account)
+        }) {
             return Err("Esta mensagem já tem uma tentativa registrada. Use Desfazer antes de tentar de novo.".into());
         }
         let mut journal = self.journal.clone();
         journal.insert(0, entry);
         Self::trim_journal(&mut journal);
-        self.replace_journal(journal)
-            .map_err(|_| "Não foi possível salvar o Desfazer. A próxima mensagem não foi movida.".into())
+        self.replace_journal(journal).map_err(|_| {
+            "Não foi possível salvar o Desfazer. A próxima mensagem não foi movida.".into()
+        })
     }
 
     pub fn finish_undo(&mut self, ids: &[String]) -> Result<(), String> {
-        if ids.is_empty() { return Ok(()); }
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut journal = self.journal.clone();
         for entry in &mut journal {
-            if ids.contains(&entry.id) { entry.undone = true; }
+            if ids.contains(&entry.id) {
+                entry.undone = true;
+            }
         }
         self.replace_journal(journal)
             .map_err(|_| "Mensagens devolvidas, mas sem salvar o resultado do Desfazer. O lote continua disponível.".into())
@@ -215,7 +247,12 @@ impl Store {
     }
 
     pub fn clear_journal(&mut self) {
-        let journal = self.journal.iter().filter(|e| pending(e)).cloned().collect();
+        let journal = self
+            .journal
+            .iter()
+            .filter(|e| pending(e))
+            .cloned()
+            .collect();
         if self.replace_journal(journal).is_err() {
             crate::log::line("[mail] could not clear journal.json");
         }
@@ -224,7 +261,9 @@ impl Store {
     /// Escolhe (ou tira, com `None`) a conta pessoal. Trocar de conta esquece as colunas e os
     /// itens mantidos da anterior.
     pub fn set_personal(&mut self, account: Option<String>) {
-        let account = account.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        let account = account
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty());
         let same = match (&self.kanban.personal, &account) {
             (Some(a), Some(b)) => super::triage::normalize(a) == super::triage::normalize(b),
             (None, None) => true,
@@ -242,11 +281,21 @@ impl Store {
     }
 
     pub fn set_card_column(&mut self, id: &str, column: &str, now: i64) {
-        self.kanban.columns.insert(id.to_string(), (column.to_string(), now));
+        self.kanban
+            .columns
+            .insert(id.to_string(), (column.to_string(), now));
         if self.kanban.columns.len() > KEEP_KANBAN {
-            let mut by_age: Vec<(String, i64)> = self.kanban.columns.iter().map(|(k, v)| (k.clone(), v.1)).collect();
+            let mut by_age: Vec<(String, i64)> = self
+                .kanban
+                .columns
+                .iter()
+                .map(|(k, v)| (k.clone(), v.1))
+                .collect();
             by_age.sort_by_key(|(_, ts)| *ts);
-            for (k, _) in by_age.into_iter().take(self.kanban.columns.len() - KEEP_KANBAN) {
+            for (k, _) in by_age
+                .into_iter()
+                .take(self.kanban.columns.len() - KEEP_KANBAN)
+            {
                 self.kanban.columns.remove(&k);
             }
         }
@@ -254,7 +303,11 @@ impl Store {
     }
 
     pub fn keep_in_inbox(&mut self, ids: &[String]) {
-        let fresh: Vec<String> = ids.iter().filter(|i| !self.kanban.kept.contains(i)).cloned().collect();
+        let fresh: Vec<String> = ids
+            .iter()
+            .filter(|i| !self.kanban.kept.contains(i))
+            .cloned()
+            .collect();
         if fresh.is_empty() {
             return;
         }
@@ -274,13 +327,9 @@ impl Store {
 
     fn write<T: Serialize>(&self, name: &str, value: &T) {
         let Some(dir) = &self.dir else { return };
-        let result = std::fs::create_dir_all(dir)
-            .and_then(|_| serde_json::to_vec_pretty(value).map_err(std::io::Error::other))
-            .and_then(|bytes| {
-                let tmp = dir.join(format!("{name}.tmp"));
-                std::fs::write(&tmp, bytes)?;
-                std::fs::rename(&tmp, dir.join(name))
-            });
+        let result = serde_json::to_vec_pretty(value)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(name), &bytes));
         if let Err(e) = result {
             crate::log::line(format!("[mail] could not save {name}: {e}"));
         }
@@ -300,15 +349,48 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("coucou-mail-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = Store::load(dir.clone());
-        s.set_settings(Settings { auto_sort: true, ..Default::default() }, 1234);
+        s.set_settings(
+            Settings {
+                auto_sort: true,
+                ..Default::default()
+            },
+            1234,
+        );
         assert_eq!(s.settings.auto_sort_since, Some(1234));
-        s.set_settings(Settings { auto_sort: true, auto_sort_since: Some(1234), banned: vec!["promo".into()], ..Default::default() }, 9999);
-        assert_eq!(s.settings.auto_sort_since, Some(1234), "already on: the start stays");
+        s.set_settings(
+            Settings {
+                auto_sort: true,
+                auto_sort_since: Some(1234),
+                banned: vec!["promo".into()],
+                ..Default::default()
+            },
+            9999,
+        );
+        assert_eq!(
+            s.settings.auto_sort_since,
+            Some(1234),
+            "already on: the start stays"
+        );
         s.add_banned("PROMO");
-        assert_eq!(s.settings.banned.len(), 1, "no duplicate, whatever the case");
+        assert_eq!(
+            s.settings.banned.len(),
+            1,
+            "no duplicate, whatever the case"
+        );
         s.mark_seen(&["a".into(), "b".into()]);
-        s.record(JournalEntry { id: "j".into(), date: 1, account: "a".into(), store_id: "s".into(), entry_id: "e".into(),
-            sender: "x".into(), subject: "y".into(), action: Action::Junk, reason: Reason::Manual, undone: false, batch: None });
+        s.record(JournalEntry {
+            id: "j".into(),
+            date: 1,
+            account: "a".into(),
+            store_id: "s".into(),
+            entry_id: "e".into(),
+            sender: "x".into(),
+            subject: "y".into(),
+            action: Action::Junk,
+            reason: Reason::Manual,
+            undone: false,
+            batch: None,
+        });
         let again = Store::load(dir.clone());
         assert!(again.is_seen("a") && !again.is_seen("c"));
         assert_eq!(again.journal.len(), 1);

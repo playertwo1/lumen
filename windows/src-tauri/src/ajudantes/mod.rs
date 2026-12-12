@@ -32,11 +32,19 @@ use crate::proativo::dose::{Clock, SystemClock};
 static GRAVANDO: Mutex<()> = Mutex::new(());
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
-fn mudar(f: impl FnOnce(&mut Vec<RepoConfig>) -> Result<(), &'static str>) -> Result<Vec<RepoConfig>, String> {
-    let _guarda = GRAVANDO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+fn mudar(
+    f: impl FnOnce(&mut Vec<RepoConfig>) -> Result<(), &'static str>,
+) -> Result<Vec<RepoConfig>, String> {
+    let _guarda = GRAVANDO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = config::dir();
     let mut lista = config::carregar_de(&dir);
     f(&mut lista).map_err(str::to_string)?;
@@ -54,7 +62,11 @@ pub fn ajudantes_listar(window: WebviewWindow) -> Result<Vec<RepoConfig>, String
 /// Grava os interruptores de um repositório (um clique do dono na tela dos ajudantes). Ligar algo
 /// acorda o agendador do vigia, que é quem dispara a descoberta.
 #[tauri::command]
-pub fn ajudantes_gravar(app: AppHandle, window: WebviewWindow, config: RepoConfig) -> Result<Vec<RepoConfig>, String> {
+pub fn ajudantes_gravar(
+    app: AppHandle,
+    window: WebviewWindow,
+    config: RepoConfig,
+) -> Result<Vec<RepoConfig>, String> {
     so_hub(&window)?;
     let lista = mudar(|l| config::aplicar(l, config))?;
     crate::vigia::agendador::ensure(&app);
@@ -89,10 +101,17 @@ fn pastas_view() -> PastasView {
     let associacoes = pastas::carregar_de(&dir);
     let sem_pasta = config::carregar_de(&dir)
         .into_iter()
-        .filter(|c| (c.revisor || c.triagem || c.conserta_ci) && pastas::pasta_de(&associacoes, &c.repo, &pastas::e_repositorio_git).is_none())
+        .filter(|c| {
+            (c.revisor || c.triagem || c.conserta_ci)
+                && pastas::pasta_de(&associacoes, &c.repo, &pastas::e_repositorio_git).is_none()
+        })
         .map(|c| c.repo)
         .collect();
-    PastasView { sessoes: crate::delegar::projetos(), associacoes, sem_pasta }
+    PastasView {
+        sessoes: crate::delegar::projetos(),
+        associacoes,
+        sem_pasta,
+    }
 }
 
 #[tauri::command]
@@ -103,12 +122,24 @@ pub fn ajudantes_pastas(window: WebviewWindow) -> Result<PastasView, String> {
 
 /// O dono confirma qual pasta é a cópia local do repositório (ou, sem pasta, desfaz).
 #[tauri::command]
-pub fn ajudantes_associar(window: WebviewWindow, repo: String, pasta: Option<String>) -> Result<PastasView, String> {
+pub fn ajudantes_associar(
+    window: WebviewWindow,
+    repo: String,
+    pasta: Option<String>,
+) -> Result<PastasView, String> {
     so_hub(&window)?;
-    let _guarda = GRAVANDO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guarda = GRAVANDO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = config::dir();
     let mut lista = pastas::carregar_de(&dir);
-    pastas::associar(&mut lista, &repo, pasta.as_deref(), &crate::delegar::projetos()).map_err(str::to_string)?;
+    pastas::associar(
+        &mut lista,
+        &repo,
+        pasta.as_deref(),
+        &crate::delegar::projetos(),
+    )
+    .map_err(str::to_string)?;
     pastas::salvar_em(&dir, &lista)?;
     Ok(pastas_view())
 }
@@ -116,12 +147,20 @@ pub fn ajudantes_associar(window: WebviewWindow, repo: String, pasta: Option<Str
 // ── As propostas (a fila) ────────────────────────────────────────────────────
 
 fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 /// O PR em rascunho pede um clique de risco alto na ilha: só a janela da ilha o pede.
 fn so_ilha(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err(abrir_pr::E_ILHA.into()) }
+    if window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err(abrir_pr::E_ILHA.into())
+    }
 }
 
 fn agora() -> u64 {
@@ -136,7 +175,10 @@ pub fn ajudantes_propostas(window: WebviewWindow) -> Result<Vec<fila::Proposta>,
 
 /// O dono descarta uma proposta. Não publica nada.
 #[tauri::command]
-pub fn ajudantes_descartar(window: WebviewWindow, id: String) -> Result<Vec<fila::Proposta>, String> {
+pub fn ajudantes_descartar(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<fila::Proposta>, String> {
     hub_ou_ilha(&window)?;
     fila::com_fila(|f| f.descartar(&id, agora()).map(|()| f.lista(agora()))).map_err(str::to_string)
 }
@@ -144,10 +186,15 @@ pub fn ajudantes_descartar(window: WebviewWindow, id: String) -> Result<Vec<fila
 /// O dono clicou em "Publicar" num cartão de comentário: um POST só, lido de volta, e o recibo com o
 /// link. Devolve a lista já atualizada. PR em rascunho não passa por aqui.
 #[tauri::command]
-pub async fn ajudantes_publicar(window: WebviewWindow, id: String) -> Result<Vec<fila::Proposta>, String> {
+pub async fn ajudantes_publicar(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<fila::Proposta>, String> {
     hub_ou_ilha(&window)?;
     let live = publicar::Live::novo()?;
-    publicar::por_clique(&live, &fila::FILA, &id, agora()).await.map_err(str::to_string)?;
+    publicar::por_clique(&live, &fila::FILA, &id, agora())
+        .await
+        .map_err(str::to_string)?;
     Ok(fila::com_fila(|f| f.lista(agora())))
 }
 
@@ -164,9 +211,15 @@ impl Drop for SoltarPr {
 /// risco alto toda vez, e só então a branch nova `lumen/conserta-ci-<execução>` e o PR, com o recibo lido de
 /// volta. Um por vez; nunca pelo Autônomo. Devolve a lista já atualizada.
 #[tauri::command]
-pub async fn ajudantes_abrir_pr(app: AppHandle, window: WebviewWindow, id: String) -> Result<Vec<fila::Proposta>, String> {
+pub async fn ajudantes_abrir_pr(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<fila::Proposta>, String> {
     so_ilha(&window)?;
-    ABRINDO_PR.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map_err(|_| abrir_pr::E_EM_ANDAMENTO.to_string())?;
+    ABRINDO_PR
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| abrir_pr::E_EM_ANDAMENTO.to_string())?;
     let _soltar = SoltarPr;
     let live = abrir_pr::Live::novo(&app)?;
     let r = abrir_pr::por_clique(&live, &fila::FILA, &id, agora()).await;
@@ -182,7 +235,11 @@ pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<()
     if !algum_ligado() {
         return Err("Turn on a helper first.".into());
     }
-    if iniciar(&app) { Ok(()) } else { Err("The helpers are already running.".into()) }
+    if iniciar(&app) {
+        Ok(())
+    } else {
+        Err("The helpers are already running.".into())
+    }
 }
 
 // ── O gatilho do vigia e a rodada ────────────────────────────────────────────
@@ -231,7 +288,11 @@ impl Drop for SoltarCi {
 /// leitura, ou sem nenhum conserta CI ligado, só lê o arquivo de configuração e volta. Só a execução
 /// falha da main, num repositório ligado e ainda não tratada, vira um disparo.
 pub fn ao_ler_ci(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>) {
-    if lidos.is_empty() || !config::carregar_de(&config::dir()).iter().any(|c| c.conserta_ci) {
+    if lidos.is_empty()
+        || !config::carregar_de(&config::dir())
+            .iter()
+            .any(|c| c.conserta_ci)
+    {
         return;
     }
     if CI_RODANDO.swap(true, Ordering::AcqRel) {
@@ -246,20 +307,35 @@ pub fn ao_ler_ci(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>
     });
 }
 
-async fn rodar_conserta(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>) -> Result<(), String> {
+async fn rodar_conserta(
+    app: &AppHandle,
+    lidos: Vec<(String, crate::vigia::ci::CiInfo)>,
+) -> Result<(), String> {
     let dir = config::dir();
     let cfg = config::carregar_de(&dir);
     let assoc = pastas::carregar_de(&dir);
     let mut tratados = descoberta::Tratados::carregar_arquivo(&dir, conserta::ARQUIVO_TRATADOS);
-    let disparos = conserta::planejar(&cfg, &lidos, &tratados, &|repo| pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git));
+    let disparos = conserta::planejar(&cfg, &lidos, &tratados, &|repo| {
+        pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git)
+    });
     for d in disparos {
         // O log da falha, pelo `gh` do dono (só leitura); sem ele o ajudante investiga só pelo código.
-        let log = crate::vigia::ci::failed_log(&d.repo, d.run_id).await.unwrap_or_default();
+        let log = crate::vigia::ci::failed_log(&d.repo, d.run_id)
+            .await
+            .unwrap_or_default();
         let ms = u64::try_from(SystemClock.now_ms()).unwrap_or(0);
         let d2 = d.clone();
-        let desfecho = tauri::async_runtime::spawn_blocking(move || conserta::rodar_um(&executor::Real, &crate::settings::local_dir(), &d2, &log, ms))
-            .await
-            .map_err(|_| "a rodada foi interrompida".to_string())?;
+        let desfecho = tauri::async_runtime::spawn_blocking(move || {
+            conserta::rodar_um(
+                &executor::Real,
+                &crate::settings::local_dir(),
+                &d2,
+                &log,
+                ms,
+            )
+        })
+        .await
+        .map_err(|_| "a rodada foi interrompida".to_string())?;
         crate::log::line(conserta::linha_de_registro(&d, &desfecho));
         let segue = fila::com_fila(|f| conserta::aplicar(f, &mut tratados, &d, desfecho, ms));
         if let Err(e) = tratados.salvar_arquivo(&dir, conserta::ARQUIVO_TRATADOS) {
@@ -299,9 +375,19 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
     let assoc = pastas::carregar_de(&dir);
     let mut tratados = descoberta::Tratados::carregar_de(&dir);
     let agora_ms = SystemClock.now_ms();
-    let plano = descoberta::planejar(&live, &cfg, &tratados, &|repo| pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git), agora_ms).await;
+    let plano = descoberta::planejar(
+        &live,
+        &cfg,
+        &tratados,
+        &|repo| pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git),
+        agora_ms,
+    )
+    .await;
     if !plano.sem_pasta.is_empty() {
-        crate::log::line(format!("ajudantes: {} repositório(s) sem pasta associada, não rodam", plano.sem_pasta.len()));
+        crate::log::line(format!(
+            "ajudantes: {} repositório(s) sem pasta associada, não rodam",
+            plano.sem_pasta.len()
+        ));
     }
     if plano.trabalhos.is_empty() {
         return Ok(());
@@ -346,13 +432,22 @@ async fn publicar_os_do_autonomo(app: &AppHandle, ids: Vec<String>) {
     if !cfg.iter().any(|c| c.autonomo) {
         return;
     }
-    let Ok(live) = publicar::Live::novo() else { return };
+    let Ok(live) = publicar::Live::novo() else {
+        return;
+    };
     let dir = config::dir();
     for id in ids {
         let ms = agora();
-        let Some(repo) = fila::com_fila(|f| f.lista(ms).into_iter().find(|c| c.id == id).map(|c| c.repo)) else { continue };
+        let Some(repo) =
+            fila::com_fila(|f| f.lista(ms).into_iter().find(|c| c.id == id).map(|c| c.repo))
+        else {
+            continue;
+        };
         let autonomo = config::autonomo_ligado(&cfg, &repo);
-        let dia = crate::proativo::motor::day_string(i64::try_from(ms).unwrap_or(0), crate::tasks::model::TODO_TIME_ZONE);
+        let dia = crate::proativo::motor::day_string(
+            i64::try_from(ms).unwrap_or(0),
+            crate::tasks::model::TODO_TIME_ZONE,
+        );
         publicar::automatico(&live, &fila::FILA, &dir, autonomo, &dia, &id, ms).await;
         let _ = app.emit("ajudantes-changed", ());
     }
@@ -363,9 +458,23 @@ mod tests {
     #[test]
     fn os_comandos_so_atendem_o_hub_e_estao_registrados() {
         let lib = include_str!("../lib.rs");
-        let todos = ["ajudantes_listar", "ajudantes_gravar", "ajudantes_remover", "ajudantes_pastas", "ajudantes_associar", "ajudantes_propostas", "ajudantes_descartar", "ajudantes_publicar", "ajudantes_abrir_pr", "ajudantes_rodar_agora"];
+        let todos = [
+            "ajudantes_listar",
+            "ajudantes_gravar",
+            "ajudantes_remover",
+            "ajudantes_pastas",
+            "ajudantes_associar",
+            "ajudantes_propostas",
+            "ajudantes_descartar",
+            "ajudantes_publicar",
+            "ajudantes_abrir_pr",
+            "ajudantes_rodar_agora",
+        ];
         for comando in todos {
-            assert!(lib.contains(&format!("ajudantes::{comando}")), "{comando} não está registrado");
+            assert!(
+                lib.contains(&format!("ajudantes::{comando}")),
+                "{comando} não está registrado"
+            );
         }
         let codigo = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         // Configuração, pastas e "Rodar agora": só o Hub. As propostas também aparecem na ilha (aba Agentes).
@@ -389,13 +498,23 @@ mod tests {
             ("trabalho", include_str!("trabalho.rs")),
         ] {
             let codigo = fonte.split("#[cfg(test)]").next().unwrap();
-            for proibido in ["sleep(", "time::interval(", "thread::spawn", "Timer", "despachar(", "Portas"] {
+            for proibido in [
+                "sleep(",
+                "time::interval(",
+                "thread::spawn",
+                "Timer",
+                "despachar(",
+                "Portas",
+            ] {
                 assert!(!codigo.contains(proibido), "{nome}.rs usa {proibido}");
             }
             // O que vai ao registro nunca leva texto de PR ou issue.
             for linha in codigo.lines().filter(|l| l.contains("log::line")) {
                 for proibido in ["titulo", "corpo", "texto", "instrucao", "diff"] {
-                    assert!(!linha.contains(proibido), "{nome}.rs põe {proibido} no registro: {linha}");
+                    assert!(
+                        !linha.contains(proibido),
+                        "{nome}.rs põe {proibido} no registro: {linha}"
+                    );
                 }
             }
         }
@@ -403,7 +522,10 @@ mod tests {
 
     #[test]
     fn o_vigia_so_chama_o_gatilho_dos_ajudantes() {
-        let vigia = include_str!("../vigia/mod.rs").split("#[cfg(test)]").next().unwrap();
+        let vigia = include_str!("../vigia/mod.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         assert!(vigia.contains("crate::ajudantes::tick(app)"));
         assert!(vigia.contains("crate::ajudantes::ao_ler_ci(app,"));
         assert!(vigia.contains("crate::ajudantes::algum_ligado()"));
@@ -412,7 +534,12 @@ mod tests {
     #[test]
     fn nenhum_codigo_dos_ajudantes_envia_branch_nem_mexe_na_principal() {
         // O Lumen não envia branch (nem a nova, nem a main) nem faz commit: o conserta CI só propõe o diff.
-        let proibidos = [["\"pu", "sh\""].concat(), ["\"com", "mit\""].concat(), ["--for", "ce-with-lease"].concat(), ["\"check", "out\""].concat()];
+        let proibidos = [
+            ["\"pu", "sh\""].concat(),
+            ["\"com", "mit\""].concat(),
+            ["--for", "ce-with-lease"].concat(),
+            ["\"check", "out\""].concat(),
+        ];
         for (nome, fonte) in [
             ("config", include_str!("config.rs")),
             ("conserta", include_str!("conserta.rs")),
@@ -432,7 +559,12 @@ mod tests {
             }
         }
         // Só o executor abre processo, e só os do `git` que ele mesmo monta.
-        for (nome, fonte) in [("conserta", include_str!("conserta.rs")), ("publicar", include_str!("publicar.rs")), ("trabalho", include_str!("trabalho.rs")), ("fila", include_str!("fila.rs"))] {
+        for (nome, fonte) in [
+            ("conserta", include_str!("conserta.rs")),
+            ("publicar", include_str!("publicar.rs")),
+            ("trabalho", include_str!("trabalho.rs")),
+            ("fila", include_str!("fila.rs")),
+        ] {
             let codigo = fonte.split("#[cfg(test)]").next().unwrap();
             assert!(!codigo.contains("Command::new"), "{nome}.rs abre processo");
         }

@@ -60,12 +60,22 @@ fn is_coucou(word: &str) -> bool {
 fn is_coucou_pair(a: &str, b: &str) -> bool {
     matches!(
         (a, b),
-        ("cou", "cou") | ("coo", "coo") | ("ku", "ku") | ("cu", "cu") | ("koo", "koo") | ("cuck", "oo") | ("co", "co")
+        ("cou", "cou")
+            | ("coo", "coo")
+            | ("ku", "ku")
+            | ("cu", "cu")
+            | ("koo", "koo")
+            | ("cuck", "oo")
+            | ("co", "co")
     )
 }
 
 fn is_assistant_name(word: &str) -> bool {
-    if cfg!(windows) { word == "lumen" } else { is_coucou(word) }
+    if cfg!(windows) {
+        word == "lumen"
+    } else {
+        is_coucou(word)
+    }
 }
 
 /// When `text` holds the wake phrase, what was said after it (maybe nothing).
@@ -79,7 +89,9 @@ pub fn after_wake(text: &str) -> Option<String> {
         let mut ok_end = None;
         if is_ok(&norm[i]) {
             ok_end = Some(i + 1);
-        } else if norm[i] == "o k" || (norm[i] == "o" && norm.get(i + 1).map(String::as_str) == Some("k")) {
+        } else if norm[i] == "o k"
+            || (norm[i] == "o" && norm.get(i + 1).map(String::as_str) == Some("k"))
+        {
             ok_end = Some(if norm[i] == "o" { i + 2 } else { i + 1 });
         }
         if let Some(j) = ok_end {
@@ -87,17 +99,32 @@ pub fn after_wake(text: &str) -> Option<String> {
             if let Some(w) = norm.get(j) {
                 let parts: Vec<&str> = w.split(' ').collect();
                 if parts.len() == 1 && is_assistant_name(parts[0]) {
-                    return Some(words[j + 1..].join(" ").trim_start_matches([',', '.', '!', ' ']).trim().to_string());
+                    return Some(
+                        words[j + 1..]
+                            .join(" ")
+                            .trim_start_matches([',', '.', '!', ' '])
+                            .trim()
+                            .to_string(),
+                    );
                 }
                 if let Some(next) = norm.get(j + 1) {
                     if !cfg!(windows) && is_coucou_pair(w, next) {
-                        return Some(words[j + 2..].join(" ").trim_start_matches([',', '.', '!', ' ']).trim().to_string());
+                        return Some(
+                            words[j + 2..]
+                                .join(" ")
+                                .trim_start_matches([',', '.', '!', ' '])
+                                .trim()
+                                .to_string(),
+                        );
                     }
                 }
             }
         }
         // "okcoucou" in one piece.
-        if let Some(rest) = norm[i].strip_prefix("okay").or_else(|| norm[i].strip_prefix("ok")) {
+        if let Some(rest) = norm[i]
+            .strip_prefix("okay")
+            .or_else(|| norm[i].strip_prefix("ok"))
+        {
             if is_assistant_name(rest.trim()) {
                 return Some(words[i + 1..].join(" ").trim().to_string());
             }
@@ -212,7 +239,10 @@ impl Vad {
 pub fn speech_lang(text: &str) -> Option<&'static str> {
     let n = normalize(text);
     let words: Vec<&str> = n.split(' ').collect();
-    let french = ["le", "la", "les", "est", "tu", "vous", "je", "un", "une", "des", "pour", "pas", "c", "et", "sur", "avec", "ton", "ta"];
+    let french = [
+        "le", "la", "les", "est", "tu", "vous", "je", "un", "une", "des", "pour", "pas", "c", "et",
+        "sur", "avec", "ton", "ta",
+    ];
     let count = words.iter().filter(|w| french.contains(w)).count();
     (count * 6 >= words.len().max(1) && count >= 1).then_some("fr-FR")
 }
@@ -224,31 +254,58 @@ mod tests {
     #[test]
     fn the_wake_phrase_however_parakeet_writes_it() {
         if cfg!(windows) {
-            assert_eq!(after_wake("OK Lumen, play some music.").as_deref(), Some("play some music."));
-            assert_eq!(after_wake("Okay, Lúmen! Que horas são?").as_deref(), Some("Que horas são?"));
+            assert_eq!(
+                after_wake("OK Lumen, play some music.").as_deref(),
+                Some("play some music.")
+            );
+            assert_eq!(
+                after_wake("Okay, Lúmen! Que horas são?").as_deref(),
+                Some("Que horas são?")
+            );
             assert_eq!(after_wake("Okay, Coucou."), None);
         } else {
-        assert_eq!(after_wake("OK Coucou, play some music.").as_deref(), Some("play some music."));
-        assert_eq!(after_wake("Okay, coucou! Quelle heure est-il ?").as_deref(), Some("Quelle heure est-il ?"));
-        assert_eq!(after_wake("O.K. Cuckoo what's the weather").as_deref(), Some("what's the weather"));
-        assert_eq!(after_wake("ok cou cou ajoute Stripe").as_deref(), Some("ajoute Stripe"));
-        assert_eq!(after_wake("OK Coucou.").as_deref(), Some(""));
-        assert_eq!(after_wake("Hey coucou, ça va ?").as_deref(), Some("ça va ?"));
-        // A Brazilian speaker's « OK Coucou », as Parakeet wrote it (#813).
-        assert_eq!(after_wake("Okay, cocku.").as_deref(), Some(""));
-        assert_eq!(after_wake("Ok, cocku, que horas são?").as_deref(), Some("que horas são?"));
-        assert_eq!(after_wake("Okay, cuco.").as_deref(), Some(""));
-        // "cool" stays out: it is what people say, not the wake phrase.
-        assert_eq!(after_wake("Okay, cool."), None);
-        assert_eq!(after_wake("Okay, cool cool."), None);
-        // A Spanish speaker's « OK Coucou », as Parakeet wrote it.
-        assert_eq!(after_wake("Okay, coco.").as_deref(), Some(""));
-        assert_eq!(after_wake("Okay, Co Co, ¿qué hora es?").as_deref(), Some("¿qué hora es?"));
-        // "go go" stays out, and another assistant's wake phrase never wakes Coucou.
-        assert_eq!(after_wake("Okay, go go."), None);
-        assert_eq!(after_wake("Okay, Google."), None);
-        assert_eq!(after_wake("on a dit coucou à Paul"), None);
-        assert_eq!(after_wake("ok let's go"), None);
+            assert_eq!(
+                after_wake("OK Coucou, play some music.").as_deref(),
+                Some("play some music.")
+            );
+            assert_eq!(
+                after_wake("Okay, coucou! Quelle heure est-il ?").as_deref(),
+                Some("Quelle heure est-il ?")
+            );
+            assert_eq!(
+                after_wake("O.K. Cuckoo what's the weather").as_deref(),
+                Some("what's the weather")
+            );
+            assert_eq!(
+                after_wake("ok cou cou ajoute Stripe").as_deref(),
+                Some("ajoute Stripe")
+            );
+            assert_eq!(after_wake("OK Coucou.").as_deref(), Some(""));
+            assert_eq!(
+                after_wake("Hey coucou, ça va ?").as_deref(),
+                Some("ça va ?")
+            );
+            // A Brazilian speaker's « OK Coucou », as Parakeet wrote it (#813).
+            assert_eq!(after_wake("Okay, cocku.").as_deref(), Some(""));
+            assert_eq!(
+                after_wake("Ok, cocku, que horas são?").as_deref(),
+                Some("que horas são?")
+            );
+            assert_eq!(after_wake("Okay, cuco.").as_deref(), Some(""));
+            // "cool" stays out: it is what people say, not the wake phrase.
+            assert_eq!(after_wake("Okay, cool."), None);
+            assert_eq!(after_wake("Okay, cool cool."), None);
+            // A Spanish speaker's « OK Coucou », as Parakeet wrote it.
+            assert_eq!(after_wake("Okay, coco.").as_deref(), Some(""));
+            assert_eq!(
+                after_wake("Okay, Co Co, ¿qué hora es?").as_deref(),
+                Some("¿qué hora es?")
+            );
+            // "go go" stays out, and another assistant's wake phrase never wakes Coucou.
+            assert_eq!(after_wake("Okay, go go."), None);
+            assert_eq!(after_wake("Okay, Google."), None);
+            assert_eq!(after_wake("on a dit coucou à Paul"), None);
+            assert_eq!(after_wake("ok let's go"), None);
         }
         assert_eq!(normalize("Ça VA, Élodie ?"), "ca va elodie");
     }
@@ -270,7 +327,10 @@ mod tests {
 
     #[test]
     fn french_answers_are_spoken_in_french() {
-        assert_eq!(speech_lang("C'est fait, j'ai ajouté Stripe pour toi."), Some("fr-FR"));
+        assert_eq!(
+            speech_lang("C'est fait, j'ai ajouté Stripe pour toi."),
+            Some("fr-FR")
+        );
         assert_eq!(speech_lang("Done, Stripe is in the island."), None);
     }
 }

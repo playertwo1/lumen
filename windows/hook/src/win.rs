@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LocalFree, HLOCAL};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
@@ -42,11 +42,18 @@ pub fn connect() -> Option<std::fs::File> {
     let path = pipe_path(sid.as_deref());
     let deadline = Instant::now() + CONNECT_TIMEOUT;
     loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+        {
             Ok(file) => {
                 let handle = HANDLE(file.as_raw_handle());
                 // Somebody else's server on our pipe name gets nothing from us.
-                return sid.as_deref().is_some_and(|mine| pipe_server_is_same_user(handle, mine)).then_some(file);
+                return sid
+                    .as_deref()
+                    .is_some_and(|mine| pipe_server_is_same_user(handle, mine))
+                    .then_some(file);
             }
             Err(err) => {
                 if err.raw_os_error() != Some(ERROR_PIPE_BUSY) || Instant::now() >= deadline {
@@ -140,13 +147,17 @@ impl Drop for Parent {
 /// (then nothing is watched and the budget alone ends the wait).
 pub fn parent() -> Option<Parent> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Threading::{GetCurrentProcessId, PROCESS_SYNCHRONIZE};
     unsafe {
         let me = GetCurrentProcessId();
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
-        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut ppid = None;
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {

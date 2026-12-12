@@ -10,16 +10,32 @@ import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
-import { agentColor, agentName, takesCard, validateAccount, validateAgent } from "./agents";
+import {
+  agentColor,
+  agentName,
+  takesCard,
+  validateAccount,
+  validateAgent,
+} from "./agents";
 import type { Island } from "./island";
 import { parseClaudePlan, restorePlanUsage } from "../core/plan";
-import { refreshPlanForAgent, setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
+import {
+  refreshPlanForAgent,
+  setClaudePlanUsage,
+  storedClaudePlanUsage,
+} from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
 import { recordAgentWork } from "../mochi/work-streak";
 import { createLocalRunWatcher } from "./local-runs";
 import { VigiaBridge } from "../core/vigia";
-import { BLOCKING_TOOLS, cleanTitle, isTaskNotification, startsBackgroundTask, type SessionTrack } from "../core/session-mood";
+import {
+  BLOCKING_TOOLS,
+  cleanTitle,
+  isTaskNotification,
+  startsBackgroundTask,
+  type SessionTrack,
+} from "../core/session-mood";
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
@@ -44,9 +60,14 @@ function recordLocalRun(payload: HookPayload, agentId: string) {
   const run = localRuns.observe(payload);
   if (!run) return null;
   const projectName = aliasProjectName(fileName(run.cwd) || "Session");
-  const mark = run.status === 0 ? "✓"
-    : run.status === 1 ? t("Failed")
-      : run.status === 2 ? t("Cancelled") : t("Unknown");
+  const mark =
+    run.status === 0
+      ? "✓"
+      : run.status === 1
+        ? t("Failed")
+        : run.status === 2
+          ? t("Cancelled")
+          : t("Unknown");
   State.appendStep(agentId, `${run.label} · ${mark} · ${projectName}`);
   // J9.9: só o número (0 passou, 1 falhou) vai ao resumo do dia; nada do comando nem da saída.
   void VigiaBridge.noteBuild(run.status);
@@ -74,7 +95,8 @@ function dropQueued(match: (x: ApprovalInfo) => boolean): ApprovalInfo[] {
   if (gone.length === 0) return gone;
   State.approvalQueue = State.approvalQueue.filter((x) => !match(x));
   for (const pill of new Set(gone.map((x) => x.pillId))) {
-    if (!State.approvalQueue.some((x) => x.pillId === pill)) State.setPillBadge(pill, null);
+    if (!State.approvalQueue.some((x) => x.pillId === pill))
+      State.setPillBadge(pill, null);
   }
   State.notify();
   return gone;
@@ -116,9 +138,23 @@ function cancelStopTimer(id: string): boolean {
  * idle a character the others are still working. Keyed by the task, so a pill
  * that goes takes its sessions with it.
  */
-const BUSY_STATES = new Set(["working", "thinking", "searching", "approval", "question"]);
+const BUSY_STATES = new Set([
+  "working",
+  "thinking",
+  "searching",
+  "approval",
+  "question",
+]);
 const busySessions = new WeakMap<object, Map<string, number>>();
-const MID_TURN = new Set(["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "StopPending", "PreCompact", "PostCompact"]);
+const MID_TURN = new Set([
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "StopPending",
+  "PreCompact",
+  "PostCompact",
+]);
 // shortcut: a session killed without Stop or SessionEnd counts as busy for 10 min; upgrade to a liveness check if that shows.
 const BUSY_STALE_MS = 10 * 60_000;
 
@@ -137,7 +173,8 @@ function othersBusy(pill: string, session: string): boolean {
   if (!sessions) return false;
   sessions.delete(session);
   const now = Date.now();
-  for (const [id, at] of sessions) if (now - at > BUSY_STALE_MS) sessions.delete(id);
+  for (const [id, at] of sessions)
+    if (now - at > BUSY_STALE_MS) sessions.delete(id);
   return sessions.size > 0;
 }
 
@@ -149,7 +186,10 @@ function showsAlert(pill: string, focused: boolean): boolean {
   if (State.pendingApproval) return false;
   if (focused) return true;
   if (!State.settings.alertsFromAllPills) return false;
-  if (State.mode === "expanded" && !["overview", "finished", "error", "empty"].includes(State.view)) {
+  if (
+    State.mode === "expanded" &&
+    !["overview", "finished", "error", "empty"].includes(State.view)
+  ) {
     return false;
   }
   if (focusBeforeAlert == null) focusBeforeAlert = State.focusId;
@@ -175,7 +215,13 @@ export function restoreAlertFocus(): void {
 }
 
 /** Events after which a pending permission request of the same session is moot. */
-const TURN_OVER = new Set(["Stop", "StopFailure", "UserPromptSubmit", "SessionEnd", "Interrupt"]);
+const TURN_OVER = new Set([
+  "Stop",
+  "StopFailure",
+  "UserPromptSubmit",
+  "SessionEnd",
+  "Interrupt",
+]);
 
 /**
  * True when `name` (from `agentId`'s session) shows the pending card was
@@ -193,11 +239,14 @@ export function settledElsewhere(
   tool: string | undefined,
   input: Record<string, unknown> | undefined,
 ): boolean {
-  if (pending.pillId !== agentId || pending.sessionId !== sessionId) return false;
+  if (pending.pillId !== agentId || pending.sessionId !== sessionId)
+    return false;
   if (TURN_OVER.has(name)) return true;
   if (name !== "PostToolUse" && name !== "PostToolUseFailure") return false;
   const t = tool ?? "Tool";
-  return t === pending.tool && approvalTarget(t, input ?? {}) === pending.command;
+  return (
+    t === pending.tool && approvalTarget(t, input ?? {}) === pending.command
+  );
 }
 
 /**
@@ -207,7 +256,8 @@ export function settledElsewhere(
  * or not at all, never as raw tags.
  */
 export function promptStep(raw: string): string | null {
-  const tag = (name: string) => raw.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim();
+  const tag = (name: string) =>
+    raw.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim();
   if (raw.includes("<task-notification>")) return tag("summary") ?? null;
   const command = tag("command-name");
   if (command) return command;
@@ -301,9 +351,13 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 function stepLabel(tool: string, input: Record<string, unknown>): string {
-  const labelTool = tool === "ask_question" || tool.endsWith(":ask_question") ? "ask_question" : tool;
+  const labelTool =
+    tool === "ask_question" || tool.endsWith(":ask_question")
+      ? "ask_question"
+      : tool;
   const label = TOOL_LABELS[labelTool] ? t(TOOL_LABELS[labelTool]) : tool;
-  const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : null);
+  const str = (k: string) =>
+    typeof input[k] === "string" ? (input[k] as string) : null;
   const cmd = str("command");
   if (cmd) return `${label} · ${cmd.slice(0, 40)}`;
   const path = str("path");
@@ -318,7 +372,11 @@ function stepLabel(tool: string, input: Record<string, unknown>): string {
     input.questions.length > 0
   ) {
     const firstQ = input.questions[0];
-    if (typeof firstQ === "object" && firstQ !== null && typeof (firstQ as Record<string, unknown>).question === "string") {
+    if (
+      typeof firstQ === "object" &&
+      firstQ !== null &&
+      typeof (firstQ as Record<string, unknown>).question === "string"
+    ) {
       const q = ((firstQ as Record<string, unknown>).question as string).trim();
       if (q) return `${label} · ${q.slice(0, 40)}`;
     }
@@ -358,12 +416,20 @@ function approvalTarget(tool: string, input: Record<string, unknown>): string {
  * The questions of an AskUserQuestion call, if the island can show all of them
  * as options to pick from. Anything it cannot is left to the terminal.
  */
-function askedQuestions(tool: string, input: Record<string, unknown>): AskedQuestion[] | null {
-  if (tool !== "AskUserQuestion" || !Array.isArray(input.questions)) return null;
+function askedQuestions(
+  tool: string,
+  input: Record<string, unknown>,
+): AskedQuestion[] | null {
+  if (tool !== "AskUserQuestion" || !Array.isArray(input.questions))
+    return null;
   const out: AskedQuestion[] = [];
   for (const raw of input.questions as Record<string, unknown>[]) {
     const question = typeof raw?.question === "string" ? raw.question : "";
-    const options = (Array.isArray(raw?.options) ? (raw.options as Record<string, unknown>[]) : [])
+    const options = (
+      Array.isArray(raw?.options)
+        ? (raw.options as Record<string, unknown>[])
+        : []
+    )
       .filter((o) => typeof o?.label === "string" && o.label)
       .map((o) => ({
         label: o.label as string,
@@ -377,7 +443,12 @@ function askedQuestions(tool: string, input: Record<string, unknown>): AskedQues
 }
 
 /** The Claude Code session's pill, named after its project for the session. */
-function upsert(id: string, projectName: string, cwd: string, sessionId: string) {
+function upsert(
+  id: string,
+  projectName: string,
+  cwd: string,
+  sessionId: string,
+) {
   const t = State.upsertWorkspacePill(id, projectName, cwd);
   if (t && sessionId) t.sessionId = sessionId;
 }
@@ -436,7 +507,10 @@ function recordDiff(agentId: string, payload: HookPayload) {
   const diff = buildFileDiff(payload.tool_name ?? "", payload.tool_input ?? {});
   if (!diff) return;
   const id = State.appendSessionDiff(agentId, diff);
-  State.appendStep(agentId, makeDiffStep(fileName(diff.path), diff.added, diff.removed, id));
+  State.appendStep(
+    agentId,
+    makeDiffStep(fileName(diff.path), diff.added, diff.removed, id),
+  );
 }
 
 export function registerHookHandlers(island: Island) {
@@ -456,9 +530,10 @@ export function registerHookHandlers(island: Island) {
   // Refused or interrupted in the terminal: no hook says so, the transcript did. The relay sends
   // this just before approval-expired (which takes the card down), so the card is still found.
   void onEvent<string>("approval-answered-in-terminal", (requestId) => {
-    const waiting = State.pendingApproval?.requestId === requestId
-      ? State.pendingApproval
-      : State.approvalQueue.find((x) => x.requestId === requestId);
+    const waiting =
+      State.pendingApproval?.requestId === requestId
+        ? State.pendingApproval
+        : State.approvalQueue.find((x) => x.requestId === requestId);
     if (waiting) State.clearNeedsYou(waiting.pillId);
     State.notify();
   });
@@ -472,17 +547,21 @@ export function registerHookHandlers(island: Island) {
       island.alert(State.pendingApproval.questions ? "question" : "approval");
       return;
     }
-    const index = State.approvalQueue.findIndex((x) => x.requestId === requestId);
+    const index = State.approvalQueue.findIndex(
+      (x) => x.requestId === requestId,
+    );
     if (index < 0) return;
     const [target] = State.approvalQueue.splice(index, 1);
     const current = State.pendingApproval;
     if (current) {
       State.approvalQueue.unshift(current);
-      if (current.coucouKind !== "mochi_tool") State.setPillBadge(current.pillId, "approval");
+      if (current.coucouKind !== "mochi_tool")
+        State.setPillBadge(current.pillId, "approval");
     }
     State.beginApproval(target);
     const view = target.questions ? "question" : "approval";
-    if (target.coucouKind !== "mochi_tool") State.updateTask(target.pillId, view);
+    if (target.coucouKind !== "mochi_tool")
+      State.updateTask(target.pillId, view);
     island.alert(view);
     State.notify();
   });
@@ -490,12 +569,16 @@ export function registerHookHandlers(island: Island) {
 
 function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const requestId = payload.request_id ?? "";
-  if (State.pendingApproval?.requestId === requestId || State.approvalQueue.some((x) => x.requestId === requestId)) {
+  if (
+    State.pendingApproval?.requestId === requestId ||
+    State.approvalQueue.some((x) => x.requestId === requestId)
+  ) {
     if (requestId) void Bridge.approvalAck(requestId);
     return;
   }
 
-  const totalPending = (State.pendingApproval ? 1 : 0) + State.approvalQueue.length;
+  const totalPending =
+    (State.pendingApproval ? 1 : 0) + State.approvalQueue.length;
   if (totalPending >= MAX_PENDING) {
     if (requestId) void Bridge.approvalDecline(requestId);
     return;
@@ -505,11 +588,14 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const summary =
     typeof payload.mochi_summary === "string" && payload.mochi_summary.trim()
       ? payload.mochi_summary.trim()
-      : typeof payload.tool_input?.command === "string" && payload.tool_input.command.trim()
+      : typeof payload.tool_input?.command === "string" &&
+          payload.tool_input.command.trim()
         ? payload.tool_input.command.trim()
         : tool;
   const risk: "low" | "medium" | "high" =
-    payload.mochi_risk === "low" || payload.mochi_risk === "medium" || payload.mochi_risk === "high"
+    payload.mochi_risk === "low" ||
+    payload.mochi_risk === "medium" ||
+    payload.mochi_risk === "high"
       ? payload.mochi_risk
       : "high";
   const allowAlways = payload.mochi_allow_always === true && risk === "medium";
@@ -529,7 +615,12 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const wasHidden = State.mode === "hidden";
   const offerToast = () => {
     if (wasHidden && requestId) {
-      void Bridge.permissionToast(requestId, info.sessionId, info.pillId, wasHidden);
+      void Bridge.permissionToast(
+        requestId,
+        info.sessionId,
+        info.pillId,
+        wasHidden,
+      );
     }
   };
 
@@ -606,10 +697,19 @@ function handleHook(island: Island, payload: HookPayload) {
   /** Ensure the agent pill exists (no-op for Claude Code). */
   const ensurePill = () => {
     if (isExternalAgent) {
-      State.upsertExternalAgent(agentId, agentName(validAgent!), agentColor(validAgent!));
+      State.upsertExternalAgent(
+        agentId,
+        agentName(validAgent!),
+        agentColor(validAgent!),
+      );
       const t = State.tasks.find((x) => x.id === agentId);
       // The session says whose account it runs on; one without an account is the plain agent again.
-      const label = agentName(validAgent!, validAgent === "antigravity" ? validateAccount(payload.coucou_account) : null);
+      const label = agentName(
+        validAgent!,
+        validAgent === "antigravity"
+          ? validateAccount(payload.coucou_account)
+          : null,
+      );
       if (t && t.name !== label) {
         t.name = label;
         State.notify();
@@ -633,7 +733,8 @@ function handleHook(island: Island, payload: HookPayload) {
     if (State.pendingApproval || State.focusBeforeApproval != null) return;
     if (State.focusId === agentId) return;
     const current = State.tasks.find((x) => x.id === State.focusId);
-    if (current && current.source !== "n8n" && BUSY_STATES.has(current.state)) return;
+    if (current && current.source !== "n8n" && BUSY_STATES.has(current.state))
+      return;
     State.setFocus(agentId);
   };
 
@@ -649,15 +750,28 @@ function handleHook(island: Island, payload: HookPayload) {
   // Requests of a turn that is over still in line are moot: released at once,
   // before the card below goes, so none of them can take its place.
   if (TURN_OVER.has(name)) {
-    const moot = dropQueued((x) => x.pillId === agentId && x.sessionId === (payload.session_id ?? ""));
-    for (const x of moot) if (x.requestId) void Bridge.approvalDecline(x.requestId);
+    const moot = dropQueued(
+      (x) => x.pillId === agentId && x.sessionId === (payload.session_id ?? ""),
+    );
+    for (const x of moot)
+      if (x.requestId) void Bridge.approvalDecline(x.requestId);
   }
 
   // The turn that asked for a permission is over — answered in the terminal,
   // interrupted, or a new prompt — so the card would be lying. It goes, and the
   // relay is released without a decision. Same rule as the Mac.
   const pending = State.pendingApproval;
-  if (pending && settledElsewhere(pending, name, agentId, sessionId, payload.tool_name, payload.tool_input)) {
+  if (
+    pending &&
+    settledElsewhere(
+      pending,
+      name,
+      agentId,
+      sessionId,
+      payload.tool_name,
+      payload.tool_input,
+    )
+  ) {
     if (pending.requestId) void Bridge.approvalDecline(pending.requestId);
     dropPendingCard(island);
   }
@@ -676,7 +790,12 @@ function handleHook(island: Island, payload: HookPayload) {
   const focused = State.focusId === agentId;
 
   // Each Claude Code session teaches the launch card a project (Mac: SessionLauncher.remember).
-  if ((name === "SessionStart" || name === "UserPromptSubmit") && !payload.coucou_agent && cwd) Launch.remember(cwd);
+  if (
+    (name === "SessionStart" || name === "UserPromptSubmit") &&
+    !payload.coucou_agent &&
+    cwd
+  )
+    Launch.remember(cwd);
 
   switch (name) {
     case "SessionStart":
@@ -685,8 +804,15 @@ function handleHook(island: Island, payload: HookPayload) {
       clearFinalLine(agentId);
       resetTurnEnd(agentId);
       // Hermes through its gateway says where the session comes from.
-      if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
-        State.appendStep(agentId, payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1));
+      if (
+        validAgent === "hermes" &&
+        payload.platform &&
+        payload.platform !== "cli"
+      ) {
+        State.appendStep(
+          agentId,
+          payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1),
+        );
       }
       surface("overview", false);
       Sound.play("work");
@@ -700,7 +826,8 @@ function handleHook(island: Island, payload: HookPayload) {
       // A background task reporting back is the agent's own prompt, not yours.
       if (isTaskNotification(payload.prompt ?? payload.message)) {
         const track = trackOf(agentId);
-        if (track) track.backgroundTasks = Math.max(0, (track.backgroundTasks ?? 0) - 1);
+        if (track)
+          track.backgroundTasks = Math.max(0, (track.backgroundTasks ?? 0) - 1);
       }
       State.updateTask(agentId, "thinking");
       takeFront();
@@ -708,7 +835,12 @@ function handleHook(island: Island, payload: HookPayload) {
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
       // A new turn: the finished card would show the prompt as if it were the answer.
-      if (State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) island.setView("overview");
+      if (
+        State.mode === "expanded" &&
+        State.view === "finished" &&
+        State.focusId === agentId
+      )
+        island.setView("overview");
       surface("overview", false);
       break;
     }
@@ -725,7 +857,8 @@ function handleHook(island: Island, payload: HookPayload) {
         const track = trackOf(agentId);
         if (track) track.needsTool = tool;
       }
-      const isQuestion = tool === "ask_question" || tool.endsWith(":ask_question");
+      const isQuestion =
+        tool === "ask_question" || tool.endsWith(":ask_question");
       if (isQuestion) {
         State.updateTask(agentId, "question");
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
@@ -768,7 +901,8 @@ function handleHook(island: Island, payload: HookPayload) {
       resetTurnEnd(agentId);
       settleNeed(agentId, payload.tool_name);
       State.updateTask(agentId, "working");
-      if (recordLocalRun(payload, agentId) === null) State.appendStep(agentId, t("⚠ failed"));
+      if (recordLocalRun(payload, agentId) === null)
+        State.appendStep(agentId, t("⚠ failed"));
       break;
 
     case "Notification": {
@@ -791,7 +925,9 @@ function handleHook(island: Island, payload: HookPayload) {
       // no transcript to read (the relay does not even forward its path). Other
       // agents report their last words the same way (Hermes, Codex) or as
       // `message`.
-      const finalText = toOneLine(payload.last_assistant_message ?? payload.message ?? "");
+      const finalText = toOneLine(
+        payload.last_assistant_message ?? payload.message ?? "",
+      );
       refreshPlanForAgent(agentId);
       if (othersBusy(agentId, sessionId)) {
         // Another session still works on this pill: its words show, the character keeps working.
@@ -928,7 +1064,10 @@ function handleHook(island: Island, payload: HookPayload) {
 
       const requestId = payload.request_id ?? "";
       // If this exact request is already showing or queued, ack again and leave it alone
-      if (State.pendingApproval?.requestId === requestId || State.approvalQueue.some((x) => x.requestId === requestId)) {
+      if (
+        State.pendingApproval?.requestId === requestId ||
+        State.approvalQueue.some((x) => x.requestId === requestId)
+      ) {
         if (requestId) void Bridge.approvalAck(requestId);
         break;
       }
@@ -936,7 +1075,8 @@ function handleHook(island: Island, payload: HookPayload) {
       // Several requests can wait at once (several sessions or agents): they
       // queue and the card shows the oldest. Past the cap, the newest goes back
       // to its own terminal.
-      const totalPending = (State.pendingApproval ? 1 : 0) + State.approvalQueue.length;
+      const totalPending =
+        (State.pendingApproval ? 1 : 0) + State.approvalQueue.length;
       if (totalPending >= MAX_PENDING) {
         if (requestId) void Bridge.approvalDecline(requestId);
         break;
@@ -962,7 +1102,12 @@ function handleHook(island: Island, payload: HookPayload) {
       };
       const wasHidden = State.mode === "hidden";
       const offerToast = () => {
-        if (wasHidden && !questions && tool !== "AskUserQuestion" && requestId) {
+        if (
+          wasHidden &&
+          !questions &&
+          tool !== "AskUserQuestion" &&
+          requestId
+        ) {
           void Bridge.permissionToast(requestId, sessionId, agentId, wasHidden);
         }
       };

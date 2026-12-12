@@ -8,8 +8,20 @@ import { projectName } from "../core/launch";
 import { pillDefinition } from "../core/pills";
 import { Spotify, YTM_ID } from "../core/spotify";
 import {
-  COUCOUDORO_ID, Coucoudoro, FocusLog, IDLE_COUCOUDORO, entriesOfDay, parseFocusLog, coucoudoroConfig, pause as pauseSnap, remaining, resume as resumeSnap,
-  start, stop, tick as tickSnap, type CoucoudoroEvent,
+  COUCOUDORO_ID,
+  Coucoudoro,
+  FocusLog,
+  IDLE_COUCOUDORO,
+  entriesOfDay,
+  parseFocusLog,
+  coucoudoroConfig,
+  pause as pauseSnap,
+  remaining,
+  resume as resumeSnap,
+  start,
+  stop,
+  tick as tickSnap,
+  type CoucoudoroEvent,
 } from "../core/coucoudoro";
 import type { IslandViewName } from "../core/layout";
 import { Sound } from "../core/sound";
@@ -39,7 +51,9 @@ const LOG_KEY = "coucou.coucoudoro.log";
 
 function loadLog() {
   try {
-    FocusLog.entries = parseFocusLog(JSON.parse(window.localStorage.getItem(LOG_KEY) ?? "[]"));
+    FocusLog.entries = parseFocusLog(
+      JSON.parse(window.localStorage.getItem(LOG_KEY) ?? "[]"),
+    );
   } catch {
     FocusLog.entries = [];
   }
@@ -47,7 +61,10 @@ function loadLog() {
 
 function saveLog() {
   try {
-    window.localStorage.setItem(LOG_KEY, JSON.stringify(FocusLog.entries.slice(-500)));
+    window.localStorage.setItem(
+      LOG_KEY,
+      JSON.stringify(FocusLog.entries.slice(-500)),
+    );
   } catch {
     // shortcut: the history lives in this webview's localStorage; move it to a Rust file if it must survive clearing site data.
   }
@@ -56,7 +73,10 @@ function saveLog() {
 /** The project a session is working on right now, else the one in front. */
 function currentProject(): string | null {
   const sessions = State.tasks.filter((x) => !x.isIntegration && x.sessionCwd);
-  const cwd = (sessions.find((x) => x.state === "working") ?? sessions.find((x) => x.id === State.focusId))?.sessionCwd;
+  const cwd = (
+    sessions.find((x) => x.state === "working") ??
+    sessions.find((x) => x.id === State.focusId)
+  )?.sessionCwd;
   return cwd ? projectName(cwd) : null;
 }
 
@@ -93,7 +113,8 @@ export function registerCoucoudoro(island: CoucoudoroHost) {
   loadLog();
   // Turning the pill off ends the session (CoucoudoroController.updatePolling).
   State.subscribe(() => {
-    if (!isPillActive() && (Coucoudoro.snap.phase !== "idle" || timer != null)) end();
+    if (!isPillActive() && (Coucoudoro.snap.phase !== "idle" || timer != null))
+      end();
   });
 }
 
@@ -142,15 +163,22 @@ export function banner(now = Date.now()): string | null {
 }
 
 /** What the pill capsule says: the sentence while it is fresh, otherwise the clock. */
-export function pillLabel(clockText: (seconds: number) => string, now = Date.now()): string {
+export function pillLabel(
+  clockText: (seconds: number) => string,
+  now = Date.now(),
+): string {
   const fresh = banner(now);
   if (fresh) return fresh;
   const left = remaining(Coucoudoro.snap, now);
-  return Coucoudoro.snap.phase !== "idle" && left != null ? clockText(left) : brandText("Coucoudoro");
+  return Coucoudoro.snap.phase !== "idle" && left != null
+    ? clockText(left)
+    : brandText("Coucoudoro");
 }
 
 export function eventText(event: CoucoudoroEvent): string {
-  return event === "restStarts" ? t("Coucoudoro · Rest") : t("Coucoudoro · Work");
+  return event === "restStarts"
+    ? t("Coucoudoro · Rest")
+    : t("Coucoudoro · Work");
 }
 
 /** One timer, at the running phase's deadline. */
@@ -158,10 +186,13 @@ function ensureTimer() {
   stopTimer();
   const { phase, paused, deadline } = Coucoudoro.snap;
   if (phase === "idle" || paused || deadline == null) return;
-  timer = window.setTimeout(() => {
-    timer = null;
-    tick();
-  }, Math.max(0, deadline - Date.now()) + 50);
+  timer = window.setTimeout(
+    () => {
+      timer = null;
+      tick();
+    },
+    Math.max(0, deadline - Date.now()) + 50,
+  );
 }
 
 function stopTimer() {
@@ -192,7 +223,12 @@ function surface(event: CoucoudoroEvent | undefined, now: number) {
   if (!event) return;
   // A work phase ending is one more focused stretch for today.
   if (event === "restStarts") {
-    FocusLog.entries.push({ at: now, seconds: coucoudoroConfig().work, project: currentProject(), note: null });
+    FocusLog.entries.push({
+      at: now,
+      seconds: coucoudoroConfig().work,
+      project: currentProject(),
+      note: null,
+    });
     saveLog();
   }
   focusMusic(event);
@@ -215,7 +251,12 @@ function canSurface(): boolean {
   if (State.paused) return false;
   if (State.pendingApproval != null) return false;
   if (State.mode !== "expanded") return true;
-  return State.view === "overview" || State.view === "empty" || State.view === "finished" || State.view === "error";
+  return (
+    State.view === "overview" ||
+    State.view === "empty" ||
+    State.view === "finished" ||
+    State.view === "error"
+  );
 }
 
 function paint(state: "idle" | "working", steps: string[]) {

@@ -46,35 +46,79 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
   function drawCi() {
     clear(ciBody);
     const view = projectCiCard(snapshot, Date.now());
-    if (view.state === "loading" || view.state === "empty" || view.state === "failed") {
-      ciBody.append(h("div", { class: `hub-note ac-state ac-state-${view.state}`, role: "status", text: view.message }));
-      if (view.state === "failed") ciBody.append(button("Tentar de novo", () => void loadCi(), "", true));
+    if (
+      view.state === "loading" ||
+      view.state === "empty" ||
+      view.state === "failed"
+    ) {
+      ciBody.append(
+        h("div", {
+          class: `hub-note ac-state ac-state-${view.state}`,
+          role: "status",
+          text: view.message,
+        }),
+      );
+      if (view.state === "failed")
+        ciBody.append(button("Tentar de novo", () => void loadCi(), "", true));
       return;
     }
     if (view.state === "stale") {
-      ciBody.append(h("div", { class: "hub-note ac-state ac-state-stale", role: "status", text: view.message }));
+      ciBody.append(
+        h("div", {
+          class: "hub-note ac-state ac-state-stale",
+          role: "status",
+          text: view.message,
+        }),
+      );
     }
     for (const row of view.rows) {
-      const head = h("div", { class: "ac-head" },
+      const head = h(
+        "div",
+        { class: "ac-head" },
         chip(row.label, row.tone),
         h("b", { text: `${row.repo} · ${row.workflow} · ${row.job}` }),
       );
-      const meta = h("div", { class: "hub-note", text: `SHA ${row.shortSha} · ${row.finishedLabel} · Fonte: ${view.sourceLabel}` });
-      const item = h("div", { class: "ac-run" }, head, meta, h("div", { class: "hub-note ac-summary", text: row.summary }));
+      const meta = h("div", {
+        class: "hub-note",
+        text: `SHA ${row.shortSha} · ${row.finishedLabel} · Fonte: ${view.sourceLabel}`,
+      });
+      const item = h(
+        "div",
+        { class: "ac-run" },
+        head,
+        meta,
+        h("div", { class: "hub-note ac-summary", text: row.summary }),
+      );
       if (row.url) {
         const url = row.url;
-        item.append(button("Abrir no GitHub", () => void ActionCardsBridge.openLink(url), "", true));
+        item.append(
+          button(
+            "Abrir no GitHub",
+            () => void ActionCardsBridge.openLink(url),
+            "",
+            true,
+          ),
+        );
       }
       ciBody.append(item);
     }
-    ciBody.append(h("div", { class: "hub-note", text: `Lido às ${view.fetchedLabel}. Fonte: ${view.sourceLabel}.` }));
+    ciBody.append(
+      h("div", {
+        class: "hub-note",
+        text: `Lido às ${view.fetchedLabel}. Fonte: ${view.sourceLabel}.`,
+      }),
+    );
   }
 
   async function loadCi() {
     snapshot = undefined;
     drawCi();
     const r = await ActionCardsBridge.ci();
-    snapshot = r.ok ? r.value : r.error ? { source: "", fetchedAtMs: Date.now(), runs: [], error: r.error } : null;
+    snapshot = r.ok
+      ? r.value
+      : r.error
+        ? { source: "", fetchedAtMs: Date.now(), runs: [], error: r.error }
+        : null;
     drawCi();
   }
 
@@ -104,39 +148,64 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
   function drawSim() {
     clear(simBody);
     simBody.append(
-      h("div", { class: "hub-note", text: "Cenário sintético, separado da leitura acima: o cartão abaixo nunca toca no GitHub." }),
+      h("div", {
+        class: "hub-note",
+        text: "Cenário sintético, separado da leitura acima: o cartão abaixo nunca toca no GitHub.",
+      }),
       segmented<DemoScenario>(SCENARIOS, scenario, (s) => {
         scenario = s;
       }),
       button("Propor ação simulada", () => void propose(), "primary", true),
     );
-    if (message) simBody.append(h("div", { class: "hub-note ac-error", role: "alert", text: message }));
+    if (message)
+      simBody.append(
+        h("div", { class: "hub-note ac-error", role: "alert", text: message }),
+      );
     if (!current) return;
     const view = projectActionCard(current, Date.now());
     const box = h("div", { class: "ac-card", "data-state": current.state });
     box.append(
-      h("div", { class: "ac-head" }, chip(view.badge, "sim"), chip(view.stateLabel, view.tone), h("b", { text: view.toolLabel })),
+      h(
+        "div",
+        { class: "ac-head" },
+        chip(view.badge, "sim"),
+        chip(view.stateLabel, view.tone),
+        h("b", { text: view.toolLabel }),
+      ),
       h("div", { class: "hub-note", text: "Alvo exato" }),
       h("code", { class: "ac-target", text: view.target }),
       h("div", { class: "hub-note", text: "Motivo" }),
       h("div", { class: "ac-reason", text: view.reason }),
     );
-    if (current.state === "awaiting") box.append(h("div", { class: "hub-note", text: view.expiresLabel }));
+    if (current.state === "awaiting")
+      box.append(h("div", { class: "hub-note", text: view.expiresLabel }));
     if (view.canDecide && current) {
       const shown = current;
       const actions = h("div", { class: "ac-actions" });
       for (const b of view.buttons) {
-        actions.append(button(b.label, () => void decide(shown, b.id), b.id === "allow" ? "primary" : "", true));
+        actions.append(
+          button(
+            b.label,
+            () => void decide(shown, b.id),
+            b.id === "allow" ? "primary" : "",
+            true,
+          ),
+        );
       }
       box.append(actions);
     }
     if (view.receipt) {
       box.append(
-        h("div", { class: "ac-receipt", role: "status" },
+        h(
+          "div",
+          { class: "ac-receipt", role: "status" },
           h("b", { text: "Recibo" }),
           h("div", { text: view.receipt.message }),
           h("div", { class: "hub-note", text: view.receipt.verification }),
-          h("div", { class: "hub-note", text: `${view.receipt.atLabel} · Simulação` }),
+          h("div", {
+            class: "hub-note",
+            text: `${view.receipt.atLabel} · Simulação`,
+          }),
         ),
       );
     }
@@ -174,7 +243,8 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
   // Sair da página com o cartão ainda aguardando cancela, e cancelar não aciona nada.
   ctx.onLeave = () => {
     window.clearTimeout(timer);
-    if (current?.state === "awaiting") void ActionCardsBridge.decide(current, "cancel");
+    if (current?.state === "awaiting")
+      void ActionCardsBridge.decide(current, "cancel");
   };
 
   drawSim();

@@ -29,8 +29,14 @@ pub fn nome_da_branch_ci(run_id: i64) -> Option<String> {
 /// Este nome pode ser criado? Só o prefixo do Lumen seguido de dígitos, e nunca a branch padrão do
 /// repositório (nem `main` ou `master`, que o prefixo já exclui).
 pub fn branch_nova_permitida(nome: &str, padrao: &str) -> bool {
-    let Some(numero) = nome.strip_prefix(PREFIXO_BRANCH_CI) else { return false };
-    !numero.is_empty() && numero.len() <= 19 && numero.bytes().all(|b| b.is_ascii_digit()) && !nome.eq_ignore_ascii_case(padrao) && !matches!(nome, "main" | "master")
+    let Some(numero) = nome.strip_prefix(PREFIXO_BRANCH_CI) else {
+        return false;
+    };
+    !numero.is_empty()
+        && numero.len() <= 19
+        && numero.bytes().all(|b| b.is_ascii_digit())
+        && !nome.eq_ignore_ascii_case(padrao)
+        && !matches!(nome, "main" | "master")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +48,7 @@ pub enum Acao {
 
 impl Acao {
     /// Todas as ações que existem. Acrescentar uma variante sem passar por aqui quebra o teste.
+    #[allow(dead_code)]
     pub const TODAS: [Acao; 3] = [Acao::ComentarPr, Acao::ComentarIssue, Acao::PrRascunho];
 
     pub fn id(self) -> &'static str {
@@ -112,7 +119,10 @@ impl Contador {
     /// Soma um ao dia do repositório. Quem ficou de dias anteriores sai.
     pub fn contar(&mut self, repo: &str, dia: &str) {
         self.por_repo.retain(|_, (d, _)| d == dia);
-        let e = self.por_repo.entry(repo.to_ascii_lowercase()).or_insert_with(|| (dia.to_string(), 0));
+        let e = self
+            .por_repo
+            .entry(repo.to_ascii_lowercase())
+            .or_insert_with(|| (dia.to_string(), 0));
         e.1 += 1;
     }
 
@@ -128,10 +138,19 @@ impl Contador {
     /// Arquivo ausente ou ilegível é contador zerado. Linha adulterada (dia que não é data, repositório
     /// inválido) não entra.
     pub fn carregar_de(dir: &Path) -> Contador {
-        let mut c: Contador = std::fs::read(dir.join(ARQUIVO_CONTADOR)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        c.por_repo.retain(|repo, (dia, _)| super::config::limpar_repo(repo).is_ok() && dia.len() == 10 && dia.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
+        let mut c: Contador = std::fs::read(dir.join(ARQUIVO_CONTADOR))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        c.por_repo.retain(|repo, (dia, _)| {
+            super::config::limpar_repo(repo).is_ok()
+                && dia.len() == 10
+                && dia.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        });
         while c.por_repo.len() > MAX_CONTADOR {
-            let Some(k) = c.por_repo.keys().next().cloned() else { break };
+            let Some(k) = c.por_repo.keys().next().cloned() else {
+                break;
+            };
             c.por_repo.remove(&k);
         }
         c
@@ -140,14 +159,12 @@ impl Contador {
     /// Grava por um temporário e uma troca.
     pub fn salvar_em(&self, dir: &Path) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{ARQUIVO_CONTADOR}.tmp"));
-        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(ARQUIVO_CONTADOR)).map_err(|e| e.to_string())
+        crate::tasks::store::write_atomic(&dir.join(ARQUIVO_CONTADOR), &bytes)
     }
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct Pedido {
     pub repo: String,
     pub acao: Acao,
@@ -155,12 +172,14 @@ pub struct Pedido {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Resultado {
     Publicado,
     Rascunho(Motivo),
 }
 
 /// O que toca o GitHub e a ilha. Em produção (J12.6) é o `gh` do dono e o cartão de clique.
+#[allow(dead_code)]
 pub trait Portas {
     fn publicar(&self, pedido: &Pedido) -> Result<(), String>;
     fn guardar_rascunho(&self, pedido: &Pedido, motivo: Motivo) -> Result<(), String>;
@@ -168,7 +187,14 @@ pub trait Portas {
 
 /// O único caminho de saída de um ajudante: decide e entrega a uma das duas portas. Só conta no dia
 /// o que foi mesmo publicado (falha ao publicar não gasta o limite e nada fica pela metade).
-pub fn despachar(portas: &dyn Portas, contador: &mut Contador, autonomo: bool, dia: &str, pedido: &Pedido) -> Result<Resultado, String> {
+#[allow(dead_code)]
+pub fn despachar(
+    portas: &dyn Portas,
+    contador: &mut Contador,
+    autonomo: bool,
+    dia: &str,
+    pedido: &Pedido,
+) -> Result<Resultado, String> {
     match decidir(autonomo, pedido.acao, contador.hoje(&pedido.repo, dia)) {
         Decisao::PublicarSozinho => {
             portas.publicar(pedido)?;
@@ -209,7 +235,11 @@ mod tests {
     }
 
     fn pedido(acao: Acao) -> Pedido {
-        Pedido { repo: "dono/repo".into(), acao, texto: "texto sintético".into() }
+        Pedido {
+            repo: "dono/repo".into(),
+            acao,
+            texto: "texto sintético".into(),
+        }
     }
 
     #[test]
@@ -226,7 +256,11 @@ mod tests {
 
     #[test]
     fn o_codigo_de_publicacao_nao_tem_caminho_para_as_acoes_proibidas() {
-        let codigo = include_str!("publicacao.rs").split("#[cfg(test)]").next().unwrap().to_ascii_lowercase();
+        let codigo = include_str!("publicacao.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_ascii_lowercase();
         // Cada termo é montado em pedaços para o próprio teste não se achar.
         let proibidos = [
             ["mer", "ge"].concat(),
@@ -241,22 +275,48 @@ mod tests {
             ["re", "view_state"].concat(),
         ];
         for termo in &proibidos {
-            assert!(!codigo.contains(termo.as_str()), "o código de publicação cita {termo:?}");
+            assert!(
+                !codigo.contains(termo.as_str()),
+                "o código de publicação cita {termo:?}"
+            );
         }
     }
 
     #[test]
     fn so_o_prefixo_do_lumen_com_numero_e_nunca_a_branch_padrao_pode_ser_criado() {
-        assert_eq!(nome_da_branch_ci(42).as_deref(), Some("lumen/conserta-ci-42"));
+        assert_eq!(
+            nome_da_branch_ci(42).as_deref(),
+            Some("lumen/conserta-ci-42")
+        );
         assert_eq!(nome_da_branch_ci(0), None);
         assert_eq!(nome_da_branch_ci(-3), None);
         assert!(branch_nova_permitida("lumen/conserta-ci-42", "main"));
-        for ruim in ["main", "master", "develop", "", "lumen/conserta-ci-", "lumen/conserta-ci-4x", "lumen/conserta-ci-4/../x", "lumen/conserta-ci--1", "Lumen/conserta-ci-1", "x/lumen/conserta-ci-1", "lumen/conserta-ci-1 ", "refs/heads/lumen/conserta-ci-1", "lumen/conserta-ci-99999999999999999999"] {
+        for ruim in [
+            "main",
+            "master",
+            "develop",
+            "",
+            "lumen/conserta-ci-",
+            "lumen/conserta-ci-4x",
+            "lumen/conserta-ci-4/../x",
+            "lumen/conserta-ci--1",
+            "Lumen/conserta-ci-1",
+            "x/lumen/conserta-ci-1",
+            "lumen/conserta-ci-1 ",
+            "refs/heads/lumen/conserta-ci-1",
+            "lumen/conserta-ci-99999999999999999999",
+        ] {
             assert!(!branch_nova_permitida(ruim, "main"), "{ruim:?}");
         }
         // Mesmo com o nome certo, não vale se for a branch padrão do repositório.
-        assert!(!branch_nova_permitida("lumen/conserta-ci-42", "lumen/conserta-ci-42"));
-        assert!(!branch_nova_permitida("lumen/conserta-ci-42", "LUMEN/conserta-ci-42"));
+        assert!(!branch_nova_permitida(
+            "lumen/conserta-ci-42",
+            "lumen/conserta-ci-42"
+        ));
+        assert!(!branch_nova_permitida(
+            "lumen/conserta-ci-42",
+            "LUMEN/conserta-ci-42"
+        ));
     }
 
     #[test]
@@ -286,17 +346,34 @@ mod tests {
         let fake = Fake::default();
         let mut c = Contador::default();
         for i in 0..LIMITE_DIARIO {
-            let a = if i % 2 == 0 { Acao::ComentarPr } else { Acao::ComentarIssue };
-            assert_eq!(despachar(&fake, &mut c, true, "2026-12-06", &pedido(a)).unwrap(), Resultado::Publicado, "{i}");
+            let a = if i % 2 == 0 {
+                Acao::ComentarPr
+            } else {
+                Acao::ComentarIssue
+            };
+            assert_eq!(
+                despachar(&fake, &mut c, true, "2026-12-06", &pedido(a)).unwrap(),
+                Resultado::Publicado,
+                "{i}"
+            );
         }
         let r = despachar(&fake, &mut c, true, "2026-12-06", &pedido(Acao::ComentarPr)).unwrap();
         assert_eq!(r, Resultado::Rascunho(Motivo::LimiteDiario));
         assert_eq!(fake.publicados.borrow().len(), 10);
         assert_eq!(fake.rascunhos.borrow().as_slice(), [Motivo::LimiteDiario]);
         // Outro repositório tem o seu próprio limite; no dia seguinte o contador recomeça.
-        let outro = Pedido { repo: "dono/outro".into(), ..pedido(Acao::ComentarPr) };
-        assert_eq!(despachar(&fake, &mut c, true, "2026-12-06", &outro).unwrap(), Resultado::Publicado);
-        assert_eq!(despachar(&fake, &mut c, true, "2026-12-07", &pedido(Acao::ComentarPr)).unwrap(), Resultado::Publicado);
+        let outro = Pedido {
+            repo: "dono/outro".into(),
+            ..pedido(Acao::ComentarPr)
+        };
+        assert_eq!(
+            despachar(&fake, &mut c, true, "2026-12-06", &outro).unwrap(),
+            Resultado::Publicado
+        );
+        assert_eq!(
+            despachar(&fake, &mut c, true, "2026-12-07", &pedido(Acao::ComentarPr)).unwrap(),
+            Resultado::Publicado
+        );
     }
 
     #[test]
@@ -306,8 +383,14 @@ mod tests {
         for _ in 0..LIMITE_DIARIO {
             despachar(&fake, &mut c, true, "d", &pedido(Acao::ComentarPr)).unwrap();
         }
-        let p = Pedido { repo: "DONO/Repo".into(), ..pedido(Acao::ComentarPr) };
-        assert_eq!(despachar(&fake, &mut c, true, "d", &p).unwrap(), Resultado::Rascunho(Motivo::LimiteDiario));
+        let p = Pedido {
+            repo: "DONO/Repo".into(),
+            ..pedido(Acao::ComentarPr)
+        };
+        assert_eq!(
+            despachar(&fake, &mut c, true, "d", &p).unwrap(),
+            Resultado::Rascunho(Motivo::LimiteDiario)
+        );
     }
 
     fn pasta_de_teste(nome: &str) -> std::path::PathBuf {
@@ -327,7 +410,14 @@ mod tests {
         // "Reiniciar": outro contador lido do arquivo.
         let depois = Contador::carregar_de(&dir);
         assert_eq!(depois.hoje("DONO/repo", "2026-12-06"), LIMITE_DIARIO);
-        assert_eq!(decidir(true, Acao::ComentarPr, depois.hoje("dono/repo", "2026-12-06")), Decisao::Rascunho(Motivo::LimiteDiario));
+        assert_eq!(
+            decidir(
+                true,
+                Acao::ComentarPr,
+                depois.hoje("dono/repo", "2026-12-06")
+            ),
+            Decisao::Rascunho(Motivo::LimiteDiario)
+        );
         // No dia seguinte recomeça, e o dia antigo sai do arquivo.
         let mut c2 = depois;
         c2.contar("dono/repo", "2026-12-07");
@@ -339,10 +429,16 @@ mod tests {
     #[test]
     fn contador_ausente_ou_adulterado_nao_liga_nada_nem_quebra() {
         let dir = pasta_de_teste("adulterado");
-        assert_eq!(Contador::carregar_de(&dir).hoje("dono/repo", "2026-12-06"), 0);
+        assert_eq!(
+            Contador::carregar_de(&dir).hoje("dono/repo", "2026-12-06"),
+            0
+        );
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("contador.json"), "isto não é json").unwrap();
-        assert_eq!(Contador::carregar_de(&dir).hoje("dono/repo", "2026-12-06"), 0);
+        assert_eq!(
+            Contador::carregar_de(&dir).hoje("dono/repo", "2026-12-06"),
+            0
+        );
         std::fs::write(dir.join("contador.json"), r#"{"por_repo":{"dono/repo;x":["2026-12-06",3],"dono/ok":["abc-def-gh",3],"dono/bom":["2026-12-06",4]}}"#).unwrap();
         let c = Contador::carregar_de(&dir);
         assert_eq!(c.hoje("dono/bom", "2026-12-06"), 4);
@@ -364,7 +460,10 @@ mod tests {
 
     #[test]
     fn falha_ao_publicar_nao_gasta_o_limite() {
-        let fake = Fake { falha: true, ..Fake::default() };
+        let fake = Fake {
+            falha: true,
+            ..Fake::default()
+        };
         let mut c = Contador::default();
         assert!(despachar(&fake, &mut c, true, "d", &pedido(Acao::ComentarPr)).is_err());
         assert_eq!(c.hoje("dono/repo", "d"), 0);

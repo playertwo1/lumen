@@ -7,7 +7,14 @@ import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
 export type VigiaKind = "message" | "mail" | "ci" | "taskToday" | "quota";
-export type RunResult = "ok" | "alert" | "failed" | "skipped" | "unknown" | "sent" | "disabled";
+export type RunResult =
+  | "ok"
+  | "alert"
+  | "failed"
+  | "skipped"
+  | "unknown"
+  | "sent"
+  | "disabled";
 export type CiState = "passed" | "failed" | "running" | "neutral" | "unknown";
 
 export interface HistEntry {
@@ -60,17 +67,28 @@ export type VigiaResult<T> = AskResult<T>;
 
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
-  setSummary: (enabled: boolean, hour: number, minute: number) => ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
-  setBefore: (enabled: boolean) => ask<VigiaView>("vigia_set_before", { enabled }),
-  add: (kind: VigiaKind, target: string, intervalMin: number) => ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
-  setEnabled: (id: string, enabled: boolean) => ask<VigiaView>("vigia_set_enabled", { id, enabled }),
-  setInterval: (id: string, minutes: number) => ask<VigiaView>("vigia_set_interval", { id, minutes }),
+  setSummary: (enabled: boolean, hour: number, minute: number) =>
+    ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
+  setBefore: (enabled: boolean) =>
+    ask<VigiaView>("vigia_set_before", { enabled }),
+  add: (kind: VigiaKind, target: string, intervalMin: number) =>
+    ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
+  setEnabled: (id: string, enabled: boolean) =>
+    ask<VigiaView>("vigia_set_enabled", { id, enabled }),
+  setInterval: (id: string, minutes: number) =>
+    ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };
 
-export const KINDS: VigiaKind[] = ["message", "mail", "ci", "taskToday", "quota"];
+export const KINDS: VigiaKind[] = [
+  "message",
+  "mail",
+  "ci",
+  "taskToday",
+  "quota",
+];
 
 export function kindLabel(kind: VigiaKind): string {
   switch (kind) {
@@ -90,11 +108,17 @@ export function kindLabel(kind: VigiaKind): string {
 export function kindNote(kind: VigiaKind): string {
   switch (kind) {
     case "message":
-      return t("Warns when the person sends a new message. Reads the encrypted copy of the conversation.");
+      return t(
+        "Warns when the person sends a new message. Reads the encrypted copy of the conversation.",
+      );
     case "mail":
-      return t("Warns about a new unread e-mail whose address contains the text. Reads what MailCraft already read.");
+      return t(
+        "Warns about a new unread e-mail whose address contains the text. Reads what MailCraft already read.",
+      );
     case "ci":
-      return t("Warns when the latest run of the repository fails. Reads through your own gh login, with no token in Lumen. With no network the state is unknown, never passed.");
+      return t(
+        "Warns when the latest run of the repository fails. Reads through your own gh login, with no token in Lumen. With no network the state is unknown, never passed.",
+      );
     case "taskToday":
       return t("Warns once for each task that is due today.");
     case "quota":
@@ -114,9 +138,15 @@ export function targetError(kind: VigiaKind, value: string): string | null {
     case "message":
       return v === "" ? t("Choose the conversation.") : null;
     case "mail":
-      return /^[A-Za-z0-9@._+-]{3,80}$/.test(v) ? null : t("Type part of the sender's address (3 to 80 characters, no spaces).");
+      return /^[A-Za-z0-9@._+-]{3,80}$/.test(v)
+        ? null
+        : t(
+            "Type part of the sender's address (3 to 80 characters, no spaces).",
+          );
     case "ci":
-      return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v) ? null : t("Use the form owner/repository.");
+      return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v)
+        ? null
+        : t("Use the form owner/repository.");
     default:
       return null;
   }
@@ -164,7 +194,10 @@ export function ciLabel(ci: CiInfo): string {
 /** "Commit abc1234, workflow CI", ou vazio sem commit. */
 export function ciDetail(ci: CiInfo): string {
   if (!ci.sha) return "";
-  return t("Commit {sha}, workflow {workflow}", { sha: ci.sha, workflow: ci.workflow || "—" });
+  return t("Commit {sha}, workflow {workflow}", {
+    sha: ci.sha,
+    workflow: ci.workflow || "—",
+  });
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -188,6 +221,9 @@ export function nextLabel(w: Watcher): string {
 
 /** A frase de falhas: vazia sem falha. */
 export function failureNote(w: Watcher): string {
-  if (w.offByFailures) return t("Turned off after 10 failures in a row. Turn it on to try again.");
-  return w.failures > 0 ? t("{count} failures in a row", { count: String(w.failures) }) : "";
+  if (w.offByFailures)
+    return t("Turned off after 10 failures in a row. Turn it on to try again.");
+  return w.failures > 0
+    ? t("{count} failures in a row", { count: String(w.failures) })
+    : "";
 }

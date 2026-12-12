@@ -5,6 +5,7 @@
 // - chatTodoProposalCard: card editável dentro da bolha do chat para ```lumen-todo
 
 import { clear, h, svg } from "./dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Sound } from "../core/sound";
@@ -16,9 +17,11 @@ import {
   dateForShortcut,
   formatDueLabel,
   formatTimeMinutes,
+  getActiveTaskReminder,
   isAmbiguousProposal,
+  onActiveTaskReminder,
+  setActiveTaskReminder,
   timeChipLabel,
-  type TaskReminderPayload,
   type TodoDateShortcut,
   type TodoItem,
   type TodoPriority,
@@ -27,12 +30,12 @@ import {
 } from "../core/tasks";
 import type { ViewActions, ViewHost } from "./views";
 
+export { setActiveTaskReminder };
+
 let pendingProposal: TodoProposal | null = null;
 let pendingShortcuts: TodoShortcutSettings = { ...DEFAULT_SHORTCUT_SETTINGS };
-let activeReminder: TaskReminderPayload | null = null;
 
 const refreshConfirmCallbacks = new Set<() => void>();
-const refreshReminderCallbacks = new Set<() => void>();
 
 export function setPendingTaskProposal(
   proposal: TodoProposal,
@@ -43,14 +46,13 @@ export function setPendingTaskProposal(
   refreshConfirmCallbacks.forEach((fn) => fn());
 }
 
-export function setActiveTaskReminder(payload: TaskReminderPayload) {
-  activeReminder = payload;
-  refreshReminderCallbacks.forEach((fn) => fn());
-}
+const MIC_ICON =
+  "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";
 
-const MIC_ICON = "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";
-
-function taskCard(wash: "amber" | "green" | "cyan", body: HTMLElement): HTMLElement {
+function taskCard(
+  wash: "amber" | "green" | "cyan",
+  body: HTMLElement,
+): HTMLElement {
   return h(
     "div",
     { class: "card task-island-card", style: `--wash:${washRGBA(wash)}` },
@@ -78,8 +80,10 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 } {
   const shortcuts = opts.shortcuts ?? DEFAULT_SHORTCUT_SETTINGS;
   let title = opts.proposal.title;
-  let dueDate: string | null = opts.proposal.date_state === "explicit" ? opts.proposal.due_date : null;
-  let dueTime: string | null = opts.proposal.time_state === "explicit" ? opts.proposal.due_time : null;
+  let dueDate: string | null =
+    opts.proposal.date_state === "explicit" ? opts.proposal.due_date : null;
+  let dueTime: string | null =
+    opts.proposal.time_state === "explicit" ? opts.proposal.due_time : null;
   let priority: TodoPriority = opts.proposal.priority ?? "normal";
   let alertMinutes: number = shortcuts.default_alert_minutes;
   let recurrenceFreq = "";
@@ -114,9 +118,13 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
         : "Hora ambígua — escolha o horário",
     );
   }
-  const ambBanner = ambHints.length > 0
-    ? h("div", { class: "task-ambiguous-banner", text: ambHints.join(" · ") })
-    : null;
+  const ambBanner =
+    ambHints.length > 0
+      ? statusBanner({
+          class: "task-ambiguous-banner",
+          text: ambHints.join(" · "),
+        })
+      : null;
 
   const dateInput = h("input", {
     type: "date",
@@ -258,9 +266,15 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     recurrenceFreq = recSelect.value;
   });
 
-  const metaRow = h("div", { class: "task-meta-row" }, prioSelect, alertSelect, recSelect);
+  const metaRow = h(
+    "div",
+    { class: "task-meta-row" },
+    prioSelect,
+    alertSelect,
+    recSelect,
+  );
 
-  const errorEl = h("div", { class: "task-error", hidden: true });
+  const errorEl = alertBanner({ class: "task-error", hidden: true });
   const confirmBtn = h("button", {
     type: "button",
     class: "btn primary",
@@ -276,7 +290,8 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   function syncChips() {
     for (const [k, btn] of dateButtons) {
-      const active = k === "none" ? dueDate === null : dueDate === dateForShortcut(k);
+      const active =
+        k === "none" ? dueDate === null : dueDate === dateForShortcut(k);
       btn.classList.toggle("on", active);
       btn.setAttribute("aria-pressed", String(active));
     }
@@ -311,8 +326,10 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       Sound.play("approve");
       opts.onConfirmed(item);
     } catch (err) {
-      errorEl.textContent = String(err).replace(/^Error:\s*/, "");
+      const msg = String(err).replace(/^Error:\s*/, "");
+      errorEl.textContent = msg;
       errorEl.hidden = false;
+      announce(msg, { politeness: "assertive" });
       Sound.play("error");
     } finally {
       saving = false;
@@ -368,13 +385,17 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const micBtn = h("button", {
-    type: "button",
-    class: "dictate-btn task-capture-mic",
-    title: "Ditar tarefa pelo microfone",
-    "aria-label": "Ditar tarefa",
-    onclick: () => void toggleVoice(),
-  }, svg(MIC_ICON, 13, { stroke: 1.8 })) as HTMLButtonElement;
+  const micBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "dictate-btn task-capture-mic",
+      title: "Ditar tarefa pelo microfone",
+      "aria-label": "Ditar tarefa",
+      onclick: () => void toggleVoice(),
+    },
+    svg(MIC_ICON, 13, { stroke: 1.8 }),
+  ) as HTMLButtonElement;
 
   const proposeBtn = h("button", {
     type: "button",
@@ -385,8 +406,15 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     onclick: () => void submitText(),
   }) as HTMLButtonElement;
 
-  const bar = h("div", { class: "task-capture-bar" }, input, micBtn, proposeBtn);
-  const errorEl = h("div", { class: "task-error", hidden: true });
+  const bar = h(
+    "div",
+    { class: "task-capture-bar" },
+    input,
+    micBtn,
+    proposeBtn,
+  );
+  const errorEl = alertBanner({ class: "task-error", hidden: true });
+  let lastAnnouncedError = "";
 
   const openHubBtn = h("button", {
     type: "button",
@@ -412,7 +440,10 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     "div",
     { class: "task-capture-foot" },
     h("div", { class: "actions" }, openHubBtn, closeBtn),
-    h("span", { class: "task-capture-hint", text: "Datas ambíguas sempre pedem confirmação" }),
+    h("span", {
+      class: "task-capture-hint",
+      text: "Datas ambíguas sempre pedem confirmação",
+    }),
   );
 
   const body = h(
@@ -440,6 +471,12 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       : "Ex.: enviar relatório sexta 14h";
     errorEl.textContent = statusError;
     errorEl.hidden = !statusError;
+    if (statusError && statusError !== lastAnnouncedError) {
+      lastAnnouncedError = statusError;
+      announce(statusError, { politeness: "assertive" });
+    } else if (!statusError) {
+      lastAnnouncedError = "";
+    }
     actions.holdOpen(recording || busy || input.value.trim().length > 0);
   }
 
@@ -544,7 +581,10 @@ export function buildTaskConfirmView(actions: ViewActions): ViewHost {
     if (!pendingProposal) {
       host.append(
         h("div", { class: "title", text: "Nenhuma proposta ativa" }),
-        h("div", { class: "sub", text: "Use Ctrl+Alt+K para capturar uma tarefa." }),
+        h("div", {
+          class: "sub",
+          text: "Use Ctrl+Alt+K para capturar uma tarefa.",
+        }),
       );
       return;
     }
@@ -611,8 +651,9 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn secondary",
     text: "Adiar 10m",
     onclick: () => {
-      if (!activeReminder) return;
-      const id = activeReminder.id;
+      const reminder = getActiveTaskReminder();
+      if (!reminder) return;
+      const id = reminder.id;
       void TasksBridge.snooze(id, 10);
       actions.collapse();
     },
@@ -622,8 +663,9 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn primary",
     text: "Concluir",
     onclick: () => {
-      if (!activeReminder) return;
-      const id = activeReminder.id;
+      const reminder = getActiveTaskReminder();
+      if (!reminder) return;
+      const id = reminder.id;
       void TasksBridge.toggleDone(id, true);
       actions.collapse();
     },
@@ -633,7 +675,7 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn secondary",
     text: "Abrir",
     onclick: () => {
-      const id = activeReminder?.id ?? null;
+      const id = getActiveTaskReminder()?.id ?? null;
       void TasksBridge.openPage(id);
       actions.collapse();
     },
@@ -650,23 +692,29 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" }, taskCard("amber", body));
 
   function sync() {
+    const reminder = getActiveTaskReminder();
     clear(heading);
     heading.append(
       h("span", { class: "task-reminder-badge", text: "Lembrete" }),
     );
-    if (activeReminder) {
-      heading.append(h("span", { class: "task-prio-tag", text: PRIORITY_LABELS[activeReminder.priority] }));
+    if (reminder) {
+      heading.append(
+        h("span", {
+          class: "task-prio-tag",
+          text: PRIORITY_LABELS[reminder.priority],
+        }),
+      );
     }
-    if (!activeReminder) {
+    if (!reminder) {
       titleEl.textContent = "Nenhum lembrete ativo";
       subEl.textContent = "";
       return;
     }
-    titleEl.textContent = activeReminder.text;
-    subEl.textContent = formatDueLabel(activeReminder);
+    titleEl.textContent = reminder.text;
+    subEl.textContent = formatDueLabel(reminder);
   }
 
-  refreshReminderCallbacks.add(sync);
+  onActiveTaskReminder(sync);
 
   return { el, sync };
 }
@@ -689,8 +737,7 @@ export function chatTodoProposalCard(
   function renderSaved(item: TodoItem) {
     clear(slot);
     slot.append(
-      h(
-        "div",
+      statusBanner(
         { class: "chat-todo-done" },
         h("span", { text: `Salva: ${item.text} (${formatDueLabel(item)})` }),
         h("button", {
@@ -710,7 +757,12 @@ export function chatTodoProposalCard(
     onConfirmed: (item) => renderSaved(item),
     onDiscard: () => {
       clear(slot);
-      slot.append(h("div", { class: "chat-todo-discarded", text: "Proposta descartada." }));
+      slot.append(
+        statusBanner({
+          class: "chat-todo-discarded",
+          text: "Proposta descartada.",
+        }),
+      );
     },
   });
   slot.append(editor.el);
@@ -727,7 +779,13 @@ export function chatTodoProposalCard(
  */
 export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
   const wrap = h("div", { class: "chat-todo-card chat-todo-list" });
-  wrap.append(h("div", { class: "chat-todo-head" }, h("span", { class: "chat-todo-title", text: "Proposta de tarefas" })));
+  wrap.append(
+    h(
+      "div",
+      { class: "chat-todo-head" },
+      h("span", { class: "chat-todo-title", text: "Proposta de tarefas" }),
+    ),
+  );
   const slot = h("div");
   wrap.append(slot);
 
@@ -738,26 +796,56 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
   }
   const rows: Row[] = [];
   const list = h("div", { class: "chat-todo-items" });
-  const error = h("div", { class: "task-error" });
+  const error = alertBanner({ class: "task-error", hidden: true });
   error.hidden = true;
 
   for (const proposal of proposals) {
     const ambiguous = proposal.date_state === "ambiguous";
-    const check = h("input", { type: "checkbox", class: "chat-todo-check", "aria-label": proposal.title }) as HTMLInputElement;
+    const check = h("input", {
+      type: "checkbox",
+      class: "chat-todo-check",
+      "aria-label": proposal.title,
+    }) as HTMLInputElement;
     check.checked = !ambiguous;
-    const row: Row = { proposal, check, date: proposal.date_state === "explicit" ? proposal.due_date : null };
+    const row: Row = {
+      proposal,
+      check,
+      date: proposal.date_state === "explicit" ? proposal.due_date : null,
+    };
     rows.push(row);
-    const info = h("div", { class: "chat-todo-item-info" }, h("span", { class: "chat-todo-item-title", text: proposal.title }));
+    const info = h(
+      "div",
+      { class: "chat-todo-item-info" },
+      h("span", { class: "chat-todo-item-title", text: proposal.title }),
+    );
     if (row.date) {
-      const time = proposal.time_state === "explicit" ? proposal.due_time : null;
-      info.append(h("span", { class: "chat-todo-item-due", text: formatDueLabel({ due_date: row.date, due_time: time, alert_minutes: 0 }) }));
+      const time =
+        proposal.time_state === "explicit" ? proposal.due_time : null;
+      info.append(
+        h("span", {
+          class: "chat-todo-item-due",
+          text: formatDueLabel({
+            due_date: row.date,
+            due_time: time,
+            alert_minutes: 0,
+          }),
+        }),
+      );
     }
     if (ambiguous) {
-      info.append(h("div", {
-        class: "task-ambiguous-banner",
-        text: proposal.date_phrase ? `Data ambígua ("${proposal.date_phrase}"), confirme o dia` : "Data ambígua, confirme o dia",
-      }));
-      const picker = h("input", { type: "date", class: "task-native-picker", "aria-label": `Data de ${proposal.title}` }) as HTMLInputElement;
+      info.append(
+        statusBanner({
+          class: "task-ambiguous-banner",
+          text: proposal.date_phrase
+            ? `Data ambígua ("${proposal.date_phrase}"), confirme o dia`
+            : "Data ambígua, confirme o dia",
+        }),
+      );
+      const picker = h("input", {
+        type: "date",
+        class: "task-native-picker",
+        "aria-label": `Data de ${proposal.title}`,
+      }) as HTMLInputElement;
       picker.addEventListener("change", () => {
         row.date = picker.value || null;
         if (row.date) check.checked = true;
@@ -769,8 +857,16 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
     list.append(h("label", { class: "chat-todo-item" }, check, info));
   }
 
-  const createBtn = h("button", { type: "button", class: "btn primary", text: "Criar selecionadas" }) as HTMLButtonElement;
-  const discardBtn = h("button", { type: "button", class: "btn secondary", text: "Descartar" }) as HTMLButtonElement;
+  const createBtn = h("button", {
+    type: "button",
+    class: "btn primary",
+    text: "Criar selecionadas",
+  }) as HTMLButtonElement;
+  const discardBtn = h("button", {
+    type: "button",
+    class: "btn secondary",
+    text: "Descartar",
+  }) as HTMLButtonElement;
   const actions = h("div", { class: "actions" }, discardBtn, createBtn);
   slot.append(list, error, actions);
 
@@ -781,7 +877,12 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
 
   discardBtn.addEventListener("click", () => {
     clear(slot);
-    slot.append(h("div", { class: "chat-todo-discarded", text: "Proposta descartada." }));
+    slot.append(
+      statusBanner({
+        class: "chat-todo-discarded",
+        text: "Proposta descartada.",
+      }),
+    );
   });
 
   createBtn.addEventListener("click", async () => {
@@ -792,29 +893,45 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
     const saved: TodoItem[] = [];
     let failed = 0;
     for (const r of chosen) {
-      const explicitTime = r.proposal.time_state === "explicit" && r.date === r.proposal.due_date ? r.proposal.due_time : null;
+      const explicitTime =
+        r.proposal.time_state === "explicit" && r.date === r.proposal.due_date
+          ? r.proposal.due_time
+          : null;
       try {
-        saved.push(await TasksBridge.confirmProposal({
-          text: r.proposal.title,
-          due_date: r.date,
-          due_time: r.date ? explicitTime : null,
-          priority: r.proposal.priority,
-        }));
+        saved.push(
+          await TasksBridge.confirmProposal({
+            text: r.proposal.title,
+            due_date: r.date,
+            due_time: r.date ? explicitTime : null,
+            priority: r.proposal.priority,
+          }),
+        );
       } catch {
         failed += 1;
       }
     }
     if (saved.length > 0) Sound.play("finish");
     clear(slot);
-    const done = h("div", { class: "chat-todo-done" });
-    done.append(h("span", { text: saved.length === 1 ? "1 tarefa salva." : `${saved.length} tarefas salvas.` }));
-    if (failed > 0) done.append(h("span", { class: "task-error", text: failed === 1 ? "1 não foi salva." : `${failed} não foram salvas.` }));
-    done.append(h("button", {
-      type: "button",
-      class: "btn secondary",
-      text: "Abrir em Tarefas",
-      onclick: () => void TasksBridge.openPage(saved[0]?.id ?? null),
-    }));
+    const savedText =
+      saved.length === 1
+        ? "1 tarefa salva."
+        : `${saved.length} tarefas salvas.`;
+    const failedText =
+      failed === 1 ? "1 não foi salva." : `${failed} não foram salvas.`;
+    const done = statusBanner(
+      { class: "chat-todo-done" },
+      h("span", { text: savedText }),
+      failed > 0
+        ? h("span", { class: "task-error", role: "alert", text: failedText })
+        : null,
+      h("button", {
+        type: "button",
+        class: "btn secondary",
+        text: "Abrir em Tarefas",
+        onclick: () => void TasksBridge.openPage(saved[0]?.id ?? null),
+      }),
+    );
+    if (failed > 0) announce(failedText, { politeness: "assertive" });
     slot.append(done);
   });
 

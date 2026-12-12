@@ -7,7 +7,13 @@ import assert from "node:assert/strict";
 import { emit, resetCalls, sent } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush } from "./helpers.mjs";
-import { AVISOS_WINDOWS_ID, AvisosWindows, cartaoVazio, conversaDoAviso, podePermitir } from "../src/core/avisos-windows.ts";
+import {
+  AVISOS_WINDOWS_ID,
+  AvisosWindows,
+  cartaoVazio,
+  conversaDoAviso,
+  podePermitir,
+} from "../src/core/avisos-windows.ts";
 import { registerAtencaoHandlers } from "../src/island/atencao.ts";
 import { registerAvisosWindowsHandlers } from "../src/island/avisos-windows.ts";
 import { registerWhatsAppHandlers } from "../src/island/whatsapp.ts";
@@ -22,16 +28,34 @@ installFakeDom();
 const NOW = Date.now();
 
 const aviso = (over = {}) => ({
-  id: "1:1", appId: "Telegram", appName: "Telegram", title: "Ana", body: "oi, tudo bem?", at: NOW - 30_000, ...over,
+  id: "1:1",
+  appId: "Telegram",
+  appName: "Telegram",
+  title: "Ana",
+  body: "oi, tudo bem?",
+  at: NOW - 30_000,
+  ...over,
 });
 
-const host = { reveals: 0, emotes: [], reveal() { this.reveals++; }, emote(name) { this.emotes.push(name); } };
+const host = {
+  reveals: 0,
+  emotes: [],
+  reveal() {
+    this.reveals++;
+  },
+  emote(name) {
+    this.emotes.push(name);
+  },
+};
 registerAtencaoHandlers(host);
 registerAvisosWindowsHandlers(host);
 registerWhatsAppHandlers(host);
 
 beforeEach(() => {
-  State.settings = { ...DEFAULT_SETTINGS, activeIntegrations: [AVISOS_WINDOWS_ID, WHATSAPP_ID] };
+  State.settings = {
+    ...DEFAULT_SETTINGS,
+    activeIntegrations: [AVISOS_WINDOWS_ID, WHATSAPP_ID],
+  };
   State.os = "windows";
   State.tasks = [];
   State.focusId = null;
@@ -50,15 +74,29 @@ const pill = () => State.tasks.find((t) => t.id === AVISOS_WINDOWS_ID);
 
 function card() {
   const calls = { settings: 0 };
-  const built = buildAvisosWindowsCard({ openSettings: () => calls.settings++ });
+  const built = buildAvisosWindowsCard({
+    openSettings: () => calls.settings++,
+  });
   return { ...built, calls };
 }
 
 test("as frases do cartão vazio dizem o que fazer", () => {
-  assert.match(cartaoVazio({ enabled: false, access: "unspecified", notices: [] }), /permita em Ajustes/);
-  assert.match(cartaoVazio({ enabled: false, access: "denied", notices: [] }), /negou/);
-  assert.match(cartaoVazio({ enabled: false, access: "allowed", notices: [] }), /desligada/);
-  assert.equal(cartaoVazio({ enabled: true, access: "allowed", notices: [] }), "Nenhum aviso por enquanto.");
+  assert.match(
+    cartaoVazio({ enabled: false, access: "unspecified", notices: [] }),
+    /permita em Ajustes/,
+  );
+  assert.match(
+    cartaoVazio({ enabled: false, access: "denied", notices: [] }),
+    /negou/,
+  );
+  assert.match(
+    cartaoVazio({ enabled: false, access: "allowed", notices: [] }),
+    /desligada/,
+  );
+  assert.equal(
+    cartaoVazio({ enabled: true, access: "allowed", notices: [] }),
+    "Nenhum aviso por enquanto.",
+  );
   assert.equal(podePermitir("unspecified"), true);
   assert.equal(podePermitir("denied"), true);
   assert.equal(podePermitir("allowed"), false);
@@ -74,7 +112,16 @@ test("o cartão lista os avisos, e o 'Copiar código' só copia no clique", asyn
   AvisosWindows.view = {
     enabled: true,
     access: "allowed",
-    notices: [aviso(), aviso({ id: "2:2", appName: "Banco Exemplo", appId: "Banco", title: "Banco Exemplo", body: "Seu código de verificação é 482913. Não compartilhe." })],
+    notices: [
+      aviso(),
+      aviso({
+        id: "2:2",
+        appName: "Banco Exemplo",
+        appId: "Banco",
+        title: "Banco Exemplo",
+        body: "Seu código de verificação é 482913. Não compartilhe.",
+      }),
+    ],
   };
   c.sync();
   assert.match(c.el.textContent, /Avisos do Windows/);
@@ -107,15 +154,25 @@ test("sem permissão, o cartão leva aos Ajustes", () => {
 });
 
 test("um aviso novo acende a pílula com o nome do app, nunca o texto, e aparece uma vez por rajada", async () => {
-  emit("avisos-windows-pill", { kind: "notice", notice: aviso({ body: "texto privado" }) });
+  emit("avisos-windows-pill", {
+    kind: "notice",
+    notice: aviso({ body: "texto privado" }),
+  });
   await flush();
   assert.equal(pill().state, "finished");
   assert.deepEqual(pill().steps, ["Telegram"]);
   assert.equal(pill().pillBadge, "finished");
   assert.equal(host.reveals, 1);
-  emit("avisos-windows-pill", { kind: "notice", notice: aviso({ id: "2:2", title: "Bia" }) });
+  emit("avisos-windows-pill", {
+    kind: "notice",
+    notice: aviso({ id: "2:2", title: "Bia" }),
+  });
   await flush();
-  assert.equal(host.reveals, 1, "a rajada é uma aparição só (intervalo mínimo)");
+  assert.equal(
+    host.reveals,
+    1,
+    "a rajada é uma aparição só (intervalo mínimo)",
+  );
   assert.equal(pill().state, "finished");
 });
 
@@ -123,7 +180,15 @@ test("com a tela bloqueada nada aparece; ao desbloquear sai um resumo só, agrup
   emit("quiet-lock", true);
   emit("avisos-windows-pill", { kind: "notice", notice: aviso({ id: "1:1" }) });
   emit("avisos-windows-pill", { kind: "notice", notice: aviso({ id: "2:2" }) });
-  emit("avisos-windows-pill", { kind: "notice", notice: aviso({ id: "3:3", appName: "Teams", appId: "Teams", title: "Caio" }) });
+  emit("avisos-windows-pill", {
+    kind: "notice",
+    notice: aviso({
+      id: "3:3",
+      appName: "Teams",
+      appId: "Teams",
+      title: "Caio",
+    }),
+  });
   await flush();
   assert.equal(host.reveals, 0, "calada, a ilha não aparece");
   assert.equal(pill().state, "idle");
@@ -131,7 +196,10 @@ test("com a tela bloqueada nada aparece; ao desbloquear sai um resumo só, agrup
   await flush();
   assert.equal(host.reveals, 1);
   assert.equal(AvisosWindows.resumo.total, 3);
-  assert.deepEqual(AvisosWindows.resumo.linhas, ["Teams, Caio", "Telegram, Ana: 2"]);
+  assert.deepEqual(AvisosWindows.resumo.linhas, [
+    "Teams, Caio",
+    "Telegram, Ana: 2",
+  ]);
   assert.deepEqual(pill().steps, ["Enquanto você estava fora: 3 avisos"]);
   const c = card();
   c.sync();

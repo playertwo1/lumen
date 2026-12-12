@@ -70,12 +70,22 @@ export function safeGithubUrl(url: string | null | undefined): string | null {
   } catch {
     return null;
   }
-  const ok = parsed.protocol === "https:" && parsed.hostname === "github.com" && !parsed.username && !parsed.password && !parsed.port;
+  const ok =
+    parsed.protocol === "https:" &&
+    parsed.hostname === "github.com" &&
+    !parsed.username &&
+    !parsed.password &&
+    !parsed.port;
   return ok ? parsed.href : null;
 }
 
 function stamp(value: Date): string {
-  return value.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return value.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function when(iso: string): string {
@@ -90,8 +100,10 @@ function sourceLabel(source: string): string {
 function conclusion(run: CiRun): { tone: Tone; label: string } {
   if (run.conclusion === "success") return { tone: "ok", label: "Passou" };
   if (run.conclusion === "failure") {
-    if (run.failureKind === "runner_unavailable") return { tone: "warn", label: "Indisponível: runner fora do ar" };
-    if (run.failureKind === "code") return { tone: "bad", label: "Falhou: erro de código" };
+    if (run.failureKind === "runner_unavailable")
+      return { tone: "warn", label: "Indisponível: runner fora do ar" };
+    if (run.failureKind === "code")
+      return { tone: "bad", label: "Falhou: erro de código" };
     return { tone: "bad", label: "Falhou" };
   }
   return { tone: "neutral", label: "Sem conclusão" };
@@ -100,17 +112,41 @@ function conclusion(run: CiRun): { tone: Tone; label: string } {
 /**
  * O cartão de CI a partir do que o Rust leu. `undefined` = ainda carregando; `null` = a leitura falhou.
  */
-export function projectCiCard(snapshot: CiSnapshot | null | undefined, nowMs: number): CiCardView {
+export function projectCiCard(
+  snapshot: CiSnapshot | null | undefined,
+  nowMs: number,
+): CiCardView {
   if (snapshot === undefined) {
-    return { state: "loading", message: "Carregando as execuções de CI…", sourceLabel: "", fetchedLabel: "", rows: [] };
+    return {
+      state: "loading",
+      message: "Carregando as execuções de CI…",
+      sourceLabel: "",
+      fetchedLabel: "",
+      rows: [],
+    };
   }
   if (snapshot === null) {
-    return { state: "failed", message: "Não foi possível ler as execuções de CI.", sourceLabel: "", fetchedLabel: "", rows: [] };
+    return {
+      state: "failed",
+      message: "Não foi possível ler as execuções de CI.",
+      sourceLabel: "",
+      fetchedLabel: "",
+      rows: [],
+    };
   }
-  const base = { sourceLabel: sourceLabel(snapshot.source), fetchedLabel: stamp(new Date(snapshot.fetchedAtMs)) };
-  if (snapshot.error) return { ...base, state: "failed", message: snapshot.error, rows: [] };
+  const base = {
+    sourceLabel: sourceLabel(snapshot.source),
+    fetchedLabel: stamp(new Date(snapshot.fetchedAtMs)),
+  };
+  if (snapshot.error)
+    return { ...base, state: "failed", message: snapshot.error, rows: [] };
   if (snapshot.runs.length === 0) {
-    return { ...base, state: "empty", message: "Nenhuma execução de CI para mostrar.", rows: [] };
+    return {
+      ...base,
+      state: "empty",
+      message: "Nenhuma execução de CI para mostrar.",
+      rows: [],
+    };
   }
   const rows: CiRunRow[] = snapshot.runs.map((run) => ({
     id: run.id,
@@ -127,7 +163,9 @@ export function projectCiCard(snapshot: CiSnapshot | null | undefined, nowMs: nu
   return {
     ...base,
     state: stale ? "stale" : "ready",
-    message: stale ? "Leitura desatualizada: atualize para ver o estado de agora." : "",
+    message: stale
+      ? "Leitura desatualizada: atualize para ver o estado de agora."
+      : "",
     rows,
   };
 }
@@ -135,8 +173,15 @@ export function projectCiCard(snapshot: CiSnapshot | null | undefined, nowMs: nu
 // ── Cartão de ação simulada ──
 
 export type ActionCardState =
-  | "proposed" | "awaiting" | "allowed" | "denied" | "expired"
-  | "executing" | "confirmed" | "failed" | "indeterminate";
+  | "proposed"
+  | "awaiting"
+  | "allowed"
+  | "denied"
+  | "expired"
+  | "executing"
+  | "confirmed"
+  | "failed"
+  | "indeterminate";
 
 export interface ActionReceipt {
   outcome: ActionCardState;
@@ -189,9 +234,18 @@ const STATE_LABELS: Record<ActionCardState, { label: string; tone: Tone }> = {
 };
 
 /** O que a página mostra do cartão e o que deixa clicar. O selo Simulação vale antes e depois da decisão. */
-export function projectActionCard(card: ActionCard, nowMs: number): ActionCardView {
-  const shown = STATE_LABELS[card.state] ?? { label: card.state, tone: "neutral" as Tone };
-  const canDecide = card.state === "awaiting" && !!card.decisionToken && nowMs < card.deadlineMs;
+export function projectActionCard(
+  card: ActionCard,
+  nowMs: number,
+): ActionCardView {
+  const shown = STATE_LABELS[card.state] ?? {
+    label: card.state,
+    tone: "neutral" as Tone,
+  };
+  const canDecide =
+    card.state === "awaiting" &&
+    !!card.decisionToken &&
+    nowMs < card.deadlineMs;
   return {
     badge: "Simulação",
     toolLabel: card.toolLabel,
@@ -202,10 +256,17 @@ export function projectActionCard(card: ActionCard, nowMs: number): ActionCardVi
     expiresLabel: `Expira às ${new Date(card.deadlineMs).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`,
     canDecide,
     buttons: canDecide
-      ? [{ id: "allow", label: "Permitir uma vez" }, { id: "deny", label: "Negar" }]
+      ? [
+          { id: "allow", label: "Permitir uma vez" },
+          { id: "deny", label: "Negar" },
+        ]
       : [],
     receipt: card.receipt
-      ? { message: card.receipt.message, verification: card.receipt.verification, atLabel: stamp(new Date(card.receipt.atMs)) }
+      ? {
+          message: card.receipt.message,
+          verification: card.receipt.verification,
+          atLabel: stamp(new Date(card.receipt.atMs)),
+        }
       : null,
   };
 }
@@ -223,7 +284,8 @@ export const ActionCardsBridge = {
     return r.ok && r.value === true;
   },
   ci: () => ask<CiSnapshot>("action_cards_ci"),
-  propose: (scenario: DemoScenario) => ask<ActionCard>("action_cards_demo_propose", { scenario }),
+  propose: (scenario: DemoScenario) =>
+    ask<ActionCard>("action_cards_demo_propose", { scenario }),
   get: async (cardId: string): Promise<ActionCard | null> => {
     const r = await ask<ActionCard | null>("action_cards_get", { cardId });
     return r.ok ? r.value : null;
@@ -237,6 +299,8 @@ export const ActionCardsBridge = {
     }),
   openLink: (url: string) => {
     const safe = safeGithubUrl(url);
-    return safe ? ask<void>("action_cards_open_link", { url: safe }) : Promise.resolve({ ok: false, error: "Link não permitido." } as const);
+    return safe
+      ? ask<void>("action_cards_open_link", { url: safe })
+      : Promise.resolve({ ok: false, error: "Link não permitido." } as const);
   },
 };

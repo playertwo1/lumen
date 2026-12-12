@@ -3,32 +3,64 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FilaAtencao, grupoLinha, resumoTitulo, silencioDe } from "../src/core/atencao.ts";
+import {
+  FilaAtencao,
+  grupoLinha,
+  resumoTitulo,
+  silencioDe,
+} from "../src/core/atencao.ts";
 
-const item = (fonte, app, conversa, quando, carga = quando) => ({ fonte, app, conversa, quando, carga });
+const item = (fonte, app, conversa, quando, carga = quando) => ({
+  fonte,
+  app,
+  conversa,
+  quando,
+  carga,
+});
 
 test("o estado do Windows vira o motivo do silêncio, e a tela bloqueada vem primeiro", () => {
   assert.equal(silencioDe(null), null);
   assert.equal(silencioDe({ locked: false, busy: null }), null);
   assert.equal(silencioDe({ locked: true, busy: "tela-cheia" }), "bloqueada");
-  assert.equal(silencioDe({ locked: false, busy: "apresentacao" }), "apresentacao");
-  assert.equal(silencioDe({ locked: false, busy: "nao-perturbe" }), "nao-perturbe");
+  assert.equal(
+    silencioDe({ locked: false, busy: "apresentacao" }),
+    "apresentacao",
+  );
+  assert.equal(
+    silencioDe({ locked: false, busy: "nao-perturbe" }),
+    "nao-perturbe",
+  );
   assert.equal(silencioDe({ locked: false, busy: "tela-cheia" }), "tela-cheia");
 });
 
 test("livre, o primeiro aviso aparece e os seguintes dentro do intervalo são absorvidos", () => {
   const fila = new FilaAtencao(4000);
-  assert.equal(fila.oferecer(item("windows", "Telegram", "Ana", 0), null, 0), "mostrar");
-  assert.equal(fila.oferecer(item("windows", "Telegram", "Ana", 1000), null, 1000), "absorvido");
-  assert.equal(fila.oferecer(item("whatsapp", "WhatsApp", "Bia", 3999), null, 3999), "absorvido");
-  assert.equal(fila.oferecer(item("windows", "Teams", "Dia", 4000), null, 4000), "mostrar");
+  assert.equal(
+    fila.oferecer(item("windows", "Telegram", "Ana", 0), null, 0),
+    "mostrar",
+  );
+  assert.equal(
+    fila.oferecer(item("windows", "Telegram", "Ana", 1000), null, 1000),
+    "absorvido",
+  );
+  assert.equal(
+    fila.oferecer(item("whatsapp", "WhatsApp", "Bia", 3999), null, 3999),
+    "absorvido",
+  );
+  assert.equal(
+    fila.oferecer(item("windows", "Teams", "Dia", 4000), null, 4000),
+    "mostrar",
+  );
   assert.equal(fila.total, 0, "o que aparece ou é absorvido não fica na fila");
 });
 
 test("calada, a ilha não aparece: tudo espera na fila", () => {
   const fila = new FilaAtencao(4000);
   for (let i = 0; i < 3; i++) {
-    assert.equal(fila.oferecer(item("windows", "Telegram", "Ana", i), "bloqueada", i), "fila");
+    assert.equal(
+      fila.oferecer(item("windows", "Telegram", "Ana", i), "bloqueada", i),
+      "fila",
+    );
   }
   assert.equal(fila.total, 3);
   assert.equal(fila.vazia, false);
@@ -46,9 +78,17 @@ test("ao voltar, avisos da mesma conversa se juntam e sai um resumo só", () => 
   assert.equal(resumo.total, 5);
   assert.deepEqual(
     resumo.grupos.map((g) => [g.app, g.conversa, g.total]),
-    [["E-mail", "Banco", 1], ["Telegram", "Caio", 1], ["Telegram", "Ana", 2], ["WhatsApp", "Bia", 1]],
+    [
+      ["E-mail", "Banco", 1],
+      ["Telegram", "Caio", 1],
+      ["Telegram", "Ana", 2],
+      ["WhatsApp", "Bia", 1],
+    ],
   );
-  assert.deepEqual(resumo.ultimos.map((i) => i.carga), ["b1", "a2", "c1", "m1"]);
+  assert.deepEqual(
+    resumo.ultimos.map((i) => i.carga),
+    ["b1", "a2", "c1", "m1"],
+  );
   assert.equal(fila.vazia, true);
   assert.equal(fila.liberar(101), null, "a fila só se libera uma vez");
 });
@@ -57,16 +97,26 @@ test("depois do resumo vale o intervalo: o aviso seguinte não aparece de novo n
   const fila = new FilaAtencao(4000);
   fila.oferecer(item("windows", "Telegram", "Ana", 0), "bloqueada", 0);
   fila.liberar(1000);
-  assert.equal(fila.oferecer(item("windows", "Telegram", "Ana", 1500), null, 1500), "absorvido");
-  assert.equal(fila.oferecer(item("windows", "Telegram", "Ana", 5000), null, 5000), "mostrar");
+  assert.equal(
+    fila.oferecer(item("windows", "Telegram", "Ana", 1500), null, 1500),
+    "absorvido",
+  );
+  assert.equal(
+    fila.oferecer(item("windows", "Telegram", "Ana", 5000), null, 5000),
+    "mostrar",
+  );
 });
 
 test("a fila tem teto: o mais antigo cai", () => {
   const fila = new FilaAtencao(4000, 3);
-  for (let i = 0; i < 5; i++) fila.oferecer(item("windows", "App", `c${i}`, i, i), "tela-cheia", i);
+  for (let i = 0; i < 5; i++)
+    fila.oferecer(item("windows", "App", `c${i}`, i, i), "tela-cheia", i);
   const resumo = fila.liberar(10);
   assert.equal(resumo.total, 3);
-  assert.deepEqual(resumo.ultimos.map((i) => i.carga), [2, 3, 4]);
+  assert.deepEqual(
+    resumo.ultimos.map((i) => i.carga),
+    [2, 3, 4],
+  );
 });
 
 test("limpar descarta a fila", () => {
@@ -79,6 +129,24 @@ test("limpar descarta a fila", () => {
 test("as frases do resumo", () => {
   assert.equal(resumoTitulo(1), "Enquanto você estava fora: 1 aviso");
   assert.equal(resumoTitulo(7), "Enquanto você estava fora: 7 avisos");
-  assert.equal(grupoLinha({ fonte: "windows", app: "Telegram", conversa: "Ana", total: 3, ultimo: 0 }), "Telegram, Ana: 3");
-  assert.equal(grupoLinha({ fonte: "whatsapp", app: "WhatsApp", conversa: "WhatsApp", total: 1, ultimo: 0 }), "WhatsApp");
+  assert.equal(
+    grupoLinha({
+      fonte: "windows",
+      app: "Telegram",
+      conversa: "Ana",
+      total: 3,
+      ultimo: 0,
+    }),
+    "Telegram, Ana: 3",
+  );
+  assert.equal(
+    grupoLinha({
+      fonte: "whatsapp",
+      app: "WhatsApp",
+      conversa: "WhatsApp",
+      total: 1,
+      ultimo: 0,
+    }),
+    "WhatsApp",
+  );
 });

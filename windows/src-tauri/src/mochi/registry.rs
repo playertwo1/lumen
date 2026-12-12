@@ -16,7 +16,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::permissions::{PermissionDecision, PermitToken};
+#[cfg(test)]
+use super::permissions::PermissionDecision;
+use super::permissions::PermitToken;
 
 /// Nível de risco da ferramenta, usado para decidir a exigência de clique na camada de permissões.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -63,7 +65,10 @@ impl fmt::Display for ToolError {
             Self::Timeout => write!(f, "Tempo limite esgotado ao executar a ferramenta."),
             Self::Cancelled => write!(f, "Execução da ferramenta cancelada."),
             Self::Paused => {
-                write!(f, "O assistente está em pausa; nenhuma ferramenta pode ser executada.")
+                write!(
+                    f,
+                    "O assistente está em pausa; nenhuma ferramenta pode ser executada."
+                )
             }
             Self::PermissionDenied(reason) => {
                 write!(f, "Permissão negada para executar a ferramenta: {reason}.")
@@ -118,7 +123,9 @@ impl ToolContext {
 #[derive(Debug, Clone)]
 pub struct ExecutionContext {
     pub cancel_rx: tokio::sync::watch::Receiver<bool>,
+    #[cfg(test)]
     permit_tool_id: String,
+    #[cfg(test)]
     permit_decision: PermissionDecision,
     _private: (),
 }
@@ -139,7 +146,9 @@ impl ExecutionContext {
         }
         Ok(Self {
             cancel_rx,
+            #[cfg(test)]
             permit_tool_id: permit.tool_id().to_string(),
+            #[cfg(test)]
             permit_decision: permit.decision(),
             _private: (),
         })
@@ -151,11 +160,13 @@ impl ExecutionContext {
     }
 
     /// Identificador da ferramenta autorizada pelo `PermitToken`.
+    #[cfg(test)]
     pub fn permit_tool_id(&self) -> &str {
         &self.permit_tool_id
     }
 
     /// Decisão registrada que originou o `PermitToken`.
+    #[cfg(test)]
     pub fn permit_decision(&self) -> PermissionDecision {
         self.permit_decision
     }
@@ -296,6 +307,7 @@ impl ToolRegistry {
     }
 
     /// Desabilita uma ferramenta sem removê-la do registro.
+    #[cfg(test)]
     pub fn disable(&mut self, id: &str) -> bool {
         self.enabled.remove(id)
     }
@@ -308,6 +320,7 @@ impl ToolRegistry {
     }
 
     /// Indica se uma ferramenta existe e está explicitamente habilitada.
+    #[cfg(test)]
     pub fn is_enabled(&self, id: &str) -> bool {
         self.tools.contains_key(id) && self.enabled.contains(id)
     }
@@ -479,7 +492,10 @@ fn validate_enum_constraint(
             "schema inválido em '{path}': 'enum' não pode ser vazio"
         )));
     }
-    if choices.iter().any(|candidate| json_values_equal(candidate, input)) {
+    if choices
+        .iter()
+        .any(|candidate| json_values_equal(candidate, input))
+    {
         Ok(())
     } else {
         Err(ToolError::InvalidInput(format!(
@@ -851,7 +867,14 @@ mod tests {
 
         // Sem capacidades, só o ping e o bloqueio de tela (que depende só do Windows) aparecem.
         let ids: Vec<&str> = listed.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, if cfg!(windows) { vec!["bloquear_tela", "ping"] } else { vec!["ping"] });
+        assert_eq!(
+            ids,
+            if cfg!(windows) {
+                vec!["bloquear_tela", "ping"]
+            } else {
+                vec!["ping"]
+            }
+        );
         let ping = listed.iter().find(|t| t.id == "ping").unwrap();
         assert_eq!(ping.risk, RiskLevel::Low);
         assert!(registry.get_if_available("ping", &ctx).is_ok());
@@ -892,8 +915,15 @@ mod tests {
 
         let missing_ctx = ToolContext::new();
         let listed = registry.list_available(&missing_ctx);
-        let esperado_sem_capacidade = if cfg!(windows) { vec!["bloquear_tela", "ping"] } else { vec!["ping"] };
-        assert_eq!(listed.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), esperado_sem_capacidade);
+        let esperado_sem_capacidade = if cfg!(windows) {
+            vec!["bloquear_tela", "ping"]
+        } else {
+            vec!["ping"]
+        };
+        assert_eq!(
+            listed.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            esperado_sem_capacidade
+        );
         assert_eq!(
             registry
                 .get_if_available("unavailable_probe", &missing_ctx)
@@ -1011,19 +1041,31 @@ mod tests {
             Err(ToolError::InvalidInput(_))
         ));
         assert!(matches!(
-            validate_schema(&omitted_additional, &json!({ "action": "pause", "count": 1 })),
+            validate_schema(
+                &omitted_additional,
+                &json!({ "action": "pause", "count": 1 })
+            ),
             Err(ToolError::InvalidInput(_))
         ));
         assert!(matches!(
-            validate_schema(&omitted_additional, &json!({ "action": "start", "count": 2.5 })),
+            validate_schema(
+                &omitted_additional,
+                &json!({ "action": "start", "count": 2.5 })
+            ),
             Err(ToolError::InvalidInput(_))
         ));
         assert!(matches!(
-            validate_schema(&omitted_additional, &json!({ "action": "start", "count": 0 })),
+            validate_schema(
+                &omitted_additional,
+                &json!({ "action": "start", "count": 0 })
+            ),
             Err(ToolError::InvalidInput(_))
         ));
         assert!(matches!(
-            validate_schema(&omitted_additional, &json!({ "action": "start", "count": 11 })),
+            validate_schema(
+                &omitted_additional,
+                &json!({ "action": "start", "count": 11 })
+            ),
             Err(ToolError::InvalidInput(_))
         ));
         assert!(matches!(

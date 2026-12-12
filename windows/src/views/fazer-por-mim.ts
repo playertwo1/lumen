@@ -5,7 +5,11 @@
 // cartão de aprovação. Sem timer: lê ao escolher "No PC" ou "Na web" e no botão "Atualizar".
 
 import { clear, h } from "./dom";
-import { ComputadorBridge, nomeDeApp, type ComputadorConfig } from "../core/computador";
+import {
+  ComputadorBridge,
+  nomeDeApp,
+  type ComputadorConfig,
+} from "../core/computador";
 import { WebBridge, dominioDe, type WebConfig } from "../core/navegacaoweb";
 import { Bridge } from "../core/bridge";
 
@@ -29,24 +33,39 @@ export type Situacao =
   | { tipo: "pronto"; alvo: string };
 
 /** O que falta para o destino digitado valer: ligar a chave, autorizar o app ou site, ou nada. */
-export function situacao(modo: Modo, destino: Destino, digitado: string): Situacao {
+export function situacao(
+  modo: Modo,
+  destino: Destino,
+  digitado: string,
+): Situacao {
   if (!destino.ligado) return { tipo: "ligar" };
-  if (modo === "pc" && destino.todos && !digitado.trim()) return { tipo: "pronto", alvo: QUALQUER_APP };
+  if (modo === "pc" && destino.todos && !digitado.trim())
+    return { tipo: "pronto", alvo: QUALQUER_APP };
   if (!digitado.trim()) return { tipo: "sem-destino" };
   if (modo === "pc") {
     const nome = nomeDeApp(digitado);
     if (!nome) return { tipo: "invalido" };
-    const na = destino.lista.find((a) => a.toLowerCase() === nome.toLowerCase());
+    const na = destino.lista.find(
+      (a) => a.toLowerCase() === nome.toLowerCase(),
+    );
     if (na) return { tipo: "pronto", alvo: na };
-    return destino.todos ? { tipo: "pronto", alvo: nome } : { tipo: "autorizar", alvo: nome };
+    return destino.todos
+      ? { tipo: "pronto", alvo: nome }
+      : { tipo: "autorizar", alvo: nome };
   }
   const dominio = dominioDe(digitado);
   if (!dominio) return { tipo: "invalido" };
-  return destino.lista.includes(dominio) ? { tipo: "pronto", alvo: dominio } : { tipo: "autorizar", alvo: dominio };
+  return destino.lista.includes(dominio)
+    ? { tipo: "pronto", alvo: dominio }
+    : { tipo: "autorizar", alvo: dominio };
 }
 
 /** A mensagem que vai ao chat: destino e tarefa explícitos e a ferramenta certa. `null` sem tarefa. */
-export function montarMensagem(modo: Modo, alvo: string, tarefa: string): string | null {
+export function montarMensagem(
+  modo: Modo,
+  alvo: string,
+  tarefa: string,
+): string | null {
   const limpa = tarefa.replace(/\s+/g, " ").trim();
   if (!limpa || !alvo) return null;
   if (modo === "pc" && alvo === QUALQUER_APP) {
@@ -79,7 +98,9 @@ const TEXTOS = {
   },
 } as const;
 
-type Resposta = { ok: true; value: ComputadorConfig | WebConfig } | { ok: false; error: string };
+type Resposta =
+  | { ok: true; value: ComputadorConfig | WebConfig }
+  | { ok: false; error: string };
 
 export interface FazerPorMim {
   button: HTMLButtonElement;
@@ -96,11 +117,17 @@ export interface FazerPorMimOpts {
 }
 
 export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
-  const button = h("button", {
-    type: "button",
-    class: "mail-toggle fazer-por-mim-btn",
-    title: "Pedir ao Lumen para fazer uma tarefa no PC ou na web. Cada passo espera o seu clique no cartão.",
-  }, h("span", { text: "✦" }), h("span", { text: "Fazer por mim" })) as HTMLButtonElement;
+  const button = h(
+    "button",
+    {
+      type: "button",
+      class: "mail-toggle fazer-por-mim-btn",
+      title:
+        "Pedir ao Lumen para fazer uma tarefa no PC ou na web. Cada passo espera o seu clique no cartão.",
+    },
+    h("span", { text: "✦" }),
+    h("span", { text: "Fazer por mim" }),
+  ) as HTMLButtonElement;
   const panel = h("div", { class: "chat-attach-menu fazer-por-mim-panel" });
   panel.hidden = true;
 
@@ -111,24 +138,41 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
   let alvoDigitado = "";
   let tarefaDigitada = "";
 
-  const alvoInput = h("input", { type: "text", class: "chat-attach-search", spellcheck: "false" }) as HTMLInputElement;
+  const alvoInput = h("input", {
+    type: "text",
+    class: "chat-attach-search",
+    spellcheck: "false",
+  }) as HTMLInputElement;
   const tarefaInput = h("input", {
-    type: "text", class: "chat-attach-search", placeholder: "O que fazer?", "aria-label": "O que fazer?", spellcheck: "false",
+    type: "text",
+    class: "chat-attach-search",
+    placeholder: "O que fazer?",
+    "aria-label": "O que fazer?",
+    spellcheck: "false",
   }) as HTMLInputElement;
   const listaBox = h("div", { class: "fazer-por-mim-lista" });
   const acaoBox = h("div", { class: "fazer-por-mim-acao" });
 
   const item = (texto: string, onClick: () => void) => {
-    const b = h("button", { type: "button", class: "chat-attach-item", text: texto }) as HTMLButtonElement;
+    const b = h("button", {
+      type: "button",
+      class: "chat-attach-item",
+      text: texto,
+    }) as HTMLButtonElement;
     b.addEventListener("click", onClick);
     return b;
   };
-  const nota = (texto: string) => h("div", { class: "chat-attach-group", text: texto });
+  const nota = (texto: string) =>
+    h("div", { class: "chat-attach-group", text: texto });
 
   function escolha() {
     modo = null;
     clear(panel);
-    panel.append(nota("O que o Lumen faz por você?"), item("No PC", () => void escolher("pc")), item("Na web", () => void escolher("web")));
+    panel.append(
+      nota("O que o Lumen faz por você?"),
+      item("No PC", () => void escolher("pc")),
+      item("Na web", () => void escolher("web")),
+    );
     opts.onChange();
   }
 
@@ -138,7 +182,11 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     if (r.ok) {
       const v = r.value as Partial<ComputadorConfig & WebConfig>;
       const lista = m === "pc" ? v.apps : v.dominios;
-      destino = { ligado: v.ligado === true, lista: Array.isArray(lista) ? lista : [], todos: m === "pc" && v.todosApps === true };
+      destino = {
+        ligado: v.ligado === true,
+        lista: Array.isArray(lista) ? lista : [],
+        todos: m === "pc" && v.todosApps === true,
+      };
       aviso = "";
     } else {
       aviso = r.error;
@@ -160,7 +208,10 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
   }
 
   async function reler(m: Modo) {
-    aplicar(m, await (m === "pc" ? ComputadorBridge.estado() : WebBridge.estado()));
+    aplicar(
+      m,
+      await (m === "pc" ? ComputadorBridge.estado() : WebBridge.estado()),
+    );
   }
 
   function drawDestino() {
@@ -180,16 +231,21 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
       opts.onChange();
       return;
     }
-    if (aviso) panel.append(h("div", { class: "chat-attach-group", role: "alert", text: aviso }));
+    if (aviso)
+      panel.append(
+        h("div", { class: "chat-attach-group", role: "alert", text: aviso }),
+      );
     clear(listaBox);
     listaBox.append(nota(tx.lista));
     if (destino.lista.length === 0) listaBox.append(nota(tx.vazia));
     for (const nome of destino.lista) {
-      listaBox.append(item(nome, () => {
-        alvoDigitado = nome;
-        alvoInput.value = nome;
-        drawAcao();
-      }));
+      listaBox.append(
+        item(nome, () => {
+          alvoDigitado = nome;
+          alvoInput.value = nome;
+          drawAcao();
+        }),
+      );
     }
     panel.append(listaBox, alvoInput, tarefaInput, acaoBox);
     drawAcao();
@@ -203,9 +259,14 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     const sit = situacao(m, destino, alvoDigitado);
     const abrirHub = () => void Bridge.openSettingsWindow(tx.pagina);
     if (sit.tipo === "ligar") {
-      acaoBox.append(nota(`"${tx.chave}" está desligada. Ligue no Hub e volte aqui.`), item("Ligar", abrirHub));
+      acaoBox.append(
+        nota(`"${tx.chave}" está desligada. Ligue no Hub e volte aqui.`),
+        item("Ligar", abrirHub),
+      );
     } else if (sit.tipo === "invalido") {
-      acaoBox.append(nota(m === "pc" ? "Nome de app inválido." : "Domínio inválido."));
+      acaoBox.append(
+        nota(m === "pc" ? "Nome de app inválido." : "Domínio inválido."),
+      );
     } else if (sit.tipo === "autorizar") {
       acaoBox.append(
         nota(`${sit.alvo} ainda não está na lista.`),
@@ -213,8 +274,15 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
         nota(`Adicione ${sit.alvo} na lista e volte aqui.`),
       );
     }
-    const msg = sit.tipo === "pronto" ? montarMensagem(m, sit.alvo, tarefaDigitada) : null;
-    const fazer = h("button", { type: "button", class: "chat-attach-item fazer-por-mim-fazer", text: "Fazer" }) as HTMLButtonElement;
+    const msg =
+      sit.tipo === "pronto"
+        ? montarMensagem(m, sit.alvo, tarefaDigitada)
+        : null;
+    const fazer = h("button", {
+      type: "button",
+      class: "chat-attach-item fazer-por-mim-fazer",
+      text: "Fazer",
+    }) as HTMLButtonElement;
     fazer.disabled = msg === null;
     fazer.addEventListener("click", () => {
       if (msg === null) return;
@@ -232,8 +300,14 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     opts.onChange();
   }
 
-  alvoInput.addEventListener("input", () => { alvoDigitado = alvoInput.value; drawAcao(); });
-  tarefaInput.addEventListener("input", () => { tarefaDigitada = tarefaInput.value; drawAcao(); });
+  alvoInput.addEventListener("input", () => {
+    alvoDigitado = alvoInput.value;
+    drawAcao();
+  });
+  tarefaInput.addEventListener("input", () => {
+    tarefaDigitada = tarefaInput.value;
+    drawAcao();
+  });
   for (const campo of [alvoInput, tarefaInput]) {
     campo.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Escape") {

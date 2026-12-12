@@ -19,13 +19,18 @@ export const settle = () => new Promise((resolve) => setImmediate(resolve));
 export async function waitFor(condition, timeout = 3000) {
   const start = Date.now();
   while (!condition()) {
-    if (Date.now() - start > timeout) throw new Error(`waitFor timed out: ${condition}`);
+    if (Date.now() - start > timeout)
+      throw new Error(`waitFor timed out: ${condition}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
 
 /** The context a hub page gets, over the fake DOM's `root`. */
-export const makeCtxFor = (root) => () => ({ hero: () => root(), status: {}, navigate() {} });
+export const makeCtxFor = (root) => () => ({
+  hero: () => root(),
+  status: {},
+  navigate() {},
+});
 
 /**
  * The fake DOM with a canvas whose context is absent (the mascot draws nothing).

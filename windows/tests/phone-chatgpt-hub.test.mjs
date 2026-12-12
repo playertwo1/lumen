@@ -39,14 +39,19 @@ let answers;
 const plainInvoke = internals.invoke;
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
+  if (cmd in answers)
+    return typeof answers[cmd] === "function"
+      ? answers[cmd](args)
+      : answers[cmd];
   return result;
 };
 
-
 function makeToggle(on, onChange) {
   let state = on;
-  const btn = h("button", { class: on ? "switch on" : "switch", "aria-pressed": String(on) });
+  const btn = h("button", {
+    class: on ? "switch on" : "switch",
+    "aria-pressed": String(on),
+  });
   btn.addEventListener("click", () => {
     state = !state;
     btn.classList.toggle("on", state);
@@ -72,7 +77,13 @@ test("phoneSection renders live status pill, balanced workbench and full-width s
     error: null,
     relayState: "linked",
   };
-  answers.phone_relay_status = { shown: true, enabled: true, url: "wss://relay.exemplo.workers.dev", hasAccess: true, state: "linked" };
+  answers.phone_relay_status = {
+    shown: true,
+    enabled: true,
+    url: "wss://relay.exemplo.workers.dev",
+    hasAccess: true,
+    state: "linked",
+  };
   answers.phone_details_status = { enabled: true };
   answers.phone_answers_status = { enabled: true };
   answers.phone_diffs_status = { enabled: false };
@@ -81,7 +92,10 @@ test("phoneSection renders live status pill, balanced workbench and full-width s
   answers.phone_services_status = { services: ["integration_github"] };
   answers.phone_chat_status = { enabled: true, models: [] };
 
-  const root = phoneSection(false, makeToggle, { ...DEFAULT_SETTINGS, chatProvider: "chatgpt" });
+  const root = phoneSection(false, makeToggle, {
+    ...DEFAULT_SETTINGS,
+    chatProvider: "chatgpt",
+  });
   await flush();
   await flush();
 
@@ -90,22 +104,39 @@ test("phoneSection renders live status pill, balanced workbench and full-width s
   assert.equal(livePill.textContent, "Conectado · 192.168.1.42:8443");
   assert.ok(livePill.classList.contains("ok"));
 
-  const masterSwitch = root.querySelector(".phone-master-switch").querySelector(".switch");
+  const masterSwitch = root
+    .querySelector(".phone-master-switch")
+    .querySelector(".switch");
   assert.ok(masterSwitch.classList.contains("on"));
 
   assert.ok(root.querySelector(".phone-workbench"));
   assert.ok(root.querySelector(".phone-extras-grid"));
   assert.ok(root.querySelector(".phone-relay-state"));
-  const checkedChips = root.find(".phone-service-chip").filter((chip) => chip.classList.contains("checked"));
+  const checkedChips = root
+    .find(".phone-service-chip")
+    .filter((chip) => chip.classList.contains("checked"));
   assert.equal(checkedChips.length, 1);
   assert.equal(checkedChips[0].textContent, "GitHub");
 });
 
 test("phoneSection toggles service chip and updates Bridge.phoneServicesSet", async () => {
   answers.phone_link_status = {
-    enabled: true, running: true, port: 8443, host: "192.168.1.42", name: "Desktop", clients: 0, error: null, relayState: "off",
+    enabled: true,
+    running: true,
+    port: 8443,
+    host: "192.168.1.42",
+    name: "Desktop",
+    clients: 0,
+    error: null,
+    relayState: "off",
   };
-  answers.phone_relay_status = { shown: false, enabled: false, url: "", hasAccess: false, state: "off" };
+  answers.phone_relay_status = {
+    shown: false,
+    enabled: false,
+    url: "",
+    hasAccess: false,
+    state: "off",
+  };
   answers.phone_details_status = { enabled: false };
   answers.phone_answers_status = { enabled: false };
   answers.phone_diffs_status = { enabled: false };
@@ -130,7 +161,9 @@ test("phoneSection toggles service chip and updates Bridge.phoneServicesSet", as
   await flush();
 
   assert.equal(sent("phone_services_set").length, 1);
-  assert.deepEqual(sent("phone_services_set")[0].services, ["integration_stripe"]);
+  assert.deepEqual(sent("phone_services_set")[0].services, [
+    "integration_stripe",
+  ]);
   assert.ok(firstChip.classList.contains("checked"));
 });
 
@@ -142,28 +175,49 @@ test("chatGptAccountSection handles disconnected, active switching, activation a
   const initialStatus = {
     activeProfileId: "p-1",
     accounts: [
-      { profileId: "p-1", label: "Conta Pessoal (Plus)", connected: true, planEnabled: true, active: true },
-      { profileId: "p-2", label: "Conta Secundária", connected: true, planEnabled: true, active: false },
+      {
+        profileId: "p-1",
+        label: "Conta Pessoal (Plus)",
+        connected: true,
+        planEnabled: true,
+        active: true,
+      },
+      {
+        profileId: "p-2",
+        label: "Conta Secundária",
+        connected: true,
+        planEnabled: true,
+        active: false,
+      },
     ],
   };
 
   answers.chatgpt_status = initialStatus;
   answers.chatgpt_activate = ({ profileId }) => ({
     activeProfileId: profileId,
-    accounts: initialStatus.accounts.map((a) => ({ ...a, active: a.profileId === profileId })),
+    accounts: initialStatus.accounts.map((a) => ({
+      ...a,
+      active: a.profileId === profileId,
+    })),
   });
   answers.chatgpt_sign_out = { localCleared: true, remoteRevoked: true };
 
   const el = chatGptAccountSection(initialStatus, null, {
     settings,
-    save: async () => { savedCount += 1; },
-    onUpdated: () => { updatedCount += 1; },
+    save: async () => {
+      savedCount += 1;
+    },
+    onUpdated: () => {
+      updatedCount += 1;
+    },
   });
 
   const rows = el.find(".chatgpt-account-row");
   assert.equal(rows.length, 2);
 
-  const useInChat = rows[0].find("button").find((b) => b.textContent === "Usar no chat");
+  const useInChat = rows[0]
+    .find("button")
+    .find((b) => b.textContent === "Usar no chat");
   assert.ok(useInChat);
   assert.ok(useInChat.classList.contains("primary"));
   useInChat.fire("click");
@@ -176,7 +230,9 @@ test("chatGptAccountSection handles disconnected, active switching, activation a
   assert.ok(inUseBtn);
   assert.ok(inUseBtn.disabled);
 
-  const activateSecondary = el.find("button").find((b) => b.textContent === "Usar esta conta");
+  const activateSecondary = el
+    .find("button")
+    .find((b) => b.textContent === "Usar esta conta");
   assert.ok(activateSecondary);
   activateSecondary.fire("click");
   await flush();
@@ -187,15 +243,31 @@ test("chatGptAccountSection handles disconnected, active switching, activation a
   signOutBtn.fire("click");
   await flush();
   assert.equal(sent("chatgpt_sign_out").length, 1);
-  assert.equal(el.querySelector(".notice.ok").textContent, "Sessão encerrada e revogada.");
+  assert.equal(
+    el.querySelector(".notice.ok").textContent,
+    "Sessão encerrada e revogada.",
+  );
 });
 
 test("phoneSection places pairingCard full-width above workbench and hub.css enlarges .phone-qr by >=200%", async () => {
   const { readFileSync } = await import("node:fs");
   answers.phone_link_status = {
-    enabled: true, running: true, port: 47821, host: "192.168.18.165", name: "Desktop", clients: 0, error: null, relayState: "off",
+    enabled: true,
+    running: true,
+    port: 47821,
+    host: "192.168.18.165",
+    name: "Desktop",
+    clients: 0,
+    error: null,
+    relayState: "off",
   };
-  answers.phone_relay_status = { shown: true, enabled: true, url: "https://relay.exemplo", hasAccess: true, state: "waiting" };
+  answers.phone_relay_status = {
+    shown: true,
+    enabled: true,
+    url: "https://relay.exemplo",
+    hasAccess: true,
+    state: "waiting",
+  };
   answers.phone_details_status = { enabled: true };
   answers.phone_answers_status = { enabled: true };
   answers.phone_diffs_status = { enabled: false };
@@ -210,17 +282,33 @@ test("phoneSection places pairingCard full-width above workbench and hub.css enl
 
   const detail = root.querySelector(".phone-detail");
   assert.ok(detail);
-  assert.ok(detail.childNodes[0].classList.contains("phone-card"), "pairing card sits full-width above workbench");
-  assert.ok(detail.childNodes[1].classList.contains("phone-workbench"), "workbench follows pairing card");
+  assert.ok(
+    detail.childNodes[0].classList.contains("phone-card"),
+    "pairing card sits full-width above workbench",
+  );
+  assert.ok(
+    detail.childNodes[1].classList.contains("phone-workbench"),
+    "workbench follows pairing card",
+  );
 
-  const showBtn = detail.find("button").find((b) => b.classList.contains("primary"));
+  const showBtn = detail
+    .find("button")
+    .find((b) => b.classList.contains("primary"));
   assert.ok(showBtn);
   showBtn.fire("click");
   await flush();
   assert.equal(sent("phone_link_pairing").length, 1);
 
-  const hubCss = readFileSync(new URL("../src/hub/hub.css", import.meta.url), "utf8");
-  const qrRule = hubCss.match(/\.hub-page\s+#settings-root\s+\.phone-qr\s*\{[^}]*width:\s*min\(100%,\s*(\d+)px\)/);
+  const hubCss = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  const qrRule = hubCss.match(
+    /\.hub-page\s+#settings-root\s+\.phone-qr\s*\{[^}]*width:\s*min\(100%,\s*(\d+)px\)/,
+  );
   assert.ok(qrRule, "hub.css defines responsive enlarged .phone-qr width");
-  assert.ok(Number(qrRule[1]) >= 492, `expected QR width >= 492px (+200% over 164px), got ${qrRule[1]}px`);
+  assert.ok(
+    Number(qrRule[1]) >= 492,
+    `expected QR width >= 492px (+200% over 164px), got ${qrRule[1]}px`,
+  );
 });

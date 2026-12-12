@@ -25,7 +25,11 @@ use tauri::WebviewWindow;
 use autorizacao::Config;
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -40,10 +44,26 @@ pub struct NavegadorView {
 
 pub fn navegador_view(e: adaptador::Estado) -> NavegadorView {
     match e {
-        adaptador::Estado::Pronto(v) => NavegadorView { estado: "pronto", versao: Some(v), aberto: false },
-        adaptador::Estado::Ausente => NavegadorView { estado: "ausente", versao: None, aberto: false },
-        adaptador::Estado::Incompativel(v) => NavegadorView { estado: "incompativel", versao: Some(v), aberto: false },
-        adaptador::Estado::Falhou(_) => NavegadorView { estado: "falhou", versao: None, aberto: false },
+        adaptador::Estado::Pronto(v) => NavegadorView {
+            estado: "pronto",
+            versao: Some(v),
+            aberto: false,
+        },
+        adaptador::Estado::Ausente => NavegadorView {
+            estado: "ausente",
+            versao: None,
+            aberto: false,
+        },
+        adaptador::Estado::Incompativel(v) => NavegadorView {
+            estado: "incompativel",
+            versao: Some(v),
+            aberto: false,
+        },
+        adaptador::Estado::Falhou(_) => NavegadorView {
+            estado: "falhou",
+            versao: None,
+            aberto: false,
+        },
     }
 }
 
@@ -69,7 +89,9 @@ pub fn web_estado(_window: WebviewWindow) -> Result<Config, String> {
 
 fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     static GRAVANDO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = GRAVANDO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = GRAVANDO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = autorizacao::arquivo();
     let mut c = autorizacao::carregar_de(&path);
     f(&mut c);
@@ -97,7 +119,10 @@ pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Conf
 pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, String> {
     so_hub(&window)?;
     tokio::task::spawn_blocking(|| {
-        let mut v = navegador_view(adaptador::diagnostico(&adaptador::LocalizadorReal, &crate::computer_use::adaptador::ProcessoReal));
+        let mut v = navegador_view(adaptador::diagnostico(
+            &adaptador::LocalizadorReal,
+            &crate::computer_use::adaptador::ProcessoReal,
+        ));
         v.aberto = porta_do_dono_responde();
         v
     })
@@ -114,23 +139,49 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-estado-{}-web", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("estado.json");
-        std::fs::write(&path, br#"{"ligado":true,"dominios":["a.test"],"segredo":"x"}"#).unwrap();
+        std::fs::write(
+            &path,
+            br#"{"ligado":true,"dominios":["a.test"],"segredo":"x"}"#,
+        )
+        .unwrap();
         let v = serde_json::to_value(autorizacao::carregar_de(&path)).unwrap();
         let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         chaves.sort();
         assert_eq!(chaves, vec!["dominios".to_string(), "ligado".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
-        let corpo = src.split("pub fn web_estado").nth(1).unwrap().split("fn mudar(").next().unwrap();
+        let corpo = src
+            .split("pub fn web_estado")
+            .nth(1)
+            .unwrap()
+            .split("fn mudar(")
+            .next()
+            .unwrap();
         assert!(!corpo.contains("so_hub") && !corpo.contains("mudar("));
     }
 
     #[test]
     fn o_diagnostico_vira_a_vista_dos_ajustes() {
-        assert_eq!(navegador_view(adaptador::Estado::Ausente), NavegadorView { estado: "ausente", versao: None, aberto: false });
-        assert_eq!(navegador_view(adaptador::Estado::Pronto("0.42.0".into())).estado, "pronto");
-        assert_eq!(navegador_view(adaptador::Estado::Incompativel("1.0.0".into())).estado, "incompativel");
-        assert_eq!(navegador_view(adaptador::Estado::Falhou("x".into())).versao, None);
+        assert_eq!(
+            navegador_view(adaptador::Estado::Ausente),
+            NavegadorView {
+                estado: "ausente",
+                versao: None,
+                aberto: false
+            }
+        );
+        assert_eq!(
+            navegador_view(adaptador::Estado::Pronto("0.42.0".into())).estado,
+            "pronto"
+        );
+        assert_eq!(
+            navegador_view(adaptador::Estado::Incompativel("1.0.0".into())).estado,
+            "incompativel"
+        );
+        assert_eq!(
+            navegador_view(adaptador::Estado::Falhou("x".into())).versao,
+            None
+        );
     }
 
     /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
@@ -139,19 +190,61 @@ mod tests {
     fn a_leitura_nunca_tem_comando_de_acao_nem_de_perfil_do_dono() {
         let fora_dos_testes = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
         let sempre = [
-            "\"eval\"", "\"cookies\"", "\"storage\"", "\"auth\"", "\"state\"", "\"clipboard\"", "\"upload\"", "\"keyboard\"",
-            "\"--headed\"", "\"--auto-connect\"", "\"--profile\"", "\"--state\"", "\"--restore\"", "\"--session-name\"",
-            "\"--allow-file-access\"", "\"--extension\"", "\"--executable-path\"", "\"--args\"", "\"--ignore-https-errors\"",
-            "\"--headers\"", "\"--proxy\"",
+            "\"eval\"",
+            "\"cookies\"",
+            "\"storage\"",
+            "\"auth\"",
+            "\"state\"",
+            "\"clipboard\"",
+            "\"upload\"",
+            "\"keyboard\"",
+            "\"--headed\"",
+            "\"--auto-connect\"",
+            "\"--profile\"",
+            "\"--state\"",
+            "\"--restore\"",
+            "\"--session-name\"",
+            "\"--allow-file-access\"",
+            "\"--extension\"",
+            "\"--executable-path\"",
+            "\"--args\"",
+            "\"--ignore-https-errors\"",
+            "\"--headers\"",
+            "\"--proxy\"",
         ];
-        let acoes = ["\"click\"", "\"dblclick\"", "\"fill\"", "\"press\"", "\"download\"", "\"check\"", "\"select\"", "\"drag\"", "\"batch\""];
-        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
+        let acoes = [
+            "\"click\"",
+            "\"dblclick\"",
+            "\"fill\"",
+            "\"press\"",
+            "\"download\"",
+            "\"check\"",
+            "\"select\"",
+            "\"drag\"",
+            "\"batch\"",
+        ];
+        for src in [
+            include_str!("adaptador.rs"),
+            include_str!("leitura.rs"),
+            include_str!("autorizacao.rs"),
+            include_str!("mod.rs"),
+            include_str!("acao.rs"),
+            include_str!("download.rs"),
+            include_str!("pagina.rs"),
+        ] {
             let src = fora_dos_testes(src);
             for cmd in sempre {
                 assert!(!src.contains(cmd), "{cmd}");
             }
         }
-        for src in [include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
+        for src in [
+            include_str!("leitura.rs"),
+            include_str!("autorizacao.rs"),
+            include_str!("mod.rs"),
+            include_str!("acao.rs"),
+            include_str!("download.rs"),
+            include_str!("pagina.rs"),
+        ] {
             let src = fora_dos_testes(src);
             for cmd in acoes {
                 assert!(!src.contains(cmd), "{cmd}");
@@ -159,7 +252,13 @@ mod tests {
         }
         // O adaptador só tem as ações da M6.4 e M6.5: clicar, preencher (em lote, pela entrada padrão) e baixar.
         let adapt = fora_dos_testes(include_str!("adaptador.rs"));
-        for cmd in ["\"dblclick\"", "\"press\"", "\"check\"", "\"select\"", "\"drag\""] {
+        for cmd in [
+            "\"dblclick\"",
+            "\"press\"",
+            "\"check\"",
+            "\"select\"",
+            "\"drag\"",
+        ] {
             assert!(!adapt.contains(cmd), "{cmd}");
         }
         for cmd in ["\"click\"", "\"download\"", "\"batch\""] {
@@ -172,21 +271,51 @@ mod tests {
     #[test]
     fn nenhum_arquivo_da_web_escreve_no_log_e_so_o_adaptador_tem_a_palavra_cookie() {
         let log = ["log", "::", "line"].concat();
-        for src in [include_str!("adaptador.rs"), include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("mod.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
+        for src in [
+            include_str!("adaptador.rs"),
+            include_str!("leitura.rs"),
+            include_str!("autorizacao.rs"),
+            include_str!("mod.rs"),
+            include_str!("acao.rs"),
+            include_str!("download.rs"),
+            include_str!("pagina.rs"),
+        ] {
             let fora = src.split("#[cfg(test)]").next().unwrap();
             assert!(!fora.contains(&log));
-            assert!(!fora.contains("println!") && !fora.contains("eprintln!") && !fora.contains("dbg!") && !fora.contains("tracing::"));
-            assert!(!fora.contains("get_cookies") && !fora.contains("document.cookie") && !fora.contains("localStorage"));
+            assert!(
+                !fora.contains("println!")
+                    && !fora.contains("eprintln!")
+                    && !fora.contains("dbg!")
+                    && !fora.contains("tracing::")
+            );
+            assert!(
+                !fora.contains("get_cookies")
+                    && !fora.contains("document.cookie")
+                    && !fora.contains("localStorage")
+            );
         }
     }
 
     #[test]
     fn so_o_adaptador_chama_processo_e_o_unico_texto_que_ele_monta_sao_constantes() {
-        let adapt = include_str!("adaptador.rs").split("#[cfg(test)]").next().unwrap();
+        let adapt = include_str!("adaptador.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         // A espera por conteúdo é uma constante: nada do pedido nem da página entra na expressão.
         assert!(adapt.contains("const CONDICAO_CONTEUDO: &str"));
-        for src in [include_str!("leitura.rs"), include_str!("autorizacao.rs"), include_str!("acao.rs"), include_str!("download.rs"), include_str!("pagina.rs")] {
-            assert!(!src.split("#[cfg(test)]").next().unwrap().contains("Command::new"));
+        for src in [
+            include_str!("leitura.rs"),
+            include_str!("autorizacao.rs"),
+            include_str!("acao.rs"),
+            include_str!("download.rs"),
+            include_str!("pagina.rs"),
+        ] {
+            assert!(!src
+                .split("#[cfg(test)]")
+                .next()
+                .unwrap()
+                .contains("Command::new"));
         }
     }
 }

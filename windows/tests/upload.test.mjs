@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 const createElement = document.createElement;
 document.createElement = (tag) => {
   const el = createElement(tag);
@@ -11,7 +14,14 @@ document.createElement = (tag) => {
   return el;
 };
 
-const [{ UploadCanvas }, { State }, { Bridge }, { Sound }, { Island }, { UploadSeq }] = await Promise.all([
+const [
+  { UploadCanvas },
+  { State },
+  { Bridge },
+  { Sound },
+  { Island },
+  { UploadSeq },
+] = await Promise.all([
   import("../src/upload/canvas.ts"),
   import("../src/core/state.ts"),
   import("../src/core/bridge.ts"),
@@ -27,15 +37,24 @@ test("a file dragged onto the closed island keeps its drop sequence through the 
     State.mode = "hidden";
     const island = Object.create(Island.prototype);
     // As the constructor wires it: the closed island going home opens on openingView().
-    island.fsm = { pinned: false, forceHome: () => island.expand(island.openingView()) };
-    island.setMode = (mode) => { State.mode = mode; };
+    island.fsm = {
+      pinned: false,
+      forceHome: () => island.expand(island.openingView()),
+    };
+    island.setMode = (mode) => {
+      State.mode = mode;
+    };
     island.animateGeometry = () => {};
 
     UploadSeq.enterZone(0, 0);
     island.alert("upload");
 
     assert.equal(State.view, "upload");
-    assert.equal(UploadSeq.isActive, true, "the opening must not end the drop sequence");
+    assert.equal(
+      UploadSeq.isActive,
+      true,
+      "the opening must not end the drop sequence",
+    );
   } finally {
     UploadSeq.deactivate();
     State.mode = oldMode;
@@ -50,16 +69,25 @@ test("Windows upload canvas gates file actions until copy completes and opens on
   let resolveDraft;
   State.droppedFileReady = false;
   const canvas = new UploadCanvas({
-    ask: () => { asks++; },
-    cancel: () => { cancels++; },
+    ask: () => {
+      asks++;
+    },
+    cancel: () => {
+      cancels++;
+    },
     draft: () => {
       drafts++;
-      return new Promise((resolve) => { resolveDraft = resolve; });
+      return new Promise((resolve) => {
+        resolveDraft = resolve;
+      });
     },
   });
   const [ask, cancel, email] = canvas.el.find(".upload-hit");
 
-  assert.deepEqual([ask.style.left, cancel.style.left, email.style.left], ["114px", "290px", "418px"]);
+  assert.deepEqual(
+    [ask.style.left, cancel.style.left, email.style.left],
+    ["114px", "290px", "418px"],
+  );
   canvas.draw({ chooseAlpha: 1 }, 0);
   assert.equal(ask.disabled, true);
   assert.equal(email.disabled, true);
@@ -96,14 +124,18 @@ test("an Outlook failure keeps the copied file as the current context", async ()
   const context = { kind: "file", ...file };
   const views = [];
   try {
-    Bridge.mailDraft = async () => { throw new Error("Outlook is not open"); };
+    Bridge.mailDraft = async () => {
+      throw new Error("Outlook is not open");
+    };
     Sound.play = () => {};
     globalThis.setTimeout = () => 0;
     State.droppedFile = file;
     State.droppedFileReady = true;
     State.promptContext = context;
     const island = Object.create(Island.prototype);
-    island.setView = (view) => { views.push(view); };
+    island.setView = (view) => {
+      views.push(view);
+    };
 
     await island.draftDroppedFile();
 

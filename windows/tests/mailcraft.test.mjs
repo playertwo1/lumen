@@ -18,7 +18,10 @@ function findButtons(root, matchText) {
   const found = [];
   const walk = (node) => {
     if (!node) return;
-    if (node.tagName === "BUTTON" && (node.textContent ?? "").includes(matchText)) {
+    if (
+      node.tagName === "BUTTON" &&
+      (node.textContent ?? "").includes(matchText)
+    ) {
       found.push(node);
     }
     for (const child of node.children ?? []) walk(child);
@@ -31,7 +34,8 @@ function collectInputs(root) {
   const inputs = [];
   const walk = (node) => {
     if (!node) return;
-    if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") inputs.push(node);
+    if (node.tagName === "INPUT" || node.tagName === "TEXTAREA")
+      inputs.push(node);
     for (const child of node.children ?? []) walk(child);
   };
   walk(root);
@@ -112,7 +116,11 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
   };
 
   let keyboardOn = false;
-  const card = buildMailCard({ keyboard: (on) => { keyboardOn = on; } });
+  const card = buildMailCard({
+    keyboard: (on) => {
+      keyboardOn = on;
+    },
+  });
   card.sync();
   assert.ok((card.el.textContent ?? "").includes("MailCraft"));
 
@@ -122,7 +130,9 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
   summarizeBtn.fire("click");
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(calls.some((c) => c.cmd === "mail_summarize_inbox"));
-  assert.ok((card.el.textContent ?? "").includes("responder Ana sobre alinhamento"));
+  assert.ok(
+    (card.el.textContent ?? "").includes("responder Ana sobre alinhamento"),
+  );
 
   // Voltar à lista e preparar rascunho sem envio
   findButtons(card.el, "Voltar à lista")[0].fire("click");
@@ -145,7 +155,9 @@ test("card da ilha opera em MailCraft principal, resume inbox e salva rascunho s
   assert.ok(draftCall);
   assert.equal(draftCall.args.to, "ana@exemplo.test");
   assert.equal(draftCall.args.subject, "Re: Alinhamento do projeto");
-  assert.ok(!calls.some((c) => c.cmd.includes("send") || c.cmd === "mail_plan_start"));
+  assert.ok(
+    !calls.some((c) => c.cmd.includes("send") || c.cmd === "mail_plan_start"),
+  );
 });
 
 test("card exibe rótulo secundário quando backend está em outlook", () => {
@@ -183,5 +195,7 @@ test("card mostra erro real do MailCraft quando desconectado", () => {
   };
   const card = buildMailCard({ keyboard: () => {} });
   card.sync();
-  assert.ok((card.el.textContent ?? "").includes("Chave --control 7991 ausente"));
+  assert.ok(
+    (card.el.textContent ?? "").includes("Chave --control 7991 ausente"),
+  );
 });

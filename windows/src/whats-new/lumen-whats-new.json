@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.8.6",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Acessibilidade melhorada" },
+          "detail": { "pt-BR": "Foco visível, avisos falados, controles pelo teclado e diálogos mais acessíveis." }
+        },
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Interface mais ágil" },
+          "detail": { "pt-BR": "Telas carregadas sob demanda, busca do Hub ampliada e atualizações incrementais." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "Outlook e conversas mais robustos" },
+          "detail": { "pt-BR": "Anexos validados, buscas em lote e gravações cifradas em segundo plano." }
+        },
+        {
+          "icon": "shield",
+          "title": { "pt-BR": "Relays e releases verificáveis" },
+          "detail": { "pt-BR": "Autenticação reforçada, hashes SHA-256 e proveniência dos instaladores." }
+        }
+      ]
+    },
+    {
       "version": "0.8.5",
       "items": [
         {

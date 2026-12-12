@@ -67,7 +67,12 @@ pub trait ChatBackend: Send + Sync {
     fn config(&self) -> ChatConfig;
     /// One turn of the phone's conversation. `deltas` receives the answer **so far**
     /// (the whole visible text each time), whenever the provider streams it. Returns the full answer.
-    fn send(&self, model_id: &str, text: String, deltas: mpsc::UnboundedSender<String>) -> BoxFuture<Result<String, ChatFail>>;
+    fn send(
+        &self,
+        model_id: &str,
+        text: String,
+        deltas: mpsc::UnboundedSender<String>,
+    ) -> BoxFuture<Result<String, ChatFail>>;
     /// Forget the phone's conversation.
     fn reset(&self);
 }
@@ -101,7 +106,11 @@ fn fail_code(f: ChatFail) -> &'static str {
 }
 
 fn error_line(id: &str, code: &str) -> Out {
-    Out::Line(json!({ "type": "chatError", "id": id, "reason": code, "message": reason(code) }).to_string().into())
+    Out::Line(
+        json!({ "type": "chatError", "id": id, "reason": code, "message": reason(code) })
+            .to_string()
+            .into(),
+    )
 }
 
 // ── Streaming a growing text as appended pieces ───────────────────────────────
@@ -166,7 +175,11 @@ fn fit(mut v: Value, field: &str) -> Out {
         if line.len() < MAX_LINE - 1024 {
             return Out::Line(line.into());
         }
-        let shorter = cut(v[field].as_str().unwrap_or(""), v[field].as_str().map_or(0, str::len) / 2).to_string();
+        let shorter = cut(
+            v[field].as_str().unwrap_or(""),
+            v[field].as_str().map_or(0, str::len) / 2,
+        )
+        .to_string();
         v[field] = Value::String(shorter);
     }
 }
@@ -209,7 +222,10 @@ impl Drop for Slot {
 
 impl ChatLink {
     pub fn new(backend: Arc<dyn ChatBackend>) -> Arc<ChatLink> {
-        Arc::new(ChatLink { backend, gate: Mutex::new(Gate::default()) })
+        Arc::new(ChatLink {
+            backend,
+            gate: Mutex::new(Gate::default()),
+        })
     }
 
     /// Offered to a phone only while the user's switch is on.
@@ -241,11 +257,18 @@ impl ChatLink {
     fn models_line(&self) -> Out {
         let cfg = self.backend.config();
         let models: Vec<Value> = if cfg.enabled {
-            cfg.allowed.iter().map(|m| json!({ "id": m.id, "provider": m.provider, "label": m.label })).collect()
+            cfg.allowed
+                .iter()
+                .map(|m| json!({ "id": m.id, "provider": m.provider, "label": m.label }))
+                .collect()
         } else {
             Vec::new()
         };
-        Out::Line(json!({ "type": "chatModels", "models": models }).to_string().into())
+        Out::Line(
+            json!({ "type": "chatModels", "models": models })
+                .to_string()
+                .into(),
+        )
     }
 
     /// One chat message from a phone that negotiated the capability. Never blocks; answers are written
@@ -275,7 +298,12 @@ impl ChatLink {
 
     fn send(self: &Arc<Self>, conn: u64, tx: &mpsc::Sender<Out>, msg: &Value, now: u64) {
         // Without a usable id there is nothing to answer to.
-        let Some(id) = msg["id"].as_str().filter(|i| !i.is_empty() && i.len() <= MAX_ID && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) else {
+        let Some(id) = msg["id"].as_str().filter(|i| {
+            !i.is_empty()
+                && i.len() <= MAX_ID
+                && i.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }) else {
             return;
         };
         let refuse = |code: &str| {
@@ -302,7 +330,11 @@ impl ChatLink {
             drop(g);
             return refuse("busy");
         }
-        while g.sends.front().is_some_and(|&t| now.saturating_sub(t) >= RATE_WINDOW_MS) {
+        while g
+            .sends
+            .front()
+            .is_some_and(|&t| now.saturating_sub(t) >= RATE_WINDOW_MS)
+        {
             g.sends.pop_front();
         }
         if g.sends.len() >= MAX_SENDS {
@@ -313,13 +345,27 @@ impl ChatLink {
         g.next_token += 1;
         let token = g.next_token;
 
-        let (link, tx, id_owned, model, text) = (self.clone(), tx.clone(), id.to_string(), model.to_string(), text.to_string());
+        let (link, tx, id_owned, model, text) = (
+            self.clone(),
+            tx.clone(),
+            id.to_string(),
+            model.to_string(),
+            text.to_string(),
+        );
         let task_id = id_owned.clone();
         let join = tokio::spawn(async move {
-            let _slot = Slot { link: link.clone(), token };
+            let _slot = Slot {
+                link: link.clone(),
+                token,
+            };
             answer(&link, &tx, &task_id, &model, text).await;
         });
-        g.running = Some(Run { token, id: id_owned, conn, abort: join.abort_handle() });
+        g.running = Some(Run {
+            token,
+            id: id_owned,
+            conn,
+            abort: join.abort_handle(),
+        });
     }
 }
 
@@ -343,7 +389,9 @@ async fn answer(link: &ChatLink, tx: &mpsc::Sender<Out>, id: &str, model: &str, 
     };
     let result = link.backend.send(model, text, dtx).await;
     // The sender went with the future: the forwarder drains what is queued and ends.
-    let Ok(mut splitter) = forward.await else { return };
+    let Ok(mut splitter) = forward.await else {
+        return;
+    };
     match result {
         Ok(full) => {
             let (pieces, correction) = splitter.finish(&full);
@@ -405,15 +453,37 @@ mod tests {
         let (_, c) = s.finish(&"é".repeat(100_000));
         assert!(c.unwrap().len() <= DONE_TEXT_MAX);
         // control characters double or sextuple in JSON: the line is shortened until it fits
-        let Out::Line(l) = fit(json!({ "type": "chatDone", "id": "a", "text": "\u{1}".repeat(30_000) }), "text") else { panic!() };
+        let Out::Line(l) = fit(
+            json!({ "type": "chatDone", "id": "a", "text": "\u{1}".repeat(30_000) }),
+            "text",
+        ) else {
+            panic!()
+        };
         assert!(l.len() < MAX_LINE);
     }
 
     #[test]
     fn every_reason_has_a_fixed_message_and_none_looks_like_a_key() {
-        for code in ["off", "not_allowed", "busy", "rate", "too_long", "empty", "no_key", "unreachable", "auth", "provider", "canceled", "internal", "whatever"] {
+        for code in [
+            "off",
+            "not_allowed",
+            "busy",
+            "rate",
+            "too_long",
+            "empty",
+            "no_key",
+            "unreachable",
+            "auth",
+            "provider",
+            "canceled",
+            "internal",
+            "whatever",
+        ] {
             let m = reason(code);
-            assert!(!m.is_empty() && !m.contains("sk-") && m.len() < 80, "{code}");
+            assert!(
+                !m.is_empty() && !m.contains("sk-") && m.len() < 80,
+                "{code}"
+            );
         }
     }
 }

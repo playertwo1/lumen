@@ -44,7 +44,10 @@ pub fn gate(payload: &Value, enabled: bool, home: &Path) -> Option<Gate> {
     if payload.get("coucou_account").is_some() {
         return None;
     }
-    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+    let tool = payload
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if tool != "run_command" && !tool.ends_with(":run_command") {
         return None;
     }
@@ -65,11 +68,17 @@ pub fn gate(payload: &Value, enabled: bool, home: &Path) -> Option<Gate> {
     }
     // Coucou gives up 10 s before Antigravity stops waiting for the hook.
     let timeout = pre_tool_timeout(home).filter(|t| *t >= HOOK_TIMEOUT)?;
-    let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if AgyRules::load(home, cwd).verdict(&command) != Verdict::Unknown {
         return None;
     }
-    Some(Gate { command, wait: Duration::from_secs((timeout - 10).min(110)) })
+    Some(Gate {
+        command,
+        wait: Duration::from_secs((timeout - 10).min(110)),
+    })
 }
 
 /// Timeout (seconds) of Coucou's PreToolUse hook in ~/.gemini/config/hooks.json, None if
@@ -83,9 +92,17 @@ pub fn pre_tool_timeout(home: &Path) -> Option<u64> {
         .iter()
         .filter_map(|g| g.get("hooks").and_then(Value::as_array))
         .flatten()
-        .find(|h| h.get("command").and_then(Value::as_str).is_some_and(|c| c.contains("coucou-hook")))
+        .find(|h| {
+            h.get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|c| c.contains("coucou-hook"))
+        })
         // Antigravity's default when no timeout is written is 30 s.
-        .map(|h| h.get("timeout").and_then(Value::as_f64).map_or(30, |t| t.max(0.0) as u64))
+        .map(|h| {
+            h.get("timeout")
+                .and_then(Value::as_f64)
+                .map_or(30, |t| t.max(0.0) as u64)
+        })
 }
 
 // ── Settings → Agents → Antigravity ───────────────────────────────────────────
@@ -101,7 +118,10 @@ pub struct AgyApprovalsStatus {
 
 fn status(enabled: bool) -> AgyApprovalsStatus {
     let ready = pre_tool_timeout(&platform::home_dir()).is_some_and(|t| t >= HOOK_TIMEOUT);
-    AgyApprovalsStatus { enabled, hooks_ready: ready }
+    AgyApprovalsStatus {
+        enabled,
+        hooks_ready: ready,
+    }
 }
 
 #[tauri::command]
@@ -129,7 +149,10 @@ pub fn agy_approvals_set_enabled(
         }
         current.clone()
     };
-    log::line(format!("Antigravity approvals from the island {}", if enabled { "on" } else { "off" }));
+    log::line(format!(
+        "Antigravity approvals from the island {}",
+        if enabled { "on" } else { "off" }
+    ));
     let _ = app.emit("settings-changed", updated);
     Ok(status(enabled))
 }
@@ -143,7 +166,10 @@ mod tests {
         let home = std::env::temp_dir().join(format!(
             "coucou-agy-gate-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let config = home.join(".gemini").join("config");
         std::fs::create_dir_all(&config).unwrap();
@@ -160,8 +186,12 @@ mod tests {
     }
 
     fn hooks(timeout: Option<u64>) -> String {
-        let t = timeout.map(|t| format!(r#","timeout":{t}"#)).unwrap_or_default();
-        format!(r#"{{"coucou":{{"PreToolUse":[{{"matcher":"*","hooks":[{{"type":"command","command":"/x/coucou-hook --agent antigravity PreToolUse"{t}}}]}}]}}}}"#)
+        let t = timeout
+            .map(|t| format!(r#","timeout":{t}"#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"coucou":{{"PreToolUse":[{{"matcher":"*","hooks":[{{"type":"command","command":"/x/coucou-hook --agent antigravity PreToolUse"{t}}}]}}]}}}}"#
+        )
     }
 
     fn run(command: &str) -> Value {
@@ -173,7 +203,13 @@ mod tests {
     fn only_a_command_no_rule_covers_waits_on_the_card() {
         let h = home("cover", Some(&hooks(Some(120))));
         let gate = gate(&run("npm install"), true, &h).expect("card");
-        assert_eq!(gate, Gate { command: "npm install".into(), wait: Duration::from_secs(110) });
+        assert_eq!(
+            gate,
+            Gate {
+                command: "npm install".into(),
+                wait: Duration::from_secs(110)
+            }
+        );
         // Antigravity's own rules decide these.
         assert_eq!(super::gate(&run("ls -la"), true, &h), None);
         assert_eq!(super::gate(&run("rm -rf build"), true, &h), None);
@@ -205,7 +241,11 @@ mod tests {
 
     #[test]
     fn hooks_from_an_older_coucou_never_wait() {
-        for (name, hooks_json) in [("old", Some(hooks(Some(10)))), ("default", Some(hooks(None))), ("none", None)] {
+        for (name, hooks_json) in [
+            ("old", Some(hooks(Some(10)))),
+            ("default", Some(hooks(None))),
+            ("none", None),
+        ] {
             let h = home(name, hooks_json.as_deref());
             assert_eq!(gate(&run("npm install"), true, &h), None, "{name}");
             let _ = std::fs::remove_dir_all(&h);
@@ -215,7 +255,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
         // A longer hook still gives up 10 s before it, and never after 110 s.
         let h = home("long", Some(&hooks(Some(600))));
-        assert_eq!(gate(&run("npm install"), true, &h).unwrap().wait, Duration::from_secs(110));
+        assert_eq!(
+            gate(&run("npm install"), true, &h).unwrap().wait,
+            Duration::from_secs(110)
+        );
         let _ = std::fs::remove_dir_all(&h);
     }
 }

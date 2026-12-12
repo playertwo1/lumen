@@ -1,0 +1,27 @@
+/* WCAG 2.2 SC 2.5.8 Target Size (Minimum): shared 24x24 CSS px pointer hit
+   target primitive. Expands compact controls via a centered ::before
+   pseudo-element so visual layout and existing ::after thumbs/checkmarks stay
+   intact.
+   Note: automated scanners that read only DOM element bounding boxes, and
+   screen magnifier focus rectangles, still see the smaller element box rather
+   than the expanded ::before hit area. */
+
+:root {
+  --target-min: 24px;
+}
+
+.hit-target {
+  position: relative;
+}
+
+.hit-target::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
+}

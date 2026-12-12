@@ -22,6 +22,10 @@ let cb = 0;
     if (typeof a === "function") return (a as any)(args);
     return a ?? null;
   },
-  metadata: { currentWindow: { label: "hub" }, currentWebview: { label: "hub", windowLabel: "hub" } },
+  metadata: {
+    currentWindow: { label: "hub" },
+    currentWebview: { label: "hub", windowLabel: "hub" },
+  },
 };
-(window as any).__emit = (event: string, payload: unknown) => listeners.get(event)?.({ event, id: 0, payload });
+(window as any).__emit = (event: string, payload: unknown) =>
+  listeners.get(event)?.({ event, id: 0, payload });

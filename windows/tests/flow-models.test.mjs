@@ -15,12 +15,19 @@ document.documentElement = { lang: "en" };
 const copied = [];
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
-  value: { clipboard: { writeText: async (text) => { copied.push(text); } } },
+  value: {
+    clipboard: {
+      writeText: async (text) => {
+        copied.push(text);
+      },
+    },
+  },
 });
 
 const { modelsControl } = await import("../src/hub/pages/flowsettings.ts");
 
-const DIAGNOSTIC = "Coucou 0.8.0 · Windows 11 · download do Parakeet: conexão recusada (sem URL, sem caminho do usuário).";
+const DIAGNOSTIC =
+  "Coucou 0.8.0 · Windows 11 · download do Parakeet: conexão recusada (sem URL, sem caminho do usuário).";
 
 /** The control, mounted and listening for "speech-models" as on the page. */
 async function mount(t, { models, diagnostic = null } = {}) {
@@ -43,12 +50,18 @@ async function mount(t, { models, diagnostic = null } = {}) {
   return { el, ctx };
 }
 
-const button = (el, text) => el.find("button").find((b) => b.textContent === text) ?? null;
+const button = (el, text) =>
+  el.find("button").find((b) => b.textContent === text) ?? null;
 
 test("the cancel button shows only while a download runs and calls flow_models_cancel", async (t) => {
-  const { el } = await mount(t, { models: { parakeet: { state: "missing" }, downloadMb: 600 } });
+  const { el } = await mount(t, {
+    models: { parakeet: { state: "missing" }, downloadMb: 600 },
+  });
   assert.equal(button(el, "Cancelar download"), null);
-  emit("speech-models", { parakeet: { state: "downloading", fraction: 0.4 }, downloadMb: 600 });
+  emit("speech-models", {
+    parakeet: { state: "downloading", fraction: 0.4 },
+    downloadMb: 600,
+  });
   await settle();
   const cancel = button(el, "Cancelar download");
   assert.ok(cancel, "a download under way has a cancel button");
@@ -56,22 +69,41 @@ test("the cancel button shows only while a download runs and calls flow_models_c
   cancel.fire("click");
   await settle();
   assert.equal(sent("flow_models_cancel").length, 1);
-  assert.equal(sent("flow_models_remove").length, 0, "cancelling is not removing");
+  assert.equal(
+    sent("flow_models_remove").length,
+    0,
+    "cancelling is not removing",
+  );
   emit("speech-models", { parakeet: { state: "missing" }, downloadMb: 600 });
   await settle();
-  assert.equal(button(el, "Cancelar download"), null, "the button goes once the download has stopped");
-  assert.equal(el.find("button").length, 1, "back to the single Download button");
+  assert.equal(
+    button(el, "Cancelar download"),
+    null,
+    "the button goes once the download has stopped",
+  );
+  assert.equal(
+    el.find("button").length,
+    1,
+    "back to the single Download button",
+  );
 });
 
 test("the copy button shows after a failure, when there is a diagnostic, and copies its text", async (t) => {
   const { el } = await mount(t, {
-    models: { parakeet: { state: "failed", error: "Falha ao baixar" }, downloadMb: 600 },
+    models: {
+      parakeet: { state: "failed", error: "Falha ao baixar" },
+      downloadMb: 600,
+    },
     diagnostic: DIAGNOSTIC,
   });
   await settle();
   const copy = button(el, "Copiar diagnóstico");
   assert.ok(copy, "a failed download with a diagnostic can be copied");
-  assert.equal(button(el, "Cancelar download"), null, "no cancel button after a failure");
+  assert.equal(
+    button(el, "Cancelar download"),
+    null,
+    "no cancel button after a failure",
+  );
   assert.equal(sent("flow_models_diagnostic").length, 1);
   copy.fire("click");
   await settle();
@@ -81,7 +113,10 @@ test("the copy button shows after a failure, when there is a diagnostic, and cop
 
 test("no copy button when the backend has no diagnostic", async (t) => {
   const { el } = await mount(t, {
-    models: { parakeet: { state: "failed", error: "Falha ao baixar" }, downloadMb: 600 },
+    models: {
+      parakeet: { state: "failed", error: "Falha ao baixar" },
+      downloadMb: 600,
+    },
     diagnostic: null,
   });
   await settle();

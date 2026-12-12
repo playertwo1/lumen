@@ -42,7 +42,8 @@ pub const MAX_PROPOSTAS: usize = 3;
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static GERACAO: AtomicU64 = AtomicU64::new(0);
-static LOJA: LazyLock<Mutex<Loja>> = LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
+static LOJA: LazyLock<Mutex<Loja>> =
+    LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
 static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,7 +83,10 @@ pub fn start(app: &AppHandle) {
 /// `propor_rotina`: risco baixo porque **não grava nada em disco**. A proposta fica só na memória e
 /// vira um cartão no Hub; o dono vê todos os passos e é o clique dele que salva e aprova.
 pub fn propor_tool() -> ToolDefinition {
-    fn exec(args: Value, _ctx: crate::mochi::registry::ExecutionContext) -> crate::mochi::registry::ToolFuture {
+    fn exec(
+        args: Value,
+        _ctx: crate::mochi::registry::ExecutionContext,
+    ) -> crate::mochi::registry::ToolFuture {
         Box::pin(async move { guardar_proposta(args) })
     }
     ToolDefinition {
@@ -143,25 +147,38 @@ pub fn propor_tool() -> ToolDefinition {
 }
 
 fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
-    let mut entrada: Entrada = serde_json::from_value(args).map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+    let mut entrada: Entrada = serde_json::from_value(args)
+        .map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
     entrada.id = None;
     entrada.vigia = None;
     let registro = ToolRegistry::with_default_tools();
-    let passos = modelo::validar(&entrada.nome, &entrada.passos, &entrada.horario, &entrada.vigia, &registro, Some(&modelo::dia_de(now_ms())))
-        .map_err(ToolError::InvalidInput)?;
+    let passos = modelo::validar(
+        &entrada.nome,
+        &entrada.passos,
+        &entrada.horario,
+        &entrada.vigia,
+        &registro,
+        Some(&modelo::dia_de(now_ms())),
+    )
+    .map_err(ToolError::InvalidInput)?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
     {
         let mut lista = propostas();
         lista.retain(|p| p.entrada.nome != entrada.nome);
-        let id = format!("pr-{}", &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]);
+        let id = format!(
+            "pr-{}",
+            &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
+        );
         lista.push(Proposta { id, entrada });
         while lista.len() > MAX_PROPOSTAS {
             lista.remove(0);
         }
     }
     avisar_hub();
-    Ok(json!({ "ok": true, "aviso": "A proposta espera o dono no Hub. Nada foi salvo nem executado." }))
+    Ok(
+        json!({ "ok": true, "aviso": "A proposta espera o dono no Hub. Nada foi salvo nem executado." }),
+    )
 }
 
 // ── As telas do Hub ───────────────────────────────────────────────────────────
@@ -226,7 +243,10 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
             let def = registro.definition(&p.ferramenta);
             PassoView {
                 ferramenta: p.ferramenta.clone(),
-                descricao: def.as_ref().map_or_else(|| "Ferramenta desconhecida ou desligada.".to_string(), |d| d.description.to_string()),
+                descricao: def.as_ref().map_or_else(
+                    || "Ferramenta desconhecida ou desligada.".to_string(),
+                    |d| d.description.to_string(),
+                ),
                 risco: def.as_ref().map(|d| d.risk),
                 argumentos: p.argumentos.clone(),
             }
@@ -236,12 +256,23 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
 
 async fn montar_view(runtime: &MochiRuntime) -> View {
     let registro = runtime.registry.as_ref();
-    let contexto = crate::mochi::host::context(false).await.with_capability(ASK_CAPABILITY);
+    let contexto = crate::mochi::host::context(false)
+        .await
+        .with_capability(ASK_CAPABILITY);
     let ferramentas = registro
         .list_available(&contexto)
         .into_iter()
-        .filter(|d| d.id != crate::mochi::chat_bridge::ASK_TOOL_ID && d.id != modelo::PROPOR_TOOL_ID && !crate::tasks::ferramentas::e_de_tarefa(&d.id))
-        .map(|d| FerramentaView { id: d.id, descricao: d.description, risco: d.risk, esquema: d.input_schema })
+        .filter(|d| {
+            d.id != crate::mochi::chat_bridge::ASK_TOOL_ID
+                && d.id != modelo::PROPOR_TOOL_ID
+                && !crate::tasks::ferramentas::e_de_tarefa(&d.id)
+        })
+        .map(|d| FerramentaView {
+            id: d.id,
+            descricao: d.description,
+            risco: d.risk,
+            esquema: d.input_schema,
+        })
         .collect();
     let rotinas = loja()
         .rotinas
@@ -265,25 +296,52 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
             nome: p.entrada.nome.clone(),
             passos: passos_view(&p.entrada.passos, registro),
             horario: p.entrada.horario.clone(),
-            erro: modelo::validar(&p.entrada.nome, &p.entrada.passos, &p.entrada.horario, &None, registro, None).err(),
+            erro: modelo::validar(
+                &p.entrada.nome,
+                &p.entrada.passos,
+                &p.entrada.horario,
+                &None,
+                registro,
+                None,
+            )
+            .err(),
         })
         .collect();
-    View { rotinas, propostas, ferramentas, max_passos: modelo::MAX_PASSOS, max_nome: modelo::MAX_NOME, vigias: crate::vigia::opcoes() }
+    View {
+        rotinas,
+        propostas,
+        ferramentas,
+        max_passos: modelo::MAX_PASSOS,
+        max_nome: modelo::MAX_NOME,
+        vigias: crate::vigia::opcoes(),
+    }
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[tauri::command]
-pub async fn rotinas_view(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>) -> Result<View, String> {
+pub async fn rotinas_view(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+) -> Result<View, String> {
     only_hub(&window)?;
     Ok(montar_view(&runtime).await)
 }
 
 /// Salva uma rotina nova ou a mudança de uma existente. **Não aprova**: o dono revisa e clica em Aprovar.
 #[tauri::command]
-pub async fn rotinas_salvar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, entrada: Entrada) -> Result<View, String> {
+pub async fn rotinas_salvar(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    entrada: Entrada,
+) -> Result<View, String> {
     only_hub(&window)?;
     {
         let mut l = loja();
@@ -296,7 +354,13 @@ pub async fn rotinas_salvar(window: WebviewWindow, app: AppHandle, runtime: taur
 
 /// O clique "Aprovar": vale só para a impressão que o dono viu.
 #[tauri::command]
-pub async fn rotinas_aprovar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String, impressao: String) -> Result<View, String> {
+pub async fn rotinas_aprovar(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+    impressao: String,
+) -> Result<View, String> {
     only_hub(&window)?;
     {
         let mut l = loja();
@@ -308,7 +372,12 @@ pub async fn rotinas_aprovar(window: WebviewWindow, app: AppHandle, runtime: tau
 }
 
 #[tauri::command]
-pub async fn rotinas_apagar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+pub async fn rotinas_apagar(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+) -> Result<View, String> {
     only_hub(&window)?;
     {
         let mut l = loja();
@@ -321,9 +390,18 @@ pub async fn rotinas_apagar(window: WebviewWindow, app: AppHandle, runtime: taur
 
 /// "Aprovar e salvar" no cartão de uma proposta do modelo: o cartão mostrou todos os passos.
 #[tauri::command]
-pub async fn rotinas_proposta_aprovar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+pub async fn rotinas_proposta_aprovar(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+) -> Result<View, String> {
     only_hub(&window)?;
-    let proposta = propostas().iter().find(|p| p.id == id).cloned().ok_or_else(|| "A proposta não existe mais.".to_string())?;
+    let proposta = propostas()
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .ok_or_else(|| "A proposta não existe mais.".to_string())?;
     {
         let mut l = loja();
         let agora = now_ms();
@@ -341,7 +419,11 @@ pub async fn rotinas_proposta_aprovar(window: WebviewWindow, app: AppHandle, run
 }
 
 #[tauri::command]
-pub async fn rotinas_proposta_descartar(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<View, String> {
+pub async fn rotinas_proposta_descartar(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+) -> Result<View, String> {
     only_hub(&window)?;
     propostas().retain(|p| p.id != id);
     Ok(montar_view(&runtime).await)
@@ -349,7 +431,12 @@ pub async fn rotinas_proposta_descartar(window: WebviewWindow, runtime: tauri::S
 
 /// O botão "Rodar": o texto do relato (o que foi feito e o que faltou).
 #[tauri::command]
-pub async fn rotinas_rodar(window: WebviewWindow, app: AppHandle, runtime: tauri::State<'_, MochiRuntime>, id: String) -> Result<String, String> {
+pub async fn rotinas_rodar(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+) -> Result<String, String> {
     only_hub(&window)?;
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
@@ -374,15 +461,29 @@ fn frase_de_log(codigo: &str) -> &'static str {
 pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> (String, Relato) {
     let rotina = loja().achar(id).cloned();
     let Some(rotina) = rotina else {
-        return (String::new(), Relato { fim: executor::Fim::NaoRodou, motivo: Some("a rotina não existe mais.".into()), passos: Vec::new() });
+        return (
+            String::new(),
+            Relato {
+                fim: executor::Fim::NaoRodou,
+                motivo: Some("a rotina não existe mais.".into()),
+                passos: Vec::new(),
+            },
+        );
     };
-    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
+    let tool_ctx =
+        crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
     let app_for_requester = app.clone();
     let runtime_for_requester = runtime.clone();
     let relato = executor::executar(
         runtime,
         &tool_ctx,
-        move |run_id| Box::new(TauriApprovalRequester::for_run(app_for_requester, runtime_for_requester, run_id)),
+        move |run_id| {
+            Box::new(TauriApprovalRequester::for_run(
+                app_for_requester,
+                runtime_for_requester,
+                run_id,
+            ))
+        },
         app,
         &rotina,
         &runtime.registry,
@@ -393,7 +494,11 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
     {
         let mut l = loja();
         if let Some(r) = l.achar_mut(id) {
-            r.ultima = Some(UltimaExecucao { em_ms: now_ms(), fim: relato.codigo().to_string(), passo: relato.passo_que_parou() });
+            r.ultima = Some(UltimaExecucao {
+                em_ms: now_ms(),
+                fim: relato.codigo().to_string(),
+                passo: relato.passo_que_parou(),
+            });
         }
         persistir(&l);
     }
@@ -405,7 +510,11 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
 
 /// "rodar NOME" no chat do Lumen (e na voz, que entra pelo mesmo caminho). Só responde quando existe
 /// uma rotina com esse nome; senão devolve `None` e o texto segue como conversa normal.
-pub async fn pedido_no_chat(app: &AppHandle, runtime: &MochiRuntime, texto: &str) -> Option<String> {
+pub async fn pedido_no_chat(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    texto: &str,
+) -> Option<String> {
     let nome = gatilho::parse_pedido(texto)?;
     let id = loja().achar_por_nome(&nome)?.id.clone();
     let (nome, relato) = rodar_rotina(app, runtime, &id).await;
@@ -432,7 +541,9 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
 /// Chamada pelo vigia quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
 /// ele. Não roda se já há uma execução em andamento ou se o Lumen está em pausa. Devolve quantas rodaram.
 pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
-    let Some(runtime) = app.try_state::<MochiRuntime>() else { return 0 };
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return 0;
+    };
     let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
     let snapshot = loja().clone();
     let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
@@ -489,7 +600,9 @@ async fn laco(app: AppHandle, minha: u64) {
 }
 
 async fn rodar_agendada(app: &AppHandle, id: &str) {
-    let Some(runtime) = app.try_state::<MochiRuntime>() else { return };
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return;
+    };
     // Outra execução em andamento ou a pausa rápida: não atropela; a janela de 5 minutos segue valendo.
     if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return;
@@ -514,7 +627,10 @@ mod tests {
         let def = propor_tool();
         assert_eq!(def.risk, RiskLevel::Low);
         let sem = crate::mochi::registry::ToolContext::new();
-        assert!(matches!((def.check_availability)(&sem), Availability::Unavailable { .. }));
+        assert!(matches!(
+            (def.check_availability)(&sem),
+            Availability::Unavailable { .. }
+        ));
         let chat = crate::mochi::registry::ToolContext::new().with_capability(ASK_CAPABILITY);
         assert_eq!((def.check_availability)(&chat), Availability::Available);
     }
@@ -531,7 +647,13 @@ mod tests {
         assert_eq!(saida["ok"], json!(true));
         assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
         // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
-        for proibida in ["propor_rotina", "perguntar_ao_dono", "tarefas_buscar", "tarefas_propor", "tarefas_concluir"] {
+        for proibida in [
+            "propor_rotina",
+            "perguntar_ao_dono",
+            "tarefas_buscar",
+            "tarefas_propor",
+            "tarefas_concluir",
+        ] {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }
@@ -544,14 +666,27 @@ mod tests {
             let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
             guardar_proposta(r).unwrap();
         }
-        let n = propostas().iter().filter(|p| p.entrada.nome.starts_with("x-teste-max-")).count();
+        let n = propostas()
+            .iter()
+            .filter(|p| p.entrada.nome.starts_with("x-teste-max-"))
+            .count();
         assert!(n <= MAX_PROPOSTAS);
         propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
     }
 
     #[test]
     fn the_log_gets_fixed_phrases_only() {
-        for codigo in ["concluida", "falhou", "pausada", "cancelada", "prazo", "iguais", "teto", "nao_rodou", "qualquer"] {
+        for codigo in [
+            "concluida",
+            "falhou",
+            "pausada",
+            "cancelada",
+            "prazo",
+            "iguais",
+            "teto",
+            "nao_rodou",
+            "qualquer",
+        ] {
             let frase = frase_de_log(codigo);
             assert!(frase.starts_with("rotinas: "));
             assert!(!frase.contains('{'));
@@ -565,9 +700,18 @@ mod tests {
         let corpo = fonte.split("#[cfg(test)]").next().unwrap();
         assert_eq!(corpo.matches("tokio::time::sleep").count(), 1);
         assert!(corpo.contains("if !agendador::precisa_tarefa"));
-        for arquivo in [include_str!("modelo.rs"), include_str!("executor.rs"), include_str!("gatilho.rs"), include_str!("agendador.rs")] {
+        for arquivo in [
+            include_str!("modelo.rs"),
+            include_str!("executor.rs"),
+            include_str!("gatilho.rs"),
+            include_str!("agendador.rs"),
+        ] {
             let corpo = arquivo.split("#[cfg(test)]").next().unwrap();
-            assert!(!corpo.contains("tokio::time::sleep") && !corpo.contains("thread::sleep") && !corpo.contains("interval("));
+            assert!(
+                !corpo.contains("tokio::time::sleep")
+                    && !corpo.contains("thread::sleep")
+                    && !corpo.contains("interval(")
+            );
         }
     }
 }

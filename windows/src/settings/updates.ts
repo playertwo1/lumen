@@ -3,9 +3,16 @@
 // it works with the toggle off), and "Install X" once a new version is out.
 
 import { Bridge } from "../core/bridge";
-import { NO_UPDATE, checkFeedback, isBusy, type UpdateStatus } from "../core/update";
+import {
+  NO_UPDATE,
+  checkFeedback,
+  isBusy,
+  type UpdateStatus,
+} from "../core/update";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { registerUpdatesListener } from "./update-slot";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -16,7 +23,8 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   let status: UpdateStatus = { ...NO_UPDATE, current: version };
   const sw = toggle(false, (on) => void Bridge.updateSetConsent(on));
   const install = h("button", {
-    onclick: () => void (status.canInstall ? Bridge.updateShow() : Bridge.updateOpenPage()),
+    onclick: () =>
+      void (status.canInstall ? Bridge.updateShow() : Bridge.updateOpenPage()),
   }) as HTMLButtonElement;
   const check = h("button", {
     text: t("Check now"),
@@ -33,8 +41,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   const current = h("span", { class: "hint" });
 
   function draw() {
-    sw.classList.toggle("on", status.consent === true);
-    sw.setAttribute("aria-pressed", String(status.consent === true));
+    setSwitch(sw, status.consent === true);
     const r = status.latest;
     install.style.display = r ? "" : "none";
     if (r) {
@@ -44,27 +51,38 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     }
     check.disabled = status.check === "checking" || isBusy(status.phase);
     feedback.textContent = checkFeedback(status, t);
-    footer.textContent = status.platform === "linux"
-      ? t("Coucou looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.")
-      : t("Coucou looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.");
-    current.textContent = t("You have {version}", { version: status.current || version });
+    footer.textContent =
+      status.platform === "linux"
+        ? t(
+            "Coucou looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.",
+          )
+        : t(
+            "Coucou looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.",
+          );
+    current.textContent = t("You have {version}", {
+      version: status.current || version,
+    });
   }
 
   updatesListener = (fresh) => {
     status = fresh;
     draw();
   };
+  registerUpdatesListener(updatesListener);
   void Bridge.updateStatus().then((fresh) => {
     if (fresh) updatesListener?.(fresh);
   });
   draw();
 
+  const consentHint = h("span", {
+    class: "hint",
+    text: t("Tell me when a new version is out"),
+  });
   return [
-    h("div", { class: "row" },
-      h("label", { text: t("Updates") }),
-      sw,
-      h("span", { class: "hint", text: t("Tell me when a new version is out") }),
-    ),
+    labeledRow(t("Updates"), sw, {
+      describedBy: consentHint,
+      extra: [consentHint],
+    }),
     h("div", { class: "row" }, h("label", {}), install, check, feedback),
     h("div", { class: "row" }, h("label", {}), footer),
     h("div", { class: "row" }, h("label", {}), current),

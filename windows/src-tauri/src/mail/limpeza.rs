@@ -46,7 +46,7 @@ pub fn propose(items: &[Item], km: &KanbanMail) -> Vec<Group> {
         if messages.len() < MIN_GROUP {
             continue;
         }
-        messages.sort_by(|a, b| b.date.cmp(&a.date));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.date));
         out.push(Group { id, messages });
     }
     out
@@ -57,7 +57,9 @@ pub fn propose(items: &[Item], km: &KanbanMail) -> Vec<Group> {
 pub trait Mailbox {
     /// Move a mensagem para a pasta Arquivo da conta dela.
     async fn archive(
-        &self, entry_id: &str, account: &str,
+        &self,
+        entry_id: &str,
+        account: &str,
         before_move: impl FnOnce() -> Result<(), String> + Send,
     ) -> Result<(), String>;
     /// Devolve a mensagem à Entrada da conta dela.
@@ -87,11 +89,13 @@ pub async fn archive_chosen<M: Mailbox>(
         if !chosen.contains(&card_id(m)) {
             continue;
         }
-        let result = mailbox.archive(&m.entry_id, &m.account, || {
-            record(index, m)?;
-            out.recoverable = true;
-            Ok(())
-        }).await;
+        let result = mailbox
+            .archive(&m.entry_id, &m.account, || {
+                record(index, m)?;
+                out.recoverable = true;
+                Ok(())
+            })
+            .await;
         match result {
             Ok(()) => out.done.push(m.clone()),
             Err(e) => {
@@ -104,7 +108,13 @@ pub async fn archive_chosen<M: Mailbox>(
 }
 
 /// Registro local mínimo de uma tentativa, persistido antes de mover.
-pub fn record_attempt(store: &mut Store, batch: &str, now: i64, n: usize, m: &Message) -> Result<(), String> {
+pub fn record_attempt(
+    store: &mut Store,
+    batch: &str,
+    now: i64,
+    n: usize,
+    m: &Message,
+) -> Result<(), String> {
     store.begin_batch_item(JournalEntry {
         id: format!("{batch}-{n}"),
         date: now,
@@ -122,15 +132,27 @@ pub fn record_attempt(store: &mut Store, batch: &str, now: i64, n: usize, m: &Me
 
 /// O lote mais recente que ainda tem mensagens a devolver: (id, quantas, quando).
 pub fn pending_batch(store: &Store) -> Option<(String, usize, i64)> {
-    let first = store.journal.iter().find(|e| e.batch.is_some() && !e.undone)?;
+    let first = store
+        .journal
+        .iter()
+        .find(|e| e.batch.is_some() && !e.undone)?;
     let batch = first.batch.clone()?;
-    let count = store.journal.iter().filter(|e| e.batch.as_deref() == Some(batch.as_str()) && !e.undone).count();
+    let count = store
+        .journal
+        .iter()
+        .filter(|e| e.batch.as_deref() == Some(batch.as_str()) && !e.undone)
+        .count();
     Some((batch, count, first.date))
 }
 
 /// As entradas do lote que ainda não foram devolvidas.
 pub fn batch_entries(store: &Store, batch: &str) -> Vec<JournalEntry> {
-    store.journal.iter().filter(|e| e.batch.as_deref() == Some(batch) && !e.undone).cloned().collect()
+    store
+        .journal
+        .iter()
+        .filter(|e| e.batch.as_deref() == Some(batch) && !e.undone)
+        .cloned()
+        .collect()
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -178,12 +200,23 @@ mod tests {
 
     impl Fake {
         fn with(ids: impl IntoIterator<Item = String>) -> Fake {
-            Fake { inbox: RefCell::new(ids.into_iter().collect()), archive: RefCell::default(), fail_on: None, lose_ack_on: None, calls: RefCell::default() }
+            Fake {
+                inbox: RefCell::new(ids.into_iter().collect()),
+                archive: RefCell::default(),
+                fail_on: None,
+                lose_ack_on: None,
+                calls: RefCell::default(),
+            }
         }
     }
 
     impl Mailbox for Fake {
-        async fn archive(&self, entry_id: &str, _account: &str, before_move: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
+        async fn archive(
+            &self,
+            entry_id: &str,
+            _account: &str,
+            before_move: impl FnOnce() -> Result<(), String> + Send,
+        ) -> Result<(), String> {
             before_move()?;
             self.calls.borrow_mut().push(format!("archive {entry_id}"));
             if self.fail_on.as_deref() == Some(entry_id) {
@@ -217,7 +250,7 @@ mod tests {
         let mut items = Vec::new();
         for n in 1..=60 {
             let (account, category, recommend, reason) = match n % 10 {
-                0 | 1 | 2 | 3 => (P, "promocao", "apagar", "oferta"),
+                0..=3 => (P, "promocao", "apagar", "oferta"),
                 4 | 5 => (P, "notificacao", "ler", "aviso automático"),
                 6 => (P, "importante", "manter", "pede resposta"),
                 7 => (P, "conta", "manter", "boleto"),
@@ -233,11 +266,17 @@ mod tests {
     }
 
     fn km() -> KanbanMail {
-        KanbanMail { personal: Some(P.into()), ..Default::default() }
+        KanbanMail {
+            personal: Some(P.into()),
+            ..Default::default()
+        }
     }
 
     fn run<F: std::future::Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     fn ids(group: &Group) -> Vec<String> {
@@ -248,27 +287,49 @@ mod tests {
     fn the_groups_of_the_sixty_message_mailbox_are_coherent() {
         let items = mailbox_of_sixty();
         let groups = propose(&items, &km());
-        assert_eq!(groups.iter().map(|g| g.id).collect::<Vec<_>>(), ["promocoes", "avisos"]);
+        assert_eq!(
+            groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            ["promocoes", "avisos"]
+        );
         let promo = &groups[0];
         let avisos = &groups[1];
         // A triagem chamou 30 de promoção: 6 são da conta do trabalho, uma tem bandeira e uma a
         // triagem manda manter; sobram as 22 da conta pessoal sem esses dois.
         let expected_promo = items
             .iter()
-            .filter(|i| i.category == "promocao" && i.message.account == P && !i.message.flagged && i.recommend != "manter")
+            .filter(|i| {
+                i.category == "promocao"
+                    && i.message.account == P
+                    && !i.message.flagged
+                    && i.recommend != "manter"
+            })
             .count();
         assert_eq!(promo.messages.len(), expected_promo);
         assert_eq!(expected_promo, 22);
         assert!(promo.messages.iter().all(|m| m.account == P && !m.flagged));
         let promo_entries: Vec<&str> = promo.messages.iter().map(|m| m.entry_id.as_str()).collect();
-        assert!(!promo_entries.contains(&"1") && !promo_entries.contains(&"2"), "a com bandeira (1) e a que a triagem manda manter (2) ficam de fora");
-        assert!(avisos.messages.iter().all(|m| items.iter().any(|i| i.message.entry_id == m.entry_id && i.category == "notificacao")));
+        assert!(
+            !promo_entries.contains(&"1") && !promo_entries.contains(&"2"),
+            "a com bandeira (1) e a que a triagem manda manter (2) ficam de fora"
+        );
+        assert!(avisos.messages.iter().all(|m| items
+            .iter()
+            .any(|i| i.message.entry_id == m.entry_id && i.category == "notificacao")));
         assert_eq!(avisos.messages.len(), 12);
         // Conta, importante, compra e a conta do trabalho nunca entram em grupo.
-        let grouped: BTreeSet<&str> = groups.iter().flat_map(|g| g.messages.iter().map(|m| m.entry_id.as_str())).collect();
+        let grouped: BTreeSet<&str> = groups
+            .iter()
+            .flat_map(|g| g.messages.iter().map(|m| m.entry_id.as_str()))
+            .collect();
         for i in &items {
-            if matches!(i.category.as_str(), "conta" | "importante" | "compra") || i.message.account == W {
-                assert!(!grouped.contains(i.message.entry_id.as_str()), "{} não entra", i.message.entry_id);
+            if matches!(i.category.as_str(), "conta" | "importante" | "compra")
+                || i.message.account == W
+            {
+                assert!(
+                    !grouped.contains(i.message.entry_id.as_str()),
+                    "{} não entra",
+                    i.message.entry_id
+                );
             }
         }
         // O mais recente primeiro.
@@ -279,9 +340,18 @@ mod tests {
     fn no_personal_account_no_group_and_a_small_group_is_not_proposed() {
         let items = mailbox_of_sixty();
         assert!(propose(&items, &KanbanMail::default()).is_empty());
-        let one = vec![item(1, P, "promocao", "apagar", ""), item(2, P, "notificacao", "ler", "")];
-        assert!(propose(&one, &km()).is_empty(), "um só em cada grupo: nada a propor");
-        let two = vec![item(1, P, "promocao", "apagar", ""), item(2, P, "promocao", "apagar", "")];
+        let one = vec![
+            item(1, P, "promocao", "apagar", ""),
+            item(2, P, "notificacao", "ler", ""),
+        ];
+        assert!(
+            propose(&one, &km()).is_empty(),
+            "um só em cada grupo: nada a propor"
+        );
+        let two = vec![
+            item(1, P, "promocao", "apagar", ""),
+            item(2, P, "promocao", "apagar", ""),
+        ];
         assert_eq!(propose(&two, &km()).len(), 1);
     }
 
@@ -293,21 +363,39 @@ mod tests {
         let fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
         // Propor e olhar a lista não chama a caixa nenhuma vez.
         let _ = propose(&items, &km());
-        assert!(fake.calls.borrow().is_empty() && fake.archive.borrow().is_empty() && fake.inbox.borrow().len() == 60);
+        assert!(
+            fake.calls.borrow().is_empty()
+                && fake.archive.borrow().is_empty()
+                && fake.inbox.borrow().len() == 60
+        );
         // O dono tira um item do grupo e clica: só os outros saem.
         let mut chosen = ids(&promo);
         let kept_out = chosen.remove(3);
         let kept_entry = promo.messages[3].entry_id.clone();
         let out = run(archive_chosen(&fake, &promo, &chosen, |_, _| Ok(())));
-        assert_eq!((out.done.len(), out.failed), (promo.messages.len() - 1, None));
-        assert!(fake.inbox.borrow().contains(&kept_entry), "o item tirado do grupo continua na Entrada");
-        assert!(!fake.calls.borrow().iter().any(|c| c == &format!("archive {kept_entry}")));
+        assert_eq!(
+            (out.done.len(), out.failed),
+            (promo.messages.len() - 1, None)
+        );
+        assert!(
+            fake.inbox.borrow().contains(&kept_entry),
+            "o item tirado do grupo continua na Entrada"
+        );
+        assert!(!fake
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c == &format!("archive {kept_entry}")));
         assert_eq!(fake.archive.borrow().len(), promo.messages.len() - 1);
-        assert_eq!(fake.inbox.borrow().len(), 60 - (promo.messages.len() - 1), "o resto da caixa não foi tocado");
+        assert_eq!(
+            fake.inbox.borrow().len(),
+            60 - (promo.messages.len() - 1),
+            "o resto da caixa não foi tocado"
+        );
         // Esse item não volta nas próximas propostas.
         let mut store = Store::default();
         store.set_personal(Some(P.into()));
-        store.keep_in_inbox(&[kept_out.clone()]);
+        store.keep_in_inbox(std::slice::from_ref(&kept_out));
         let next = propose(&items, &store.kanban);
         assert!(next[0].messages.iter().all(|m| m.entry_id != kept_entry));
         assert_eq!(next[0].messages.len(), promo.messages.len() - 1);
@@ -319,9 +407,22 @@ mod tests {
         let groups = propose(&items, &km());
         let fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
         // O id de uma conta (importante) e de outra conta: nem sendo pedidos saem.
-        let stranger = items.iter().find(|i| i.category == "importante").map(|i| card_id(&i.message)).unwrap();
-        let work = items.iter().find(|i| i.message.account == W).map(|i| card_id(&i.message)).unwrap();
-        let out = run(archive_chosen(&fake, &groups[0], &[stranger, work, "mail-0000000000000000".into()], |_, _| Ok(())));
+        let stranger = items
+            .iter()
+            .find(|i| i.category == "importante")
+            .map(|i| card_id(&i.message))
+            .unwrap();
+        let work = items
+            .iter()
+            .find(|i| i.message.account == W)
+            .map(|i| card_id(&i.message))
+            .unwrap();
+        let out = run(archive_chosen(
+            &fake,
+            &groups[0],
+            &[stranger, work, "mail-0000000000000000".into()],
+            |_, _| Ok(()),
+        ));
         assert!(out.done.is_empty() && fake.calls.borrow().is_empty());
     }
 
@@ -332,17 +433,29 @@ mod tests {
         let promo = groups[0].clone();
         let fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
         let mut store = Store::default();
-        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| record_attempt(&mut store, "lote-1", 5_000, n, m)));
+        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| {
+            record_attempt(&mut store, "lote-1", 5_000, n, m)
+        }));
         assert!(out.recoverable && out.failed.is_none());
         assert_eq!(store.journal.len(), promo.messages.len());
-        assert_eq!(pending_batch(&store), Some(("lote-1".to_string(), promo.messages.len(), 5_000)));
+        assert_eq!(
+            pending_batch(&store),
+            Some(("lote-1".to_string(), promo.messages.len(), 5_000))
+        );
         // O diário do lote não leva remetente nem assunto.
         let json = serde_json::to_string(&store.journal).unwrap();
-        assert!(!json.contains("Remetente") && !json.contains("Assunto sintetico") && !json.contains("exemplo.test/"));
+        assert!(
+            !json.contains("Remetente")
+                && !json.contains("Assunto sintetico")
+                && !json.contains("exemplo.test/")
+        );
         // Desfazer devolve todas.
         let entries = batch_entries(&store, "lote-1");
         let undone = run(undo_batch(&fake, &entries));
-        assert_eq!((undone.restored.len(), undone.failed), (promo.messages.len(), 0));
+        assert_eq!(
+            (undone.restored.len(), undone.failed),
+            (promo.messages.len(), 0)
+        );
         assert_eq!(fake.inbox.borrow().len(), 60);
         assert!(fake.archive.borrow().is_empty());
         for id in &undone.restored {
@@ -359,7 +472,9 @@ mod tests {
         let mut fake = Fake::with(items.iter().map(|i| i.message.entry_id.clone()));
         fake.fail_on = Some(promo.messages[4].entry_id.clone());
         let mut store = Store::default();
-        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| record_attempt(&mut store, "lote-2", 9, n, m)));
+        let out = run(archive_chosen(&fake, &promo, &ids(&promo), |n, m| {
+            record_attempt(&mut store, "lote-2", 9, n, m)
+        }));
         assert_eq!(out.done.len(), 4);
         assert_eq!(out.failed.as_deref(), Some("MailCraft não respondeu"));
         assert_eq!(fake.archive.borrow().len(), 4, "parou no primeiro erro");
@@ -371,13 +486,18 @@ mod tests {
         for id in &undone.restored {
             store.mark_undone(id);
         }
-        assert_eq!(pending_batch(&store).map(|p| p.1), Some(1), "a que falhou continua no lote para tentar de novo");
+        assert_eq!(
+            pending_batch(&store).map(|p| p.1),
+            Some(1),
+            "a que falhou continua no lote para tentar de novo"
+        );
     }
 
     struct TestDir(std::path::PathBuf);
     impl TestDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("lumen-cleanup-{}", crate::mail::new_id()));
+            let path =
+                std::env::temp_dir().join(format!("lumen-cleanup-{}", crate::mail::new_id()));
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -434,10 +554,26 @@ mod tests {
 
     #[test]
     fn this_file_never_sends_deletes_or_logs() {
-        let code = include_str!("limpeza.rs").split("#[cfg(test)]").next().unwrap();
+        let code = include_str!("limpeza.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         for forbidden in [
-            "log::", "println!", "eprintln!", "dbg!", "send_script", "compose.send", "mail.send", ".Send(", "mail.delete", "mail.junk",
-            "deletePermanently", ".Delete(", "discard(", "Transport", "outlook::run",
+            "log::",
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "send_script",
+            "compose.send",
+            "mail.send",
+            ".Send(",
+            "mail.delete",
+            "mail.junk",
+            "deletePermanently",
+            ".Delete(",
+            "discard(",
+            "Transport",
+            "outlook::run",
         ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }

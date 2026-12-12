@@ -11,12 +11,16 @@ import { calls, internals, sent } from "./tauri.mjs";
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.endsWith(".css")) {
-      return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
+      return {
+        url: new URL(specifier, context.parentURL).href,
+        shortCircuit: true,
+      };
     }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
+    if (url.endsWith(".css"))
+      return { format: "module", source: "", shortCircuit: true };
     return nextLoad(url, context);
   },
 });
@@ -35,7 +39,9 @@ window.addEventListener = () => {};
 
 const { MochiBridge } = await import("../src/core/bridge.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { mochiAuditRows, mochiPermissionsRows, generalSection } = await import("../src/settings/main.ts");
+const { mochiAuditRows, mochiPermissionsRows, generalSection } = await import(
+  "../src/settings/main.ts"
+);
 
 const originalInvoke = internals.invoke;
 
@@ -84,7 +90,9 @@ beforeEach(() => {
     if (cmd === "mochi_audit_list") {
       calls.push([cmd, args]);
       if (failAuditList) throw new Error("audit read failed");
-      return typeof args?.limit === "number" ? auditEntries.slice(0, args.limit) : auditEntries;
+      return typeof args?.limit === "number"
+        ? auditEntries.slice(0, args.limit)
+        : auditEntries;
     }
     if (cmd === "mochi_audit_clear") {
       calls.push([cmd, args]);
@@ -100,7 +108,9 @@ beforeEach(() => {
       calls.push([cmd, args]);
       permissionStatus = {
         ...permissionStatus,
-        alwaysAllow: permissionStatus.alwaysAllow.filter((id) => id !== args?.toolId),
+        alwaysAllow: permissionStatus.alwaysAllow.filter(
+          (id) => id !== args?.toolId,
+        ),
       };
       return true;
     }
@@ -147,7 +157,9 @@ test("mochiAuditRows renders local count, clear button calls mochi_audit_clear a
   assert.match(textBefore, /2 local entries/);
   assert.match(textBefore, /never raw arguments, secrets or personal paths/);
 
-  const clearBtn = container.find("button").find((b) => b.classList.contains("danger"));
+  const clearBtn = container
+    .find("button")
+    .find((b) => b.classList.contains("danger"));
   assert.ok(clearBtn, "deve existir botão danger para limpar o registro");
   assert.equal(clearBtn.textContent, "Clear tool log");
 
@@ -172,13 +184,23 @@ test("generalSection places mochiAuditRows right below recapRows and supports pt
   await settle();
 
   const buttons = section.find("button");
-  const clearHistoryIdx = buttons.findIndex((b) => b.textContent === "Limpar histórico");
-  const clearToolLogIdx = buttons.findIndex((b) => b.textContent === "Limpar registro");
+  const clearHistoryIdx = buttons.findIndex(
+    (b) => b.textContent === "Limpar histórico",
+  );
+  const clearToolLogIdx = buttons.findIndex(
+    (b) => b.textContent === "Limpar registro",
+  );
   assert.ok(clearHistoryIdx >= 0, "recapRows deve estar em generalSection");
-  assert.ok(clearToolLogIdx > clearHistoryIdx, "mochiAuditRows deve ficar logo abaixo de recapRows");
+  assert.ok(
+    clearToolLogIdx > clearHistoryIdx,
+    "mochiAuditRows deve ficar logo abaixo de recapRows",
+  );
   assert.match(section.textContent, /Registro de ferramentas/);
   assert.match(section.textContent, /0 entrada local|0 entradas locais/);
-  assert.match(section.textContent, /nunca argumentos brutos, segredos nem caminhos pessoais/);
+  assert.match(
+    section.textContent,
+    /nunca argumentos brutos, segredos nem caminhos pessoais/,
+  );
 
   const clearBtn = buttons[clearToolLogIdx];
   await clearBtn.fire("click");
@@ -195,7 +217,9 @@ test("mochiAuditRows keeps count and shows error when mochi_audit_clear fails", 
   await settle();
 
   assert.match(container.textContent, /2 local entries/);
-  const clearBtn = container.find("button").find((b) => b.classList.contains("danger"));
+  const clearBtn = container
+    .find("button")
+    .find((b) => b.classList.contains("danger"));
   await clearBtn.fire("click");
   await settle();
 
@@ -217,9 +241,17 @@ test("mochiPermissionsRows shows fail-closed warning and restores default permis
   container.append(...mochiPermissionsRows());
   await settle();
 
-  assert.match(container.textContent, /Permissions locked \(fail-closed\): schema inválido/);
-  const resetBtn = container.find("button").find((b) => b.classList.contains("danger"));
-  assert.ok(resetBtn, "deve existir botão danger para restaurar permissões padrão");
+  assert.match(
+    container.textContent,
+    /Permissions locked \(fail-closed\): schema inválido/,
+  );
+  const resetBtn = container
+    .find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(
+    resetBtn,
+    "deve existir botão danger para restaurar permissões padrão",
+  );
   assert.equal(resetBtn.textContent, "Restore default permissions");
 
   await resetBtn.fire("click");
@@ -243,7 +275,9 @@ test("mochiPermissionsRows lists alwaysAllow tools and revokes immediately on cl
 
   assert.match(container.textContent, /ping/);
   assert.match(container.textContent, /med_probe/);
-  const revokeButtons = container.find("button").filter((b) => b.textContent === "Revoke");
+  const revokeButtons = container
+    .find("button")
+    .filter((b) => b.textContent === "Revoke");
   assert.equal(revokeButtons.length, 2);
 
   await revokeButtons[1].fire("click");
@@ -252,5 +286,8 @@ test("mochiPermissionsRows lists alwaysAllow tools and revokes immediately on cl
   assert.deepEqual(sent("mochi_permissions_revoke"), [{ toolId: "med_probe" }]);
   assert.match(container.textContent, /ping/);
   assert.doesNotMatch(container.textContent, /med_probe/);
-  assert.equal(container.find("button").filter((b) => b.textContent === "Revoke").length, 1);
+  assert.equal(
+    container.find("button").filter((b) => b.textContent === "Revoke").length,
+    1,
+  );
 });

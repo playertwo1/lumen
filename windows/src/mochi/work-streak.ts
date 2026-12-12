@@ -9,7 +9,11 @@ export const SLEEPY_MS = 2 * 60 * 60 * 1000;
 export const VERY_SLEEPY_MS = 3 * 60 * 60 * 1000;
 
 const WORK_EVENTS = new Set([
-  "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Stop",
 ]);
 
 export interface WorkStreak {
@@ -20,7 +24,11 @@ export interface WorkStreak {
 export const freshWorkStreak = (): WorkStreak => ({ start: null, last: null });
 
 /** Still the same stretch: the last event and, when known, the keyboard are inside 20 min. */
-export function workGoing(streak: WorkStreak, now: number, idleSeconds: number | null): boolean {
+export function workGoing(
+  streak: WorkStreak,
+  now: number,
+  idleSeconds: number | null,
+): boolean {
   if (streak.start == null || streak.last == null) return false;
   if (now - streak.last >= BREAK_MS) return false;
   if (idleSeconds != null && idleSeconds * 1000 >= BREAK_MS) return false;
@@ -28,7 +36,11 @@ export function workGoing(streak: WorkStreak, now: number, idleSeconds: number |
 }
 
 /** An agent event. A break makes this event the start of a new stretch. */
-export function noteWork(streak: WorkStreak, now: number, idleSeconds: number | null): WorkStreak {
+export function noteWork(
+  streak: WorkStreak,
+  now: number,
+  idleSeconds: number | null,
+): WorkStreak {
   const start = workGoing(streak, now, idleSeconds) ? streak.start : now;
   return { start, last: now };
 }
@@ -37,7 +49,11 @@ export function noteWork(streak: WorkStreak, now: number, idleSeconds: number | 
  * Sleepiness for this instant. A break clears the stretch and returns 0.
  * Two hours → 0.7. Three hours → 1.
  */
-export function workTired(streak: WorkStreak, now: number, idleSeconds: number | null): { tired: number; streak: WorkStreak } {
+export function workTired(
+  streak: WorkStreak,
+  now: number,
+  idleSeconds: number | null,
+): { tired: number; streak: WorkStreak } {
   if (!workGoing(streak, now, idleSeconds) || streak.start == null) {
     return { tired: 0, streak: freshWorkStreak() };
   }
@@ -64,7 +80,10 @@ export function recordAgentWork(name: string, now = Date.now()) {
   state = noteWork(state, now, lastIdle);
 }
 
-export function currentWorkTired(now = Date.now(), idleSeconds: number | null = lastIdle) {
+export function currentWorkTired(
+  now = Date.now(),
+  idleSeconds: number | null = lastIdle,
+) {
   const next = workTired(state, now, idleSeconds);
   state = next.streak;
   return next.tired;

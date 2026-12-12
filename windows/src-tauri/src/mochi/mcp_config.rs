@@ -179,7 +179,11 @@ fn inspect_agent_status(
     }
 }
 
-fn inspect_json_status(path: &Path, expected_command: &str, expect_stdio_type: bool) -> (bool, bool) {
+fn inspect_json_status(
+    path: &Path,
+    expected_command: &str,
+    expect_stdio_type: bool,
+) -> (bool, bool) {
     let Ok(Some(bytes)) = config_file::read(path) else {
         return (false, false);
     };
@@ -197,15 +201,12 @@ fn inspect_json_status(path: &Path, expected_command: &str, expect_stdio_type: b
     let Some(obj) = entry.as_object() else {
         return (true, false);
     };
-    let type_ok = !expect_stdio_type
-        || obj.get("type").and_then(Value::as_str) == Some("stdio");
+    let type_ok = !expect_stdio_type || obj.get("type").and_then(Value::as_str) == Some("stdio");
     let cmd_ok = obj.get("command").and_then(Value::as_str) == Some(expected_command);
     let args_ok = obj
         .get("args")
         .and_then(Value::as_array)
-        .is_some_and(|args| {
-            args.len() == 1 && args[0].as_str() == Some(MCP_ARG)
-        });
+        .is_some_and(|args| args.len() == 1 && args[0].as_str() == Some(MCP_ARG));
     (true, type_ok && cmd_ok && args_ok)
 }
 
@@ -615,9 +616,7 @@ fn parse_toml_doc<'a>(raw: &'a str, label: &str) -> Result<TomlDoc<'a>, String> 
         let (key_path, after_eq) = parse_key_eq(body, after_ws, content_end)
             .map_err(|reason| invalid_toml(label, &reason))?;
 
-        if current_path.is_none()
-            && key_path.first().map(String::as_str) == Some("mcp_servers")
-        {
+        if current_path.is_none() && key_path.first().map(String::as_str) == Some("mcp_servers") {
             return Err(unexpected("\"mcp_servers\""));
         }
         if current_path
@@ -628,8 +627,8 @@ fn parse_toml_doc<'a>(raw: &'a str, label: &str) -> Result<TomlDoc<'a>, String> 
             return Err(unexpected("\"mcp_servers\".\"lumen\""));
         }
 
-        let scanned = scan_toml_value(body, after_eq)
-            .map_err(|reason| invalid_toml(label, &reason))?;
+        let scanned =
+            scan_toml_value(body, after_eq).map_err(|reason| invalid_toml(label, &reason))?;
 
         if let Some(section) = sections.last_mut() {
             section.entries.push(TomlEntry {
@@ -727,7 +726,11 @@ fn parse_table_header(
     Ok((is_array, path))
 }
 
-fn parse_key_eq(src: &str, start: usize, content_end: usize) -> Result<(Vec<String>, usize), String> {
+fn parse_key_eq(
+    src: &str,
+    start: usize,
+    content_end: usize,
+) -> Result<(Vec<String>, usize), String> {
     let bytes = src.as_bytes();
     let (path, next_i) = parse_dotted_key(src, start, content_end)?;
     let i = skip_hspace(bytes, next_i, content_end);
@@ -737,11 +740,7 @@ fn parse_key_eq(src: &str, start: usize, content_end: usize) -> Result<(Vec<Stri
     Ok((path, i + 1))
 }
 
-fn parse_dotted_key(
-    src: &str,
-    mut i: usize,
-    limit: usize,
-) -> Result<(Vec<String>, usize), String> {
+fn parse_dotted_key(src: &str, mut i: usize, limit: usize) -> Result<(Vec<String>, usize), String> {
     let bytes = src.as_bytes();
     let mut parts = Vec::new();
     loop {
@@ -1259,7 +1258,10 @@ mod tests {
 
         let backups = find_backups(&home.path, ".claude.json");
         assert_eq!(backups.len(), 1);
-        assert_eq!(std::fs::read(&backups[0]).unwrap(), original_claude.as_bytes());
+        assert_eq!(
+            std::fs::read(&backups[0]).unwrap(),
+            original_claude.as_bytes()
+        );
 
         let after_install: Value =
             serde_json::from_slice(&std::fs::read(&claude_path).unwrap()).unwrap();
@@ -1270,7 +1272,10 @@ mod tests {
             after_install["mcpServers"]["lumen"]["command"],
             hook_exe.to_string_lossy().as_ref()
         );
-        assert_eq!(after_install["mcpServers"]["lumen"]["args"], json!(["--mcp"]));
+        assert_eq!(
+            after_install["mcpServers"]["lumen"]["args"],
+            json!(["--mcp"])
+        );
 
         let after_status = status_at(&home.path, &hook_exe);
         let claude_after = after_status.iter().find(|s| s.id == "claude").unwrap();
@@ -1285,7 +1290,14 @@ mod tests {
 
         // Remoção tira apenas `lumen` e mantém `github` + backup datado.
         let remove_plan = preview_at("claude", false, &home.path, &hook_exe).unwrap();
-        apply_at("claude", false, &remove_plan.fingerprint, &home.path, &hook_exe).unwrap();
+        apply_at(
+            "claude",
+            false,
+            &remove_plan.fingerprint,
+            &home.path,
+            &hook_exe,
+        )
+        .unwrap();
         let after_remove: Value =
             serde_json::from_slice(&std::fs::read(&claude_path).unwrap()).unwrap();
         assert_eq!(after_remove["numStartups"], 4);
@@ -1413,7 +1425,11 @@ mod tests {
         std::fs::create_dir_all(&codex_dir).unwrap();
         let codex_path = codex_dir.join("config.toml");
 
-        std::fs::write(&codex_path, b"mcp_servers = { lumen = { command = \"x\" } }\n").unwrap();
+        std::fs::write(
+            &codex_path,
+            b"mcp_servers = { lumen = { command = \"x\" } }\n",
+        )
+        .unwrap();
         assert!(preview_at("codex", true, &home.path, &hook_exe).is_err());
 
         std::fs::write(&codex_path, b"[mcp_servers]\nlumen = { command = \"x\" }\n").unwrap();

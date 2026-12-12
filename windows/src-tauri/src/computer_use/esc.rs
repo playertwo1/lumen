@@ -92,7 +92,10 @@ mod tests {
     #[test]
     fn o_bit_alto_diz_apertado() {
         assert!(estado_apertado(i16::MIN)); // 0x8000
-        assert!(!estado_apertado(1), "o bit baixo só diz que foi apertado desde a última leitura");
+        assert!(
+            !estado_apertado(1),
+            "o bit baixo só diz que foi apertado desde a última leitura"
+        );
         assert!(!estado_apertado(0));
     }
 

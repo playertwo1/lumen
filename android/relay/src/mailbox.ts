@@ -42,7 +42,10 @@ export interface MailboxStorage {
   initRoom(joinVerifier: string): void;
   markRevoked(joinVerifier: string, day: string): DailyCounters;
   pruneExpired(cutoffMs: number, day: string): number;
-  findByMsgId(recipient: Role, msgId: string): { seq: number; id: string | null; createdAt: number } | null;
+  findByMsgId(
+    recipient: Role,
+    msgId: string,
+  ): { seq: number; id: string | null; createdAt: number } | null;
   pendingStats(recipient: Role): { count: number; totalRoomBytes: number };
   insertMessage(args: {
     recipient: Role;
@@ -50,17 +53,31 @@ export interface MailboxStorage {
     payload: Uint8Array;
     createdAt: number;
     day: string;
-  }): { seq: number; storedMessages: number; roomBytes: number; daily: DailyCounters };
+  }): {
+    seq: number;
+    storedMessages: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  };
   listMessages(
     recipient: Role,
     afterSeq: number,
     limit: number,
-  ): { messages: StoredMailboxMessage[]; latestSeq: number; pendingCount: number };
+  ): {
+    messages: StoredMailboxMessage[];
+    latestSeq: number;
+    pendingCount: number;
+  };
   ackUpto(
     recipient: Role,
     uptoSeq: number,
     day: string,
-  ): { deleted: number; remaining: number; roomBytes: number; daily: DailyCounters };
+  ): {
+    deleted: number;
+    remaining: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  };
   getStats(day: string): {
     meta: MailboxMeta | null;
     pendingPc: number;
@@ -111,7 +128,10 @@ export async function handleMailboxHttp(
       pendingPhone: stats.pendingPhone,
       storedBytes: stats.storedBytes,
       revoked: false,
-      freePlan: buildFreePlanReport({ ...stats.daily, requests: stats.daily.requests + 1 }, stats.storedBytes),
+      freePlan: buildFreePlanReport(
+        { ...stats.daily, requests: stats.daily.requests + 1 },
+        stats.storedBytes,
+      ),
     });
   }
 
@@ -121,10 +141,17 @@ export async function handleMailboxHttp(
         messages: [],
         latestSeq: action.after,
         pendingCount: 0,
-        freePlan: buildFreePlanReport({ day, writes: 0, requests: 1, enqueuedBytes: 0 }, 0),
+        freePlan: buildFreePlanReport(
+          { day, writes: 0, requests: 1, enqueuedBytes: 0 },
+          0,
+        ),
       });
     }
-    const listed = storage.listMessages(action.recipient, action.after, action.limit);
+    const listed = storage.listMessages(
+      action.recipient,
+      action.after,
+      action.limit,
+    );
     const stats = storage.getStats(day);
     const messages = listed.messages
       .filter((m) => nowMs - m.createdAt <= MAILBOX_TTL_MS)
@@ -139,7 +166,10 @@ export async function handleMailboxHttp(
       messages,
       latestSeq: listed.latestSeq,
       pendingCount: listed.pendingCount,
-      freePlan: buildFreePlanReport({ ...stats.daily, requests: stats.daily.requests + 1 }, stats.storedBytes),
+      freePlan: buildFreePlanReport(
+        { ...stats.daily, requests: stats.daily.requests + 1 },
+        stats.storedBytes,
+      ),
     });
   }
 
@@ -151,8 +181,15 @@ export async function handleMailboxHttp(
     } catch {
       return empty(400);
     }
-    const uptoSeq = typeof parsed === "object" && parsed !== null ? (parsed as { uptoSeq?: unknown }).uptoSeq : undefined;
-    if (typeof uptoSeq !== "number" || !Number.isInteger(uptoSeq) || uptoSeq < 0) {
+    const uptoSeq =
+      typeof parsed === "object" && parsed !== null
+        ? (parsed as { uptoSeq?: unknown }).uptoSeq
+        : undefined;
+    if (
+      typeof uptoSeq !== "number" ||
+      !Number.isInteger(uptoSeq) ||
+      uptoSeq < 0
+    ) {
       return empty(400);
     }
     if (!meta) {
@@ -160,7 +197,10 @@ export async function handleMailboxHttp(
         ackedUpto: uptoSeq,
         deleted: 0,
         remaining: 0,
-        freePlan: buildFreePlanReport({ day, writes: 0, requests: 1, enqueuedBytes: 0 }, 0),
+        freePlan: buildFreePlanReport(
+          { day, writes: 0, requests: 1, enqueuedBytes: 0 },
+          0,
+        ),
       });
     }
     const res = storage.ackUpto(action.recipient, uptoSeq, day);
@@ -202,10 +242,16 @@ export async function handleMailboxHttp(
 
   const cutoff = nowMs - MAILBOX_TTL_MS;
   let { count, totalRoomBytes } = storage.pendingStats(action.to);
-  if (count >= MAILBOX_MAX_PENDING_PER_ROLE || totalRoomBytes + body.byteLength > MAILBOX_MAX_ROOM_BYTES) {
+  if (
+    count >= MAILBOX_MAX_PENDING_PER_ROLE ||
+    totalRoomBytes + body.byteLength > MAILBOX_MAX_ROOM_BYTES
+  ) {
     storage.pruneExpired(cutoff, day);
     ({ count, totalRoomBytes } = storage.pendingStats(action.to));
-    if (count >= MAILBOX_MAX_PENDING_PER_ROLE || totalRoomBytes + body.byteLength > MAILBOX_MAX_ROOM_BYTES) {
+    if (
+      count >= MAILBOX_MAX_PENDING_PER_ROLE ||
+      totalRoomBytes + body.byteLength > MAILBOX_MAX_ROOM_BYTES
+    ) {
       return json(507, { error: "mailbox_full" });
     }
   }
@@ -233,8 +279,18 @@ export class MemoryMailboxStorage implements MailboxStorage {
   private messages: StoredMailboxMessage[] = [];
   private usage = new Map<string, DailyCounters>();
 
-  private bumpDaily(day: string, writesDelta: number, reqDelta: number, bytesDelta: number): DailyCounters {
-    const cur = this.usage.get(day) ?? { day, writes: 0, requests: 0, enqueuedBytes: 0 };
+  private bumpDaily(
+    day: string,
+    writesDelta: number,
+    reqDelta: number,
+    bytesDelta: number,
+  ): DailyCounters {
+    const cur = this.usage.get(day) ?? {
+      day,
+      writes: 0,
+      requests: 0,
+      enqueuedBytes: 0,
+    };
     const next: DailyCounters = {
       day,
       writes: cur.writes + writesDelta,
@@ -246,7 +302,9 @@ export class MemoryMailboxStorage implements MailboxStorage {
   }
 
   private getDaily(day: string): DailyCounters {
-    return this.usage.get(day) ?? { day, writes: 0, requests: 0, enqueuedBytes: 0 };
+    return (
+      this.usage.get(day) ?? { day, writes: 0, requests: 0, enqueuedBytes: 0 }
+    );
   }
 
   private totalBytes(): number {
@@ -281,9 +339,16 @@ export class MemoryMailboxStorage implements MailboxStorage {
     return removed;
   }
 
-  findByMsgId(recipient: Role, msgId: string): { seq: number; id: string | null; createdAt: number } | null {
-    const found = this.messages.find((m) => m.recipient === recipient && m.msgId === msgId);
-    return found ? { seq: found.seq, id: found.msgId, createdAt: found.createdAt } : null;
+  findByMsgId(
+    recipient: Role,
+    msgId: string,
+  ): { seq: number; id: string | null; createdAt: number } | null {
+    const found = this.messages.find(
+      (m) => m.recipient === recipient && m.msgId === msgId,
+    );
+    return found
+      ? { seq: found.seq, id: found.msgId, createdAt: found.createdAt }
+      : null;
   }
 
   pendingStats(recipient: Role): { count: number; totalRoomBytes: number } {
@@ -297,7 +362,12 @@ export class MemoryMailboxStorage implements MailboxStorage {
     payload: Uint8Array;
     createdAt: number;
     day: string;
-  }): { seq: number; storedMessages: number; roomBytes: number; daily: DailyCounters } {
+  }): {
+    seq: number;
+    storedMessages: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  } {
     const seq = this.meta!.nextSeq++;
     const copy = new Uint8Array(args.payload);
     this.messages.push({
@@ -311,7 +381,9 @@ export class MemoryMailboxStorage implements MailboxStorage {
     const daily = this.bumpDaily(args.day, 2, 1, copy.byteLength);
     return {
       seq,
-      storedMessages: this.messages.filter((m) => m.recipient === args.recipient).length,
+      storedMessages: this.messages.filter(
+        (m) => m.recipient === args.recipient,
+      ).length,
       roomBytes: this.totalBytes(),
       daily,
     };
@@ -321,10 +393,15 @@ export class MemoryMailboxStorage implements MailboxStorage {
     recipient: Role,
     afterSeq: number,
     limit: number,
-  ): { messages: StoredMailboxMessage[]; latestSeq: number; pendingCount: number } {
+  ): {
+    messages: StoredMailboxMessage[];
+    latestSeq: number;
+    pendingCount: number;
+  } {
     const allForRole = this.messages.filter((m) => m.recipient === recipient);
     const filtered = allForRole.filter((m) => m.seq > afterSeq).slice(0, limit);
-    const latestSeq = filtered.length > 0 ? filtered[filtered.length - 1].seq : afterSeq;
+    const latestSeq =
+      filtered.length > 0 ? filtered[filtered.length - 1].seq : afterSeq;
     return {
       messages: filtered,
       latestSeq,
@@ -336,12 +413,22 @@ export class MemoryMailboxStorage implements MailboxStorage {
     recipient: Role,
     uptoSeq: number,
     day: string,
-  ): { deleted: number; remaining: number; roomBytes: number; daily: DailyCounters } {
+  ): {
+    deleted: number;
+    remaining: number;
+    roomBytes: number;
+    daily: DailyCounters;
+  } {
     const before = this.messages.length;
-    this.messages = this.messages.filter((m) => !(m.recipient === recipient && m.seq <= uptoSeq));
+    this.messages = this.messages.filter(
+      (m) => !(m.recipient === recipient && m.seq <= uptoSeq),
+    );
     const deleted = before - this.messages.length;
-    const remaining = this.messages.filter((m) => m.recipient === recipient).length;
-    const daily = deleted > 0 ? this.bumpDaily(day, 2, 1, 0) : this.bumpDaily(day, 0, 1, 0);
+    const remaining = this.messages.filter(
+      (m) => m.recipient === recipient,
+    ).length;
+    const daily =
+      deleted > 0 ? this.bumpDaily(day, 2, 1, 0) : this.bumpDaily(day, 0, 1, 0);
     return { deleted, remaining, roomBytes: this.totalBytes(), daily };
   }
 

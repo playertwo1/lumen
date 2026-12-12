@@ -13,7 +13,10 @@ await Recap.open(island);
 const images = document.getElementById("images")!;
 const summary = Recap.summary;
 if (summary) {
-  for (const [hide, caption] of [[false, "Shared image"], [true, "Project names hidden"]] as const) {
+  for (const [hide, caption] of [
+    [false, "Shared image"],
+    [true, "Project names hidden"],
+  ] as const) {
     const img = document.createElement("img");
     img.src = renderShareImage(summary, hide).toDataURL("image/png");
     const figure = document.createElement("figure");

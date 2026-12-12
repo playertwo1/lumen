@@ -5,10 +5,29 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  COUCOUDORO_ID, Coucoudoro, IDLE_COUCOUDORO, daySummary, parseFocusLog, clock, pause, remaining, resume, sanitize, start, stop, tick,
+  COUCOUDORO_ID,
+  Coucoudoro,
+  IDLE_COUCOUDORO,
+  daySummary,
+  parseFocusLog,
+  clock,
+  pause,
+  remaining,
+  resume,
+  sanitize,
+  start,
+  stop,
+  tick,
 } from "../src/core/coucoudoro.ts";
 import {
-  banner, begin, end, pause as pauseSession, pillLabel, registerCoucoudoro, resetCoucoudoro, resume as resumeSession,
+  banner,
+  begin,
+  end,
+  pause as pauseSession,
+  pillLabel,
+  registerCoucoudoro,
+  resetCoucoudoro,
+  resume as resumeSession,
   tick as tickSession,
 } from "../src/island/coucoudoro.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
@@ -101,7 +120,10 @@ const host = () => {
 
 function setup(active = true) {
   resetCoucoudoro();
-  State.settings = { ...DEFAULT_SETTINGS, activeIntegrations: active ? [COUCOUDORO_ID] : [] };
+  State.settings = {
+    ...DEFAULT_SETTINGS,
+    activeIntegrations: active ? [COUCOUDORO_ID] : [],
+  };
   State.loadIntegrationTasks();
   State.pendingApproval = null;
   State.mode = "hidden";
@@ -205,13 +227,25 @@ test("the day's focus: total, phases and projects of today only", () => {
   assert.equal(day.seconds, 4500);
   assert.equal(day.cycles, 3);
   assert.deepEqual(day.projects, [["coucou", 3000]]);
-  assert.deepEqual(daySummary([], now), { seconds: 0, cycles: 0, projects: [] });
+  assert.deepEqual(daySummary([], now), {
+    seconds: 0,
+    cycles: 0,
+    projects: [],
+  });
 });
 
 test("a stored history keeps only entries of the right shape", () => {
   assert.deepEqual(parseFocusLog("nope"), []);
-  assert.deepEqual(parseFocusLog([{ at: 1, seconds: 2 }, { at: "x" }, null, { at: 3, seconds: 4, project: "p", note: "n" }]), [
-    { at: 1, seconds: 2, project: null, note: null },
-    { at: 3, seconds: 4, project: "p", note: "n" },
-  ]);
+  assert.deepEqual(
+    parseFocusLog([
+      { at: 1, seconds: 2 },
+      { at: "x" },
+      null,
+      { at: 3, seconds: 4, project: "p", note: "n" },
+    ]),
+    [
+      { at: 1, seconds: 2, project: null, note: null },
+      { at: 3, seconds: 4, project: "p", note: "n" },
+    ],
+  );
 });

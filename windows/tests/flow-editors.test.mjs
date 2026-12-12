@@ -11,14 +11,21 @@ document.documentElement = { lang: "en" };
 document.visibilityState = "hidden";
 Object.getPrototypeOf(root()).disabled = false;
 Object.getPrototypeOf(root()).querySelectorAll = function (selector) {
-  const tags = selector.split(",").map(tag => tag.trim().toUpperCase());
-  return [...this.walk()].filter(el => tags.includes(el.tagName));
+  const tags = selector.split(",").map((tag) => tag.trim().toUpperCase());
+  return [...this.walk()].filter((el) => tags.includes(el.tagName));
 };
-const { dictionaryPage, snippetsPage } = await import("../src/hub/pages/words.ts");
+const { dictionaryPage, snippetsPage } = await import(
+  "../src/hub/pages/words.ts"
+);
 const { stylesPage } = await import("../src/hub/pages/styles.ts");
 const originalInvoke = internals.invoke;
-const button = (page, name) => page.find("button").find(b => b.textContent === name || b.getAttribute("aria-label") === name);
-const error = page => page.querySelector(".hub-warn");
+const button = (page, name) =>
+  page
+    .find("button")
+    .find(
+      (b) => b.textContent === name || b.getAttribute("aria-label") === name,
+    );
+const error = (page) => page.querySelector(".hub-warn");
 
 async function fixture(t, render, initial = {}) {
   calls.length = 0;
@@ -44,17 +51,33 @@ async function fixture(t, render, initial = {}) {
   });
   const page = root();
   const status = { prefs: { cleanup: true, defaultStyle: "natural" } };
-  await render(page, { hero: root, status, refresh: async () => status, setPrefs: async change => change(status.prefs) });
+  await render(page, {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  });
   await flush();
-  return { page, data, write: fn => { write = fn; } };
+  return {
+    page,
+    data,
+    write: (fn) => {
+      write = fn;
+    },
+  };
 }
 
-test("dictionary writes wait for disk, prevent duplicate submits and retain input on failure", async t => {
+test("dictionary writes wait for disk, prevent duplicate submits and retain input on failure", async (t) => {
   const f = await fixture(t, dictionaryPage);
   const input = f.page.find("input")[0];
   input.value = "Parakeet";
   let reject;
-  f.write(() => new Promise((_, fail) => { reject = fail; }));
+  f.write(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
   const add = button(f.page, "Add");
   add.fire("click");
   await flush();
@@ -70,7 +93,10 @@ test("dictionary writes wait for disk, prevent duplicate submits and retain inpu
   assert.equal(input.value, "Parakeet");
   assert.equal(error(f.page).hidden, false);
   assert.match(error(f.page).textContent, /read-only/);
-  assert.doesNotMatch(f.page.querySelector(".hub-chips").textContent, /Parakeet/);
+  assert.doesNotMatch(
+    f.page.querySelector(".hub-chips").textContent,
+    /Parakeet/,
+  );
   f.write(async () => {});
   add.fire("click");
   await flush();
@@ -79,16 +105,18 @@ test("dictionary writes wait for disk, prevent duplicate submits and retain inpu
   assert.equal(error(f.page).hidden, true);
 });
 
-test("dictionary deletion and replacement failures keep the saved values and unfinished form", async t => {
+test("dictionary deletion and replacement failures keep the saved values and unfinished form", async (t) => {
   const f = await fixture(t, dictionaryPage);
-  f.write(async () => { throw new Error("Disk full"); });
+  f.write(async () => {
+    throw new Error("Disk full");
+  });
   button(f.page, "Delete").fire("click");
   await flush();
   assert.match(f.page.querySelector(".hub-chips").textContent, /Coucou/);
   const [, from, to] = f.page.find("input");
   from.value = "cloud code";
   to.value = "Claude Code";
-  const add = f.page.find("button").filter(b => b.textContent === "Add")[1];
+  const add = f.page.find("button").filter((b) => b.textContent === "Add")[1];
   add.fire("click");
   await flush();
   assert.equal(from.value, "cloud code");
@@ -105,17 +133,22 @@ test("dictionary deletion and replacement failures keep the saved values and unf
   assert.equal(f.data.words.replacements.length, 1);
 });
 
-test("a failed snippet edit retains the draft and original list until a successful retry", async t => {
+test("a failed snippet edit retains the draft and original list until a successful retry", async (t) => {
   const f = await fixture(t, snippetsPage);
   button(f.page, "Edit").fire("click");
   const text = f.page.find("textarea")[0];
   text.value = "Updated signature";
-  f.write(async () => { throw new Error("Disk full"); });
+  f.write(async () => {
+    throw new Error("Disk full");
+  });
   button(f.page, "Save").fire("click");
   await flush();
   assert.equal(text.value, "Updated signature");
   assert.match(f.page.textContent, /Edit the snippet/);
-  assert.match(f.page.querySelector(".hub-snippet-text").textContent, /Original signature/);
+  assert.match(
+    f.page.querySelector(".hub-snippet-text").textContent,
+    /Original signature/,
+  );
   assert.equal(error(f.page).hidden, false);
   f.write(async () => {});
   button(f.page, "Save").fire("click");
@@ -125,12 +158,17 @@ test("a failed snippet edit retains the draft and original list until a successf
   assert.equal(error(f.page).hidden, true);
 });
 
-test("a pending snippet save cannot race a second save or clear its draft", async t => {
+test("a pending snippet save cannot race a second save or clear its draft", async (t) => {
   const f = await fixture(t, snippetsPage);
   f.page.find("input")[0].value = "greeting";
   f.page.find("textarea")[0].value = "Hello there";
   let finish;
-  f.write(() => new Promise(resolve => { finish = resolve; }));
+  f.write(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
   const save = button(f.page, "Save");
   save.fire("click");
   await flush();
@@ -145,13 +183,18 @@ test("a pending snippet save cannot race a second save or clear its draft", asyn
   assert.equal(save.disabled, false);
 });
 
-test("failed snippet deletion keeps the entry and a successful deletion clears its editor", async t => {
+test("failed snippet deletion keeps the entry and a successful deletion clears its editor", async (t) => {
   const f = await fixture(t, snippetsPage);
   button(f.page, "Edit").fire("click");
-  f.write(async () => { throw new Error("Disk full"); });
+  f.write(async () => {
+    throw new Error("Disk full");
+  });
   button(f.page, "Delete").fire("click");
   await flush();
-  assert.match(f.page.querySelector(".hub-snippet-text").textContent, /Original signature/);
+  assert.match(
+    f.page.querySelector(".hub-snippet-text").textContent,
+    /Original signature/,
+  );
   f.write(async () => {});
   button(f.page, "Delete").fire("click");
   await flush();
@@ -160,10 +203,12 @@ test("failed snippet deletion keeps the entry and a successful deletion clears i
   assert.match(f.page.textContent, /New snippet/);
 });
 
-test("a failed app-style change restores the persisted choice and allows retry", async t => {
+test("a failed app-style change restores the persisted choice and allows retry", async (t) => {
   const f = await fixture(t, stylesPage);
   const appSelect = () => f.page.find("select").at(-1);
-  f.write(async () => { throw new Error("Styles destination is read-only"); });
+  f.write(async () => {
+    throw new Error("Styles destination is read-only");
+  });
   appSelect().value = "verbatim";
   appSelect().fire("change");
   await flush();
@@ -178,11 +223,19 @@ test("a failed app-style change restores the persisted choice and allows retry",
   assert.equal(error(f.page).hidden, true);
 });
 
-test("adding and deleting app styles leaves the saved list intact when writing fails", async t => {
+test("adding and deleting app styles leaves the saved list intact when writing fails", async (t) => {
   const f = await fixture(t, stylesPage);
-  const add = f.page.find("select").find(select => select.find("option").some(option => option.textContent === "+ Add an app"));
+  const add = f.page
+    .find("select")
+    .find((select) =>
+      select
+        .find("option")
+        .some((option) => option.textContent === "+ Add an app"),
+    );
   const initialSelects = f.page.find("select").length;
-  f.write(async () => { throw new Error("Disk full"); });
+  f.write(async () => {
+    throw new Error("Disk full");
+  });
   add.value = "editor\nEditor";
   add.fire("change");
   await flush();
@@ -192,21 +245,35 @@ test("adding and deleting app styles leaves the saved list intact when writing f
   add.value = "editor\nEditor";
   add.fire("change");
   await flush();
-  assert.deepEqual(f.data.styles[1], { id: "editor", name: "Editor", style: "natural" });
-  f.write(async () => { throw new Error("Disk full"); });
+  assert.deepEqual(f.data.styles[1], {
+    id: "editor",
+    name: "Editor",
+    style: "natural",
+  });
+  f.write(async () => {
+    throw new Error("Disk full");
+  });
   button(f.page, "Delete").fire("click");
   await flush();
   assert.equal(f.page.find("select").length, initialSelects + 1);
   f.write(async () => {});
   button(f.page, "Delete").fire("click");
   await flush();
-  assert.deepEqual(f.data.styles.map(s => s.id), ["editor"]);
+  assert.deepEqual(
+    f.data.styles.map((s) => s.id),
+    ["editor"],
+  );
 });
 
-test("a repeated style event does not unlock the editor while its first save is pending", async t => {
+test("a repeated style event does not unlock the editor while its first save is pending", async (t) => {
   const f = await fixture(t, stylesPage);
   let finish;
-  f.write(() => new Promise(resolve => { finish = resolve; }));
+  f.write(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
   const choice = f.page.find("select").at(-1);
   choice.value = "verbatim";
   choice.fire("change");
@@ -221,20 +288,34 @@ test("a repeated style event does not unlock the editor while its first save is 
   assert.equal(f.page.find("select").at(-1).disabled, false);
 });
 
-test("choosing who cleans the words saves the engine and says where the text goes", async t => {
+test("choosing who cleans the words saves the engine and says where the text goes", async (t) => {
   const saved = [];
   const status = {
     prefs: { cleanup: true, defaultStyle: "natural", cleanupEngine: "claude" },
     hasClaudeKey: true,
-    summaryBackends: { claude: "Chave Anthropic", chatgpt: "ChatGPT OAuth", gemini: null, chat: "Claude" },
+    summaryBackends: {
+      claude: "Chave Anthropic",
+      chatgpt: "ChatGPT OAuth",
+      gemini: null,
+      chat: "Claude",
+    },
   };
-  const f = await fixture(t, (page, ctx) => stylesPage(page, {
-    ...ctx,
-    status,
-    refresh: async () => status,
-    setPrefs: async change => { change(status.prefs); saved.push(status.prefs.cleanupEngine); },
-  }));
-  const notes = () => f.page.find(".hub-note").map(e => e.textContent).join("\n");
+  const f = await fixture(t, (page, ctx) =>
+    stylesPage(page, {
+      ...ctx,
+      status,
+      refresh: async () => status,
+      setPrefs: async (change) => {
+        change(status.prefs);
+        saved.push(status.prefs.cleanupEngine);
+      },
+    }),
+  );
+  const notes = () =>
+    f.page
+      .find(".hub-note")
+      .map((e) => e.textContent)
+      .join("\n");
   assert.match(notes(), /Anthropic/);
   const engine = f.page.find("select").at(0);
   assert.equal(engine.value, "claude");
@@ -245,13 +326,20 @@ test("choosing who cleans the words saves the engine and says where the text goe
   assert.match(notes(), /nunca sua voz/);
   assert.doesNotMatch(notes(), /Anthropic/);
   // The page's save error is a .hub-warn too; no warning may show for a connected engine.
-  assert.ok(f.page.find(".hub-warn").every(e => e.style.display === "none" || e.textContent === ""));
+  assert.ok(
+    f.page
+      .find(".hub-warn")
+      .every((e) => e.style.display === "none" || e.textContent === ""),
+  );
 });
 
-test("S01: o modo de disparo da frase-atalho é escolhido, enviado e mostrado; arquivo antigo abre como 'dentro do ditado'", async t => {
+test("S01: o modo de disparo da frase-atalho é escolhido, enviado e mostrado; arquivo antigo abre como 'dentro do ditado'", async (t) => {
   const f = await fixture(t, snippetsPage);
   assert.match(f.page.textContent, /Dentro do ditado/);
-  assert.doesNotMatch(f.page.querySelector(".hub-list-row").textContent, /só a frase inteira/);
+  assert.doesNotMatch(
+    f.page.querySelector(".hub-list-row").textContent,
+    /só a frase inteira/,
+  );
   const [trigger] = f.page.find("input");
   const [text] = f.page.find("textarea");
   const select = f.page.find("select")[0];
@@ -270,13 +358,17 @@ test("S01: o modo de disparo da frase-atalho é escolhido, enviado e mostrado; a
   assert.match(f.page.textContent, /só a frase inteira/);
 });
 
-test("S01: rejeição do backend (colisão ou gatilho vazio) mostra a mensagem em pt-BR e mantém o rascunho e a lista", async t => {
+test("S01: rejeição do backend (colisão ou gatilho vazio) mostra a mensagem em pt-BR e mantém o rascunho e a lista", async (t) => {
   const f = await fixture(t, snippetsPage);
   const [trigger] = f.page.find("input");
   const [text] = f.page.find("textarea");
   trigger.value = "assinatura";
   text.value = "corpo";
-  f.write(async () => { throw new Error("A frase «assinatura» é igual à de outra frase-atalho exata. Nada foi salvo."); });
+  f.write(async () => {
+    throw new Error(
+      "A frase «assinatura» é igual à de outra frase-atalho exata. Nada foi salvo.",
+    );
+  });
   button(f.page, "Save").fire("click");
   await flush();
   assert.equal(error(f.page).hidden, false);

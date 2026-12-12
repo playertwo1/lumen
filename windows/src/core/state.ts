@@ -1,10 +1,22 @@
 // App state — mirror of AppState.swift (the parts the island needs).
 
-import type { BotEmoteName, BotStateName, IslandMode, IslandViewName } from "./layout";
+import type {
+  BotEmoteName,
+  BotStateName,
+  IslandMode,
+  IslandViewName,
+} from "./layout";
 import type { EyeShape } from "../mochi/engine";
 import {
-  DEFAULT_MAIN_PILL, HOST_OS, availablePills, orderPills, pillDefinition, sanitizeDeclared,
-  toggleDeclared, type HostOs, type PillDefinition,
+  DEFAULT_MAIN_PILL,
+  HOST_OS,
+  availablePills,
+  orderPills,
+  pillDefinition,
+  sanitizeDeclared,
+  toggleDeclared,
+  type HostOs,
+  type PillDefinition,
 } from "./pills";
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
@@ -16,7 +28,12 @@ import { pillColor } from "./pill-colors";
 import { Spotify, musicPlaying } from "./spotify";
 import { N_ } from "../i18n/i18n";
 
-export type MochiRunPhase = "thinking" | "awaiting_click" | "executing" | "done" | "failed";
+export type MochiRunPhase =
+  | "thinking"
+  | "awaiting_click"
+  | "executing"
+  | "done"
+  | "failed";
 
 export interface MochiRunStatePayload {
   state: MochiRunPhase;
@@ -129,10 +146,20 @@ export interface SearchResult {
 }
 
 /** A fresh, idle task for a catalog pill, in the colour the user gave it if any. */
-function taskFor(def: PillDefinition, colors: unknown, name = def.name): AgentTask {
+function taskFor(
+  def: PillDefinition,
+  colors: unknown,
+  name = def.name,
+): AgentTask {
   return {
-    id: def.id, name, color: pillColor(def.id, def.color, colors), state: "idle", stepIndex: 0, steps: [],
-    source: def.source, isIntegration: true,
+    id: def.id,
+    name,
+    color: pillColor(def.id, def.color, colors),
+    state: "idle",
+    stepIndex: 0,
+    steps: [],
+    source: def.source,
+    isIntegration: true,
   };
 }
 
@@ -280,7 +307,10 @@ export const DEFAULT_SETTINGS: Settings = {
   islandCorner: "top",
   absenceInterval: 180,
   activeIntegrations: [
-    "integration_resend", "integration_n8n", "integration_vercel", "integration_github",
+    "integration_resend",
+    "integration_n8n",
+    "integration_vercel",
+    "integration_github",
   ],
   mainPill: DEFAULT_MAIN_PILL,
   screen: "primary",
@@ -361,7 +391,11 @@ class AppState {
   ocrResult: { ok: boolean; text: string; error: string } | null = null;
   droppedFileReady = false;
   /** Mochi dropped on another app's window: sent with the next question, once. */
-  windowContext: { appName: string; title: string; url?: string | null } | null = null;
+  windowContext: {
+    appName: string;
+    title: string;
+    url?: string | null;
+  } | null = null;
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
@@ -413,7 +447,10 @@ class AppState {
   /** Contagem de e-mails não lidos silenciada pelo usuário para limpar avisos do notch. */
   mailUnreadDismissedAt: number | null = (() => {
     try {
-      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("lumen.mailUnreadDismissedAt") : null;
+      const raw =
+        typeof localStorage !== "undefined"
+          ? localStorage.getItem("lumen.mailUnreadDismissedAt")
+          : null;
       if (raw == null) return null;
       const n = Number(raw);
       return Number.isFinite(n) && n >= 0 ? n : null;
@@ -423,7 +460,8 @@ class AppState {
   })();
 
   dismissMailUnread(rawUnread: number) {
-    const mark = Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0;
+    const mark =
+      Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0;
     this.mailUnreadDismissedAt = mark;
     try {
       if (typeof localStorage !== "undefined") {
@@ -463,7 +501,11 @@ class AppState {
       (this.mochiRunState?.tool ?? null) === (payload?.tool ?? null) &&
       (this.mochiRunState?.detail ?? null) === (payload?.detail ?? null);
     const nextOverride = payload ? RUN_OVERRIDE_BY_PHASE[payload.state] : null;
-    if (same && (this.stateOverride === "dizzy" || this.stateOverride === nextOverride)) return;
+    if (
+      same &&
+      (this.stateOverride === "dizzy" || this.stateOverride === nextOverride)
+    )
+      return;
     this.mochiRunState = payload;
     if (this.stateOverride !== "dizzy") {
       this.stateOverride = nextOverride;
@@ -478,7 +520,9 @@ class AppState {
   }
 
   get focusTask(): AgentTask | null {
-    return this.tasks.find((t) => t.id === this.focusId) ?? this.tasks[0] ?? null;
+    return (
+      this.tasks.find((t) => t.id === this.focusId) ?? this.tasks[0] ?? null
+    );
   }
 
   get effectiveState(): BotStateName {
@@ -489,7 +533,10 @@ class AppState {
 
   /** Spotify plays on a declared pill: Mochi dances (Linux; never on Windows yet). */
   get spotifyPlaying(): boolean {
-    return musicPlaying(Spotify.state, sanitizeDeclared(this.settings, this.os).activeIntegrations);
+    return musicPlaying(
+      Spotify.state,
+      sanitizeDeclared(this.settings, this.os).activeIntegrations,
+    );
   }
 
   get otherTasks(): AgentTask[] {
@@ -500,7 +547,8 @@ class AppState {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) return;
     this.focusId = id;
-    if (t.source !== "n8n" && t.sessionCwd) this.lastWorkspaceSessionCwd = t.sessionCwd;
+    if (t.source !== "n8n" && t.sessionCwd)
+      this.lastWorkspaceSessionCwd = t.sessionCwd;
     this.showingPlanDetail = false;
     t.pillBadge = null;
     this.notify();
@@ -514,7 +562,8 @@ class AppState {
     this.pendingApproval = info;
     this.isPinned = true;
     if (isMochiApproval(info)) return;
-    if (this.focusBeforeApproval == null) this.focusBeforeApproval = this.focusId;
+    if (this.focusBeforeApproval == null)
+      this.focusBeforeApproval = this.focusId;
     this.setFocus(info.pillId);
   }
 
@@ -545,7 +594,11 @@ class AppState {
       if (!reqIsMochi && isMochiApproval(next)) {
         const previous = this.focusBeforeApproval;
         this.focusBeforeApproval = null;
-        if (previous && this.focusId === req.pillId && this.tasks.some((t) => t.id === previous)) {
+        if (
+          previous &&
+          this.focusId === req.pillId &&
+          this.tasks.some((t) => t.id === previous)
+        ) {
           this.focusId = previous;
         }
       }
@@ -559,7 +612,12 @@ class AppState {
 
     const previous = this.focusBeforeApproval;
     this.focusBeforeApproval = null;
-    if (!reqIsMochi && previous && this.focusId === req.pillId && this.tasks.some((t) => t.id === previous)) {
+    if (
+      !reqIsMochi &&
+      previous &&
+      this.focusId === req.pillId &&
+      this.tasks.some((t) => t.id === previous)
+    ) {
       this.focusId = previous;
     }
     this.notify();
@@ -577,7 +635,8 @@ class AppState {
     if (!t) return;
     const newest = t.stepSeq ?? t.steps.length - 1;
     // Times only stay meaningful while they line up with the steps.
-    const times = t.stepTimes && t.stepTimes.length === t.steps.length ? t.stepTimes : [];
+    const times =
+      t.stepTimes && t.stepTimes.length === t.steps.length ? t.stepTimes : [];
     t.steps.push(step);
     times.push(Date.now());
     if (t.steps.length > 20) t.steps.shift();
@@ -647,10 +706,14 @@ class AppState {
     this.settings.mainPill = d.mainPill;
     this.settings.activeIntegrations = d.activeIntegrations;
     for (const def of availablePills(this.os)) {
-      const shouldLoad = def.id === d.mainPill || d.activeIntegrations.includes(def.id);
+      const shouldLoad =
+        def.id === d.mainPill || d.activeIntegrations.includes(def.id);
       const idx = this.tasks.findIndex((t) => t.id === def.id);
-      if (shouldLoad && idx < 0) this.tasks.push(taskFor(def, this.settings.pillColors));
-      const busy = idx >= 0 && (this.tasks[idx].state !== "idle" || this.tasks[idx].steps.length > 0);
+      if (shouldLoad && idx < 0)
+        this.tasks.push(taskFor(def, this.settings.pillColors));
+      const busy =
+        idx >= 0 &&
+        (this.tasks[idx].state !== "idle" || this.tasks[idx].steps.length > 0);
       if (!shouldLoad && idx >= 0 && !busy) this.tasks.splice(idx, 1);
     }
     // A colour picked in Settings reaches the pills that are already up.
@@ -659,7 +722,8 @@ class AppState {
       if (def) t.color = pillColor(def.id, def.color, this.settings.pillColors);
     }
     this.tasks = orderPills(this.tasks, d.mainPill);
-    if (!this.focusId || !this.tasks.some((t) => t.id === this.focusId)) this.focusId = d.mainPill;
+    if (!this.focusId || !this.tasks.some((t) => t.id === this.focusId))
+      this.focusId = d.mainPill;
     this.notify();
   }
 
@@ -688,7 +752,8 @@ class AppState {
     }
     this.tasks.splice(idx, 1);
     this.clearSessionDiffs(id);
-    if (this.focusId === id) this.focusId = this.tasks[0]?.id ?? this.mainPillId;
+    if (this.focusId === id)
+      this.focusId = this.tasks[0]?.id ?? this.mainPillId;
     this.notify();
   }
 
@@ -701,9 +766,16 @@ class AppState {
     if (this.tasks.some((t) => t.id === id)) return;
     const def = pillDefinition(id);
     this.insertAfterMain({
-      id, name, color: def ? pillColor(def.id, def.color, this.settings.pillColors) : color,
-      state: "idle", stepIndex: 0, steps: [],
-      source: "agent", isIntegration: false,
+      id,
+      name,
+      color: def
+        ? pillColor(def.id, def.color, this.settings.pillColors)
+        : color,
+      state: "idle",
+      stepIndex: 0,
+      steps: [],
+      source: "agent",
+      isIntegration: false,
     });
   }
 
@@ -742,10 +814,15 @@ class AppState {
 
   /** Declares or undeclares a pill (max 4 next to the main one). */
   toggleIntegration(id: string) {
-    const next = toggleDeclared(sanitizeDeclared(this.settings, this.os), id, this.os);
+    const next = toggleDeclared(
+      sanitizeDeclared(this.settings, this.os),
+      id,
+      this.os,
+    );
     if (!next) return;
     this.settings.activeIntegrations = next;
-    if (!next.includes(id) && this.focusId === id) this.focusId = this.mainPillId;
+    if (!next.includes(id) && this.focusId === id)
+      this.focusId = this.mainPillId;
     this.loadIntegrationTasks();
   }
 
@@ -754,7 +831,8 @@ class AppState {
    * reopening a folded island shows it again (Mac #117, #290).
    */
   defaultView(): IslandViewName {
-    if (this.pendingApproval) return this.pendingApproval.questions ? "question" : "approval";
+    if (this.pendingApproval)
+      return this.pendingApproval.questions ? "question" : "approval";
     return this.tasks.length === 0 ? "empty" : "overview";
   }
 }

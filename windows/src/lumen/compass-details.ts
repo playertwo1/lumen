@@ -3,7 +3,11 @@ import type { ViewActions, ViewHost } from "../views/views";
 import { drawCompass } from "./compass";
 
 export function buildWardrobe(_actions: ViewActions): ViewHost {
-  const canvas = h("canvas", { width: 160, height: 160, "aria-label": "Bússola de papel do Lumen" });
+  const canvas = h("canvas", {
+    width: 160,
+    height: 160,
+    "aria-label": "Bússola de papel do Lumen",
+  });
   canvas.style.width = "80px";
   canvas.style.height = "80px";
   const el = h(
@@ -12,10 +16,14 @@ export function buildWardrobe(_actions: ViewActions): ViewHost {
     h(
       "div",
       { class: "card" },
-      h("div", { class: "stack", style: "align-items:center;text-align:center" },
+      h(
+        "div",
+        { class: "stack", style: "align-items:center;text-align:center" },
         canvas,
         h("strong", { text: "Bússola de papel" }),
-        h("span", { text: "Índigo, areia e terracota orientam as sessões do Lumen." }),
+        h("span", {
+          text: "Índigo, areia e terracota orientam as sessões do Lumen.",
+        }),
       ),
     ),
   );

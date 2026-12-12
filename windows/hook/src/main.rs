@@ -111,7 +111,11 @@ struct Args {
 
 /// An account name as Coucou writes it: ASCII letters, digits, `-` and `_`, up to 32.
 fn valid_account(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn args() -> Args {
@@ -136,7 +140,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Args {
             event = arg;
         }
     }
-    Args { agent, event, account }
+    Args {
+        agent,
+        event,
+        account,
+    }
 }
 
 /// One event, ready to forward.
@@ -168,7 +176,9 @@ fn main() {
         no_opinion(&args, &event_name_of(&raw, &args));
     };
     let env = |key: &str| std::env::var(key).ok();
-    let cwd = std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
 
     let Some(event) = prepare(&raw, &args, &env, &cwd) else {
         // Nothing we could forward. An agent that needs JSON still gets its
@@ -182,7 +192,8 @@ fn main() {
     // card is up.
     // A T3 Code account does not wait: T3 approves, the reply is "ask" at once.
     let agy = reply::waits_on_pre_tool(&args.agent, &event.name) && args.account.is_empty();
-    let waits_for_answer = agy || (event.name == "PermissionRequest" && reply::takes_decisions(&args.agent));
+    let waits_for_answer =
+        agy || (event.name == "PermissionRequest" && reply::takes_decisions(&args.agent));
     let (budget, extended) = match (agy, waits_for_answer) {
         (true, _) => (AGY_FIRST_LINE_BUDGET, AGY_DECISION_BUDGET),
         (false, true) => (DECISION_BUDGET, DECISION_BUDGET),
@@ -210,14 +221,26 @@ fn main() {
     // and the app sees the pipe close at once. A shell between them (Git Bash,
     // cmd) can be the one ended, leaving us orphaned: its going ends us too.
     let parent = if waits_for_answer { parent() } else { None };
-    let decision = wait(&rx, budget, extended, || parent.as_ref().is_some_and(|p| p.gone()));
-    print(reply::stdout(&args.agent, &event.name, decision.as_deref(), event.question.as_ref()));
+    let decision = wait(&rx, budget, extended, || {
+        parent.as_ref().is_some_and(|p| p.gone())
+    });
+    print(reply::stdout(
+        &args.agent,
+        &event.name,
+        decision.as_deref(),
+        event.question.as_ref(),
+    ));
     std::process::exit(0);
 }
 
 /// Prints the "no opinion" reply the agent expects for `event` and exits 0.
 fn no_opinion(args: &Args, event: &str) -> ! {
-    print(reply::stdout(&args.agent, normalize::event(event), None, None));
+    print(reply::stdout(
+        &args.agent,
+        normalize::event(event),
+        None,
+        None,
+    ));
     std::process::exit(0);
 }
 
@@ -260,7 +283,12 @@ enum Msg {
 /// The worker's answer, or None once the budget runs out or `gone()` says the
 /// process that ran us has gone. The budget is `budget`, or `extended` from the
 /// moment the worker says a card is up.
-fn wait(rx: &mpsc::Receiver<Msg>, budget: Duration, extended: Duration, gone: impl Fn() -> bool) -> Option<String> {
+fn wait(
+    rx: &mpsc::Receiver<Msg>,
+    budget: Duration,
+    extended: Duration,
+    gone: impl Fn() -> bool,
+) -> Option<String> {
     let mut deadline = Instant::now() + budget;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -287,7 +315,12 @@ fn print(line: Option<String>) {
 
 /// The payload to forward, from the raw stdin bytes. `env` reads an environment
 /// variable and `cwd` is the working directory, so tests stay pure.
-fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &str) -> Option<Event> {
+fn prepare(
+    raw: &[u8],
+    args: &Args,
+    env: &dyn Fn(&str) -> Option<String>,
+    cwd: &str,
+) -> Option<Event> {
     // Some shells hand us a UTF-8 BOM; serde_json would choke on it.
     let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     let mut payload = serde_json::from_slice::<Value>(raw).ok()?;
@@ -323,7 +356,10 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
 
     // A question sits at the end of the message, which the cap below cuts off.
     if name == "Stop" {
-        let words = map.get("last_assistant_message").or_else(|| map.get("message")).and_then(Value::as_str);
+        let words = map
+            .get("last_assistant_message")
+            .or_else(|| map.get("message"))
+            .and_then(Value::as_str);
         if words.is_some_and(asks::asks_user) {
             map.insert("coucou_asks".into(), Value::Bool(true));
         }
@@ -333,7 +369,13 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         map.remove(*field);
     }
 
-    if map.get("cwd").and_then(Value::as_str).map(str::is_empty).unwrap_or(true) && !cwd.is_empty() {
+    if map
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::is_empty)
+        .unwrap_or(true)
+        && !cwd.is_empty()
+    {
         map.insert("cwd".into(), Value::String(cwd.to_string()));
     }
 
@@ -368,7 +410,11 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         line = payload.to_string();
     }
     line.push('\n');
-    Some(Event { line, name, question })
+    Some(Event {
+        line,
+        name,
+        question,
+    })
 }
 
 /// Antigravity's PreToolUse waits for Coucou (reply.rs): tagged so the app knows
@@ -431,7 +477,11 @@ fn term_editor(env: &dyn Fn(&str) -> Option<String>) -> Option<&'static str> {
         return Some("cursor");
     }
     let helper = env("VSCODE_GIT_ASKPASS_NODE").unwrap_or_default();
-    let exe = helper.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    let exe = helper
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     exe.starts_with("cursor").then_some("cursor")
 }
 
@@ -441,7 +491,9 @@ fn term_editor(env: &dyn Fn(&str) -> Option<String>) -> Option<&'static str> {
 /// not to show counts it cannot trust.
 fn truncate_payload(payload: &mut serde_json::Value, event: &str) {
     let input = if keeps_diff(payload, event) {
-        payload.as_object_mut().and_then(|map| map.remove("tool_input"))
+        payload
+            .as_object_mut()
+            .and_then(|map| map.remove("tool_input"))
     } else {
         None
     };
@@ -455,7 +507,10 @@ fn truncate_payload(payload: &mut serde_json::Value, event: &str) {
         if let Some(map) = payload.as_object_mut() {
             map.insert("tool_input".into(), input);
             if cut_any {
-                map.insert("coucou_diff_truncated".into(), serde_json::Value::Bool(true));
+                map.insert(
+                    "coucou_diff_truncated".into(),
+                    serde_json::Value::Bool(true),
+                );
             }
         }
     }
@@ -464,7 +519,10 @@ fn truncate_payload(payload: &mut serde_json::Value, event: &str) {
 /// True for the PostToolUse of an Edit / MultiEdit / Write.
 fn keeps_diff(payload: &Value, event: &str) -> bool {
     event == "PostToolUse"
-        && payload.get("tool_name").and_then(Value::as_str).is_some_and(|tool| DIFF_TOOLS.contains(&tool))
+        && payload
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .is_some_and(|tool| DIFF_TOOLS.contains(&tool))
 }
 
 /// Cuts the edit strings of a finished diff tool again, to `total` bytes together.
@@ -473,8 +531,12 @@ fn shrink_diff(payload: &mut Value, event: &str, total: usize) -> bool {
     if !keeps_diff(payload, event) {
         return false;
     }
-    let Some(map) = payload.as_object_mut() else { return false };
-    let Some(input) = map.get_mut("tool_input") else { return false };
+    let Some(map) = payload.as_object_mut() else {
+        return false;
+    };
+    let Some(input) = map.get_mut("tool_input") else {
+        return false;
+    };
     let mut budget = total;
     let mut cut_any = false;
     cap_diff_strings(input, &mut budget, &mut cut_any);
@@ -550,7 +612,12 @@ fn talk(payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<Str
 }
 
 /// `talk` on a connection already made.
-fn talk_on(pipe: &mut (impl Read + Write), payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<String> {
+fn talk_on(
+    pipe: &mut (impl Read + Write),
+    payload: &str,
+    waits_for_answer: bool,
+    pending: &dyn Fn(),
+) -> Option<String> {
     if pipe.write_all(payload.as_bytes()).is_err() {
         return None;
     }
@@ -591,14 +658,22 @@ mod tests {
     use super::*;
 
     fn run(raw: &str, agent: &str, event: &str) -> (Value, Event) {
-        let args = Args { agent: agent.into(), event: event.into(), account: String::new() };
+        let args = Args {
+            agent: agent.into(),
+            event: event.into(),
+            account: String::new(),
+        };
         let ev = prepare(raw.as_bytes(), &args, &|_| None, "/home/me/here").expect("forwarded");
         let v = serde_json::from_str(ev.line.trim_end()).unwrap();
         (v, ev)
     }
 
     fn env_of(vars: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+        move |name| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
     }
 
     #[test]
@@ -606,16 +681,26 @@ mod tests {
         let desktop = env_of(&[("CLAUDE_CODE_ENTRYPOINT", "claude-desktop")]);
         assert_eq!(agent_tag("", &desktop).as_deref(), Some("claude-desktop"));
         assert_eq!(agent_tag("gemini", &desktop).as_deref(), Some("gemini"));
-        assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])), None);
+        assert_eq!(
+            agent_tag("", &env_of(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])),
+            None
+        );
         assert_eq!(agent_tag("", &env_of(&[])), None);
     }
 
     #[test]
     fn the_agent_name_is_read_in_lower_case() {
-        let args = parse_args(["--agent", "Antigravity", "PreToolUse"].map(String::from).into_iter());
+        let args = parse_args(
+            ["--agent", "Antigravity", "PreToolUse"]
+                .map(String::from)
+                .into_iter(),
+        );
         assert_eq!(args.agent, "antigravity");
         assert_eq!(args.event, "PreToolUse");
-        assert_eq!(reply::stdout(&args.agent, "Stop", None, None).as_deref(), Some("{}"));
+        assert_eq!(
+            reply::stdout(&args.agent, "Stop", None, None).as_deref(),
+            Some("{}")
+        );
     }
 
     #[test]
@@ -631,18 +716,39 @@ mod tests {
         // The string itself is still cut; the path stays for the app to read the title from.
         assert!(v["last_assistant_message"].as_str().unwrap().ends_with('…'));
         assert_eq!(v["transcript_path"], "/home/me/.claude/projects/p/s.jsonl");
-        let (v, _) = run(r#"{"hook_event_name":"Stop","last_assistant_message":"Tudo pronto."}"#, "", "");
+        let (v, _) = run(
+            r#"{"hook_event_name":"Stop","last_assistant_message":"Tudo pronto."}"#,
+            "",
+            "",
+        );
         assert!(v.get("coucou_asks").is_none());
         // Only the end of a turn says anything about a question.
-        let (v, _) = run(r#"{"hook_event_name":"UserPromptSubmit","last_assistant_message":"Pronto?"}"#, "", "");
+        let (v, _) = run(
+            r#"{"hook_event_name":"UserPromptSubmit","last_assistant_message":"Pronto?"}"#,
+            "",
+            "",
+        );
         assert!(v.get("coucou_asks").is_none());
     }
 
     #[test]
     fn the_event_name_is_found_without_building_the_payload() {
-        let args = Args { agent: String::new(), event: "stop".into(), account: String::new() };
-        assert_eq!(event_name_of(br#"{"hook_event_name":"PermissionRequest","x":[1,2]}"#, &args), "PermissionRequest");
-        assert_eq!(event_name_of(b"\xEF\xBB\xBF{\"hook_event_name\":\"Stop\"}", &args), "Stop");
+        let args = Args {
+            agent: String::new(),
+            event: "stop".into(),
+            account: String::new(),
+        };
+        assert_eq!(
+            event_name_of(
+                br#"{"hook_event_name":"PermissionRequest","x":[1,2]}"#,
+                &args
+            ),
+            "PermissionRequest"
+        );
+        assert_eq!(
+            event_name_of(b"\xEF\xBB\xBF{\"hook_event_name\":\"Stop\"}", &args),
+            "Stop"
+        );
         assert_eq!(event_name_of(br#"{"hook_event_name":""}"#, &args), "stop");
         assert_eq!(event_name_of(b"not json", &args), "stop");
     }
@@ -665,7 +771,10 @@ mod tests {
 
     #[test]
     fn cursor_is_told_apart_from_vs_code() {
-        assert_eq!(term_editor(&env_of(&[("CURSOR_TRACE_ID", "abc")])), Some("cursor"));
+        assert_eq!(
+            term_editor(&env_of(&[("CURSOR_TRACE_ID", "abc")])),
+            Some("cursor")
+        );
         assert_eq!(
             term_editor(&env_of(&[(
                 "VSCODE_GIT_ASKPASS_NODE",
@@ -686,14 +795,21 @@ mod tests {
 
     #[test]
     fn an_orca_pane_is_told_apart() {
-        assert_eq!(term_editor(&env_of(&[("ORCA_PANE_KEY", "pane-1")])), Some("orca"));
+        assert_eq!(
+            term_editor(&env_of(&[("ORCA_PANE_KEY", "pane-1")])),
+            Some("orca")
+        );
         assert_eq!(term_editor(&env_of(&[("ORCA_PANE_KEY", "")])), None);
     }
 
     #[test]
     fn a_herdr_pane_is_forwarded_with_its_binary_and_distro() {
         let raw = r#"{"hook_event_name":"UserPromptSubmit","session_id":"s1"}"#;
-        let args = Args { agent: String::new(), event: String::new(), account: String::new() };
+        let args = Args {
+            agent: String::new(),
+            event: String::new(),
+            account: String::new(),
+        };
         let env = env_of(&[
             ("HERDR_PANE_ID", "w1:pA"),
             ("HERDR_BIN_PATH", "/usr/bin/herdr"),
@@ -721,7 +837,11 @@ mod tests {
 
     #[test]
     fn claude_code_payloads_are_forwarded_as_they_are() {
-        let (v, ev) = run(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/p"}"#, "", "PreToolUse");
+        let (v, ev) = run(
+            r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/p"}"#,
+            "",
+            "PreToolUse",
+        );
         assert_eq!(ev.name, "PreToolUse");
         assert!(v.get("coucou_agent").is_none());
         assert_eq!(v["cwd"], "/p");
@@ -731,7 +851,11 @@ mod tests {
     #[test]
     fn an_agents_event_is_tagged_and_renamed() {
         // Gemini CLI: its own name in the payload, ours on the command line.
-        let (v, ev) = run(r#"{"hook_event_name":"BeforeTool","toolCall":{"name":"shell","args":{"CommandLine":"ls"}}}"#, "gemini", "PreToolUse");
+        let (v, ev) = run(
+            r#"{"hook_event_name":"BeforeTool","toolCall":{"name":"shell","args":{"CommandLine":"ls"}}}"#,
+            "gemini",
+            "PreToolUse",
+        );
         assert_eq!(ev.name, "PreToolUse");
         assert_eq!(v["hook_event_name"], "PreToolUse");
         assert_eq!(v["coucou_agent"], "gemini");
@@ -743,7 +867,11 @@ mod tests {
         assert_eq!(ev.name, "PermissionRequest");
 
         // Cursor: a stop that failed, and its tool output left behind.
-        let (v, ev) = run(r#"{"hook_event_name":"stop","status":"error","tool_output":"huge"}"#, "cursor", "");
+        let (v, ev) = run(
+            r#"{"hook_event_name":"stop","status":"error","tool_output":"huge"}"#,
+            "cursor",
+            "",
+        );
         assert_eq!(ev.name, "StopFailure");
         assert!(v.get("tool_output").is_none());
     }
@@ -810,17 +938,36 @@ mod tests {
     #[test]
     fn a_question_is_kept_whole_and_only_for_ask_user_question() {
         let long = "x".repeat(3000);
-        let raw = format!(r#"{{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_input":{{"questions":[{{"question":"{long}"}}]}}}}"#);
+        let raw = format!(
+            r#"{{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_input":{{"questions":[{{"question":"{long}"}}]}}}}"#
+        );
         let (v, ev) = run(&raw, "", "");
-        assert_eq!(ev.question.unwrap()["questions"][0]["question"].as_str().unwrap().len(), 3000);
-        assert!(v["tool_input"]["questions"][0]["question"].as_str().unwrap().ends_with('…'));
-        let (_, ev) = run(r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}"#, "", "");
+        assert_eq!(
+            ev.question.unwrap()["questions"][0]["question"]
+                .as_str()
+                .unwrap()
+                .len(),
+            3000
+        );
+        assert!(v["tool_input"]["questions"][0]["question"]
+            .as_str()
+            .unwrap()
+            .ends_with('…'));
+        let (_, ev) = run(
+            r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+            "",
+            "",
+        );
         assert!(ev.question.is_none());
     }
 
     #[test]
     fn what_cannot_be_read_is_not_forwarded() {
-        let args = Args { agent: "copilot".into(), event: "preToolUse".into(), account: String::new() };
+        let args = Args {
+            agent: "copilot".into(),
+            event: "preToolUse".into(),
+            account: String::new(),
+        };
         for raw in ["", "not json", "[1,2]"] {
             assert!(prepare(raw.as_bytes(), &args, &|_| None, "/").is_none());
         }
@@ -834,15 +981,24 @@ mod tests {
     fn the_live_diff_rule_holds_through_the_normalised_relay() {
         let big = "z".repeat(10_000);
         // Claude Code's finished Edit: kept whole.
-        let raw = format!(r#"{{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{{"old_string":"{big}","new_string":"a"}}}}"#);
+        let raw = format!(
+            r#"{{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{{"old_string":"{big}","new_string":"a"}}}}"#
+        );
         let (v, _) = run(&raw, "", "");
-        assert_eq!(v["tool_input"]["old_string"].as_str().unwrap().len(), big.len());
+        assert_eq!(
+            v["tool_input"]["old_string"].as_str().unwrap().len(),
+            big.len()
+        );
         // The same edit before it happens, or an agent's event renamed onto
         // PreToolUse: the ordinary cap.
-        let raw = format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{{"old_string":"{big}"}}}}"#);
+        let raw = format!(
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{{"old_string":"{big}"}}}}"#
+        );
         let (v, _) = run(&raw, "", "");
         assert!(v["tool_input"]["old_string"].as_str().unwrap().len() <= MAX_FIELD_LEN + 4);
-        let raw = format!(r#"{{"hook_event_name":"BeforeTool","tool_name":"Edit","tool_input":{{"content":"{big}"}}}}"#);
+        let raw = format!(
+            r#"{{"hook_event_name":"BeforeTool","tool_name":"Edit","tool_input":{{"content":"{big}"}}}}"#
+        );
         let (v, ev) = run(&raw, "gemini", "");
         assert_eq!(ev.name, "PreToolUse");
         assert!(v["tool_input"]["content"].as_str().unwrap().len() <= MAX_FIELD_LEN + 4);
@@ -857,8 +1013,14 @@ mod tests {
             "cwd": "x".repeat(4_000),
         });
         truncate_payload(&mut v, "PostToolUse");
-        assert_eq!(v["tool_input"]["old_string"].as_str().unwrap().len(), big.len());
-        assert_eq!(v["tool_input"]["new_string"].as_str().unwrap().len(), big.len());
+        assert_eq!(
+            v["tool_input"]["old_string"].as_str().unwrap().len(),
+            big.len()
+        );
+        assert_eq!(
+            v["tool_input"]["new_string"].as_str().unwrap().len(),
+            big.len()
+        );
         // Everything else keeps the ordinary cap, and nothing says "cut".
         assert!(v["cwd"].as_str().unwrap().len() <= MAX_FIELD_LEN + 4);
         assert!(v.get("coucou_diff_truncated").is_none());
@@ -868,16 +1030,29 @@ mod tests {
             "tool_input": { "edits": [{ "old_string": big, "new_string": "x" }] },
         });
         truncate_payload(&mut multi, "PostToolUse");
-        assert_eq!(multi["tool_input"]["edits"][0]["old_string"].as_str().unwrap().len(), big.len());
+        assert_eq!(
+            multi["tool_input"]["edits"][0]["old_string"]
+                .as_str()
+                .unwrap()
+                .len(),
+            big.len()
+        );
     }
 
     #[test]
     fn edits_are_still_capped_before_they_happen_and_for_other_tools() {
         let big = "é".repeat(4_000);
-        for (event, tool) in [("PreToolUse", "Edit"), ("PermissionRequest", "Write"), ("PostToolUse", "Bash")] {
+        for (event, tool) in [
+            ("PreToolUse", "Edit"),
+            ("PermissionRequest", "Write"),
+            ("PostToolUse", "Bash"),
+        ] {
             let mut v = serde_json::json!({ "tool_name": tool, "tool_input": { "content": big } });
             truncate_payload(&mut v, event);
-            assert!(v["tool_input"]["content"].as_str().unwrap().len() <= MAX_FIELD_LEN + 4, "{event} {tool}");
+            assert!(
+                v["tool_input"]["content"].as_str().unwrap().len() <= MAX_FIELD_LEN + 4,
+                "{event} {tool}"
+            );
         }
     }
 
@@ -897,10 +1072,14 @@ mod tests {
         let edits: Vec<_> = (0..4)
             .map(|_| serde_json::json!({ "old_string": half, "new_string": half }))
             .collect();
-        let mut multi = serde_json::json!({ "tool_name": "MultiEdit", "tool_input": { "edits": edits } });
+        let mut multi =
+            serde_json::json!({ "tool_name": "MultiEdit", "tool_input": { "edits": edits } });
         truncate_payload(&mut multi, "PostToolUse");
         assert!(multi.to_string().len() < MAX_DIFF_TOTAL + 64 * 1024);
-        assert_eq!(multi["coucou_diff_truncated"], serde_json::Value::Bool(true));
+        assert_eq!(
+            multi["coucou_diff_truncated"],
+            serde_json::Value::Bool(true)
+        );
     }
 
     #[test]
@@ -914,7 +1093,11 @@ mod tests {
         };
         let five = Duration::from_secs(5);
         assert_eq!(wait(&rx, five, five, gone), None);
-        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
         // An answer still wins while the parent is there.
         tx.send(Msg::Answer(Some("allow".into()))).unwrap();
         assert_eq!(wait(&rx, five, five, || false).as_deref(), Some("allow"));
@@ -931,7 +1114,15 @@ mod tests {
         // No line within the short budget: Antigravity is answered at once.
         let (_tx, rx) = mpsc::channel::<Msg>();
         let started = Instant::now();
-        assert_eq!(wait(&rx, Duration::from_millis(100), Duration::from_secs(5), || false), None);
+        assert_eq!(
+            wait(
+                &rx,
+                Duration::from_millis(100),
+                Duration::from_secs(5),
+                || false
+            ),
+            None
+        );
         assert!(started.elapsed() < Duration::from_secs(1));
         // "pending" moves the deadline: an answer after the short budget still counts.
         let (tx, rx) = mpsc::channel::<Msg>();
@@ -940,12 +1131,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(250));
             tx.send(Msg::Answer(Some("deny".into()))).unwrap();
         });
-        assert_eq!(wait(&rx, Duration::from_millis(100), Duration::from_secs(5), || false).as_deref(), Some("deny"));
+        assert_eq!(
+            wait(
+                &rx,
+                Duration::from_millis(100),
+                Duration::from_secs(5),
+                || false
+            )
+            .as_deref(),
+            Some("deny")
+        );
         // And the longer budget still ends a card nobody answers.
         let (tx, rx) = mpsc::channel::<Msg>();
         tx.send(Msg::Pending).unwrap();
         let started = Instant::now();
-        assert_eq!(wait(&rx, Duration::from_millis(50), Duration::from_millis(200), || false), None);
+        assert_eq!(
+            wait(
+                &rx,
+                Duration::from_millis(50),
+                Duration::from_millis(200),
+                || false
+            ),
+            None
+        );
         assert!(started.elapsed() >= Duration::from_millis(200));
         drop(tx);
     }
@@ -964,7 +1172,10 @@ mod tests {
         assert_eq!(read(b""), None);
         // A permission request's answer reads as before.
         assert_eq!(read(b"deny\n").as_deref(), Some("deny"));
-        assert_eq!(read(b"{\"answers\":{}}").as_deref(), Some("{\"answers\":{}}"));
+        assert_eq!(
+            read(b"{\"answers\":{}}").as_deref(),
+            Some("{\"answers\":{}}")
+        );
     }
 
     #[test]
@@ -983,7 +1194,11 @@ mod tests {
         let (v, _) = run(&long, "antigravity", "PreToolUse");
         assert_eq!(v["coucou_command_cut"], true);
         // Other events and agents are not tagged.
-        for (agent, event) in [("antigravity", "PostToolUse"), ("gemini", "PreToolUse"), ("", "PreToolUse")] {
+        for (agent, event) in [
+            ("antigravity", "PostToolUse"),
+            ("gemini", "PreToolUse"),
+            ("", "PreToolUse"),
+        ] {
             let (v, _) = run(r#"{"tool_name":"run_command"}"#, agent, event);
             assert!(v.get("coucou_kind").is_none(), "{agent} {event}");
         }
@@ -991,16 +1206,45 @@ mod tests {
 
     #[test]
     fn a_t3_account_is_tagged_and_its_pre_tool_use_never_waits() {
-        let args = parse_args(["--agent", "antigravity", "--account", "conta-a", "PreToolUse"].map(String::from).into_iter());
-        assert_eq!((args.agent.as_str(), args.account.as_str(), args.event.as_str()), ("antigravity", "conta-a", "PreToolUse"));
+        let args = parse_args(
+            [
+                "--agent",
+                "antigravity",
+                "--account",
+                "conta-a",
+                "PreToolUse",
+            ]
+            .map(String::from)
+            .into_iter(),
+        );
+        assert_eq!(
+            (
+                args.agent.as_str(),
+                args.account.as_str(),
+                args.event.as_str()
+            ),
+            ("antigravity", "conta-a", "PreToolUse")
+        );
         // The account may come first, and a name that is not plain is dropped.
-        let args = parse_args(["--account", "a b", "--agent", "antigravity", "Stop"].map(String::from).into_iter());
+        let args = parse_args(
+            ["--account", "a b", "--agent", "antigravity", "Stop"]
+                .map(String::from)
+                .into_iter(),
+        );
         assert_eq!((args.account.as_str(), args.event.as_str()), ("", "Stop"));
-        let args = parse_args(["--account", &"x".repeat(33), "Stop"].map(String::from).into_iter());
+        let args = parse_args(
+            ["--account", &"x".repeat(33), "Stop"]
+                .map(String::from)
+                .into_iter(),
+        );
         assert_eq!(args.account, "");
 
         let raw = r#"{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"npm i"}}}"#;
-        let args = Args { agent: "antigravity".into(), event: "PreToolUse".into(), account: "conta-a".into() };
+        let args = Args {
+            agent: "antigravity".into(),
+            event: "PreToolUse".into(),
+            account: "conta-a".into(),
+        };
         let ev = prepare(raw.as_bytes(), &args, &|_| None, "/w").unwrap();
         let v: Value = serde_json::from_str(ev.line.trim_end()).unwrap();
         assert_eq!(v["coucou_account"], "conta-a");
@@ -1008,7 +1252,10 @@ mod tests {
         // Not the card kind: the app has nothing to hold.
         assert!(v.get("coucou_kind").is_none());
         // And the reply is the no-opinion "ask", never "{}" (which Antigravity reads as a denial).
-        assert_eq!(reply::stdout("antigravity", "PreToolUse", None, None).as_deref(), Some(r#"{"decision":"ask"}"#));
+        assert_eq!(
+            reply::stdout("antigravity", "PreToolUse", None, None).as_deref(),
+            Some(r#"{"decision":"ask"}"#)
+        );
         // Without --account nothing is added.
         let (plain, _) = run(raw, "antigravity", "PreToolUse");
         assert!(plain.get("coucou_account").is_none());

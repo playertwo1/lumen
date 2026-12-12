@@ -12,7 +12,12 @@ import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import {
-  AVISOS_WINDOWS_COLOR, AVISOS_WINDOWS_ID, AvisosWindows, cartaoVazio, codigoDoAviso, type AvisoWindows,
+  AVISOS_WINDOWS_COLOR,
+  AVISOS_WINDOWS_ID,
+  AvisosWindows,
+  cartaoVazio,
+  codigoDoAviso,
+  type AvisoWindows,
 } from "../core/avisos-windows";
 import { resumoTitulo } from "../core/atencao";
 import { State } from "../core/state";
@@ -35,10 +40,24 @@ function inicial(nome: string): string {
 
 export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
   const count = h("span", { class: "wa-unread av-count" });
-  const head = h("div", { class: "int-head" }, dot(AVISOS_WINDOWS_COLOR, 7), h("b", { text: "Avisos do Windows" }), count);
+  const head = h(
+    "div",
+    { class: "int-head" },
+    dot(AVISOS_WINDOWS_COLOR, 7),
+    h("b", { text: "Avisos do Windows" }),
+    count,
+  );
   const body = h("div", { class: "wa-list-body av-body" });
-  const status = h("div", { class: "wa-read-status", role: "status", tabindex: "-1" });
-  const el = h("div", { class: "int-card wa-card av-card" }, h("div", { class: "wa-list" }, head, body, status));
+  const status = h("div", {
+    class: "wa-read-status",
+    role: "status",
+    tabindex: "-1",
+  });
+  const el = h(
+    "div",
+    { class: "int-card wa-card av-card" },
+    h("div", { class: "wa-list" }, head, body, status),
+  );
 
   let key = "";
   /** Os ids cujo botão acabou de copiar: o texto vira "Copiado" por um instante. */
@@ -46,7 +65,9 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
 
   async function copiar(id: string, code: string) {
     const ok = await Bridge.avisosWindowsCopy(code);
-    status.textContent = ok ? "Código copiado." : "Não foi possível copiar o código.";
+    status.textContent = ok
+      ? "Código copiado."
+      : "Não foi possível copiar o código.";
     if (!ok) return;
     copiados.add(id);
     key = "";
@@ -61,58 +82,89 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
   function linha(n: AvisoWindows): HTMLElement {
     const code = codigoDoAviso(n);
     const corpo = n.body.replace(/\s+/g, " ").trim();
-    const r = h("div", { class: "int-row wa-row av-row" },
+    const r = h(
+      "div",
+      { class: "int-row wa-row av-row" },
       h("span", { class: "wa-avatar av-avatar", text: inicial(n.appName) }),
-      h("span", { class: "av-text" },
-        h("span", { class: "av-line1" },
+      h(
+        "span",
+        { class: "av-text" },
+        h(
+          "span",
+          { class: "av-line1" },
           h("span", { class: "int-name wa-row-name av-app", text: n.appName }),
-          h("span", { class: "int-ago", text: timeAgo(n.at, { plainUnits: true }) }),
+          h("span", {
+            class: "int-ago",
+            text: timeAgo(n.at, { plainUnits: true }),
+          }),
         ),
-        h("span", { class: "int-sub wa-preview av-preview", text: [n.title, corpo].filter((x) => x && x !== n.appName).join(": ") }),
+        h("span", {
+          class: "int-sub wa-preview av-preview",
+          text: [n.title, corpo].filter((x) => x && x !== n.appName).join(": "),
+        }),
       ),
     );
     if (code) {
-      r.append(h("button", {
-        class: "link-btn av-copy",
-        title: "Copiar o código de verificação",
-        "aria-label": `Copiar código de verificação de ${n.appName}`,
-        onclick: (event: Event) => {
-          event.stopPropagation();
-          void copiar(n.id, code);
-        },
-      }, svg(ICONS.copy, 11), h("span", { text: copiados.has(n.id) ? "Copiado" : "Copiar código" })));
+      r.append(
+        h(
+          "button",
+          {
+            class: "link-btn av-copy",
+            title: "Copiar o código de verificação",
+            "aria-label": `Copiar código de verificação de ${n.appName}`,
+            onclick: (event: Event) => {
+              event.stopPropagation();
+              void copiar(n.id, code);
+            },
+          },
+          svg(ICONS.copy, 11),
+          h("span", { text: copiados.has(n.id) ? "Copiado" : "Copiar código" }),
+        ),
+      );
     }
-    r.append(h("button", {
-      class: "link-btn av-dismiss",
-      title: "Tirar este aviso da ilha",
-      "aria-label": `Tirar o aviso de ${n.appName} da ilha`,
-      onclick: (event: Event) => {
-        event.stopPropagation();
-        void Bridge.avisosWindowsDismiss(n.id);
-      },
-    }, svg(ICONS.xmark, 9)));
+    r.append(
+      h(
+        "button",
+        {
+          class: "link-btn av-dismiss",
+          title: "Tirar este aviso da ilha",
+          "aria-label": `Tirar o aviso de ${n.appName} da ilha`,
+          onclick: (event: Event) => {
+            event.stopPropagation();
+            void Bridge.avisosWindowsDismiss(n.id);
+          },
+        },
+        svg(ICONS.xmark, 9),
+      ),
+    );
     return r;
   }
 
   function resumo(): HTMLElement | null {
     const r = AvisosWindows.resumo;
     if (!r) return null;
-    const toggle = h("button", {
-      class: "int-row av-resumo-head",
-      "aria-expanded": String(r.aberto),
-      onclick: () => {
-        r.aberto = !r.aberto;
-        key = "";
-        sync();
+    const toggle = h(
+      "button",
+      {
+        class: "int-row av-resumo-head",
+        "aria-expanded": String(r.aberto),
+        onclick: () => {
+          r.aberto = !r.aberto;
+          key = "";
+          sync();
+        },
       },
-    },
       svg(r.aberto ? ICONS.chevronUp : ICONS.chevronRight, 10, { stroke: 2.2 }),
       h("b", { text: resumoTitulo(r.total) }),
     );
     const box = h("div", { class: "av-resumo" }, toggle);
     if (r.aberto) {
       box.append(
-        h("ul", { class: "av-resumo-list" }, ...r.linhas.map((l) => h("li", { text: l }))),
+        h(
+          "ul",
+          { class: "av-resumo-list" },
+          ...r.linhas.map((l) => h("li", { text: l })),
+        ),
         h("button", {
           class: "link-btn av-resumo-ok",
           text: "Entendi",
@@ -133,7 +185,10 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
     const v = AvisosWindows.view;
     const r = AvisosWindows.resumo;
     const next = [
-      language(), v.enabled, v.access, r ? `${r.total}|${r.aberto}|${r.linhas.join(",")}` : "",
+      language(),
+      v.enabled,
+      v.access,
+      r ? `${r.total}|${r.aberto}|${r.linhas.join(",")}` : "",
       Math.floor(Date.now() / 60_000),
       ...[...copiados],
       ...v.notices.map((n) => n.id),
@@ -148,17 +203,33 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
     if (v.notices.length === 0 && !caixa) {
       body.append(h("div", { class: "wa-empty", text: cartaoVazio(v) }));
       if (v.access !== "allowed" || !v.enabled) {
-        body.append(h("div", { class: "int-actions" }, h("button", {
-          class: "link-btn wa-settings", text: "Ajustes…", onclick: () => host.openSettings(),
-        })));
+        body.append(
+          h(
+            "div",
+            { class: "int-actions" },
+            h("button", {
+              class: "link-btn wa-settings",
+              text: "Ajustes…",
+              onclick: () => host.openSettings(),
+            }),
+          ),
+        );
       }
     } else if (v.notices.length > 0) {
-      body.append(h("div", { class: "int-rows wa-rows" }, ...v.notices.map(linha)));
-      body.append(h("div", { class: "int-actions" }, h("button", {
-        class: "link-btn wa-settings",
-        text: "Limpar tudo",
-        onclick: () => void Bridge.avisosWindowsDismiss(""),
-      })));
+      body.append(
+        h("div", { class: "int-rows wa-rows" }, ...v.notices.map(linha)),
+      );
+      body.append(
+        h(
+          "div",
+          { class: "int-actions" },
+          h("button", {
+            class: "link-btn wa-settings",
+            text: "Limpar tudo",
+            onclick: () => void Bridge.avisosWindowsDismiss(""),
+          }),
+        ),
+      );
     }
   }
 

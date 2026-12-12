@@ -28,10 +28,12 @@ export const ClipboardBridge = {
   list: () => call<ClipboardList>("clipboard_list"),
   /** Devolve o item à área de transferência (e ele volta ao topo). */
   copy: (id: number) => call<boolean>("clipboard_copy", { id }),
-  pin: (id: number, pinned: boolean) => call<boolean>("clipboard_pin", { id, pinned }),
+  pin: (id: number, pinned: boolean) =>
+    call<boolean>("clipboard_pin", { id, pinned }),
   remove: (id: number) => call<boolean>("clipboard_delete", { id }),
   clear: () => call<void>("clipboard_clear"),
-  setEnabled: (enabled: boolean) => call<boolean>("clipboard_set_enabled", { enabled }),
+  setEnabled: (enabled: boolean) =>
+    call<boolean>("clipboard_set_enabled", { enabled }),
 };
 
 /** "agora", "há 5 min", "há 2 h", "há 3 d". */
@@ -45,14 +47,19 @@ export function idade(atMs: number, now = Date.now()): string {
 
 /** A primeira linha com texto, numa linha só (a lista mostra uma linha por item). */
 export function umaLinha(texto: string): string {
-  const linha = texto.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  const linha =
+    texto
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? "";
   return linha.replace(/\s+/g, " ");
 }
 
 /** A linha de baixo de um item: "há 5 min · 120 caracteres" ou "há 5 min · imagem 800×600". */
 export function detalhe(item: ClipboardItem, now = Date.now()): string {
   const quando = idade(item.atMs, now);
-  if (item.kind === "image") return `${quando} · imagem ${item.width}×${item.height}`;
+  if (item.kind === "image")
+    return `${quando} · imagem ${item.width}×${item.height}`;
   const n = item.chars;
   const linhas = item.preview.split(/\r?\n/).filter((l) => l.trim()).length;
   const extra = linhas > 1 ? ` · ${linhas}+ linhas` : "";

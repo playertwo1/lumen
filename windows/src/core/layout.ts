@@ -50,7 +50,14 @@ export type BotStateName =
   | "sleeping"
   | "dizzy";
 
-export type BotEmoteName = "love" | "surprised" | "proud" | "wink" | "yawn" | "happy" | "annoyed";
+export type BotEmoteName =
+  | "love"
+  | "surprised"
+  | "proud"
+  | "wink"
+  | "yawn"
+  | "happy"
+  | "annoyed";
 
 export type AgentLayoutMode = "none" | "grid" | "pills" | "column";
 
@@ -77,52 +84,238 @@ export const ROUNDED_CORNER = 14; // hidden / compact
 export const EXPANDED_CORNER = 22;
 
 export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
-  overview: { height: 160, botX: 68, botY: null, botDiameter: 58, agentMode: "pills" },
-  empty: { height: 160, botX: 70, botY: null, botDiameter: 62, agentMode: "none" },
-  approval: { height: 160, botX: 62, botY: null, botDiameter: 56, agentMode: "column" },
-  question: { height: 160, botX: 62, botY: null, botDiameter: 56, agentMode: "column" },
-  error: { height: 160, botX: 62, botY: null, botDiameter: 58, agentMode: "column" },
-  finished: { height: 160, botX: 62, botY: null, botDiameter: 58, agentMode: "column" },
-  confused: { height: 160, botX: 76, botY: null, botDiameter: 66, agentMode: "column" },
-  upload: { height: 176, botX: 140, botY: 104, botDiameter: 62, agentMode: "column" },
+  overview: {
+    height: 160,
+    botX: 68,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "pills",
+  },
+  empty: {
+    height: 160,
+    botX: 70,
+    botY: null,
+    botDiameter: 62,
+    agentMode: "none",
+  },
+  approval: {
+    height: 160,
+    botX: 62,
+    botY: null,
+    botDiameter: 56,
+    agentMode: "column",
+  },
+  question: {
+    height: 160,
+    botX: 62,
+    botY: null,
+    botDiameter: 56,
+    agentMode: "column",
+  },
+  error: {
+    height: 160,
+    botX: 62,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "column",
+  },
+  finished: {
+    height: 160,
+    botX: 62,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "column",
+  },
+  confused: {
+    height: 160,
+    botX: 76,
+    botY: null,
+    botDiameter: 66,
+    agentMode: "column",
+  },
+  upload: {
+    height: 176,
+    botX: 140,
+    botY: 104,
+    botDiameter: 62,
+    agentMode: "column",
+  },
   // botY 103 = bar top (42 + 58) + 3, so the dot really rides the bar. The Swift
   // layout says 118 while its own comment says 103; the comment matches the spec.
-  uploading: { height: 176, botX: 46, botY: 103, botDiameter: 20, agentMode: "none" },
-  choose: { height: 176, botX: 60, botY: 101, botDiameter: 52, agentMode: "column" },
-  mail: { height: 240, botX: 56, botY: null, botDiameter: 46, agentMode: "column" },
-  prompt: { height: 160, botX: 52, botY: null, botDiameter: 44, agentMode: "column" },
-  searching: { height: 160, botX: 52, botY: null, botDiameter: 44, agentMode: "column" },
-  result: { height: 160, botX: 52, botY: null, botDiameter: 44, agentMode: "column" },
-  note: { height: 160, botX: 60, botY: null, botDiameter: 50, agentMode: "column" },
-  capture: { height: 160, botX: 60, botY: null, botDiameter: 50, agentMode: "column" },
-  settings: { height: 160, botX: 54, botY: null, botDiameter: 46, agentMode: "none" },
-  greeting: { height: 150, botX: 320, botY: 90, botDiameter: 0, agentMode: "none" },
+  uploading: {
+    height: 176,
+    botX: 46,
+    botY: 103,
+    botDiameter: 20,
+    agentMode: "none",
+  },
+  choose: {
+    height: 176,
+    botX: 60,
+    botY: 101,
+    botDiameter: 52,
+    agentMode: "column",
+  },
+  mail: {
+    height: 240,
+    botX: 56,
+    botY: null,
+    botDiameter: 46,
+    agentMode: "column",
+  },
+  prompt: {
+    height: 160,
+    botX: 52,
+    botY: null,
+    botDiameter: 44,
+    agentMode: "column",
+  },
+  searching: {
+    height: 160,
+    botX: 52,
+    botY: null,
+    botDiameter: 44,
+    agentMode: "column",
+  },
+  result: {
+    height: 160,
+    botX: 52,
+    botY: null,
+    botDiameter: 44,
+    agentMode: "column",
+  },
+  note: {
+    height: 160,
+    botX: 60,
+    botY: null,
+    botDiameter: 50,
+    agentMode: "column",
+  },
+  capture: {
+    height: 160,
+    botX: 60,
+    botY: null,
+    botDiameter: 50,
+    agentMode: "column",
+  },
+  settings: {
+    height: 160,
+    botX: 54,
+    botY: null,
+    botDiameter: 46,
+    agentMode: "none",
+  },
+  greeting: {
+    height: 150,
+    botX: 320,
+    botY: 90,
+    botDiameter: 0,
+    agentMode: "none",
+  },
   // Mac: 160. The extra 24 hold the two lines with top agent, project, busiest
   // day, longest session, permissions and questions, which the Mac card leaves
   // to the shared image.
-  recap: { height: 184, botX: 62, botY: null, botDiameter: 58, agentMode: "column" },
-  wardrobe: { height: 160, botX: 68, botY: null, botDiameter: 58, agentMode: "none" },
+  recap: {
+    height: 184,
+    botX: 62,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "column",
+  },
+  wardrobe: {
+    height: 160,
+    botX: 68,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "none",
+  },
   // New version: Mochi on the left, the version and Update now (Mac: .update).
-  update: { height: 160, botX: 62, botY: null, botDiameter: 58, agentMode: "none" },
+  update: {
+    height: 160,
+    botX: 62,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "none",
+  },
   // After an update: what the new version brings, then "Your Coucou so far".
   // Taller than a card, for two rows of items with their line.
-  whatsNew: { height: 222, botX: 62, botY: null, botDiameter: 58, agentMode: "none" },
+  whatsNew: {
+    height: 222,
+    botX: 62,
+    botY: null,
+    botDiameter: 58,
+    agentMode: "none",
+  },
   // A new Claude Code session: Mochi on the left, the project and the prompt (Mac: .launch).
-  launch: { height: 160, botX: 58, botY: null, botDiameter: 52, agentMode: "none" },
+  launch: {
+    height: 160,
+    botX: 58,
+    botY: null,
+    botDiameter: 52,
+    agentMode: "none",
+  },
   // Tarefas (L4): captura rápida na ilha, confirmação editável e lembrete acionável.
-  taskCapture: { height: 192, botX: 60, botY: null, botDiameter: 52, agentMode: "none" },
-  taskConfirm: { height: 292, botX: 56, botY: 56, botDiameter: 48, agentMode: "none" },
-  taskReminder: { height: 204, botX: 56, botY: null, botDiameter: 50, agentMode: "none" },
+  taskCapture: {
+    height: 192,
+    botX: 60,
+    botY: null,
+    botDiameter: 52,
+    agentMode: "none",
+  },
+  taskConfirm: {
+    height: 292,
+    botX: 56,
+    botY: 56,
+    botDiameter: 48,
+    agentMode: "none",
+  },
+  taskReminder: {
+    height: 204,
+    botX: 56,
+    botY: null,
+    botDiameter: 50,
+    agentMode: "none",
+  },
   // Falas do Lumen (bom dia): o mesmo cartão do lembrete, com até 3 linhas e 3 botões.
-  fala: { height: 208, botX: 56, botY: null, botDiameter: 50, agentMode: "none" },
+  fala: {
+    height: 208,
+    botX: 56,
+    botY: null,
+    botDiameter: 50,
+    agentMode: "none",
+  },
   // Área de transferência: a lista dos últimos 50 itens, que rola. Texto lido da tela: um cartão pequeno.
-  clipboard: { height: 300, botX: 56, botY: null, botDiameter: 46, agentMode: "none" },
-  ocr: { height: 232, botX: 56, botY: null, botDiameter: 46, agentMode: "none" },
+  clipboard: {
+    height: 300,
+    botX: 56,
+    botY: null,
+    botDiameter: 46,
+    agentMode: "none",
+  },
+  ocr: {
+    height: 232,
+    botX: 56,
+    botY: null,
+    botDiameter: 46,
+    agentMode: "none",
+  },
   // Agenda e clima: o próximo compromisso, hoje e os próximos dias, e o mês das agendas conectadas.
-  agenda: { height: 204, botX: 52, botY: null, botDiameter: 44, agentMode: "none" },
+  agenda: {
+    height: 204,
+    botX: 52,
+    botY: null,
+    botDiameter: 44,
+    agentMode: "none",
+  },
   // O painel grande: a ilha cresce (o tamanho vem do monitor, ver Island.painelSize) e o personagem
   // fica no canto de cima, à esquerda. A altura daqui só ordena "cresceu" de "encolheu".
-  painel: { height: 1000, botX: 62, botY: 52, botDiameter: 56, agentMode: "none" },
+  painel: {
+    height: 1000,
+    botX: 62,
+    botY: 52,
+    botDiameter: 56,
+    agentMode: "none",
+  },
 };
 
 // The upload views above are only the fallback geometry. Once a file is actually
@@ -160,7 +353,10 @@ export function islandSize(
     case "compact":
       return { w: COMPACT_W, h: NOTCH_H };
     case "expanded": {
-      const h = view === "prompt" ? chatPromptHeight(chatCount) : VIEW_LAYOUTS[view].height;
+      const h =
+        view === "prompt"
+          ? chatPromptHeight(chatCount)
+          : VIEW_LAYOUTS[view].height;
       return { w: EXPANDED_W, h };
     }
   }
@@ -196,12 +392,18 @@ export function botPosition(
         };
       }
       if (layout.botY != null) {
-        return { cx: layout.botX, cy: layout.botY, diameter: layout.botDiameter, opacity: 1 };
+        return {
+          cx: layout.botX,
+          cy: layout.botY,
+          diameter: layout.botDiameter,
+          opacity: 1,
+        };
       }
       // Centre of the fixed 84 pt card (8 pt top inset + 34 pt header → content at y = 42)
       const headerBottom = 42;
       const cardH = 84;
-      const cy = headerBottom + (islandH - headerBottom - cardH) / 2 + cardH / 2;
+      const cy =
+        headerBottom + (islandH - headerBottom - cardH) / 2 + cardH / 2;
       return { cx: layout.botX, cy, diameter: layout.botDiameter, opacity: 1 };
     }
   }
@@ -241,7 +443,15 @@ export function botGlowOpacity(s: BotStateName): number {
 }
 
 // Card wash colours (CardBackground.washColor)
-export type Wash = "red" | "green" | "pink" | "amber" | "cyan" | "indigo" | "soft" | null;
+export type Wash =
+  | "red"
+  | "green"
+  | "pink"
+  | "amber"
+  | "cyan"
+  | "indigo"
+  | "soft"
+  | null;
 
 export function washRGBA(wash: Wash): string {
   switch (wash) {

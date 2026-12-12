@@ -13,6 +13,7 @@ function dashedFrame(): SVGSVGElement {
   const el = document.createElementNS(ns, "svg");
   el.setAttribute("class", "drop-frame");
   el.setAttribute("preserveAspectRatio", "none");
+  el.setAttribute("aria-hidden", "true");
   const rect = document.createElementNS(ns, "rect");
   rect.setAttribute("x", "0.75");
   rect.setAttribute("y", "0.75");
@@ -28,11 +29,16 @@ function dashedFrame(): SVGSVGElement {
 
 export function buildUpload(): ViewHost {
   const frame = dashedFrame();
-  const title = h("div", { class: "drop-title", text: tl("Drop your files here") });
+  const title = h("div", {
+    class: "drop-title",
+    text: tl("Drop your files here"),
+  });
   const tags = h(
     "div",
     { class: "drop-tags" },
-    ...[N_("PDF"), N_("Images"), N_("Code"), N_("Docs")].map((chip) => h("span", { text: tl(chip) })),
+    ...[N_("PDF"), N_("Images"), N_("Code"), N_("Docs")].map((chip) =>
+      h("span", { text: tl(chip) }),
+    ),
   );
   const card = h(
     "div",
@@ -84,7 +90,10 @@ export function buildUploading(): ViewHost {
 
 export function buildChoose(actions: ViewActions): ViewHost {
   const title = h("div", { class: "title" });
-  const sub = h("div", { class: "sub", text: tl("What do you want to do with it?") });
+  const sub = h("div", {
+    class: "sub",
+    text: tl("What do you want to do with it?"),
+  });
   let drafting = false;
   const ask = h("button", {
     class: "btn primary",
@@ -100,42 +109,43 @@ export function buildChoose(actions: ViewActions): ViewHost {
       if (!drafting) actions.cancelDrop();
     },
   });
-  const email = HOST_OS === "windows"
-    ? h("button", {
-        class: "btn secondary",
-        text: tl("Send by email"),
-        onclick: async () => {
-          if (drafting || !State.droppedFileReady) return;
-          drafting = true;
-          syncButtons();
-          try {
-            await actions.draftDroppedFile();
-          } finally {
-            drafting = false;
+  const email =
+    HOST_OS === "windows"
+      ? h("button", {
+          class: "btn secondary",
+          text: tl("Send by email"),
+          onclick: async () => {
+            if (drafting || !State.droppedFileReady) return;
+            drafting = true;
             syncButtons();
-          }
-        },
-      })
-    : null;
+            try {
+              await actions.draftDroppedFile();
+            } finally {
+              drafting = false;
+              syncButtons();
+            }
+          },
+        })
+      : null;
   function syncButtons() {
     ask.disabled = drafting || !State.droppedFileReady;
     cancel.disabled = drafting;
     if (email) email.disabled = drafting || !State.droppedFileReady;
   }
-  const row = h(
-    "div",
-    { class: "actions" },
-    ask,
-    cancel,
-    email,
-  );
+  const row = h("div", { class: "actions" }, ask, cancel, email);
   const el = h(
     "div",
     { class: "view" },
     h(
       "div",
       { class: "card" },
-      h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title, sub, row),
+      h(
+        "div",
+        { class: "stack", style: "padding:0 18px 0 98px" },
+        title,
+        sub,
+        row,
+      ),
     ),
   );
 

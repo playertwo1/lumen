@@ -15,13 +15,20 @@ use super::{active_backend, emit_card, new_id, now_ms, rt};
 use crate::whatsapp::kanban::{self, Card, Column, MoveError};
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 /// Os cartões de e-mail do quadro e se a conta pessoal foi escolhida.
 pub fn kanban_cards(tokens: &mut HashMap<String, String>) -> (Vec<Card>, bool) {
     let r = rt();
-    (cartoes::build(&r.classified, &r.store.kanban, tokens), r.store.kanban.personal.is_some())
+    (
+        cartoes::build(&r.classified, &r.store.kanban, tokens),
+        r.store.kanban.personal.is_some(),
+    )
 }
 
 /// Os assuntos da última triagem da conta pessoal, para a agenda propor eventos (J4.2): (id do cartão,
@@ -31,10 +38,17 @@ pub fn personal_subjects() -> Vec<(String, String, String, i64)> {
     let r = rt();
     r.classified
         .iter()
-        .filter(|i| cartoes::is_personal(&r.store.kanban, &i.message) && !matches!(i.category.as_str(), "promocao" | "spam"))
+        .filter(|i| {
+            cartoes::is_personal(&r.store.kanban, &i.message)
+                && !matches!(i.category.as_str(), "promocao" | "spam")
+        })
         .map(|i| {
             let m = &i.message;
-            let sender = if m.sender_name.trim().is_empty() { m.address.clone() } else { m.sender_name.clone() };
+            let sender = if m.sender_name.trim().is_empty() {
+                m.address.clone()
+            } else {
+                m.sender_name.clone()
+            };
             (cartoes::card_id(m), sender, m.subject.clone(), m.date)
         })
         .collect()
@@ -52,7 +66,11 @@ pub fn unread_from(needle: &str) -> Option<Vec<String>> {
     Some(
         r.last
             .iter()
-            .filter(|m| m.unread && (!personal || cartoes::is_personal(&r.store.kanban, m)) && m.address.to_lowercase().contains(needle))
+            .filter(|m| {
+                m.unread
+                    && (!personal || cartoes::is_personal(&r.store.kanban, m))
+                    && m.address.to_lowercase().contains(needle)
+            })
             .map(cartoes::card_id)
             .collect(),
     )
@@ -65,11 +83,21 @@ pub fn unread_count() -> Option<usize> {
         return None;
     }
     let personal = r.store.kanban.personal.is_some();
-    Some(r.last.iter().filter(|m| m.unread && (!personal || cartoes::is_personal(&r.store.kanban, m))).count())
+    Some(
+        r.last
+            .iter()
+            .filter(|m| m.unread && (!personal || cartoes::is_personal(&r.store.kanban, m)))
+            .count(),
+    )
 }
 
 /// Move um cartão de e-mail (as regras da J2 estão em `cartoes::move_card`).
-pub fn kanban_move(tokens: &mut HashMap<String, String>, id: &str, token: &str, to: Column) -> Result<(), MoveError> {
+pub fn kanban_move(
+    tokens: &mut HashMap<String, String>,
+    id: &str,
+    token: &str,
+    to: Column,
+) -> Result<(), MoveError> {
     let mut guard = rt();
     let r = &mut *guard;
     cartoes::move_card(&r.classified, &mut r.store, tokens, id, token, to, now_ms())
@@ -79,7 +107,12 @@ pub fn kanban_move(tokens: &mut HashMap<String, String>, id: &str, token: &str, 
 struct MailCraftBox(mailcraft::BackendConfig);
 
 impl Mailbox for MailCraftBox {
-    async fn archive(&self, entry_id: &str, account: &str, before_move: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
+    async fn archive(
+        &self,
+        entry_id: &str,
+        account: &str,
+        before_move: impl FnOnce() -> Result<(), String> + Send,
+    ) -> Result<(), String> {
         mailcraft::archive(&self.0, entry_id, account, before_move).await
     }
     async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String> {
@@ -140,11 +173,19 @@ pub async fn kanban_mail_accounts(window: WebviewWindow) -> Result<MailAccounts,
     if let Some(p) = &r.store.kanban.personal {
         push_unique(&mut accounts, p);
     }
-    Ok(MailAccounts { accounts, personal: r.store.kanban.personal.clone(), mailcraft: backend.is_mailcraft(), triaged: !r.classified.is_empty() })
+    Ok(MailAccounts {
+        accounts,
+        personal: r.store.kanban.personal.clone(),
+        mailcraft: backend.is_mailcraft(),
+        triaged: !r.classified.is_empty(),
+    })
 }
 
 #[tauri::command]
-pub fn kanban_mail_set_personal(window: WebviewWindow, account: Option<String>) -> Result<(), String> {
+pub fn kanban_mail_set_personal(
+    window: WebviewWindow,
+    account: Option<String>,
+) -> Result<(), String> {
     only_hub(&window)?;
     if account.as_ref().is_some_and(|a| a.len() > 200) {
         return Err("pedido inválido".into());
@@ -179,7 +220,8 @@ pub async fn kanban_mail_reply(window: WebviewWindow, id: String) -> Result<(), 
 // Prevent another request from undoing a recorded attempt before its remote move completes.
 pub(super) static CLEANUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const BUSY: &str = "Aguarde a operação de limpeza em andamento.";
-static GROUP_TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static GROUP_TOKENS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,18 +279,29 @@ pub fn kanban_mail_cleanup(window: WebviewWindow) -> Result<CleanupView, String>
         limpeza::propose(&r.classified, &r.store.kanban)
             .into_iter()
             .map(|g| {
-                let token = tokens.entry(g.id.to_string()).or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default()).clone();
+                let token = tokens
+                    .entry(g.id.to_string())
+                    .or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default())
+                    .clone();
                 let items = g
                     .messages
                     .iter()
                     .map(|m| ItemView {
                         id: cartoes::card_id(m),
-                        sender: if m.sender_name.trim().is_empty() { m.address.clone() } else { m.sender_name.clone() },
+                        sender: if m.sender_name.trim().is_empty() {
+                            m.address.clone()
+                        } else {
+                            m.sender_name.clone()
+                        },
                         subject: m.subject.clone(),
                         date: m.date,
                     })
                     .collect();
-                GroupView { id: g.id, token, items }
+                GroupView {
+                    id: g.id,
+                    token,
+                    items,
+                }
             })
             .collect()
     } else {
@@ -256,8 +309,13 @@ pub fn kanban_mail_cleanup(window: WebviewWindow) -> Result<CleanupView, String>
     };
     let alive: Vec<&str> = groups.iter().map(|g| g.id).collect();
     tokens.retain(|id, _| alive.contains(&id.as_str()));
-    let undo = limpeza::pending_batch(&r.store).map(|(batch, count, ts)| UndoView { batch, count, ts });
-    Ok(CleanupView { state, groups, undo })
+    let undo =
+        limpeza::pending_batch(&r.store).map(|(batch, count, ts)| UndoView { batch, count, ts });
+    Ok(CleanupView {
+        state,
+        groups,
+        undo,
+    })
 }
 
 #[derive(Serialize)]
@@ -280,14 +338,23 @@ fn forget(r: &mut super::Runtime, messages: &[super::Message]) {
 /// O clique em "Arquivar N": arquiva, uma por vez, os itens marcados do grupo atual. `keep` são os
 /// que o dono tirou da lista: ficam na Entrada e não voltam a ser propostos. Não apaga nada.
 #[tauri::command]
-pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: String, token: String, ids: Vec<String>, keep: Vec<String>) -> Result<ArchiveResult, String> {
+pub async fn kanban_mail_archive(
+    app: AppHandle,
+    window: WebviewWindow,
+    group: String,
+    token: String,
+    ids: Vec<String>,
+    keep: Vec<String>,
+) -> Result<ArchiveResult, String> {
     only_hub(&window)?;
     if group.len() > 32 || token.len() > 128 || ids.len() > 500 || keep.len() > 500 {
         return Err("pedido inválido".into());
     }
     let backend = active_backend();
     if !backend.is_mailcraft() {
-        return Err("A limpeza em grupos usa o MailCraft: escolha o MailCraft como provedor ativo.".into());
+        return Err(
+            "A limpeza em grupos usa o MailCraft: escolha o MailCraft como provedor ativo.".into(),
+        );
     }
     let _operation = CLEANUP_LOCK.try_lock().map_err(|_| BUSY.to_string())?;
     let proposal = {
@@ -296,7 +363,9 @@ pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: S
         if r.store.kanban.personal.is_none() {
             return Err("Escolha a conta pessoal antes de limpar a caixa.".into());
         }
-        let found = limpeza::propose(&r.classified, &r.store.kanban).into_iter().find(|g| g.id == group);
+        let found = limpeza::propose(&r.classified, &r.store.kanban)
+            .into_iter()
+            .find(|g| g.id == group);
         let Some(found) = found else {
             return Err("Esse grupo não está mais proposto. Refaça a triagem.".into());
         };
@@ -312,7 +381,8 @@ pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: S
     let now = now_ms();
     let out = limpeza::archive_chosen(&MailCraftBox(backend), &found, &chosen, |index, message| {
         limpeza::record_attempt(&mut rt().store, &batch, now, index, message)
-    }).await;
+    })
+    .await;
     let archived = out.done.len();
     if archived > 0 {
         let mut r = rt();
@@ -321,7 +391,11 @@ pub async fn kanban_mail_archive(app: AppHandle, window: WebviewWindow, group: S
         emit_card(&app, true);
     }
     crate::log::line(format!("[mail] limpeza: {archived} arquivadas"));
-    Ok(ArchiveResult { archived, error: out.failed, batch: out.recoverable.then_some(batch) })
+    Ok(ArchiveResult {
+        archived,
+        error: out.failed,
+        batch: out.recoverable.then_some(batch),
+    })
 }
 
 #[derive(Serialize)]
@@ -334,14 +408,21 @@ pub struct UndoResult {
 
 /// "Desfazer" do lote: devolve todas as mensagens do lote à Entrada da conta delas.
 #[tauri::command]
-pub async fn kanban_mail_undo(app: AppHandle, window: WebviewWindow, batch: String) -> Result<UndoResult, String> {
+pub async fn kanban_mail_undo(
+    app: AppHandle,
+    window: WebviewWindow,
+    batch: String,
+) -> Result<UndoResult, String> {
     only_hub(&window)?;
     if batch.len() > 64 {
         return Err("pedido inválido".into());
     }
     let backend = active_backend();
     if !backend.is_mailcraft() {
-        return Err("O Desfazer da limpeza usa o MailCraft: escolha o MailCraft como provedor ativo.".into());
+        return Err(
+            "O Desfazer da limpeza usa o MailCraft: escolha o MailCraft como provedor ativo."
+                .into(),
+        );
     }
     let _operation = CLEANUP_LOCK.try_lock().map_err(|_| BUSY.to_string())?;
     let entries = limpeza::batch_entries(&rt().store, &batch);
@@ -356,6 +437,14 @@ pub async fn kanban_mail_undo(app: AppHandle, window: WebviewWindow, batch: Stri
     };
     emit_card(&app, true);
     saved?;
-    crate::log::line(format!("[mail] limpeza: {} devolvidas, {} falhas", out.restored.len(), out.failed));
-    Ok(UndoResult { restored: out.restored.len(), failed: out.failed, error: out.first_error })
+    crate::log::line(format!(
+        "[mail] limpeza: {} devolvidas, {} falhas",
+        out.restored.len(),
+        out.failed
+    ));
+    Ok(UndoResult {
+        restored: out.restored.len(),
+        failed: out.failed,
+        error: out.first_error,
+    })
 }

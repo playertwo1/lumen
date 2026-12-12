@@ -4,7 +4,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGY_CARD_KIND, APPROVAL_AGENTS, KNOWN_AGENTS, agentColor, agentName, takesCard, validateAgent,
+  AGY_CARD_KIND,
+  APPROVAL_AGENTS,
+  KNOWN_AGENTS,
+  agentColor,
+  agentName,
+  takesCard,
+  validateAgent,
 } from "../src/island/agents.ts";
 
 test("known agents carry the Mac's names and colours", () => {
@@ -26,7 +32,15 @@ test("an unknown agent keeps its id and gets a stable colour", () => {
 });
 
 test("the agent tag is checked the Mac's way, and claude is reserved", () => {
-  for (const bad of ["claude", "Gemini", "has space", "a".repeat(25), "", undefined, "x_y"]) {
+  for (const bad of [
+    "claude",
+    "Gemini",
+    "has space",
+    "a".repeat(25),
+    "",
+    undefined,
+    "x_y",
+  ]) {
     assert.equal(validateAgent(bad), null, String(bad));
   }
   assert.equal(validateAgent("a".repeat(24)), "a".repeat(24));
@@ -34,7 +48,13 @@ test("the agent tag is checked the Mac's way, and claude is reserved", () => {
 
 test("approval cards are for the agents the relay answers, no one else", () => {
   // Must match takes_decisions() in hook/src/reply.rs.
-  assert.deepEqual([...APPROVAL_AGENTS].sort(), ["claude-desktop", "codex", "copilot", "muse", "opencode"]);
+  assert.deepEqual([...APPROVAL_AGENTS].sort(), [
+    "claude-desktop",
+    "codex",
+    "copilot",
+    "muse",
+    "opencode",
+  ]);
 });
 
 test("Antigravity gets a card only for the commands Coucou itself puts on one", () => {
@@ -49,7 +69,8 @@ test("Antigravity gets a card only for the commands Coucou itself puts on one", 
 test("a T3 account tag is a plain name and shows after the agent's name", async () => {
   const { validateAccount } = await import("../src/island/agents.ts");
   assert.equal(validateAccount("conta-a_1"), "conta-a_1");
-  for (const bad of ["", "a b", "x".repeat(33), "a;b", undefined, 3]) assert.equal(validateAccount(bad), null, String(bad));
+  for (const bad of ["", "a b", "x".repeat(33), "a;b", undefined, 3])
+    assert.equal(validateAccount(bad), null, String(bad));
   assert.equal(agentName("antigravity", "conta-a"), "Antigravity · conta-a");
   assert.equal(agentName("antigravity"), "Antigravity");
   assert.equal(agentName("antigravity", null), "Antigravity");

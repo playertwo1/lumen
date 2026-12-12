@@ -124,13 +124,20 @@ impl hkdf::KeyType for Len {
 fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], out: &mut [u8]) {
     let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(ikm);
     let info = [info];
-    let okm = prk.expand(&info, Len(out.len())).expect("HKDF output length is within 255 blocks");
+    let okm = prk
+        .expand(&info, Len(out.len()))
+        .expect("HKDF output length is within 255 blocks");
     okm.fill(out).expect("HKDF fill");
 }
 
 fn derive32(k: &PairingKey, salt: &[u8], what: &str) -> Secret32 {
     let mut out = [0u8; 32];
-    hkdf_sha256(k.bytes(), salt, format!("{LABEL} {what}").as_bytes(), &mut out);
+    hkdf_sha256(
+        k.bytes(),
+        salt,
+        format!("{LABEL} {what}").as_bytes(),
+        &mut out,
+    );
     Secret32(out)
 }
 
@@ -145,7 +152,6 @@ pub fn k_join(k: &PairingKey) -> Secret32 {
 }
 
 /// `K_mailbox`: seals and opens messages in the persistent mailbox (`coucou-mailbox/v1`); one-way from K.
-#[allow(dead_code)] // Consumed in L6.3 by the mailbox cipher.
 pub fn k_mailbox(k: &PairingKey) -> Secret32 {
     derive32(k, &[], "mailbox")
 }
@@ -156,12 +162,21 @@ pub fn join_proof(k: &PairingKey) -> String {
 }
 
 /// The two session keys, `(phone → host, host → phone)`, from K and the two fresh nonces.
-fn session_keys(k: &PairingKey, n_phone: &[u8; NONCE_LEN], n_host: &[u8; NONCE_LEN]) -> (Secret32, Secret32) {
+fn session_keys(
+    k: &PairingKey,
+    n_phone: &[u8; NONCE_LEN],
+    n_host: &[u8; NONCE_LEN],
+) -> (Secret32, Secret32) {
     let mut salt = [0u8; NONCE_LEN * 2];
     salt[..NONCE_LEN].copy_from_slice(n_phone);
     salt[NONCE_LEN..].copy_from_slice(n_host);
     let mut out = [0u8; 64];
-    hkdf_sha256(k.bytes(), &salt, format!("{LABEL} session").as_bytes(), &mut out);
+    hkdf_sha256(
+        k.bytes(),
+        &salt,
+        format!("{LABEL} session").as_bytes(),
+        &mut out,
+    );
     let mut a = [0u8; 32];
     let mut b = [0u8; 32];
     a.copy_from_slice(&out[..32]);
@@ -219,12 +234,18 @@ fn mac_ok(k_auth: &Secret32, parts: &[&[u8]], tag: &[u8]) -> bool {
 pub fn fresh_nonce() -> [u8; NONCE_LEN] {
     use ring::rand::SecureRandom;
     let mut n = [0u8; NONCE_LEN];
-    ring::rand::SystemRandom::new().fill(&mut n).expect("the system random source works");
+    ring::rand::SystemRandom::new()
+        .fill(&mut n)
+        .expect("the system random source works");
     n
 }
 
 fn parse_handshake(frame: &[u8], wanted: u8) -> Result<([u8; NONCE_LEN], &[u8]), ChannelError> {
-    if frame.len() != HEADER + NONCE_LEN + MAC_LEN || frame[0] != VER || frame[1] != wanted || frame[2..HEADER] != 0u64.to_be_bytes() {
+    if frame.len() != HEADER + NONCE_LEN + MAC_LEN
+        || frame[0] != VER
+        || frame[1] != wanted
+        || frame[2..HEADER] != 0u64.to_be_bytes()
+    {
         return Err(ChannelError::BadHeader);
     }
     let mut nonce = [0u8; NONCE_LEN];
@@ -243,7 +264,12 @@ pub fn init_frame(k: &PairingKey, room: &str, n_phone: [u8; NONCE_LEN]) -> Vec<u
 }
 
 /// The computer's side: checks an `init`, answers with `accept`, and returns the session it will talk in.
-pub fn accept_init(k: &PairingKey, room: &str, init: &[u8], n_host: [u8; NONCE_LEN]) -> Result<(Vec<u8>, Session), ChannelError> {
+pub fn accept_init(
+    k: &PairingKey,
+    room: &str,
+    init: &[u8],
+    n_host: [u8; NONCE_LEN],
+) -> Result<(Vec<u8>, Session), ChannelError> {
     let (n_phone, tag) = parse_handshake(init, T_INIT)?;
     let auth = k_auth(k);
     if !mac_ok(&auth, &[b"init", room.as_bytes(), &n_phone], tag) {
@@ -259,9 +285,18 @@ pub fn accept_init(k: &PairingKey, room: &str, init: &[u8], n_host: [u8; NONCE_L
 
 /// The phone's side: checks that the `accept` answers **its current** nonce, and returns the session.
 #[cfg(test)]
-pub fn finish_handshake(k: &PairingKey, room: &str, n_phone: &[u8; NONCE_LEN], accept: &[u8]) -> Result<Session, ChannelError> {
+pub fn finish_handshake(
+    k: &PairingKey,
+    room: &str,
+    n_phone: &[u8; NONCE_LEN],
+    accept: &[u8],
+) -> Result<Session, ChannelError> {
     let (n_host, tag) = parse_handshake(accept, T_ACCEPT)?;
-    if !mac_ok(&k_auth(k), &[b"accept", room.as_bytes(), n_phone, &n_host], tag) {
+    if !mac_ok(
+        &k_auth(k),
+        &[b"accept", room.as_bytes(), n_phone, &n_host],
+        tag,
+    ) {
         return Err(ChannelError::BadTag);
     }
     let (p2h, h2p) = session_keys(k, n_phone, &n_host);
@@ -297,8 +332,21 @@ fn recv_dir(send: Dir) -> Dir {
 
 impl Session {
     fn new(me: Dir, room: &str, p2h: Secret32, h2p: Secret32) -> Session {
-        let (send_key, recv_key) = if me == Dir::PhoneToHost { (p2h, h2p) } else { (h2p, p2h) };
-        Session { room: room.to_string(), send_dir: me, send_key, recv_key, send_counter: 0, recv_next: 0, send_done: false, faulted: false }
+        let (send_key, recv_key) = if me == Dir::PhoneToHost {
+            (p2h, h2p)
+        } else {
+            (h2p, p2h)
+        };
+        Session {
+            room: room.to_string(),
+            send_dir: me,
+            send_key,
+            recv_key,
+            send_counter: 0,
+            recv_next: 0,
+            send_done: false,
+            faulted: false,
+        }
     }
 
     /// Encrypts one protocol v1 line (UTF-8 JSON, without the newline) into a binary frame.
@@ -313,7 +361,13 @@ impl Session {
             return Err(ChannelError::Exhausted);
         }
         let counter = self.send_counter;
-        let frame = seal_with(self.send_key.as_bytes(), &self.room, self.send_dir, counter, line);
+        let frame = seal_with(
+            self.send_key.as_bytes(),
+            &self.room,
+            self.send_dir,
+            counter,
+            line,
+        );
         if counter == LAST_COUNTER {
             self.send_done = true; // that was the last frame this session may send
         } else {
@@ -345,11 +399,15 @@ impl Session {
         if counter != self.recv_next || counter > LAST_COUNTER {
             return Err(ChannelError::BadCounter);
         }
-        let line = open_with(self.recv_key.as_bytes(), &self.room, recv_dir(self.send_dir), frame)?;
+        let line = open_with(
+            self.recv_key.as_bytes(),
+            &self.room,
+            recv_dir(self.send_dir),
+            frame,
+        )?;
         self.recv_next = counter + 1; // past LAST_COUNTER the next frame fails the check above
         Ok(line)
     }
-
 
     #[cfg(test)]
     fn set_send_counter_for_test(&mut self, counter: u64) {
@@ -369,7 +427,7 @@ fn pad(line: &[u8]) -> Vec<u8> {
 }
 
 fn unpad(plain: &[u8]) -> Result<Vec<u8>, ChannelError> {
-    if plain.len() < BLOCK || plain.len() % BLOCK != 0 {
+    if plain.len() < BLOCK || !plain.len().is_multiple_of(BLOCK) {
         return Err(ChannelError::BadPadding);
     }
     let n = u32::from_be_bytes(plain[..4].try_into().unwrap()) as usize;
@@ -388,7 +446,11 @@ fn seal_with(key: &[u8; 32], room: &str, dir: Dir, counter: u64, line: &[u8]) ->
     let h = header(T_DATA, counter);
     let mut body = pad(line);
     key_for(key)
-        .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce_for(dir, counter)), aead::Aad::from(aad(room, dir, &h)), &mut body)
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key(nonce_for(dir, counter)),
+            aead::Aad::from(aad(room, dir, &h)),
+            &mut body,
+        )
         .expect("AES-GCM sealing cannot fail for a valid key and nonce");
     let mut f = h.to_vec();
     f.extend_from_slice(&body);
@@ -401,7 +463,11 @@ fn open_with(key: &[u8; 32], room: &str, dir: Dir, frame: &[u8]) -> Result<Vec<u
     let counter = u64::from_be_bytes(h[2..].try_into().unwrap());
     let mut body = frame[HEADER..].to_vec();
     let plain = key_for(key)
-        .open_in_place(aead::Nonce::assume_unique_for_key(nonce_for(dir, counter)), aead::Aad::from(aad(room, dir, &h)), &mut body)
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce_for(dir, counter)),
+            aead::Aad::from(aad(room, dir, &h)),
+            &mut body,
+        )
         .map_err(|_| ChannelError::BadTag)?;
     let line = unpad(plain);
     wipe(&mut body);
@@ -415,7 +481,9 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn base64url_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
         out.push(B64[(n >> 18) as usize & 63] as char);
         out.push(B64[(n >> 12) as usize & 63] as char);
         if chunk.len() > 1 {
@@ -454,24 +522,18 @@ pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
 
 // ── persistent mailbox (`coucou-mailbox/v1`) ────────────────────────────────────
 
-#[allow(dead_code)]
 pub const MAILBOX_VERSION: u8 = 1;
-#[allow(dead_code)]
 pub const MAILBOX_BLOCK_SIZE: usize = 128;
-#[allow(dead_code)]
 pub const MAILBOX_MAX_JSON: usize = 65_536;
-#[allow(dead_code)]
 pub const MAILBOX_MIN_BODY: usize = 1 + 12 + 128 + 16;
 const MAILBOX_LABEL: &[u8; 17] = b"coucou-mailbox/v1";
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxRole {
     Pc = 1,
     Phone = 2,
 }
 
-#[allow(dead_code)]
 impl MailboxRole {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -480,6 +542,7 @@ impl MailboxRole {
         }
     }
 
+    #[cfg(test)]
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "pc" => Some(Self::Pc),
@@ -489,7 +552,6 @@ impl MailboxRole {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxError {
     TooShort,
@@ -501,7 +563,6 @@ pub enum MailboxError {
     InvalidRoom,
 }
 
-#[allow(dead_code)]
 impl MailboxError {
     pub fn code(self) -> &'static str {
         match self {
@@ -525,7 +586,6 @@ impl std::fmt::Display for MailboxError {
 impl std::error::Error for MailboxError {}
 
 /// Builds the 41-byte AAD: `"coucou-mailbox/v1"` (17 B) || `room` (22 B) || `[to, ver]`.
-#[allow(dead_code)]
 pub fn mailbox_aad(room: &str, to: MailboxRole, ver: u8) -> Result<[u8; 41], MailboxError> {
     if room.len() != 22 || !base64url_decode(room).is_some_and(|b| b.len() == 16) {
         return Err(MailboxError::InvalidRoom);
@@ -539,7 +599,6 @@ pub fn mailbox_aad(room: &str, to: MailboxRole, ver: u8) -> Result<[u8; 41], Mai
 }
 
 /// Pads UTF-8 JSON as `u32_be(len) || utf8 || 0x00*` to a multiple of 128 bytes.
-#[allow(dead_code)]
 pub fn pad_mailbox_plaintext(utf8: &[u8]) -> Result<Vec<u8>, MailboxError> {
     if utf8.len() > MAILBOX_MAX_JSON {
         return Err(MailboxError::BadLength);
@@ -553,9 +612,8 @@ pub fn pad_mailbox_plaintext(utf8: &[u8]) -> Result<Vec<u8>, MailboxError> {
 }
 
 /// Unpads a decrypted mailbox block, enforces strict zero padding, and validates UTF-8 JSON.
-#[allow(dead_code)]
 pub fn unpad_mailbox_plaintext(padded: &[u8]) -> Result<String, MailboxError> {
-    if padded.len() < MAILBOX_BLOCK_SIZE || padded.len() % MAILBOX_BLOCK_SIZE != 0 {
+    if padded.len() < MAILBOX_BLOCK_SIZE || !padded.len().is_multiple_of(MAILBOX_BLOCK_SIZE) {
         return Err(MailboxError::TooShort);
     }
     let len = u32::from_be_bytes(padded[..4].try_into().unwrap()) as usize;
@@ -571,7 +629,6 @@ pub fn unpad_mailbox_plaintext(padded: &[u8]) -> Result<String, MailboxError> {
 }
 
 /// Seals a mailbox JSON envelope with an explicit 12-byte nonce (`ver || nonce || ciphertext || tag`).
-#[allow(dead_code)]
 pub fn seal_mailbox_with_nonce(
     k_mailbox: &Secret32,
     room: &str,
@@ -603,7 +660,6 @@ pub fn seal_mailbox_with_nonce(
 }
 
 /// Seals a mailbox JSON envelope with a fresh CSPRNG 12-byte nonce.
-#[allow(dead_code)]
 pub fn seal_mailbox(
     k_mailbox: &Secret32,
     room: &str,
@@ -619,7 +675,6 @@ pub fn seal_mailbox(
 }
 
 /// Verifies and decrypts a mailbox envelope (`ver || nonce || ciphertext || tag`).
-#[allow(dead_code)]
 pub fn open_mailbox(
     k_mailbox: &Secret32,
     room: &str,
@@ -633,7 +688,7 @@ pub fn open_mailbox(
     if ver != MAILBOX_VERSION {
         return Err(MailboxError::BadVersion);
     }
-    if (body.len() - 29) % MAILBOX_BLOCK_SIZE != 0 {
+    if !(body.len() - 29).is_multiple_of(MAILBOX_BLOCK_SIZE) {
         return Err(MailboxError::TooShort);
     }
     let aad_bytes = mailbox_aad(room, to, ver)?;
@@ -664,7 +719,10 @@ mod tests {
         serde_json::from_str(VECTORS).unwrap()
     }
     fn unhex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
     fn text<'a>(v: &'a Value, path: &[&str]) -> &'a str {
         let mut cur = v;
@@ -683,10 +741,18 @@ mod tests {
         PairingKey::from_bytes(unhex(text(v, &["inputs", "key"])).try_into().unwrap())
     }
     fn dir(s: &str) -> Dir {
-        if s == "p2h" { Dir::PhoneToHost } else { Dir::HostToPhone }
+        if s == "p2h" {
+            Dir::PhoneToHost
+        } else {
+            Dir::HostToPhone
+        }
     }
     fn session_keys_of(v: &Value) -> (Secret32, Secret32) {
-        session_keys(&key(v), &n16(text(v, &["inputs", "nPhone"])), &n16(text(v, &["inputs", "nPc"])))
+        session_keys(
+            &key(v),
+            &n16(text(v, &["inputs", "nPhone"])),
+            &n16(text(v, &["inputs", "nPc"])),
+        )
     }
 
     #[test]
@@ -694,7 +760,12 @@ mod tests {
         let v = vectors();
         let r = &v["rfc5869_a1"];
         let mut out = vec![0u8; r["length"].as_u64().unwrap() as usize];
-        hkdf_sha256(&unhex(text(r, &["ikm"])), &unhex(text(r, &["salt"])), &unhex(text(r, &["info"])), &mut out);
+        hkdf_sha256(
+            &unhex(text(r, &["ikm"])),
+            &unhex(text(r, &["salt"])),
+            &unhex(text(r, &["info"])),
+            &mut out,
+        );
         assert_eq!(hexs(&out), text(r, &["okm"]));
     }
 
@@ -713,7 +784,10 @@ mod tests {
 
     #[test]
     fn k_mailbox_matches_the_mailbox_test_vectors() {
-        let v: Value = serde_json::from_str(include_str!("../../../../android/relay/test-vectors-mailbox.json")).unwrap();
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../android/relay/test-vectors-mailbox.json"
+        ))
+        .unwrap();
         let k = key(&v);
         let km = k_mailbox(&k);
         assert_eq!(hexs(km.as_bytes()), text(&v, &["kMailbox"]));
@@ -725,7 +799,10 @@ mod tests {
     fn the_handshake_frames_match_the_vectors_and_the_two_sides_agree() {
         let v = vectors();
         let (k, room) = (key(&v), text(&v, &["inputs", "room"]));
-        let (n_phone, n_pc) = (n16(text(&v, &["inputs", "nPhone"])), n16(text(&v, &["inputs", "nPc"])));
+        let (n_phone, n_pc) = (
+            n16(text(&v, &["inputs", "nPhone"])),
+            n16(text(&v, &["inputs", "nPc"])),
+        );
         let init = init_frame(&k, room, n_phone);
         assert_eq!(hexs(&init), text(&v, &["init", "frame"]));
         let (accept, mut host) = accept_init(&k, room, &init, n_pc).unwrap();
@@ -742,21 +819,45 @@ mod tests {
     fn a_wrong_key_room_or_stale_accept_is_refused() {
         let v = vectors();
         let (k, room) = (key(&v), text(&v, &["inputs", "room"]));
-        let (n_phone, n_pc) = (n16(text(&v, &["inputs", "nPhone"])), n16(text(&v, &["inputs", "nPc"])));
+        let (n_phone, n_pc) = (
+            n16(text(&v, &["inputs", "nPhone"])),
+            n16(text(&v, &["inputs", "nPc"])),
+        );
         let init = init_frame(&k, room, n_phone);
         let other = PairingKey::from_bytes([9; 32]);
-        assert_eq!(accept_init(&other, room, &init, n_pc).err(), Some(ChannelError::BadTag));
-        assert_eq!(accept_init(&k, "AAAAAAAAAAAAAAAAAAAAAA", &init, n_pc).err(), Some(ChannelError::BadTag));
+        assert_eq!(
+            accept_init(&other, room, &init, n_pc).err(),
+            Some(ChannelError::BadTag)
+        );
+        assert_eq!(
+            accept_init(&k, "AAAAAAAAAAAAAAAAAAAAAA", &init, n_pc).err(),
+            Some(ChannelError::BadTag)
+        );
         let (accept, _) = accept_init(&k, room, &init, n_pc).unwrap();
         // The phone has since started a new handshake with a different nonce: the old accept must not be taken.
-        assert_eq!(finish_handshake(&k, room, &[7; 16], &accept).err(), Some(ChannelError::BadTag));
+        assert_eq!(
+            finish_handshake(&k, room, &[7; 16], &accept).err(),
+            Some(ChannelError::BadTag)
+        );
         // An init is not an accept, and nothing else is either.
-        assert_eq!(finish_handshake(&k, room, &n_phone, &init).err(), Some(ChannelError::BadHeader));
-        assert_eq!(accept_init(&k, room, &accept, n_pc).err(), Some(ChannelError::BadHeader));
-        assert_eq!(accept_init(&k, room, &init[..40], n_pc).err(), Some(ChannelError::BadHeader));
+        assert_eq!(
+            finish_handshake(&k, room, &n_phone, &init).err(),
+            Some(ChannelError::BadHeader)
+        );
+        assert_eq!(
+            accept_init(&k, room, &accept, n_pc).err(),
+            Some(ChannelError::BadHeader)
+        );
+        assert_eq!(
+            accept_init(&k, room, &init[..40], n_pc).err(),
+            Some(ChannelError::BadHeader)
+        );
         let mut flipped = init.clone();
         flipped[12] ^= 1;
-        assert_eq!(accept_init(&k, room, &flipped, n_pc).err(), Some(ChannelError::BadTag));
+        assert_eq!(
+            accept_init(&k, room, &flipped, n_pc).err(),
+            Some(ChannelError::BadTag)
+        );
     }
 
     #[test]
@@ -773,17 +874,27 @@ mod tests {
             assert_eq!(hexs(&pad(line.as_bytes())), text(c, &["plaintext"]));
             let sealed = seal_with(k.as_bytes(), room, d, counter, line.as_bytes());
             assert_eq!(hexs(&sealed), text(c, &["frame"]), "{d:?} {counter}");
-            assert_eq!(open_with(k.as_bytes(), room, d, &sealed).unwrap(), line.as_bytes());
+            assert_eq!(
+                open_with(k.as_bytes(), room, d, &sealed).unwrap(),
+                line.as_bytes()
+            );
         }
     }
 
     /// A session standing in for the receiving side of `d`, in its first-frame state.
     fn receiver_of(v: &Value, d: Dir) -> Session {
         let (k, room) = (key(v), text(v, &["inputs", "room"]));
-        let (n_phone, n_pc) = (n16(text(v, &["inputs", "nPhone"])), n16(text(v, &["inputs", "nPc"])));
+        let (n_phone, n_pc) = (
+            n16(text(v, &["inputs", "nPhone"])),
+            n16(text(v, &["inputs", "nPc"])),
+        );
         let init = init_frame(&k, room, n_phone);
         let (accept, host) = accept_init(&k, room, &init, n_pc).unwrap();
-        if d == Dir::PhoneToHost { host } else { finish_handshake(&k, room, &n_phone, &accept).unwrap() }
+        if d == Dir::PhoneToHost {
+            host
+        } else {
+            finish_handshake(&k, room, &n_phone, &accept).unwrap()
+        }
     }
 
     #[test]
@@ -794,15 +905,31 @@ mod tests {
             let d = dir(text(n, &["dir"]));
             let frame = unhex(text(n, &["frame"]));
             // Which session receives it: the one reading direction `d`.
-            let mut rx = receiver_of(&v, if d == Dir::PhoneToHost { Dir::PhoneToHost } else { Dir::HostToPhone });
+            let mut rx = receiver_of(
+                &v,
+                if d == Dir::PhoneToHost {
+                    Dir::PhoneToHost
+                } else {
+                    Dir::HostToPhone
+                },
+            );
             // Another room or another key means a session built from different inputs.
             if n.get("room").is_some() || n.get("key").is_some() {
                 let k = match n.get("key") {
-                    Some(h) => PairingKey::from_bytes(unhex(h.as_str().unwrap()).try_into().unwrap()),
+                    Some(h) => {
+                        PairingKey::from_bytes(unhex(h.as_str().unwrap()).try_into().unwrap())
+                    }
                     None => key(&v),
                 };
-                let r = n.get("room").and_then(|r| r.as_str()).unwrap_or(&room).to_string();
-                let (n_phone, n_pc) = (n16(text(&v, &["inputs", "nPhone"])), n16(text(&v, &["inputs", "nPc"])));
+                let r = n
+                    .get("room")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or(&room)
+                    .to_string();
+                let (n_phone, n_pc) = (
+                    n16(text(&v, &["inputs", "nPhone"])),
+                    n16(text(&v, &["inputs", "nPc"])),
+                );
                 let (init, _) = (init_frame(&k, &r, n_phone), ());
                 rx = accept_init(&k, &r, &init, n_pc).unwrap().1;
             }
@@ -831,11 +958,27 @@ mod tests {
         let (p2h, _) = session_keys_of(&v);
         for s in v["mustRefuseInOrder"].as_array().unwrap() {
             let mut rx = receiver_of(&v, Dir::PhoneToHost);
-            let counters: Vec<u64> = s["counters"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).collect();
-            let want: Vec<bool> = s["accepted"].as_array().unwrap().iter().map(|c| c.as_bool().unwrap()).collect();
+            let counters: Vec<u64> = s["counters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_u64().unwrap())
+                .collect();
+            let want: Vec<bool> = s["accepted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_bool().unwrap())
+                .collect();
             let mut got = Vec::new();
             for c in counters {
-                let frame = seal_with(p2h.as_bytes(), room, Dir::PhoneToHost, c, b"{\"type\":\"ping\"}");
+                let frame = seal_with(
+                    p2h.as_bytes(),
+                    room,
+                    Dir::PhoneToHost,
+                    c,
+                    b"{\"type\":\"ping\"}",
+                );
                 got.push(rx.open(&frame).is_ok());
             }
             assert_eq!(got, want, "{}", text(s, &["name"]));
@@ -851,13 +994,26 @@ mod tests {
             let (p2h, h2p) = session_keys(&k, &np, &nh);
             assert_ne!(p2h.as_bytes(), h2p.as_bytes(), "the directions share a key");
             for c in 0..3000u64 {
-                assert!(seen.insert((*p2h.as_bytes(), nonce_for(Dir::PhoneToHost, c))), "p2h {c}");
-                assert!(seen.insert((*h2p.as_bytes(), nonce_for(Dir::HostToPhone, c))), "h2p {c}");
+                assert!(
+                    seen.insert((*p2h.as_bytes(), nonce_for(Dir::PhoneToHost, c))),
+                    "p2h {c}"
+                );
+                assert!(
+                    seen.insert((*h2p.as_bytes(), nonce_for(Dir::HostToPhone, c))),
+                    "h2p {c}"
+                );
             }
         }
-        assert_eq!(seen.len(), 2 * 2 * 3000, "four distinct keys, 3000 nonces each");
+        assert_eq!(
+            seen.len(),
+            2 * 2 * 3000,
+            "four distinct keys, 3000 nonces each"
+        );
         // Even a bug that made both directions share a key could not collide: the direction is in the nonce.
-        assert_ne!(nonce_for(Dir::PhoneToHost, 5), nonce_for(Dir::HostToPhone, 5));
+        assert_ne!(
+            nonce_for(Dir::PhoneToHost, 5),
+            nonce_for(Dir::HostToPhone, 5)
+        );
     }
 
     #[test]
@@ -872,14 +1028,25 @@ mod tests {
             if counter > 2 {
                 continue; // the last-counter vector is covered by its own test
             }
-            let (sender, receiver) = if d == Dir::PhoneToHost { (&mut phone, &mut host) } else { (&mut host, &mut phone) };
+            let (sender, receiver) = if d == Dir::PhoneToHost {
+                (&mut phone, &mut host)
+            } else {
+                (&mut host, &mut phone)
+            };
             let frame = sender.seal(text(c, &["line"]).as_bytes()).unwrap();
             assert_eq!(hexs(&frame), text(c, &["frame"]), "{d:?} {counter}");
-            assert_eq!(receiver.open(&frame).unwrap(), text(c, &["line"]).as_bytes());
+            assert_eq!(
+                receiver.open(&frame).unwrap(),
+                text(c, &["line"]).as_bytes()
+            );
             checked += 1;
         }
         assert_eq!(checked, 5);
-        assert_ne!(phone.send_key.as_bytes(), phone.recv_key.as_bytes(), "a session must not send and receive under one key");
+        assert_ne!(
+            phone.send_key.as_bytes(),
+            phone.recv_key.as_bytes(),
+            "a session must not send and receive under one key"
+        );
         assert_ne!(host.send_key.as_bytes(), host.recv_key.as_bytes());
         assert_eq!(phone.send_key.as_bytes(), host.recv_key.as_bytes());
         assert_eq!(host.send_key.as_bytes(), phone.recv_key.as_bytes());
@@ -904,7 +1071,10 @@ mod tests {
         host.set_send_counter_for_test(LAST_COUNTER - 1);
         assert!(host.seal(b"{}").is_ok());
         let last = host.seal(b"{}").unwrap();
-        assert_eq!(u64::from_be_bytes(last[2..10].try_into().unwrap()), LAST_COUNTER);
+        assert_eq!(
+            u64::from_be_bytes(last[2..10].try_into().unwrap()),
+            LAST_COUNTER
+        );
         assert_eq!(host.seal(b"{}").err(), Some(ChannelError::Exhausted));
         assert_eq!(host.seal(b"{}").err(), Some(ChannelError::Exhausted));
     }
@@ -914,7 +1084,13 @@ mod tests {
         let v = vectors();
         let (room, (p2h, _)) = (text(&v, &["inputs", "room"]), session_keys_of(&v));
         let mut rx = receiver_of(&v, Dir::PhoneToHost);
-        let beyond = seal_with(p2h.as_bytes(), room, Dir::PhoneToHost, LAST_COUNTER + 1, b"{}");
+        let beyond = seal_with(
+            p2h.as_bytes(),
+            room,
+            Dir::PhoneToHost,
+            LAST_COUNTER + 1,
+            b"{}",
+        );
         assert_eq!(rx.open(&beyond).err(), Some(ChannelError::BadCounter));
     }
 
@@ -930,19 +1106,41 @@ mod tests {
         let frame = tx.seal(&biggest).unwrap();
         assert!(frame.len() <= MAX_FRAME, "{} bytes", frame.len());
         assert_eq!(rx.open(&frame).unwrap(), biggest);
-        assert_eq!(tx.seal(&vec![b'x'; MAX_LINE + 1]).err(), Some(ChannelError::TooLong));
-        assert_eq!(rx.open(&vec![0u8; MAX_FRAME + 1]).err(), Some(ChannelError::TooLong));
+        assert_eq!(
+            tx.seal(&vec![b'x'; MAX_LINE + 1]).err(),
+            Some(ChannelError::TooLong)
+        );
+        assert_eq!(
+            rx.open(&vec![0u8; MAX_FRAME + 1]).err(),
+            Some(ChannelError::TooLong)
+        );
     }
 
     #[test]
     fn a_frame_with_bad_padding_is_refused_even_with_a_valid_tag() {
         let v = vectors();
         let (room, (p2h, _)) = (text(&v, &["inputs", "room"]), session_keys_of(&v));
-        for plain in [vec![0u8; 100], { let mut p = pad(b"{}"); p[100] = 1; p }, { let mut p = pad(b"{}"); p[..4].copy_from_slice(&200u32.to_be_bytes()); p }] {
+        for plain in [
+            vec![0u8; 100],
+            {
+                let mut p = pad(b"{}");
+                p[100] = 1;
+                p
+            },
+            {
+                let mut p = pad(b"{}");
+                p[..4].copy_from_slice(&200u32.to_be_bytes());
+                p
+            },
+        ] {
             let h = header(T_DATA, 0);
             let mut body = plain.clone();
             key_for(p2h.as_bytes())
-                .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce_for(Dir::PhoneToHost, 0)), aead::Aad::from(aad(room, Dir::PhoneToHost, &h)), &mut body)
+                .seal_in_place_append_tag(
+                    aead::Nonce::assume_unique_for_key(nonce_for(Dir::PhoneToHost, 0)),
+                    aead::Aad::from(aad(room, Dir::PhoneToHost, &h)),
+                    &mut body,
+                )
                 .unwrap();
             let mut f = h.to_vec();
             f.extend_from_slice(&body);
@@ -955,10 +1153,17 @@ mod tests {
     fn base64url_round_trips_and_is_strict() {
         for len in 0..40usize {
             let bytes: Vec<u8> = (0..len as u8).map(|i| i.wrapping_mul(37)).collect();
-            assert_eq!(base64url_decode(&base64url_encode(&bytes)).unwrap(), bytes, "{len}");
+            assert_eq!(
+                base64url_decode(&base64url_encode(&bytes)).unwrap(),
+                bytes,
+                "{len}"
+            );
         }
         let v = vectors();
-        assert_eq!(base64url_encode(&unhex(text(&v, &["inputs", "roomBytes"]))), text(&v, &["inputs", "room"]));
+        assert_eq!(
+            base64url_encode(&unhex(text(&v, &["inputs", "roomBytes"]))),
+            text(&v, &["inputs", "room"])
+        );
         assert_eq!(base64url_encode(&[0xfb, 0xff]), "-_8");
         for bad in ["A", "AAAAA", "AA=A", "A+AA", "A/AA", "AB", "AAB", "a b "] {
             assert_eq!(base64url_decode(bad), None, "{bad}");
@@ -971,21 +1176,39 @@ mod tests {
     fn secrets_never_print_and_the_module_never_logs() {
         let k = PairingKey::from_bytes([0xab; 32]);
         let text_of_key = format!("{k:?} {:?}", k_auth(&k));
-        assert!(!text_of_key.contains("ab") && !text_of_key.contains("171"), "{text_of_key}");
+        assert!(
+            !text_of_key.contains("ab") && !text_of_key.contains("171"),
+            "{text_of_key}"
+        );
         let v = vectors();
         let s = receiver_of(&v, Dir::PhoneToHost);
         let shown = format!("{s:?}");
         assert_eq!(shown, "Session(..)");
         let src = include_str!("relay_crypto.rs");
         let code = src.split("// ── tests").next().unwrap();
-        for forbidden in ["println!", "eprintln!", "dbg!", "log::", "tracing::", "std::fs", "std::env", "File::"] {
-            assert!(!code.contains(forbidden), "relay_crypto.rs uses {forbidden}");
+        for forbidden in [
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "log::",
+            "tracing::",
+            "std::fs",
+            "std::env",
+            "File::",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "relay_crypto.rs uses {forbidden}"
+            );
         }
     }
 
     #[test]
     fn mailbox_cipher_matches_all_official_test_vectors() {
-        let v: Value = serde_json::from_str(include_str!("../../../../android/relay/test-vectors-mailbox.json")).unwrap();
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../android/relay/test-vectors-mailbox.json"
+        ))
+        .unwrap();
         let k = PairingKey::from_bytes(unhex(text(&v, &["inputs", "key"])).try_into().unwrap());
         let room = text(&v, &["inputs", "room"]);
         let km = k_mailbox(&k);
@@ -998,7 +1221,11 @@ mod tests {
             let aad = mailbox_aad(room, to, MAILBOX_VERSION).unwrap();
             assert_eq!(hexs(&aad), text(m, &["aad"]), "message {idx} aad");
             let padded = pad_mailbox_plaintext(json.as_bytes()).unwrap();
-            assert_eq!(hexs(&padded), text(m, &["plaintextPadded"]), "message {idx} padded");
+            assert_eq!(
+                hexs(&padded),
+                text(m, &["plaintextPadded"]),
+                "message {idx} padded"
+            );
             let sealed = seal_mailbox_with_nonce(&km, room, to, json, nonce).unwrap();
             assert_eq!(hexs(&sealed), text(m, &["body"]), "message {idx} body");
             let opened = open_mailbox(&km, room, to, &sealed).unwrap();
@@ -1031,22 +1258,54 @@ mod tests {
         let a = seal_mailbox(&km, &room, MailboxRole::Phone, payload).unwrap();
         let b = seal_mailbox(&km, &room, MailboxRole::Phone, payload).unwrap();
         assert_ne!(a[1..13], b[1..13], "fresh CSPRNG nonces must differ");
-        assert_eq!(open_mailbox(&km, &room, MailboxRole::Phone, &a).unwrap(), payload);
-        assert_eq!(open_mailbox(&km, &room, MailboxRole::Phone, &b).unwrap(), payload);
+        assert_eq!(
+            open_mailbox(&km, &room, MailboxRole::Phone, &a).unwrap(),
+            payload
+        );
+        assert_eq!(
+            open_mailbox(&km, &room, MailboxRole::Phone, &b).unwrap(),
+            payload
+        );
 
         // Invalid rooms fail cleanly.
-        assert_eq!(mailbox_aad("short", MailboxRole::Pc, 1), Err(MailboxError::InvalidRoom));
-        assert_eq!(mailbox_aad(&"!".repeat(22), MailboxRole::Pc, 1), Err(MailboxError::InvalidRoom));
-        assert_eq!(mailbox_aad("AAAAAAAAAAAAAAAAAAAAAB", MailboxRole::Pc, 1), Err(MailboxError::InvalidRoom));
+        assert_eq!(
+            mailbox_aad("short", MailboxRole::Pc, 1),
+            Err(MailboxError::InvalidRoom)
+        );
+        assert_eq!(
+            mailbox_aad(&"!".repeat(22), MailboxRole::Pc, 1),
+            Err(MailboxError::InvalidRoom)
+        );
+        assert_eq!(
+            mailbox_aad("AAAAAAAAAAAAAAAAAAAAAB", MailboxRole::Pc, 1),
+            Err(MailboxError::InvalidRoom)
+        );
 
         // Plaintext boundaries and invalid block lengths.
-        assert_eq!(pad_mailbox_plaintext(&vec![b'a'; MAILBOX_MAX_JSON]).unwrap().len(), 65_664);
-        assert_eq!(pad_mailbox_plaintext(&vec![b'a'; MAILBOX_MAX_JSON + 1]), Err(MailboxError::BadLength));
-        assert_eq!(unpad_mailbox_plaintext(&[0u8; 127]), Err(MailboxError::TooShort));
-        assert_eq!(unpad_mailbox_plaintext(&[0u8; 129]), Err(MailboxError::TooShort));
+        assert_eq!(
+            pad_mailbox_plaintext(&vec![b'a'; MAILBOX_MAX_JSON])
+                .unwrap()
+                .len(),
+            65_664
+        );
+        assert_eq!(
+            pad_mailbox_plaintext(&vec![b'a'; MAILBOX_MAX_JSON + 1]),
+            Err(MailboxError::BadLength)
+        );
+        assert_eq!(
+            unpad_mailbox_plaintext(&[0u8; 127]),
+            Err(MailboxError::TooShort)
+        );
+        assert_eq!(
+            unpad_mailbox_plaintext(&[0u8; 129]),
+            Err(MailboxError::TooShort)
+        );
         let mut bad_body = a.clone();
         bad_body.push(0);
-        assert_eq!(open_mailbox(&km, &room, MailboxRole::Phone, &bad_body), Err(MailboxError::TooShort));
+        assert_eq!(
+            open_mailbox(&km, &room, MailboxRole::Phone, &bad_body),
+            Err(MailboxError::TooShort)
+        );
         assert_eq!(MailboxError::InvalidRoom.to_string(), "invalid_room");
     }
 }

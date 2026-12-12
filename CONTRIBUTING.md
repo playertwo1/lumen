@@ -52,5 +52,6 @@ both Mac targets or checking the language and layout in the app.
 
 ## Pull requests
 
+- Enable the native pre-commit hooks once per clone (`python3 scripts/install-hooks.py`, which sets `core.hooksPath` only if unset) or run the full check manually before opening a PR (`python3 scripts/pre-commit-check.py --all-files`).
 - One topic per PR, with a short GIF or screenshot for anything visual.
 - Build must pass with no new warnings.

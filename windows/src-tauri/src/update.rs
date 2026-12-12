@@ -79,7 +79,9 @@ pub struct Release {
 pub fn version_from_tag(tag: &str, prefix: &str) -> Option<String> {
     let v = tag.strip_prefix(prefix)?;
     let parts: Vec<&str> = v.split('.').collect();
-    let numeric = parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()));
+    let numeric = parts
+        .iter()
+        .all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()));
     ((2..=4).contains(&parts.len()) && numeric).then(|| v.to_string())
 }
 
@@ -91,7 +93,10 @@ fn numbers(v: &str) -> Vec<u64> {
 pub fn is_newer(a: &str, than: &str) -> bool {
     let (x, y) = (numbers(a), numbers(than));
     for i in 0..x.len().max(y.len()) {
-        let (l, r) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+        let (l, r) = (
+            x.get(i).copied().unwrap_or(0),
+            y.get(i).copied().unwrap_or(0),
+        );
         if l != r {
             return l > r;
         }
@@ -103,13 +108,17 @@ pub fn is_newer(a: &str, than: &str) -> bool {
 /// start, as on the Mac.
 pub fn headline(body: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = body?.lines().collect();
-    let start = lines.iter().position(|l| l.trim().to_lowercase().starts_with("## what"))?;
+    let start = lines
+        .iter()
+        .position(|l| l.trim().to_lowercase().starts_with("## what"))?;
     for line in &lines[start + 1..] {
         let t = line.trim();
         if t.starts_with("## ") {
             break;
         }
-        let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) else { continue };
+        let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) else {
+            continue;
+        };
         if let Some(rest) = item.strip_prefix("**") {
             if let Some(end) = rest.find("**") {
                 return Some(rest[..end].to_string());
@@ -127,7 +136,9 @@ pub fn headline(body: Option<&str>) -> Option<String> {
 
 /// Only GitHub serves the update (its assets redirect to githubusercontent.com).
 pub fn allowed_host(host: Option<&str>) -> bool {
-    let Some(h) = host.map(str::to_ascii_lowercase) else { return false };
+    let Some(h) = host.map(str::to_ascii_lowercase) else {
+        return false;
+    };
     h == "github.com" || h == "api.github.com" || h.ends_with(".githubusercontent.com")
 }
 
@@ -137,7 +148,9 @@ pub fn allowed_url(url: &str) -> bool {
 
 /// The newest published release with this platform's tag in `GET /releases`.
 pub fn latest(json: &[u8], prefix: &str) -> Option<Release> {
-    let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(json) else { return None };
+    let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(json) else {
+        return None;
+    };
     let releases = list.iter().filter_map(|r| {
         if r.get("draft").and_then(Value::as_bool) == Some(true)
             || r.get("prerelease").and_then(Value::as_bool) == Some(true)
@@ -146,7 +159,11 @@ pub fn latest(json: &[u8], prefix: &str) -> Option<Release> {
         }
         let tag = r.get("tag_name")?.as_str()?;
         let version = version_from_tag(tag, prefix)?;
-        let page_url = r.get("html_url")?.as_str().filter(|u| allowed_url(u))?.to_string();
+        let page_url = r
+            .get("html_url")?
+            .as_str()
+            .filter(|u| allowed_url(u))?
+            .to_string();
         let assets = r
             .get("assets")
             .and_then(Value::as_array)
@@ -181,7 +198,8 @@ pub fn latest(json: &[u8], prefix: &str) -> Option<Release> {
 /// "sha256:E823…" → the 64 lowercase hex digits; anything else → None.
 pub fn parse_digest(digest: &str) -> Option<String> {
     let hex = digest.strip_prefix("sha256:")?;
-    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hex.to_ascii_lowercase())
 }
 
 // ── Resuming a download, and how an installer ended ─────────────────────────────
@@ -217,7 +235,11 @@ pub fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     let rest = value.trim().strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
     let (start, end) = range.split_once('-')?;
-    let (start, end, total) = (start.trim().parse().ok()?, end.trim().parse().ok()?, total.trim().parse().ok()?);
+    let (start, end, total) = (
+        start.trim().parse().ok()?,
+        end.trim().parse().ok()?,
+        total.trim().parse().ok()?,
+    );
     (start <= end && end < total).then_some((start, end, total))
 }
 
@@ -235,7 +257,9 @@ pub enum RangeReply {
 pub fn range_reply(status: u16, content_range: Option<&str>, from: u64, total: u64) -> RangeReply {
     match status {
         206 => match content_range.and_then(parse_content_range) {
-            Some((start, end, size)) if start == from && size == total && end + 1 == total => RangeReply::Append,
+            Some((start, end, size)) if start == from && size == total && end + 1 == total => {
+                RangeReply::Append
+            }
             _ => RangeReply::Restart,
         },
         200 | 416 => RangeReply::Restart,
@@ -254,7 +278,10 @@ const DOWNLOAD_DIR_PREFIX: &str = "lumen-update-";
 /// The temp folder of one release's download: the version and the start of the asset's digest, so a
 /// partial file is only ever continued for the very same file.
 pub fn download_dir_name(version: &str, digest_hex: &str) -> String {
-    format!("{DOWNLOAD_DIR_PREFIX}{version}-{}", &digest_hex[..digest_hex.len().min(12)])
+    format!(
+        "{DOWNLOAD_DIR_PREFIX}{version}-{}",
+        &digest_hex[..digest_hex.len().min(12)]
+    )
 }
 
 /// A download folder from an earlier launch that can go: the version it holds is not newer than the
@@ -263,7 +290,9 @@ pub fn stale_download_dir(name: &str, current: &str) -> bool {
     if name.starts_with("coucou-update-") {
         return true;
     }
-    let Some(rest) = name.strip_prefix(DOWNLOAD_DIR_PREFIX) else { return false };
+    let Some(rest) = name.strip_prefix(DOWNLOAD_DIR_PREFIX) else {
+        return false;
+    };
     let version = rest.split('-').next().unwrap_or("");
     !is_newer(version, current)
 }
@@ -297,9 +326,12 @@ pub fn waits_for_installer(kind: InstallKind) -> bool {
 }
 
 pub const MSG_DIGEST_MISMATCH: &str = "O arquivo baixado não é o que o GitHub publicou para esta versão. Apaguei o download e nada foi instalado.";
-pub const MSG_INSTALLER_CANCELLED: &str = "A instalação foi cancelada. O Lumen continua na versão atual.";
-pub const MSG_INSTALLER_FAILED: &str = "O instalador não terminou. O Lumen continua na versão atual.";
-pub const MSG_DOWNLOAD_INTERRUPTED: &str = "O download foi interrompido. O que já foi baixado fica guardado e continua de onde parou.";
+pub const MSG_INSTALLER_CANCELLED: &str =
+    "A instalação foi cancelada. O Lumen continua na versão atual.";
+pub const MSG_INSTALLER_FAILED: &str =
+    "O instalador não terminou. O Lumen continua na versão atual.";
+pub const MSG_DOWNLOAD_INTERRUPTED: &str =
+    "O download foi interrompido. O que já foi baixado fica guardado e continua de onde parou.";
 
 // ── How this copy was installed ───────────────────────────────────────────────
 
@@ -325,15 +357,30 @@ fn win_path(p: &str) -> String {
 /// next to it, so a portable exe someone copied into that folder isn't taken
 /// for an installed one.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn install_kind(exe: &str, has_uninstaller: bool, local_app_data: Option<&str>, program_files: &[String]) -> InstallKind {
+pub fn install_kind(
+    exe: &str,
+    has_uninstaller: bool,
+    local_app_data: Option<&str>,
+    program_files: &[String],
+) -> InstallKind {
     let exe = win_path(exe);
-    let Some((dir, _)) = exe.rsplit_once('\\') else { return InstallKind::Manual };
+    let Some((dir, _)) = exe.rsplit_once('\\') else {
+        return InstallKind::Manual;
+    };
     if let Some(local) = local_app_data.filter(|l| !l.trim().is_empty()) {
         if dir == format!("{}\\lumen", win_path(local)) {
-            return if has_uninstaller { InstallKind::Setup } else { InstallKind::Manual };
+            return if has_uninstaller {
+                InstallKind::Setup
+            } else {
+                InstallKind::Manual
+            };
         }
     }
-    if program_files.iter().filter(|p| !p.trim().is_empty()).any(|p| dir == format!("{}\\lumen", win_path(p))) {
+    if program_files
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .any(|p| dir == format!("{}\\lumen", win_path(p)))
+    {
         return InstallKind::Msi;
     }
     InstallKind::Manual
@@ -351,7 +398,10 @@ pub fn asset_name(kind: InstallKind, version: &str) -> Option<String> {
 
 pub fn pick_asset(release: &Release, kind: InstallKind) -> Option<&Asset> {
     let name = asset_name(kind, &release.version)?;
-    release.assets.iter().find(|a| a.name == name && allowed_url(&a.url))
+    release
+        .assets
+        .iter()
+        .find(|a| a.name == name && allowed_url(&a.url))
 }
 
 /// What runs the downloaded installer. The setup.exe with Tauri's own update
@@ -360,16 +410,34 @@ pub fn pick_asset(release: &Release, kind: InstallKind) -> Option<&Asset> {
 /// they are), `/R` (start Coucou again once done). The MSI through msiexec,
 /// passive, with Tauri's `AUTOLAUNCHAPP` to start it again; being per machine
 /// it asks for admin rights, as installing it by hand does.
-pub fn installer_command(kind: InstallKind, file: &Path, system_root: Option<&str>) -> Option<(PathBuf, Vec<String>)> {
+pub fn installer_command(
+    kind: InstallKind,
+    file: &Path,
+    system_root: Option<&str>,
+) -> Option<(PathBuf, Vec<String>)> {
     let file_arg = file.to_string_lossy().to_string();
     match kind {
-        InstallKind::Setup => Some((file.to_path_buf(), vec!["/P".into(), "/UPDATE".into(), "/R".into()])),
+        InstallKind::Setup => Some((
+            file.to_path_buf(),
+            vec!["/P".into(), "/UPDATE".into(), "/R".into()],
+        )),
         InstallKind::Msi => {
             let msiexec = match system_root.filter(|r| !r.trim().is_empty()) {
-                Some(root) => PathBuf::from(format!("{}\\System32\\msiexec.exe", root.trim_end_matches(['\\', '/']))),
+                Some(root) => PathBuf::from(format!(
+                    "{}\\System32\\msiexec.exe",
+                    root.trim_end_matches(['\\', '/'])
+                )),
                 None => PathBuf::from("msiexec.exe"),
             };
-            Some((msiexec, vec!["/i".into(), file_arg, "/passive".into(), "AUTOLAUNCHAPP=True".into()]))
+            Some((
+                msiexec,
+                vec![
+                    "/i".into(),
+                    file_arg,
+                    "/passive".into(),
+                    "AUTOLAUNCHAPP=True".into(),
+                ],
+            ))
         }
         InstallKind::Manual => None,
     }
@@ -392,7 +460,13 @@ pub fn should_ask(asked_at: Option<i64>, now: i64) -> bool {
 
 /// Whether Mochi says "Coucou X is out": newer than what runs, and not shown
 /// or put off for that version in the last day.
-pub fn should_announce(version: &str, current: &str, snoozed_version: Option<&str>, snoozed_at: Option<i64>, now: i64) -> bool {
+pub fn should_announce(
+    version: &str,
+    current: &str,
+    snoozed_version: Option<&str>,
+    snoozed_at: Option<i64>,
+    now: i64,
+) -> bool {
     if !is_newer(version, current) {
         return false;
     }
@@ -469,14 +543,23 @@ struct Inner {
 
 impl Inner {
     fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Downloading { .. } | Phase::Verifying | Phase::Installing)
+        matches!(
+            self.phase,
+            Phase::Downloading { .. } | Phase::Verifying | Phase::Installing
+        )
     }
 }
 
 fn state() -> MutexGuard<'static, Inner> {
     static S: OnceLock<Mutex<Inner>> = OnceLock::new();
     S.get_or_init(|| {
-        Mutex::new(Inner { prefs: load_prefs(), latest: None, phase: Phase::Idle, check: CheckState::None, limited_until: None })
+        Mutex::new(Inner {
+            prefs: load_prefs(),
+            latest: None,
+            phase: Phase::Idle,
+            check: CheckState::None,
+            limited_until: None,
+        })
     })
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -487,7 +570,10 @@ pub fn current_version() -> &'static str {
 }
 
 fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn prefs_path() -> PathBuf {
@@ -495,7 +581,10 @@ fn prefs_path() -> PathBuf {
 }
 
 fn load_prefs() -> Prefs {
-    std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(prefs_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn save_prefs(prefs: &Prefs) {
@@ -516,12 +605,23 @@ fn save_prefs(prefs: &Prefs) {
 pub fn this_install() -> InstallKind {
     #[cfg(windows)]
     {
-        let Ok(exe) = std::env::current_exe() else { return InstallKind::Manual };
-        let has_uninstaller = exe.parent().is_some_and(|d| d.join("uninstall.exe").is_file());
+        let Ok(exe) = std::env::current_exe() else {
+            return InstallKind::Manual;
+        };
+        let has_uninstaller = exe
+            .parent()
+            .is_some_and(|d| d.join("uninstall.exe").is_file());
         let env = |k: &str| std::env::var(k).ok();
-        let program_files: Vec<String> =
-            ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"].iter().filter_map(|k| env(k)).collect();
-        install_kind(&exe.to_string_lossy(), has_uninstaller, env("LOCALAPPDATA").as_deref(), &program_files)
+        let program_files: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(|k| env(k))
+            .collect();
+        install_kind(
+            &exe.to_string_lossy(),
+            has_uninstaller,
+            env("LOCALAPPDATA").as_deref(),
+            &program_files,
+        )
     }
     // Linux: AppImage, .deb, .rpm and the Arch package update the way they were installed.
     #[cfg(not(windows))]
@@ -537,7 +637,10 @@ fn can_install(latest: Option<&Release>) -> bool {
 
 pub fn status() -> Status {
     let s = state();
-    let latest = s.latest.as_ref().filter(|r| is_newer(&r.version, current_version()));
+    let latest = s
+        .latest
+        .as_ref()
+        .filter(|r| is_newer(&r.version, current_version()));
     Status {
         consent: s.prefs.consent,
         current: current_version().to_string(),
@@ -615,7 +718,13 @@ fn announce_if_due(app: &AppHandle) {
         let s = state();
         !s.busy()
             && s.latest.as_ref().is_some_and(|r| {
-                should_announce(&r.version, current_version(), s.prefs.snoozed_version.as_deref(), s.prefs.snoozed_at, now())
+                should_announce(
+                    &r.version,
+                    current_version(),
+                    s.prefs.snoozed_version.as_deref(),
+                    s.prefs.snoozed_at,
+                    now(),
+                )
             })
     };
     if due {
@@ -636,17 +745,31 @@ enum FetchError {
 /// A 403 or 429 that means "too many calls" rather than "down": no calls left
 /// (`x-ratelimit-remaining: 0`) or a body that says so. Returns the epoch second
 /// it lifts: `x-ratelimit-reset`, else `retry-after`, else an hour from now.
-fn rate_limit_reset(status: u16, remaining: Option<&str>, reset: Option<&str>, retry_after: Option<&str>, body: &[u8], now: i64) -> Option<i64> {
+fn rate_limit_reset(
+    status: u16,
+    remaining: Option<&str>,
+    reset: Option<&str>,
+    retry_after: Option<&str>,
+    body: &[u8],
+    now: i64,
+) -> Option<i64> {
     if status != 403 && status != 429 {
         return None;
     }
     let spent = remaining.is_some_and(|r| r.trim() == "0")
-        || String::from_utf8_lossy(&body[..body.len().min(4096)]).to_lowercase().contains("rate limit");
+        || String::from_utf8_lossy(&body[..body.len().min(4096)])
+            .to_lowercase()
+            .contains("rate limit");
     if !spent {
         return None;
     }
-    let from_reset = reset.and_then(|r| r.trim().parse::<i64>().ok()).filter(|r| *r > now);
-    let from_retry = retry_after.and_then(|r| r.trim().parse::<i64>().ok()).filter(|r| *r >= 0).map(|r| now + r);
+    let from_reset = reset
+        .and_then(|r| r.trim().parse::<i64>().ok())
+        .filter(|r| *r > now);
+    let from_retry = retry_after
+        .and_then(|r| r.trim().parse::<i64>().ok())
+        .filter(|r| *r >= 0)
+        .map(|r| now + r);
     Some(from_reset.or(from_retry).unwrap_or(now + 3600))
 }
 
@@ -674,7 +797,10 @@ fn local_clock(epoch: i64) -> String {
 }
 
 fn rate_limit_message(until: i64) -> String {
-    tf("GitHub limited this computer's checks. Try again after {time}.", &[("time", &local_clock(until))])
+    tf(
+        "GitHub limited this computer's checks. Try again after {time}.",
+        &[("time", &local_clock(until))],
+    )
 }
 
 // ── Check ─────────────────────────────────────────────────────────────────────
@@ -711,19 +837,42 @@ async fn fetch_latest() -> Result<Option<Release>, FetchError> {
         .map_err(|e| FetchError::Other(e.to_string()))?;
     let code = response.status().as_u16();
     if code != 200 {
-        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-        let (remaining, reset, retry) = (header("x-ratelimit-remaining"), header("x-ratelimit-reset"), header("retry-after"));
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let (remaining, reset, retry) = (
+            header("x-ratelimit-remaining"),
+            header("x-ratelimit-reset"),
+            header("retry-after"),
+        );
         let body = if code == 403 || code == 429 {
-            crate::net::read_capped(response, crate::net::MAX_BODY).await.unwrap_or_default()
+            crate::net::read_capped(response, crate::net::MAX_BODY)
+                .await
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
-        return Err(match rate_limit_reset(code, remaining.as_deref(), reset.as_deref(), retry.as_deref(), &body, now()) {
-            Some(until) => FetchError::RateLimited(until),
-            None => FetchError::Other(format!("HTTP {code}")),
-        });
+        return Err(
+            match rate_limit_reset(
+                code,
+                remaining.as_deref(),
+                reset.as_deref(),
+                retry.as_deref(),
+                &body,
+                now(),
+            ) {
+                Some(until) => FetchError::RateLimited(until),
+                None => FetchError::Other(format!("HTTP {code}")),
+            },
+        );
     }
-    let body = crate::net::read_capped(response, crate::net::MAX_BODY).await.map_err(FetchError::Other)?;
+    let body = crate::net::read_capped(response, crate::net::MAX_BODY)
+        .await
+        .map_err(FetchError::Other)?;
     Ok(latest(&body, TAG_PREFIX))
 }
 
@@ -754,7 +903,10 @@ pub async fn check(app: &AppHandle, manual: bool) {
         save_prefs(&s.prefs);
         match result {
             Err(FetchError::RateLimited(until)) => {
-                crate::log::line(format!("update: GitHub rate limit until {}", local_clock(until)));
+                crate::log::line(format!(
+                    "update: GitHub rate limit until {}",
+                    local_clock(until)
+                ));
                 s.limited_until = Some(until);
                 s.check = CheckState::RateLimited;
                 false
@@ -766,7 +918,11 @@ pub async fn check(app: &AppHandle, manual: bool) {
             }
             Ok(Some(release)) if is_newer(&release.version, current_version()) => {
                 if s.latest.as_ref().map(|r| &r.version) != Some(&release.version) {
-                    crate::log::line(format!("update: {} is out (running {})", release.version, current_version()));
+                    crate::log::line(format!(
+                        "update: {} is out (running {})",
+                        release.version,
+                        current_version()
+                    ));
                 }
                 s.latest = Some(release);
                 s.check = CheckState::None;
@@ -798,7 +954,9 @@ pub async fn check(app: &AppHandle, manual: bool) {
 /// when Lumen quits, so what is done with goes at the next launch. A partial download of a version
 /// that is still newer than this one stays, so "Tentar de novo" can continue it.
 fn remove_old_downloads() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
     for entry in entries.flatten() {
         if stale_download_dir(&entry.file_name().to_string_lossy(), current_version()) {
             let _ = std::fs::remove_dir_all(entry.path());
@@ -814,7 +972,13 @@ pub fn install(app: &AppHandle) {
         if s.busy() {
             return;
         }
-        let Some(release) = s.latest.clone().filter(|r| is_newer(&r.version, current_version())) else { return };
+        let Some(release) = s
+            .latest
+            .clone()
+            .filter(|r| is_newer(&r.version, current_version()))
+        else {
+            return;
+        };
         if pick_asset(&release, kind).is_none() {
             // Nothing to install here: the card offers the release page instead.
             return;
@@ -827,7 +991,10 @@ pub fn install(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         match run(&app, &release, kind).await {
             Ok(()) => {
-                crate::log::line(format!("update: the {kind:?} installer for {} finished, quitting", release.version));
+                crate::log::line(format!(
+                    "update: the {kind:?} installer for {} finished, quitting",
+                    release.version
+                ));
                 set_phase(&app, Phase::Installing);
                 // Long enough for the card to say so; the installer starts Lumen again.
                 tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -843,7 +1010,8 @@ pub fn install(app: &AppHandle) {
 }
 
 async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<(), String> {
-    let asset = pick_asset(release, kind).ok_or_else(|| t("The download failed. Try again, or get the new version on GitHub."))?;
+    let asset = pick_asset(release, kind)
+        .ok_or_else(|| t("The download failed. Try again, or get the new version on GitHub."))?;
     let expected = asset
         .digest
         .as_deref()
@@ -854,7 +1022,8 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
     }
     // The same folder for the same file, so an interrupted download (or a retry) continues where it stopped.
     let dir = std::env::temp_dir().join(download_dir_name(&release.version, &expected));
-    std::fs::create_dir_all(&dir).map_err(|_| t("The download failed. Try again, or get the new version on GitHub."))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|_| t("The download failed. Try again, or get the new version on GitHub."))?;
     let path = dir.join(&asset.name);
     let partial = dir.join(format!("{}.partial", asset.name));
 
@@ -873,17 +1042,22 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
             let _ = std::fs::remove_dir_all(&dir);
             return Err(MSG_DIGEST_MISMATCH.to_string());
         }
-        std::fs::rename(&partial, &path).map_err(|_| t("Windows blocked the installer. Get the new version from its release page instead."))?;
+        std::fs::rename(&partial, &path).map_err(|_| {
+            t("Windows blocked the installer. Get the new version from its release page instead.")
+        })?;
     }
 
     let system_root = std::env::var("SystemRoot").ok();
     let (program, args) = installer_command(kind, &path, system_root.as_deref())
         .ok_or_else(|| t("The download failed. Try again, or get the new version on GitHub."))?;
     // The installer is not Lumen's helper: it is not put in the Job Object, so it outlives Lumen.
-    let mut child = std::process::Command::new(program).args(args).spawn().map_err(|err| {
-        crate::log::line(format!("update: could not start the installer: {err}"));
-        t("Windows blocked the installer. Get the new version from its release page instead.")
-    })?;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map_err(|err| {
+            crate::log::line(format!("update: could not start the installer: {err}"));
+            t("Windows blocked the installer. Get the new version from its release page instead.")
+        })?;
     set_phase(app, Phase::Installing);
     if !waits_for_installer(kind) {
         // MSI: Lumen must be gone for msiexec to replace the files.
@@ -943,7 +1117,9 @@ async fn download(app: &AppHandle, asset: &Asset, partial: &Path) -> Result<Stri
             Ok(hash) => return Ok(hash),
             Err(Step::Fatal(message)) => return Err(message),
             Err(Step::Retry(why)) => {
-                crate::log::line(format!("update: download interrupted ({why}), attempt {attempt}"));
+                crate::log::line(format!(
+                    "update: download interrupted ({why}), attempt {attempt}"
+                ));
                 if attempt >= MAX_RESUMES {
                     return Err(MSG_DOWNLOAD_INTERRUPTED.to_string());
                 }
@@ -956,8 +1132,16 @@ async fn download(app: &AppHandle, asset: &Asset, partial: &Path) -> Result<Stri
 
 async fn download_once(app: &AppHandle, asset: &Asset, partial: &Path) -> Result<String, Step> {
     use std::io::Write;
-    let failed = || Step::Fatal(t("The download failed. Try again, or get the new version on GitHub."));
-    let blocked = || Step::Fatal(t("Windows blocked the installer. Get the new version from its release page instead."));
+    let failed = || {
+        Step::Fatal(t(
+            "The download failed. Try again, or get the new version on GitHub.",
+        ))
+    };
+    let blocked = || {
+        Step::Fatal(t(
+            "Windows blocked the installer. Get the new version from its release page instead.",
+        ))
+    };
     if !allowed_url(&asset.url) {
         return Err(failed());
     }
@@ -975,14 +1159,20 @@ async fn download_once(app: &AppHandle, asset: &Asset, partial: &Path) -> Result
     if from > 0 {
         request = request.header("Range", format!("bytes={from}-"));
     }
-    let mut response = request.send().await.map_err(|e| Step::Retry(e.to_string()))?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| Step::Retry(e.to_string()))?;
     if response.url().scheme() != "https" || !allowed_host(response.url().host_str()) {
         return Err(failed());
     }
     let code = response.status().as_u16();
     let mut append = false;
     if from > 0 {
-        let content_range = response.headers().get("content-range").and_then(|v| v.to_str().ok());
+        let content_range = response
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok());
         match range_reply(code, content_range, from, asset.size) {
             RangeReply::Append => append = true,
             RangeReply::Restart => {
@@ -997,13 +1187,20 @@ async fn download_once(app: &AppHandle, asset: &Asset, partial: &Path) -> Result
             RangeReply::Failed => return Err(Step::Retry(format!("HTTP {code}"))),
         }
     } else if code != 200 {
-        return Err(if code >= 500 { Step::Retry(format!("HTTP {code}")) } else { failed() });
+        return Err(if code >= 500 {
+            Step::Retry(format!("HTTP {code}"))
+        } else {
+            failed()
+        });
     }
 
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut out = if append {
         hash_into(&mut hash, partial).map_err(|_| failed())?;
-        std::fs::OpenOptions::new().append(true).open(partial).map_err(|_| blocked())?
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(partial)
+            .map_err(|_| blocked())?
     } else {
         std::fs::File::create(partial).map_err(|_| blocked())?
     };
@@ -1030,13 +1227,21 @@ async fn download_once(app: &AppHandle, asset: &Asset, partial: &Path) -> Result
         hash.update(&chunk);
         if last_emit.elapsed() > Duration::from_millis(250) {
             last_emit = std::time::Instant::now();
-            set_phase(app, Phase::Downloading { fraction: got as f64 / asset.size as f64 });
+            set_phase(
+                app,
+                Phase::Downloading {
+                    fraction: got as f64 / asset.size as f64,
+                },
+            );
         }
     }
     out.flush().map_err(|_| failed())?;
     drop(out);
     if got != asset.size {
-        return Err(Step::Retry(format!("ended at {got} of {} bytes", asset.size)));
+        return Err(Step::Retry(format!(
+            "ended at {got} of {} bytes",
+            asset.size
+        )));
     }
     Ok(hex(hash.finish().as_ref()))
 }
@@ -1077,7 +1282,9 @@ pub fn update_shown(kind: String) {
     match kind.as_str() {
         "ask" => s.prefs.asked_at = Some(now()),
         "announce" => {
-            let Some(version) = s.latest.as_ref().map(|r| r.version.clone()) else { return };
+            let Some(version) = s.latest.as_ref().map(|r| r.version.clone()) else {
+                return;
+            };
             s.prefs.snoozed_version = Some(version);
             s.prefs.snoozed_at = Some(now());
         }
@@ -1129,7 +1336,11 @@ pub fn update_install(app: AppHandle) {
 /// "What's new" / "Get it on GitHub": the release's page (only ever a github.com address).
 #[tauri::command]
 pub fn update_open_page() {
-    let page = state().latest.as_ref().map(|r| r.page_url.clone()).filter(|u| allowed_url(u));
+    let page = state()
+        .latest
+        .as_ref()
+        .map(|r| r.page_url.clone())
+        .filter(|u| allowed_url(u));
     crate::platform::open_url(page.as_deref().unwrap_or(RELEASES_PAGE));
 }
 
@@ -1189,10 +1400,29 @@ mod tests {
 
     #[test]
     fn only_this_platforms_numbered_tags_count() {
-        assert_eq!(version_from_tag("windows-v0.5.1", "windows-v").as_deref(), Some("0.5.1"));
-        assert_eq!(version_from_tag("windows-v1.2", "windows-v").as_deref(), Some("1.2"));
-        assert_eq!(version_from_tag("linux-v0.5.0", "linux-v").as_deref(), Some("0.5.0"));
-        for tag in ["windows-latest", "v0.5.1", "linux-v0.5.0", "android-v0.2.0", "windows-v0.5.0-beta", "windows-v", "windows-v1", "windows-v1..2", "windows-v1.2.3.4.5"] {
+        assert_eq!(
+            version_from_tag("windows-v0.5.1", "windows-v").as_deref(),
+            Some("0.5.1")
+        );
+        assert_eq!(
+            version_from_tag("windows-v1.2", "windows-v").as_deref(),
+            Some("1.2")
+        );
+        assert_eq!(
+            version_from_tag("linux-v0.5.0", "linux-v").as_deref(),
+            Some("0.5.0")
+        );
+        for tag in [
+            "windows-latest",
+            "v0.5.1",
+            "linux-v0.5.0",
+            "android-v0.2.0",
+            "windows-v0.5.0-beta",
+            "windows-v",
+            "windows-v1",
+            "windows-v1..2",
+            "windows-v1.2.3.4.5",
+        ] {
             assert_eq!(version_from_tag(tag, "windows-v"), None, "{tag}");
         }
         assert_eq!(version_from_tag("windows-v0.5.0", "linux-v"), None);
@@ -1214,13 +1444,19 @@ mod tests {
         // Not the draft 0.6.0, the prerelease 0.7.0, the Mac's 0.9.0 or the 0.10.0 whose page isn't GitHub's.
         assert_eq!(w.version, "0.5.0");
         assert_eq!(w.tag, "windows-v0.5.0");
-        assert_eq!(w.page_url, "https://github.com/Louis-CFM/coucou/releases/tag/windows-v0.5.0");
+        assert_eq!(
+            w.page_url,
+            "https://github.com/Louis-CFM/coucou/releases/tag/windows-v0.5.0"
+        );
         assert_eq!(w.headline.as_deref(), Some("Flow dictation"));
         assert_eq!(w.assets.len(), 2);
         let l = latest(&fixture(), "linux-v").unwrap();
         assert_eq!(l.version, "0.5.0");
         assert_eq!(l.headline, None);
-        assert_eq!(latest(b"{\"message\":\"API rate limit exceeded\"}", "windows-v"), None);
+        assert_eq!(
+            latest(b"{\"message\":\"API rate limit exceeded\"}", "windows-v"),
+            None
+        );
         assert_eq!(latest(b"not json", "windows-v"), None);
         assert_eq!(latest(b"[]", "windows-v"), None);
     }
@@ -1228,8 +1464,15 @@ mod tests {
     #[test]
     fn the_headline_is_the_first_bold_bullet_of_whats_new() {
         let h = |s: &str| headline(Some(s));
-        assert_eq!(h("Intro\n\n## What's new\n\n- **WhatsApp in one click** *(macOS)* — more\n- second").as_deref(), Some("WhatsApp in one click"));
-        assert_eq!(h("## What’s new\n* Plain *first* item\n").as_deref(), Some("Plain first item"));
+        assert_eq!(
+            h("Intro\n\n## What's new\n\n- **WhatsApp in one click** *(macOS)* — more\n- second")
+                .as_deref(),
+            Some("WhatsApp in one click")
+        );
+        assert_eq!(
+            h("## What’s new\n* Plain *first* item\n").as_deref(),
+            Some("Plain first item")
+        );
         assert_eq!(h("## What's new\n\n## Install\n- **Not this**"), None);
         assert_eq!(h("- **No section**"), None);
         assert_eq!(headline(None), None);
@@ -1241,14 +1484,29 @@ mod tests {
 
     #[test]
     fn only_github_may_serve_the_download() {
-        for host in ["github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "GitHub.com"] {
+        for host in [
+            "github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "GitHub.com",
+        ] {
             assert!(allowed_host(Some(host)), "{host}");
         }
-        for host in ["evil.com", "github.com.evil.com", "githubusercontent.com.evil.com", "notgithub.com", "githubusercontent.com", ""] {
+        for host in [
+            "evil.com",
+            "github.com.evil.com",
+            "githubusercontent.com.evil.com",
+            "notgithub.com",
+            "githubusercontent.com",
+            "",
+        ] {
             assert!(!allowed_host(Some(host)), "{host}");
         }
         assert!(!allowed_host(None));
-        assert!(allowed_url("https://github.com/Louis-CFM/coucou/releases/download/x/y.msi"));
+        assert!(allowed_url(
+            "https://github.com/Louis-CFM/coucou/releases/download/x/y.msi"
+        ));
         assert!(!allowed_url("http://github.com/Louis-CFM/coucou"));
         assert!(!allowed_url("file:///C:/Windows/notepad.exe"));
         assert!(!allowed_url("not a url"));
@@ -1257,37 +1515,106 @@ mod tests {
     #[test]
     fn the_installer_follows_how_this_copy_was_installed() {
         let local = Some(r"C:\Users\Ana\AppData\Local");
-        let pf = vec![r"C:\Program Files".to_string(), r"C:\Program Files (x86)".to_string()];
+        let pf = vec![
+            r"C:\Program Files".to_string(),
+            r"C:\Program Files (x86)".to_string(),
+        ];
         let kind = |exe: &str, uninst: bool| install_kind(exe, uninst, local, &pf);
-        assert_eq!(kind(r"C:\Users\Ana\AppData\Local\Lumen\lumen.exe", true), InstallKind::Setup);
-        assert_eq!(kind(r"c:\users\ana\appdata\local\COUCOU\Coucou.exe", true), InstallKind::Manual);
+        assert_eq!(
+            kind(r"C:\Users\Ana\AppData\Local\Lumen\lumen.exe", true),
+            InstallKind::Setup
+        );
+        assert_eq!(
+            kind(r"c:\users\ana\appdata\local\COUCOU\Coucou.exe", true),
+            InstallKind::Manual
+        );
         // A portable exe copied there: no NSIS uninstaller next to it.
-        assert_eq!(kind(r"C:\Users\Ana\AppData\Local\Lumen\lumen.exe", false), InstallKind::Manual);
-        assert_eq!(kind(r"C:\Program Files\Lumen\lumen.exe", false), InstallKind::Msi);
-        assert_eq!(kind(r"C:\Program Files (x86)\Lumen\lumen.exe", false), InstallKind::Msi);
+        assert_eq!(
+            kind(r"C:\Users\Ana\AppData\Local\Lumen\lumen.exe", false),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            kind(r"C:\Program Files\Lumen\lumen.exe", false),
+            InstallKind::Msi
+        );
+        assert_eq!(
+            kind(r"C:\Program Files (x86)\Lumen\lumen.exe", false),
+            InstallKind::Msi
+        );
         // The portable exe, a build, a folder that only looks alike.
-        assert_eq!(kind(r"C:\Users\Ana\Downloads\coucou.exe", true), InstallKind::Manual);
-        assert_eq!(kind(r"C:\dev\coucou\windows\target\release\coucou.exe", false), InstallKind::Manual);
-        assert_eq!(kind(r"C:\Program Files\Lumen\bin\lumen.exe", false), InstallKind::Manual);
-        assert_eq!(kind(r"C:\Users\Ana\AppData\Local\Coucou\bin\coucou-hook.exe", true), InstallKind::Manual);
+        assert_eq!(
+            kind(r"C:\Users\Ana\Downloads\coucou.exe", true),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            kind(r"C:\dev\coucou\windows\target\release\coucou.exe", false),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            kind(r"C:\Program Files\Lumen\bin\lumen.exe", false),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            kind(
+                r"C:\Users\Ana\AppData\Local\Coucou\bin\coucou-hook.exe",
+                true
+            ),
+            InstallKind::Manual
+        );
         assert_eq!(kind("coucou.exe", true), InstallKind::Manual);
-        assert_eq!(kind(r"C:\Users\Ana\AppData\Local\Coucou\coucou.exe", true), InstallKind::Manual);
-        assert_eq!(kind(r"C:\Program Files\Coucou\coucou.exe", false), InstallKind::Manual);
-        assert_eq!(install_kind(r"C:\Program Files\Coucou\coucou.exe", false, None, &[]), InstallKind::Manual);
-        assert_eq!(install_kind("/opt/Coucou/coucou", false, Some(""), &[String::new()]), InstallKind::Manual);
+        assert_eq!(
+            kind(r"C:\Users\Ana\AppData\Local\Coucou\coucou.exe", true),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            kind(r"C:\Program Files\Coucou\coucou.exe", false),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            install_kind(r"C:\Program Files\Coucou\coucou.exe", false, None, &[]),
+            InstallKind::Manual
+        );
+        assert_eq!(
+            install_kind("/opt/Coucou/coucou", false, Some(""), &[String::new()]),
+            InstallKind::Manual
+        );
     }
 
     #[test]
     fn the_asset_is_the_exact_installer_for_the_kind() {
         let w = latest(&fixture(), "windows-v").unwrap();
-        assert_eq!(asset_name(InstallKind::Setup, "0.5.0").as_deref(), Some("Lumen-Windows-0.5.0-setup.exe"));
-        assert_eq!(asset_name(InstallKind::Msi, "0.5.0").as_deref(), Some("Lumen-Windows-0.5.0.msi"));
-        assert_eq!(pick_asset(&w, InstallKind::Setup), None, "legacy Coucou releases lead to the release page");
-        assert_eq!(pick_asset(&w, InstallKind::Msi), None, "legacy Coucou releases lead to the release page");
+        assert_eq!(
+            asset_name(InstallKind::Setup, "0.5.0").as_deref(),
+            Some("Lumen-Windows-0.5.0-setup.exe")
+        );
+        assert_eq!(
+            asset_name(InstallKind::Msi, "0.5.0").as_deref(),
+            Some("Lumen-Windows-0.5.0.msi")
+        );
+        assert_eq!(
+            pick_asset(&w, InstallKind::Setup),
+            None,
+            "legacy Coucou releases lead to the release page"
+        );
+        assert_eq!(
+            pick_asset(&w, InstallKind::Msi),
+            None,
+            "legacy Coucou releases lead to the release page"
+        );
         let mut lumen = w.clone();
         lumen.assets = vec![
-            Asset { name: "Lumen-Windows-0.5.0-setup.exe".into(), url: w.assets[0].url.clone(), size: 1, digest: None },
-            Asset { name: "Lumen-Windows-0.5.0.msi".into(), url: w.assets[0].url.clone(), size: 1, digest: None },
+            Asset {
+                name: "Lumen-Windows-0.5.0-setup.exe".into(),
+                url: w.assets[0].url.clone(),
+                size: 1,
+                digest: None,
+            },
+            Asset {
+                name: "Lumen-Windows-0.5.0.msi".into(),
+                url: w.assets[0].url.clone(),
+                size: 1,
+                digest: None,
+            },
         ];
         assert!(pick_asset(&lumen, InstallKind::Setup).is_some());
         assert!(pick_asset(&lumen, InstallKind::Msi).is_some());
@@ -1295,8 +1622,18 @@ mod tests {
         // A look-alike name, or one served from elsewhere, is never picked.
         let mut odd = w.clone();
         odd.assets = vec![
-            Asset { name: "Lumen-Windows-setup.exe".into(), url: w.assets[0].url.clone(), size: 1, digest: None },
-            Asset { name: "Lumen-Windows-0.5.0.msi".into(), url: "https://evil.example.com/x.msi".into(), size: 1, digest: None },
+            Asset {
+                name: "Lumen-Windows-setup.exe".into(),
+                url: w.assets[0].url.clone(),
+                size: 1,
+                digest: None,
+            },
+            Asset {
+                name: "Lumen-Windows-0.5.0.msi".into(),
+                url: "https://evil.example.com/x.msi".into(),
+                size: 1,
+                digest: None,
+            },
         ];
         assert_eq!(pick_asset(&odd, InstallKind::Setup), None);
         assert_eq!(pick_asset(&odd, InstallKind::Msi), None);
@@ -1306,7 +1643,10 @@ mod tests {
     fn digests_are_sha256_hex_only() {
         let hex = "e8234a092e8fe1bf6eed0395e6db13052be8fe47413949c2b7fa368467342337";
         assert_eq!(parse_digest(&format!("sha256:{hex}")).as_deref(), Some(hex));
-        assert_eq!(parse_digest(&format!("sha256:{}", hex.to_uppercase())).as_deref(), Some(hex));
+        assert_eq!(
+            parse_digest(&format!("sha256:{}", hex.to_uppercase())).as_deref(),
+            Some(hex)
+        );
         assert_eq!(parse_digest(hex), None);
         assert_eq!(parse_digest(&format!("sha512:{hex}")), None);
         assert_eq!(parse_digest(&format!("sha256:{}", &hex[1..])), None);
@@ -1317,14 +1657,27 @@ mod tests {
     #[test]
     fn installers_run_with_tauris_update_flags() {
         let file = Path::new(r"C:\Temp\lumen-update-1\Lumen-Windows-0.6.0-setup.exe");
-        let (program, args) = installer_command(InstallKind::Setup, file, Some(r"C:\Windows")).unwrap();
+        let (program, args) =
+            installer_command(InstallKind::Setup, file, Some(r"C:\Windows")).unwrap();
         assert_eq!(program, file);
         assert_eq!(args, ["/P", "/UPDATE", "/R"]);
         let msi = Path::new(r"C:\Temp\lumen-update-1\Lumen-Windows-0.6.0.msi");
-        let (program, args) = installer_command(InstallKind::Msi, msi, Some(r"C:\Windows\")).unwrap();
+        let (program, args) =
+            installer_command(InstallKind::Msi, msi, Some(r"C:\Windows\")).unwrap();
         assert_eq!(program, PathBuf::from(r"C:\Windows\System32\msiexec.exe"));
-        assert_eq!(args, ["/i", r"C:\Temp\lumen-update-1\Lumen-Windows-0.6.0.msi", "/passive", "AUTOLAUNCHAPP=True"]);
-        assert_eq!(installer_command(InstallKind::Msi, msi, None).unwrap().0, PathBuf::from("msiexec.exe"));
+        assert_eq!(
+            args,
+            [
+                "/i",
+                r"C:\Temp\lumen-update-1\Lumen-Windows-0.6.0.msi",
+                "/passive",
+                "AUTOLAUNCHAPP=True"
+            ]
+        );
+        assert_eq!(
+            installer_command(InstallKind::Msi, msi, None).unwrap().0,
+            PathBuf::from("msiexec.exe")
+        );
         assert_eq!(installer_command(InstallKind::Manual, file, None), None);
     }
 
@@ -1332,19 +1685,50 @@ mod tests {
     fn rate_limit_is_told_from_down_by_headers_and_body() {
         let now = 1_000_000;
         // No calls left: the reset header says when.
-        assert_eq!(rate_limit_reset(403, Some("0"), Some("1003600"), None, b"{}", now), Some(1_003_600));
-        assert_eq!(rate_limit_reset(429, Some("0"), Some("1002000"), None, b"", now), Some(1_002_000));
+        assert_eq!(
+            rate_limit_reset(403, Some("0"), Some("1003600"), None, b"{}", now),
+            Some(1_003_600)
+        );
+        assert_eq!(
+            rate_limit_reset(429, Some("0"), Some("1002000"), None, b"", now),
+            Some(1_002_000)
+        );
         // The body alone is enough; no reset header: Retry-After, then an hour.
         let body = br#"{"message":"API rate limit exceeded for 1.2.3.4."}"#;
-        assert_eq!(rate_limit_reset(403, None, None, Some("90"), body, now), Some(1_000_090));
-        assert_eq!(rate_limit_reset(403, None, None, None, body, now), Some(now + 3600));
+        assert_eq!(
+            rate_limit_reset(403, None, None, Some("90"), body, now),
+            Some(1_000_090)
+        );
+        assert_eq!(
+            rate_limit_reset(403, None, None, None, body, now),
+            Some(now + 3600)
+        );
         // A reset already in the past is not trusted.
-        assert_eq!(rate_limit_reset(403, Some("0"), Some("999"), None, b"", now), Some(now + 3600));
+        assert_eq!(
+            rate_limit_reset(403, Some("0"), Some("999"), None, b"", now),
+            Some(now + 3600)
+        );
         // A plain 403 (or 5xx, or 200) stays "unreachable".
-        assert_eq!(rate_limit_reset(403, Some("42"), Some("1003600"), None, br#"{"message":"Forbidden"}"#, now), None);
+        assert_eq!(
+            rate_limit_reset(
+                403,
+                Some("42"),
+                Some("1003600"),
+                None,
+                br#"{"message":"Forbidden"}"#,
+                now
+            ),
+            None
+        );
         assert_eq!(rate_limit_reset(403, None, None, None, b"", now), None);
-        assert_eq!(rate_limit_reset(500, Some("0"), None, None, body, now), None);
-        assert_eq!(rate_limit_reset(200, Some("0"), None, None, body, now), None);
+        assert_eq!(
+            rate_limit_reset(500, Some("0"), None, None, body, now),
+            None
+        );
+        assert_eq!(
+            rate_limit_reset(200, Some("0"), None, None, body, now),
+            None
+        );
     }
 
     #[test]
@@ -1385,10 +1769,34 @@ mod tests {
         assert!(should_announce("0.6.0", "0.5.0", None, None, now));
         assert!(!should_announce("0.5.0", "0.5.0", None, None, now));
         assert!(!should_announce("0.4.0", "0.5.0", None, None, now));
-        assert!(!should_announce("0.6.0", "0.5.0", Some("0.6.0"), Some(now - 3600), now));
-        assert!(should_announce("0.6.0", "0.5.0", Some("0.6.0"), Some(now - SNOOZE), now));
-        assert!(should_announce("0.6.1", "0.5.0", Some("0.6.0"), Some(now - 60), now));
-        assert!(should_announce("0.6.0", "0.5.0", Some("0.6.0"), Some(now + 600), now));
+        assert!(!should_announce(
+            "0.6.0",
+            "0.5.0",
+            Some("0.6.0"),
+            Some(now - 3600),
+            now
+        ));
+        assert!(should_announce(
+            "0.6.0",
+            "0.5.0",
+            Some("0.6.0"),
+            Some(now - SNOOZE),
+            now
+        ));
+        assert!(should_announce(
+            "0.6.1",
+            "0.5.0",
+            Some("0.6.0"),
+            Some(now - 60),
+            now
+        ));
+        assert!(should_announce(
+            "0.6.0",
+            "0.5.0",
+            Some("0.6.0"),
+            Some(now + 600),
+            now
+        ));
     }
 
     #[test]
@@ -1398,9 +1806,17 @@ mod tests {
         assert_eq!(p.last_check, None);
         let p: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p, Prefs::default());
-        let round: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs {
-            consent: Some(false), last_check: Some(5), snoozed_version: Some("0.6.0".into()), snoozed_at: Some(6), asked_at: Some(7),
-        }).unwrap()).unwrap();
+        let round: Prefs = serde_json::from_str(
+            &serde_json::to_string(&Prefs {
+                consent: Some(false),
+                last_check: Some(5),
+                snoozed_version: Some("0.6.0".into()),
+                snoozed_at: Some(6),
+                asked_at: Some(7),
+            })
+            .unwrap(),
+        )
+        .unwrap();
         assert_eq!(round.snoozed_version.as_deref(), Some("0.6.0"));
         assert_eq!(round.asked_at, Some(7));
     }
@@ -1415,9 +1831,20 @@ mod tests {
 
     #[test]
     fn content_range_is_read_strictly() {
-        assert_eq!(parse_content_range("bytes 400-999/1000"), Some((400, 999, 1000)));
+        assert_eq!(
+            parse_content_range("bytes 400-999/1000"),
+            Some((400, 999, 1000))
+        );
         assert_eq!(parse_content_range(" bytes 0-0/1 "), Some((0, 0, 1)));
-        for bad in ["", "bytes */1000", "bytes 400-999/*", "bytes 999-400/1000", "bytes 0-1000/1000", "items 0-1/2", "bytes 0-1"] {
+        for bad in [
+            "",
+            "bytes */1000",
+            "bytes 400-999/*",
+            "bytes 999-400/1000",
+            "bytes 0-1000/1000",
+            "items 0-1/2",
+            "bytes 0-1",
+        ] {
             assert_eq!(parse_content_range(bad), None, "{bad}");
         }
     }
@@ -1427,9 +1854,18 @@ mod tests {
         let ok = Some("bytes 400-999/1000");
         assert_eq!(range_reply(206, ok, 400, 1000), RangeReply::Append);
         // Another offset, another size or a short range: not the rest of this file.
-        assert_eq!(range_reply(206, Some("bytes 0-999/1000"), 400, 1000), RangeReply::Restart);
-        assert_eq!(range_reply(206, Some("bytes 400-999/2000"), 400, 1000), RangeReply::Restart);
-        assert_eq!(range_reply(206, Some("bytes 400-700/1000"), 400, 1000), RangeReply::Restart);
+        assert_eq!(
+            range_reply(206, Some("bytes 0-999/1000"), 400, 1000),
+            RangeReply::Restart
+        );
+        assert_eq!(
+            range_reply(206, Some("bytes 400-999/2000"), 400, 1000),
+            RangeReply::Restart
+        );
+        assert_eq!(
+            range_reply(206, Some("bytes 400-700/1000"), 400, 1000),
+            RangeReply::Restart
+        );
         assert_eq!(range_reply(206, None, 400, 1000), RangeReply::Restart);
         // The server ignored Range, or the partial no longer fits: start over.
         assert_eq!(range_reply(200, None, 400, 1000), RangeReply::Restart);
@@ -1458,13 +1894,19 @@ mod tests {
         let file = dir.join("abc.bin");
         std::fs::write(&file, b"abc").unwrap();
         // SHA-256("abc"), from FIPS 180-2.
-        assert_eq!(hash_file(&file).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hash_file(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         // A resumed hash (the partial first, then the rest) is the same as the whole.
         let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
         std::fs::write(&file, b"ab").unwrap();
         hash_into(&mut ctx, &file).unwrap();
         ctx.update(b"c");
-        assert_eq!(hex(ctx.finish().as_ref()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hex(ctx.finish().as_ref()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

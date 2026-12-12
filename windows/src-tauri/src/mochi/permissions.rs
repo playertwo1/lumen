@@ -14,6 +14,7 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
@@ -179,12 +180,6 @@ impl PermissionEngine {
         self
     }
 
-    /// Caminho do arquivo `mochi-permissions.json` gerenciado por este motor.
-    #[allow(dead_code)]
-    pub fn config_path(&self) -> &Path {
-        &self.config_path
-    }
-
     /// Recarrega do disco e retorna o estado atual para exibição/diagnóstico.
     pub fn status(&self) -> PermissionStatus {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -207,6 +202,7 @@ impl PermissionEngine {
     ///
     /// Sempre recarrega e valida o arquivo antes e depois de eventuais prompts para
     /// detectar corrupção ou remoção em tempo de execução sem segurar mutex durante `.await`.
+    #[cfg(test)]
     pub async fn authorize(
         &self,
         tool_id: &str,
@@ -364,6 +360,7 @@ impl PermissionEngine {
     }
 
     /// Concede `"Sempre permitir"` manualmente para uma ferramenta (recusa `RiskLevel::High`).
+    #[cfg(test)]
     pub fn grant_always_allow(&self, tool_id: &str, risk: RiskLevel) -> Result<(), String> {
         if !is_valid_tool_id(tool_id) {
             return Err(format!("identificador de ferramenta inválido: '{tool_id}'"));
@@ -466,10 +463,7 @@ pub fn load_config_from(path: &Path) -> Result<PermissionConfigFile, String> {
             return Err("arquivo de permissões ausente".to_string());
         }
         Err(err) => {
-            return Err(format!(
-                "erro ao ler arquivo de permissões: {}",
-                err.kind()
-            ));
+            return Err(format!("erro ao ler arquivo de permissões: {}", err.kind()));
         }
     };
     let raw = std::str::from_utf8(&bytes)
@@ -632,22 +626,32 @@ mod tests {
     async fn dispensa_do_dono_pula_o_cartao_de_risco_medio_so_para_a_ferramenta_dispensada() {
         let dir = TempDir::new("dispensa");
         write_valid_default(&dir.config());
-        let engine = PermissionEngine::load_from(dir.config()).com_dispensa(|id| id == "agir_na_tela");
+        let engine =
+            PermissionEngine::load_from(dir.config()).com_dispensa(|id| id == "agir_na_tela");
         let requester = StubRequester::new(UserApprovalReply::Deny);
 
         let token = engine
-            .authorize("agir_na_tela", RiskLevel::Medium, "Controlar o app.", &requester)
+            .authorize(
+                "agir_na_tela",
+                RiskLevel::Medium,
+                "Controlar o app.",
+                &requester,
+            )
             .await
             .expect("a ferramenta dispensada executa direto");
         assert_eq!(token.decision(), PermissionDecision::SemAprovacao);
         assert_eq!(requester.call_count(), 0, "nenhum cartão foi criado");
 
         // Outra ferramenta de risco médio continua pedindo o clique.
-        let e = engine.authorize("outra_media", RiskLevel::Medium, "x", &requester).await;
+        let e = engine
+            .authorize("outra_media", RiskLevel::Medium, "x", &requester)
+            .await;
         assert!(e.is_err());
         assert_eq!(requester.call_count(), 1);
         // E o risco alto nunca é dispensado.
-        let e = engine.authorize("agir_na_tela", RiskLevel::High, "x", &requester).await;
+        let e = engine
+            .authorize("agir_na_tela", RiskLevel::High, "x", &requester)
+            .await;
         assert!(e.is_err());
         assert_eq!(requester.call_count(), 2);
     }
@@ -658,7 +662,10 @@ mod tests {
         std::fs::write(dir.config(), b"{ nao e json").unwrap();
         let engine = PermissionEngine::load_from(dir.config()).com_dispensa(|_| true);
         let requester = StubRequester::new(UserApprovalReply::AllowOnce);
-        assert!(engine.authorize("agir_na_tela", RiskLevel::Medium, "x", &requester).await.is_err());
+        assert!(engine
+            .authorize("agir_na_tela", RiskLevel::Medium, "x", &requester)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -671,7 +678,12 @@ mod tests {
         // 1ª chamada com AllowOnce: executa 1x e não persiste.
         let once_req = StubRequester::new(UserApprovalReply::AllowOnce);
         let t1 = engine
-            .authorize("med_tool", RiskLevel::Medium, "Ajustar nota local.", &once_req)
+            .authorize(
+                "med_tool",
+                RiskLevel::Medium,
+                "Ajustar nota local.",
+                &once_req,
+            )
             .await
             .expect("AllowOnce deve autorizar");
         assert_eq!(t1.decision(), PermissionDecision::AllowedOnce);
@@ -690,7 +702,12 @@ mod tests {
         // 2ª chamada ainda precisa pedir clique.
         let always_req = StubRequester::new(UserApprovalReply::AllowAlways);
         let t2 = engine
-            .authorize("med_tool", RiskLevel::Medium, "Ajustar nota local.", &always_req)
+            .authorize(
+                "med_tool",
+                RiskLevel::Medium,
+                "Ajustar nota local.",
+                &always_req,
+            )
             .await
             .expect("AllowAlways deve autorizar e persistir");
         assert_eq!(t2.decision(), PermissionDecision::AllowedAlways);
@@ -985,7 +1002,8 @@ mod tests {
 
     #[test]
     fn parse_config_handles_bom_and_rejects_duplicates_and_unknown_fields() {
-        let ok = parse_config("\u{FEFF}  {\"version\":1,\"alwaysAllow\":[\"a_1\",\"b-2\"]} ").unwrap();
+        let ok =
+            parse_config("\u{FEFF}  {\"version\":1,\"alwaysAllow\":[\"a_1\",\"b-2\"]} ").unwrap();
         assert_eq!(ok.version, 1);
         assert_eq!(ok.always_allow, vec!["a_1".to_string(), "b-2".to_string()]);
 

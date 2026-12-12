@@ -37,7 +37,10 @@ test("a sleeping Mochi breathes and sends z's, unless motion is reduced", () => 
 test("a body animation lands on its last pose at once", () => {
   setReducedMotion(true);
   const e = new BotEngine();
-  e.anim("oy", [[-0.3, 140, (p) => p], [0, 380, (p) => p]]);
+  e.anim("oy", [
+    [-0.3, 140, (p) => p],
+    [0, 380, (p) => p],
+  ]);
   run(e, 0.1);
   assert.equal(e.oy, 0, "no hop");
   assert.equal(e.busy, false);

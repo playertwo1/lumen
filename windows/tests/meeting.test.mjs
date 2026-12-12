@@ -22,15 +22,30 @@ test("an idle Mochi listens along during a recording, a waiting card still wins"
 
 test("quiet lets only the approval and the question sounds through", () => {
   const played = [];
-  const buffers = new Map([["work", 1], ["approval", 1], ["question", 1], ["finish", 1]]);
+  const buffers = new Map([
+    ["work", 1],
+    ["approval", 1],
+    ["question", 1],
+    ["finish", 1],
+  ]);
   Sound.buffers = buffers;
-  Sound.ctx = { state: "running", createBufferSource() { played.push("x"); throw new Error("stop"); } };
+  Sound.ctx = {
+    state: "running",
+    createBufferSource() {
+      played.push("x");
+      throw new Error("stop");
+    },
+  };
   Sound.master = {};
   Sound.enabled = true;
   Sound.quiet = true;
   const tries = (name) => {
     played.length = 0;
-    try { Sound.play(name); } catch { /* reached the source: it would have sounded */ }
+    try {
+      Sound.play(name);
+    } catch {
+      /* reached the source: it would have sounded */
+    }
     return played.length > 0;
   };
   assert.equal(tries("work"), false);

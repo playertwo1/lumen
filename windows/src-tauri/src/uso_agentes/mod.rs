@@ -85,7 +85,8 @@ pub fn build_live_tokens_snapshot(uso: &UsoAgentes) -> TokensSnapshot {
 
 /// A cota que o app já leu, ou `None` se o estado ainda não existe.
 pub fn live_tokens(app: &AppHandle) -> Option<TokensSnapshot> {
-    app.try_state::<Arc<UsoAgentes>>().map(|uso| build_live_tokens_snapshot(&uso))
+    app.try_state::<Arc<UsoAgentes>>()
+        .map(|uso| build_live_tokens_snapshot(&uso))
 }
 
 pub fn note_claude_statusline(app: &AppHandle, rate_limits: &serde_json::Value) {
@@ -105,7 +106,9 @@ pub fn note_claude_plan_usage(
     if five_hour.is_none() && seven_day.is_none() {
         return;
     }
-    let Some(uso) = app.try_state::<Arc<UsoAgentes>>() else { return };
+    let Some(uso) = app.try_state::<Arc<UsoAgentes>>() else {
+        return;
+    };
     uso.claude_quota
         .lock()
         .unwrap()
@@ -124,17 +127,27 @@ pub(crate) fn note_agent_hook_with(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
     if !agent.eq_ignore_ascii_case("antigravity") {
-        return AgentHookOutcome { duplicate_or_stale: false };
+        return AgentHookOutcome {
+            duplicate_or_stale: false,
+        };
     }
     let Some(out) = uso.and_then(|u| u.antigravity.apply_hook(payload, event, now_ms)) else {
-        return AgentHookOutcome { duplicate_or_stale: false };
+        return AgentHookOutcome {
+            duplicate_or_stale: false,
+        };
     };
-    AgentHookOutcome { duplicate_or_stale: out.duplicate_or_stale }
+    AgentHookOutcome {
+        duplicate_or_stale: out.duplicate_or_stale,
+    }
 }
 
 /// Para o Antigravity, sinaliza `duplicate_or_stale` para reentregas ou eventos de rodadas antigas;
 /// os demais agentes seguem inalterados.
-pub fn note_agent_hook(app: &AppHandle, payload: &serde_json::Value, event: &str) -> AgentHookOutcome {
+pub fn note_agent_hook(
+    app: &AppHandle,
+    payload: &serde_json::Value,
+    event: &str,
+) -> AgentHookOutcome {
     let uso = app.try_state::<Arc<UsoAgentes>>();
     note_agent_hook_with(
         uso.as_deref().map(Arc::as_ref),

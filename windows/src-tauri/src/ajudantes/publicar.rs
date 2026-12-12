@@ -74,7 +74,9 @@ pub trait Gh {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Desfecho {
-    Confirmado { link: String },
+    Confirmado {
+        link: String,
+    },
     /// O GitHub não publicou (ou nada saiu daqui): o limite do dia é devolvido.
     Falhou(String),
     /// Pode ter sido publicado; sem link e sem nova tentativa automática.
@@ -96,11 +98,20 @@ fn normalizar(s: &str) -> String {
 fn confere(lido: &Value, repo: &str, numero: u64, id: u64, enviado: &str) -> bool {
     lido["id"].as_u64() == Some(id)
         && lido["body"].as_str().map(normalizar).as_deref() == Some(normalizar(enviado).as_str())
-        && lido["issue_url"].as_str().is_some_and(|u| u.to_ascii_lowercase().ends_with(&format!("/repos/{}/issues/{numero}", repo.to_ascii_lowercase())))
+        && lido["issue_url"].as_str().is_some_and(|u| {
+            u.to_ascii_lowercase().ends_with(&format!(
+                "/repos/{}/issues/{numero}",
+                repo.to_ascii_lowercase()
+            ))
+        })
 }
 
 fn link(repo: &str, numero: u64, acao: Acao, id: u64) -> String {
-    let tipo = if acao == Acao::ComentarPr { "pull" } else { "issues" };
+    let tipo = if acao == Acao::ComentarPr {
+        "pull"
+    } else {
+        "issues"
+    };
     format!("https://github.com/{repo}/{tipo}/{numero}#issuecomment-{id}")
 }
 
@@ -111,11 +122,19 @@ pub async fn comentar<G: Gh>(g: &G, e: &Entrada<'_>) -> Desfecho {
         Err(_) => return Desfecho::Falhou("Repositório inválido; nada foi publicado.".into()),
     };
     if !e.acao.e_comentario() {
-        return Desfecho::Falhou("Só comentários são publicados por aqui; nada foi publicado.".into());
+        return Desfecho::Falhou(
+            "Só comentários são publicados por aqui; nada foi publicado.".into(),
+        );
     }
     let corpo = com_assinatura(e.corpo);
-    if e.numero == 0 || e.corpo.trim().is_empty() || corpo.chars().count() > MAX_COMENTARIO || corpo.contains('\0') {
-        return Desfecho::Falhou("O texto ou o alvo do comentário não é válido; nada foi publicado.".into());
+    if e.numero == 0
+        || e.corpo.trim().is_empty()
+        || corpo.chars().count() > MAX_COMENTARIO
+        || corpo.contains('\0')
+    {
+        return Desfecho::Falhou(
+            "O texto ou o alvo do comentário não é válido; nada foi publicado.".into(),
+        );
     }
     if let Err(m) = g.ativo() {
         return Desfecho::Falhou(m);
@@ -142,7 +161,9 @@ pub async fn comentar<G: Gh>(g: &G, e: &Entrada<'_>) -> Desfecho {
 static RESERVA: Mutex<()> = Mutex::new(());
 
 fn guarda() -> std::sync::MutexGuard<'static, ()> {
-    RESERVA.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    RESERVA
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub enum Reserva {
@@ -161,7 +182,11 @@ pub fn reservar(dir: &Path, autonomo: bool, acao: Acao, repo: &str, dia: &str) -
         Decisao::Rascunho(m) => Reserva::Espera(m),
         Decisao::PublicarSozinho => {
             c.contar(repo, dia);
-            if c.salvar_em(dir).is_err() { Reserva::Disco } else { Reserva::Reservado }
+            if c.salvar_em(dir).is_err() {
+                Reserva::Disco
+            } else {
+                Reserva::Reservado
+            }
         }
     }
 }
@@ -177,7 +202,9 @@ pub fn liberar(dir: &Path, repo: &str, dia: &str) {
 // ── Cartão e aviso ───────────────────────────────────────────────────────────
 
 fn com_fila<R>(fila: &Mutex<Fila>, f: impl FnOnce(&mut Fila) -> R) -> R {
-    f(&mut fila.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    f(&mut fila
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 fn resultado(d: &Desfecho) -> &'static str {
@@ -191,14 +218,22 @@ fn resultado(d: &Desfecho) -> &'static str {
 /// Fecha o cartão com o recibo, registra e avisa o dono. O registro leva só o hash do repositório.
 fn encerrar<G: Gh>(g: &G, fila: &Mutex<Fila>, id: &str, alvo: &Alvo, d: &Desfecho, agora_ms: u64) {
     let (estado, mensagem, ligacao) = match d {
-        Desfecho::Confirmado { link } => (CardState::Confirmed, "Publicado e conferido no GitHub.".to_string(), Some(link.clone())),
+        Desfecho::Confirmado { link } => (
+            CardState::Confirmed,
+            "Publicado e conferido no GitHub.".to_string(),
+            Some(link.clone()),
+        ),
         Desfecho::Falhou(m) => (CardState::Failed, m.clone(), None),
         Desfecho::Indeterminado(m) => (CardState::Indeterminate, m.clone(), None),
     };
     com_fila(fila, |f| {
         let _ = f.concluir(id, estado, &mensagem, ligacao, agora_ms);
     });
-    g.registrar(&format!("ajudantes: publicação {} {}", resultado(d), hash_id("repo", &alvo.repo.to_ascii_lowercase())));
+    g.registrar(&format!(
+        "ajudantes: publicação {} {}",
+        resultado(d),
+        hash_id("repo", &alvo.repo.to_ascii_lowercase())
+    ));
     match d {
         Desfecho::Confirmado { link } => g.avisar(&format!("O assistente publicou um comentário em {}#{}: {link}", alvo.repo, alvo.numero)),
         Desfecho::Indeterminado(_) => g.avisar(&format!("Não consegui confirmar um comentário em {}#{}. Confira no GitHub antes de publicar de novo.", alvo.repo, alvo.numero)),
@@ -207,9 +242,23 @@ fn encerrar<G: Gh>(g: &G, fila: &Mutex<Fila>, id: &str, alvo: &Alvo, d: &Desfech
 }
 
 /// O dono clicou em "Publicar" no cartão. O clique não gasta o limite do Autônomo (é decisão do dono).
-pub async fn por_clique<G: Gh>(g: &G, fila: &Mutex<Fila>, id: &str, agora_ms: u64) -> Result<Desfecho, &'static str> {
+pub async fn por_clique<G: Gh>(
+    g: &G,
+    fila: &Mutex<Fila>,
+    id: &str,
+    agora_ms: u64,
+) -> Result<Desfecho, &'static str> {
     let alvo = com_fila(fila, |f| f.iniciar_publicacao(id, agora_ms))?;
-    let d = comentar(g, &Entrada { repo: &alvo.repo, numero: alvo.numero, acao: alvo.acao, corpo: &alvo.corpo }).await;
+    let d = comentar(
+        g,
+        &Entrada {
+            repo: &alvo.repo,
+            numero: alvo.numero,
+            acao: alvo.acao,
+            corpo: &alvo.corpo,
+        },
+    )
+    .await;
     encerrar(g, fila, id, &alvo, &d, agora_ms);
     Ok(d)
 }
@@ -229,8 +278,19 @@ pub enum Automatico {
 
 /// O Autônomo, num cartão novo: se o repositório liga o Autônomo, o texto terminou e o limite do dia
 /// deixa, publica sozinho. Qualquer outra coisa deixa o cartão esperando o clique.
-pub async fn automatico<G: Gh>(g: &G, fila: &Mutex<Fila>, dir: &Path, autonomo: bool, dia: &str, id: &str, agora_ms: u64) -> Automatico {
-    let Some(cartao) = com_fila(fila, |f| f.lista(agora_ms).into_iter().find(|c| c.id == id)) else { return Automatico::JaDecidido };
+pub async fn automatico<G: Gh>(
+    g: &G,
+    fila: &Mutex<Fila>,
+    dir: &Path,
+    autonomo: bool,
+    dia: &str,
+    id: &str,
+    agora_ms: u64,
+) -> Automatico {
+    let Some(cartao) = com_fila(fila, |f| f.lista(agora_ms).into_iter().find(|c| c.id == id))
+    else {
+        return Automatico::JaDecidido;
+    };
     if cartao.estado != CardState::Awaiting {
         return Automatico::JaDecidido;
     }
@@ -254,7 +314,16 @@ pub async fn automatico<G: Gh>(g: &G, fila: &Mutex<Fila>, dir: &Path, autonomo: 
             return Automatico::JaDecidido;
         }
     };
-    let d = comentar(g, &Entrada { repo: &alvo.repo, numero: alvo.numero, acao: alvo.acao, corpo: &alvo.corpo }).await;
+    let d = comentar(
+        g,
+        &Entrada {
+            repo: &alvo.repo,
+            numero: alvo.numero,
+            acao: alvo.acao,
+            corpo: &alvo.corpo,
+        },
+    )
+    .await;
     if matches!(d, Desfecho::Falhou(_)) {
         liberar(dir, &alvo.repo, dia);
     }
@@ -279,16 +348,33 @@ impl Live {
 
 impl Gh for Live {
     async fn postar(&self, repo: &str, numero: u64, corpo: &str) -> Postagem {
-        let Some((dono, nome)) = repo.split_once('/') else { return Postagem::Recusado(0) };
-        let url = crate::github_drafts::api_url(&["repos", dono, nome, "issues", &numero.to_string(), "comments"]);
+        let Some((dono, nome)) = repo.split_once('/') else {
+            return Postagem::Recusado(0);
+        };
+        let url = crate::github_drafts::api_url(&[
+            "repos",
+            dono,
+            nome,
+            "issues",
+            &numero.to_string(),
+            "comments",
+        ]);
         // Um POST só. Tempo esgotado nunca repete uma escrita remota.
-        let res = crate::github_drafts::auth(self.http.post(url), &self.token).json(&json!({ "body": corpo })).send().await;
-        let Ok(res) = res else { return Postagem::Incerto };
+        let res = crate::github_drafts::auth(self.http.post(url), &self.token)
+            .json(&json!({ "body": corpo }))
+            .send()
+            .await;
+        let Ok(res) = res else {
+            return Postagem::Incerto;
+        };
         if !res.status().is_success() {
             return Postagem::Recusado(res.status().as_u16());
         }
         let id = match crate::net::read_capped(res, 200_000).await {
-            Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["id"].as_u64()).filter(|i| *i > 0),
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| v["id"].as_u64())
+                .filter(|i| *i > 0),
             Err(_) => None,
         };
         Postagem::Criado(id)
@@ -296,8 +382,18 @@ impl Gh for Live {
 
     async fn ler(&self, repo: &str, id: u64) -> Result<Value, String> {
         let (dono, nome) = repo.split_once('/').ok_or("Repositório inválido.")?;
-        let url = crate::github_drafts::api_url(&["repos", dono, nome, "issues", "comments", &id.to_string()]);
-        let res = crate::github_drafts::auth(self.http.get(url), &self.token).send().await.map_err(|_| "Não foi possível consultar o GitHub.")?;
+        let url = crate::github_drafts::api_url(&[
+            "repos",
+            dono,
+            nome,
+            "issues",
+            "comments",
+            &id.to_string(),
+        ]);
+        let res = crate::github_drafts::auth(self.http.get(url), &self.token)
+            .send()
+            .await
+            .map_err(|_| "Não foi possível consultar o GitHub.")?;
         crate::github_drafts::read(res, 400_000).await
     }
 
@@ -341,7 +437,8 @@ mod tests {
 
     impl Fake {
         fn novo(nome: &str) -> Fake {
-            let dir = std::env::temp_dir().join(format!("lumen-j12-pub-{nome}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("lumen-j12-pub-{nome}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             Fake {
                 dir,
@@ -365,8 +462,12 @@ mod tests {
 
     impl Gh for Fake {
         async fn postar(&self, repo: &str, numero: u64, corpo: &str) -> Postagem {
-            self.contador_no_post.borrow_mut().push(Contador::carregar_de(&self.dir).hoje(repo, DIA));
-            self.posts.borrow_mut().push((repo.into(), numero, corpo.into()));
+            self.contador_no_post
+                .borrow_mut()
+                .push(Contador::carregar_de(&self.dir).hoje(repo, DIA));
+            self.posts
+                .borrow_mut()
+                .push((repo.into(), numero, corpo.into()));
             self.resposta.borrow().clone()
         }
         async fn ler(&self, repo: &str, id: u64) -> Result<Value, String> {
@@ -377,10 +478,16 @@ mod tests {
             // Por padrão o GitHub devolve exatamente o último comentário enviado.
             let (r, n, corpo) = self.posts.borrow().last().cloned().unwrap();
             assert_eq!(r, repo);
-            Ok(json!({"id": id, "body": corpo, "issue_url": format!("https://api.github.com/repos/{r}/issues/{n}")}))
+            Ok(
+                json!({"id": id, "body": corpo, "issue_url": format!("https://api.github.com/repos/{r}/issues/{n}")}),
+            )
         }
         fn ativo(&self) -> Result<(), String> {
-            if self.pausado { Err("pausa".into()) } else { Ok(()) }
+            if self.pausado {
+                Err("pausa".into())
+            } else {
+                Ok(())
+            }
         }
         fn avisar(&self, texto: &str) {
             self.avisos.borrow_mut().push(texto.into());
@@ -392,12 +499,24 @@ mod tests {
 
     fn fila_com(ajudante: Ajudante, numero: u64, terminou: bool) -> (Mutex<Fila>, String) {
         let mut f = Fila::default();
-        let id = f.propor(ajudante, "dono/repo", numero, "título sintético", "Texto sintético da revisão.", terminou, "claude", 0);
+        let id = f.propor(
+            ajudante,
+            "dono/repo",
+            numero,
+            "título sintético",
+            "Texto sintético da revisão.",
+            terminou,
+            "claude",
+            0,
+        );
         (Mutex::new(f), id)
     }
 
     fn estado(fila: &Mutex<Fila>, id: &str) -> crate::ajudantes::fila::Proposta {
-        com_fila(fila, |f| f.lista(1)).into_iter().find(|c| c.id == id).unwrap()
+        com_fila(fila, |f| f.lista(1))
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
     }
 
     #[test]
@@ -413,18 +532,34 @@ mod tests {
         let g = Fake::novo("clique");
         let (fila, id) = fila_com(Ajudante::Revisor, 7, true);
         let d = por_clique(&g, &fila, &id, 1).await.unwrap();
-        assert_eq!(d, Desfecho::Confirmado { link: "https://github.com/dono/repo/pull/7#issuecomment-99".into() });
+        assert_eq!(
+            d,
+            Desfecho::Confirmado {
+                link: "https://github.com/dono/repo/pull/7#issuecomment-99".into()
+            }
+        );
         let posts = g.posts.borrow();
         assert_eq!(posts.len(), 1, "um POST só");
         assert_eq!((posts[0].0.as_str(), posts[0].1), ("dono/repo", 7));
-        assert!(posts[0].2.starts_with("Texto sintético da revisão.") && posts[0].2.ends_with(&format!("_{ASSINATURA}_")), "{}", posts[0].2);
+        assert!(
+            posts[0].2.starts_with("Texto sintético da revisão.")
+                && posts[0].2.ends_with(&format!("_{ASSINATURA}_")),
+            "{}",
+            posts[0].2
+        );
         assert_eq!(*g.gets.borrow(), vec![99], "leu de volta");
         let c = estado(&fila, &id);
         assert_eq!(c.estado, CardState::Confirmed);
         let r = c.recibo.unwrap();
-        assert!(r.publicado && r.link.as_deref() == Some("https://github.com/dono/repo/pull/7#issuecomment-99"));
+        assert!(
+            r.publicado
+                && r.link.as_deref() == Some("https://github.com/dono/repo/pull/7#issuecomment-99")
+        );
         assert_eq!(g.avisos.borrow().len(), 1);
-        assert!(g.avisos.borrow()[0].contains("dono/repo#7") && g.avisos.borrow()[0].contains("issuecomment-99"));
+        assert!(
+            g.avisos.borrow()[0].contains("dono/repo#7")
+                && g.avisos.borrow()[0].contains("issuecomment-99")
+        );
         // O clique não gasta o limite do Autônomo.
         assert_eq!(Contador::carregar_de(&g.dir).hoje("dono/repo", DIA), 0);
     }
@@ -434,16 +569,27 @@ mod tests {
         let g = Fake::novo("issue");
         let (fila, id) = fila_com(Ajudante::Triagem, 12, true);
         let d = por_clique(&g, &fila, &id, 1).await.unwrap();
-        assert_eq!(d, Desfecho::Confirmado { link: "https://github.com/dono/repo/issues/12#issuecomment-99".into() });
+        assert_eq!(
+            d,
+            Desfecho::Confirmado {
+                link: "https://github.com/dono/repo/issues/12#issuecomment-99".into()
+            }
+        );
     }
 
     #[tokio::test]
     async fn sem_a_leitura_de_volta_nao_ha_recibo_nem_novo_post() {
         for leitura in [
             Some(Err("sem rede".to_string())),
-            Some(Ok(json!({"id": 98, "body": "x", "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}))),
-            Some(Ok(json!({"id": 99, "body": "outro texto", "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}))),
-            Some(Ok(json!({"id": 99, "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}))),
+            Some(Ok(
+                json!({"id": 98, "body": "x", "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}),
+            )),
+            Some(Ok(
+                json!({"id": 99, "body": "outro texto", "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}),
+            )),
+            Some(Ok(
+                json!({"id": 99, "issue_url": "https://api.github.com/repos/dono/repo/issues/7"}),
+            )),
         ] {
             let g = Fake::novo("leitura");
             *g.leitura.borrow_mut() = leitura.clone();
@@ -459,8 +605,13 @@ mod tests {
         // Comentário de outra PR com o mesmo id e o mesmo texto também não confere.
         let g = Fake::novo("outra-pr");
         let (fila, id) = fila_com(Ajudante::Revisor, 7, true);
-        *g.leitura.borrow_mut() = Some(Ok(json!({"id": 99, "body": "x", "issue_url": "https://api.github.com/repos/dono/repo/issues/8"})));
-        assert!(matches!(por_clique(&g, &fila, &id, 1).await.unwrap(), Desfecho::Indeterminado(_)));
+        *g.leitura.borrow_mut() = Some(Ok(
+            json!({"id": 99, "body": "x", "issue_url": "https://api.github.com/repos/dono/repo/issues/8"}),
+        ));
+        assert!(matches!(
+            por_clique(&g, &fila, &id, 1).await.unwrap(),
+            Desfecho::Indeterminado(_)
+        ));
     }
 
     #[tokio::test]
@@ -506,7 +657,12 @@ mod tests {
         let (fila, id) = fila_com(Ajudante::ConsertaCi, 0, true);
         assert!(por_clique(&g, &fila, &id, 1).await.is_err());
         assert!(g.posts.borrow().is_empty());
-        let e = Entrada { repo: "dono/repo", numero: 1, acao: Acao::PrRascunho, corpo: "x" };
+        let e = Entrada {
+            repo: "dono/repo",
+            numero: 1,
+            acao: Acao::PrRascunho,
+            corpo: "x",
+        };
         assert!(matches!(comentar(&g, &e).await, Desfecho::Falhou(_)));
         assert!(g.posts.borrow().is_empty());
     }
@@ -527,20 +683,31 @@ mod tests {
         let g = Fake::novo("autonomo");
         let (fila, id) = fila_com(Ajudante::Revisor, 7, true);
         let r = automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await;
-        assert!(matches!(r, Automatico::Publicou(Desfecho::Confirmado { .. })), "{r:?}");
-        assert_eq!(*g.contador_no_post.borrow(), vec![1], "o arquivo já dizia 1 quando o POST saiu");
+        assert!(
+            matches!(r, Automatico::Publicou(Desfecho::Confirmado { .. })),
+            "{r:?}"
+        );
+        assert_eq!(
+            *g.contador_no_post.borrow(),
+            vec![1],
+            "o arquivo já dizia 1 quando o POST saiu"
+        );
         assert_eq!(Contador::carregar_de(&g.dir).hoje("dono/repo", DIA), 1);
         assert_eq!(estado(&fila, &id).estado, CardState::Confirmed);
         assert_eq!(g.avisos.borrow().len(), 1);
     }
 
     #[tokio::test]
-    async fn o_decimo_primeiro_comentario_do_dia_vira_cartao_com_clique_e_o_contador_sobrevive_a_reiniciar() {
+    async fn o_decimo_primeiro_comentario_do_dia_vira_cartao_com_clique_e_o_contador_sobrevive_a_reiniciar(
+    ) {
         let g = Fake::novo("limite");
         for n in 1..=10u64 {
             let (fila, id) = fila_com(Ajudante::Revisor, n, true);
             let r = automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await;
-            assert!(matches!(r, Automatico::Publicou(Desfecho::Confirmado { .. })), "{n}");
+            assert!(
+                matches!(r, Automatico::Publicou(Desfecho::Confirmado { .. })),
+                "{n}"
+            );
         }
         assert_eq!(g.posts.borrow().len(), 10);
         // "Reiniciar": nada em memória; só o arquivo sabe dos 10.
@@ -568,17 +735,31 @@ mod tests {
         *g.resposta.borrow_mut() = Postagem::Incerto;
         let (fila, id) = fila_com(Ajudante::Revisor, 8, true);
         automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await;
-        assert_eq!(Contador::carregar_de(&g.dir).hoje("dono/repo", DIA), 1, "pode ter saído: continua contado");
-        assert_eq!(g.avisos.borrow().len(), 1, "o dono é avisado do indeterminado");
+        assert_eq!(
+            Contador::carregar_de(&g.dir).hoje("dono/repo", DIA),
+            1,
+            "pode ter saído: continua contado"
+        );
+        assert_eq!(
+            g.avisos.borrow().len(),
+            1,
+            "o dono é avisado do indeterminado"
+        );
     }
 
     #[tokio::test]
     async fn texto_parcial_e_pr_em_rascunho_nunca_saem_sozinhos() {
         let g = Fake::novo("parcial");
         let (fila, id) = fila_com(Ajudante::Revisor, 7, false);
-        assert_eq!(automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await, Automatico::NaoTerminou);
+        assert_eq!(
+            automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await,
+            Automatico::NaoTerminou
+        );
         let (fila, id) = fila_com(Ajudante::ConsertaCi, 0, true);
-        assert_eq!(automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await, Automatico::Espera(Motivo::ExigeClique));
+        assert_eq!(
+            automatico(&g, &fila, &g.dir, true, DIA, &id, 1).await,
+            Automatico::Espera(Motivo::ExigeClique)
+        );
         assert!(g.posts.borrow().is_empty());
         assert_eq!(Contador::carregar_de(&g.dir).hoje("dono/repo", DIA), 0);
     }
@@ -588,7 +769,10 @@ mod tests {
         let g = Fake::novo("decidido");
         let (fila, id) = fila_com(Ajudante::Revisor, 7, true);
         com_fila(&fila, |f| f.descartar(&id, 1)).unwrap();
-        assert_eq!(automatico(&g, &fila, &g.dir, true, DIA, &id, 2).await, Automatico::JaDecidido);
+        assert_eq!(
+            automatico(&g, &fila, &g.dir, true, DIA, &id, 2).await,
+            Automatico::JaDecidido
+        );
         assert!(g.posts.borrow().is_empty());
         assert_eq!(Contador::carregar_de(&g.dir).hoje("dono/repo", DIA), 0);
     }
@@ -601,13 +785,22 @@ mod tests {
         let logs = g.logs.borrow();
         assert_eq!(logs.len(), 1);
         for l in logs.iter() {
-            assert!(!l.contains("Texto sintético") && !l.contains("dono/repo") && !l.contains("github_pat_"), "{l}");
+            assert!(
+                !l.contains("Texto sintético")
+                    && !l.contains("dono/repo")
+                    && !l.contains("github_pat_"),
+                "{l}"
+            );
         }
     }
 
     #[test]
     fn nenhuma_das_acoes_proibidas_existe_neste_codigo() {
-        let codigo = include_str!("publicar.rs").split("#[cfg(test)]").next().unwrap().to_ascii_lowercase();
+        let codigo = include_str!("publicar.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_ascii_lowercase();
         let proibidos = [
             ["mer", "ge"].concat(),
             ["ap", "prove"].concat(),
@@ -623,7 +816,10 @@ mod tests {
             ["\"", "event\""].concat(),
         ];
         for termo in &proibidos {
-            assert!(!codigo.contains(termo.as_str()), "o código de publicação cita {termo:?}");
+            assert!(
+                !codigo.contains(termo.as_str()),
+                "o código de publicação cita {termo:?}"
+            );
         }
         // Só há dois pedidos ao GitHub: o POST do comentário e o GET que o lê de volta.
         assert_eq!(codigo.matches(".post(").count(), 1);

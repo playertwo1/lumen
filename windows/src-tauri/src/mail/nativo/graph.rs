@@ -63,7 +63,9 @@ fn url_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -90,7 +92,9 @@ impl Recorte {
     fn expressao(&self) -> Option<String> {
         match self {
             Recorte::Tudo => None,
-            Recorte::NaoLidas => Some(format!("receivedDateTime ge {DATA_MINIMA_FILTRO} and isRead eq false")),
+            Recorte::NaoLidas => Some(format!(
+                "receivedDateTime ge {DATA_MINIMA_FILTRO} and isRead eq false"
+            )),
             Recorte::Sinalizadas => Some(format!(
                 "receivedDateTime ge {DATA_MINIMA_FILTRO} and flag/flagStatus eq 'flagged'"
             )),
@@ -114,14 +118,25 @@ pub fn listar_entrada(limite: usize, busca: &str, recorte: &Recorte) -> Chamada 
     let top = limite.clamp(1, 100);
     let busca = busca.trim().replace('"', " ");
     let caminho = if busca.is_empty() {
-        let filtro = recorte.expressao().map(|e| format!("&$filter={}", url_escape(&e))).unwrap_or_default();
+        let filtro = recorte
+            .expressao()
+            .map(|e| format!("&$filter={}", url_escape(&e)))
+            .unwrap_or_default();
         format!("/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}{filtro}&$orderby=receivedDateTime%20desc")
     } else {
         // `$search` não aceita `$orderby` nem `$filter`: a ordem por data e o recorte ficam
         // com o Lumen, depois da resposta.
-        format!("/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}&$search=%22{}%22", url_escape(&busca))
+        format!(
+            "/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}&$search=%22{}%22",
+            url_escape(&busca)
+        )
     };
-    Chamada { metodo: Method::GET, caminho, corpo: None, texto_puro: false }
+    Chamada {
+        metodo: Method::GET,
+        caminho,
+        corpo: None,
+        texto_puro: false,
+    }
 }
 
 pub fn contagem_entrada() -> Chamada {
@@ -134,28 +149,51 @@ pub fn contagem_entrada() -> Chamada {
 }
 
 pub fn eu() -> Chamada {
-    Chamada { metodo: Method::GET, caminho: "/me?$select=displayName,mail,userPrincipalName".into(), corpo: None, texto_puro: false }
+    Chamada {
+        metodo: Method::GET,
+        caminho: "/me?$select=displayName,mail,userPrincipalName".into(),
+        corpo: None,
+        texto_puro: false,
+    }
 }
 
 pub fn ler(id: &str) -> Chamada {
     Chamada {
         metodo: Method::GET,
-        caminho: format!("/me/messages/{}?$select=body,hasAttachments,webLink", seg(id)),
+        caminho: format!(
+            "/me/messages/{}?$select=body,hasAttachments,webLink",
+            seg(id)
+        ),
         corpo: None,
         texto_puro: true,
     }
 }
 
 pub fn anexos(id: &str) -> Chamada {
-    Chamada { metodo: Method::GET, caminho: format!("/me/messages/{}/attachments?$select=name", seg(id)), corpo: None, texto_puro: false }
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!("/me/messages/{}/attachments?$select=name", seg(id)),
+        corpo: None,
+        texto_puro: false,
+    }
 }
 
 pub fn link(id: &str) -> Chamada {
-    Chamada { metodo: Method::GET, caminho: format!("/me/messages/{}?$select=webLink", seg(id)), corpo: None, texto_puro: false }
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!("/me/messages/{}?$select=webLink", seg(id)),
+        corpo: None,
+        texto_puro: false,
+    }
 }
 
 pub fn marcar_lida(id: &str, lida: bool) -> Chamada {
-    Chamada { metodo: Method::PATCH, caminho: format!("/me/messages/{}", seg(id)), corpo: Some(json!({ "isRead": lida })), texto_puro: false }
+    Chamada {
+        metodo: Method::PATCH,
+        caminho: format!("/me/messages/{}", seg(id)),
+        corpo: Some(json!({ "isRead": lida })),
+        texto_puro: false,
+    }
 }
 
 pub fn sinalizar(id: &str, on: bool) -> Chamada {
@@ -226,13 +264,18 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!("Chamada bloqueada pelo Lumen: {} {caminho}", c.metodo))
+        Err(format!(
+            "Chamada bloqueada pelo Lumen: {} {caminho}",
+            c.metodo
+        ))
     }
 }
 
 /// Um PATCH só muda lida/não lida e a sinalização.
 fn patch_seguro(corpo: &Value) -> bool {
-    corpo.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "isRead" || k == "flag"))
+    corpo
+        .as_object()
+        .is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "isRead" || k == "flag"))
 }
 
 // ── Leitura das respostas ─────────────────────────────────────────────────────
@@ -240,49 +283,92 @@ fn patch_seguro(corpo: &Value) -> bool {
 pub fn mensagens(v: &Value, conta_id: &str, email: &str, offset_min: i64) -> Vec<Message> {
     v.get("value")
         .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(|m| mensagem(m, conta_id, email, offset_min)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| mensagem(m, conta_id, email, offset_min))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn mensagem(m: &Value, conta_id: &str, email: &str, offset_min: i64) -> Option<Message> {
-    let id = m.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let id = m
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
     let from = m.pointer("/from/emailAddress");
-    let quando = m.get("receivedDateTime").and_then(Value::as_str).unwrap_or("");
+    let quando = m
+        .get("receivedDateTime")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let date = super::iso_para_ms(quando).unwrap_or(0);
     Some(Message {
         entry_id: super::id_composto(super::Provedor::Outlook, conta_id, id),
         store_id: super::STORE.to_string(),
         account: email.to_string(),
-        sender_name: from.and_then(|f| f.get("name")).and_then(Value::as_str).unwrap_or("").to_string(),
-        address: from.and_then(|f| f.get("address")).and_then(Value::as_str).unwrap_or("").to_string(),
-        subject: m.get("subject").and_then(Value::as_str).unwrap_or("").to_string(),
+        sender_name: from
+            .and_then(|f| f.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        address: from
+            .and_then(|f| f.get("address"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        subject: m
+            .get("subject")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         date,
         unread: !m.get("isRead").and_then(Value::as_bool).unwrap_or(true),
-        flagged: m.pointer("/flag/flagStatus").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("flagged")),
+        flagged: m
+            .pointer("/flag/flagStatus")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("flagged")),
         local: super::hora_local(date, offset_min),
     })
 }
 
 pub fn nao_lidas(v: &Value) -> i64 {
-    v.get("unreadItemCount").and_then(Value::as_i64).unwrap_or(-1)
+    v.get("unreadItemCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
 }
 
 pub fn detalhe(corpo: &Value, anexos: &Value, max_chars: usize) -> DetailData {
-    let texto = corpo.pointer("/body/content").and_then(Value::as_str).unwrap_or("");
+    let texto = corpo
+        .pointer("/body/content")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let text = texto.chars().take(max_chars.max(1)).collect();
     let attachments = anexos
         .get("value")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| x.get("name").and_then(Value::as_str)).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
-    DetailData { text, attachments, warnings: Vec::new() }
+    DetailData {
+        text,
+        attachments,
+        warnings: Vec::new(),
+    }
 }
 
 pub fn email_de(v: &Value) -> Option<String> {
     v.get("mail")
         .and_then(Value::as_str)
         .filter(|s| s.contains('@'))
-        .or_else(|| v.get("userPrincipalName").and_then(Value::as_str).filter(|s| s.contains('@')))
+        .or_else(|| {
+            v.get("userPrincipalName")
+                .and_then(Value::as_str)
+                .filter(|s| s.contains('@'))
+        })
         .map(str::to_string)
 }
 
@@ -290,24 +376,37 @@ pub fn email_de(v: &Value) -> Option<String> {
 
 pub async fn executar(token: &str, c: &Chamada) -> Result<Value, String> {
     chamada_permitida(c)?;
-    let url = Url::parse(&format!("{GRAPH}{}", c.caminho)).map_err(|_| "Endereço da Microsoft Graph inválido.".to_string())?;
+    let url = Url::parse(&format!("{GRAPH}{}", c.caminho))
+        .map_err(|_| "Endereço da Microsoft Graph inválido.".to_string())?;
     let http = net::client(&url, TIMEOUT)?;
     let mut prefer = "IdType=\"ImmutableId\"".to_string();
     if c.texto_puro {
         prefer.push_str(", outlook.body-content-type=\"text\"");
     }
-    let mut req = http.request(c.metodo.clone(), url).bearer_auth(token).header("Prefer", prefer);
+    let mut req = http
+        .request(c.metodo.clone(), url)
+        .bearer_auth(token)
+        .header("Prefer", prefer);
     if let Some(corpo) = &c.corpo {
         req = req.json(corpo);
     }
-    let resp = req.send().await.map_err(|e| format!("Sem resposta da Microsoft: {e}"))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Sem resposta da Microsoft: {e}"))?;
     let status = resp.status();
     let body = net::read_capped(resp, MAX_RESPOSTA).await?;
     if status.as_u16() == 401 {
-        return Err("A Microsoft recusou o acesso. Conecte a conta de novo em E-mail → Contas conectadas.".into());
+        return Err(
+            "A Microsoft recusou o acesso. Conecte a conta de novo em E-mail → Contas conectadas."
+                .into(),
+        );
     }
     if !status.is_success() {
-        return Err(format!("Microsoft Graph ({status}): {}", net::error_detail(&body)));
+        return Err(format!(
+            "Microsoft Graph ({status}): {}",
+            net::error_detail(&body)
+        ));
     }
     if body.is_empty() {
         return Ok(Value::Null);
@@ -323,7 +422,9 @@ mod tests {
     fn lista_pede_so_os_campos_e_ordem_por_data() {
         let c = listar_entrada(500, "", &Recorte::Tudo);
         assert_eq!(c.metodo, Method::GET);
-        assert!(c.caminho.starts_with("/me/mailFolders/inbox/messages?$top=100&"));
+        assert!(c
+            .caminho
+            .starts_with("/me/mailFolders/inbox/messages?$top=100&"));
         assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
         assert!(chamada_permitida(&c).is_ok());
     }
@@ -331,7 +432,9 @@ mod tests {
     /// Lê de volta o `$filter` da URL montada, como a Graph vai ler.
     fn filtro_da_url(c: &Chamada) -> Option<String> {
         let url = Url::parse(&format!("{GRAPH}{}", c.caminho)).expect("url");
-        url.query_pairs().find(|(k, _)| k == "$filter").map(|(_, v)| v.into_owned())
+        url.query_pairs()
+            .find(|(k, _)| k == "$filter")
+            .map(|(_, v)| v.into_owned())
     }
 
     #[test]
@@ -351,8 +454,15 @@ mod tests {
         assert!(chamada_permitida(&sinalizadas).is_ok());
 
         // 2026-12-12T02:15:25Z: "hoje" começa à meia-noite UTC.
-        let hoje = listar_entrada(100, "", &Recorte::DesdeHoje(desde_utc(meia_noite_utc(1_797_041_725_000))));
-        assert_eq!(filtro_da_url(&hoje).as_deref(), Some("receivedDateTime ge 2026-12-12T00:00:00Z"));
+        let hoje = listar_entrada(
+            100,
+            "",
+            &Recorte::DesdeHoje(desde_utc(meia_noite_utc(1_797_041_725_000))),
+        );
+        assert_eq!(
+            filtro_da_url(&hoje).as_deref(),
+            Some("receivedDateTime ge 2026-12-12T00:00:00Z")
+        );
         assert!(chamada_permitida(&hoje).is_ok());
 
         let tudo = listar_entrada(100, "", &Recorte::Tudo);
@@ -371,7 +481,10 @@ mod tests {
         for recorte in &recortes {
             let c = listar_entrada(100, "", recorte);
             let filtro = filtro_da_url(&c).expect("recorte com filtro");
-            assert!(filtro.starts_with("receivedDateTime "), "{recorte:?}: {filtro}");
+            assert!(
+                filtro.starts_with("receivedDateTime "),
+                "{recorte:?}: {filtro}"
+            );
             assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
         }
     }
@@ -408,13 +521,38 @@ mod tests {
 
     #[test]
     fn trava_recusa_envio_e_apagar_de_vez() {
-        for caminho in ["/me/sendMail", "/me/messages/abc/send", "/me/messages/abc/reply", "/me/messages/abc/replyAll", "/me/messages/abc/forward", "/me/messages/abc/createForward"] {
-            let c = Chamada { metodo: Method::POST, caminho: caminho.into(), corpo: Some(json!({})), texto_puro: false };
-            assert!(chamada_permitida(&c).is_err(), "{caminho} deveria ser recusado");
+        for caminho in [
+            "/me/sendMail",
+            "/me/messages/abc/send",
+            "/me/messages/abc/reply",
+            "/me/messages/abc/replyAll",
+            "/me/messages/abc/forward",
+            "/me/messages/abc/createForward",
+        ] {
+            let c = Chamada {
+                metodo: Method::POST,
+                caminho: caminho.into(),
+                corpo: Some(json!({})),
+                texto_puro: false,
+            };
+            assert!(
+                chamada_permitida(&c).is_err(),
+                "{caminho} deveria ser recusado"
+            );
         }
-        let apagar = Chamada { metodo: Method::DELETE, caminho: "/me/messages/abc".into(), corpo: None, texto_puro: false };
+        let apagar = Chamada {
+            metodo: Method::DELETE,
+            caminho: "/me/messages/abc".into(),
+            corpo: None,
+            texto_puro: false,
+        };
         assert!(chamada_permitida(&apagar).is_err());
-        let regras = Chamada { metodo: Method::GET, caminho: "/me/mailFolders/inbox/messageRules".into(), corpo: None, texto_puro: false };
+        let regras = Chamada {
+            metodo: Method::GET,
+            caminho: "/me/mailFolders/inbox/messageRules".into(),
+            corpo: None,
+            texto_puro: false,
+        };
         assert!(chamada_permitida(&regras).is_err());
     }
 
@@ -422,7 +560,12 @@ mod tests {
     fn patch_so_muda_lida_e_sinal() {
         assert!(chamada_permitida(&marcar_lida("a", true)).is_ok());
         assert!(chamada_permitida(&sinalizar("a", false)).is_ok());
-        let outro = Chamada { metodo: Method::PATCH, caminho: "/me/messages/a".into(), corpo: Some(json!({ "toRecipients": [] })), texto_puro: false };
+        let outro = Chamada {
+            metodo: Method::PATCH,
+            caminho: "/me/messages/a".into(),
+            corpo: Some(json!({ "toRecipients": [] })),
+            texto_puro: false,
+        };
         assert!(chamada_permitida(&outro).is_err());
     }
 
@@ -433,7 +576,13 @@ mod tests {
         assert!(chamada_permitida(&r).is_ok());
         let n = rascunho_novo("ana@sintetico.test; bia@sintetico.test", "Assunto", "Texto");
         assert_eq!(n.caminho, "/me/messages");
-        assert_eq!(n.corpo.as_ref().unwrap()["toRecipients"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            n.corpo.as_ref().unwrap()["toRecipients"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert!(chamada_permitida(&n).is_ok());
     }
 
@@ -460,10 +609,17 @@ mod tests {
 
     #[test]
     fn detalhe_e_email() {
-        let d = detalhe(&json!({ "body": { "content": "olá mundo" } }), &json!({ "value": [{ "name": "a.pdf" }] }), 3);
+        let d = detalhe(
+            &json!({ "body": { "content": "olá mundo" } }),
+            &json!({ "value": [{ "name": "a.pdf" }] }),
+            3,
+        );
         assert_eq!(d.text, "olá");
         assert_eq!(d.attachments, vec!["a.pdf"]);
-        assert_eq!(email_de(&json!({ "mail": null, "userPrincipalName": "eu@sintetico.test" })).as_deref(), Some("eu@sintetico.test"));
+        assert_eq!(
+            email_de(&json!({ "mail": null, "userPrincipalName": "eu@sintetico.test" })).as_deref(),
+            Some("eu@sintetico.test")
+        );
         assert_eq!(nao_lidas(&json!({ "unreadItemCount": 4 })), 4);
     }
 }

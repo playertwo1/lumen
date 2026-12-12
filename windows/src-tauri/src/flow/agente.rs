@@ -116,7 +116,7 @@ mod real {
 
     use tauri::{AppHandle, Emitter};
 
-    use super::super::{take_is_full, begin, os, pill, Listening};
+    use super::super::{begin, os, pill, take_is_full, Listening};
     use super::{aviso_desligado, conflita, decidir, Acao, Destino, Segurar, CODES, TOQUE};
     use crate::computer_use::autorizacao;
     use crate::speech;
@@ -146,11 +146,19 @@ mod real {
             match os::listen_agent(&codes, tx.clone()) {
                 Ok(listener) => {
                     let app2 = app.clone();
-                    std::thread::Builder::new().name("lumen-agente-voz".into()).spawn(move || run(app2, rx)).ok();
-                    *ativo = Some(Rodando { tx, _listener: listener });
+                    std::thread::Builder::new()
+                        .name("lumen-agente-voz".into())
+                        .spawn(move || run(app2, rx))
+                        .ok();
+                    *ativo = Some(Rodando {
+                        tx,
+                        _listener: listener,
+                    });
                     crate::log::line("agente: Shift direito ligado");
                 }
-                Err(err) => crate::log::line(format!("agente: a tecla não pode ser vigiada: {err}")),
+                Err(err) => {
+                    crate::log::line(format!("agente: a tecla não pode ser vigiada: {err}"))
+                }
             }
         } else if !quer {
             if let Some(r) = ativo.take() {
@@ -161,7 +169,9 @@ mod real {
     }
 
     fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>) {
-        let Some(flow) = super::super::get(&app) else { return };
+        let Some(flow) = super::super::get(&app) else {
+            return;
+        };
         let mut seg = Segurar::default();
         let mut ouvindo: Option<Listening> = None;
         loop {
@@ -234,11 +244,22 @@ mod real {
         let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
         if !cfg.ligado {
             pill::update(app, |s| s.phase = "idle".into());
-            pill::announce(app, "lock", "#F7B32B", aviso_desligado(), Some(("Abrir o Controle do PC".into(), "openComputador")), 10);
+            pill::announce(
+                app,
+                "lock",
+                "#F7B32B",
+                aviso_desligado(),
+                Some(("Abrir o Controle do PC".into(), "openComputador")),
+                10,
+            );
             return;
         }
         if amostras.len() < 16_000 / 4 || pico < 0.004 {
-            let por_que = if pico < 0.004 { "Não ouvi nada. Confira o microfone escolhido em Configurações." } else { "Segure o Shift direito um pouco mais enquanto fala." };
+            let por_que = if pico < 0.004 {
+                "Não ouvi nada. Confira o microfone escolhido em Configurações."
+            } else {
+                "Segure o Shift direito um pouco mais enquanto fala."
+            };
             pill::announce(app, "mic", "#F7B32B", por_que.into(), None, 6);
             pill::update(app, |s| s.phase = "idle".into());
             return;
@@ -248,18 +269,37 @@ mod real {
         std::thread::Builder::new()
             .name("lumen-agente-pedido".into())
             .spawn(move || {
-                let falado = speech::transcribe_profile(profile, &amostras).map(|t| t.text).unwrap_or_default();
+                let falado = speech::transcribe_profile(profile, &amostras)
+                    .map(|t| t.text)
+                    .unwrap_or_default();
                 pill::update(&app, |s| s.phase = "idle".into());
                 match decidir(&cfg, &falado) {
                     Destino::Desligado => {
-                        pill::announce(&app, "lock", "#F7B32B", aviso_desligado(), Some(("Abrir o Controle do PC".into(), "openComputador")), 10);
+                        pill::announce(
+                            &app,
+                            "lock",
+                            "#F7B32B",
+                            aviso_desligado(),
+                            Some(("Abrir o Controle do PC".into(), "openComputador")),
+                            10,
+                        );
                     }
                     Destino::Vazio => {
-                        pill::announce(&app, "mic", "#F7B32B", "Não entendi nada. Fale mais perto do microfone.".into(), None, 6);
+                        pill::announce(
+                            &app,
+                            "mic",
+                            "#F7B32B",
+                            "Não entendi nada. Fale mais perto do microfone.".into(),
+                            None,
+                            6,
+                        );
                     }
                     Destino::Enviar(mensagem) => {
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
-                        crate::log::line(format!("agente: pedido de voz com {} caracteres", mensagem.chars().count()));
+                        crate::log::line(format!(
+                            "agente: pedido de voz com {} caracteres",
+                            mensagem.chars().count()
+                        ));
                         let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
                         let texto: String = resposta.text.chars().take(240).collect();
                         if !texto.trim().is_empty() {
@@ -279,14 +319,21 @@ mod tests {
     use crate::flow::logic::{Combo, ComboEdge};
 
     fn ligado() -> Config {
-        Config { ligado: true, ..Default::default() }
+        Config {
+            ligado: true,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn segurar_comeca_ao_descer_e_termina_ao_soltar() {
         let mut s = Segurar::default();
         assert_eq!(s.evento(KeyEvent::Down), Acao::Comecar);
-        assert_eq!(s.evento(KeyEvent::Down), Acao::Nada, "a repetição da tecla não recomeça");
+        assert_eq!(
+            s.evento(KeyEvent::Down),
+            Acao::Nada,
+            "a repetição da tecla não recomeça"
+        );
         assert_eq!(s.evento(KeyEvent::Up), Acao::Terminar);
         assert_eq!(s.evento(KeyEvent::Up), Acao::Nada);
     }
@@ -297,10 +344,18 @@ mod tests {
             let mut s = Segurar::default();
             s.evento(KeyEvent::Down);
             assert_eq!(s.evento(e), Acao::Cancelar);
-            assert_eq!(s.evento(KeyEvent::Up), Acao::Nada, "soltar depois do cancelamento não manda nada");
+            assert_eq!(
+                s.evento(KeyEvent::Up),
+                Acao::Nada,
+                "soltar depois do cancelamento não manda nada"
+            );
         }
         let mut s = Segurar::default();
-        assert_eq!(s.evento(KeyEvent::Other), Acao::Nada, "sem gravação não há o que cancelar");
+        assert_eq!(
+            s.evento(KeyEvent::Other),
+            Acao::Nada,
+            "sem gravação não há o que cancelar"
+        );
     }
 
     #[test]
@@ -318,8 +373,14 @@ mod tests {
         assert!(conflita(FlowKey::RightShift, &[]));
         assert!(!conflita(FlowKey::LeftShift, &[]));
         assert!(!conflita(FlowKey::RightCtrl, &[]));
-        assert!(conflita(FlowKey::Custom, &["ShiftRight".into(), "KeyF".into()]));
-        assert!(!conflita(FlowKey::Custom, &["ShiftLeft".into(), "KeyF".into()]));
+        assert!(conflita(
+            FlowKey::Custom,
+            &["ShiftRight".into(), "KeyF".into()]
+        ));
+        assert!(!conflita(
+            FlowKey::Custom,
+            &["ShiftLeft".into(), "KeyF".into()]
+        ));
     }
 
     #[cfg(windows)]
@@ -328,25 +389,46 @@ mod tests {
         use crate::flow::os::code_vk;
         let vk_direito = code_vk("ShiftRight").unwrap();
         let vk_esquerdo = code_vk("ShiftLeft").unwrap();
-        assert_eq!((vk_direito, vk_esquerdo), (0xA1, 0xA0), "VK_RSHIFT e VK_LSHIFT");
+        assert_eq!(
+            (vk_direito, vk_esquerdo),
+            (0xA1, 0xA0),
+            "VK_RSHIFT e VK_LSHIFT"
+        );
         // O gancho do agente vigia só o VK_RSHIFT: o esquerdo não está entre as suas teclas.
         let vigiadas: Vec<u32> = CODES.iter().filter_map(|c| code_vk(c)).collect();
         assert!(vigiadas.contains(&vk_direito) && !vigiadas.contains(&vk_esquerdo));
         let mut combo = Combo::new(vigiadas.len());
         let indice = |vk: u32| vigiadas.iter().position(|&k| k == vk);
-        assert_eq!(indice(vk_esquerdo), None, "o Shift esquerdo fica fora do combo do agente (e segue sendo ditado)");
-        assert_eq!(combo.key(indice(vk_direito).unwrap(), true), ComboEdge::Down);
-        assert_eq!(combo.key(indice(vk_direito).unwrap(), true), ComboEdge::Repeat);
+        assert_eq!(
+            indice(vk_esquerdo),
+            None,
+            "o Shift esquerdo fica fora do combo do agente (e segue sendo ditado)"
+        );
+        assert_eq!(
+            combo.key(indice(vk_direito).unwrap(), true),
+            ComboEdge::Down
+        );
+        assert_eq!(
+            combo.key(indice(vk_direito).unwrap(), true),
+            ComboEdge::Repeat
+        );
         assert_eq!(combo.key(indice(vk_direito).unwrap(), false), ComboEdge::Up);
         // E o contrário: o ditado no Shift esquerdo ignora o direito.
-        let ditado: Vec<u32> = FlowKey::LeftShift.codes(&[]).iter().filter_map(|c| code_vk(c)).collect();
+        let ditado: Vec<u32> = FlowKey::LeftShift
+            .codes(&[])
+            .iter()
+            .filter_map(|c| code_vk(c))
+            .collect();
         assert_eq!(ditado, vec![vk_esquerdo]);
         assert!(!ditado.contains(&vk_direito));
     }
 
     #[test]
     fn desligado_avisa_e_nao_manda_nada() {
-        assert_eq!(decidir(&Config::default(), "abre o bloco de notas"), Destino::Desligado);
+        assert_eq!(
+            decidir(&Config::default(), "abre o bloco de notas"),
+            Destino::Desligado
+        );
         assert!(aviso_desligado().contains("Controle do PC"));
     }
 
@@ -357,25 +439,42 @@ mod tests {
 
     #[test]
     fn a_tarefa_vai_ao_chat_com_o_destino_certo() {
-        let Destino::Enviar(m) = decidir(&ligado(), "  abre   o bloco de notas ") else { panic!() };
+        let Destino::Enviar(m) = decidir(&ligado(), "  abre   o bloco de notas ") else {
+            panic!()
+        };
         assert!(m.starts_with("No PC: abre o bloco de notas"), "{m}");
         assert!(m.contains("ler_tela") && m.contains("agir_na_tela") && m.contains("lista"));
-        let todos = Config { ligado: true, todos_apps: true, aprovacao: Aprovacao::Nunca, ..Default::default() };
-        let Destino::Enviar(m) = decidir(&todos, "abre o bloco de notas") else { panic!() };
-        assert!(m.starts_with("Em qualquer app do PC: abre o bloco de notas"), "{m}");
+        let todos = Config {
+            ligado: true,
+            todos_apps: true,
+            aprovacao: Aprovacao::Nunca,
+            ..Default::default()
+        };
+        let Destino::Enviar(m) = decidir(&todos, "abre o bloco de notas") else {
+            panic!()
+        };
+        assert!(
+            m.starts_with("Em qualquer app do PC: abre o bloco de notas"),
+            "{m}"
+        );
         assert!(m.contains("Firefox"));
     }
 
     #[test]
     fn o_pedido_falado_tem_teto() {
         let longo = "a ".repeat(2000);
-        let Destino::Enviar(m) = decidir(&ligado(), &longo) else { panic!() };
+        let Destino::Enviar(m) = decidir(&ligado(), &longo) else {
+            panic!()
+        };
         assert!(m.chars().count() < MAX_PEDIDO + 200);
     }
 
     #[test]
     fn nada_cola_texto_em_lugar_nenhum() {
-        let src = include_str!("agente.rs").split("#[cfg(test)]").next().unwrap();
+        let src = include_str!("agente.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         for proibido in ["paste::", "send_paste", "deliver(", "clipboard"] {
             assert!(!src.contains(proibido), "{proibido}");
         }

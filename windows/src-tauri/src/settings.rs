@@ -372,7 +372,10 @@ fn load_from(path: &Path) -> Settings {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == ErrorKind::NotFound => return Settings::default(),
         Err(err) => {
-            note(format!("can't read {}: {err} — using the defaults", path.display()));
+            note(format!(
+                "can't read {}: {err} — using the defaults",
+                path.display()
+            ));
             protect(path);
             return Settings::default();
         }
@@ -385,7 +388,10 @@ fn load_from(path: &Path) -> Settings {
                 copy.display()
             )),
             Err(err) => {
-                note(format!("{} is not usable and could not be copied: {err}", path.display()));
+                note(format!(
+                    "{} is not usable and could not be copied: {err}",
+                    path.display()
+                ));
                 protect(path);
             }
         }
@@ -411,14 +417,21 @@ fn keep_what_was_not_loaded(path: &Path) -> std::io::Result<()> {
     match std::fs::read(path) {
         Ok(bytes) => {
             let copy = set_aside(path, "unread", &bytes)?;
-            note(format!("{} was never loaded — kept as {}", path.display(), copy.display()));
+            note(format!(
+                "{} was never loaded — kept as {}",
+                path.display(),
+                copy.display()
+            ));
         }
         // Gone since: nothing is left to protect.
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => {
             return Err(std::io::Error::new(
                 err.kind(),
-                format!("{} still can't be read, so it is left as it is: {err}", path.display()),
+                format!(
+                    "{} still can't be read, so it is left as it is: {err}",
+                    path.display()
+                ),
             ));
         }
     }
@@ -449,7 +462,11 @@ fn same_copy(path: &Path, kind: &str, bytes: &[u8]) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-        .filter(|entry| entry.metadata().is_ok_and(|m| m.len() == bytes.len() as u64))
+        .filter(|entry| {
+            entry
+                .metadata()
+                .is_ok_and(|m| m.len() == bytes.len() as u64)
+        })
         .map(|entry| entry.path())
         .find(|copy| std::fs::read(copy).is_ok_and(|held| held == bytes))
 }
@@ -472,7 +489,11 @@ fn set_aside_as(
             0 => path.with_file_name(&base),
             n => path.with_file_name(format!("{base}-{n}")),
         };
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
             Ok(mut file) => {
                 let written = write(&mut file, bytes);
                 drop(file);
@@ -485,7 +506,10 @@ fn set_aside_as(
             Err(err) => return Err(err),
         }
     }
-    Err(std::io::Error::new(ErrorKind::AlreadyExists, format!("too many copies named {base}")))
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        format!("too many copies named {base}"),
+    ))
 }
 
 /// Writes `bytes` to `file` and waits until they are on the disk.
@@ -616,8 +640,8 @@ mod tests {
 
     /// A fresh directory of our own, and the settings.json it will hold.
     fn scratch(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir()
-            .join(format!("coucou-settings-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("coucou-settings-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
@@ -680,8 +704,16 @@ mod tests {
 
     #[test]
     fn the_chat_location_is_kept_and_a_file_without_it_has_none() {
-        assert_eq!(parse(CUSTOM.as_bytes()).unwrap().chat_location, "Cidade Exemplo, EX");
-        assert_eq!(parse(&custom_with("chatLocation", None)).unwrap().chat_location, "");
+        assert_eq!(
+            parse(CUSTOM.as_bytes()).unwrap().chat_location,
+            "Cidade Exemplo, EX"
+        );
+        assert_eq!(
+            parse(&custom_with("chatLocation", None))
+                .unwrap()
+                .chat_location,
+            ""
+        );
     }
 
     #[test]
@@ -703,7 +735,11 @@ mod tests {
     #[test]
     fn pc_reactions_are_on_by_default_and_for_old_settings() {
         assert!(Settings::default().mochi_reacts_to_pc);
-        assert!(parse(&custom_with("mochiReactsToPc", None)).unwrap().mochi_reacts_to_pc);
+        assert!(
+            parse(&custom_with("mochiReactsToPc", None))
+                .unwrap()
+                .mochi_reacts_to_pc
+        );
     }
 
     #[test]
@@ -714,11 +750,19 @@ mod tests {
         let loaded = parse(&custom_with("phoneLink", None)).unwrap();
         assert!(!loaded.phone_link);
         assert_eq!(loaded.mochi_outfit, "witchHat");
-        assert!(parse(&custom_with("phoneLink", Some(serde_json::json!(true)))).unwrap().phone_link);
+        assert!(
+            parse(&custom_with("phoneLink", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_link
+        );
 
         // A value of the wrong type does not switch it on either, and costs nothing else.
         let (dir, file) = scratch("phone-link");
-        std::fs::write(&file, custom_with("phoneLink", Some(serde_json::json!("yes")))).unwrap();
+        std::fs::write(
+            &file,
+            custom_with("phoneLink", Some(serde_json::json!("yes"))),
+        )
+        .unwrap();
         let odd = load_from(&file);
         assert!(!odd.phone_link);
         assert_eq!(odd.mochi_outfit, "witchHat");
@@ -733,13 +777,25 @@ mod tests {
         assert!(d.phone_chat_models.is_empty());
         let loaded = parse(&custom_with("phoneChat", None)).unwrap();
         assert!(!loaded.phone_chat);
-        assert!(parse(&custom_with("phoneChat", Some(serde_json::json!(true)))).unwrap().phone_chat);
+        assert!(
+            parse(&custom_with("phoneChat", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_chat
+        );
         let odd = parse(&custom_with("phoneChat", Some(serde_json::json!("yes")))).unwrap();
         assert!(!odd.phone_chat, "a wrong type does not switch it on");
         assert_eq!(odd.mochi_outfit, "witchHat");
-        let models = parse(&custom_with("phoneChatModels", Some(serde_json::json!(["openai/gpt-x"])))).unwrap();
+        let models = parse(&custom_with(
+            "phoneChatModels",
+            Some(serde_json::json!(["openai/gpt-x"])),
+        ))
+        .unwrap();
         assert_eq!(models.phone_chat_models, vec!["openai/gpt-x".to_string()]);
-        let bad = parse(&custom_with("phoneChatModels", Some(serde_json::json!("openai/gpt-x")))).unwrap();
+        let bad = parse(&custom_with(
+            "phoneChatModels",
+            Some(serde_json::json!("openai/gpt-x")),
+        ))
+        .unwrap();
         assert!(bad.phone_chat_models.is_empty());
     }
 
@@ -747,9 +803,22 @@ mod tests {
     fn a_file_from_before_phone_answers_keeps_it_off() {
         // Answering for the agent from the phone is never on by default; an older file is not consent.
         assert!(!Settings::default().phone_answers);
-        assert!(!parse(&custom_with("phoneAnswers", None)).unwrap().phone_answers);
-        assert!(parse(&custom_with("phoneAnswers", Some(serde_json::json!(true)))).unwrap().phone_answers);
-        assert!(!parse(&custom_with("phoneAnswers", Some(serde_json::json!("yes")))).unwrap().phone_answers, "a wrong type does not switch it on");
+        assert!(
+            !parse(&custom_with("phoneAnswers", None))
+                .unwrap()
+                .phone_answers
+        );
+        assert!(
+            parse(&custom_with("phoneAnswers", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_answers
+        );
+        assert!(
+            !parse(&custom_with("phoneAnswers", Some(serde_json::json!("yes"))))
+                .unwrap()
+                .phone_answers,
+            "a wrong type does not switch it on"
+        );
     }
 
     #[test]
@@ -757,16 +826,34 @@ mod tests {
         // Showing what an agent changed on the phone is never on by default; an older file is not consent.
         assert!(!Settings::default().phone_diffs);
         assert!(!parse(&custom_with("phoneDiffs", None)).unwrap().phone_diffs);
-        assert!(parse(&custom_with("phoneDiffs", Some(serde_json::json!(true)))).unwrap().phone_diffs);
-        assert!(!parse(&custom_with("phoneDiffs", Some(serde_json::json!("yes")))).unwrap().phone_diffs, "a wrong type does not switch it on");
+        assert!(
+            parse(&custom_with("phoneDiffs", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_diffs
+        );
+        assert!(
+            !parse(&custom_with("phoneDiffs", Some(serde_json::json!("yes"))))
+                .unwrap()
+                .phone_diffs,
+            "a wrong type does not switch it on"
+        );
     }
 
     #[test]
     fn a_file_from_before_phone_usage_keeps_it_off() {
         assert!(!Settings::default().phone_usage);
         assert!(!parse(&custom_with("phoneUsage", None)).unwrap().phone_usage);
-        assert!(parse(&custom_with("phoneUsage", Some(serde_json::json!(true)))).unwrap().phone_usage);
-        assert!(!parse(&custom_with("phoneUsage", Some(serde_json::json!("yes")))).unwrap().phone_usage, "a wrong type does not switch it on");
+        assert!(
+            parse(&custom_with("phoneUsage", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_usage
+        );
+        assert!(
+            !parse(&custom_with("phoneUsage", Some(serde_json::json!("yes"))))
+                .unwrap()
+                .phone_usage,
+            "a wrong type does not switch it on"
+        );
     }
 
     #[test]
@@ -774,8 +861,17 @@ mod tests {
         // Sending last week's numbers to the phone is never on by default; an older file is not consent.
         assert!(!Settings::default().phone_recap);
         assert!(!parse(&custom_with("phoneRecap", None)).unwrap().phone_recap);
-        assert!(parse(&custom_with("phoneRecap", Some(serde_json::json!(true)))).unwrap().phone_recap);
-        assert!(!parse(&custom_with("phoneRecap", Some(serde_json::json!("yes")))).unwrap().phone_recap, "a wrong type does not switch it on");
+        assert!(
+            parse(&custom_with("phoneRecap", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_recap
+        );
+        assert!(
+            !parse(&custom_with("phoneRecap", Some(serde_json::json!("yes"))))
+                .unwrap()
+                .phone_recap,
+            "a wrong type does not switch it on"
+        );
     }
 
     #[test]
@@ -784,26 +880,68 @@ mod tests {
         assert!(Settings::default().phone_relay_url.is_empty());
         let old = parse(&custom_with("phoneRelay", None)).unwrap();
         assert!(!old.phone_relay);
-        assert!(parse(&custom_with("phoneRelay", Some(serde_json::json!(true)))).unwrap().phone_relay);
-        assert!(!parse(&custom_with("phoneRelay", Some(serde_json::json!("yes")))).unwrap().phone_relay, "a wrong type does not switch it on");
-        assert!(parse(&custom_with("phoneRelayUrl", Some(serde_json::json!(5)))).unwrap().phone_relay_url.is_empty());
+        assert!(
+            parse(&custom_with("phoneRelay", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_relay
+        );
+        assert!(
+            !parse(&custom_with("phoneRelay", Some(serde_json::json!("yes"))))
+                .unwrap()
+                .phone_relay,
+            "a wrong type does not switch it on"
+        );
+        assert!(
+            parse(&custom_with("phoneRelayUrl", Some(serde_json::json!(5))))
+                .unwrap()
+                .phone_relay_url
+                .is_empty()
+        );
     }
 
     #[test]
     fn a_file_from_before_phone_services_shows_none() {
         // Showing a service on the phone is never on by default; an older file is not consent.
         assert!(Settings::default().phone_services.is_empty());
-        assert!(parse(&custom_with("phoneServices", None)).unwrap().phone_services.is_empty());
-        assert_eq!(parse(&custom_with("phoneServices", Some(serde_json::json!(["integration_stripe"])))).unwrap().phone_services, vec!["integration_stripe".to_string()]);
-        assert!(parse(&custom_with("phoneServices", Some(serde_json::json!("integration_stripe")))).unwrap().phone_services.is_empty(), "a wrong type shows none");
+        assert!(parse(&custom_with("phoneServices", None))
+            .unwrap()
+            .phone_services
+            .is_empty());
+        assert_eq!(
+            parse(&custom_with(
+                "phoneServices",
+                Some(serde_json::json!(["integration_stripe"]))
+            ))
+            .unwrap()
+            .phone_services,
+            vec!["integration_stripe".to_string()]
+        );
+        assert!(
+            parse(&custom_with(
+                "phoneServices",
+                Some(serde_json::json!("integration_stripe"))
+            ))
+            .unwrap()
+            .phone_services
+            .is_empty(),
+            "a wrong type shows none"
+        );
     }
 
     #[test]
     fn a_file_from_before_phone_details_keeps_them_off() {
         // Details can include commands and folder names: never on by default, an older file is not consent.
         assert!(!Settings::default().phone_details);
-        assert!(!parse(&custom_with("phoneDetails", None)).unwrap().phone_details);
-        assert!(parse(&custom_with("phoneDetails", Some(serde_json::json!(true)))).unwrap().phone_details);
+        assert!(
+            !parse(&custom_with("phoneDetails", None))
+                .unwrap()
+                .phone_details
+        );
+        assert!(
+            parse(&custom_with("phoneDetails", Some(serde_json::json!(true))))
+                .unwrap()
+                .phone_details
+        );
         let odd = parse(&custom_with("phoneDetails", Some(serde_json::json!("yes")))).unwrap();
         assert!(!odd.phone_details, "a wrong type does not switch it on");
         assert_eq!(odd.mochi_outfit, "witchHat");
@@ -820,7 +958,11 @@ mod tests {
         assert_eq!(loaded.desktop_mochi, DesktopMochiPref::default());
         assert_eq!(loaded.model, "some-model");
 
-        let loaded = parse(&custom_with("desktopMochi", Some(json!({ "onDesktop": true })))).unwrap();
+        let loaded = parse(&custom_with(
+            "desktopMochi",
+            Some(json!({ "onDesktop": true })),
+        ))
+        .unwrap();
         assert!(loaded.desktop_mochi.on_desktop);
         assert_eq!(loaded.desktop_mochi.spot, None);
     }
@@ -835,8 +977,15 @@ mod tests {
     #[test]
     fn pill_colours_are_kept_as_written_and_cost_nothing_else_when_unusable() {
         // A pill a newer build added keeps its colour through a save by this one.
-        let loaded = parse(&custom_with("pillColors", Some(json!({ "agent_new": "#abcdef" })))).unwrap();
-        assert_eq!(loaded.pill_colors.get("agent_new").map(String::as_str), Some("#abcdef"));
+        let loaded = parse(&custom_with(
+            "pillColors",
+            Some(json!({ "agent_new": "#abcdef" })),
+        ))
+        .unwrap();
+        assert_eq!(
+            loaded.pill_colors.get("agent_new").map(String::as_str),
+            Some("#abcdef")
+        );
         // Not a map of strings: the colours fall back, and nothing else does.
         let loaded = parse(&custom_with("pillColors", Some(json!(["#2DD4BF"])))).unwrap();
         assert!(loaded.pill_colors.is_empty());
@@ -851,7 +1000,12 @@ mod tests {
         assert_eq!(loaded.mochi_outfit, "topHat");
         // The language too: "" (follow the system) when absent, as it comes otherwise.
         assert_eq!(parse(&custom_with("language", None)).unwrap().language, "");
-        assert_eq!(parse(&custom_with("language", Some(json!("xx")))).unwrap().language, "xx");
+        assert_eq!(
+            parse(&custom_with("language", Some(json!("xx"))))
+                .unwrap()
+                .language,
+            "xx"
+        );
     }
 
     #[test]
@@ -941,7 +1095,11 @@ mod tests {
     #[cfg(windows)]
     fn locked(path: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
     }
 
     #[cfg(windows)]
@@ -1034,7 +1192,13 @@ mod tests {
             Err(std::io::Error::other("the disk is full"))
         }
         let (dir, file) = scratch("half");
-        let copy = set_aside_as(&file, "corrupt", "20260102-030405", b"all of it", half_then_fail);
+        let copy = set_aside_as(
+            &file,
+            "corrupt",
+            "20260102-030405",
+            b"all of it",
+            half_then_fail,
+        );
         assert!(copy.is_err());
         assert!(names(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1060,8 +1224,14 @@ mod tests {
         std::os::unix::fs::symlink(&real, &file).unwrap();
 
         save_to(&file, &Settings::default()).unwrap();
-        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
-        assert_eq!(shown(&parse(&std::fs::read(&real).unwrap()).unwrap()), defaults());
+        assert!(std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            shown(&parse(&std::fs::read(&real).unwrap()).unwrap()),
+            defaults()
+        );
         assert_eq!(names(&dir), ["dotfiles-settings.json", "settings.json"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1080,7 +1250,12 @@ mod tests {
         let (dir, file) = scratch("keys");
         save_to(&file, &Settings::default()).unwrap();
         let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        let keys: Vec<&str> = written.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             [
@@ -1159,7 +1334,10 @@ mod tests {
             ("esp32BridgeEnabled", json!(true)),
             ("esp32BridgePort", json!(8788)),
             ("esp32RelayEnabled", json!(true)),
-            ("esp32RelayUrl", json!("https://esp32-relay.example.workers.dev")),
+            (
+                "esp32RelayUrl",
+                json!("https://esp32-relay.example.workers.dev"),
+            ),
             ("esp32AgentPanelEnabled", json!(true)),
             ("esp32UsagePort", json!(8738)),
             ("esp32RespondAgentsEnabled", json!(true)),
@@ -1171,7 +1349,11 @@ mod tests {
         assert!(!loaded.sound_enabled);
         save_to(&file, &loaded).unwrap();
         let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert!(after.as_object().unwrap().keys().all(|k| !k.to_lowercase().contains("esp32")));
+        assert!(after
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| !k.to_lowercase().contains("esp32")));
         assert_eq!(after["soundEnabled"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1215,8 +1397,10 @@ mod tests {
             .map(|i| {
                 let path = file.clone();
                 std::thread::spawn(move || {
-                    let mut s = Settings::default();
-                    s.sound_volume = (i as f64) * 0.05;
+                    let s = Settings {
+                        sound_volume: (i as f64) * 0.05,
+                        ..Default::default()
+                    };
                     save_to(&path, &s)
                 })
             })

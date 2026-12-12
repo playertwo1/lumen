@@ -10,8 +10,16 @@ import { Updates } from "../island/update";
 import type { ViewHost } from "./views";
 import { language, t } from "../i18n/i18n";
 
-function btn(label: string, kind: "primary" | "secondary", onClick: () => void): HTMLButtonElement {
-  return h("button", { class: `btn ${kind}`, onclick: onClick }, h("span", { text: label }));
+function btn(
+  label: string,
+  kind: "primary" | "secondary",
+  onClick: () => void,
+): HTMLButtonElement {
+  return h(
+    "button",
+    { class: `btn ${kind}`, onclick: onClick },
+    h("span", { text: label }),
+  );
 }
 
 export function buildUpdate(): ViewHost {
@@ -48,7 +56,9 @@ export function buildUpdate(): ViewHost {
 
       if (Updates.asking) {
         title.textContent = t("Get new versions from the island?");
-        line.textContent = t("Mochi checks Coucou's releases on GitHub a few times a day and tells you when one is out. Nothing about you is sent.");
+        line.textContent = t(
+          "Mochi checks Coucou's releases on GitHub a few times a day and tells you when one is out. Nothing about you is sent.",
+        );
         buttons("ask", () => [
           btn(t("Yes, tell me"), "primary", () => Updates.answer(true)),
           btn(t("No thanks"), "secondary", () => Updates.answer(false)),
@@ -62,8 +72,14 @@ export function buildUpdate(): ViewHost {
         title.textContent = "A atualização não terminou";
         line.textContent = phase.message;
         buttons("error", () => [
-          ...(s.canInstall ? [btn("Tentar de novo", "primary", () => Updates.install())] : []),
-          btn("Baixar pelo GitHub", s.canInstall ? "secondary" : "primary", () => Updates.openPage()),
+          ...(s.canInstall
+            ? [btn("Tentar de novo", "primary", () => Updates.install())]
+            : []),
+          btn(
+            "Baixar pelo GitHub",
+            s.canInstall ? "secondary" : "primary",
+            () => Updates.openPage(),
+          ),
           btn(t("OK"), "secondary", () => Updates.dismiss()),
         ]);
         return;
@@ -72,7 +88,9 @@ export function buildUpdate(): ViewHost {
       if (!r) {
         title.textContent = t("Coucou is up to date");
         line.textContent = youHave;
-        buttons("none", () => [btn(t("OK"), "secondary", () => Updates.dismiss())]);
+        buttons("none", () => [
+          btn(t("OK"), "secondary", () => Updates.dismiss()),
+        ]);
         return;
       }
 
@@ -82,7 +100,9 @@ export function buildUpdate(): ViewHost {
         case "downloading": {
           bar.style.display = "";
           fill.style.width = `${percent(phase.fraction)}%`;
-          line.textContent = t("Downloading from GitHub… {percent} %", { percent: percent(phase.fraction) });
+          line.textContent = t("Downloading from GitHub… {percent} %", {
+            percent: percent(phase.fraction),
+          });
           buttons("busy", () => []);
           return;
         }
@@ -91,22 +111,28 @@ export function buildUpdate(): ViewHost {
           buttons("busy", () => []);
           return;
         case "installing":
-          line.textContent = t("Installing… Coucou closes and comes back by itself.");
+          line.textContent = t(
+            "Installing… Coucou closes and comes back by itself.",
+          );
           buttons("busy", () => []);
           return;
         case "idle":
           line.textContent = headerLine(r.headline, youHave);
           // The portable exe and Linux update the way they were installed: the release page.
-          buttons(s.canInstall ? "install" : "page", () => s.canInstall
-            ? [
-              btn(t("Update now"), "primary", () => Updates.install()),
-              btn(t("What's new"), "secondary", () => Updates.openPage()),
-              btn(t("Later"), "secondary", () => Updates.later()),
-            ]
-            : [
-              btn(t("Get it on GitHub"), "primary", () => Updates.openPage()),
-              btn(t("Later"), "secondary", () => Updates.later()),
-            ]);
+          buttons(s.canInstall ? "install" : "page", () =>
+            s.canInstall
+              ? [
+                  btn(t("Update now"), "primary", () => Updates.install()),
+                  btn(t("What's new"), "secondary", () => Updates.openPage()),
+                  btn(t("Later"), "secondary", () => Updates.later()),
+                ]
+              : [
+                  btn(t("Get it on GitHub"), "primary", () =>
+                    Updates.openPage(),
+                  ),
+                  btn(t("Later"), "secondary", () => Updates.later()),
+                ],
+          );
           return;
       }
     },

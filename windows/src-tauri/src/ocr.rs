@@ -36,9 +36,21 @@ pub fn fits(width: i32, height: i32, max_side: u32) -> bool {
 
 pub fn outcome(read: Result<String, String>) -> OcrResult {
     match read {
-        Ok(text) if text.trim().is_empty() => OcrResult { ok: false, text: String::new(), error: "Não encontrei texto nessa área.".into() },
-        Ok(text) => OcrResult { ok: true, text, error: String::new() },
-        Err(error) => OcrResult { ok: false, text: String::new(), error },
+        Ok(text) if text.trim().is_empty() => OcrResult {
+            ok: false,
+            text: String::new(),
+            error: "Não encontrei texto nessa área.".into(),
+        },
+        Ok(text) => OcrResult {
+            ok: true,
+            text,
+            error: String::new(),
+        },
+        Err(error) => OcrResult {
+            ok: false,
+            text: String::new(),
+            error,
+        },
     }
 }
 
@@ -53,34 +65,62 @@ pub fn read_and_publish(app: &AppHandle, png: &[u8]) {
 
 #[cfg(windows)]
 pub fn recognize_png(png: &[u8]) -> Result<String, String> {
-    use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap,
+    };
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
     fn fail(what: &'static str) -> impl Fn(windows::core::Error) -> String {
         move |e| format!("{what} ({e})")
     }
-    let stream = InMemoryRandomAccessStream::new().map_err(fail("Não consegui preparar a imagem"))?;
-    let writer = DataWriter::CreateDataWriter(&stream).map_err(fail("Não consegui preparar a imagem"))?;
-    writer.WriteBytes(png).map_err(fail("Não consegui preparar a imagem"))?;
-    writer.StoreAsync().and_then(|op| op.get()).map_err(fail("Não consegui preparar a imagem"))?;
+    let stream =
+        InMemoryRandomAccessStream::new().map_err(fail("Não consegui preparar a imagem"))?;
+    let writer =
+        DataWriter::CreateDataWriter(&stream).map_err(fail("Não consegui preparar a imagem"))?;
+    writer
+        .WriteBytes(png)
+        .map_err(fail("Não consegui preparar a imagem"))?;
+    writer
+        .StoreAsync()
+        .and_then(|op| op.get())
+        .map_err(fail("Não consegui preparar a imagem"))?;
     let _ = writer.DetachStream();
-    stream.Seek(0).map_err(fail("Não consegui preparar a imagem"))?;
-    let decoder = BitmapDecoder::CreateAsync(&stream).and_then(|op| op.get()).map_err(fail("Não consegui abrir a imagem"))?;
-    let mut bitmap = decoder.GetSoftwareBitmapAsync().and_then(|op| op.get()).map_err(fail("Não consegui abrir a imagem"))?;
+    stream
+        .Seek(0)
+        .map_err(fail("Não consegui preparar a imagem"))?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)
+        .and_then(|op| op.get())
+        .map_err(fail("Não consegui abrir a imagem"))?;
+    let mut bitmap = decoder
+        .GetSoftwareBitmapAsync()
+        .and_then(|op| op.get())
+        .map_err(fail("Não consegui abrir a imagem"))?;
     // The engine takes Bgra8 or Gray8.
     if bitmap.BitmapPixelFormat().ok() != Some(BitmapPixelFormat::Bgra8) {
-        bitmap = SoftwareBitmap::ConvertWithAlpha(&bitmap, BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied)
-            .map_err(fail("Não consegui abrir a imagem"))?;
+        bitmap = SoftwareBitmap::ConvertWithAlpha(
+            &bitmap,
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Premultiplied,
+        )
+        .map_err(fail("Não consegui abrir a imagem"))?;
     }
     let engine = engine()?;
     let max = OcrEngine::MaxImageDimension().unwrap_or(0);
-    let (w, h) = (bitmap.PixelWidth().unwrap_or(0), bitmap.PixelHeight().unwrap_or(0));
+    let (w, h) = (
+        bitmap.PixelWidth().unwrap_or(0),
+        bitmap.PixelHeight().unwrap_or(0),
+    );
     if !fits(w, h, max) {
         return Err("A área é grande demais para ler. Selecione um pedaço menor.".into());
     }
-    let recognized = engine.RecognizeAsync(&bitmap).and_then(|op| op.get()).map_err(fail("Não consegui ler o texto"))?;
-    let lines = recognized.Lines().map_err(fail("Não consegui ler o texto"))?;
+    let recognized = engine
+        .RecognizeAsync(&bitmap)
+        .and_then(|op| op.get())
+        .map_err(fail("Não consegui ler o texto"))?;
+    let lines = recognized
+        .Lines()
+        .map_err(fail("Não consegui ler o texto"))?;
     let mut texts = Vec::new();
     for line in lines {
         if let Ok(text) = line.Text() {
@@ -115,7 +155,11 @@ pub fn recognize_png(_png: &[u8]) -> Result<String, String> {
 // ── Commands (the island only) ────────────────────────────────────────────────
 
 fn island_only(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 /// Starts the snip; the island hears `ocr-result` when the text is read.
@@ -151,12 +195,17 @@ mod tests {
         assert!(fits(1000, 800, 2600));
         assert!(!fits(3000, 800, 2600));
         assert!(!fits(0, 800, 2600));
-        assert!(!fits(1000, 800, 0), "an engine that reports no limit is not trusted");
+        assert!(
+            !fits(1000, 800, 0),
+            "an engine that reports no limit is not trusted"
+        );
     }
 
     #[test]
     fn an_empty_read_says_so_and_an_error_keeps_its_message() {
-        assert!(outcome(Ok("  \n ".into())).error.contains("Não encontrei texto"));
+        assert!(outcome(Ok("  \n ".into()))
+            .error
+            .contains("Não encontrei texto"));
         assert!(!outcome(Ok(String::new())).ok);
         let ok = outcome(Ok("texto".into()));
         assert!(ok.ok && ok.text == "texto" && ok.error.is_empty());

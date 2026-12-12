@@ -118,7 +118,9 @@ test("MochiBridge MCP commands forward exact Tauri arguments", async () => {
   assert.match(backups, /\.codex\\config\.toml\.bak-/);
 
   assert.deepEqual(sent("mochi_mcp_status"), [{}]);
-  assert.deepEqual(sent("mochi_mcp_preview"), [{ agent: "codex", install: true }]);
+  assert.deepEqual(sent("mochi_mcp_preview"), [
+    { agent: "codex", install: true },
+  ]);
   assert.deepEqual(sent("mochi_mcp_apply"), [
     { agent: "codex", install: true, fingerprint: "fp-codex-in" },
   ]);
@@ -136,7 +138,10 @@ test("mcpSection renders status dots, labels and buttons for all states", () => 
 
   assert.match(section.textContent, /CLI found — ready to register/);
   assert.match(section.textContent, /Registered with another path/);
-  assert.match(section.textContent, /CLI not detected — config will be prepared anyway/);
+  assert.match(
+    section.textContent,
+    /CLI not detected — config will be prepared anyway/,
+  );
   assert.match(section.textContent, /Registered/);
 
   const dots = section.find(".dot");
@@ -151,7 +156,9 @@ test("mcpSection renders status dots, labels and buttons for all states", () => 
 
 test("install requires diff preview and explicit click before calling mochi_mcp_apply", async () => {
   const section = mcpSection(mcpList, true);
-  const installBtn = section.find("button").find((b) => b.textContent === "Install…");
+  const installBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Install…");
   assert.ok(installBtn);
 
   await installBtn.fire("click");
@@ -163,18 +170,24 @@ test("install requires diff preview and explicit click before calling mochi_mcp_
   assert.match(section.textContent, /No existing file — nothing to back up\./);
   assert.ok(section.find(".diff").length >= 1);
 
-  const cancelBtn = section.find("button").find((b) => b.textContent === "Cancel");
+  const cancelBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Cancel");
   assert.ok(cancelBtn);
   cancelBtn.fire("click");
   await settle();
   assert.equal(sent("mochi_mcp_apply").length, 0);
 
   // Segundo fluxo: confirma explicitamente com o fingerprint exibido.
-  const installAgain = section.find("button").find((b) => b.textContent === "Install…");
+  const installAgain = section
+    .find("button")
+    .find((b) => b.textContent === "Install…");
   await installAgain.fire("click");
   await settle();
 
-  const confirmBtn = section.find("button").find((b) => b.textContent === "Back up and write");
+  const confirmBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
   assert.ok(confirmBtn);
   await confirmBtn.fire("click");
   await settle();
@@ -195,7 +208,9 @@ test("remove flow passes install=false and handles preview/apply errors without 
 
   // Erro na prévia exibe .notice.err e botão Back.
   previewError = "config.toml isn't valid TOML";
-  const updateBtn = section.find("button").find((b) => b.textContent === "Update…");
+  const updateBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Update…");
   await updateBtn.fire("click");
   await settle();
   assert.match(section.textContent, /config\.toml isn't valid TOML/);
@@ -207,18 +222,25 @@ test("remove flow passes install=false and handles preview/apply errors without 
   // Erro no apply mantém botão habilitado e mostra erro; depois funciona na remoção do Antigravity.
   previewError = null;
   applyError = "file changed since preview";
-  const removeButtons = section.find("button").filter((b) => b.textContent === "Remove…");
+  const removeButtons = section
+    .find("button")
+    .filter((b) => b.textContent === "Remove…");
   assert.equal(removeButtons.length, 2);
   await removeButtons[1].fire("click");
   await settle();
 
   assert.match(section.textContent, /Backup → .*mcp_config\.json\.bak-/);
-  const confirmRemove = section.find("button").find((b) => b.textContent === "Back up and remove");
+  const confirmRemove = section
+    .find("button")
+    .find((b) => b.textContent === "Back up and remove");
   assert.ok(confirmRemove);
   await confirmRemove.fire("click");
   await settle();
   assert.equal(confirmRemove.disabled, false);
-  assert.match(section.textContent, /Could not write: file changed since preview/);
+  assert.match(
+    section.textContent,
+    /Could not write: file changed since preview/,
+  );
 
   applyError = null;
   await confirmRemove.fire("click");
@@ -234,10 +256,15 @@ test("mcpSection disables install when hook relay is missing and renders fallbac
   setLanguage("pt-BR");
   const emptySection = mcpSection([]);
   assert.match(emptySection.textContent, /Ferramentas MCP locais \(Lumen\)/);
-  assert.match(emptySection.textContent, /não conseguiu verificar os registros MCP locais/);
+  assert.match(
+    emptySection.textContent,
+    /não conseguiu verificar os registros MCP locais/,
+  );
 
   const notReady = mcpSection(mcpList, false);
-  const installBtn = notReady.find("button").find((b) => b.textContent === "Instalar…");
+  const installBtn = notReady
+    .find("button")
+    .find((b) => b.textContent === "Instalar…");
   assert.ok(installBtn);
   assert.equal(installBtn.disabled, true);
 });

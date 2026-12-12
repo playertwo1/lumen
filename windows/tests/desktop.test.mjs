@@ -6,9 +6,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BODY_RADIUS_FRACTION, DesktopMochiController, PANEL_SIZE, RETRACT_DELAY_MS, RETURN_DELAY_MS,
-  agentActive, alertActive, gaze, isOverBody, layerDragTopLeft, lookOrigin, pointerDistance,
-  shouldRetractOnLanding, shouldSleep, windowDragTopLeft,
+  BODY_RADIUS_FRACTION,
+  DesktopMochiController,
+  PANEL_SIZE,
+  RETRACT_DELAY_MS,
+  RETURN_DELAY_MS,
+  agentActive,
+  alertActive,
+  gaze,
+  isOverBody,
+  layerDragTopLeft,
+  lookOrigin,
+  pointerDistance,
+  shouldRetractOnLanding,
+  shouldSleep,
+  windowDragTopLeft,
 } from "../src/mochi/desktop-logic.ts";
 
 // ── shouldSleep ───────────────────────────────────────────────────────────────
@@ -17,13 +29,25 @@ test("shouldSleep: idle long enough and the pointer far away", () => {
   assert.equal(shouldSleep(5, 300), false, "active agent must not sleep");
   assert.equal(shouldSleep(200, 50), false, "mouse near panel must not sleep");
   assert.equal(shouldSleep(200, 200), true, "long idle + far mouse must sleep");
-  assert.equal(shouldSleep(120, 300), false, "exactly at timeout must not sleep");
+  assert.equal(
+    shouldSleep(120, 300),
+    false,
+    "exactly at timeout must not sleep",
+  );
   assert.equal(shouldSleep(120.1, 300), true, "just over timeout must sleep");
   assert.equal(shouldSleep(200, 150), true, "at distance threshold must sleep");
 });
 
 test("agent work keeps him awake, idle and sleeping don't", () => {
-  for (const s of ["working", "thinking", "searching", "approval", "question", "finished", "error"]) {
+  for (const s of [
+    "working",
+    "thinking",
+    "searching",
+    "approval",
+    "question",
+    "finished",
+    "error",
+  ]) {
     assert.equal(agentActive(s), true, s);
   }
   assert.equal(agentActive("idle"), false);
@@ -44,12 +68,28 @@ test("pointer distance: measured with a cursor poll, remembered without one", ()
 test("isOverBody: the round body, not the square window", () => {
   const s = 120;
   const r = s * BODY_RADIUS_FRACTION; // 28.8
-  assert.equal(isOverBody({ x: 60, y: 60 }, s), true, "center must be inside body");
-  assert.equal(isOverBody({ x: 60 + r - 0.5, y: 60 }, s), true, "inside radius must hit");
-  assert.equal(isOverBody({ x: 60 + r + 0.5, y: 60 }, s), false, "outside radius must miss");
+  assert.equal(
+    isOverBody({ x: 60, y: 60 }, s),
+    true,
+    "center must be inside body",
+  );
+  assert.equal(
+    isOverBody({ x: 60 + r - 0.5, y: 60 }, s),
+    true,
+    "inside radius must hit",
+  );
+  assert.equal(
+    isOverBody({ x: 60 + r + 0.5, y: 60 }, s),
+    false,
+    "outside radius must miss",
+  );
   assert.equal(isOverBody({ x: 0, y: 0 }, s), false, "corner must miss");
   const diag = r / Math.SQRT2 - 0.5;
-  assert.equal(isOverBody({ x: 60 + diag, y: 60 + diag }, s), true, "diagonal inside must hit");
+  assert.equal(
+    isOverBody({ x: 60 + diag, y: 60 + diag }, s),
+    true,
+    "diagonal inside must hit",
+  );
   assert.equal(PANEL_SIZE, 120);
 });
 
@@ -78,15 +118,29 @@ test("gaze signs across a real arrangement of screens", () => {
   };
   // Mochi in the island at the top of the external screen above.
   const islandOnTop = { x: 780, y: 2422 - 16 };
-  assert.deepEqual(look(islandOnTop, { x: 1400, y: 100 }), [1, -1], "cursor on the MacBook below-right");
-  assert.deepEqual(look(islandOnTop, { x: -1000, y: 0 }), [-1, -1], "cursor on the portrait screen");
-  assert.deepEqual(look(islandOnTop, { x: 780, y: 2500 }), [0, 1], "cursor above Mochi");
+  assert.deepEqual(
+    look(islandOnTop, { x: 1400, y: 100 }),
+    [1, -1],
+    "cursor on the MacBook below-right",
+  );
+  assert.deepEqual(
+    look(islandOnTop, { x: -1000, y: 0 }),
+    [-1, -1],
+    "cursor on the portrait screen",
+  );
+  assert.deepEqual(
+    look(islandOnTop, { x: 780, y: 2500 }),
+    [0, 1],
+    "cursor above Mochi",
+  );
   // Mochi on the desktop of the portrait screen, cursor on the external screen above.
   const panelMin = topDown({ x: -700, y: -200 + 120 }, top); // AppKit minY is the bottom edge
   const desktopOnLeft = lookOrigin(panelMin.x, panelMin.y, 120);
   const mouseAbove = topDown({ x: 1000, y: 2000 }, top);
-  assert.ok(mouseAbove.x > desktopOnLeft.x && mouseAbove.y < desktopOnLeft.y,
-    "desktop Mochi looks right and up at a cursor on another screen");
+  assert.ok(
+    mouseAbove.x > desktopOnLeft.x && mouseAbove.y < desktopOnLeft.y,
+    "desktop Mochi looks right and up at a cursor on another screen",
+  );
   const g = gaze(desktopOnLeft, mouseAbove);
   assert.ok(g.lookX > 0 && g.lookY > 0);
 });
@@ -94,22 +148,61 @@ test("gaze signs across a real arrangement of screens", () => {
 // ── shouldRetractOnLanding / alerts ───────────────────────────────────────────
 
 test("shouldRetractOnLanding", () => {
-  assert.equal(shouldRetractOnLanding(true), true, "must retract when alert is active on landing");
-  assert.equal(shouldRetractOnLanding(false), false, "must not retract when no alert on landing");
+  assert.equal(
+    shouldRetractOnLanding(true),
+    true,
+    "must retract when alert is active on landing",
+  );
+  assert.equal(
+    shouldRetractOnLanding(false),
+    false,
+    "must not retract when no alert on landing",
+  );
 });
 
 test("a permission or a question sends him back to the island", () => {
-  assert.equal(alertActive({ pendingApproval: null, tasks: [{ state: "working" }] }), false);
-  assert.equal(alertActive({ pendingApproval: { requestId: "r" }, tasks: [] }), true);
-  assert.equal(alertActive({ pendingApproval: null, tasks: [{ state: "idle" }, { state: "question" }] }), true);
+  assert.equal(
+    alertActive({ pendingApproval: null, tasks: [{ state: "working" }] }),
+    false,
+  );
+  assert.equal(
+    alertActive({ pendingApproval: { requestId: "r" }, tasks: [] }),
+    true,
+  );
+  assert.equal(
+    alertActive({
+      pendingApproval: null,
+      tasks: [{ state: "idle" }, { state: "question" }],
+    }),
+    true,
+  );
   // The question card (#216) is the same card with `questions`: it flies him home too.
   const question = {
-    requestId: "q", sessionId: "s", pillId: "integration_claude", tool: "AskUserQuestion", command: "",
-    questions: [{ question: "Which?", options: [{ label: "A", description: "" }], multiSelect: false }],
+    requestId: "q",
+    sessionId: "s",
+    pillId: "integration_claude",
+    tool: "AskUserQuestion",
+    command: "",
+    questions: [
+      {
+        question: "Which?",
+        options: [{ label: "A", description: "" }],
+        multiSelect: false,
+      },
+    ],
   };
-  assert.equal(alertActive({ pendingApproval: question, tasks: [{ state: "idle" }] }), true);
+  assert.equal(
+    alertActive({ pendingApproval: question, tasks: [{ state: "idle" }] }),
+    true,
+  );
   // Any agent's permission card counts, Codex's included.
-  assert.equal(alertActive({ pendingApproval: { requestId: "r", pillId: "agent_codex" }, tasks: [] }), true);
+  assert.equal(
+    alertActive({
+      pendingApproval: { requestId: "r", pillId: "agent_codex" },
+      tasks: [],
+    }),
+    true,
+  );
 });
 
 // ── Linux drags ───────────────────────────────────────────────────────────────
@@ -118,14 +211,25 @@ test("layer-shell drag: display coordinates once the overlay is up", () => {
   const origin = { x: 500, y: 300 };
   const grab = { x: 60, y: 62 };
   // Not applied yet: the pointer is still relative to the small surface.
-  assert.deepEqual(layerDragTopLeft(origin, { x: 70, y: 62 }, grab, false), { x: 510, y: 300 });
+  assert.deepEqual(layerDragTopLeft(origin, { x: 70, y: 62 }, grab, false), {
+    x: 510,
+    y: 300,
+  });
   // Applied: the pointer reads in display coordinates.
-  assert.deepEqual(layerDragTopLeft(origin, { x: 900, y: 462 }, grab, true), { x: 840, y: 400 });
+  assert.deepEqual(layerDragTopLeft(origin, { x: 900, y: 462 }, grab, true), {
+    x: 840,
+    y: 400,
+  });
 });
 
 test("X11 drag: screen delta, in physical pixels", () => {
   assert.deepEqual(
-    windowDragTopLeft({ x: 1000, y: 600 }, { x: 520, y: 310 }, { x: 500, y: 300 }, 2),
+    windowDragTopLeft(
+      { x: 1000, y: 600 },
+      { x: 520, y: 310 },
+      { x: 500, y: 300 },
+      2,
+    ),
     { x: 1040, y: 620 },
   );
 });
@@ -161,11 +265,15 @@ function world({ alert = false, flyOutOk = true } = {}) {
     port: {
       flyOut: (anywhere) => {
         log.push(anywhere ? "out-anywhere" : "out-spot");
-        return new Promise((resolve) => flights.push({ kind: "out", resolve, defaultResult: flyOutOk }));
+        return new Promise((resolve) =>
+          flights.push({ kind: "out", resolve, defaultResult: flyOutOk }),
+        );
       },
       flyHome: (forget) => {
         log.push(forget ? "home-forget" : "home-keep");
-        return new Promise((resolve) => flights.push({ kind: "home", resolve, defaultResult: true }));
+        return new Promise((resolve) =>
+          flights.push({ kind: "home", resolve, defaultResult: true }),
+        );
       },
       setAway: (a) => {
         w.away = a;
@@ -278,7 +386,11 @@ test("alert answered during the flight to the island: straight back out", async 
   w.c.updateAlert(false);
   assert.equal(w.c.phase, "alertResolvedDuringRetract");
   await w.land();
-  assert.deepEqual(w.flying, ["out"], "relaunched as soon as he reached the island");
+  assert.deepEqual(
+    w.flying,
+    ["out"],
+    "relaunched as soon as he reached the island",
+  );
   await w.land();
   assert.equal(w.c.phase, "onDesktop");
 });
@@ -353,7 +465,10 @@ test("the desktop shortcut: out from the island, home from the desktop", async (
   void w.c.flyOutOrHome();
   assert.equal(w.c.enabled, true, "he lives on the desktop now");
   assert.equal(w.c.phase, "flyingOut");
-  assert.ok(w.log.includes("out-anywhere"), "a spot on a display that is gone gives way to the corner");
+  assert.ok(
+    w.log.includes("out-anywhere"),
+    "a spot on a display that is gone gives way to the corner",
+  );
   // Pressed again mid-flight: nothing.
   void w.c.flyOutOrHome();
   assert.deepEqual(w.flying, ["out"]);
@@ -363,7 +478,10 @@ test("the desktop shortcut: out from the island, home from the desktop", async (
   void w.c.flyOutOrHome();
   assert.equal(w.c.phase, "home");
   assert.equal(w.c.enabled, false);
-  assert.ok(w.log.includes("home-forget"), "home for good, like a double click");
+  assert.ok(
+    w.log.includes("home-forget"),
+    "home for good, like a double click",
+  );
   await w.land();
   assert.equal(w.away, false);
 });
@@ -394,7 +512,10 @@ test("a finished task gets a happy jump, only on the desktop", () => {
   const w = world();
   w.c.updateState("working");
   w.c.updateState("finished");
-  assert.ok(!w.log.includes("emote:happy"), "home: the island's Mochi celebrates");
+  assert.ok(
+    !w.log.includes("emote:happy"),
+    "home: the island's Mochi celebrates",
+  );
   w.c.installed();
   w.log.length = 0;
   w.c.updateState("working");

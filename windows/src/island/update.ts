@@ -8,7 +8,12 @@ import { Bridge, onEvent } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { NO_UPDATE, mayOffer, type UpdateOffer, type UpdateStatus } from "../core/update";
+import {
+  NO_UPDATE,
+  mayOffer,
+  type UpdateOffer,
+  type UpdateStatus,
+} from "../core/update";
 import { updateWaiting, type Later } from "../whats-new/whats-new";
 
 /**
@@ -24,7 +29,9 @@ function readLater(): Later | null {
     const raw = window.localStorage?.getItem(LATER_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Later>;
-    return typeof v.version === "string" && typeof v.at === "number" ? { version: v.version, at: v.at } : null;
+    return typeof v.version === "string" && typeof v.at === "number"
+      ? { version: v.version, at: v.at }
+      : null;
   } catch {
     return null;
   }
@@ -64,7 +71,10 @@ class UpdateController {
     this.syncTray();
     // A day after Later the blue comes back, island hidden or not: a look every half hour.
     if (!this.trayLook) {
-      const look = setInterval(() => this.syncTray(), 30 * 60 * 1000) as unknown as { unref?: () => void };
+      const look = setInterval(
+        () => this.syncTray(),
+        30 * 60 * 1000,
+      ) as unknown as { unref?: () => void };
       look.unref?.(); // the tests run this in Node: the timer must not keep them alive
       this.trayLook = true;
     }

@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use prefs::Prefs;
 use sys::{Acesso, Cru};
 
+#[allow(dead_code)]
 pub const PILL_ID: &str = "integration_avisos_windows";
 const ISLAND_EVENT: &str = "avisos-windows";
 const SETTINGS_EVENT: &str = "avisos-windows-settings";
@@ -155,8 +156,19 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 fn to_notice(c: &Cru) -> Aviso {
-    let (title, body) = if c.titulo.is_empty() { (app_name(c), c.corpo.clone()) } else { (c.titulo.clone(), c.corpo.clone()) };
-    Aviso { id: c.chave.clone(), app_id: app_key(c), app_name: app_name(c), title: clip(&title, MAX_TITLE), body: clip(&body, MAX_BODY), at: c.em_ms }
+    let (title, body) = if c.titulo.is_empty() {
+        (app_name(c), c.corpo.clone())
+    } else {
+        (c.titulo.clone(), c.corpo.clone())
+    };
+    Aviso {
+        id: c.chave.clone(),
+        app_id: app_key(c),
+        app_name: app_name(c),
+        title: clip(&title, MAX_TITLE),
+        body: clip(&body, MAX_BODY),
+        at: c.em_ms,
+    }
 }
 
 // ── O controlador ─────────────────────────────────────────────────────────────
@@ -169,6 +181,7 @@ enum Msg {
 }
 
 struct Runner {
+    #[allow(dead_code)]
     tx: Sender<Msg>,
     _vigia: Option<sys::Vigia>,
 }
@@ -183,7 +196,14 @@ struct Ctl {
 }
 
 static CTL: LazyLock<Mutex<Ctl>> = LazyLock::new(|| {
-    Mutex::new(Ctl { prefs: Prefs::default(), access: Acesso::Indisponivel, notices: vec![], seen: HashSet::new(), baseline: true, runner: None })
+    Mutex::new(Ctl {
+        prefs: Prefs::default(),
+        access: Acesso::Indisponivel,
+        notices: vec![],
+        seen: HashSet::new(),
+        baseline: true,
+        runner: None,
+    })
 });
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -193,7 +213,11 @@ fn ctl() -> MutexGuard<'static, Ctl> {
 
 impl Ctl {
     fn island_view(&self) -> IslandView {
-        IslandView { enabled: self.prefs.enabled, access: self.access.codigo(), notices: self.notices.clone() }
+        IslandView {
+            enabled: self.prefs.enabled,
+            access: self.access.codigo(),
+            notices: self.notices.clone(),
+        }
     }
 
     fn settings_view(&self) -> SettingsView {
@@ -203,13 +227,22 @@ impl Ctl {
             .iter()
             .map(|a| AppRow {
                 id: a.id.clone(),
-                name: if a.name.is_empty() { a.id.clone() } else { a.name.clone() },
+                name: if a.name.is_empty() {
+                    a.id.clone()
+                } else {
+                    a.name.clone()
+                },
                 on: self.prefs.app_on(&a.id),
                 covered: is_covered(&a.id, &a.name),
             })
             .collect();
-        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        SettingsView { enabled: self.prefs.enabled, skip_covered: self.prefs.skip_covered, access: self.access.codigo(), apps }
+        apps.sort_by_key(|a| a.name.to_lowercase());
+        SettingsView {
+            enabled: self.prefs.enabled,
+            skip_covered: self.prefs.skip_covered,
+            access: self.access.codigo(),
+            apps,
+        }
     }
 }
 
@@ -238,7 +271,9 @@ fn apply() {
             let vigia = sys::vigiar(move || {
                 let _ = reader_tx.send(Msg::Mudou);
             });
-            let _ = std::thread::Builder::new().name("avisos-windows-leitor".into()).spawn(move || reader(rx));
+            let _ = std::thread::Builder::new()
+                .name("avisos-windows-leitor".into())
+                .spawn(move || reader(rx));
             let _ = tx.send(Msg::Base);
             c.baseline = true;
             c.seen.clear();
@@ -299,7 +334,10 @@ fn refresh() {
                 aprendeu |= c.prefs.learn(&app_key(cru), &app_name(cru));
             }
         }
-        let aceitos: Vec<Cru> = todos.into_iter().filter(|cru| accepts(&c.prefs, cru)).collect();
+        let aceitos: Vec<Cru> = todos
+            .into_iter()
+            .filter(|cru| accepts(&c.prefs, cru))
+            .collect();
         let avisos: Vec<Aviso> = aceitos.iter().map(to_notice).collect();
         for aviso in &avisos {
             c.notices.insert(0, aviso.clone());
@@ -316,7 +354,14 @@ fn refresh() {
     changed();
     if let Some(app) = APP.get() {
         for notice in chegaram {
-            let _ = app.emit_to(crate::island::WINDOW_LABEL, PILL_EVENT, PillEvent { kind: "notice", notice });
+            let _ = app.emit_to(
+                crate::island::WINDOW_LABEL,
+                PILL_EVENT,
+                PillEvent {
+                    kind: "notice",
+                    notice,
+                },
+            );
         }
     }
 }
@@ -339,7 +384,11 @@ pub fn start(app: &AppHandle) {
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
 fn only(window: &WebviewWindow, label: &str) -> Result<(), String> {
-    if window.label() == label { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 #[tauri::command]
@@ -382,7 +431,11 @@ pub fn avisos_windows_open_privacy(window: WebviewWindow) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn avisos_windows_set_options(window: WebviewWindow, enabled: bool, skip_covered: bool) -> Result<(), String> {
+pub fn avisos_windows_set_options(
+    window: WebviewWindow,
+    enabled: bool,
+    skip_covered: bool,
+) -> Result<(), String> {
     only(&window, crate::HUB_LABEL)?;
     {
         let mut c = ctl();
@@ -442,7 +495,10 @@ pub fn avisos_windows_copy(window: WebviewWindow, text: String) -> Result<bool, 
 #[tauri::command]
 pub fn avisos_quiet_state(window: WebviewWindow) -> Result<QuietView, String> {
     only(&window, crate::island::WINDOW_LABEL)?;
-    Ok(QuietView { locked: sys::tela_bloqueada(), busy: sys::ocupado() })
+    Ok(QuietView {
+        locked: sys::tela_bloqueada(),
+        busy: sys::ocupado(),
+    })
 }
 
 #[cfg(test)]
@@ -450,25 +506,53 @@ mod tests {
     use super::*;
 
     fn cru(chave: &str, app_id: &str, nome: &str, titulo: &str) -> Cru {
-        Cru { chave: chave.into(), app_id: app_id.into(), app_nome: nome.into(), titulo: titulo.into(), corpo: "texto".into(), em_ms: 1 }
+        Cru {
+            chave: chave.into(),
+            app_id: app_id.into(),
+            app_nome: nome.into(),
+            titulo: titulo.into(),
+            corpo: "texto".into(),
+            em_ms: 1,
+        }
     }
 
     #[test]
     fn whatsapp_e_outlook_sao_cobertos() {
         assert!(is_covered("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", ""));
-        assert!(is_covered("Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows", "Outlook"));
+        assert!(is_covered(
+            "Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows",
+            "Outlook"
+        ));
         assert!(is_covered("Microsoft.Office.OUTLOOK.EXE.15", ""));
-        assert!(!is_covered("TelegramMessengerLLP.TelegramDesktop", "Telegram"));
+        assert!(!is_covered(
+            "TelegramMessengerLLP.TelegramDesktop",
+            "Telegram"
+        ));
     }
 
     #[test]
     fn a_primeira_leitura_nao_vira_aviso_e_depois_so_os_novos() {
         let mut seen = HashSet::new();
-        let primeira = novos(&mut seen, vec![cru("1:a", "x", "X", "t"), cru("2:b", "x", "X", "t")], true);
+        let primeira = novos(
+            &mut seen,
+            vec![cru("1:a", "x", "X", "t"), cru("2:b", "x", "X", "t")],
+            true,
+        );
         assert!(primeira.is_empty());
         assert_eq!(seen.len(), 2);
-        let segunda = novos(&mut seen, vec![cru("1:a", "x", "X", "t"), cru("2:b", "x", "X", "t"), cru("3:c", "x", "X", "t")], false);
-        assert_eq!(segunda.iter().map(|c| c.chave.as_str()).collect::<Vec<_>>(), ["3:c"]);
+        let segunda = novos(
+            &mut seen,
+            vec![
+                cru("1:a", "x", "X", "t"),
+                cru("2:b", "x", "X", "t"),
+                cru("3:c", "x", "X", "t"),
+            ],
+            false,
+        );
+        assert_eq!(
+            segunda.iter().map(|c| c.chave.as_str()).collect::<Vec<_>>(),
+            ["3:c"]
+        );
         // Sem repetir na leitura seguinte.
         let terceira = novos(&mut seen, vec![cru("3:c", "x", "X", "t")], false);
         assert!(terceira.is_empty());
@@ -482,22 +566,48 @@ mod tests {
     fn so_entra_o_que_o_dono_deixou() {
         let mut prefs = Prefs::default();
         assert!(accepts(&prefs, &cru("1:a", "Telegram", "Telegram", "Ana")));
-        assert!(!accepts(&prefs, &cru("1:a", "Microsoft.OutlookForWindows!x", "Outlook", "Oi")), "cobertos ficam de fora por padrão");
+        assert!(
+            !accepts(
+                &prefs,
+                &cru("1:a", "Microsoft.OutlookForWindows!x", "Outlook", "Oi")
+            ),
+            "cobertos ficam de fora por padrão"
+        );
         prefs.skip_covered = false;
-        assert!(accepts(&prefs, &cru("1:a", "Microsoft.OutlookForWindows!x", "Outlook", "Oi")));
+        assert!(accepts(
+            &prefs,
+            &cru("1:a", "Microsoft.OutlookForWindows!x", "Outlook", "Oi")
+        ));
         prefs.set_app("Telegram", false);
         assert!(!accepts(&prefs, &cru("1:a", "Telegram", "Telegram", "Ana")));
-        assert!(!accepts(&prefs, &cru("1:a", OWN_APP_ID, "Lumen", "Aprovar?")), "o próprio Lumen nunca");
+        assert!(
+            !accepts(&prefs, &cru("1:a", OWN_APP_ID, "Lumen", "Aprovar?")),
+            "o próprio Lumen nunca"
+        );
     }
 
     #[test]
     fn app_sem_id_usa_o_nome_e_o_texto_e_cortado() {
-        let c = Cru { chave: "9:z".into(), app_id: String::new(), app_nome: "Programa Antigo".into(), titulo: "x".repeat(900), corpo: "y".repeat(5000), em_ms: 5 };
+        let c = Cru {
+            chave: "9:z".into(),
+            app_id: String::new(),
+            app_nome: "Programa Antigo".into(),
+            titulo: "x".repeat(900),
+            corpo: "y".repeat(5000),
+            em_ms: 5,
+        };
         assert_eq!(app_key(&c), "sem-id:Programa Antigo");
         let aviso = to_notice(&c);
         assert_eq!(aviso.title.chars().count(), MAX_TITLE);
         assert_eq!(aviso.body.chars().count(), MAX_BODY);
-        let anonimo = Cru { chave: "9:z".into(), app_id: String::new(), app_nome: String::new(), titulo: String::new(), corpo: "oi".into(), em_ms: 5 };
+        let anonimo = Cru {
+            chave: "9:z".into(),
+            app_id: String::new(),
+            app_nome: String::new(),
+            titulo: String::new(),
+            corpo: "oi".into(),
+            em_ms: 5,
+        };
         assert_eq!(to_notice(&anonimo).app_name, "Outro aplicativo");
         assert_eq!(to_notice(&anonimo).title, "Outro aplicativo");
     }

@@ -24,6 +24,8 @@ final class LiveActivityRelay {
     static let enabledKey = "iPhoneLiveActivityEnabled"
     /// Overrides the relay address (defaults write fr.louisraille.NotchBuddy phoneRelayURL <url>).
     static let relayURLKey = "phoneRelayURL"
+    /// Keychain account holding the relay bearer token (`ACCESS_KEY`).
+    static let relayAccessKeyKey = "phoneRelayAccessKey"
     /// The deployed relay (relay/README.md).
     static let defaultRelayURL = "https://coucou-relay.raillelouis.workers.dev"
 
@@ -63,10 +65,24 @@ final class LiveActivityRelay {
     private var unlockTask: Task<Void, Never>?
     /// Ends the activity 10 minutes after the agents are done, if nothing restarts.
     private var doneTask: Task<Void, Never>?
+    /// Cached while unlocked so pushes still authenticate after the Mac locks
+    /// (Keychain items use WhenUnlockedThisDeviceOnly).
+    private var cachedRelayAccessKey: String?
 
     private var relayURL: URL? {
         let value = UserDefaults.standard.string(forKey: Self.relayURLKey) ?? Self.defaultRelayURL
         return value.isEmpty ? nil : URL(string: value)?.appendingPathComponent("v1/live-activity")
+    }
+
+    private func loadRelayAccessKey() -> String? {
+        if let cached = cachedRelayAccessKey, !cached.isEmpty {
+            return cached
+        }
+        let raw = Keychain.load(key: Self.relayAccessKeyKey)
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        cachedRelayAccessKey = trimmed
+        return trimmed
     }
 
     // MARK: Lifecycle
@@ -100,7 +116,13 @@ final class LiveActivityRelay {
             .sink { [weak self] lead in
                 MainActor.assumeIsolated { self?.stateChanged(lead) }
             }
-        log(relayURL == nil ? "on, but no relay address yet (relay/README.md)" : "on")
+        if relayURL == nil {
+            log("on, but no relay address yet (relay/README.md)")
+        } else if loadRelayAccessKey() == nil {
+            log("on, but no relay access key yet: store ACCESS_KEY in Keychain under \"\(Self.relayAccessKeyKey)\" (relay/README.md)")
+        } else {
+            log("on")
+        }
     }
 
     func stop() {
@@ -108,6 +130,7 @@ final class LiveActivityRelay {
         observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         observers = []
         cancellable = nil
+        cachedRelayAccessKey = nil
         lockTask?.cancel(); lockTask = nil
         unlockTask?.cancel(); unlockTask = nil
         if startedAt != nil { finish(dismissAfter: 0) }
@@ -312,6 +335,10 @@ final class LiveActivityRelay {
                       urgent: Bool = false, dismissAfter: Int? = nil, phoneID: String,
                       triedOtherEnv: Bool = false) async -> Bool {
         guard let url = relayURL else { return false }
+        guard let accessKey = loadRelayAccessKey() else {
+            log("relay \(event) skipped: missing relay access key (store ACCESS_KEY in Keychain under \"\(Self.relayAccessKeyKey)\", see relay/README.md)")
+            return false
+        }
         var state = state
         if state.since == nil { state.since = activitySince }
         var body: [String: Any] = ["token": token, "env": env, "event": event, "urgent": urgent]
@@ -322,6 +349,7 @@ final class LiveActivityRelay {
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(accessKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -342,6 +370,9 @@ final class LiveActivityRelay {
                                       urgent: urgent, dismissAfter: dismissAfter, phoneID: phoneID,
                                       triedOtherEnv: true)
                 }
+            }
+            if status == 401 {
+                cachedRelayAccessKey = nil
             }
             if status == 410 {
                 // That token is gone (activity ended on the iPhone, app deleted…).

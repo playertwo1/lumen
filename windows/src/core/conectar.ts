@@ -74,16 +74,20 @@ export function fileName(path: string): string {
 
 /** A mensagem de erro em português simples, com o que fazer. */
 export function friendlyError(err: unknown): string {
-  const raw = String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, "").trim();
+  const raw = String(err instanceof Error ? err.message : err)
+    .replace(/^Error:\s*/, "")
+    .trim();
   if (!raw) return "Algo deu errado. Tente de novo.";
   if (/access_denied|recusado/i.test(raw)) {
     return "O Google não deixou entrar. Confira se o seu e-mail está em Usuários de teste (passo 3) e tente de novo.";
   }
-  if (/state/i.test(raw)) return "A resposta do Google não bateu. Feche a aba do navegador e clique em Entrar com Google de novo.";
+  if (/state/i.test(raw))
+    return "A resposta do Google não bateu. Feche a aba do navegador e clique em Entrar com Google de novo.";
   if (/troca de código|invalid_client|invalid_grant/i.test(raw)) {
     return "O Google recusou o acesso. Baixe o JSON de novo (passo 4), escolha o arquivo e tente entrar outra vez.";
   }
-  if (/tempo|timeout|timed out|expirou/i.test(raw)) return "Demorou demais. Clique em Entrar com Google e conclua no navegador.";
+  if (/tempo|timeout|timed out|expirou/i.test(raw))
+    return "Demorou demais. Clique em Entrar com Google e conclua no navegador.";
   return raw;
 }
 
@@ -95,7 +99,11 @@ export type OrbitConnectView =
   | { kind: "found"; root: string }
   | { kind: "missing" };
 
-export function orbitConnectView(connected: boolean, configuredRoot: string, detected: string | null): OrbitConnectView {
+export function orbitConnectView(
+  connected: boolean,
+  configuredRoot: string,
+  detected: string | null,
+): OrbitConnectView {
   if (connected) return { kind: "connected", root: configuredRoot };
   if (detected) return { kind: "found", root: detected };
   return { kind: "missing" };
@@ -103,20 +111,24 @@ export function orbitConnectView(connected: boolean, configuredRoot: string, det
 
 /** O erro do Orbit em português simples (o Rust já escreve assim; aqui só o que sobra). */
 export function orbitError(error: string): string {
-  return error.trim() || "Não consegui conectar o Orbit. Escolha a pasta de novo.";
+  return (
+    error.trim() || "Não consegui conectar o Orbit. Escolha a pasta de novo."
+  );
 }
 
 export const ConectarBridge = {
   /** Procura a pasta do Orbit; `null` quando não achou. Não grava nada. */
   detectOrbit: () => ask<string | null>("orbit_detect"),
   /** O seletor de pasta do sistema; `null` quando o dono cancela. */
-  pickFolder: async (): Promise<AskResult<string | null>> => ask<string | null>("pick_folder", { start: null }),
+  pickFolder: async (): Promise<AskResult<string | null>> =>
+    ask<string | null>("pick_folder", { start: null }),
   /** O `client_secret_*.json` mais recente em Downloads (só o caminho). */
   findDownload: () => ask<string | null>("google_find_client_download"),
   /** O seletor de arquivo: o Rust lê, valida e guarda. `null` quando o dono cancela. */
   pickClientFile: () => ask<GoogleStatus | null>("google_pick_client_file"),
   /** Importa o arquivo que o dono confirmou. */
-  importClientFile: (path: string) => ask<GoogleStatus>("google_import_client_file", { path }),
+  importClientFile: (path: string) =>
+    ask<GoogleStatus>("google_import_client_file", { path }),
   /** Abre um link no navegador. */
   openUrl: async (url: string): Promise<void> => {
     if (IS_TAURI) await Bridge.openUrl(url);

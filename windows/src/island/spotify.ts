@@ -17,10 +17,13 @@ export interface SpotifyHost {
 
 export function registerSpotifyHandlers(island: SpotifyHost) {
   void onEvent<SpotifyState>("spotify", (s) => applySpotify(island, s));
-  void onEvent<{ artUrl: string; dataUrl: string }>("spotify-artwork", (art) => {
-    Spotify.artwork = art;
-    State.notify();
-  });
+  void onEvent<{ artUrl: string; dataUrl: string }>(
+    "spotify-artwork",
+    (art) => {
+      Spotify.artwork = art;
+      State.notify();
+    },
+  );
   State.subscribe(() => {
     syncPillName();
     refreshWhenShown();
@@ -33,7 +36,12 @@ export function applySpotify(island: SpotifyHost, next: SpotifyState) {
   Spotify.state = next;
   syncPillName();
   // Only on not playing → playing (SpotifyController.setPlaying).
-  if (!wasPlaying && State.spotifyPlaying && !State.paused && State.mode === "hidden") {
+  if (
+    !wasPlaying &&
+    State.spotifyPlaying &&
+    !State.paused &&
+    State.mode === "hidden"
+  ) {
     island.revealSilently();
   }
   State.notify();
@@ -52,7 +60,10 @@ export function syncPillName() {
 let shown = false;
 
 function refreshWhenShown() {
-  const now = State.mode === "expanded" && State.view === "overview" && MUSIC_IDS.includes(State.focusTask?.id ?? "");
+  const now =
+    State.mode === "expanded" &&
+    State.view === "overview" &&
+    MUSIC_IDS.includes(State.focusTask?.id ?? "");
   if (now && !shown) void Bridge.spotifyRefresh();
   shown = now;
 }

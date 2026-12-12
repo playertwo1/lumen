@@ -59,7 +59,12 @@ pub struct KeyLogic {
 
 impl Default for KeyLogic {
     fn default() -> Self {
-        Self { phase: Phase::Idle, one_tap: false, held: false, last_down: 0.0 }
+        Self {
+            phase: Phase::Idle,
+            one_tap: false,
+            held: false,
+            last_down: 0.0,
+        }
     }
 }
 
@@ -110,7 +115,9 @@ impl KeyLogic {
 
     pub fn key_up(&mut self, t: f64) -> Action {
         self.held = false;
-        let Phase::Holding { since } = self.phase else { return Action::None };
+        let Phase::Holding { since } = self.phase else {
+            return Action::None;
+        };
         if t - since >= HOLD_THRESHOLD {
             self.phase = Phase::Idle;
             return Action::Finish;
@@ -119,7 +126,9 @@ impl KeyLogic {
             self.phase = Phase::Locked;
             return Action::Lock;
         }
-        self.phase = Phase::TapWait { until: t + DOUBLE_TAP_WINDOW };
+        self.phase = Phase::TapWait {
+            until: t + DOUBLE_TAP_WINDOW,
+        };
         Action::None
     }
 
@@ -223,7 +232,12 @@ impl FlowKey {
             FlowKey::LeftCtrl => "Left Ctrl".into(),
             FlowKey::LeftAlt => "Left Alt".into(),
             FlowKey::LeftShift => "Left Shift".into(),
-            FlowKey::LeftCtrlSuper => if cfg!(windows) { "Ctrl + Win" } else { "Ctrl + Super" }.into(),
+            FlowKey::LeftCtrlSuper => if cfg!(windows) {
+                "Ctrl + Win"
+            } else {
+                "Ctrl + Super"
+            }
+            .into(),
             FlowKey::Custom => self.codes(combo).join(" + "),
         }
     }
@@ -233,16 +247,33 @@ impl FlowKey {
 /// a few others every keyboard has in the same place.
 pub fn known_code(code: &str) -> bool {
     is_modifier_code(code)
-        || code.strip_prefix("Key").is_some_and(|c| c.len() == 1 && c.chars().all(|ch| ch.is_ascii_uppercase()))
-        || code.strip_prefix("Digit").is_some_and(|c| c.len() == 1 && c.chars().all(|ch| ch.is_ascii_digit()))
-        || code.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n))
-        || matches!(code, "Space" | "Backquote" | "Insert" | "Pause" | "ScrollLock" | "CapsLock" | "ContextMenu")
+        || code
+            .strip_prefix("Key")
+            .is_some_and(|c| c.len() == 1 && c.chars().all(|ch| ch.is_ascii_uppercase()))
+        || code
+            .strip_prefix("Digit")
+            .is_some_and(|c| c.len() == 1 && c.chars().all(|ch| ch.is_ascii_digit()))
+        || code
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=24).contains(&n))
+        || matches!(
+            code,
+            "Space" | "Backquote" | "Insert" | "Pause" | "ScrollLock" | "CapsLock" | "ContextMenu"
+        )
 }
 
 pub fn is_modifier_code(code: &str) -> bool {
     matches!(
         code,
-        "ControlLeft" | "ControlRight" | "AltLeft" | "AltRight" | "ShiftLeft" | "ShiftRight" | "MetaLeft" | "MetaRight"
+        "ControlLeft"
+            | "ControlRight"
+            | "AltLeft"
+            | "AltRight"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "MetaLeft"
+            | "MetaRight"
     )
 }
 
@@ -270,7 +301,9 @@ pub struct Combo {
 
 impl Combo {
     pub fn new(len: usize) -> Self {
-        Self { held: vec![false; len] }
+        Self {
+            held: vec![false; len],
+        }
     }
 
     /// Every key is down (Windows reads it to keep a shortcut's own letter).
@@ -306,7 +339,10 @@ pub const DEFAULT_CANCEL_KEY: &str = "Escape";
 pub fn cancel_code_allowed(code: &str) -> bool {
     code == "Escape"
         || matches!(code, "Pause" | "ScrollLock" | "ContextMenu")
-        || code.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n))
+        || code
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=24).contains(&n))
 }
 
 /// Why a cancel key was refused (the text is what the settings show).
@@ -329,7 +365,11 @@ impl CancelKeyError {
 
 /// Checks a cancel key against the dictation shortcut (`dictation`, its codes)
 /// and the Lúmen shortcuts that hold keys of their own (`own`: name, codes).
-pub fn validate_cancel_key(code: &str, dictation: &[String], own: &[(&str, &[&str])]) -> Result<(), CancelKeyError> {
+pub fn validate_cancel_key(
+    code: &str,
+    dictation: &[String],
+    own: &[(&str, &[&str])],
+) -> Result<(), CancelKeyError> {
     if !cancel_code_allowed(code) {
         return Err(CancelKeyError::NotAllowed);
     }
@@ -416,7 +456,9 @@ pub mod bands {
 
     /// The `count + 1` band edges in Hz, spaced evenly on a log scale.
     pub fn edges(count: usize) -> Vec<f64> {
-        (0..=count).map(|i| LOW_HZ * (HIGH_HZ / LOW_HZ).powf(i as f64 / count as f64)).collect()
+        (0..=count)
+            .map(|i| LOW_HZ * (HIGH_HZ / LOW_HZ).powf(i as f64 / count as f64))
+            .collect()
     }
 
     /// The FFT bins [from, to) of each band, for `fft_size` samples at `sample_rate`.
@@ -451,19 +493,33 @@ mod tests {
     #[test]
     fn the_keys_of_each_choice() {
         assert_eq!(FlowKey::RightCtrl.codes(&[]), ["ControlRight"]);
-        assert_eq!(FlowKey::LeftCtrlSuper.codes(&[]), ["ControlLeft", "MetaLeft"]);
+        assert_eq!(
+            FlowKey::LeftCtrlSuper.codes(&[]),
+            ["ControlLeft", "MetaLeft"]
+        );
         assert_eq!(FlowKey::LeftAlt.codes(&[]), ["AltLeft"]);
         let combo: Vec<String> = ["AltLeft", "ShiftLeft", "KeyF"].map(String::from).to_vec();
         assert_eq!(FlowKey::Custom.codes(&combo), combo);
         assert_eq!(FlowKey::Custom.label(&combo), "AltLeft + ShiftLeft + KeyF");
         // Nothing usable, unknown names, doubles, too many: Right Ctrl, or what is left.
         assert_eq!(FlowKey::Custom.codes(&[]), ["ControlRight"]);
-        assert_eq!(FlowKey::Custom.codes(&["Hyper".into(), "KeyF".into(), "KeyF".into()]), ["KeyF"]);
-        let five: Vec<String> = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft", "KeyF"].map(String::from).to_vec();
+        assert_eq!(
+            FlowKey::Custom.codes(&["Hyper".into(), "KeyF".into(), "KeyF".into()]),
+            ["KeyF"]
+        );
+        let five: Vec<String> = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft", "KeyF"]
+            .map(String::from)
+            .to_vec();
         assert_eq!(FlowKey::Custom.codes(&five), ["ControlRight"]);
         // The other keys' names, written to the prefs, are kept as they come.
-        assert_eq!(serde_json::to_string(&FlowKey::LeftShift).unwrap(), "\"left_shift\"");
-        assert_eq!(serde_json::from_str::<FlowKey>("\"custom\"").unwrap(), FlowKey::Custom);
+        assert_eq!(
+            serde_json::to_string(&FlowKey::LeftShift).unwrap(),
+            "\"left_shift\""
+        );
+        assert_eq!(
+            serde_json::from_str::<FlowKey>("\"custom\"").unwrap(),
+            FlowKey::Custom
+        );
     }
 
     #[test]
@@ -495,7 +551,10 @@ mod tests {
     fn a_left_alt_is_masked_after_its_down_and_before_its_up() {
         let left_alt = 0xA4;
         let right_alt = 0xA5;
-        assert_eq!(mask_step(ComboEdge::Down, true, left_alt), MaskStep::AfterDown);
+        assert_eq!(
+            mask_step(ComboEdge::Down, true, left_alt),
+            MaskStep::AfterDown
+        );
         assert_eq!(mask_step(ComboEdge::Up, true, left_alt), MaskStep::BeforeUp);
         assert_eq!(mask_step(ComboEdge::Repeat, true, left_alt), MaskStep::None);
         // Win keys too.
@@ -550,7 +609,10 @@ mod tests {
 
     #[test]
     fn with_one_tap_a_short_press_goes_hands_free() {
-        let mut k = KeyLogic { one_tap: true, ..Default::default() };
+        let mut k = KeyLogic {
+            one_tap: true,
+            ..Default::default()
+        };
         assert_eq!(k.key_down(0.0), Action::Start);
         assert_eq!(k.key_up(0.1), Action::Lock);
         assert_eq!(k.phase(), Phase::Locked);
@@ -664,7 +726,10 @@ mod tests {
 
     #[test]
     fn with_one_tap_the_next_tap_pastes_hands_free() {
-        let mut k = KeyLogic { one_tap: true, ..Default::default() };
+        let mut k = KeyLogic {
+            one_tap: true,
+            ..Default::default()
+        };
         assert_eq!(k.key_down(0.0), Action::Start);
         assert_eq!(k.key_up(0.1), Action::Lock);
         assert_eq!(k.key_down(4.0), Action::Finish);
@@ -687,15 +752,35 @@ mod tests {
     #[test]
     fn a_cancel_key_that_clashes_is_refused_with_a_message() {
         let combo: Vec<String> = vec!["AltLeft".into(), "F9".into()];
-        assert_eq!(validate_cancel_key("F9", &combo, &[]), Err(CancelKeyError::SameAsDictation));
-        assert!(CancelKeyError::SameAsDictation.message().contains("atalho do ditado"));
+        assert_eq!(
+            validate_cancel_key("F9", &combo, &[]),
+            Err(CancelKeyError::SameAsDictation)
+        );
+        assert!(CancelKeyError::SameAsDictation
+            .message()
+            .contains("atalho do ditado"));
         let own: [(&str, &[&str]); 1] = [("agente", &["F5"])];
-        assert_eq!(validate_cancel_key("F5", &combo, &own), Err(CancelKeyError::OwnShortcut("agente".into())));
-        assert!(validate_cancel_key("F5", &combo, &own).unwrap_err().message().contains("agente"));
+        assert_eq!(
+            validate_cancel_key("F5", &combo, &own),
+            Err(CancelKeyError::OwnShortcut("agente".into()))
+        );
+        assert!(validate_cancel_key("F5", &combo, &own)
+            .unwrap_err()
+            .message()
+            .contains("agente"));
         // Letters and modifiers type or shift: not allowed.
-        assert_eq!(validate_cancel_key("KeyQ", &combo, &[]), Err(CancelKeyError::NotAllowed));
-        assert_eq!(validate_cancel_key("AltRight", &combo, &[]), Err(CancelKeyError::NotAllowed));
-        assert_eq!(validate_cancel_key("Tab", &combo, &[]), Err(CancelKeyError::NotAllowed));
+        assert_eq!(
+            validate_cancel_key("KeyQ", &combo, &[]),
+            Err(CancelKeyError::NotAllowed)
+        );
+        assert_eq!(
+            validate_cancel_key("AltRight", &combo, &[]),
+            Err(CancelKeyError::NotAllowed)
+        );
+        assert_eq!(
+            validate_cancel_key("Tab", &combo, &[]),
+            Err(CancelKeyError::NotAllowed)
+        );
         assert_eq!(validate_cancel_key("F10", &combo, &[]), Ok(()));
         assert_eq!(validate_cancel_key("Escape", &combo, &[]), Ok(()));
     }

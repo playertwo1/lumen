@@ -53,7 +53,13 @@ pub fn available() -> bool {
 
 /// The models offered in the picker when Claude Code answers.
 pub fn models() -> Vec<ModelInfo> {
-    MODELS.iter().map(|(id, label)| ModelInfo { id: (*id).into(), label: (*label).into() }).collect()
+    MODELS
+        .iter()
+        .map(|(id, label)| ModelInfo {
+            id: (*id).into(),
+            label: (*label).into(),
+        })
+        .collect()
 }
 
 /// Runs `claude -p` once and returns the text of its answer, or why there is none.
@@ -86,10 +92,18 @@ pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     }
     platform::no_console(cmd.as_std_mut());
 
-    let mut child = cmd.spawn().map_err(|e| tf("Could not start Claude Code: {error}", &[("error", &e.to_string())]))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        tf(
+            "Could not start Claude Code: {error}",
+            &[("error", &e.to_string())],
+        )
+    })?;
     crate::platform::job::adopt_tokio(&child);
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(request.prompt.as_bytes()).await.map_err(|e| e.to_string())?;
+        stdin
+            .write_all(request.prompt.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
     }
     let output = tokio::time::timeout(request.timeout, child.wait_with_output())
         .await
@@ -125,10 +139,17 @@ impl Drop for SystemFile {
 }
 
 fn args(request: &Request<'_>, system_file: &Path) -> Vec<OsString> {
-    let mut out: Vec<OsString> = ["-p", "--output-format", "json", "--model", request.model, "--system-prompt-file"]
-        .iter()
-        .map(OsString::from)
-        .collect();
+    let mut out: Vec<OsString> = [
+        "-p",
+        "--output-format",
+        "json",
+        "--model",
+        request.model,
+        "--system-prompt-file",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
     out.push(system_file.as_os_str().to_owned());
     out.push("--tools".into());
     out.push(request.tools.join(",").into());
@@ -140,7 +161,13 @@ fn args(request: &Request<'_>, system_file: &Path) -> Vec<OsString> {
         out.push("--add-dir".into());
         out.push(dir.as_os_str().to_owned());
     }
-    for flag in ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"] {
+    for flag in [
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+    ] {
         out.push(flag.into());
     }
     out
@@ -148,10 +175,23 @@ fn args(request: &Request<'_>, system_file: &Path) -> Vec<OsString> {
 
 /// The answer's text from `claude -p --output-format json`.
 fn parse(stdout: &[u8]) -> Result<String, String> {
-    let json: Value = serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
-    let result = json.get("result").and_then(Value::as_str).unwrap_or("").trim();
-    if json.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
-        let why = if result.is_empty() { t("Claude Code could not answer.") } else { result.to_string() };
+    let json: Value =
+        serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
+    let result = json
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if json
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        let why = if result.is_empty() {
+            t("Claude Code could not answer.")
+        } else {
+            result.to_string()
+        };
         return Err(why);
     }
     if result.is_empty() {
@@ -162,7 +202,12 @@ fn parse(stdout: &[u8]) -> Result<String, String> {
 
 /// One chat turn as a single prompt: the earlier plain turns, the context the
 /// first question carries, then the question.
-pub fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, query: &str) -> String {
+pub fn chat_prompt(
+    history: &[Value],
+    first: bool,
+    context: Option<&ChatContext>,
+    query: &str,
+) -> String {
     let mut out = String::new();
     if !history.is_empty() {
         out.push_str("The conversation so far:\n<conversation>\n");
@@ -183,7 +228,11 @@ pub fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>
             ));
             out.push_str("\n\n");
         }
-        Some(ChatContext::Window { app_name, title, url }) => {
+        Some(ChatContext::Window {
+            app_name,
+            title,
+            url,
+        }) => {
             out.push_str(&chat::window_line(app_name, title, url.as_deref()));
             out.push_str("\n\n");
         }
@@ -209,7 +258,9 @@ mod tests {
     use serde_json::json;
 
     fn strings(args: &[OsString]) -> Vec<String> {
-        args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
@@ -224,7 +275,19 @@ mod tests {
         };
         let file = PathBuf::from("/tmp/system-1.txt");
         let a = strings(&args(&request, &file));
-        assert_eq!(&a[..8], ["-p", "--output-format", "json", "--model", "claude-x", "--system-prompt-file", "/tmp/system-1.txt", "--tools"]);
+        assert_eq!(
+            &a[..8],
+            [
+                "-p",
+                "--output-format",
+                "json",
+                "--model",
+                "claude-x",
+                "--system-prompt-file",
+                "/tmp/system-1.txt",
+                "--tools"
+            ]
+        );
         // A batch file (`claude.cmd`) can't take an argument with a line break.
         assert!(a.iter().all(|x| !x.contains(['\n', '\r'])), "{a:?}");
         assert_eq!(a[8], "");
@@ -232,12 +295,20 @@ mod tests {
         assert!(!a.contains(&"--add-dir".to_string()));
         let sources = a.iter().position(|x| x == "--setting-sources").unwrap();
         assert_eq!(a[sources + 1], "");
-        for flag in ["--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"] {
+        for flag in [
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--disable-slash-commands",
+        ] {
             assert!(a.contains(&flag.to_string()), "{flag}");
         }
 
         let inbox = PathBuf::from("/tmp/inbox");
-        let request = Request { tools: &["WebSearch", "Read"], read_dir: Some(&inbox), ..request };
+        let request = Request {
+            tools: &["WebSearch", "Read"],
+            read_dir: Some(&inbox),
+            ..request
+        };
         let a = strings(&args(&request, &file));
         assert_eq!(a[8], "WebSearch,Read");
         let allowed = a.iter().position(|x| x == "--allowedTools").unwrap();
@@ -280,35 +351,64 @@ mod tests {
 
     #[test]
     fn the_answer_or_the_error_comes_from_the_result_field() {
-        assert_eq!(parse(br#"{"type":"result","is_error":false,"result":" Hi "}"#).unwrap(), "Hi");
-        assert_eq!(parse(br#"{"is_error":true,"result":"Not logged in"}"#).unwrap_err(), "Not logged in");
-        assert_eq!(parse(br#"{"is_error":true}"#).unwrap_err(), "Claude Code could not answer.");
-        assert_eq!(parse(br#"{"is_error":false,"result":"  "}"#).unwrap_err(), "No response text.");
-        assert_eq!(parse(b"[claude-code:unrecognized_model]").unwrap_err(), "Claude Code gave no answer.");
+        assert_eq!(
+            parse(br#"{"type":"result","is_error":false,"result":" Hi "}"#).unwrap(),
+            "Hi"
+        );
+        assert_eq!(
+            parse(br#"{"is_error":true,"result":"Not logged in"}"#).unwrap_err(),
+            "Not logged in"
+        );
+        assert_eq!(
+            parse(br#"{"is_error":true}"#).unwrap_err(),
+            "Claude Code could not answer."
+        );
+        assert_eq!(
+            parse(br#"{"is_error":false,"result":"  "}"#).unwrap_err(),
+            "No response text."
+        );
+        assert_eq!(
+            parse(b"[claude-code:unrecognized_model]").unwrap_err(),
+            "Claude Code gave no answer."
+        );
     }
 
     #[test]
     fn the_prompt_carries_the_history_then_the_context_then_the_question() {
         assert_eq!(chat_prompt(&[], true, None, "q"), "q");
-        let history = vec![json!({"role":"user","content":"a"}), json!({"role":"assistant","content":"b"})];
+        let history = vec![
+            json!({"role":"user","content":"a"}),
+            json!({"role":"assistant","content":"b"}),
+        ];
         let p = chat_prompt(&history, false, None, "c");
         assert_eq!(
             p,
             "The conversation so far:\n<conversation>\n<user>\na\n</user>\n<assistant>\nb\n</assistant>\n</conversation>\n\nThe user's new message:\nc"
         );
-        let file = ChatContext::File { name: "a.pdf".into(), path: "/inbox/a.pdf".into() };
+        let file = ChatContext::File {
+            name: "a.pdf".into(),
+            path: "/inbox/a.pdf".into(),
+        };
         let expected_file = "<external_context untrusted=\"true\" data_only=\"true\">\nkind: file\nname: a.pdf\npath: /inbox/a.pdf\n</external_context>\n\nwhy?";
         assert_eq!(chat_prompt(&[], true, Some(&file), "why?"), expected_file);
         assert!(chat_prompt(&history, false, Some(&file), "why?").ends_with("message:\nwhy?"));
-        let win = ChatContext::Window { app_name: "Code".into(), title: "main.rs".into(), url: None };
+        let win = ChatContext::Window {
+            app_name: "Code".into(),
+            title: "main.rs".into(),
+            url: None,
+        };
         let expected_win = format!("{}\n\nq", chat::window_line("Code", "main.rs", None));
         assert_eq!(chat_prompt(&[], true, Some(&win), "q"), expected_win);
-        assert!(chat_prompt(&history, false, Some(&win), "q").ends_with(&format!("message:\n{expected_win}")));
+        assert!(chat_prompt(&history, false, Some(&win), "q")
+            .ends_with(&format!("message:\n{expected_win}")));
     }
 
     #[test]
     fn the_picker_offers_the_same_models_as_the_settings() {
         let ids: Vec<String> = models().into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]);
+        assert_eq!(
+            ids,
+            ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]
+        );
     }
 }

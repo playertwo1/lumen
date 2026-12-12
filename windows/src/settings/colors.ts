@@ -32,7 +32,11 @@ export function colorDot(
 
   const open = () => {
     closeOpen?.();
-    const palette = h("div", { class: "palette", role: "group", "aria-label": t("Color") });
+    const palette = h("div", {
+      class: "palette",
+      role: "group",
+      "aria-label": t("Color"),
+    });
 
     const close = () => {
       palette.remove();
@@ -79,7 +83,10 @@ export function colorDot(
     document.body.append(palette);
     // Under the dot, kept inside the window whichever way the text runs.
     const at = dot.getBoundingClientRect();
-    const left = Math.max(8, Math.min(at.left - 10, window.innerWidth - palette.offsetWidth - 8));
+    const left = Math.max(
+      8,
+      Math.min(at.left - 10, window.innerWidth - palette.offsetWidth - 8),
+    );
     palette.style.left = `${left}px`;
     palette.style.top = `${at.bottom + 8}px`;
 
@@ -87,7 +94,10 @@ export function colorDot(
     document.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", close);
     closeOpen = close;
-    (palette.querySelector<HTMLElement>(".swatch.on") ?? palette.querySelector<HTMLElement>(".swatch"))?.focus();
+    (
+      palette.querySelector<HTMLElement>(".swatch.on") ??
+      palette.querySelector<HTMLElement>(".swatch")
+    )?.focus();
   };
 
   dot.addEventListener("click", () => (closeOpen ? closeOpen() : open()));

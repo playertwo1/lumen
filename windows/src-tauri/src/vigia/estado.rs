@@ -49,6 +49,7 @@ impl Kind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn needs_target(self) -> bool {
         matches!(self, Kind::Message | Kind::Mail | Kind::Ci)
     }
@@ -66,7 +67,11 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
     match kind {
         Kind::TaskToday | Kind::Quota => Ok(String::new()),
         Kind::Message => {
-            if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            if raw.len() == 16
+                && raw
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
                 Ok(raw.to_string())
             } else {
                 Err("conversa inválida")
@@ -74,16 +79,34 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
         }
         Kind::Mail => {
             let lower = raw.to_lowercase();
-            let ok = (3..=80).contains(&lower.chars().count()) && lower.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c));
-            if ok { Ok(lower) } else { Err("remetente inválido") }
+            let ok = (3..=80).contains(&lower.chars().count())
+                && lower
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c));
+            if ok {
+                Ok(lower)
+            } else {
+                Err("remetente inválido")
+            }
         }
         Kind::Ci => {
             let mut parts = raw.split('/');
-            let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else { return Err("repositório inválido") };
-            let part_ok = |p: &str| {
-                (1..=100).contains(&p.len()) && !p.starts_with('-') && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
+                return Err("repositório inválido");
             };
-            if part_ok(owner) && part_ok(repo) { Ok(raw.to_string()) } else { Err("repositório inválido") }
+            let part_ok = |p: &str| {
+                (1..=100).contains(&p.len())
+                    && !p.starts_with('-')
+                    && p != "."
+                    && p != ".."
+                    && p.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            };
+            if part_ok(owner) && part_ok(repo) {
+                Ok(raw.to_string())
+            } else {
+                Err("repositório inválido")
+            }
         }
     }
 }
@@ -114,7 +137,18 @@ pub struct Vigia {
 
 impl Default for Vigia {
     fn default() -> Self {
-        Vigia { id: String::new(), kind: Kind::Quota, target: String::new(), interval_min: 15, enabled: false, failures: 0, off_by_failures: false, next_ms: 0, seeded: false, seen: Vec::new() }
+        Vigia {
+            id: String::new(),
+            kind: Kind::Quota,
+            target: String::new(),
+            interval_min: 15,
+            enabled: false,
+            failures: 0,
+            off_by_failures: false,
+            next_ms: 0,
+            seeded: false,
+            seen: Vec::new(),
+        }
     }
 }
 
@@ -228,7 +262,11 @@ impl State {
     }
 
     pub fn note(&mut self, id: &str, at_ms: i64, result: Res) {
-        self.history.push(Hist { id: id.to_string(), at_ms, result });
+        self.history.push(Hist {
+            id: id.to_string(),
+            at_ms,
+            result,
+        });
         let own = self.history.iter().filter(|h| h.id == id).count();
         if own > HISTORY_PER_ID {
             if let Some(pos) = self.history.iter().position(|h| h.id == id) {
@@ -248,7 +286,13 @@ impl State {
             What::Summary => "s",
             What::Before => "b",
         });
-        self.pending.push(Pend { key, what, who: who.to_string(), at_ms, start_ms });
+        self.pending.push(Pend {
+            key,
+            what,
+            who: who.to_string(),
+            at_ms,
+            start_ms,
+        });
         if self.pending.len() > MAX_PENDING {
             let drop = self.pending.len() - MAX_PENDING;
             self.pending.drain(..drop);
@@ -271,18 +315,17 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn load_from(dir: &std::path::Path) -> State {
-    std::fs::read(dir.join("vigia.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(dir.join("vigia.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Grava por um temporário e uma troca.
 pub fn save_to(dir: &std::path::Path, state: &State) -> bool {
-    std::fs::create_dir_all(dir)
-        .and_then(|_| serde_json::to_vec(state).map_err(std::io::Error::other))
-        .and_then(|bytes| {
-            let tmp = dir.join("vigia.json.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(&tmp, dir.join("vigia.json"))
-        })
+    serde_json::to_vec(state)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join("vigia.json"), &bytes))
         .is_ok()
 }
 
@@ -292,12 +335,18 @@ mod tests {
 
     #[test]
     fn targets_are_checked_by_kind() {
-        assert_eq!(clean_target(Kind::Ci, " dono/repo.x "), Ok("dono/repo.x".to_string()));
+        assert_eq!(
+            clean_target(Kind::Ci, " dono/repo.x "),
+            Ok("dono/repo.x".to_string())
+        );
         assert!(clean_target(Kind::Ci, "dono/repo/x").is_err());
         assert!(clean_target(Kind::Ci, "--version/x").is_err());
         assert!(clean_target(Kind::Ci, "dono/..").is_err());
         assert!(clean_target(Kind::Ci, "dono/re po").is_err());
-        assert_eq!(clean_target(Kind::Mail, "Ana@Exemplo.com"), Ok("ana@exemplo.com".to_string()));
+        assert_eq!(
+            clean_target(Kind::Mail, "Ana@Exemplo.com"),
+            Ok("ana@exemplo.com".to_string())
+        );
         assert!(clean_target(Kind::Mail, "a b").is_err());
         assert!(clean_target(Kind::Mail, "ab").is_err());
         assert!(clean_target(Kind::Message, "0123456789abcdef").is_ok());
@@ -310,7 +359,14 @@ mod tests {
         assert_eq!(clamp_interval(0), 1);
         assert_eq!(clamp_interval(-5), 1);
         assert_eq!(clamp_interval(99_999), 1440);
-        assert_eq!(Vigia { interval_min: 0, ..Vigia::default() }.interval_ms(), 60_000);
+        assert_eq!(
+            Vigia {
+                interval_min: 0,
+                ..Vigia::default()
+            }
+            .interval_ms(),
+            60_000
+        );
     }
 
     #[test]
@@ -319,17 +375,26 @@ mod tests {
         for i in 0..50 {
             s.note("vg-1", i, Res::Ok);
         }
-        assert_eq!(s.history.iter().filter(|h| h.id == "vg-1").count(), HISTORY_PER_ID);
+        assert_eq!(
+            s.history.iter().filter(|h| h.id == "vg-1").count(),
+            HISTORY_PER_ID
+        );
         assert_eq!(s.history.first().unwrap().at_ms, 20);
         let json = serde_json::to_string(&s.history).unwrap();
-        assert!(json.contains("\"id\"") && json.contains("\"atMs\"") && json.contains("\"result\""));
+        assert!(
+            json.contains("\"id\"") && json.contains("\"atMs\"") && json.contains("\"result\"")
+        );
     }
 
     #[test]
     fn nothing_on_means_not_active() {
         let mut s = State::default();
         assert!(!s.active());
-        s.vigias.push(Vigia { id: "vg-1".into(), enabled: false, ..Vigia::default() });
+        s.vigias.push(Vigia {
+            id: "vg-1".into(),
+            enabled: false,
+            ..Vigia::default()
+        });
         assert!(!s.active());
         s.vigias[0].enabled = true;
         assert!(s.active());
@@ -339,8 +404,18 @@ mod tests {
     fn the_file_round_trips_without_any_text() {
         let dir = std::env::temp_dir().join(format!("lumen-vigia-estado-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut s = State { summary_on: true, ..State::default() };
-        s.vigias.push(Vigia { id: "vg-1".into(), kind: Kind::Ci, target: "dono/repo".into(), enabled: true, next_ms: 5, ..Vigia::default() });
+        let mut s = State {
+            summary_on: true,
+            ..State::default()
+        };
+        s.vigias.push(Vigia {
+            id: "vg-1".into(),
+            kind: Kind::Ci,
+            target: "dono/repo".into(),
+            enabled: true,
+            next_ms: 5,
+            ..Vigia::default()
+        });
         s.note("vg-1", 9, Res::Alert);
         assert!(save_to(&dir, &s));
         assert_eq!(load_from(&dir), s);

@@ -10,95 +10,94 @@ std::arch::global_asm!(
 );
 
 mod action_cards;
-mod ajudantes;
+mod agenda;
 mod agent_hooks;
 mod agent_usage;
-mod avisos_windows;
-mod agenda;
-mod orbit;
-mod painel;
-mod proativo;
-mod vigia;
-mod rotinas;
 mod agents;
 mod agy_approvals;
-mod agy_t3;
+mod agy_plan;
 mod agy_rules;
+mod agy_t3;
+mod ajudantes;
+mod app_profiles;
+mod avisos_windows;
+mod backup;
+mod calcom;
+mod capture;
 mod chat;
 mod chat_proprio;
-mod falas;
+mod chatgpt;
 mod claude;
 mod claude_code;
-mod computer_use;
-mod web;
 mod cli_relay;
-mod agy_plan;
+mod click_hold;
+mod clima;
+mod clipboard;
 mod codex_plan;
+mod computer_use;
 mod config_file;
 mod delegar;
 mod delegar_contas;
 mod delegar_quadro;
 mod desktop;
+mod falas;
 mod files;
-#[cfg(windows)]
-mod app_profiles;
-mod click_hold;
-mod fullscreen;
-mod music;
 mod flow;
+mod fullscreen;
+mod git;
 mod github;
-mod backup;
 mod github_conta;
 mod github_drafts;
-mod git;
 mod google;
 mod herdr;
 mod hooks;
 mod i18n;
 mod identity;
 mod integrations;
-mod calcom;
-mod clima;
-mod chatgpt;
 mod island;
 mod launch;
 mod local_chat;
 mod log;
 mod mail;
 mod mochi;
+mod music;
 mod net;
 mod notes;
+mod ocr;
 mod openai_compat;
+mod orbit;
 mod orca;
+mod painel;
+#[cfg(windows)]
+mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
 #[cfg(target_os = "linux")]
 mod portal;
+mod proativo;
 mod recap;
+mod rotinas;
 mod secrets;
 mod session_window;
-mod transcript;
 mod settings;
 mod shortcuts;
 mod sounds;
-mod sync_ext;
 mod speech;
 mod spotify;
+mod sync_ext;
 mod tasks;
+mod transcript;
 mod tray;
 mod update;
+mod uso_agentes;
+mod vigia;
+mod vitals;
 mod voice;
+mod web;
 #[cfg(windows)]
 mod webview_drop;
-#[cfg(windows)]
-mod permission_notifications;
 mod webview_memory;
-mod capture;
-mod clipboard;
-mod ocr;
-mod vitals;
-mod uso_agentes;
 mod whatsapp;
 mod window_context;
 
@@ -108,7 +107,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_autostart::{ManagerExt, MacosLauncher};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
 use files::DroppedFile;
@@ -117,7 +116,11 @@ use island::{PollGate, ScreenInfo};
 use pipe::Pending;
 use settings::Settings;
 
-pub const PRODUCT_NAME: &str = if cfg!(target_os = "windows") { "Lumen" } else { "Coucou" };
+pub const PRODUCT_NAME: &str = if cfg!(target_os = "windows") {
+    "Lumen"
+} else {
+    "Coucou"
+};
 
 pub struct Shared {
     pub settings: Mutex<Settings>,
@@ -157,7 +160,8 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
 fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     let (settings, screen_changed, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
-        let screen_changed = current.screen != settings.screen || current.island_corner != settings.island_corner;
+        let screen_changed =
+            current.screen != settings.screen || current.island_corner != settings.island_corner;
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
         // Where Mochi sits on the desktop is desktop.rs's to say, not a webview's.
@@ -180,14 +184,23 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         // Piloto dos cartões de ação (OpenBot 01): só o settings.json liga; o webview não muda.
         settings.action_cards_pilot = current.action_cards_pilot;
         *current = settings;
-        (current.clone(), screen_changed, autostart_changed, shortcuts_changed)
+        (
+            current.clone(),
+            screen_changed,
+            autostart_changed,
+            shortcuts_changed,
+        )
     };
     if let Err(err) = settings::save(&settings) {
         log::line(format!("could not save settings: {err}"));
     }
     if autostart_changed {
         let manager = app.autolaunch();
-        let result = if settings.autostart { manager.enable() } else { manager.disable() };
+        let result = if settings.autostart {
+            manager.enable()
+        } else {
+            manager.disable()
+        };
         if let Err(err) = result {
             eprintln!("[coucou] autostart: {err}");
         }
@@ -260,7 +273,13 @@ fn language_changed(app: &AppHandle) {
 /// Hidden island → shrink the window to the invisible wake strip and park the
 /// cursor poll; anything else → full panel and 60 Hz polling.
 #[tauri::command]
-fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: Option<f64>, height: Option<f64>) {
+fn set_collapsed(
+    app: AppHandle,
+    shared: State<Shared>,
+    collapsed: bool,
+    width: Option<f64>,
+    height: Option<f64>,
+) {
     let pref = shared.settings.lock().unwrap().screen.clone();
     shared.gate.collapsed.store(collapsed, Ordering::Relaxed);
     // A folded island is never the big panel's: it comes back at the usual size.
@@ -268,7 +287,10 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: 
         island::set_big(false);
     }
     // An older page sends no size: the wake strip, as before.
-    let size = island::clamp_collapsed((width.unwrap_or(island::STRIP_W), height.unwrap_or(island::STRIP_H)));
+    let size = island::clamp_collapsed((
+        width.unwrap_or(island::STRIP_W),
+        height.unwrap_or(island::STRIP_H),
+    ));
     *shared.gate.collapsed_size.lock().unwrap() = size;
     // The poll stops first: a tick of it after this could make the closed
     // island click-through again (see spawn_cursor_poll).
@@ -300,7 +322,12 @@ fn fullscreen_set_pending(pending: bool) {
 /// The front end pushes the island shape; Rust decides click-through from it.
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
-    shared.gate.set_rect(island::IslandRect { x, y, w: width, h: height });
+    shared.gate.set_rect(island::IslandRect {
+        x,
+        y,
+        w: width,
+        h: height,
+    });
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
         island::refresh_click_through(&app, &shared.gate);
@@ -309,7 +336,9 @@ fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width:
 
 #[tauri::command]
 fn focus_window(app: AppHandle, focused: bool) {
-    let Some(win) = island::window(&app) else { return };
+    let Some(win) = island::window(&app) else {
+        return;
+    };
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -329,20 +358,23 @@ fn reposition(app: AppHandle, shared: State<Shared>) {
 /// cut), correct its zoom so one CSS px is one logical px again.
 #[tauri::command]
 fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
-    let Some(win) = island::window(&app) else { return false };
+    let Some(win) = island::window(&app) else {
+        return false;
+    };
     let scale = win.scale_factor().unwrap_or(1.0);
     static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
     let mut zoom = ZOOM.lock().unwrap();
     if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) {
         *zoom = new_zoom;
-        log::line(format!("webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"));
+        log::line(format!(
+            "webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"
+        ));
         let _ = win.set_zoom(new_zoom);
         true
     } else {
         false
     }
 }
-
 
 /// The displays the island can be pinned to, for Settings.
 #[tauri::command]
@@ -363,7 +395,10 @@ fn open_url(url: String) {
 #[tauri::command]
 fn open_gitlab_url(url: String) {
     let base = secrets::get("gitlab-url").unwrap_or_else(|| "https://gitlab.com".into());
-    let (Ok(target), Ok(instance)) = (reqwest::Url::parse(&url), reqwest::Url::parse(base.trim())) else { return };
+    let (Ok(target), Ok(instance)) = (reqwest::Url::parse(&url), reqwest::Url::parse(base.trim()))
+    else {
+        return;
+    };
     if is_forge_instance_url(&target, &instance) {
         open_url(url);
     }
@@ -392,8 +427,12 @@ fn open_gitea() {
 
 #[tauri::command]
 fn open_gitea_url(url: String) {
-    let (Ok(target), Some(base)) = (reqwest::Url::parse(&url), secrets::get("gitea-url")) else { return };
-    let Ok(instance) = reqwest::Url::parse(&base) else { return };
+    let (Ok(target), Some(base)) = (reqwest::Url::parse(&url), secrets::get("gitea-url")) else {
+        return;
+    };
+    let Ok(instance) = reqwest::Url::parse(&base) else {
+        return;
+    };
     if is_forge_instance_url(&target, &instance) {
         open_url(url);
     }
@@ -442,7 +481,11 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
     };
-    let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
+    let folder = path
+        .as_deref()
+        .map(session_window::folder_name)
+        .unwrap_or_default()
+        .to_string();
     #[cfg(windows)]
     {
         let title = session_id.as_deref().and_then(session_window::title);
@@ -502,13 +545,19 @@ pub(crate) fn resolve_focus_target_kind(pill_id: &str) -> FocusTargetKind {
 /// Botão ↗ do notch aberto: foca ou abre o aplicativo / sessão em foco
 /// (MailCraft/Outlook, Codex, Claude Code, Claude Desktop, Antigravity ou outro agente).
 #[tauri::command]
-async fn open_focus_target(pill_id: String, session_id: Option<String>, path: Option<String>) -> bool {
+async fn open_focus_target(
+    pill_id: String,
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     match resolve_focus_target_kind(&pill_id) {
         FocusTargetKind::Mail => {
             let cfg = mail::mail_config_get();
-            tauri::async_runtime::spawn_blocking(move || mail::open_mail_client_sync(&cfg.backend, cfg.port))
-                .await
-                .unwrap_or(false)
+            tauri::async_runtime::spawn_blocking(move || {
+                mail::open_mail_client_sync(&cfg.backend, cfg.port)
+            })
+            .await
+            .unwrap_or(false)
         }
         FocusTargetKind::ClaudeDesktop => {
             tauri::async_runtime::spawn_blocking(platform::open_claude_desktop)
@@ -519,19 +568,29 @@ async fn open_focus_target(pill_id: String, session_id: Option<String>, path: Op
             if session_id.is_some() && open_session(session_id, path.clone()).await {
                 return true;
             }
-            tauri::async_runtime::spawn_blocking(move || platform::open_antigravity(path.as_deref()))
-                .await
-                .unwrap_or(false)
+            tauri::async_runtime::spawn_blocking(move || {
+                platform::open_antigravity(path.as_deref())
+            })
+            .await
+            .unwrap_or(false)
         }
         FocusTargetKind::Codex => {
             if let Some(sid) = session_id.as_deref() {
                 if let Some(owners) = session_window::lookup(sid) {
-                    let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
+                    let folder = path
+                        .as_deref()
+                        .map(session_window::folder_name)
+                        .unwrap_or_default()
+                        .to_string();
                     #[cfg(windows)]
                     {
                         let title = session_window::title(sid);
                         if tauri::async_runtime::spawn_blocking(move || {
-                            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+                            platform::focus_session_window_hinted(
+                                &owners,
+                                &folder,
+                                title.as_deref(),
+                            )
                         })
                         .await
                         .unwrap_or(false)
@@ -552,9 +611,11 @@ async fn open_focus_target(pill_id: String, session_id: Option<String>, path: Op
             if session_id.is_some() && open_session(session_id, path.clone()).await {
                 return true;
             }
-            tauri::async_runtime::spawn_blocking(move || platform::open_claude_code(path.as_deref()))
-                .await
-                .unwrap_or(false)
+            tauri::async_runtime::spawn_blocking(move || {
+                platform::open_claude_code(path.as_deref())
+            })
+            .await
+            .unwrap_or(false)
         }
         FocusTargetKind::SessionOrFallback => open_session(session_id, path).await,
     }
@@ -573,7 +634,9 @@ fn diff_file(path: &str) -> Option<&std::path::Path> {
 /// xdg-open or Explorer would run a script that Claude just wrote.
 #[tauri::command]
 fn open_file_in_vscode(path: String) -> bool {
-    let Some(file) = diff_file(&path) else { return false };
+    let Some(file) = diff_file(&path) else {
+        return false;
+    };
     if let Some(code) = platform::find_on_path("code") {
         let mut cmd = Command::new(code);
         cmd.arg(file);
@@ -741,20 +804,28 @@ fn status_line_apply(
 /// shows. Off the main thread: it can take a few seconds.
 #[tauri::command]
 async fn codex_plan_usage() -> Option<serde_json::Value> {
-    tauri::async_runtime::spawn_blocking(codex_plan::read).await.ok().flatten()
+    tauri::async_runtime::spawn_blocking(codex_plan::read)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Antigravity plan usage, asked of the Antigravity CLI (`agy /usage`) when its
 /// pill shows. Off the main thread: it can take a few seconds.
 #[tauri::command]
 async fn agy_plan_usage() -> Option<serde_json::Value> {
-    tauri::async_runtime::spawn_blocking(agy_plan::read).await.ok().flatten()
+    tauri::async_runtime::spawn_blocking(agy_plan::read)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Read-only token totals from the local Codex rollout history.
 #[tauri::command]
 async fn agent_usage_read() -> agent_usage::Snapshot {
-    tauri::async_runtime::spawn_blocking(agent_usage::read).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(agent_usage::read)
+        .await
+        .unwrap_or_default()
 }
 
 /// Today's tokens and estimated cost per model (Claude Code and Codex), read from their local logs
@@ -878,6 +949,7 @@ fn capture_paste(path: String) -> bool {
 /// One chat turn with the provider picked in the chat view. API keys and any
 /// file bytes stay on the Rust side.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn chat_send(
     app: AppHandle,
     shared: State<'_, Shared>,
@@ -897,9 +969,15 @@ async fn chat_send(
         }
         None => (query, false),
     };
-    let mut reply = mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context, mail).await?;
+    let mut reply = mochi::chat_bridge::chat_send_with_mochi(
+        &app, &chat, &settings, &runtime, query, context, mail,
+    )
+    .await?;
     if cortado {
-        reply.text.push_str(&format!("\n\n_O anexo foi cortado em {} caracteres._", tasks::ferramentas::MAX_ANEXO));
+        reply.text.push_str(&format!(
+            "\n\n_O anexo foi cortado em {} caracteres._",
+            tasks::ferramentas::MAX_ANEXO
+        ));
     }
     Ok(reply)
 }
@@ -912,7 +990,8 @@ pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<
     let chat = app.state::<Chat>();
     let runtime = app.state::<mochi::MochiRuntime>();
     let settings = shared.settings.lock().unwrap().clone();
-    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None).await
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None)
+        .await
 }
 
 /// J14.1: um pedido falado é um turno do chat do Lumen, igual ao digitado: o mesmo `chat_send_with_mochi`,
@@ -922,13 +1001,17 @@ pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<Cha
     let chat = app.state::<Chat>();
     let runtime = app.state::<mochi::MochiRuntime>();
     let settings = shared.settings.lock().unwrap().clone();
-    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None, None).await
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None, None)
+        .await
 }
 
 /// The models a provider offers, for the picker in the chat view. Only asked
 /// once the user picked that provider, and only with its key or address.
 #[tauri::command]
-async fn chat_models(shared: State<'_, Shared>, provider: String) -> Result<Vec<ModelInfo>, String> {
+async fn chat_models(
+    shared: State<'_, Shared>,
+    provider: String,
+) -> Result<Vec<ModelInfo>, String> {
     let settings = shared.settings.lock().unwrap().clone();
     chat::models(&settings, &provider).await
 }
@@ -1023,7 +1106,12 @@ fn gemini_auth_apply(oauth: bool, fingerprint: String) -> Result<String, String>
 
 /// A switch under "Your AI subscriptions" moved: saved, and both windows told.
 #[tauri::command]
-fn subscription_set(app: AppHandle, shared: State<Shared>, provider: String, on: bool) -> Vec<cli_relay::Status> {
+fn subscription_set(
+    app: AppHandle,
+    shared: State<Shared>,
+    provider: String,
+    on: bool,
+) -> Vec<cli_relay::Status> {
     let settings = {
         let mut current = shared.settings.lock().unwrap();
         cli_relay::set(&mut current, &provider, on);
@@ -1176,7 +1264,8 @@ fn create_settings_window(app: &AppHandle) {
                 }
                 // Minimised (a 0×0 resize on Windows) or back from it.
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) => {
-                    let on = this.is_visible().unwrap_or(false) && !this.is_minimized().unwrap_or(false);
+                    let on =
+                        this.is_visible().unwrap_or(false) && !this.is_minimized().unwrap_or(false);
                     set_hub_shown(&this, on);
                 }
                 _ => {}
@@ -1276,7 +1365,9 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if argv.iter().any(|arg| arg == "--toast-activation") { return; }
+            if argv.iter().any(|arg| arg == "--toast-activation") {
+                return;
+            }
             // `coucou --shortcut <action>`: what a desktop's own keyboard
             // settings run where we can't listen for keys ourselves (Wayland).
             match shortcuts::from_args(&argv) {
@@ -1285,7 +1376,10 @@ pub fn run() {
                 None => show_hub(app, None),
             }
         }))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])));
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ));
     // Where no global shortcut can work, the plugin isn't even started.
     if platform::global_shortcuts_blocked().is_none() {
         builder = builder.plugin(shortcuts::plugin());
@@ -1672,6 +1766,7 @@ pub fn run() {
             flow::pill_drag_end,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
             notes::notes_stop,
@@ -1784,7 +1879,10 @@ pub fn run() {
                 // Where Tauri takes the drop itself (Linux), its paths are the
                 // ones ingest_file may copy (files.rs).
                 win.on_window_event(|event| {
-                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
+                        paths, ..
+                    }) = event
+                    {
                         files::allow_dropped(paths.iter().map(|p| p.to_string_lossy().to_string()));
                     }
                 });
@@ -1794,7 +1892,13 @@ pub fn run() {
                 island::apply_geometry(&handle, &loaded.screen, None);
                 let _ = win.show();
                 #[cfg(windows)]
-                fullscreen::start(handle.clone(), handle.state::<fullscreen::FullscreenControl>().inner().clone());
+                fullscreen::start(
+                    handle.clone(),
+                    handle
+                        .state::<fullscreen::FullscreenControl>()
+                        .inner()
+                        .clone(),
+                );
             }
             gate.collapsed.store(false, Ordering::Relaxed);
             // Nothing drawn yet, so nothing takes the mouse until the page
@@ -1805,7 +1909,10 @@ pub fn run() {
             gate.set_active(true);
             island::spawn_cursor_poll(handle.clone(), gate.clone());
 
-            log::line(format!("--- Coucou {} started ---", env!("CARGO_PKG_VERSION")));
+            log::line(format!(
+                "--- Coucou {} started ---",
+                env!("CARGO_PKG_VERSION")
+            ));
             hooks::ensure_hook_exe(&handle);
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
@@ -1831,7 +1938,9 @@ pub fn run() {
                 // writing it again adds it, so the window stays hidden at login.
                 let _ = handle.autolaunch().enable();
             }
-            let open_window = flow::get(&handle).map(|f| f.store.lock().unwrap().prefs.open_at_launch).unwrap_or(true);
+            let open_window = flow::get(&handle)
+                .map(|f| f.store.lock().unwrap().prefs.open_at_launch)
+                .unwrap_or(true);
             if open_window && !launched_at_login() {
                 show_hub(&handle, None);
             }
@@ -1843,7 +1952,8 @@ pub fn run() {
             // Withdraw the phone link's announcement on the local network before the process ends.
             if let tauri::RunEvent::Exit = event {
                 #[cfg(windows)]
-                if let Some(toasts) = app.try_state::<permission_notifications::PermissionToasts>() {
+                if let Some(toasts) = app.try_state::<permission_notifications::PermissionToasts>()
+                {
                     permission_notifications::shutdown(&toasts);
                 }
                 phone_link::stop_on_exit(app);
@@ -1898,12 +2008,30 @@ mod tests {
 
     #[test]
     fn resolve_focus_target_kind_maps_all_primary_pills() {
-        assert_eq!(super::resolve_focus_target_kind("integration_mail"), super::FocusTargetKind::Mail);
-        assert_eq!(super::resolve_focus_target_kind("agent_codex"), super::FocusTargetKind::Codex);
-        assert_eq!(super::resolve_focus_target_kind("integration_claude"), super::FocusTargetKind::ClaudeCode);
-        assert_eq!(super::resolve_focus_target_kind("agent_claude-desktop"), super::FocusTargetKind::ClaudeDesktop);
-        assert_eq!(super::resolve_focus_target_kind("agent_antigravity"), super::FocusTargetKind::Antigravity);
-        assert_eq!(super::resolve_focus_target_kind("agent_cursor"), super::FocusTargetKind::SessionOrFallback);
+        assert_eq!(
+            super::resolve_focus_target_kind("integration_mail"),
+            super::FocusTargetKind::Mail
+        );
+        assert_eq!(
+            super::resolve_focus_target_kind("agent_codex"),
+            super::FocusTargetKind::Codex
+        );
+        assert_eq!(
+            super::resolve_focus_target_kind("integration_claude"),
+            super::FocusTargetKind::ClaudeCode
+        );
+        assert_eq!(
+            super::resolve_focus_target_kind("agent_claude-desktop"),
+            super::FocusTargetKind::ClaudeDesktop
+        );
+        assert_eq!(
+            super::resolve_focus_target_kind("agent_antigravity"),
+            super::FocusTargetKind::Antigravity
+        );
+        assert_eq!(
+            super::resolve_focus_target_kind("agent_cursor"),
+            super::FocusTargetKind::SessionOrFallback
+        );
     }
 
     #[test]

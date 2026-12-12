@@ -12,7 +12,16 @@ export const WHATSAPP_ID = "integration_whatsapp";
 export const WHATSAPP_GREEN = "#25D366";
 
 export type WaMedia =
-  | { kind: "none" | "image" | "video" | "sticker" | "location" | "contact" | "other" }
+  | {
+      kind:
+        | "none"
+        | "image"
+        | "video"
+        | "sticker"
+        | "location"
+        | "contact"
+        | "other";
+    }
   | { kind: "audio" | "voice"; seconds: number | null }
   | { kind: "document"; name: string | null };
 
@@ -40,7 +49,16 @@ export interface WaConversation {
 }
 
 export type WaLink =
-  | { state: "off" | "badUrl" | "connecting" | "needsQr" | "connected" | "unreachable" | "unauthorized" }
+  | {
+      state:
+        | "off"
+        | "badUrl"
+        | "connecting"
+        | "needsQr"
+        | "connected"
+        | "unreachable"
+        | "unauthorized";
+    }
   | { state: "failed"; detail: string };
 
 export type WaSendError =
@@ -63,7 +81,13 @@ export interface WaIslandView {
 }
 
 export const IDLE_WHATSAPP: WaIslandView = {
-  on: false, link: { state: "off" }, conversations: [], unread: 0, sending: false, sendError: null, down: false,
+  on: false,
+  link: { state: "off" },
+  conversations: [],
+  unread: 0,
+  sending: false,
+  sendError: null,
+  down: false,
   silencedUntil: 0,
 };
 
@@ -117,13 +141,25 @@ export interface WaSettingsView {
 }
 
 export type WaTestResult =
-  | { result: "needsQr" | "connecting" | "badUrl" | "unreachable" | "unauthorized" }
+  | {
+      result:
+        | "needsQr"
+        | "connecting"
+        | "badUrl"
+        | "unreachable"
+        | "unauthorized";
+    }
   | { result: "connected"; who: string }
   | { result: "refused"; detail: string };
 
-export const DEFAULT_URLS = { gowa: "http://127.0.0.1:3000", openwa: "http://127.0.0.1:2785", orbit: "http://127.0.0.1:8080" } as const;
+export const DEFAULT_URLS = {
+  gowa: "http://127.0.0.1:3000",
+  openwa: "http://127.0.0.1:2785",
+  orbit: "http://127.0.0.1:8080",
+} as const;
 /** The Orbit project's bridge: WhatsApp is linked there, never here. */
-export const ORBIT_NOT_LINKED = "A ponte do Orbit responde, mas o WhatsApp ainda não está vinculado no Orbit.";
+export const ORBIT_NOT_LINKED =
+  "A ponte do Orbit responde, mas o WhatsApp ainda não está vinculado no Orbit.";
 export const DEFAULT_PORT = 47823;
 
 // ── Pure rules ────────────────────────────────────────────────────────────────
@@ -154,26 +190,42 @@ export const MEDIA_LABELS = {
 } as const;
 
 /** WAMessage.previewKey: the media's label (if any) and the text that goes with it. */
-export function previewParts(m: WaMessage): { label: string | null; value: string } {
+export function previewParts(m: WaMessage): {
+  label: string | null;
+  value: string;
+} {
   const media = m.media;
   switch (media.kind) {
-    case "none": return { label: null, value: m.text };
-    case "image": return { label: MEDIA_LABELS.image, value: m.text };
-    case "video": return { label: MEDIA_LABELS.video, value: m.text };
+    case "none":
+      return { label: null, value: m.text };
+    case "image":
+      return { label: MEDIA_LABELS.image, value: m.text };
+    case "video":
+      return { label: MEDIA_LABELS.video, value: m.text };
     case "audio":
-    case "voice": return { label: MEDIA_LABELS.voice, value: media.seconds != null ? duration(media.seconds) : "" };
-    case "document": return { label: MEDIA_LABELS.document, value: media.name ?? m.text };
-    case "sticker": return { label: MEDIA_LABELS.sticker, value: "" };
-    case "location": return { label: MEDIA_LABELS.location, value: "" };
-    case "contact": return { label: MEDIA_LABELS.contact, value: "" };
-    default: return { label: MEDIA_LABELS.other, value: m.text };
+    case "voice":
+      return {
+        label: MEDIA_LABELS.voice,
+        value: media.seconds != null ? duration(media.seconds) : "",
+      };
+    case "document":
+      return { label: MEDIA_LABELS.document, value: media.name ?? m.text };
+    case "sticker":
+      return { label: MEDIA_LABELS.sticker, value: "" };
+    case "location":
+      return { label: MEDIA_LABELS.location, value: "" };
+    case "contact":
+      return { label: MEDIA_LABELS.contact, value: "" };
+    default:
+      return { label: MEDIA_LABELS.other, value: m.text };
   }
 }
 
 /** waPreview: "Marie: see you", "You: ok", "Photo · look", "Voice message": one line. */
 export function preview(m: WaMessage, isGroup: boolean): string {
   const { label, value } = previewParts(m);
-  let line = label == null ? value : value ? `${t(label)} · ${value}` : t(label);
+  let line =
+    label == null ? value : value ? `${t(label)} · ${value}` : t(label);
   line = line.replace(/\n/g, " ");
   if (m.fromMe) return `${t("You")}: ${line}`;
   if (isGroup && m.senderName) return `${m.senderName}: ${line}`;
@@ -188,36 +240,56 @@ export function timeAgo(ms: number, now = Date.now()): string {
 /** WhatsAppStatus.label. */
 export function linkLabel(link: WaLink, gateway = "gowa"): string {
   switch (link.state) {
-    case "off": return t("Turned off in Settings");
-    case "badUrl": return t("The gateway URL isn’t valid (http://…)");
-    case "connecting": return t("Connecting to the gateway…");
-    case "needsQr": return gateway === "orbit" ? ORBIT_NOT_LINKED : t("Scan the QR code in Settings");
-    case "connected": return t("Connected");
-    case "unreachable": return t("The gateway doesn’t answer: is it running?");
-    case "unauthorized": return t("The gateway refuses the credentials");
-    case "failed": return link.detail;
+    case "off":
+      return t("Turned off in Settings");
+    case "badUrl":
+      return t("The gateway URL isn’t valid (http://…)");
+    case "connecting":
+      return t("Connecting to the gateway…");
+    case "needsQr":
+      return gateway === "orbit"
+        ? ORBIT_NOT_LINKED
+        : t("Scan the QR code in Settings");
+    case "connected":
+      return t("Connected");
+    case "unreachable":
+      return t("The gateway doesn’t answer: is it running?");
+    case "unauthorized":
+      return t("The gateway refuses the credentials");
+    case "failed":
+      return link.detail;
   }
 }
 
 /** WhatsAppStatus.dot. */
 export function linkColor(link: WaLink): string {
   switch (link.state) {
-    case "connected": return "#22C55E";
+    case "connected":
+      return "#22C55E";
     case "connecting":
-    case "needsQr": return "#F5B83D";
-    case "off": return "#6B7079";
-    default: return "#F4505E";
+    case "needsQr":
+      return "#F5B83D";
+    case "off":
+      return "#6B7079";
+    default:
+      return "#F4505E";
   }
 }
 
 export function sendErrorLabel(e: WaSendError): string {
   switch (e.code) {
-    case "tooLong": return t("Too long for one message (4,096 characters at most).");
-    case "tooFast": return t("A few replies a minute at most: wait a moment.");
-    case "unreachable": return t("The gateway doesn’t answer: is it running?");
-    case "unauthorized": return t("The gateway refuses the credentials");
-    case "needsQr": return t("Scan the QR code in Settings");
-    case "refused": return e.detail;
+    case "tooLong":
+      return t("Too long for one message (4,096 characters at most).");
+    case "tooFast":
+      return t("A few replies a minute at most: wait a moment.");
+    case "unreachable":
+      return t("The gateway doesn’t answer: is it running?");
+    case "unauthorized":
+      return t("The gateway refuses the credentials");
+    case "needsQr":
+      return t("Scan the QR code in Settings");
+    case "refused":
+      return e.detail;
   }
 }
 
@@ -227,7 +299,11 @@ export function lastMessages(c: WaConversation, count = 10): WaMessage[] {
 }
 
 /** Enter sends, Shift+Enter is a new line; IME composition never sends. */
-export function keyAction(e: { key: string; shiftKey: boolean; isComposing?: boolean }): "send" | "newline" | "back" | null {
+export function keyAction(e: {
+  key: string;
+  shiftKey: boolean;
+  isComposing?: boolean;
+}): "send" | "newline" | "back" | null {
   if (e.key === "Escape") return "back";
   if (e.key !== "Enter" || e.isComposing) return null;
   return e.shiftKey ? "newline" : "send";
@@ -240,7 +316,10 @@ export function canSend(draft: string, sending: boolean): boolean {
 
 /** A ligação está conectada e há algo para enviar: a condição de todo envio por clique ou Enter. */
 export function canSendNow(draft: string): boolean {
-  return WhatsApp.view.link.state === "connected" && canSend(draft, WhatsApp.view.sending);
+  return (
+    WhatsApp.view.link.state === "connected" &&
+    canSend(draft, WhatsApp.view.sending)
+  );
 }
 
 /**
@@ -280,13 +359,22 @@ const HOUR = 3_600_000;
 /** When a silence chosen now ends (Unix ms). "amanha" is tomorrow at 08:00, local time. */
 export function silenceUntil(option: SilenceOption, now: number): number {
   switch (option) {
-    case "1h": return now + HOUR;
-    case "8h": return now + 8 * HOUR;
+    case "1h":
+      return now + HOUR;
+    case "8h":
+      return now + 8 * HOUR;
     case "amanha": {
       const d = new Date(now);
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8, 0).getTime();
+      return new Date(
+        d.getFullYear(),
+        d.getMonth(),
+        d.getDate() + 1,
+        8,
+        0,
+      ).getTime();
     }
-    case "sempre": return SILENCE_FOREVER;
+    case "sempre":
+      return SILENCE_FOREVER;
   }
 }
 
@@ -299,14 +387,22 @@ export function silenceLabel(until: number, now: number): string | null {
   const end = new Date(until);
   const clock = `${two(end.getHours())}:${two(end.getMinutes())}`;
   const today = new Date(now);
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const tomorrow = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + 1,
+  );
   if (sameDay(end, today)) return `Silenciado até ${clock}`;
   if (sameDay(end, tomorrow)) return `Silenciado até amanhã, ${clock}`;
   return `Silenciado até ${two(end.getDate())}/${two(end.getMonth() + 1)}, ${clock}`;
 }
 
 function sameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
 }
 
 // ── Settings' words ───────────────────────────────────────────────────────────
@@ -314,22 +410,40 @@ function sameDay(a: Date, b: Date): boolean {
 /** What a running install says (Settings). */
 export function installStepLabel(s: WaInstallStep): string {
   switch (s.step) {
-    case "checking": return t("Looking for the latest GOWA…");
-    case "downloading": return t("Downloading ({megabytes} MB)…", { megabytes: s.megabytes });
-    case "verifying": return t("Checking the download…");
-    case "installing": return t("Installing and starting…");
-    default: return "";
+    case "checking":
+      return t("Looking for the latest GOWA…");
+    case "downloading":
+      return t("Downloading ({megabytes} MB)…", { megabytes: s.megabytes });
+    case "verifying":
+      return t("Checking the download…");
+    case "installing":
+      return t("Installing and starting…");
+    default:
+      return "";
   }
 }
 
 /** Why an install stopped (install.rs's reasons). */
 export function installFailure(reason: string): string {
   switch (reason) {
-    case "noBuild": return t("No GOWA build for this computer was found on GitHub. Try again later, or set your own gateway under Advanced.");
-    case "noChecksum": return t("GOWA's release has no checksum to check the download against: nothing was installed.");
-    case "badChecksum": return t("The download doesn't match the file GOWA published: it was deleted, nothing was installed.");
-    case "unzipFailed": return t("The download couldn't be unzipped. Try again.");
-    default: return t("The download didn't go through. Check your connection and try again.");
+    case "noBuild":
+      return t(
+        "No GOWA build for this computer was found on GitHub. Try again later, or set your own gateway under Advanced.",
+      );
+    case "noChecksum":
+      return t(
+        "GOWA's release has no checksum to check the download against: nothing was installed.",
+      );
+    case "badChecksum":
+      return t(
+        "The download doesn't match the file GOWA published: it was deleted, nothing was installed.",
+      );
+    case "unzipFailed":
+      return t("The download couldn't be unzipped. Try again.");
+    default:
+      return t(
+        "The download didn't go through. Check your connection and try again.",
+      );
   }
 }
 
@@ -339,29 +453,53 @@ export function installError(s: WaInstallStep): string | null {
 }
 
 export function isInstalling(s: WaInstallStep): boolean {
-  return s.step === "checking" || s.step === "downloading" || s.step === "verifying" || s.step === "installing";
+  return (
+    s.step === "checking" ||
+    s.step === "downloading" ||
+    s.step === "verifying" ||
+    s.step === "installing"
+  );
 }
 
 /** Whether messages come at once or every 20 s, and why. */
 export function webhookLine(w: WaWebhook): string {
   switch (w.state) {
-    case "registered": return t("Live: new messages arrive at once.");
-    case "portBusy": return t("Port {port} is taken: pick another one. Checking every 20 s meanwhile.", { port: w.port });
-    case "refused": return t("The gateway refused Coucou’s address ({detail}). Checking every 20 s instead.", { detail: w.detail });
-    default: return t("Checking for new messages every 20 s.");
+    case "registered":
+      return t("Live: new messages arrive at once.");
+    case "portBusy":
+      return t(
+        "Port {port} is taken: pick another one. Checking every 20 s meanwhile.",
+        { port: w.port },
+      );
+    case "refused":
+      return t(
+        "The gateway refused Coucou’s address ({detail}). Checking every 20 s instead.",
+        { detail: w.detail },
+      );
+    default:
+      return t("Checking for new messages every 20 s.");
   }
 }
 
 /** "Test connection"'s answer. */
 export function testResultLabel(r: WaTestResult, gateway = "gowa"): string {
   switch (r.result) {
-    case "connected": return t("Connected as {number}.", { number: r.who });
-    case "needsQr": return gateway === "orbit" ? ORBIT_NOT_LINKED : t("The gateway answers. Scan the QR code below with your phone.");
-    case "connecting": return t("The gateway answers and is connecting to WhatsApp…");
-    case "badUrl": return linkLabel({ state: "badUrl" });
-    case "unreachable": return linkLabel({ state: "unreachable" });
-    case "unauthorized": return linkLabel({ state: "unauthorized" });
-    case "refused": return r.detail;
+    case "connected":
+      return t("Connected as {number}.", { number: r.who });
+    case "needsQr":
+      return gateway === "orbit"
+        ? ORBIT_NOT_LINKED
+        : t("The gateway answers. Scan the QR code below with your phone.");
+    case "connecting":
+      return t("The gateway answers and is connecting to WhatsApp…");
+    case "badUrl":
+      return linkLabel({ state: "badUrl" });
+    case "unreachable":
+      return linkLabel({ state: "unreachable" });
+    case "unauthorized":
+      return linkLabel({ state: "unauthorized" });
+    case "refused":
+      return r.detail;
   }
 }
 

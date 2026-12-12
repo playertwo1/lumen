@@ -9,6 +9,7 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../mochi/engine";
+import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
@@ -36,7 +37,9 @@ let last = performance.now();
 let lastDrawn = -Infinity;
 /** Só no modo dev: log de quadros por segundo a cada 5 s. Em produção é null e o ramo é removido do build. */
 const fpsMeter = import.meta.env?.DEV
-  ? createFpsMeter((fps) => console.log(`[lumen] canvases do Hub: ${fps.toFixed(1)} quadros/s`))
+  ? createFpsMeter((fps) =>
+      console.log(`[lumen] canvases do Hub: ${fps.toFixed(1)} quadros/s`),
+    )
   : null;
 const start = performance.now();
 /** The Coucou window is on screen, as Rust last said (`setWindowShown`). */
@@ -45,7 +48,9 @@ let windowShown = true;
 function running(): boolean {
   // WebView2 can leave a window created hidden reporting "hidden" once shown:
   // focused, it is in front of the user whatever the page thinks.
-  const visibility = document.hasFocus?.() ? "visible" : document.visibilityState;
+  const visibility = document.hasFocus?.()
+    ? "visible"
+    : document.visibilityState;
   return shouldAnimate(live.size, visibility, windowShown);
 }
 
@@ -76,7 +81,13 @@ function loop(now: number) {
     }
     a.shown = true;
     if (still && a.drawn) continue;
-    if (onScreen(a.el.getBoundingClientRect(), window.innerWidth, window.innerHeight)) {
+    if (
+      onScreen(
+        a.el.getBoundingClientRect(),
+        window.innerWidth,
+        window.innerHeight,
+      )
+    ) {
       a.draw(still ? 0 : dt, t);
       a.drawn = true;
     }
@@ -95,13 +106,16 @@ function ask() {
     starved = false;
     loop(now);
   });
-  fallback = window.setTimeout(() => {
-    fallback = null;
-    if (frame === null) return;
-    cancelAnimationFrame(frame);
-    starved = true;
-    loop(performance.now());
-  }, starved ? 33 : 250);
+  fallback = window.setTimeout(
+    () => {
+      fallback = null;
+      if (frame === null) return;
+      cancelAnimationFrame(frame);
+      starved = true;
+      loop(performance.now());
+    },
+    starved ? 33 : 250,
+  );
 }
 
 function wake() {
@@ -153,7 +167,8 @@ function stepVoice(dt: number, now: number) {
  *  frame drawn behind other windows (10 a second) is stepped in pieces. */
 function stepEngine(engine: BotEngine, dt: number) {
   const MAX_STEP = 1 / 30;
-  for (let left = dt; left > 1e-6; left -= MAX_STEP) engine.update(Math.min(left, MAX_STEP));
+  for (let left = dt; left > 1e-6; left -= MAX_STEP)
+    engine.update(Math.min(left, MAX_STEP));
 }
 
 function add(a: Animated) {
@@ -161,11 +176,18 @@ function add(a: Animated) {
   wake();
 }
 
-function fit(canvas: HTMLCanvasElement): { w: number; h: number; ctx: CanvasRenderingContext2D | null } {
+function fit(canvas: HTMLCanvasElement): {
+  w: number;
+  h: number;
+  ctx: CanvasRenderingContext2D | null;
+} {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+  if (
+    canvas.width !== Math.round(w * dpr) ||
+    canvas.height !== Math.round(h * dpr)
+  ) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
   }
@@ -202,7 +224,12 @@ interface Particle {
 
 /** The deep black, the colour and the particles, on `canvas`; `pointerFrom` is
  *  the element whose pointer pushes the particles. */
-export function backdrop(canvas: HTMLCanvasElement, color: string, pointerFrom: HTMLElement, radius = 18) {
+export function backdrop(
+  canvas: HTMLCanvasElement,
+  color: string,
+  pointerFrom: HTMLElement,
+  radius = 18,
+) {
   let particles: Particle[] = [];
   let pointer: { x: number; y: number } | null = null;
   let strength = 0;
@@ -247,7 +274,14 @@ export function backdrop(canvas: HTMLCanvasElement, color: string, pointerFrom: 
       ctx.fillRect(0, 0, w, h);
       // The voice brightens the glow and lifts the particles.
       const breath = 0.85 + 0.15 * Math.sin(t * 0.9) + voice * 0.55;
-      const rad = ctx.createRadialGradient(w * 0.92, -h * 0.15, 0, w * 0.92, -h * 0.15, Math.max(w, h) * 0.55 * breath);
+      const rad = ctx.createRadialGradient(
+        w * 0.92,
+        -h * 0.15,
+        0,
+        w * 0.92,
+        -h * 0.15,
+        Math.max(w, h) * 0.55 * breath,
+      );
       rad.addColorStop(0, rgba(color, 0.3 * breath));
       rad.addColorStop(0.5, rgba(color, 0.08));
       rad.addColorStop(1, "rgba(0,0,0,0)");
@@ -259,7 +293,10 @@ export function backdrop(canvas: HTMLCanvasElement, color: string, pointerFrom: 
         const lift = 1 + voice * 5;
         p.x += p.vx * dt * p.depth;
         p.y += p.vy * dt * p.depth * lift;
-        let alpha = (0.22 + 0.5 * (0.5 + 0.5 * Math.sin(t * (1.2 + p.depth) + p.phase))) * p.depth + voice * 0.35;
+        let alpha =
+          (0.22 + 0.5 * (0.5 + 0.5 * Math.sin(t * (1.2 + p.depth) + p.phase))) *
+            p.depth +
+          voice * 0.35;
         let r = p.r * (1 + voice * 0.6);
         if (pointer && strength > 0.01) {
           const dx = p.x - pointer.x;
@@ -343,6 +380,7 @@ export function randomCastAgents(count: number, rng = Math.random): string[] {
 const EMOTES: BotEmoteName[] = ["love", "happy", "wink", "proud", "surprised"];
 
 class Walker {
+  spec: MochiSpec;
   engine = new BotEngine();
   x = 0;
   target = 0;
@@ -353,20 +391,27 @@ class Walker {
   nextEvent = 2 + Math.random() * 4;
   waving = 0;
 
-  constructor(public spec: MochiSpec) {
-    const setAgent = (this.engine as { setAgent?: (id: string | null) => void }).setAgent;
+  constructor(spec: MochiSpec) {
+    this.spec = spec;
+    const setAgent = (this.engine as { setAgent?: (id: string | null) => void })
+      .setAgent;
     if (spec.agent && typeof setAgent === "function") {
       setAgent.call(this.engine, spec.agent);
     } else {
       this.engine.bodyColor = hexToRGB(spec.color);
     }
     this.engine.setState(spec.state ?? "idle", true);
-    if (spec.outfit && spec.outfit !== "none") this.engine.setOutfit(spec.outfit, false);
+    if (spec.outfit && spec.outfit !== "none")
+      this.engine.setOutfit(spec.outfit, false);
   }
 }
 
 /** The page's Mochis on the band's floor, in the right part of `canvas`. */
-export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: number) {
+export function troupe(
+  canvas: HTMLCanvasElement,
+  cast: MochiSpec[],
+  width: number,
+) {
   const walkers = cast.map((spec) => new Walker(spec));
   let pointer: { x: number; y: number } | null = null;
   let placed = false;
@@ -396,7 +441,10 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
       if (!placed) {
         placed = true;
         for (const w of walkers) {
-          w.x = left + w.spec.size / 2 + (right - left - w.spec.size) * w.spec.start;
+          w.x =
+            left +
+            w.spec.size / 2 +
+            (right - left - w.spec.size) * w.spec.start;
           w.target = w.x;
         }
       }
@@ -413,7 +461,9 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
               w.pause = 1.5 + Math.random() * 3.5;
             }
           } else {
-            const step = Math.sign(w.target - w.x) * Math.min(Math.abs(w.target - w.x), 28 * dt);
+            const step =
+              Math.sign(w.target - w.x) *
+              Math.min(Math.abs(w.target - w.x), 28 * dt);
             w.x += step;
             w.dir = Math.sign(step) || w.dir;
             // A little bounce in the walk.
@@ -425,7 +475,10 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
           w.nextEvent = 4 + Math.random() * 6;
           const roll = Math.random();
           if (roll < 0.35) w.hopV = 200;
-          else if (roll < 0.6) w.engine.triggerEmote(EMOTES[Math.floor(Math.random() * EMOTES.length)]);
+          else if (roll < 0.6)
+            w.engine.triggerEmote(
+              EMOTES[Math.floor(Math.random() * EMOTES.length)],
+            );
           else if (roll < 0.75) w.engine.greet();
         }
         // Hops: a simple ballistic jump.
@@ -440,7 +493,10 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
         // Eyes: the pointer when it is over the band, else where they walk.
         if (pointer) {
           w.engine.lookX = Math.max(-1, Math.min(1, (pointer.x - w.x) / 160));
-          w.engine.lookY = Math.max(-1, Math.min(1, (pointer.y - (ch - s * 0.6)) / 120));
+          w.engine.lookY = Math.max(
+            -1,
+            Math.min(1, (pointer.y - (ch - s * 0.6)) / 120),
+          );
         } else {
           w.engine.lookX = w.dir * 0.5;
           w.engine.lookY = 0.1 + 0.1 * Math.sin(t + w.spec.start * 7);
@@ -454,7 +510,15 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
         // A soft shadow on the floor.
         ctx.fillStyle = `rgba(0,0,0,${0.35 * (1 - Math.min(1, w.hop / 60))})`;
         ctx.beginPath();
-        ctx.ellipse(box / 2, box * 0.78 + w.hop - 1, s * 0.3, s * 0.05, 0, 0, Math.PI * 2);
+        ctx.ellipse(
+          box / 2,
+          box * 0.78 + w.hop - 1,
+          s * 0.3,
+          s * 0.05,
+          0,
+          0,
+          Math.PI * 2,
+        );
         ctx.fill();
         w.engine.draw(ctx, box, box);
         ctx.restore();
@@ -464,9 +528,15 @@ export function troupe(canvas: HTMLCanvasElement, cast: MochiSpec[], width: numb
 }
 
 /** One Mochi alone (the sidebar's logo, an empty page). */
-export function liveMochi(canvas: HTMLCanvasElement, color = "#F5F6F8", state: BotStateName = "idle", agent?: string) {
+export function liveMochi(
+  canvas: HTMLCanvasElement,
+  color = "#F5F6F8",
+  state: BotStateName = "idle",
+  agent?: string,
+) {
   const engine = new BotEngine();
-  const setAgent = (engine as { setAgent?: (id: string | null) => void }).setAgent;
+  const setAgent = (engine as { setAgent?: (id: string | null) => void })
+    .setAgent;
   if (agent && typeof setAgent === "function") {
     setAgent.call(engine, agent);
   } else {
@@ -477,7 +547,10 @@ export function liveMochi(canvas: HTMLCanvasElement, color = "#F5F6F8", state: B
   let mouse: { x: number; y: number } | null = null;
   window.addEventListener("pointermove", (e) => {
     const r = canvas.getBoundingClientRect();
-    mouse = { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) };
+    mouse = {
+      x: e.clientX - (r.left + r.width / 2),
+      y: e.clientY - (r.top + r.height / 2),
+    };
   });
   add({
     el: canvas,
@@ -505,54 +578,126 @@ export interface Theme {
 
 const HERO_SLOTS = [0.06, 0.25, 0.44, 0.63, 0.81, 0.97] as const;
 const HERO_SIZES = [60, 50, 54, 46, 50, 44] as const;
-const HERO_COLORS = ["#F5F6F8", "#FB923C", "#2DD4BF", "#E879F9", "#C084FC", "#F472B6"] as const;
+const HERO_COLORS = [
+  "#F5F6F8",
+  "#FB923C",
+  "#2DD4BF",
+  "#E879F9",
+  "#C084FC",
+  "#F472B6",
+] as const;
 
-const m = (color: string, size: number, start: number, extra: Partial<MochiSpec> = {}): MochiSpec => ({
-  color, size, start, ...extra,
+const m = (
+  color: string,
+  size: number,
+  start: number,
+  extra: Partial<MochiSpec> = {},
+): MochiSpec => ({
+  color,
+  size,
+  start,
+  ...extra,
 });
 
-function hexCast(overrides: Record<number, Partial<MochiSpec>> = {}): MochiSpec[] {
-  return HERO_SLOTS.map((start, i) => m(HERO_COLORS[i], HERO_SIZES[i], start, overrides[i]));
+function hexCast(
+  overrides: Record<number, Partial<MochiSpec>> = {},
+): MochiSpec[] {
+  return HERO_SLOTS.map((start, i) =>
+    m(HERO_COLORS[i], HERO_SIZES[i], start, overrides[i]),
+  );
 }
 
 export const THEMES: Record<string, Theme> = {
   dictation: { color: "#FB923C", cast: hexCast({ 5: { outfit: "bow" } }) },
   notes: { color: "#3B9EFF", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
-  tasks: { color: "#E99A3D", cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }) },
+  tasks: {
+    color: "#E99A3D",
+    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+  },
   insights: { color: "#34D399", cast: hexCast({ 0: { outfit: "crown" } }) },
-  dictionary: { color: "#A78BFA", cast: hexCast({ 0: { outfit: "roundGlasses" }, 3: { outfit: "beanie" } }) },
+  dictionary: {
+    color: "#A78BFA",
+    cast: hexCast({ 0: { outfit: "roundGlasses" }, 3: { outfit: "beanie" } }),
+  },
   snippets: { color: "#F7B32B", cast: hexCast({ 0: { state: "working" } }) },
-  styles: { color: "#F472B6", cast: hexCast({ 0: { outfit: "sunglasses" }, 2: { outfit: "bow" }, 4: { outfit: "partyHat" } }) },
-  flowsettings: { color: "#8E939C", cast: hexCast({ 5: { state: "sleeping", roams: false } }) },
+  styles: {
+    color: "#F472B6",
+    cast: hexCast({
+      0: { outfit: "sunglasses" },
+      2: { outfit: "bow" },
+      4: { outfit: "partyHat" },
+    }),
+  },
+  flowsettings: {
+    color: "#8E939C",
+    cast: hexCast({ 5: { state: "sleeping", roams: false } }),
+  },
   general: { color: "#8E939C", cast: hexCast({ 0: { outfit: "scarf" } }) },
   pills: { color: "#F5A524", cast: hexCast() },
-  agents: { color: "#3B9EFF", cast: hexCast({ 0: { state: "working", roams: false }, 2: { state: "thinking", roams: false } }) },
-  chat: { color: "#E07950", cast: hexCast({ 0: { state: "thinking", roams: false } }) },
+  agents: {
+    color: "#3B9EFF",
+    cast: hexCast({
+      0: { state: "working", roams: false },
+      2: { state: "thinking", roams: false },
+    }),
+  },
+  chat: {
+    color: "#E07950",
+    cast: hexCast({ 0: { state: "thinking", roams: false } }),
+  },
   integrations: { color: "#7C5CFF", cast: hexCast() },
   phone: { color: "#3DDC84", cast: hexCast({ 3: { outfit: "beanie" } }) },
   voice: { color: "#F97316", cast: hexCast({ 3: { outfit: "roundGlasses" } }) },
-  shortcuts: { color: "#6366F1", cast: hexCast({ 0: { outfit: "sunglasses" } }) },
-  mailOverview: { color: "#2F8CFF", cast: hexCast({ 0: { state: "working" } }) },
-  mailRules: { color: "#34D399", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
-  mailBanned: { color: "#FF453A", cast: hexCast({ 0: { outfit: "sunglasses" }, 5: { state: "sleeping", roams: false } }) },
+  shortcuts: {
+    color: "#6366F1",
+    cast: hexCast({ 0: { outfit: "sunglasses" } }),
+  },
+  mailOverview: {
+    color: "#2F8CFF",
+    cast: hexCast({ 0: { state: "working" } }),
+  },
+  mailRules: {
+    color: "#34D399",
+    cast: hexCast({ 0: { outfit: "roundGlasses" } }),
+  },
+  mailBanned: {
+    color: "#FF453A",
+    cast: hexCast({
+      0: { outfit: "sunglasses" },
+      5: { state: "sleeping", roams: false },
+    }),
+  },
   mailVIP: { color: "#F5A524", cast: hexCast({ 0: { outfit: "crown" } }) },
-  clima: { color: "#38BDF8", cast: hexCast({ 0: { outfit: "sunglasses" }, 3: { outfit: "beanie" } }) },
-  agenda: { color: "#4F8EF7", cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }) },
-  kanban: { color: "#25D366", cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }) },
+  clima: {
+    color: "#38BDF8",
+    cast: hexCast({ 0: { outfit: "sunglasses" }, 3: { outfit: "beanie" } }),
+  },
+  agenda: {
+    color: "#4F8EF7",
+    cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }),
+  },
+  kanban: {
+    color: "#25D366",
+    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+  },
 };
 
 /** The band itself: title, line, actions, and the Mochis. */
-export function hero(page: string, title: string, subtitle: string | null, actions: HTMLElement[] = [], compact = false): HTMLElement {
+export function hero(
+  page: string,
+  title: string,
+  subtitle: string | null,
+  actions: HTMLElement[] = [],
+  compact = false,
+): HTMLElement {
   const theme = THEMES[page] ?? THEMES.general;
   const el = document.createElement("div");
   el.className = compact ? "hub-hero compact" : "hub-hero";
   el.style.setProperty("--hero-line", rgba(theme.color, 0.16));
   el.style.setProperty("--hero-glow", rgba(theme.color, 0.3));
   el.style.setProperty("--hero-tint", rgba(theme.color, 0.1));
-  const back = document.createElement("canvas");
-  back.className = "backdrop";
-  const mochis = document.createElement("canvas");
-  mochis.className = "troupe";
+  const back = decorativeCanvas({ class: "backdrop" });
+  const mochis = decorativeCanvas({ class: "troupe" });
   const copy = document.createElement("div");
   copy.className = "copy";
   const h1 = document.createElement("h1");
@@ -577,19 +722,24 @@ export function hero(page: string, title: string, subtitle: string | null, actio
     size: compact ? Math.round(spec.size * 0.82) : spec.size,
     agent: spec.agent ?? picks[i],
   }));
-  const troupeWidth = compact ? 370 : Math.min(480, Math.max(340, cast.length * 76));
+  const troupeWidth = compact
+    ? 370
+    : Math.min(480, Math.max(340, cast.length * 76));
   troupe(mochis, cast, troupeWidth);
   return el;
 }
 
 /** A card in a colour: the band's black and particles behind `content`. */
-export function glowCard(color: string, ...content: (HTMLElement | string)[]): HTMLElement {
+export function glowCard(
+  color: string,
+  ...content: (HTMLElement | string)[]
+): HTMLElement {
   const el = document.createElement("div");
   el.className = "hub-glow";
   el.style.setProperty("--glow-line", rgba(color, 0.18));
   el.style.setProperty("--hero-glow", rgba(color, 0.3));
   el.style.setProperty("--hero-tint", rgba(color, 0.1));
-  const canvas = document.createElement("canvas");
+  const canvas = decorativeCanvas();
   const inner = document.createElement("div");
   inner.className = "inner";
   inner.append(...content);
@@ -599,10 +749,15 @@ export function glowCard(color: string, ...content: (HTMLElement | string)[]): H
 }
 
 /** An empty page: a Lumen character asleep, and a line. */
-export function emptyState(text: string, state: BotStateName = "sleeping", color = "#F5F6F8", agent = randomCastAgents(1)[0]): HTMLElement {
+export function emptyState(
+  text: string,
+  state: BotStateName = "sleeping",
+  color = "#F5F6F8",
+  agent = randomCastAgents(1)[0],
+): HTMLElement {
   const el = document.createElement("div");
   el.className = "hub-empty";
-  const canvas = document.createElement("canvas");
+  const canvas = decorativeCanvas();
   const p = document.createElement("div");
   p.textContent = text;
   el.append(canvas, p);

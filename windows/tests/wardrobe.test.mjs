@@ -4,8 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  OUTFIT_SELECTIONS, OUTFIT_LABELS, SeasonCache, easterDate, parseOutfit, resolveOutfit,
-  seasonalOutfit, wardrobeHeader,
+  OUTFIT_SELECTIONS,
+  OUTFIT_LABELS,
+  SeasonCache,
+  easterDate,
+  parseOutfit,
+  resolveOutfit,
+  seasonalOutfit,
+  wardrobeHeader,
 } from "../src/mochi/wardrobe.ts";
 import { DEFAULT_SETTINGS } from "../src/core/state.ts";
 
@@ -50,7 +56,8 @@ test("Easter falls where the calendar says", () => {
 test("bunny ears from two days before Easter to the day after", () => {
   // Easter 2026 = April 5
   assert.equal(season(2026, 4, 2), "none");
-  for (const d of [3, 4, 5, 6]) assert.equal(season(2026, 4, d), "bunnyEars", `April ${d}`);
+  for (const d of [3, 4, 5, 6])
+    assert.equal(season(2026, 4, d), "bunnyEars", `April ${d}`);
   assert.equal(season(2026, 4, 7), "none");
   // Easter 2027 = March 28
   assert.equal(season(2027, 3, 26), "bunnyEars");
@@ -85,11 +92,26 @@ test("auto dresses for the season, any other choice is worn as is", () => {
 });
 
 test("the stored values are the Mac's, in the wardrobe's order", () => {
-  assert.deepEqual([...OUTFIT_SELECTIONS], [
-    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
-    "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
-  ]);
-  for (const sel of OUTFIT_SELECTIONS) assert.ok(OUTFIT_LABELS[sel], `${sel} has a label`);
+  assert.deepEqual(
+    [...OUTFIT_SELECTIONS],
+    [
+      "auto",
+      "none",
+      "partyHat",
+      "beanie",
+      "crown",
+      "sunglasses",
+      "roundGlasses",
+      "bow",
+      "scarf",
+      "witchHat",
+      "pumpkin",
+      "santaHat",
+      "bunnyEars",
+    ],
+  );
+  for (const sel of OUTFIT_SELECTIONS)
+    assert.ok(OUTFIT_LABELS[sel], `${sel} has a label`);
 });
 
 test("a stored preference is read back as it was saved", () => {
@@ -97,7 +119,15 @@ test("a stored preference is read back as it was saved", () => {
 });
 
 test("removed, unknown or missing preferences mean auto", () => {
-  for (const raw of ["topHat", "cap", "heartsHeadband", "strawHat", "totallyUnknown", "", "Beanie"]) {
+  for (const raw of [
+    "topHat",
+    "cap",
+    "heartsHeadband",
+    "strawHat",
+    "totallyUnknown",
+    "",
+    "Beanie",
+  ]) {
     assert.equal(parseOutfit(raw), "auto", JSON.stringify(raw));
   }
   for (const raw of [undefined, null, 42, true, {}, ["beanie"]]) {
@@ -117,7 +147,10 @@ test("the wardrobe header names the hovered outfit, else the current choice", ()
   const d = day(2026, 10, 15);
   assert.equal(wardrobeHeader(null, "auto", d), "Auto · Witch hat");
   assert.equal(wardrobeHeader(null, "crown", d), "Crown");
-  assert.equal(wardrobeHeader("auto", "crown", d), "Auto · follows the seasons (now: Witch hat)");
+  assert.equal(
+    wardrobeHeader("auto", "crown", d),
+    "Auto · follows the seasons (now: Witch hat)",
+  );
   assert.equal(wardrobeHeader("scarf", "auto", d), "Scarf");
   assert.equal(wardrobeHeader(null, "auto", day(2026, 5, 1)), "Auto · None");
 });

@@ -12,7 +12,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 use super::store::{Edge, PillMascot};
 use crate::platform::{self, DesktopMode};
@@ -156,7 +159,12 @@ pub fn setup(app: &AppHandle) {
     }
     let pill = Arc::new(Pill {
         mode,
-        state: Mutex::new(PillState { phase: "idle".into(), edge: "bottom".into(), offset: 0.5, ..Default::default() }),
+        state: Mutex::new(PillState {
+            phase: "idle".into(),
+            edge: "bottom".into(),
+            offset: 0.5,
+            ..Default::default()
+        }),
         hot: Mutex::new(Vec::new()),
         shown: AtomicBool::new(false),
         hovered: AtomicBool::new(false),
@@ -175,7 +183,12 @@ pub fn setup(app: &AppHandle) {
 
 /// A dictation is under way: the microphone is Flow's.
 pub fn dictating(app: &AppHandle) -> bool {
-    get(app).is_some_and(|p| matches!(p.state.lock().unwrap().phase.as_str(), "listening" | "locked" | "thinking"))
+    get(app).is_some_and(|p| {
+        matches!(
+            p.state.lock().unwrap().phase.as_str(),
+            "listening" | "locked" | "thinking"
+        )
+    })
 }
 
 pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
@@ -195,35 +208,40 @@ pub fn watch_pointer_leave(app: &AppHandle) {
     }
     let app_for_watch = app.clone();
     let watched = pill.clone();
-    if app.run_on_main_thread(move || {
-        let Some(win) = window(&app_for_watch) else {
-            watched.pointer_watch.store(false, Ordering::Relaxed);
-            return;
-        };
-        let Ok(gw) = win.gtk_window() else {
-            watched.pointer_watch.store(false, Ordering::Relaxed);
-            return;
-        };
-        gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
-            if !watched.shown.load(Ordering::Relaxed)
-                || !watched.hovered.load(Ordering::Relaxed)
-                || !gw.is_visible()
-            {
+    if app
+        .run_on_main_thread(move || {
+            let Some(win) = window(&app_for_watch) else {
                 watched.pointer_watch.store(false, Ordering::Relaxed);
-                return gtk::glib::ControlFlow::Break;
-            }
-            if let (Some(ours), Some(pointer)) = (
-                gw.window(),
-                gtk::gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.pointer()),
-            ) {
-                let (under, _, _) = pointer.window_at_position();
-                if !under.is_some_and(|w| w.toplevel() == ours.toplevel()) {
-                    let _ = win.emit("pill-pointer", false);
+                return;
+            };
+            let Ok(gw) = win.gtk_window() else {
+                watched.pointer_watch.store(false, Ordering::Relaxed);
+                return;
+            };
+            gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
+                if !watched.shown.load(Ordering::Relaxed)
+                    || !watched.hovered.load(Ordering::Relaxed)
+                    || !gw.is_visible()
+                {
+                    watched.pointer_watch.store(false, Ordering::Relaxed);
+                    return gtk::glib::ControlFlow::Break;
                 }
-            }
-            gtk::glib::ControlFlow::Continue
-        });
-    }).is_err() {
+                if let (Some(ours), Some(pointer)) = (
+                    gw.window(),
+                    gtk::gdk::Display::default()
+                        .and_then(|d| d.default_seat())
+                        .and_then(|s| s.pointer()),
+                ) {
+                    let (under, _, _) = pointer.window_at_position();
+                    if !under.is_some_and(|w| w.toplevel() == ours.toplevel()) {
+                        let _ = win.emit("pill-pointer", false);
+                    }
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        })
+        .is_err()
+    {
         pill.pointer_watch.store(false, Ordering::Relaxed);
     }
 }
@@ -263,7 +281,9 @@ pub fn snap(px: f64, py: f64, ax: f64, ay: f64, aw: f64, ah: f64) -> (Edge, f64)
         (py - ay, Edge::Top, along_x),
         (ay + ah - py, Edge::Bottom, along_x),
     ];
-    let (_, edge, along) = sides.into_iter().fold(sides[3], |best, s| if s.0 < best.0 { s } else { best });
+    let (_, edge, along) = sides
+        .into_iter()
+        .fold(sides[3], |best, s| if s.0 < best.0 { s } else { best });
     (edge, along)
 }
 
@@ -273,7 +293,10 @@ static DRAGGING: AtomicBool = AtomicBool::new(false);
 pub fn drag_start(app: &AppHandle, grab_x: f64, grab_y: f64) {
     let Some(pill) = get(app) else { return };
     // A layer surface (Linux Wayland) is placed by the compositor: no free drag there.
-    if pill.mode == DesktopMode::Layer || pill.mode == DesktopMode::Off || DRAGGING.swap(true, Ordering::AcqRel) {
+    if pill.mode == DesktopMode::Layer
+        || pill.mode == DesktopMode::Off
+        || DRAGGING.swap(true, Ordering::AcqRel)
+    {
         return;
     }
     let app = app.clone();
@@ -281,7 +304,10 @@ pub fn drag_start(app: &AppHandle, grab_x: f64, grab_y: f64) {
         while DRAGGING.load(Ordering::Acquire) {
             if let (Some(win), Some((cx, cy))) = (window(&app), platform::cursor_physical()) {
                 let scale = win.scale_factor().unwrap_or(1.0);
-                let _ = win.set_position(PhysicalPosition::new((cx - grab_x * scale) as i32, (cy - grab_y * scale) as i32));
+                let _ = win.set_position(PhysicalPosition::new(
+                    (cx - grab_x * scale) as i32,
+                    (cy - grab_y * scale) as i32,
+                ));
             }
             std::thread::sleep(Duration::from_millis(12));
         }
@@ -296,7 +322,14 @@ pub fn drag_end(app: &AppHandle) -> Option<(Edge, f64)> {
     let (cx, cy) = platform::cursor_physical()?;
     let m = monitor(app, true)?;
     let wa = m.work_area();
-    Some(snap(cx, cy, wa.position.x as f64, wa.position.y as f64, wa.size.width as f64, wa.size.height as f64))
+    Some(snap(
+        cx,
+        cy,
+        wa.position.x as f64,
+        wa.position.y as f64,
+        wa.size.width as f64,
+        wa.size.height as f64,
+    ))
 }
 
 /// Changes what the pill shows, and shows or hides it.
@@ -313,10 +346,21 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
     };
     let _ = app.emit_to(LABEL, "pill-state", &state);
     let visible = state.edge != "hidden"
-        && ((state.enabled && !state.hide_idle) || state.note_started_at.is_some() || state.announcement.is_some() || state.voice.is_some() || state.mic_open || state.phase != "idle");
+        && ((state.enabled && !state.hide_idle)
+            || state.note_started_at.is_some()
+            || state.announcement.is_some()
+            || state.voice.is_some()
+            || state.mic_open
+            || state.phase != "idle");
     let was = pill.shown.swap(visible, Ordering::Relaxed);
     if visible && (!was || edge_changed) {
-        place(app, &pill, &state.edge, state.offset, state.phase == "listening");
+        place(
+            app,
+            &pill,
+            &state.edge,
+            state.offset,
+            state.phase == "listening",
+        );
     }
     if visible != was {
         show(app, &pill, visible);
@@ -360,7 +404,10 @@ fn monitor(app: &AppHandle, on_cursor: bool) -> Option<tauri::Monitor> {
             if let Ok(list) = app.available_monitors() {
                 if let Some(m) = list.into_iter().find(|m| {
                     let (p, s) = (m.position(), m.size());
-                    cx >= p.x as f64 && cx < (p.x + s.width as i32) as f64 && cy >= p.y as f64 && cy < (p.y + s.height as i32) as f64
+                    cx >= p.x as f64
+                        && cx < (p.x + s.width as i32) as f64
+                        && cy >= p.y as f64
+                        && cy < (p.y + s.height as i32) as f64
                 }) {
                     return Some(m);
                 }
@@ -374,7 +421,10 @@ fn monitor(app: &AppHandle, on_cursor: bool) -> Option<tauri::Monitor> {
 /// from the corners so its bubble stays on screen.
 fn along(start: i32, length: i32, offset: f64, margin: i32) -> i32 {
     let c = start + (offset.clamp(0.0, 1.0) * length as f64).round() as i32;
-    c.clamp(start + margin.min(length / 2), start + length - margin.min(length / 2))
+    c.clamp(
+        start + margin.min(length / 2),
+        start + length - margin.min(length / 2),
+    )
 }
 
 fn place(app: &AppHandle, pill: &Pill, edge: &str, offset: f64, on_cursor: bool) {
@@ -382,11 +432,18 @@ fn place(app: &AppHandle, pill: &Pill, edge: &str, offset: f64, on_cursor: bool)
     let (lw, lh) = size_for(edge);
     match pill.mode {
         DesktopMode::Poll | DesktopMode::Window => {
-            let Some(m) = monitor(app, on_cursor) else { return };
+            let Some(m) = monitor(app, on_cursor) else {
+                return;
+            };
             let scale = m.scale_factor();
             let wa = m.work_area();
             let (pw, ph) = ((lw * scale).round() as i32, (lh * scale).round() as i32);
-            let (ax, ay, aw, ah) = (wa.position.x, wa.position.y, wa.size.width as i32, wa.size.height as i32);
+            let (ax, ay, aw, ah) = (
+                wa.position.x,
+                wa.position.y,
+                wa.size.width as i32,
+                wa.size.height as i32,
+            );
             let gap = (4.0 * scale).round() as i32;
             let margin = (MARGIN * scale).round() as i32;
             // The window may reach past the screen's edge: only the pill and its bubble show.
@@ -456,10 +513,21 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
             }
             std::thread::sleep(Duration::from_millis(33));
             let Some(win) = window(&app) else { continue };
-            let (Ok(origin), Some((cx, cy))) = (win.outer_position(), platform::cursor_physical()) else { continue };
+            let (Ok(origin), Some((cx, cy))) = (win.outer_position(), platform::cursor_physical())
+            else {
+                continue;
+            };
             let scale = win.scale_factor().unwrap_or(1.0);
-            let (x, y) = ((cx - origin.x as f64) / scale, (cy - origin.y as f64) / scale);
-            let over = pill.hot.lock().unwrap().iter().any(|&(rx, ry, rw, rh)| x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
+            let (x, y) = (
+                (cx - origin.x as f64) / scale,
+                (cy - origin.y as f64) / scale,
+            );
+            let over = pill
+                .hot
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|&(rx, ry, rw, rh)| x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
             if ignoring != Some(!over) {
                 ignoring = Some(!over);
                 let _ = win.set_ignore_cursor_events(!over);
@@ -471,14 +539,28 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
 
 /// A message next to the pill, with a button to act; it goes away by itself
 /// after a while unless the pointer is on it (the page keeps it then).
-pub fn announce(app: &AppHandle, icon: &str, tint: &str, text: String, action: Option<(String, &str)>, seconds: u64) {
+pub fn announce(
+    app: &AppHandle,
+    icon: &str,
+    tint: &str,
+    text: String,
+    action: Option<(String, &str)>,
+    seconds: u64,
+) {
     let Some(pill) = get(app) else { return };
     let id = pill.announce_seq.fetch_add(1, Ordering::Relaxed);
     let (label, action_id) = match action {
         Some((label, id)) => (Some(label), Some(id.to_string())),
         None => (None, None),
     };
-    let a = Announcement { id, icon: icon.into(), tint: tint.into(), text, action: label, action_id };
+    let a = Announcement {
+        id,
+        icon: icon.into(),
+        tint: tint.into(),
+        text,
+        action: label,
+        action_id,
+    };
     update(app, |s| s.announcement = Some(a));
     let app = app.clone();
     std::thread::spawn(move || {
@@ -491,14 +573,27 @@ pub fn announce(app: &AppHandle, icon: &str, tint: &str, text: String, action: O
 }
 
 /// Uma mensagem que fica até alguém tirá-la (o Lumen agindo sem cartão): sem prazo, com botão. Devolve o id.
-pub fn announce_fixo(app: &AppHandle, icon: &str, tint: &str, text: String, action: Option<(String, &str)>) -> u64 {
+pub fn announce_fixo(
+    app: &AppHandle,
+    icon: &str,
+    tint: &str,
+    text: String,
+    action: Option<(String, &str)>,
+) -> u64 {
     let Some(pill) = get(app) else { return 0 };
     let id = pill.announce_seq.fetch_add(1, Ordering::Relaxed);
     let (label, action_id) = match action {
         Some((label, id)) => (Some(label), Some(id.to_string())),
         None => (None, None),
     };
-    let a = Announcement { id, icon: icon.into(), tint: tint.into(), text, action: label, action_id };
+    let a = Announcement {
+        id,
+        icon: icon.into(),
+        tint: tint.into(),
+        text,
+        action: label,
+        action_id,
+    };
     pill.fixo.store(id + 1, Ordering::Relaxed);
     update(app, |s| s.announcement = Some(a));
     id

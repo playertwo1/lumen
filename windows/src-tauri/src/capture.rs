@@ -38,7 +38,10 @@ pub fn captures_dir() -> PathBuf {
 /// Writes one PNG and leaves at most `KEEP` files in `dir`.
 pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     let path = dir.join(format!("capture-{millis}.png"));
     std::fs::write(&path, bytes)?;
     prune(dir, KEEP);
@@ -47,9 +50,15 @@ pub fn store(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
 
 /// Deletes `path` only when it is a PNG sitting directly in `dir`.
 pub fn delete_one(dir: &Path, path: &Path) -> bool {
-    let (Ok(dir), Ok(file)) = (dir.canonicalize(), path.canonicalize()) else { return false };
-    if file.parent() != Some(dir.as_path()) { return false; }
-    if file.extension().and_then(|e| e.to_str()) != Some("png") { return false; }
+    let (Ok(dir), Ok(file)) = (dir.canonicalize(), path.canonicalize()) else {
+        return false;
+    };
+    if file.parent() != Some(dir.as_path()) {
+        return false;
+    }
+    if file.extension().and_then(|e| e.to_str()) != Some("png") {
+        return false;
+    }
     std::fs::remove_file(file).is_ok()
 }
 
@@ -95,12 +104,22 @@ fn begin_mode(app: tauri::AppHandle, mode: Mode) {
 }
 
 fn run(app: &tauri::AppHandle, mode: Mode) {
-    let previous_text = if mode == Mode::Chat { clipboard_text() } else { None };
+    let previous_text = if mode == Mode::Chat {
+        clipboard_text()
+    } else {
+        None
+    };
     let front = foreground();
     let before = clipboard_sequence();
-    let _ = std::process::Command::new("explorer.exe").arg("ms-screenclip:").spawn();
+    let _ = std::process::Command::new("explorer.exe")
+        .arg("ms-screenclip:")
+        .spawn();
     let changed = wait_for_snip(before);
-    let png = if changed { await_png(clipboard_png) } else { None };
+    let png = if changed {
+        await_png(clipboard_png)
+    } else {
+        None
+    };
     if snip_kept(changed, png.as_deref()) {
         if let Some(bytes) = png {
             if mode == Mode::Ocr {
@@ -108,9 +127,18 @@ fn run(app: &tauri::AppHandle, mode: Mode) {
                 return;
             }
             if let Ok(path) = store(&captures_dir(), &bytes) {
-                *FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Flight { previous_text, front });
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let saved = SavedCapture { path: path.to_string_lossy().to_string(), name };
+                *FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Flight {
+                    previous_text,
+                    front,
+                });
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let saved = SavedCapture {
+                    path: path.to_string_lossy().to_string(),
+                    name,
+                };
                 let _ = app.emit_to(crate::island::WINDOW_LABEL, "capture-ready", &saved);
                 return;
             }
@@ -180,8 +208,12 @@ fn await_png(mut read: impl FnMut() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
 
 /// Leaves the PNG on the clipboard. The capture file stays.
 pub fn copy_png(path: &str) -> bool {
-    let Ok(bytes) = std::fs::read(path) else { return false };
-    if !is_png(&bytes) { return false; }
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if !is_png(&bytes) {
+        return false;
+    }
     put_png(&bytes)
 }
 
@@ -189,7 +221,9 @@ pub fn copy_png(path: &str) -> bool {
 pub fn paste_png(path: &str) -> bool {
     let flight = FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(flight) = flight else { return false };
-    if !copy_png(path) { return false; }
+    if !copy_png(path) {
+        return false;
+    }
     std::thread::sleep(std::time::Duration::from_millis(40));
     focus(flight.front);
     let _ = crate::flow::os::send_paste(false);
@@ -203,11 +237,16 @@ pub fn paste_png(path: &str) -> bool {
 }
 
 fn clipboard_text() -> Option<String> {
-    arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok())
+    arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut c| c.get_text().ok())
 }
 
 fn clipboard_set_text(text: &str) -> bool {
-    arboard::Clipboard::new().ok().and_then(|mut c| c.set_text(text).ok()).is_some()
+    arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut c| c.set_text(text).ok())
+        .is_some()
 }
 
 #[cfg(windows)]
@@ -222,12 +261,12 @@ fn clipboard_sequence() -> u32 {
 
 #[cfg(windows)]
 fn clipboard_png() -> Option<Vec<u8>> {
+    use windows::core::w;
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-    use windows::core::w;
     unsafe {
         if OpenClipboard(None).is_err() {
             return None;
@@ -256,19 +295,19 @@ fn clipboard_png() -> Option<Vec<u8>> {
 
 #[cfg(windows)]
 pub(crate) fn put_png(bytes: &[u8]) -> bool {
-    use windows::Win32::Foundation::{HGLOBAL, HANDLE};
+    use windows::core::w;
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    use windows::core::w;
     unsafe {
         if OpenClipboard(None).is_err() {
             return false;
         }
         let _ = EmptyClipboard();
         let format = RegisterClipboardFormatW(w!("PNG"));
-        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or(HGLOBAL::default());
+        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or_default();
         let ptr = GlobalLock(global);
         let ok = if ptr.is_null() {
             false
@@ -317,11 +356,19 @@ static SNIP_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new())
 static SNIP_OVERLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
-unsafe extern "system" fn note_overlay(hwnd: windows::Win32::Foundation::HWND, _: windows::Win32::Foundation::LPARAM) -> windows::core::BOOL {
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible};
+unsafe extern "system" fn note_overlay(
+    hwnd: windows::Win32::Foundation::HWND,
+    _: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
     let mut pid = 0u32;
     let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    let listed = SNIP_PIDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&pid);
+    let listed = SNIP_PIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&pid);
     if listed && IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) > 0 {
         SNIP_OVERLAY.store(true, std::sync::atomic::Ordering::Relaxed);
         return windows::core::BOOL(0);
@@ -333,19 +380,31 @@ unsafe extern "system" fn note_overlay(hwnd: windows::Win32::Foundation::HWND, _
 fn snip_overlay_open() -> bool {
     use windows::Win32::Foundation::{CloseHandle, LPARAM};
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut pids = Vec::new();
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
                 let name = String::from_utf16_lossy(
-                    &entry.szExeFile[..entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len())],
+                    &entry.szExeFile[..entry
+                        .szExeFile
+                        .iter()
+                        .position(|c| *c == 0)
+                        .unwrap_or(entry.szExeFile.len())],
                 );
-                if name.eq_ignore_ascii_case("SnippingTool.exe") || name.eq_ignore_ascii_case("ScreenClippingHost.exe") {
+                if name.eq_ignore_ascii_case("SnippingTool.exe")
+                    || name.eq_ignore_ascii_case("ScreenClippingHost.exe")
+                {
                     pids.push(entry.th32ProcessID);
                 }
                 if Process32NextW(snap, &mut entry).is_err() {
@@ -376,11 +435,17 @@ fn prune(dir: &Path, keep: usize) {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            let time = entry.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
-            path.extension().and_then(|e| e.to_str()).eq(&Some("png")).then_some((time, path))
+            let time = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            path.extension()
+                .and_then(|e| e.to_str())
+                .eq(&Some("png"))
+                .then_some((time, path))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in files.into_iter().skip(keep) {
         let _ = std::fs::remove_file(path);
     }
@@ -418,7 +483,11 @@ mod tests {
                 let n = polls.get();
                 polls.set(n + 1);
                 assert!(n < limit_polls, "the wait never ended");
-                if sequence_changes_at.is_some_and(|at| n >= at) { 8 } else { 7 }
+                if sequence_changes_at.is_some_and(|at| n >= at) {
+                    8
+                } else {
+                    7
+                }
             },
             || polls.get() <= overlay_open_until,
             |d| slept.set(slept.get() + d),
@@ -431,7 +500,10 @@ mod tests {
     fn the_overlay_closing_does_not_end_the_wait_before_the_png_is_published() {
         // The overlay is up for 5 polls and gone; the clipboard changes shortly after it closes.
         let (changed, _) = wait_in_fake_world(Some(12), 5, 400);
-        assert!(changed, "the sequence change after the overlay closed was missed");
+        assert!(
+            changed,
+            "the sequence change after the overlay closed was missed"
+        );
     }
 
     #[test]
@@ -439,8 +511,14 @@ mod tests {
         let (changed, polls) = wait_in_fake_world(None, 5, 400);
         assert!(!changed);
         let grace_polls = (SNIP_GRACE.as_millis() / POLL.as_millis()) as u32;
-        assert!(polls >= 5 + grace_polls, "gave up before the grace period: {polls}");
-        assert!(polls <= 5 + grace_polls + 4, "kept waiting past the grace period: {polls}");
+        assert!(
+            polls >= 5 + grace_polls,
+            "gave up before the grace period: {polls}"
+        );
+        assert!(
+            polls <= 5 + grace_polls + 4,
+            "kept waiting past the grace period: {polls}"
+        );
     }
 
     #[test]
@@ -469,7 +547,13 @@ mod tests {
     #[test]
     fn clipboard_without_a_png_stops_retrying() {
         let mut reads = 0;
-        assert_eq!(await_png(|| { reads += 1; None }), None);
+        assert_eq!(
+            await_png(|| {
+                reads += 1;
+                None
+            }),
+            None
+        );
         assert_eq!(reads, 40);
     }
 
@@ -505,7 +589,10 @@ mod tests {
         assert!(super::put_png(&bytes), "clipboard rejected the png");
         let got = super::clipboard_png();
         if let Some(text) = &previous {
-            assert!(super::clipboard_set_text(text), "clipboard text was not restored");
+            assert!(
+                super::clipboard_set_text(text),
+                "clipboard text was not restored"
+            );
         }
         assert_eq!(got.as_deref(), Some(bytes.as_slice()));
     }

@@ -5,10 +5,22 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { setupDom } from "./helpers.mjs";
 import { internals } from "./tauri.mjs";
-import { compactCenter, effectiveMailUnread, focusTargetLabel } from "../src/core/compact.ts";
-import { COMPACT_W, NOTCH_H, botPosition, compactWidth } from "../src/core/layout.ts";
+import {
+  compactCenter,
+  effectiveMailUnread,
+  focusTargetLabel,
+} from "../src/core/compact.ts";
+import {
+  COMPACT_W,
+  NOTCH_H,
+  botPosition,
+  compactWidth,
+} from "../src/core/layout.ts";
 
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 
 const initialDom = setupDom();
@@ -75,7 +87,10 @@ function resetRuntimeState() {
 
 beforeEach(() => {
   internals.invoke = async () => undefined;
-  internals.metadata = { currentWindow: { label: "main" }, currentWebview: { label: "main" } };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
   resetRuntimeState();
 });
 
@@ -119,7 +134,11 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
       todos: [
         makeTodo({ id: "t-later", due_time: "17:00" }),
         makeTodo({ id: "t-done", due_time: "14:30", done: true }),
-        makeTodo({ id: "t-snooze", due_time: "14:10", snoozed_until: new Date(now.getTime() + 600_000).toISOString() }),
+        makeTodo({
+          id: "t-snooze",
+          due_time: "14:10",
+          snoozed_until: new Date(now.getTime() + 600_000).toISOString(),
+        }),
       ],
     }),
     null,
@@ -128,7 +147,9 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
   // Tarefa dentro da janela (<= 2h) aparece
   const soon = compactCenter({
     ...idle,
-    todos: [makeTodo({ id: "t-soon", due_time: "15:15", text: "Reunião de produto" })],
+    todos: [
+      makeTodo({ id: "t-soon", due_time: "15:15", text: "Reunião de produto" }),
+    ],
   });
   assert.equal(soon?.kind, "task");
   assert.equal(soon?.text, "15:15 · Reunião de produto");
@@ -161,7 +182,11 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
 
   const withNotice = compactCenter({
     ...idle,
-    notice: { text: "Nota salva", color: "#34D399", expiresAt: now.getTime() + 5000 },
+    notice: {
+      text: "Nota salva",
+      color: "#34D399",
+      expiresAt: now.getTime() + 5000,
+    },
     whatsapp: { unread: 2, conversations: [] },
   });
   assert.equal(withNotice?.kind, "notice");
@@ -178,7 +203,11 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
   const withApproval = compactCenter({
     ...idle,
     pendingApproval: { pillName: "Claude Code", questions: null },
-    notice: { text: "Nota salva", color: "#34D399", expiresAt: now.getTime() + 5000 },
+    notice: {
+      text: "Nota salva",
+      color: "#34D399",
+      expiresAt: now.getTime() + 5000,
+    },
   });
   assert.equal(withApproval?.kind, "approval");
   assert.equal(withApproval?.urgent, true);
@@ -293,14 +322,19 @@ test("view taskCapture mostra cabeçalho rápido, botão Criar proposta e aviso 
 
   const titles = host.el.find(".title").map((e) => e.textContent);
   assert.equal(titles.includes("Nova tarefa rápida"), true);
-  assert.equal(host.el.find(".task-propose-btn")[0]?.textContent, "Criar proposta");
+  assert.equal(
+    host.el.find(".task-propose-btn")[0]?.textContent,
+    "Criar proposta",
+  );
   assert.equal(
     host.el.find(".task-capture-hint")[0]?.textContent,
     "Datas ambíguas sempre pedem confirmação",
   );
 });
 
-test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pelo foco", ({ mock }) => {
+test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pelo foco", ({
+  mock,
+}) => {
   const root = initialDom.root();
   const prevRaf = globalThis.requestAnimationFrame;
   let island;
@@ -315,7 +349,9 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
 
     // Simula 1 passo de frame para sincronizar o DOM sem aguardar RAF infinito
     island.syncDom();
-    const centerBtn = [...root.walk()].find((e) => e.attributes.get("id") === "compact-center");
+    const centerBtn = [...root.walk()].find(
+      (e) => e.attributes.get("id") === "compact-center",
+    );
     assert.ok(centerBtn);
     assert.equal(centerBtn.classList.contains("on"), false);
     assert.equal(island.targetSize().w, 92);
@@ -353,12 +389,20 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
 
     State.settings.activeIntegrations = ["integration_whatsapp"];
     island.syncDom();
-    assert.equal(centerBtn.classList.contains("on"), false, "link desconectado");
+    assert.equal(
+      centerBtn.classList.contains("on"),
+      false,
+      "link desconectado",
+    );
 
     WhatsApp.view.link = { state: "connected" };
     WhatsApp.view.on = false;
     island.syncDom();
-    assert.equal(centerBtn.classList.contains("on"), false, "integração desligada");
+    assert.equal(
+      centerBtn.classList.contains("on"),
+      false,
+      "integração desligada",
+    );
 
     WhatsApp.view.on = true;
     const whatsappTask = State.tasks.pop();
@@ -368,7 +412,11 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
 
     State.settings.activeIntegrations = [];
     island.syncDom();
-    assert.equal(centerBtn.classList.contains("on"), false, "pílula residual após desativar");
+    assert.equal(
+      centerBtn.classList.contains("on"),
+      false,
+      "pílula residual após desativar",
+    );
     State.settings.activeIntegrations = ["integration_whatsapp"];
 
     WhatsApp.view.unread = 2;
@@ -381,7 +429,11 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
     island.onCursor(window.innerWidth / 2, 1);
     assert.equal(island.wasInIsland, true);
     mock.timers.tick(500);
-    assert.equal(State.mode, "compact", "a abertura automática não deve tirar a faixa antes do clique");
+    assert.equal(
+      State.mode,
+      "compact",
+      "a abertura automática não deve tirar a faixa antes do clique",
+    );
 
     // Clique no Centro Contextual abre o Notch expandido focado no WhatsApp
     centerBtn.fire("click");
@@ -404,7 +456,9 @@ test("effectiveMailUnread silencia os 357 avisos ao limpar e só volta a notific
   assert.equal(effectiveMailUnread(0, 357), 0);
 });
 
-test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite ler a mensagem", async ({ mock }) => {
+test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite ler a mensagem", async ({
+  mock,
+}) => {
   const root = initialDom.root();
   const prevRaf = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = () => 1;
@@ -412,8 +466,13 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
   let island;
   try {
     const message = {
-      storeId: "mailcraft", entryId: "synthetic-mail", senderName: "Remetente de teste",
-      subject: "Assunto para abrir", date: Date.now(), unread: true, flagged: false,
+      storeId: "mailcraft",
+      entryId: "synthetic-mail",
+      senderName: "Remetente de teste",
+      subject: "Assunto para abrir",
+      date: Date.now(),
+      unread: true,
+      flagged: false,
     };
     const opened = [];
     let attempts = 0;
@@ -429,12 +488,22 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     State.settings.activeIntegrations = ["integration_mail"];
     State.loadIntegrationTasks();
     State.integrations.integration_mail = {
-      data: { running: true, windows: true, backend: "mailcraft", unread: 1, messages: [message], shown: 12, maxShown: 60 },
+      data: {
+        running: true,
+        windows: true,
+        backend: "mailcraft",
+        unread: 1,
+        messages: [message],
+        shown: 12,
+        maxShown: 60,
+      },
     };
     island = new Island(root);
     island.fsm.forcePetit();
     island.syncDom();
-    const center = [...root.walk()].find((e) => e.attributes.get("id") === "compact-center");
+    const center = [...root.walk()].find(
+      (e) => e.attributes.get("id") === "compact-center",
+    );
     assert.match(center.textContent, /E-mail · 1 não lido/);
     assert.match(center.getAttribute("aria-label"), /^Abrir caixa de entrada/);
     assert.equal(center.find(".compact-center-chevron")[0].style.display, "");
@@ -450,19 +519,29 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     assert.match(root.find(".mail-tools")[0].textContent, /Ações da caixa/);
 
     root.find(".mail-row")[0].fire("click");
-    assert.equal(root.find(".mail-detail-subject")[0].textContent, message.subject);
+    assert.equal(
+      root.find(".mail-detail-subject")[0].textContent,
+      message.subject,
+    );
     assert.equal(document.activeElement, root.find(".mail-detail-subject")[0]);
     await new Promise(setImmediate);
     assert.equal(document.activeElement, root.find(".mail-detail-subject")[0]);
     root.find(".mail-retry")[0].fire("click");
     await new Promise(setImmediate);
-    assert.equal(root.find(".mail-detail-text")[0].textContent, "Corpo da mensagem de teste");
+    assert.equal(
+      root.find(".mail-detail-text")[0].textContent,
+      "Corpo da mensagem de teste",
+    );
     assert.deepEqual(opened, []);
-    const openInApp = root.find(".link-btn").find((button) => button.textContent === "Abrir no MailCraft");
+    const openInApp = root
+      .find(".link-btn")
+      .find((button) => button.textContent === "Abrir no MailCraft");
     openInApp.focus();
     State.dismissMailUnread(1);
     island.syncDom();
-    const refreshedOpen = root.find(".link-btn").find((button) => button.textContent === "Abrir no MailCraft");
+    const refreshedOpen = root
+      .find(".link-btn")
+      .find((button) => button.textContent === "Abrir no MailCraft");
     assert.notEqual(refreshedOpen, openInApp);
     assert.equal(document.activeElement, refreshedOpen);
     refreshedOpen.fire("click");
@@ -480,13 +559,24 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
   }
 });
 
-test("busca do Mail mantém o campo em foco e distingue falha de caixa vazia", async ({ mock }) => {
+test("busca do Mail mantém o campo em foco e distingue falha de caixa vazia", async ({
+  mock,
+}) => {
   mock.timers.enable({ apis: ["setTimeout"] });
   State.integrations.integration_mail = {
-    data: { running: true, windows: true, backend: "mailcraft", unread: 0, messages: [], shown: 12, maxShown: 60 },
+    data: {
+      running: true,
+      windows: true,
+      backend: "mailcraft",
+      unread: 0,
+      messages: [],
+      shown: 12,
+      maxShown: 60,
+    },
   };
   let attempts = 0;
-  internals.invoke = async (cmd) => cmd === "mail_search" && ++attempts > 1 ? [] : null;
+  internals.invoke = async (cmd) =>
+    cmd === "mail_search" && ++attempts > 1 ? [] : null;
   const card = buildMailCard({ keyboard: () => {} });
   card.sync();
   card.el.find(".mail-icon")[0].fire("click");
@@ -498,7 +588,10 @@ test("busca do Mail mantém o campo em foco e distingue falha de caixa vazia", a
   }
   await new Promise(setImmediate);
   assert.equal(document.activeElement, field);
-  assert.match(card.el.find(".mail-rows")[0].textContent, /Não foi possível buscar/);
+  assert.match(
+    card.el.find(".mail-rows")[0].textContent,
+    /Não foi possível buscar/,
+  );
   card.el.find(".mail-retry")[0].fire("click");
   await new Promise(setImmediate);
   assert.equal(attempts, 2);
@@ -567,45 +660,83 @@ test("botão Limpar no card do Mail remove o aviso de 357 não lidos tanto na li
 });
 
 test("seta ↗ Abrir tem tooltip contextual e aciona openTarget para Mail, Codex, Claude e Antigravity", () => {
-  assert.equal(focusTargetLabel("integration_mail", "Mail", "mailcraft"), "Abrir MailCraft");
-  assert.equal(focusTargetLabel("integration_mail", "Mail", "outlook"), "Abrir Outlook");
+  assert.equal(
+    focusTargetLabel("integration_mail", "Mail", "mailcraft"),
+    "Abrir MailCraft",
+  );
+  assert.equal(
+    focusTargetLabel("integration_mail", "Mail", "outlook"),
+    "Abrir Outlook",
+  );
   assert.equal(focusTargetLabel("agent_codex", "Codex"), "Abrir Codex");
-  assert.equal(focusTargetLabel("agent_antigravity", "Antigravity"), "Abrir Antigravity");
-  assert.equal(focusTargetLabel("integration_claude", "Claude Code"), "Abrir Claude Code");
-  assert.equal(focusTargetLabel("agent_claude-desktop", "Claude Desktop"), "Abrir Claude Desktop");
+  assert.equal(
+    focusTargetLabel("agent_antigravity", "Antigravity"),
+    "Abrir Antigravity",
+  );
+  assert.equal(
+    focusTargetLabel("integration_claude", "Claude Code"),
+    "Abrir Claude Code",
+  );
+  assert.equal(
+    focusTargetLabel("agent_claude-desktop", "Claude Desktop"),
+    "Abrir Claude Desktop",
+  );
 
   let targetClicks = 0;
   State.tasks = [
-    { id: "agent_codex", name: "Codex", color: "#2DD4BF", state: "idle", steps: [], stepIndex: 0, source: "agent", isIntegration: true },
-    { id: "agent_antigravity", name: "Antigravity", color: "#E879F9", state: "idle", steps: [], stepIndex: 0, source: "agent", isIntegration: true },
+    {
+      id: "agent_codex",
+      name: "Codex",
+      color: "#2DD4BF",
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+      source: "agent",
+      isIntegration: true,
+    },
+    {
+      id: "agent_antigravity",
+      name: "Antigravity",
+      color: "#E879F9",
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+      source: "agent",
+      isIntegration: true,
+    },
   ];
   State.focusId = "agent_codex";
   State.view = "overview";
 
-  const overview = buildViews({
-    setView: () => {},
-    cancelDrop: () => {},
-    draftDroppedFile: async () => {},
-    collapse: () => {},
-    foldApproval: () => {},
-    setFocus: () => {},
-    openTerminal: () => {},
-    openTarget: () => { targetClicks += 1; },
-    openUrl: () => {},
-    decide: () => {},
-    answer: () => {},
-    answerInTerminal: () => {},
-    toggleSound: () => {},
-    setVolume: () => {},
-    setAutoClose: () => {},
-    openSettingsWindow: () => {},
-    blip: () => {},
-    chooseOutfit: () => {},
-    previewOutfit: () => {},
-    keyboard: () => {},
-    holdOpen: () => {},
-    launched: () => {},
-  }, () => {}).get("overview");
+  const overview = buildViews(
+    {
+      setView: () => {},
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => {},
+      foldApproval: () => {},
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {
+        targetClicks += 1;
+      },
+      openUrl: () => {},
+      decide: () => {},
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => {},
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+    },
+    () => {},
+  ).get("overview");
   assert.ok(overview);
 
   overview.sync();
@@ -620,14 +751,27 @@ test("seta ↗ Abrir tem tooltip contextual e aciona openTarget para Mail, Codex
   assert.equal(jump.getAttribute("title"), "Abrir Antigravity");
 });
 
-test("fila de alertas de cota retoma depois de um aviso comum e mantém a ordem", ({ mock }) => {
+test("fila de alertas de cota retoma depois de um aviso comum e mantém a ordem", ({
+  mock,
+}) => {
   const root = initialDom.root();
   const prevRaf = globalThis.requestAnimationFrame;
   let island;
   globalThis.requestAnimationFrame = () => 1;
   mock.timers.enable({ apis: ["setTimeout"] });
-  const style = { level: 1, color: "#38BDF8", urgent: false, sound: "blip", ttlMs: 8000 };
-  const alert = (provider, windowKey, text) => ({ provider, windowKey, islandText: text, style });
+  const style = {
+    level: 1,
+    color: "#38BDF8",
+    urgent: false,
+    sound: "blip",
+    ttlMs: 8000,
+  };
+  const alert = (provider, windowKey, text) => ({
+    provider,
+    windowKey,
+    islandText: text,
+    style,
+  });
   const shown = () => island.compactNotice?.text ?? null;
   try {
     State.mode = "compact";

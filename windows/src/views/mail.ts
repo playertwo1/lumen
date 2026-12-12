@@ -9,14 +9,22 @@
 //
 // Built once and synced in place: the search field keeps its text and the keyboard.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
 import { effectiveMailUnread } from "../core/compact";
 import {
-  MAIL_BLUE, MAIL_FILTERS, MAIL_ID, MailBridge, filterTitle, messageId, senderName,
-  type MailCardData, type MailFilter, type MailMessage,
+  MAIL_BLUE,
+  MAIL_FILTERS,
+  MAIL_ID,
+  MailBridge,
+  filterTitle,
+  messageId,
+  senderName,
+  type MailCardData,
+  type MailFilter,
+  type MailMessage,
 } from "../core/mail";
 import { timeAgo } from "./integrations";
 import { language, t, tl } from "../i18n/i18n";
@@ -48,15 +56,46 @@ function data(): MailCardData {
 
 export function buildMailCard(host: MailCardHost): MailCard {
   const unreadTag = h("span", { class: "mail-unread" });
-  const field = h("input", { class: "mail-search", type: "text", spellcheck: "false", "aria-label": "Buscar e-mails", placeholder: t("from:anne invoice") }) as HTMLInputElement;
-  const closeSearch = h("button", { class: "mail-icon", title: tl("Close") }, svg(ICONS.xmark, 9));
-  const searchBtn = h("button", { class: "mail-icon", title: tl("Search") }, svg(ICONS.magnifier, 10));
-  const head = h("div", { class: "int-head mail-head" }, dot(MAIL_BLUE, 7), h("b", { text: "Outlook" }));
+  const field = h("input", {
+    class: "mail-search",
+    type: "text",
+    spellcheck: "false",
+    "aria-label": "Buscar e-mails",
+    placeholder: t("from:anne invoice"),
+  }) as HTMLInputElement;
+  const closeSearch = h(
+    "button",
+    { class: "mail-icon", title: tl("Close") },
+    svg(ICONS.xmark, 9),
+  );
+  const searchBtn = h(
+    "button",
+    { class: "mail-icon", title: tl("Search") },
+    svg(ICONS.magnifier, 10),
+  );
+  const head = h(
+    "div",
+    { class: "int-head mail-head" },
+    dot(MAIL_BLUE, 7),
+    h("b", { text: "Outlook" }),
+  );
   const toolbar = h("div", { class: "mail-toolbar" });
-  const tools = h("details", { class: "mail-tools" }, h("summary", { text: "Ações da caixa" }), toolbar);
+  const tools = h(
+    "details",
+    { class: "mail-tools" },
+    h("summary", { text: "Ações da caixa" }),
+    toolbar,
+  );
   const filters = h("div", { class: "mail-filters" });
   const listBody = h("div", { class: "mail-rows" });
-  const listView = h("div", { class: "mail-list" }, head, filters, listBody, tools);
+  const listView = h(
+    "div",
+    { class: "mail-list" },
+    head,
+    filters,
+    listBody,
+    tools,
+  );
   const detailView = h("div", { class: "mail-detail" });
   const el = h("div", { class: "int-card mail-card" }, listView, detailView);
 
@@ -67,7 +106,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
   let searchFailed = false;
   let token = 0;
   let open: MailMessage | null = null;
-  const previews = new Map<string, { text: string; attachments: string[] } | null>();
+  const previews = new Map<
+    string,
+    { text: string; attachments: string[] } | null
+  >();
   let listKey = "";
   let refreshed = 0;
 
@@ -100,7 +142,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     searchOpen = on;
     if (on) {
       host.keyboard(true);
-      window.setTimeout(() => { if (searchOpen) field.focus(); }, 80);
+      window.setTimeout(() => {
+        if (searchOpen) field.focus();
+      }, 80);
     } else {
       field.value = "";
       filter = "all";
@@ -153,22 +197,45 @@ export function buildMailCard(host: MailCardHost): MailCard {
     open = null;
     listKey = "";
     sync();
-    const row = Array.from(listBody.children).find((el) => (el as HTMLElement).dataset.messageId === id) as HTMLElement | undefined;
-    (row ?? listBody.querySelector<HTMLElement>(".mail-row") ?? (searchOpen ? field : searchBtn)).focus();
+    const row = Array.from(listBody.children).find(
+      (el) => (el as HTMLElement).dataset.messageId === id,
+    ) as HTMLElement | undefined;
+    (
+      row ??
+      listBody.querySelector<HTMLElement>(".mail-row") ??
+      (searchOpen ? field : searchBtn)
+    ).focus();
   }
 
-  async function act(m: MailMessage, kind: "read" | "flag" | "unflag" | "junk" | "ignore" | "vip") {
+  async function act(
+    m: MailMessage,
+    kind: "read" | "flag" | "unflag" | "junk" | "ignore" | "vip",
+  ) {
     // Shown at once; Outlook catches up.
     const id = messageId(m);
     const change = (list: MailMessage[] | null) =>
       list?.flatMap((x) => {
         if (messageId(x) !== id) return [x];
         if (kind === "junk" || kind === "ignore") return [];
-        return [{ ...x, unread: kind === "read" ? false : x.unread, flagged: kind === "flag" || kind === "vip" ? true : kind === "unflag" ? false : x.flagged }];
+        return [
+          {
+            ...x,
+            unread: kind === "read" ? false : x.unread,
+            flagged:
+              kind === "flag" || kind === "vip"
+                ? true
+                : kind === "unflag"
+                  ? false
+                  : x.flagged,
+          },
+        ];
       }) ?? null;
     results = change(results);
     if (open && messageId(open) === id) {
-      open = kind === "junk" || kind === "ignore" ? null : change([open])?.[0] ?? null;
+      open =
+        kind === "junk" || kind === "ignore"
+          ? null
+          : (change([open])?.[0] ?? null);
     }
     listKey = "";
     sync();
@@ -176,9 +243,16 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }
 
   function row(m: MailMessage): HTMLElement {
-    const r = h("button", { class: m.unread ? "int-row mail-row unread" : "int-row mail-row", title: m.subject },
+    const r = h(
+      "button",
+      {
+        class: m.unread ? "int-row mail-row unread" : "int-row mail-row",
+        title: m.subject,
+      },
       h("i", { class: m.unread ? "mail-dot on" : "mail-dot" }),
-      h("span", { class: "mail-row-copy" },
+      h(
+        "span",
+        { class: "mail-row-copy" },
         h("span", { class: "int-name mail-name", text: senderName(m) }),
         h("span", { class: "int-sub mail-subject", text: m.subject }),
       ),
@@ -195,11 +269,26 @@ export function buildMailCard(host: MailCardHost): MailCard {
     // As contas conectadas (`nativo`) têm as mesmas ações do MailCraft.
     const isMailCraft = (d.backend ?? "mailcraft") !== "outlook";
     const isNativo = d.backend === "nativo";
-    const badgeUnread = effectiveMailUnread(d.unread, State.mailUnreadDismissedAt);
+    const badgeUnread = effectiveMailUnread(
+      d.unread,
+      State.mailUnreadDismissedAt,
+    );
     const list = displayed();
     const key = [
-      language(), d.running, d.windows, d.backend, d.unread, badgeUnread, State.mailUnreadDismissedAt ?? "",
-      d.error ?? "", searchOpen, filter, searching, searchFailed, results === null, d.shown,
+      language(),
+      d.running,
+      d.windows,
+      d.backend,
+      d.unread,
+      badgeUnread,
+      State.mailUnreadDismissedAt ?? "",
+      d.error ?? "",
+      searchOpen,
+      filter,
+      searching,
+      searchFailed,
+      results === null,
+      d.shown,
       Math.floor(Date.now() / 60_000),
       ...list.map((m) => `${messageId(m)}|${m.unread}|${m.flagged}`),
     ].join("~");
@@ -211,7 +300,16 @@ export function buildMailCard(host: MailCardHost): MailCard {
     clear(head);
     clear(toolbar);
     tools.hidden = searchOpen;
-    head.append(dot(MAIL_BLUE, 7), h("b", { text: isNativo ? "Caixa de entrada" : isMailCraft ? "MailCraft" : "Outlook (secundário)" }));
+    head.append(
+      dot(MAIL_BLUE, 7),
+      h("b", {
+        text: isNativo
+          ? "Caixa de entrada"
+          : isMailCraft
+            ? "MailCraft"
+            : "Outlook (secundário)",
+      }),
+    );
     if (searchOpen) {
       head.append(field);
       if (searching) head.append(h("span", { class: "mail-spinner" }));
@@ -220,22 +318,24 @@ export function buildMailCard(host: MailCardHost): MailCard {
     } else {
       head.append(h("span", { class: "mail-inbox-label", text: t("Inbox") }));
       // Mostra a contagem de avisos pendentes no notch + botão Limpar para silenciar o acumulado sem alterar a caixa.
-      unreadTag.textContent = badgeUnread > 9999 ? "9999+" : String(badgeUnread);
+      unreadTag.textContent =
+        badgeUnread > 9999 ? "9999+" : String(badgeUnread);
       unreadTag.title = `${badgeUnread} não lidos no notch (caixa: ${d.unread})`;
       unreadTag.style.display = badgeUnread > 0 ? "" : "none";
-      const clearBtn = badgeUnread > 0
-        ? h(
-            "button",
-            {
-              class: "mail-clear-btn",
-              title: "Limpar notificação de não lidos do notch",
-              "aria-label": "Limpar notificação de não lidos do notch",
-              onclick: () => State.dismissMailUnread(d.unread),
-            },
-            svg(ICONS.bellSlash, 10, { stroke: 2 }),
-            h("span", { text: "Limpar" }),
-          )
-        : null;
+      const clearBtn =
+        badgeUnread > 0
+          ? h(
+              "button",
+              {
+                class: "mail-clear-btn",
+                title: "Limpar notificação de não lidos do notch",
+                "aria-label": "Limpar notificação de não lidos do notch",
+                onclick: () => State.dismissMailUnread(d.unread),
+              },
+              svg(ICONS.bellSlash, 10, { stroke: 2 }),
+              h("span", { text: "Limpar" }),
+            )
+          : null;
       const summarizeBtn = h("button", {
         class: "link-btn accent",
         title: "Resumir caixa de entrada sem enviar nada",
@@ -249,10 +349,24 @@ export function buildMailCard(host: MailCardHost): MailCard {
               summarizeBtn.disabled = false;
               clear(listBody);
               listBody.append(
-                h("div", { class: "mail-summary-box" },
-                  h("b", { text: `Resumo da caixa (${res.count} lidas / ${res.unread} não lidas)` }),
-                  h("div", { class: "mail-detail-text", text: res.summary }),
-                  h("button", { class: "link-btn", text: "Voltar à lista", onclick: () => { listKey = ""; syncList(); } }),
+                h(
+                  "div",
+                  { class: "mail-summary-box" },
+                  h("b", {
+                    text: `Resumo da caixa (${res.count} lidas / ${res.unread} não lidas)`,
+                  }),
+                  scrollableRegion(
+                    h("div", { class: "mail-detail-text", text: res.summary }),
+                    "Resumo da caixa de entrada",
+                  ),
+                  h("button", {
+                    class: "link-btn",
+                    text: "Voltar à lista",
+                    onclick: () => {
+                      listKey = "";
+                      syncList();
+                    },
+                  }),
                 ),
               );
             })
@@ -260,7 +374,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
               summarizeBtn.textContent = "Resumir";
               summarizeBtn.disabled = false;
               clear(listBody);
-              listBody.append(h("div", { class: "mail-empty", text: String(err) }));
+              listBody.append(
+                h("div", { class: "mail-empty", text: String(err) }),
+              );
             });
         },
       }) as HTMLButtonElement;
@@ -269,16 +385,30 @@ export function buildMailCard(host: MailCardHost): MailCard {
         title: "Preparar rascunho sem enviar",
         text: "Rascunho",
         onclick: () => {
-          const toInput = h("input", { class: "mail-search-input", placeholder: "Para (ex.: pessoa@exemplo.com)" }) as HTMLInputElement;
-          const subjInput = h("input", { class: "mail-search-input", placeholder: "Assunto" }) as HTMLInputElement;
-          const bodyInput = h("textarea", { class: "mail-search-input", placeholder: "Texto do rascunho (nunca envia sozinho)", rows: "3" }) as HTMLTextAreaElement;
+          const toInput = h("input", {
+            class: "mail-search-input",
+            placeholder: "Para (ex.: pessoa@exemplo.com)",
+          }) as HTMLInputElement;
+          const subjInput = h("input", {
+            class: "mail-search-input",
+            placeholder: "Assunto",
+          }) as HTMLInputElement;
+          const bodyInput = h("textarea", {
+            class: "mail-search-input",
+            placeholder: "Texto do rascunho (nunca envia sozinho)",
+            rows: "3",
+          }) as HTMLTextAreaElement;
           const noteEl = h("div", { class: "mail-empty", text: "" });
           const saveBtn = h("button", {
             class: "link-btn accent",
             text: "Salvar rascunho (sem enviar)",
             onclick: () => {
               saveBtn.disabled = true;
-              void MailBridge.prepareDraft({ to: toInput.value, subject: subjInput.value, body: bodyInput.value })
+              void MailBridge.prepareDraft({
+                to: toInput.value,
+                subject: subjInput.value,
+                body: bodyInput.value,
+              })
                 .then((res) => {
                   noteEl.textContent = res.note;
                   saveBtn.disabled = false;
@@ -292,13 +422,25 @@ export function buildMailCard(host: MailCardHost): MailCard {
           host.keyboard(true);
           clear(listBody);
           listBody.append(
-            h("div", { class: "mail-draft-box" },
+            h(
+              "div",
+              { class: "mail-draft-box" },
               toInput,
               subjInput,
               bodyInput,
-              h("div", { class: "mail-actions" },
+              h(
+                "div",
+                { class: "mail-actions" },
                 saveBtn,
-                h("button", { class: "link-btn dim", text: "Cancelar", onclick: () => { host.keyboard(false); listKey = ""; syncList(); } }),
+                h("button", {
+                  class: "link-btn dim",
+                  text: "Cancelar",
+                  onclick: () => {
+                    host.keyboard(false);
+                    listKey = "";
+                    syncList();
+                  },
+                }),
               ),
               noteEl,
             ),
@@ -315,45 +457,77 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
     clear(filters);
     for (const f of MAIL_FILTERS) {
-      filters.append(h("button", {
-        class: f === filter ? "mail-chip on" : "mail-chip",
-        text: filterTitle(f),
-        onclick: () => {
-          filter = f;
-          void runSearch();
-        },
-      }));
+      filters.append(
+        h("button", {
+          class: f === filter ? "mail-chip on" : "mail-chip",
+          text: filterTitle(f),
+          onclick: () => {
+            filter = f;
+            void runSearch();
+          },
+        }),
+      );
     }
     filters.style.display = d.running ? "" : "none";
 
     clear(listBody);
     if (!isMailCraft && !d.windows) {
-      listBody.append(h("div", { class: "mail-empty", text: t("Outlook is only reached on Windows.") }));
+      listBody.append(
+        h("div", {
+          class: "mail-empty",
+          text: t("Outlook is only reached on Windows."),
+        }),
+      );
       return;
     }
     if (!d.running) {
       const msg = isNativo
-        ? (d.error?.trim() || "Conecte sua conta em Central → E-mail → Contas conectadas.")
+        ? d.error?.trim() ||
+          "Conecte sua conta em Central → E-mail → Contas conectadas."
         : isMailCraft
-        ? (d.error?.trim() || "Conecte o MailCraft (--control 7991 ou MCP local) em Central → E-mail.")
-        : t("Open Outlook (the classic one) to see your mail here.");
+          ? d.error?.trim() ||
+            "Conecte o MailCraft (--control 7991 ou MCP local) em Central → E-mail."
+          : t("Open Outlook (the classic one) to see your mail here.");
       listBody.append(h("div", { class: "mail-empty", text: msg }));
       return;
     }
     if (searchFailed) {
       listBody.append(
-        h("div", { class: "mail-empty", role: "status", text: "Não foi possível buscar os e-mails." }),
-        h("button", { class: "link-btn mail-retry", text: "Tentar novamente", onclick: () => void runSearch() }),
+        h("div", {
+          class: "mail-empty",
+          role: "status",
+          text: "Não foi possível buscar os e-mails.",
+        }),
+        h("button", {
+          class: "link-btn mail-retry",
+          text: "Tentar novamente",
+          onclick: () => void runSearch(),
+        }),
       );
       return;
     }
     if (list.length === 0) {
-      listBody.append(h("div", { class: "mail-empty", text: results !== null ? t("Nothing found") : t("No messages") }));
+      listBody.append(
+        h("div", {
+          class: "mail-empty",
+          text: results !== null ? t("Nothing found") : t("No messages"),
+        }),
+      );
       return;
     }
     for (const m of list) listBody.append(row(m));
-    if (results === null && d.messages.length >= d.shown && d.shown < d.maxShown) {
-      listBody.append(h("button", { class: "link-btn mail-more", text: t("Load more"), onclick: () => void MailBridge.more() }));
+    if (
+      results === null &&
+      d.messages.length >= d.shown &&
+      d.shown < d.maxShown
+    ) {
+      listBody.append(
+        h("button", {
+          class: "link-btn mail-more",
+          text: t("Load more"),
+          onclick: () => void MailBridge.more(),
+        }),
+      );
     }
   }
 
@@ -368,29 +542,51 @@ export function buildMailCard(host: MailCardHost): MailCard {
     const m = open;
     if (!m) return;
     const d = data();
-    const badgeUnread = effectiveMailUnread(d.unread, State.mailUnreadDismissedAt);
+    const badgeUnread = effectiveMailUnread(
+      d.unread,
+      State.mailUnreadDismissedAt,
+    );
     detailDismissedKey = State.mailUnreadDismissedAt;
-    const back = h("button", { id: "mail-detail-back", class: "int-back mail-back", title: tl("Back") }, svg(ICONS.chevronLeft, 10, { stroke: 2.4 }));
+    const back = h(
+      "button",
+      {
+        id: "mail-detail-back",
+        class: "int-back mail-back",
+        title: tl("Back"),
+      },
+      svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
+    );
     back.addEventListener("click", closeMessage);
     const preview = previews.get(messageId(m));
-    const text = preview === null ? t("Loading…")
-      : preview === undefined ? "Não foi possível carregar o e-mail."
-      : preview.text.trim() || " ";
+    const text =
+      preview === null
+        ? t("Loading…")
+        : preview === undefined
+          ? "Não foi possível carregar o e-mail."
+          : preview.text.trim() || " ";
     const isMc = m.storeId === "mailcraft" || m.storeId === "nativo";
     const actions = h("div", { class: "mail-actions" });
     const openError = h("span", { class: "mail-empty", role: "status" });
-    actions.append(h("button", {
-      id: "mail-detail-open",
-      class: "link-btn accent",
-      text: m.storeId === "nativo" ? "Abrir no navegador" : isMc ? "Abrir no MailCraft" : t("Open in Outlook"),
-      onclick: () => {
-        openError.remove();
-        void MailBridge.openChecked(m).catch(() => {
-          openError.textContent = "Não foi possível abrir a mensagem no aplicativo.";
-          actions.append(openError);
-        });
-      },
-    }));
+    actions.append(
+      h("button", {
+        id: "mail-detail-open",
+        class: "link-btn accent",
+        text:
+          m.storeId === "nativo"
+            ? "Abrir no navegador"
+            : isMc
+              ? "Abrir no MailCraft"
+              : t("Open in Outlook"),
+        onclick: () => {
+          openError.remove();
+          void MailBridge.openChecked(m).catch(() => {
+            openError.textContent =
+              "Não foi possível abrir a mensagem no aplicativo.";
+            actions.append(openError);
+          });
+        },
+      }),
+    );
     actions.append(
       h("button", {
         id: "mail-detail-reply",
@@ -400,7 +596,15 @@ export function buildMailCard(host: MailCardHost): MailCard {
         onclick: () => void MailBridge.open(m, true),
       }),
     );
-    if (m.unread) actions.append(h("button", { id: "mail-detail-read", class: "link-btn dim", text: t("Mark as read"), onclick: () => void act(m, "read") }));
+    if (m.unread)
+      actions.append(
+        h("button", {
+          id: "mail-detail-read",
+          class: "link-btn dim",
+          text: t("Mark as read"),
+          onclick: () => void act(m, "read"),
+        }),
+      );
     actions.append(
       h("button", {
         id: "mail-detail-important",
@@ -410,34 +614,58 @@ export function buildMailCard(host: MailCardHost): MailCard {
       }),
     );
     if (!isMc) {
-      actions.append(h("button", { id: "mail-detail-junk", class: "link-btn dim", text: t("Junk"), onclick: () => void act(m, "junk") }));
+      actions.append(
+        h("button", {
+          id: "mail-detail-junk",
+          class: "link-btn dim",
+          text: t("Junk"),
+          onclick: () => void act(m, "junk"),
+        }),
+      );
       // ⋯: Always important (VIP), Always ignore this sender.
-      const more = h("div", { class: menuOpen ? "mail-more-menu on" : "mail-more-menu" });
-      const dots = h("button", { id: "mail-detail-more", class: "link-btn dim mail-dots", text: "⋯" });
+      const more = h("div", {
+        class: menuOpen ? "mail-more-menu on" : "mail-more-menu",
+      });
+      const dots = h("button", {
+        id: "mail-detail-more",
+        class: "link-btn dim mail-dots",
+        text: "⋯",
+      });
       dots.addEventListener("click", () => more.classList.toggle("on"));
       more.append(
-        h("button", { id: "mail-detail-vip", text: t("Always important (VIP)"), onclick: () => void act(m, "vip") }),
-        h("button", { id: "mail-detail-ignore", text: t("Always ignore this sender"), onclick: () => void act(m, "ignore") }),
+        h("button", {
+          id: "mail-detail-vip",
+          text: t("Always important (VIP)"),
+          onclick: () => void act(m, "vip"),
+        }),
+        h("button", {
+          id: "mail-detail-ignore",
+          text: t("Always ignore this sender"),
+          onclick: () => void act(m, "ignore"),
+        }),
       );
       actions.append(h("span", { class: "mail-dots-wrap" }, dots, more));
     }
-    const clearDetailBtn = badgeUnread > 0
-      ? h(
-          "button",
-          {
-            id: "mail-detail-clear",
-            class: "mail-clear-btn detail",
-            title: "Limpar notificação de não lidos do notch",
-            "aria-label": "Limpar notificação de não lidos do notch",
-            onclick: () => {
-              State.dismissMailUnread(d.unread);
-              drawDetail();
+    const clearDetailBtn =
+      badgeUnread > 0
+        ? h(
+            "button",
+            {
+              id: "mail-detail-clear",
+              class: "mail-clear-btn detail",
+              title: "Limpar notificação de não lidos do notch",
+              "aria-label": "Limpar notificação de não lidos do notch",
+              onclick: () => {
+                State.dismissMailUnread(d.unread);
+                drawDetail();
+              },
             },
-          },
-          svg(ICONS.bellSlash, 9.5, { stroke: 2 }),
-          h("span", { text: `Limpar ${badgeUnread > 999 ? "999+" : badgeUnread}` }),
-        )
-      : null;
+            svg(ICONS.bellSlash, 9.5, { stroke: 2 }),
+            h("span", {
+              text: `Limpar ${badgeUnread > 999 ? "999+" : badgeUnread}`,
+            }),
+          )
+        : null;
     const headChildren: Node[] = [
       back,
       h("i", { class: m.unread ? "mail-dot on" : "mail-dot" }),
@@ -446,13 +674,35 @@ export function buildMailCard(host: MailCardHost): MailCard {
     ];
     if (clearDetailBtn) headChildren.push(clearDetailBtn);
     headChildren.push(h("span", { class: "int-ago", text: timeAgo(m.date) }));
-    const subject = h("div", { class: "mail-detail-subject", tabindex: "-1", role: "heading", "aria-level": "2", text: m.subject || "Sem assunto" });
-    const body = h("div", { class: "mail-detail-text" }, h("div", { ...(preview ? {} : { role: "status" }), text }));
+    const subject = h("div", {
+      class: "mail-detail-subject",
+      tabindex: "-1",
+      role: "heading",
+      "aria-level": "2",
+      text: m.subject || "Sem assunto",
+    });
+    const body = scrollableRegion(
+      h(
+        "div",
+        { class: "mail-detail-text" },
+        h("div", { ...(preview ? {} : { role: "status" }), text }),
+      ),
+      m.subject || "Corpo do e-mail",
+    );
     // Um código de verificação na prévia do e-mail: um clique copia.
-    const copiar = preview ? botaoCopiarCodigo(preview.text, m.subject || "") : null;
+    const copiar = preview
+      ? botaoCopiarCodigo(preview.text, m.subject || "")
+      : null;
     if (copiar) body.append(copiar);
     if (preview === undefined) {
-      body.append(h("button", { id: "mail-detail-retry", class: "link-btn mail-retry", text: "Tentar novamente", onclick: () => loadPreview(m) }));
+      body.append(
+        h("button", {
+          id: "mail-detail-retry",
+          class: "link-btn mail-retry",
+          text: "Tentar novamente",
+          onclick: () => loadPreview(m),
+        }),
+      );
     }
     detailView.append(
       h("div", { class: "mail-detail-head" }, ...headChildren),
@@ -461,7 +711,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
       actions,
     );
     if (restoreFocus) {
-      const replacement = focusedId ? detailView.querySelector<HTMLElement>(`#${focusedId}`) : null;
+      const replacement = focusedId
+        ? detailView.querySelector<HTMLElement>(`#${focusedId}`)
+        : null;
       (replacement ?? subject).focus();
     }
   }
@@ -472,7 +724,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
       // The open message, kept up to date when a refresh changes it.
       const fresh = displayed().find((x) => messageId(x) === messageId(open!));
       if (
-        (fresh && (fresh.unread !== open.unread || fresh.flagged !== open.flagged)) ||
+        (fresh &&
+          (fresh.unread !== open.unread || fresh.flagged !== open.flagged)) ||
         detailDismissedKey !== State.mailUnreadDismissedAt
       ) {
         if (fresh) open = fresh;
@@ -481,7 +734,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
     }
     syncList();
     // Opening the card reads Outlook again (at most every 15 s).
-    if (State.focusTask?.id === MAIL_ID && State.mode === "expanded" && Date.now() - refreshed > 15_000) {
+    if (
+      State.focusTask?.id === MAIL_ID &&
+      State.mode === "expanded" &&
+      Date.now() - refreshed > 15_000
+    ) {
       refreshed = Date.now();
       void MailBridge.refresh();
     }
@@ -490,7 +747,12 @@ export function buildMailCard(host: MailCardHost): MailCard {
   // Leaving the card gives the keyboard back.
   State.subscribe(() => {
     if (!searchOpen) return;
-    if (State.mode !== "expanded" || State.view !== "overview" || State.focusTask?.id !== MAIL_ID) setSearch(false);
+    if (
+      State.mode !== "expanded" ||
+      State.view !== "overview" ||
+      State.focusTask?.id !== MAIL_ID
+    )
+      setSearch(false);
   });
 
   return { el, sync };

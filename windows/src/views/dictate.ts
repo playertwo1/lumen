@@ -6,11 +6,16 @@ import { svg, h } from "./dom";
 import { FlowBridge, dictationModel } from "../core/flow";
 import { tl } from "../i18n/i18n";
 
-const MIC = "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";
+const MIC =
+  "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";
 
 /** A mic button for `input`; hidden until Flow is on and its voice model is ready. */
 export function dictateButton(input: HTMLInputElement): HTMLButtonElement {
-  const btn = h("button", { class: "dictate-btn", title: tl("Dictation") }, svg(MIC, 13, { stroke: 1.8 })) as HTMLButtonElement;
+  const btn = h(
+    "button",
+    { class: "dictate-btn", title: tl("Dictation") },
+    svg(MIC, 13, { stroke: 1.8 }),
+  ) as HTMLButtonElement;
   btn.hidden = true;
   void FlowBridge.status().then((s) => {
     btn.hidden = !(s?.prefs.enabled && dictationModel(s).state === "ready");
@@ -20,7 +25,8 @@ export function dictateButton(input: HTMLInputElement): HTMLButtonElement {
   const watch = (since: number) => {
     timer = window.setTimeout(async () => {
       const phase = (await FlowBridge.pillState())?.phase ?? "idle";
-      const busy = phase === "listening" || phase === "locked" || phase === "thinking";
+      const busy =
+        phase === "listening" || phase === "locked" || phase === "thinking";
       // Idle for 1.5 s after the click: Flow refused to start (no mic, no model).
       if (busy || Date.now() - since < 1500) return watch(since);
       active = false;

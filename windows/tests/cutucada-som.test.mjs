@@ -9,7 +9,10 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Windows NT" } });
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 const dom = installFakeDom();
 globalThis.HTMLElement ??= class {};
@@ -32,7 +35,10 @@ const { State } = await import("../src/core/state.ts");
 const { Sound } = await import("../src/core/sound.ts");
 const { Island } = await import("../src/island/island.ts");
 
-internals.metadata = { currentWindow: { label: "island" }, currentWebview: { label: "island" } };
+internals.metadata = {
+  currentWindow: { label: "island" },
+  currentWebview: { label: "island" },
+};
 const defaultInvoke = internals.invoke;
 internals.invoke = async () => null;
 
@@ -50,10 +56,23 @@ test("a cutucada de compromisso abre a fala sem som", () => {
     State.settings.falaCaladas = {};
     const now = Date.now();
     const island = new Island(dom.root());
-    island.eventHeadsUp({ id: "e1", title: "Revisão", startMs: now + 10 * 60_000, endMs: now + 40 * 60_000, source: "google", allDay: false, tz: null, link: null });
+    island.eventHeadsUp({
+      id: "e1",
+      title: "Revisão",
+      startMs: now + 10 * 60_000,
+      endMs: now + 40 * 60_000,
+      source: "google",
+      allDay: false,
+      tz: null,
+      link: null,
+    });
     assert.equal(State.view, "fala");
     assert.equal(State.mode, "expanded");
-    assert.deepEqual(played.filter((n) => n === "open" || n === "peek"), [], "sem o som de abrir nem o peek");
+    assert.deepEqual(
+      played.filter((n) => n === "open" || n === "peek"),
+      [],
+      "sem o som de abrir nem o peek",
+    );
   } finally {
     mock.timers.reset();
     mock.restoreAll();

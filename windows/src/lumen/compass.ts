@@ -18,20 +18,55 @@ const CLAY = "#BE5C41";
 
 /** Four folded paper faces meet at a center point; coordinates are relative to size. */
 export function compassFaces(size: number) {
-  const p = (x: number, y: number) => [size / 2 + x * size, size / 2 + y * size] as const;
+  const p = (x: number, y: number) =>
+    [size / 2 + x * size, size / 2 + y * size] as const;
   return [
-    { color: CLAY, points: [p(0, 0), p(-0.075, -0.035), p(0, -0.31), p(0.075, -0.035)] },
-    { color: INK, points: [p(0, 0), p(0.075, -0.035), p(0.31, 0), p(0.075, 0.035)] },
-    { color: SHADE, points: [p(0, 0), p(0.075, 0.035), p(0, 0.31), p(-0.075, 0.035)] },
-    { color: CLAY, points: [p(0, 0), p(-0.075, 0.035), p(-0.31, 0), p(-0.075, -0.035)] },
-    { color: SHADE, points: [p(0, -0.015), p(0.04, -0.055), p(0.19, -0.19), p(0.12, -0.035)] },
-    { color: PAPER, points: [p(0.015, 0), p(0.055, 0.04), p(0.19, 0.19), p(0.035, 0.12)] },
-    { color: INK, points: [p(0, 0.015), p(-0.04, 0.055), p(-0.19, 0.19), p(-0.12, 0.035)] },
-    { color: SHADE, points: [p(-0.015, 0), p(-0.055, -0.04), p(-0.19, -0.19), p(-0.035, -0.12)] },
+    {
+      color: CLAY,
+      points: [p(0, 0), p(-0.075, -0.035), p(0, -0.31), p(0.075, -0.035)],
+    },
+    {
+      color: INK,
+      points: [p(0, 0), p(0.075, -0.035), p(0.31, 0), p(0.075, 0.035)],
+    },
+    {
+      color: SHADE,
+      points: [p(0, 0), p(0.075, 0.035), p(0, 0.31), p(-0.075, 0.035)],
+    },
+    {
+      color: CLAY,
+      points: [p(0, 0), p(-0.075, 0.035), p(-0.31, 0), p(-0.075, -0.035)],
+    },
+    {
+      color: SHADE,
+      points: [p(0, -0.015), p(0.04, -0.055), p(0.19, -0.19), p(0.12, -0.035)],
+    },
+    {
+      color: PAPER,
+      points: [p(0.015, 0), p(0.055, 0.04), p(0.19, 0.19), p(0.035, 0.12)],
+    },
+    {
+      color: INK,
+      points: [p(0, 0.015), p(-0.04, 0.055), p(-0.19, 0.19), p(-0.12, 0.035)],
+    },
+    {
+      color: SHADE,
+      points: [
+        p(-0.015, 0),
+        p(-0.055, -0.04),
+        p(-0.19, -0.19),
+        p(-0.035, -0.12),
+      ],
+    },
   ] as const;
 }
 
-export function drawCompass(ctx: CanvasRenderingContext2D, width: number, height: number, options: CompassOptions = {}) {
+export function drawCompass(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  options: CompassOptions = {},
+) {
   const size = Math.min(width, height) * 0.82 * (options.scale ?? 1);
   if (!(size > 0)) return;
   const radius = size * 0.36;
@@ -59,8 +94,12 @@ export function drawCompass(ctx: CanvasRenderingContext2D, width: number, height
 
   for (const face of compassFaces(size)) {
     ctx.beginPath();
-    ctx.moveTo(face.points[0][0] + cx - size / 2, face.points[0][1] + cy - size / 2);
-    for (const [x, y] of face.points.slice(1)) ctx.lineTo(x + cx - size / 2, y + cy - size / 2);
+    ctx.moveTo(
+      face.points[0][0] + cx - size / 2,
+      face.points[0][1] + cy - size / 2,
+    );
+    for (const [x, y] of face.points.slice(1))
+      ctx.lineTo(x + cx - size / 2, y + cy - size / 2);
     ctx.closePath();
     ctx.fillStyle = face.color;
     ctx.fill();
@@ -85,13 +124,25 @@ export function drawCompass(ctx: CanvasRenderingContext2D, width: number, height
     ctx.strokeStyle = PAPER;
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.beginPath();
-    ctx.arc(cx + radius * 0.72, cy - radius * 0.72, size * 0.09, 0, Math.PI * 2);
+    ctx.arc(
+      cx + radius * 0.72,
+      cy - radius * 0.72,
+      size * 0.09,
+      0,
+      Math.PI * 2,
+    );
     ctx.fill();
     ctx.stroke();
   } else if (mood === "active") {
     ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.arc(cx + radius * 0.72, cy - radius * 0.72, size * 0.07, 0, Math.PI * 2);
+    ctx.arc(
+      cx + radius * 0.72,
+      cy - radius * 0.72,
+      size * 0.07,
+      0,
+      Math.PI * 2,
+    );
     ctx.fill();
   }
   ctx.restore();

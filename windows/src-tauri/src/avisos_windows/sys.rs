@@ -72,21 +72,33 @@ mod imp {
     use std::thread::JoinHandle;
 
     use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_IO_PENDING, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_IO_PENDING, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0,
+        WPARAM,
+    };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_LAST_WRITE,
-        FILE_NOTIFY_CHANGE_SIZE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+        FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+        FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
-    use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
+    use windows::Win32::System::RemoteDesktop::{
+        WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+    };
+    use windows::Win32::System::Threading::{
+        CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE,
+    };
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::UI::Shell::SHQueryUserNotificationState;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+        TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_WTSSESSION_CHANGE,
+        WNDCLASSW,
     };
-    use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+    use windows::UI::Notifications::Management::{
+        UserNotificationListener, UserNotificationListenerAccessStatus,
+    };
     use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds};
 
     fn traduz(status: UserNotificationListenerAccessStatus) -> Acesso {
@@ -126,17 +138,31 @@ mod imp {
     /// Todos os avisos que o Windows guarda agora. Bloqueia: chamar de uma thread de trabalho.
     pub fn ler_todos() -> Result<Vec<Cru>, String> {
         let escuta = UserNotificationListener::Current().map_err(|e| e.to_string())?;
-        let lista = escuta.GetNotificationsAsync(NotificationKinds::Toast).map_err(|e| e.to_string())?.get().map_err(|e| e.to_string())?;
+        let lista = escuta
+            .GetNotificationsAsync(NotificationKinds::Toast)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
         let generico = KnownNotificationBindings::ToastGeneric().ok();
         let mut saida = Vec::new();
         for aviso in lista {
             let Ok(id) = aviso.Id() else { continue };
-            let em = aviso.CreationTime().map(|t| ms_unix(t.UniversalTime)).unwrap_or(0);
+            let em = aviso
+                .CreationTime()
+                .map(|t| ms_unix(t.UniversalTime))
+                .unwrap_or(0);
             // Alguns remetentes não têm AppInfo (programas sem pacote): o app fica sem id.
             let (app_id, app_nome) = match aviso.AppInfo() {
                 Ok(app) => {
-                    let id = app.AppUserModelId().map(|s| s.to_string()).unwrap_or_default();
-                    let nome = app.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string()).unwrap_or_default();
+                    let id = app
+                        .AppUserModelId()
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
+                    let nome = app
+                        .DisplayInfo()
+                        .and_then(|d| d.DisplayName())
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
                     (id, nome)
                 }
                 Err(_) => (String::new(), String::new()),
@@ -158,8 +184,19 @@ mod imp {
                     }
                 }
             }
-            let titulo = if textos.is_empty() { String::new() } else { textos.remove(0) };
-            saida.push(Cru { chave: format!("{id}:{em}"), app_id, app_nome, titulo, corpo: textos.join("\n"), em_ms: em });
+            let titulo = if textos.is_empty() {
+                String::new()
+            } else {
+                textos.remove(0)
+            };
+            saida.push(Cru {
+                chave: format!("{id}:{em}"),
+                app_id,
+                app_nome,
+                titulo,
+                corpo: textos.join("\n"),
+                em_ms: em,
+            });
         }
         Ok(saida)
     }
@@ -191,7 +228,10 @@ mod imp {
 
     fn pasta_de_notificacoes() -> Option<std::path::PathBuf> {
         let base = std::env::var_os("LOCALAPPDATA")?;
-        let pasta = std::path::PathBuf::from(base).join("Microsoft").join("Windows").join("Notifications");
+        let pasta = std::path::PathBuf::from(base)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Notifications");
         pasta.is_dir().then_some(pasta)
     }
 
@@ -226,15 +266,20 @@ mod imp {
         };
         let parar_fio = SendHandle(parar);
         let alvo_fio = SendHandle(alvo);
-        let fio = std::thread::Builder::new().name("avisos-windows-vigia".into()).spawn(move || {
-            let (parar, alvo) = (parar_fio, alvo_fio);
-            laco(parar.0, alvo.0, &mudou);
-            unsafe {
-                let _ = CloseHandle(alvo.0);
-            }
-        });
+        let fio = std::thread::Builder::new()
+            .name("avisos-windows-vigia".into())
+            .spawn(move || {
+                let (parar, alvo) = (parar_fio, alvo_fio);
+                laco(parar.0, alvo.0, &mudou);
+                unsafe {
+                    let _ = CloseHandle(alvo.0);
+                }
+            });
         match fio {
-            Ok(fio) => Some(Vigia { parar, fio: Some(fio) }),
+            Ok(fio) => Some(Vigia {
+                parar,
+                fio: Some(fio),
+            }),
             Err(_) => None,
         }
     }
@@ -244,10 +289,15 @@ mod imp {
 
     fn laco(parar: HANDLE, alvo: HANDLE, mudou: &dyn Fn()) {
         unsafe {
-            let Ok(evento) = CreateEventW(None, true, false, PCWSTR::null()) else { return };
+            let Ok(evento) = CreateEventW(None, true, false, PCWSTR::null()) else {
+                return;
+            };
             let mut buffer = vec![0u8; 16 * 1024];
             loop {
-                let mut sobreposto = OVERLAPPED { hEvent: evento, ..Default::default() };
+                let mut sobreposto = OVERLAPPED {
+                    hEvent: evento,
+                    ..Default::default()
+                };
                 let pedido = ReadDirectoryChangesW(
                     alvo,
                     buffer.as_mut_ptr().cast(),
@@ -309,10 +359,17 @@ mod imp {
 
     /// O estado de "ocupado" do Windows (tela cheia, apresentação, não perturbe), na hora em que se pergunta.
     pub fn ocupado() -> Option<&'static str> {
-        unsafe { SHQueryUserNotificationState() }.ok().and_then(|estado| ocupado_do_codigo(estado.0))
+        unsafe { SHQueryUserNotificationState() }
+            .ok()
+            .and_then(|estado| ocupado_do_codigo(estado.0))
     }
 
-    unsafe extern "system" fn proc_da_janela(janela: HWND, mensagem: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn proc_da_janela(
+        janela: HWND,
+        mensagem: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         if mensagem == WM_WTSSESSION_CHANGE {
             // WTS_SESSION_LOCK = 7, WTS_SESSION_UNLOCK = 8.
             let bloqueou = match wparam.0 {
@@ -336,38 +393,47 @@ mod imp {
         if AO_MUDAR.set(Arc::new(ao_mudar)).is_err() {
             return;
         }
-        let _ = std::thread::Builder::new().name("avisos-windows-sessao".into()).spawn(|| unsafe {
-            let Ok(instancia) = GetModuleHandleW(None) else { return };
-            let classe = w!("LumenSessaoAvisos");
-            let registro = WNDCLASSW { lpfnWndProc: Some(proc_da_janela), hInstance: instancia.into(), lpszClassName: classe, ..Default::default() };
-            if RegisterClassW(&registro) == 0 {
-                return;
-            }
-            let Ok(janela) = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                classe,
-                w!("Lumen sessão"),
-                WINDOW_STYLE(0),
-                0,
-                0,
-                0,
-                0,
-                Some(HWND_MESSAGE),
-                None,
-                Some(instancia.into()),
-                None,
-            ) else {
-                return;
-            };
-            if WTSRegisterSessionNotification(janela, NOTIFY_FOR_THIS_SESSION).is_err() {
-                return;
-            }
-            let mut mensagem = MSG::default();
-            while GetMessageW(&mut mensagem, None, 0, 0).as_bool() {
-                let _ = TranslateMessage(&mensagem);
-                DispatchMessageW(&mensagem);
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("avisos-windows-sessao".into())
+            .spawn(|| unsafe {
+                let Ok(instancia) = GetModuleHandleW(None) else {
+                    return;
+                };
+                let classe = w!("LumenSessaoAvisos");
+                let registro = WNDCLASSW {
+                    lpfnWndProc: Some(proc_da_janela),
+                    hInstance: instancia.into(),
+                    lpszClassName: classe,
+                    ..Default::default()
+                };
+                if RegisterClassW(&registro) == 0 {
+                    return;
+                }
+                let Ok(janela) = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    classe,
+                    w!("Lumen sessão"),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    Some(instancia.into()),
+                    None,
+                ) else {
+                    return;
+                };
+                if WTSRegisterSessionNotification(janela, NOTIFY_FOR_THIS_SESSION).is_err() {
+                    return;
+                }
+                let mut mensagem = MSG::default();
+                while GetMessageW(&mut mensagem, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&mensagem);
+                    DispatchMessageW(&mensagem);
+                }
+            });
     }
 
     /// Põe o texto na área de transferência (só no clique do dono, sem entrar no histórico do Windows).
@@ -404,7 +470,9 @@ mod stub {
     }
     pub fn escutar_sessao(_ao_mudar: impl Fn(bool) + Send + Sync + 'static) {}
     pub fn copiar(texto: &str) -> bool {
-        arboard::Clipboard::new().and_then(|mut c| c.set_text(texto.to_string())).is_ok()
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(texto.to_string()))
+            .is_ok()
     }
 }
 

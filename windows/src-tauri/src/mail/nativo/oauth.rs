@@ -37,7 +37,9 @@ pub struct Pkce {
 
 fn aleatorio(bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
-    SystemRandom::new().fill(&mut buf).map_err(|_| "Não foi possível gerar o código do login.".to_string())?;
+    SystemRandom::new()
+        .fill(&mut buf)
+        .map_err(|_| "Não foi possível gerar o código do login.".to_string())?;
     Ok(URL_SAFE_NO_PAD.encode(&buf))
 }
 
@@ -47,7 +49,11 @@ pub fn challenge_de(verifier: &str) -> String {
 
 pub fn novo_pkce() -> Result<Pkce, String> {
     let verifier = aleatorio(48)?;
-    Ok(Pkce { challenge: challenge_de(&verifier), verifier, state: aleatorio(24)? })
+    Ok(Pkce {
+        challenge: challenge_de(&verifier),
+        verifier,
+        state: aleatorio(24)?,
+    })
 }
 
 /// Só aceita um ID de aplicativo no formato GUID: nada de texto livre na URL do login.
@@ -56,7 +62,10 @@ pub fn validar_client_id(raw: &str) -> Result<String, String> {
     let partes: Vec<&str> = s.split('-').collect();
     let tamanhos = [8, 4, 4, 4, 12];
     let ok = partes.len() == 5
-        && partes.iter().zip(tamanhos).all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()));
+        && partes
+            .iter()
+            .zip(tamanhos)
+            .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()));
     if ok {
         Ok(s.to_ascii_lowercase())
     } else {
@@ -91,7 +100,9 @@ pub struct Tokens {
 /// Abre a porta local, chama `abrir` com a URL do login e espera o retorno. Devolve os tokens.
 pub async fn entrar(client_id: &str, abrir: impl FnOnce(&str)) -> Result<Tokens, String> {
     let pkce = novo_pkce()?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|_| "Não foi possível abrir o retorno local do login.".to_string())?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|_| "Não foi possível abrir o retorno local do login.".to_string())?;
     let porta = listener.local_addr().map_err(|e| e.to_string())?.port();
     // O registro do app tem `http://localhost`; a Microsoft aceita qualquer porta nesse endereço.
     let redirect = format!("http://localhost:{porta}/");
@@ -109,22 +120,41 @@ pub async fn entrar(client_id: &str, abrir: impl FnOnce(&str)) -> Result<Tokens,
 }
 
 pub async fn renovar(client_id: &str, refresh: &str) -> Result<Tokens, String> {
-    trocar(&[("grant_type", "refresh_token"), ("client_id", client_id), ("refresh_token", refresh), ("scope", ESCOPOS)]).await
+    trocar(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", client_id),
+        ("refresh_token", refresh),
+        ("scope", ESCOPOS),
+    ])
+    .await
 }
 
 async fn trocar(form: &[(&str, &str)]) -> Result<Tokens, String> {
     let url = Url::parse(TOKEN_URL).expect("URL fixa");
     let http = net::client(&url, TIMEOUT)?;
-    let resp = http.post(url).form(form).send().await.map_err(|e| format!("Sem resposta da Microsoft: {e}"))?;
+    let resp = http
+        .post(url)
+        .form(form)
+        .send()
+        .await
+        .map_err(|e| format!("Sem resposta da Microsoft: {e}"))?;
     let status = resp.status();
     let body = net::read_capped(resp, MAX_TOKEN).await?;
     if !status.is_success() {
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-        let desc = v.get("error_description").and_then(|d| d.as_str()).unwrap_or("").lines().next().unwrap_or("").to_string();
+        let desc = v
+            .get("error_description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
         let code = v.get("error").and_then(|d| d.as_str()).unwrap_or("erro");
         return Err(format!("A Microsoft recusou o login ({code}). {desc}"));
     }
-    let t: Tokens = serde_json::from_slice(&body).map_err(|_| "Resposta de token da Microsoft ilegível.".to_string())?;
+    let t: Tokens = serde_json::from_slice(&body)
+        .map_err(|_| "Resposta de token da Microsoft ilegível.".to_string())?;
     if t.access_token.trim().is_empty() {
         return Err("A Microsoft devolveu um token vazio.".into());
     }
@@ -132,7 +162,11 @@ async fn trocar(form: &[(&str, &str)]) -> Result<Tokens, String> {
 }
 
 /// Lê o `code` do retorno. Pedidos que não são o retorno (favicon, outra aba) são respondidos e ignorados.
-async fn esperar_codigo(listener: TcpListener, state: &str, prazo: Instant) -> Result<String, String> {
+async fn esperar_codigo(
+    listener: TcpListener,
+    state: &str,
+    prazo: Instant,
+) -> Result<String, String> {
     loop {
         let (mut stream, _) = timeout_at(prazo, listener.accept())
             .await
@@ -145,11 +179,21 @@ async fn esperar_codigo(listener: TcpListener, state: &str, prazo: Instant) -> R
         match analisar_retorno(&alvo, state) {
             Retorno::Ignorar => responder(&mut stream, "404 Not Found", "Não encontrado.").await,
             Retorno::Codigo(code) => {
-                responder(&mut stream, "200 OK", "Conta Microsoft conectada ao Lumen. Pode fechar esta aba.").await;
+                responder(
+                    &mut stream,
+                    "200 OK",
+                    "Conta Microsoft conectada ao Lumen. Pode fechar esta aba.",
+                )
+                .await;
                 return Ok(code);
             }
             Retorno::Erro(e) => {
-                responder(&mut stream, "400 Bad Request", "O login não foi concluído. Pode fechar esta aba e voltar ao Lumen.").await;
+                responder(
+                    &mut stream,
+                    "400 Bad Request",
+                    "O login não foi concluído. Pode fechar esta aba e voltar ao Lumen.",
+                )
+                .await;
                 return Err(e);
             }
         }
@@ -167,17 +211,31 @@ pub fn analisar_retorno(alvo: &str, state: &str) -> Retorno {
     if !alvo.starts_with("/?") {
         return Retorno::Ignorar;
     }
-    let Ok(url) = Url::parse(&format!("http://127.0.0.1{alvo}")) else { return Retorno::Ignorar };
-    let params: HashMap<String, String> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    let Ok(url) = Url::parse(&format!("http://127.0.0.1{alvo}")) else {
+        return Retorno::Ignorar;
+    };
+    let params: HashMap<String, String> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
     if let Some(err) = params.get("error") {
-        let desc = params.get("error_description").map(String::as_str).unwrap_or("autorização cancelada");
+        let desc = params
+            .get("error_description")
+            .map(String::as_str)
+            .unwrap_or("autorização cancelada");
         return Retorno::Erro(format!("Login da Microsoft recusado ({err}: {desc})."));
     }
     let got = params.get("state").map(String::as_str).unwrap_or("");
     if got.len() != state.len() || got.as_bytes().ct_eq(state.as_bytes()).unwrap_u8() != 1 {
-        return Retorno::Erro("Retorno do login com estado inválido. Tente de novo pelo Lumen.".into());
+        return Retorno::Erro(
+            "Retorno do login com estado inválido. Tente de novo pelo Lumen.".into(),
+        );
     }
-    match params.get("code").map(|c| c.trim()).filter(|c| !c.is_empty()) {
+    match params
+        .get("code")
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+    {
         Some(c) => Retorno::Codigo(c.to_string()),
         None => Retorno::Erro("A Microsoft não devolveu o código do login.".into()),
     }
@@ -187,7 +245,10 @@ async fn ler_alvo(stream: &mut TcpStream) -> Option<String> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
     loop {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await.ok()?.ok()?;
+        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
+            .await
+            .ok()?
+            .ok()?;
         if n == 0 {
             break;
         }
@@ -224,19 +285,29 @@ mod tests {
 
     #[test]
     fn pkce_s256_do_rfc7636() {
-        assert_eq!(challenge_de("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(
+            challenge_de("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
     }
 
     #[test]
     fn client_id_so_guid() {
-        assert_eq!(validar_client_id(" 0A1B2C3D-0000-1111-2222-333344445555 ").unwrap(), "0a1b2c3d-0000-1111-2222-333344445555");
+        assert_eq!(
+            validar_client_id(" 0A1B2C3D-0000-1111-2222-333344445555 ").unwrap(),
+            "0a1b2c3d-0000-1111-2222-333344445555"
+        );
         assert!(validar_client_id("abc").is_err());
         assert!(validar_client_id("0a1b2c3d-0000-1111-2222-33334444555g").is_err());
     }
 
     #[test]
     fn url_pede_so_ler_e_sem_envio() {
-        let p = Pkce { verifier: "v".into(), challenge: "c".into(), state: "s".into() };
+        let p = Pkce {
+            verifier: "v".into(),
+            challenge: "c".into(),
+            state: "s".into(),
+        };
         let u = url_autorizacao("id", "http://localhost:5000/", &p);
         assert!(u.starts_with(AUTHORIZE_URL));
         assert!(u.contains("scope=offline_access+User.Read+Mail.ReadWrite"));
@@ -248,8 +319,17 @@ mod tests {
     #[test]
     fn retorno_confere_o_estado() {
         assert_eq!(analisar_retorno("/favicon.ico", "abc"), Retorno::Ignorar);
-        assert_eq!(analisar_retorno("/?code=XYZ&state=abc", "abc"), Retorno::Codigo("XYZ".into()));
-        assert!(matches!(analisar_retorno("/?code=XYZ&state=abd", "abc"), Retorno::Erro(_)));
-        assert!(matches!(analisar_retorno("/?error=access_denied&state=abc", "abc"), Retorno::Erro(_)));
+        assert_eq!(
+            analisar_retorno("/?code=XYZ&state=abc", "abc"),
+            Retorno::Codigo("XYZ".into())
+        );
+        assert!(matches!(
+            analisar_retorno("/?code=XYZ&state=abd", "abc"),
+            Retorno::Erro(_)
+        ));
+        assert!(matches!(
+            analisar_retorno("/?error=access_denied&state=abc", "abc"),
+            Retorno::Erro(_)
+        ));
     }
 }
