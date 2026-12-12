@@ -1546,6 +1546,7 @@ pub fn run() {
             whatsapp::whatsapp_open_app,
             whatsapp::whatsapp_send,
             whatsapp::whatsapp_ignore,
+            whatsapp::whatsapp_ignored,
             whatsapp::whatsapp_unignore,
             whatsapp::whatsapp_settings,
             whatsapp::whatsapp_set_options,
