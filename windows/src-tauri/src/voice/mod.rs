@@ -346,6 +346,23 @@ pub fn voice_done(id: u64, text: Option<String>) {
     }
 }
 
+/// O texto de uma fala do Lumen como vai ser dito: sem caracteres de controle e com no máximo 400 caracteres.
+fn texto_da_fala(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(400).collect::<String>().trim().to_string()
+}
+
+/// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): lê em voz alta a fala que a
+/// ilha abriu, pela mesma saída da voz (sistema ou ElevenLabs; "desligada" não fala). Não fala por cima de
+/// outra voz em ação nem com o Anotador gravando. Devolve se falou.
+#[tauri::command]
+pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
+    let text = texto_da_fala(&text);
+    if text.is_empty() || ativo() || crate::notes::is_recording(&app) {
+        return false;
+    }
+    tauri::async_runtime::spawn_blocking(move || speak(&app, &text)).await.is_ok()
+}
+
 /// Where the webview has no voice (WebKitGTK often): speech-dispatcher or
 /// espeak-ng, when installed.
 #[tauri::command]
@@ -615,6 +632,13 @@ fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fala_is_said_without_control_characters_and_at_most_400_characters() {
+        assert_eq!(texto_da_fala("  Bom dia!\nÀs 10:00, Revisão.\t "), "Bom dia! Às 10:00, Revisão.");
+        assert_eq!(texto_da_fala(&"á".repeat(500)).chars().count(), 400);
+        assert_eq!(texto_da_fala("\n\t"), "");
+    }
 
     #[test]
     fn base64_matches_the_standard() {

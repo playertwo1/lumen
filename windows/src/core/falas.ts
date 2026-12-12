@@ -233,3 +233,16 @@ export function cutucadaConversa(waiting: number): Fala & { kind: "conversa" } {
   const line = waiting === 1 ? "Uma conversa espera a sua resposta faz um tempo." : `${waiting} conversas esperam a sua resposta faz um tempo.`;
   return { kind: "conversa", title: "Alguém espera você", lines: [line], actions: ["responder", "depois", "menosDisso"] };
 }
+
+// ── Ler em voz alta (fala 4) ──
+
+/** Fora das 7h às 22h (o silêncio padrão da J6) nada é dito em voz alta, mesmo com a opção ligada. */
+export function podeFalar(ligada: boolean, fala: Fala, now: Date): boolean {
+  const h = now.getHours();
+  return ligada && fala.kind !== "adiadas" && h >= 7 && h < 22;
+}
+
+/** O que é dito: o título e as linhas, sem os botões. */
+export function textoParaFalar(fala: Fala): string {
+  return [fala.title, ...fala.lines].join(" ");
+}

@@ -11,7 +11,7 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
-  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar,
+  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar, podeFalar, textoParaFalar,
   type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
 } from "./falas";
 
@@ -192,6 +192,8 @@ class FalasController {
     this.current = fala;
     this.version++;
     host.alert("fala");
+    // Ler em voz alta (fala 4): só se a vista abriu de fato (o perfil "só avisos importantes" pode barrar).
+    if (State.view === "fala" && podeFalar(State.settings.falaVoz ?? false, fala, new Date())) void Bridge.sayFala(textoParaFalar(fala));
   }
 
   private quiet(): boolean {

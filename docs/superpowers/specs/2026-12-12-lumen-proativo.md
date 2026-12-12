@@ -49,9 +49,10 @@ Falas de um motivo só, no momento certo:
 
 ## 4. Ler em voz alta
 
-- Opção "Ler as falas em voz alta", **desligada por padrão**, em Hub → Ditado → Voz.
+- Opção "Ler as falas em voz alta", **desligada por padrão**, em Hub → Ilha → Geral, junto das outras falas.
 - Usa a saída de voz que já existe (`voice::speak`: sistema ou ElevenLabs; "desligada" vale).
-- Não fala com o microfone em uso (ditado, comando de voz, Anotador gravando) nem no silêncio.
+- Não fala com outra voz em ação (comando de voz, turno falado), com o Anotador gravando nem fora das 7h às 22h. O "Até amanhã!" depois de adiar não é dito.
+- Comando novo `voice_say_fala` (`voice/mod.rs`): limpa o texto (sem controle, até 400 caracteres) e chama o mesmo `speak` da voz.
 
 ## 5. Rotina com instrução (L-LB3)
 

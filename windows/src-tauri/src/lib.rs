@@ -1713,6 +1713,7 @@ pub fn run() {
             voice::command::voice_command,
             voice::voice_stop,
             voice::voice_say_native,
+            voice::voice_say_fala,
             update::update_status,
             update::update_set_consent,
             update::update_check,
