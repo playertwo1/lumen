@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/tags/windows-v') && 'release' || github.ref }}
+  cancel-in-progress: false
+
 # Publishing is on: Microsoft reviewed the Defender false positive
 # (Trojan:Win32/Wacatac.H!ml) and removed the detection. Before pushing a
 # windows-v* tag, run this workflow by hand and scan the artifacts with Defender:
