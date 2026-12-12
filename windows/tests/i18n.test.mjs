@@ -964,6 +964,58 @@ test("a language change relabels what was built, in place, and says so once", ()
   off();
 });
 
+test("i18n syncs document.documentElement.lang and data-dir on module load", async () => {
+  const prevRoot = document.documentElement;
+  const prevLumen = globalThis.__LUMEN_WINDOWS__;
+  try {
+    document.documentElement = { lang: "fr", dataset: { dir: "rtl" } };
+    delete globalThis.__LUMEN_WINDOWS__;
+    await import("../src/i18n/i18n.ts?doclang-load-en");
+    assert.equal(document.documentElement.lang, "en");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+
+    document.documentElement = { lang: "en", dataset: { dir: "rtl" } };
+    globalThis.__LUMEN_WINDOWS__ = true;
+    await import("../src/i18n/i18n.ts?doclang-load-win32");
+    assert.equal(document.documentElement.lang, "pt-BR");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+  } finally {
+    document.documentElement = prevRoot;
+    if (prevLumen === undefined) delete globalThis.__LUMEN_WINDOWS__;
+    else globalThis.__LUMEN_WINDOWS__ = prevLumen;
+  }
+});
+
+test("setLanguage() syncs document.documentElement.lang even when given the current language", () => {
+  const prevRoot = document.documentElement;
+  let told = 0;
+  const off = onLanguageChange(() => told++);
+  try {
+    document.documentElement = { lang: "fr", dataset: { dir: "rtl" } };
+    assert.equal(language(), "en");
+    assert.equal(setLanguage("en"), false);
+    assert.equal(told, 0);
+    assert.equal(document.documentElement.lang, "en");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+
+    assert.equal(setLanguage("ar"), true);
+    assert.equal(told, 1);
+    assert.equal(document.documentElement.lang, "ar");
+    assert.equal(document.documentElement.dataset.dir, "rtl");
+
+    document.documentElement.lang = "en";
+    document.documentElement.dataset.dir = "ltr";
+    assert.equal(setLanguage("ar"), false);
+    assert.equal(told, 1);
+    assert.equal(document.documentElement.lang, "ar");
+    assert.equal(document.documentElement.dataset.dir, "rtl");
+  } finally {
+    setLanguage("en");
+    document.documentElement = prevRoot;
+    off();
+  }
+});
+
 // ── The tables ────────────────────────────────────────────────────────────────
 
 test("strings.json is what the generator makes of the Mac's catalog", () => {
