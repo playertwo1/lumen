@@ -222,7 +222,8 @@ fn system_prompt_for(first_name: Option<&str>, web_search: bool) -> String {
     };
     format!(
         "{opening} {abilities} \
-Respond in the user's language. Be thorough and complete — use as much detail as the task requires. \
+Respond in the user's language. Keep replies short and easy to scan: a few lines, under about 120 words, \
+unless the user asks for more or the task needs it (code, a list they asked for, a draft). \
 Use light Markdown when it helps: short paragraphs, bullet lists, **bold**, `inline code` and fenced code blocks. Avoid tables and big headings: the chat window is small."
     )
 }
@@ -746,6 +747,9 @@ mod tests {
         assert!(p.starts_with("You are Mochi, Louis's personal AI assistant living at the top of their screen."));
         assert!(p.contains("web search access"));
         assert!(p.contains("light Markdown"));
+        // Respostas curtas por padrão (L-MB9, estudo do OpenMausBot).
+        assert!(p.contains("under about 120 words"));
+        assert!(!p.contains("thorough"));
         let p = system_prompt_for(None, false);
         assert!(p.starts_with("You are Mochi, a personal AI assistant living at the top of the user's screen."));
         assert!(!p.contains("web search"));
