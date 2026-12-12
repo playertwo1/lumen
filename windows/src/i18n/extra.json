@@ -10428,6 +10428,21 @@
     },
     "From: {name}": {
       "pt-BR": "De: {name}"
+    },
+    "Pages": {
+      "zh-Hans": "页面",
+      "hi": "पृष्ठ",
+      "es": "Páginas",
+      "ar": "الصفحات",
+      "fr": "Pages",
+      "bn": "পৃষ্ঠা",
+      "pt-BR": "Páginas",
+      "ru": "Страницы",
+      "id": "Halaman",
+      "de": "Seiten",
+      "tr": "Sayfalar",
+      "ko": "페이지",
+      "ja": "ページ"
     }
   }
 }

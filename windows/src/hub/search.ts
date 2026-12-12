@@ -1,10 +1,38 @@
-// Settings search in the Coucou window: matches every setting of Flow,
-// Notch and Mail in the app's language, whatever the accents and case.
-// Port of SettingsSearch.swift and SettingsSearchMatch.swift.
+// Settings search in the Coucou/Lumen Hub window: matches every page and setting
+// in the app's language (plus bilingual synonyms), whatever the accents and case.
+// Port of SettingsSearch.swift and SettingsSearchMatch.swift, extended with
+// Record<PageId, PageSearchMeta> exhaustiveness and live page derivation.
 
-import { t } from "../i18n/i18n";
+import { N_, t } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import type { PageId } from "./shell";
+
+export interface PageSearchDescriptor {
+  id: PageId;
+  title: string;
+  subtitle?: string;
+  groupTitle: string;
+}
+
+export interface SectionSearchMeta {
+  /** The box's anchor, unique (e.g. "flow.keys"). */
+  id: string;
+  /** The box's title (catalog key wrapped in N_(), or an untranslated brand name). */
+  title: string;
+  /** The labels inside the box (catalog keys wrapped in N_(), or untranslated brand names). */
+  terms: string[];
+  /** Optional non-displayed aliases (e.g. hyphen-less or bilingual forms) for matching. */
+  keywords?: string[];
+  /** True when the section only exists on Windows. */
+  windowsOnly?: boolean;
+}
+
+export interface PageSearchMeta {
+  /** Bilingual (Portuguese and English) synonyms to locate this page in any locale. */
+  synonyms: string[];
+  /** Setting cards/sections belonging to this page. */
+  sections: SectionSearchMeta[];
+}
 
 export interface SettingsSearchEntry {
   /** The box's anchor, unique. */
@@ -12,14 +40,27 @@ export interface SettingsSearchEntry {
   page: PageId;
   /** The box's title (catalog key, or a name that is never translated). */
   title: string;
-  /** The labels inside the box (catalog keys). */
+  /** The labels inside the box (catalog keys, or untranslated names). */
   terms: string[];
+  /** Optional non-displayed search aliases. */
+  keywords?: string[];
+  /** True when the section only exists on Windows. */
+  windowsOnly?: boolean;
 }
 
 export interface SettingsSearchHit {
+  kind: "page" | "setting";
   entry: SettingsSearchEntry;
   label?: string;
+  groupTitle?: string;
   id: string;
+}
+
+export interface SearchSettingsOptions {
+  entries?: readonly SettingsSearchEntry[];
+  pages?: readonly PageSearchDescriptor[];
+  visiblePages?: ReadonlySet<PageId>;
+  platform?: "windows" | "linux";
 }
 
 export type MatchResult =
@@ -81,109 +122,418 @@ export function match(
   return { kind: "label", label: labels[bestIndex] };
 }
 
-export const SETTINGS_ENTRIES: SettingsSearchEntry[] = [
-  // Flow
-  { id: "flow.history", page: "dictation", title: "hub.history", terms: ["hub.page.dictation"] },
-  { id: "flow.notes", page: "notes", title: "hub.page.notes", terms: ["notes.live", "notes.key-points"] },
-  { id: "flow.insights", page: "insights", title: "hub.page.insights", terms: [] },
-  { id: "flow.dictionary", page: "dictionary", title: "hub.page.dictionary", terms: ["hub.replacements"] },
-  { id: "flow.snippets", page: "snippets", title: "hub.page.snippets", terms: [] },
-  { id: "flow.styles", page: "styles", title: "hub.page.styles", terms: ["hub.cleanup", "hub.style-default", "hub.style-apps"] },
-  {
-    id: "flow.keys",
-    page: "flowsettings",
-    title: "hub.settings.keys",
-    terms: ["flow.enable", "hub.settings.hold", "flow.edge", "hub.settings.handsfree", "Hands-free with one press", "hub.settings.paste-again", "hub.settings.cancel"],
-  },
-  { id: "flow.ai", page: "flowsettings", title: "flow.ai.title", terms: ["flow.prompt-mode", "flow.translate"] },
-  { id: "flow.permission", page: "flowsettings", title: "hub.settings.permission", terms: ["flow.accessibility-open"] },
-  { id: "flow.recognition", page: "flowsettings", title: "hub.settings.recognition", terms: ["Dictation language"] },
-  { id: "flow.summary", page: "flowsettings", title: "hub.page.notes", terms: ["notes.engine"] },
-  { id: "flow.app", page: "flowsettings", title: "hub.settings.app", terms: ["hub.settings.dock", "hub.settings.open-at-launch"] },
-  { id: "flow.privacy", page: "flowsettings", title: "hub.settings.privacy", terms: ["hub.settings.keep"] },
-
-  // Notch → General
-  { id: "general.demo", page: "general", title: "demo.groupbox.title", terms: [] },
-  { id: "general.sound", page: "general", title: "Sound", terms: ["Enable sounds", "Volume", "Open sounds folder", "Reload sounds"] },
-  { id: "general.behavior", page: "general", title: "Behavior", terms: ["Open on hover", "Close after", "Hide after", "alerts.all-pills"] },
-  { id: "general.display", page: "general", title: "Display", terms: ["Show Mochi on", "Screen with the notch", "Main screen (menu bar)", "Follow the mouse"] },
-  ...(HOST_OS === "windows" ? [{
-    id: "general.vitals", page: "general", title: "Mochi reacts to your PC",
-    terms: ["Mochi reacts to your CPU, memory, temperature and battery while he is visible."],
-  } satisfies SettingsSearchEntry] : []),
-  { id: "general.hotkey", page: "general", title: "Hotkey", terms: ["Show island with shortcut", "Shortcut"] },
-  { id: "general.startup", page: "general", title: "Startup", terms: ["Launch at Mac startup"] },
-  { id: "general.update", page: "general", title: "update.settings.title", terms: [] },
-  { id: "general.recap", page: "general", title: "Weekly recap", terms: ["Keep a history of my coding sessions", "Hide project names in shared images", "Clear history"] },
-  { id: "general.language", page: "general", title: "Language", terms: ["Restart Coucou"] },
-
-  // Notch → Pills, Agents, Chat, Integrations, Phone, Voice, Shortcuts
-  { id: "pills.main", page: "pills", title: "settings.main-pill", terms: ["Active pills"] },
-  { id: "agents.claude", page: "agents", title: "hooks.claude-code.title", terms: ["Answer questions and permissions from terminal sessions in the notch"] },
-  { id: "agents.claude-desktop", page: "agents", title: "claude-desktop.chat.title", terms: [] },
-  { id: "agents.gemini", page: "agents", title: "hooks.gemini.title", terms: [] },
-  { id: "agents.antigravity", page: "agents", title: "hooks.antigravity.title", terms: ["Approve commands from the notch"] },
-  { id: "agents.codex", page: "agents", title: "hooks.codex.title", terms: [] },
-  { id: "agents.copilot", page: "agents", title: "hooks.copilot.title", terms: [] },
-  { id: "agents.muse", page: "agents", title: "hooks.muse.title", terms: [] },
-  { id: "agents.opencode", page: "agents", title: "plugin.opencode.title", terms: [] },
-  { id: "agents.amp", page: "agents", title: "plugin.amp.title", terms: [] },
-  { id: "agents.hermes", page: "agents", title: "plugin.hermes.title", terms: ["plugin.hermes.approvals"] },
-  { id: "agents.plan", page: "agents", title: "plan.title", terms: ["plan.show-in-notch", "Show Codex plan in the notch"] },
-  { id: "chat.subscriptions", page: "chat", title: "chat.subscriptions.title", terms: ["chat.subscriptions.use"] },
-  { id: "chat.anthropic", page: "chat", title: "chat.anthropic-api.title", terms: ["chat.model", "Anthropic", "Claude"] },
-  { id: "chat.others", page: "chat", title: "chat.other-providers.title", terms: ["Google AI", "OpenAI", "DeepSeek", "Gemini"] },
-  { id: "chat.local", page: "chat", title: "chat.local.title", terms: ["Ollama", "LM Studio"] },
-  {
-    id: "integrations.all",
-    page: "integrations",
-    title: "Integrations",
-    terms: [
-      "Stripe", "GitHub", "Vercel", "n8n", "Notion", "Resend", "Cal.com", "WhatsApp", "Spotify", "Crypto",
-      "Linear", "X", "YouTube", "Figma", "OpenWeather", "Railway", "Supabase", "Hugging Face", "Sentry", "PostHog", "Twilio",
-      "Google", "Google Drive", "Google Calendar", "Backup",
+/**
+ * Exhaustive search metadata for every Hub PageId.
+ * TypeScript enforces that every PageId declared in shell.ts has an entry here,
+ * and N_() ensures tests/i18n.test.mjs validates every translatable key.
+ */
+export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
+  // ── Flow ──
+  dictation: {
+    synonyms: ["dictation", "ditado", "voice", "voz", "speech", "fala", "historico", "history", "transcricao", "microfone", "mic"],
+    sections: [
+      { id: "flow.history", title: N_("History"), terms: [N_("Dictation"), N_("Turn on dictation")] },
     ],
   },
-  { id: "phone.android", page: "phone", title: "phone.title", terms: ["phone.status", "phone.pairing", "phone.approvals"] },
-  { id: "voice.wake", page: "voice", title: "«\u202FOK Coucou\u202F» — voice wake word", terms: ["Enable voice command", "Request permissions"] },
-  { id: "voice.language", page: "voice", title: "Language", terms: ["voice.listen-language", "voice.language"] },
-  { id: "voice.tts", page: "voice", title: "voice.tts-engine", terms: ["voice.tts-gender", "voice.tts-test"] },
-  { id: "voice.history", page: "voice", title: "voice.history-title", terms: [] },
-  { id: "shortcuts.global", page: "shortcuts", title: "shortcut.group.global", terms: [] },
-  { id: "shortcuts.island", page: "shortcuts", title: "shortcut.group.island", terms: [] },
+  notes: {
+    synonyms: ["notes", "notetaker", "anotador", "notas", "reunioes", "meetings", "chamadas", "calls", "transcricao", "ata"],
+    sections: [
+      { id: "flow.notes", title: N_("Notetaker"), terms: [N_("Live"), N_("Key points")] },
+    ],
+  },
+  tasks: {
+    synonyms: ["tasks", "tarefas", "todo", "to-do", "afazeres", "prazos", "lembretes", "checklist", "pendencias"],
+    sections: [],
+  },
+  insights: {
+    synonyms: ["insights", "statistics", "estatisticas", "metricas", "metrics", "palavras", "words", "velocidade", "wpm"],
+    sections: [
+      { id: "flow.insights", title: N_("Statistics"), terms: [] },
+    ],
+  },
+  dictionary: {
+    synonyms: ["dictionary", "dicionario", "palavras", "words", "substituicoes", "replacements", "vocabulario", "correcoes"],
+    sections: [
+      { id: "flow.dictionary", title: N_("Dictionary"), terms: [N_("Replacements")] },
+    ],
+  },
+  snippets: {
+    synonyms: ["snippets", "trechos", "atalhos de texto", "text expansion", "modelos", "templates", "frases"],
+    sections: [
+      { id: "flow.snippets", title: N_("Snippets"), terms: [] },
+    ],
+  },
+  styles: {
+    synonyms: ["styles", "estilos", "limpeza", "cleanup", "tom", "tone", "formatacao", "polido", "natural"],
+    sections: [
+      { id: "flow.styles", title: N_("Styles"), terms: [N_("Default"), N_("Style per app")] },
+    ],
+  },
+  flowsettings: {
+    synonyms: ["dictation settings", "ajustes do ditado", "configuracoes do ditado", "teclas", "keys", "microfone", "microphone", "parakeet", "whisper", "arara"],
+    sections: [
+      {
+        id: "flow.keys",
+        title: N_("Keys"),
+        terms: [
+          N_("Turn on dictation"),
+          N_("Hold to dictate"),
+          N_("Where the pill is"),
+          N_("Hands-free"),
+          N_("Hands-free with one press"),
+          N_("Paste the last dictation again"),
+          N_("Cancel"),
+        ],
+        keywords: ["handsfree", "atalho", "shortcut", "tecla", "key"],
+      },
+      {
+        id: "flow.commandButtons",
+        title: N_("Command buttons"),
+        terms: [N_("Reset to defaults")],
+      },
+      {
+        id: "flow.ai",
+        title: N_("Prompt mode"),
+        terms: [N_("Prompt mode")],
+        keywords: ["ai", "ia", "traduzir", "translate"],
+      },
+      {
+        id: "flow.permission",
+        title: N_("Microphone"),
+        terms: [N_("Microphone"), N_("Mute the computer while you speak")],
+        keywords: ["mic", "audio", "permissao", "permission"],
+      },
+      {
+        id: "flow.recognition",
+        title: N_("Recognition"),
+        terms: [N_("Dictation language"), N_("Parakeet, on your computer")],
+        keywords: ["parakeet", "whisper", "arara", "modelo", "model"],
+      },
+      {
+        id: "flow.summary",
+        title: N_("Summaries"),
+        terms: [N_("Notetaker"), N_("Summaries")],
+        keywords: ["resumo", "summary"],
+      },
+      {
+        id: "flow.app",
+        title: N_("App"),
+        terms: [N_("Open this window when you open Coucou")],
+      },
+      {
+        id: "flow.privacy",
+        title: N_("Privacy"),
+        terms: [N_("Keep the history"), N_("Erase the history")],
+      },
+    ],
+  },
 
-  // Mail
-  { id: "mail.autosort", page: "mailOverview", title: "hub.mail.autosort", terms: ["hub.mail.journal", "hub.mail.sent", "hub.mail.undo"] },
-  { id: "mail.rules", page: "mailRules", title: "hub.mail.rules", terms: ["hub.mail.field.sender", "hub.mail.field.subject", "hub.mail.do.junk"] },
-  { id: "mail.banned", page: "mailBanned", title: "hub.mail.banned", terms: [] },
-  { id: "mail.vip", page: "mailVIP", title: "hub.mail.vip", terms: [] },
-];
+  // ── Notch / Island ──
+  general: {
+    synonyms: ["general", "geral", "ilha", "island", "bussola", "mochi", "som", "sound", "idioma", "language", "atualizacoes", "updates", "inicializacao", "startup"],
+    sections: [
+      { id: "general.demo", title: N_("Demo"), terms: [N_("Demo mode")] },
+      { id: "general.sound", title: N_("Sound"), terms: [N_("Enable sounds"), N_("Volume"), N_("Open sounds folder"), N_("Reload sounds")] },
+      {
+        id: "general.behavior",
+        title: N_("Behavior"),
+        terms: [N_("Open on hover"), N_("Close after"), N_("Hide after"), N_("Open for every pill’s alerts"), N_("Clicking an agent opens its window")],
+      },
+      {
+        id: "general.display",
+        title: N_("Display"),
+        terms: [N_("Island lives on"), N_("Main display"), N_("Display under the cursor")],
+        keywords: ["monitor", "tela", "screen", "posicao", "position"],
+      },
+      {
+        id: "general.vitals",
+        title: N_("Mochi reacts to your PC"),
+        terms: [N_("Mochi reacts to your PC")],
+        keywords: ["cpu", "memoria", "memory", "temperatura", "temperature", "bateria", "battery", "vitals"],
+        windowsOnly: true,
+      },
+      { id: "general.hotkey", title: N_("Hotkey"), terms: [N_("Show island with shortcut"), N_("Shortcut")] },
+      { id: "general.startup", title: N_("Startup"), terms: [N_("Launch at startup")], keywords: ["windows", "iniciar", "boot", "autostart"] },
+      { id: "general.update", title: N_("Updates"), terms: [N_("Tell me when a new version is out")] },
+      { id: "general.recap", title: N_("Weekly recap"), terms: [N_("Keep a history of my coding sessions"), N_("Clear history")] },
+      { id: "general.language", title: N_("Language"), terms: [N_("Restart Coucou")] },
+    ],
+  },
+  pills: {
+    synonyms: ["pills", "pilulas", "abas", "abas ativas", "active pills", "ilha", "island", "cores", "colors", "ordem"],
+    sections: [
+      { id: "pills.main", title: N_("Main tool"), terms: [N_("Active pills")] },
+    ],
+  },
+  agents: {
+    synonyms: ["agents", "agentes", "claude", "codex", "gemini", "copilot", "antigravity", "hooks", "terminal", "cli", "sessoes", "sessions"],
+    sections: [
+      { id: "agents.claude", title: "Claude Code", terms: [N_("Approve commands from the notch")] },
+      { id: "agents.claude-desktop", title: "Claude Desktop", terms: [] },
+      { id: "agents.gemini", title: "Gemini CLI", terms: [] },
+      { id: "agents.antigravity", title: "Antigravity", terms: [N_("Approve commands from the notch")] },
+      { id: "agents.codex", title: "Codex", terms: [] },
+      { id: "agents.copilot", title: "GitHub Copilot", terms: [] },
+      { id: "agents.muse", title: "Muse", terms: [] },
+      { id: "agents.opencode", title: "OpenCode", terms: [] },
+      { id: "agents.amp", title: "Amp", terms: [] },
+      { id: "agents.hermes", title: "Hermes", terms: [] },
+      { id: "agents.plan", title: N_("Plan usage"), terms: [N_("Show Codex plan in the notch")] },
+    ],
+  },
+  chat: {
+    synonyms: ["chat", "conversa", "claude", "anthropic", "openai", "gemini", "deepseek", "ollama", "lm studio", "api", "modelos", "models", "ia", "ai", "provedores", "providers"],
+    sections: [
+      { id: "chat.subscriptions", title: N_("Your AI subscriptions"), terms: [N_("Your AI subscriptions")] },
+      { id: "chat.anthropic", title: N_("Anthropic API"), terms: [N_("Model"), "Anthropic", "Claude"] },
+      { id: "chat.others", title: N_("Chat providers"), terms: ["Google AI", "OpenAI", "DeepSeek", "Gemini"] },
+      { id: "chat.local", title: N_("Local models"), terms: ["Ollama", "LM Studio"] },
+    ],
+  },
+  integrations: {
+    synonyms: ["integrations", "integracoes", "conexoes", "connections", "servicos", "services", "webhooks", "apis", "whatsapp", "github", "google", "spotify", "notion", "backup"],
+    sections: [
+      {
+        id: "integrations.all",
+        title: N_("Integrations"),
+        terms: [
+          "Stripe", "GitHub", "Vercel", "n8n", "Notion", "Resend", "Cal.com", "WhatsApp", "Spotify", "Crypto",
+          "Linear", "X", "YouTube", "Figma", "OpenWeather", "Railway", "Supabase", "Hugging Face", "Sentry", "PostHog", "Twilio",
+          "Google", "Google Drive", "Google Calendar", "Backup",
+        ],
+      },
+    ],
+  },
+  phone: {
+    synonyms: ["phone", "celular", "android", "segunda mente", "pareamento", "pairing", "qr", "relay", "wifi", "wi-fi", "aprovacoes", "approvals"],
+    sections: [
+      { id: "phone.android", title: N_("Android phone"), terms: [N_("Phone link"), N_("Show pairing code"), N_("Away from home Wi-Fi")] },
+    ],
+  },
+  voice: {
+    synonyms: ["voice", "voz", "ok lumen", "ok coucou", "wake word", "comando de voz", "tts", "fala", "elevenlabs"],
+    sections: [
+      { id: "voice.wake", title: N_("Listen for « OK Coucou »"), terms: [N_("Enable voice command"), N_("Spoken requests use the chat")] },
+      { id: "voice.language", title: N_("Language"), terms: [N_("Language")] },
+      { id: "voice.tts", title: N_("System voice"), terms: [N_("Voice type"), N_("Test the voice")] },
+      { id: "voice.history", title: N_("History"), terms: [] },
+    ],
+  },
+  shortcuts: {
+    synonyms: ["shortcuts", "atalhos", "teclas", "keys", "hotkeys", "keyboard", "teclado", "combinacoes"],
+    sections: [
+      { id: "shortcuts.global", title: N_("From anywhere"), terms: [N_("Shortcuts")] },
+      { id: "shortcuts.island", title: N_("In the open island"), terms: [N_("Shortcuts")] },
+    ],
+  },
+  clima: {
+    synonyms: ["clima", "weather", "tempo", "previsao", "forecast", "temperatura", "temperature", "chuva", "sol"],
+    sections: [],
+  },
+
+  // ── Mail (Windows-only) ──
+  mailOverview: {
+    synonyms: ["mail", "email", "e-mail", "outlook", "mailcraft", "correio", "caixa de entrada", "inbox", "overview", "visao geral", "triagem", "triage"],
+    sections: [
+      {
+        id: "mail.autosort",
+        title: N_("Overview"),
+        terms: [N_("Sort new messages automatically"), N_("Journal"), N_("Sent by Coucou"), N_("Undo")],
+        keywords: ["mail", "email", "e-mail", "outlook", "autosort"],
+      },
+    ],
+  },
+  mailRules: {
+    synonyms: ["mail", "email", "e-mail", "rules", "regras", "filtros", "filters", "outlook", "remetente", "assunto"],
+    sections: [
+      {
+        id: "mail.rules",
+        title: N_("Rules"),
+        terms: [N_("Sender"), N_("Subject"), N_("Junk")],
+        keywords: ["mail", "email", "e-mail", "regras"],
+      },
+    ],
+  },
+  mailBanned: {
+    synonyms: ["mail", "email", "e-mail", "banned", "banned words", "palavras proibidas", "spam", "lixo", "junk", "bloquear"],
+    sections: [
+      {
+        id: "mail.banned",
+        title: N_("Banned words"),
+        terms: [],
+        keywords: ["mail", "email", "e-mail", "spam", "lixo"],
+      },
+    ],
+  },
+  mailVIP: {
+    synonyms: ["mail", "email", "e-mail", "vip", "importantes", "important", "prioridade", "remetentes"],
+    sections: [
+      {
+        id: "mail.vip",
+        title: N_("VIP"),
+        terms: [],
+        keywords: ["mail", "email", "e-mail", "vip"],
+      },
+    ],
+  },
+
+  // ── Assistant (Windows-only) ──
+  kanban: {
+    synonyms: ["kanban", "board", "quadro", "quadro de conversas", "conversation board", "conversas", "conversations", "whatsapp", "orbit", "mensagens", "pendencias"],
+    sections: [
+      { id: "kanban.board", title: N_("Conversation board"), terms: [N_("Needs you"), N_("Up next"), N_("Waiting on others")] },
+    ],
+  },
+  agenda: {
+    synonyms: ["agenda", "calendar", "calendario", "compromissos", "eventos", "events", "reunioes", "meetings", "google calendar", "cal.com"],
+    sections: [
+      { id: "agenda.plan", title: N_("Agenda"), terms: [N_("Plan the day"), N_("Proposed events")] },
+    ],
+  },
+  avisos: {
+    synonyms: ["avisos", "notices", "notifications", "notificacoes", "promessas", "promises", "horario silencioso", "quiet hours", "alertas"],
+    sections: [
+      { id: "avisos.quiet", title: N_("Quiet hours"), terms: [N_("Notices"), N_("Your promises")] },
+    ],
+  },
+  vigia: {
+    synonyms: ["vigia", "vigias", "watchers", "resumo", "summary", "resumo diario", "daily summary", "alertas", "monitoramento"],
+    sections: [
+      { id: "vigia.summary", title: N_("Daily summary"), terms: [N_("Watchers"), N_("Notice before an appointment")] },
+    ],
+  },
+  rotinas: {
+    synonyms: ["rotinas", "routines", "automacao", "automation", "agendamento", "schedule", "fluxos", "workflows"],
+    sections: [
+      { id: "rotinas.list", title: N_("Your routines"), terms: [N_("New routine")] },
+    ],
+  },
+  ajudantes: {
+    synonyms: ["ajudantes", "helpers", "repository helpers", "repositorios", "repositories", "github", "pr", "pull request", "review", "issues", "ci"],
+    sections: [
+      { id: "ajudantes.helpers", title: N_("Repository helpers"), terms: [N_("PR reviewer"), N_("Issue triage"), N_("CI fixer"), N_("Autonomous")] },
+    ],
+  },
+  computador: {
+    synonyms: ["computador", "pc", "pc control", "controle do pc", "desktop", "agent desktop", "acessibilidade", "accessibility", "automacao"],
+    sections: [
+      { id: "computador.control", title: N_("PC control"), terms: [N_("Can control this PC"), N_("Authorized apps"), N_("Approval")] },
+    ],
+  },
+  navegacaoWeb: {
+    synonyms: ["navegacao", "navegacao web", "web", "browsing", "web browsing", "browser", "navegador", "chrome", "edge", "dominios", "domains", "agent browser"],
+    sections: [
+      { id: "navegacaoWeb.browser", title: N_("Web browsing"), terms: [N_("Can browse the web"), N_("Allowed domains")] },
+    ],
+  },
+
+  // ── Pilot (flag-gated) ──
+  actionCards: {
+    synonyms: ["action cards", "cartoes de acao", "piloto", "pilot", "propostas", "acoes", "cards"],
+    sections: [],
+  },
+};
+
+/** Flattens PAGE_SEARCH_META into SettingsSearchEntry[] for a given platform. */
+export function buildSettingsEntries(platform: "windows" | "linux" = HOST_OS === "windows" ? "windows" : "linux"): SettingsSearchEntry[] {
+  const entries: SettingsSearchEntry[] = [];
+  for (const [page, meta] of Object.entries(PAGE_SEARCH_META) as [PageId, PageSearchMeta][]) {
+    for (const section of meta.sections) {
+      if (section.windowsOnly && platform !== "windows") continue;
+      entries.push({
+        id: section.id,
+        page,
+        title: section.title,
+        terms: section.terms,
+        keywords: section.keywords,
+        windowsOnly: section.windowsOnly,
+      });
+    }
+  }
+  return entries;
+}
+
+export const SETTINGS_ENTRIES: SettingsSearchEntry[] = buildSettingsEntries();
 
 /**
- * Searches the settings index given a query string and page title resolver.
+ * Searches visible Hub pages and settings given a query string and page title resolver.
+ * Preserves accent-insensitive, case-insensitive multi-word matching via normalize() and words().
  */
 export function searchSettings(
   query: string,
   getPageTitle: (page: PageId) => string,
-  entries: SettingsSearchEntry[] = SETTINGS_ENTRIES
+  entriesOrOptions?: readonly SettingsSearchEntry[] | SearchSettingsOptions
 ): SettingsSearchHit[] {
   const qWords = words(query);
   if (qWords.length === 0) return [];
+
+  const options: SearchSettingsOptions = Array.isArray(entriesOrOptions)
+    ? { entries: entriesOrOptions as readonly SettingsSearchEntry[] }
+    : ((entriesOrOptions as SearchSettingsOptions | undefined) ?? {});
+  const platform = options.platform ?? (HOST_OS === "windows" ? "windows" : "linux");
+  const visiblePages = options.visiblePages;
+  const entries = options.entries ?? buildSettingsEntries(platform);
+
+  // 1. Page hits derived from live sidebar metadata + bilingual synonyms.
+  const directPages: SettingsSearchHit[] = [];
+  const indirectPages: SettingsSearchHit[] = [];
+  if (options.pages) {
+    for (const page of options.pages) {
+      if (visiblePages && !visiblePages.has(page.id)) continue;
+      const meta = PAGE_SEARCH_META[page.id];
+      const titleNorm = normalize(page.title);
+      const haystack = normalize([
+        page.title,
+        page.subtitle ?? "",
+        page.groupTitle,
+        ...(meta?.synonyms ?? []),
+      ].join(" "));
+      if (!qWords.every((w) => haystack.includes(w))) continue;
+      const hit: SettingsSearchHit = {
+        kind: "page",
+        id: `page.${page.id}`,
+        groupTitle: page.groupTitle,
+        entry: {
+          id: `page.${page.id}`,
+          page: page.id,
+          title: page.title,
+          terms: [],
+        },
+      };
+      if (qWords.every((w) => titleNorm.includes(w))) {
+        directPages.push(hit);
+      } else {
+        indirectPages.push(hit);
+      }
+    }
+  }
+
+  // 2. Setting section hits filtered by visiblePages and platform.
   const boxes: SettingsSearchHit[] = [];
   const labels: SettingsSearchHit[] = [];
 
   for (const entry of entries) {
+    if (visiblePages && !visiblePages.has(entry.page)) continue;
+    if (entry.windowsOnly && platform !== "windows") continue;
     const titleText = t(entry.title);
     const pageText = getPageTitle(entry.page);
     const labelTexts = entry.terms.map((k) => t(k));
-    const res = match(qWords, titleText, pageText, labelTexts);
+    let res = match(qWords, titleText, pageText, labelTexts);
+    if (!res && entry.keywords?.length) {
+      const keywordHaystack = normalize([titleText, pageText, ...labelTexts, ...entry.keywords].join(" "));
+      if (qWords.every((w) => keywordHaystack.includes(w))) {
+        res = { kind: "box" };
+      }
+    }
     if (!res) continue;
     if (res.kind === "box") {
-      boxes.push({ entry, id: entry.id });
+      boxes.push({ kind: "setting", entry, id: entry.id });
     } else {
-      labels.push({ entry, label: res.label, id: `${entry.id}|${res.label}` });
+      labels.push({ kind: "setting", entry, label: res.label, id: `${entry.id}|${res.label}` });
     }
   }
 
-  return [...boxes, ...labels].slice(0, 30);
+  const pageHits = [...directPages, ...indirectPages];
+  const settingHits = [...boxes, ...labels];
+  return [...pageHits, ...settingHits].slice(0, 30);
 }
