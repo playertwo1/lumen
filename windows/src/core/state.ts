@@ -189,6 +189,12 @@ export interface Settings {
   appProfiles: Record<string, string>;
   /** Segurar Ctrl+Alt (esquerdos) deixa o clique atravessar a ilha. */
   clickThroughHold: boolean;
+  /** Falas do Lumen: o bom dia na ilha, uma vez por dia (core/bom-dia.ts). Ligado por padrão. */
+  falaBomDia: boolean;
+  /** A hora (0 a 11) a partir da qual o bom dia sai. */
+  falaBomDiaHora: number;
+  /** As falas dizem o nome de quem espera resposta; desligado, só quantas conversas. */
+  falaNomes: boolean;
   /** Notify when 5h or weekly quota reaches 50/40/30/20/10% remaining across Claude, Codex and Antigravity. */
   planThresholdAlerts: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -267,6 +273,9 @@ export const DEFAULT_SETTINGS: Settings = {
   showLyrics: false,
   appProfiles: {},
   clickThroughHold: false,
+  falaBomDia: true,
+  falaBomDiaHora: 8,
+  falaNomes: false,
   planThresholdAlerts: true,
   chatProvider: "anthropic",
   chatModels: {},

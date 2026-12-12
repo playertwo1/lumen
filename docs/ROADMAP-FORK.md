@@ -147,6 +147,12 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 
 - [ ] **Silenciar o WhatsApp, pessoas e grupos** (pedido de 2026-12-11; [spec](superpowers/specs/2026-12-11-whatsapp-silenciar.md), [plano](superpowers/plans/2026-12-11-whatsapp-silenciar.md)). Código na branch `feat/whatsapp-silenciar`, sem validação real. Teste real: (1) Ajustes → WhatsApp → "1 hora", chegar mensagem e nada aparecer na ilha, e "Reativar agora" trazer a pílula de volta; (2) silenciar uma pessoa pela lista dos Ajustes e outra pelo botão na conversa aberta (ilha e painel), e as mensagens delas não aparecerem mais; (3) um silêncio por tempo acabar sozinho e a pílula voltar sem mensagem nova.
 
+- [ ] **Lumen proativo** (pedido e decisão do dono em 2026-12-12, inclusive voz e L-LB3; [spec](superpowers/specs/2026-12-12-lumen-proativo.md)). Um PR por item:
+  - [ ] **1. Bom dia na ilha** (código na branch `claude/project-thread-gj3sdr-bom-dia`; falta o teste real).
+  - [ ] **2. Cutucadas** (teto de 3 por dia, "Menos disso").
+  - [ ] **3. Fechar o dia** (18h, "Adiar tudo para amanhã").
+  - [ ] **4. Ler as falas em voz alta.**
+  - [ ] **5. L-LB3, rotina com instrução** (teto de 6 chamadas por dia, corte abaixo de 10 %).
 - [ ] **Ideias do LangBot** (pedido de 2026-12-11; [estudo](superpowers/specs/2026-12-11-estudo-langbot.md)). Cada uma com spec curta antes do código e num PR próprio. A L-LB3 espera a [decisão sobre a D10](#4-decisões-do-dono), a L-LB4 é referência da J13.4 e a L-LB6 está nas [parqueadas](#8-ideias-parqueadas).
   - [ ] **L-LB1, hora, fuso e dia da semana no prompt (P):** hoje o `chat.rs` põe só a data; acrescentar hora, dia da semana e fuso do dono, e a regra "nunca dizer que criou tarefa, lembrete ou evento sem a ferramenta ter confirmado". Aceite: teste do texto do prompt (inclusive na virada do dia) e teste real com "me lembra daqui a 2 horas" e "o que tenho sexta?" numa quinta à noite.
   - [ ] **L-LB2, vigia de palavra-chave nos grupos do WhatsApp (P a M):** um `Kind` novo de vigia, sem modelo, sobre a cópia cifrada da J1: até 10 palavras, grupos escolhidos por clique, comparação sem acento e sem maiúsculas, espera entre avisos por grupo, aviso pela dose da J6 (urgente opcional). Sem palavras nem trechos no log. Aceite: testes de casamento, espera e silêncio; teste real com um grupo e uma palavra combinada.

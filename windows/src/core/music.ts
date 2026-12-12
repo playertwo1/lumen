@@ -95,7 +95,7 @@ export function lyricWindow(
  * salvo pedido de permissão ou pergunta de um agente e o que a pessoa mesma pediu.
  */
 export const AUTOMATIC_VIEWS: ReadonlySet<string> = new Set([
-  "finished", "error", "confused", "update", "recap", "whatsNew", "taskReminder", "mail", "note", "greeting",
+  "finished", "error", "confused", "update", "recap", "whatsNew", "taskReminder", "fala", "mail", "note", "greeting",
 ]);
 
 /** Esta abertura automática passa no perfil "só avisos importantes"? */

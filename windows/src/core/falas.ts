@@ -1,0 +1,108 @@
+// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): um cartão curto que a ilha
+// abre sozinha, com o personagem, 1 a 3 linhas e até 3 botões. Não grava nem envia nada.
+//
+// Esta é a parte pura (sem DOM, sem rede): quando o bom dia é devido e o que ele diz. O `BomDia` no
+// fim junta o que a ilha já lê (agenda do IlhaInfo, tarefas, quadro e e-mail) e pede a vista "fala".
+//
+// Como o resumo de segunda (recap/recap.ts), nada aqui roda num timer: o bom dia é conferido quando a
+// saudação de abertura acaba e quando a ilha acorda do escondido (o dono voltou ao computador).
+// Frases em português puro, escritas direto (sem passar por `t`).
+
+import { dayKey } from "./calendar";
+import { eventTime, eventsOnDay, pendingEvents, type IslandEvent } from "./ilha-info";
+import type { KanbanCard } from "./kanban";
+import { tarefasDeHoje } from "./aba-dia";
+import type { TodoItem } from "./tasks";
+
+/** Depois desta hora o bom dia daquele dia é pulado (não vira "boa tarde"). */
+export const BOM_DIA_ATE = 12;
+/** O horário padrão a partir do qual o bom dia sai (o mesmo do resumo do dia, J9.1). */
+export const BOM_DIA_HORA_PADRAO = 8;
+
+export type FalaAcao = "verDia" | "responder" | "depois";
+
+/** O que a vista "fala" mostra. */
+export interface Fala {
+  kind: "bomDia";
+  title: string;
+  lines: string[];
+  actions: FalaAcao[];
+}
+
+/** Uma hora válida de 0 a 11 (o bom dia não começa depois do meio-dia); qualquer outra volta ao padrão. */
+export function horaDoBomDia(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw < BOM_DIA_ATE ? raw : BOM_DIA_HORA_PADRAO;
+}
+
+/** O bom dia é devido: ainda não saiu hoje, já passou do horário escolhido e ainda não é meio-dia. */
+export function bomDiaDevido(now: Date, ultimoDia: string, hora: number): boolean {
+  const h = now.getHours();
+  return ultimoDia !== dayKey(now) && h >= horaDoBomDia(hora) && h < BOM_DIA_ATE;
+}
+
+/** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
+export interface BomDiaEntrada {
+  now: Date;
+  /** A agenda do IlhaInfo, ou `null` sem nenhuma agenda lida. */
+  events: IslandEvent[] | null;
+  tasks: TodoItem[] | null;
+  /** Os cartões de conversa na coluna "precisa de você", na ordem do quadro. */
+  waiting: KanbanCard[] | null;
+  unreadMail: number | null;
+  /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
+  showNames: boolean;
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+function linhaAgenda(events: IslandEvent[], now: Date): string | null {
+  const hoje = eventsOnDay(events, now);
+  const proximos = pendingEvents(hoje, now.getTime()).filter((e) => e.startMs > now.getTime());
+  const proximo = proximos[0];
+  if (!proximo) return null;
+  const titulo = proximo.title.trim() || "compromisso";
+  const resto = proximos.length - 1;
+  return resto > 0 ? `Às ${eventTime(proximo)}, ${titulo}, e mais ${plural(resto, "compromisso", "compromissos")} hoje.` : `Às ${eventTime(proximo)}, ${titulo}.`;
+}
+
+function linhaTarefas(tasks: TodoItem[], now: Date): string | null {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  const a = atrasadas.length;
+  const d = hoje.length;
+  if (a > 0 && d > 0) return `${plural(a, "tarefa atrasada", "tarefas atrasadas")} e ${d} para hoje.`;
+  if (a > 0) return `${plural(a, "tarefa atrasada", "tarefas atrasadas")}.`;
+  if (d > 0) return `${plural(d, "tarefa", "tarefas")} para hoje.`;
+  return null;
+}
+
+function linhaConversas(waiting: KanbanCard[] | null, unreadMail: number | null, showNames: boolean): string | null {
+  const parts: string[] = [];
+  const n = waiting?.length ?? 0;
+  if (waiting && n > 0) {
+    const nome = waiting[0].title.trim();
+    if (showNames && nome) parts.push(n === 1 ? `${nome} espera resposta` : `${nome} e mais ${n - 1} esperam resposta`);
+    else parts.push(n === 1 ? "1 conversa esperando resposta" : `${n} conversas esperando resposta`);
+  }
+  if (unreadMail != null && unreadMail > 0) parts.push(plural(unreadMail, "e-mail não lido", "e-mails não lidos"));
+  return parts.length > 0 ? `${parts.join(", ")}.` : null;
+}
+
+/** O bom dia: a agenda, as tarefas e quem espera, no máximo 3 linhas; dia vazio diz isso. */
+export function bomDia(e: BomDiaEntrada): Fala {
+  const lines = [
+    e.events ? linhaAgenda(e.events, e.now) : null,
+    e.tasks ? linhaTarefas(e.tasks, e.now) : null,
+    linhaConversas(e.waiting, e.unreadMail, e.showNames),
+  ].filter((l): l is string => l != null);
+  const actions: FalaAcao[] = ["verDia"];
+  if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
+  actions.push("depois");
+  return { kind: "bomDia", title: "Bom dia!", lines: lines.length > 0 ? lines : ["Nada marcado para hoje."], actions };
+}
+
+/** O rótulo de cada botão. */
+export const ROTULO_ACAO: Record<FalaAcao, string> = {
+  verDia: "Ver meu dia",
+  responder: "Responder",
+  depois: "Depois",
+};

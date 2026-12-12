@@ -26,6 +26,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
+import { horaDoBomDia } from "../core/falas";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -1689,6 +1690,7 @@ export function generalSection(): HTMLElement {
       h("label", { text: t("Launch at startup") }),
       autostart,
     ),
+    ...(LUMEN_WINDOWS ? falasRows() : []),
     ...(LUMEN_WINDOWS ? appProfilesRows() : []),
     ...recapRows(),
     ...mochiAuditRows(),
@@ -2013,6 +2015,38 @@ function appProfilesRows(): HTMLElement[] {
       toggle(settings.clickThroughHold ?? false, (v) => { settings.clickThroughHold = v; void save(); }),
     ),
     h("div", { class: "hint", text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal." }),
+  ];
+}
+
+/** Falas do Lumen (spec 2026-12-12-lumen-proativo): o bom dia na ilha e se as falas dizem nomes. */
+function falasRows(): HTMLElement[] {
+  const hora = h("select", {}) as HTMLSelectElement;
+  for (let hh = 5; hh <= 11; hh++) {
+    hora.append(h("option", { value: String(hh), text: `${String(hh).padStart(2, "0")}:00` }));
+  }
+  hora.value = String(horaDoBomDia(settings.falaBomDiaHora));
+  hora.disabled = !(settings.falaBomDia ?? true);
+  hora.addEventListener("change", () => {
+    settings.falaBomDiaHora = horaDoBomDia(Number(hora.value));
+    void save();
+  });
+  return [
+    h("div", { class: "row" },
+      h("label", { text: "Bom dia na ilha" }),
+      toggle(settings.falaBomDia ?? true, (v) => {
+        settings.falaBomDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      h("span", { class: "hint", text: "a partir de" }),
+      hora,
+    ),
+    h("div", { class: "hint", text: "Uma vez por dia, na primeira vez que você volta ao computador depois do horário (até o meio-dia), o Lumen abre a ilha com o próximo compromisso, as tarefas de hoje e quem espera resposta. Não usa IA." }),
+    h("div", { class: "row" },
+      h("label", { text: "Mostrar nomes nas falas" }),
+      toggle(settings.falaNomes ?? false, (v) => { settings.falaNomes = v; void save(); }),
+    ),
+    h("div", { class: "hint", text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada)." }),
   ];
 }
 
