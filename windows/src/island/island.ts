@@ -55,7 +55,8 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
-import { PainelBridge, bigShape } from "../core/painel";
+import { PainelBridge, bigShape, type PainelArea } from "../core/painel";
+import type { PainelHandle } from "../painel/painel";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 import { reducedMotion } from "../core/motion";
 
@@ -441,6 +442,7 @@ export class Island {
       closePainel: () => this.closePainel(),
       showCardFor: (pillId) => this.showCardFor(pillId),
       openChat: () => this.openChatFromPainel(),
+      openPainelAt: (area) => void this.openPainelAt(area),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
@@ -1428,6 +1430,13 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.setView("painel");
+  }
+
+  /** A fala's buttons: the big panel, on the tab they name. */
+  async openPainelAt(area: PainelArea) {
+    await this.openPainel();
+    if (State.view !== "painel") return;
+    (this.views.get("painel") as unknown as PainelHandle | undefined)?.select(area);
   }
 
   /** Esc or a click on the character: back to the island it grew from, then the window follows. */
