@@ -21,6 +21,12 @@ struct TodoEnvelope {
     items: Vec<TodoItem>,
 }
 
+#[derive(Serialize)]
+struct TodoEnvelopeRef<'a> {
+    schema_version: u32,
+    items: &'a [TodoItem],
+}
+
 fn default_schema_version() -> u32 {
     TODO_SCHEMA_VERSION
 }
@@ -86,6 +92,8 @@ pub struct TaskStore {
     committed: Vec<TodoItem>,
     shortcuts: TodoShortcutSettings,
     quarantined_file: Option<String>,
+    #[cfg(test)]
+    persist_count: usize,
 }
 
 impl TaskStore {
@@ -99,6 +107,8 @@ impl TaskStore {
             items,
             shortcuts,
             quarantined_file,
+            #[cfg(test)]
+            persist_count: 0,
         }
     }
 
@@ -136,6 +146,37 @@ impl TaskStore {
             self.items.push(item);
         }
         self.persist_items()
+    }
+
+    /// Stages a remote item update or insertion in memory without writing to disk.
+    /// When `index` is `Some(idx)`, replaces `self.items[idx]` in O(1); when `None`,
+    /// pushes the new item and returns its index. Call `persist_staged` once after
+    /// staging a batch to flush `todo.json` atomically (or roll back on error).
+    pub(crate) fn stage_remote_upsert(&mut self, index: Option<usize>, item: TodoItem) -> usize {
+        if let Some(idx) = index {
+            debug_assert!(
+                self.items
+                    .get(idx)
+                    .is_some_and(|existing| existing.id == item.id),
+                "stage_remote_upsert index mismatch"
+            );
+            if let Some(slot) = self.items.get_mut(idx) {
+                *slot = item;
+                return idx;
+            }
+        }
+        let idx = self.items.len();
+        self.items.push(item);
+        idx
+    }
+
+    pub(crate) fn persist_staged(&mut self) -> Result<(), String> {
+        self.persist_items()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn persist_count(&self) -> usize {
+        self.persist_count
     }
 
     /// Aplica a escolha humana em um conflito de texto (`"text"` ou `"subtasks.<id>.text"`).
@@ -565,9 +606,13 @@ impl TaskStore {
     }
 
     fn persist_items(&mut self) -> Result<(), String> {
-        let envelope = TodoEnvelope {
+        #[cfg(test)]
+        {
+            self.persist_count += 1;
+        }
+        let envelope = TodoEnvelopeRef {
             schema_version: TODO_SCHEMA_VERSION,
-            items: self.items.clone(),
+            items: &self.items,
         };
         let result = serde_json::to_vec_pretty(&envelope)
             .map_err(|e| e.to_string())
@@ -898,6 +943,96 @@ mod tests {
         fs::set_permissions(&path, perms).unwrap();
         store.create(new_task("B", None), now).unwrap();
         assert_eq!(TaskStore::load_at(dir.clone()).active_items().len(), 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn sample_remote_item(id: &str, text: &str, version: u32) -> TodoItem {
+        TodoItem {
+            id: id.into(),
+            text: text.into(),
+            due: String::new(),
+            due_date: Some("2026-11-20".into()),
+            due_time: Some("10:00".into()),
+            time_zone: TODO_TIME_ZONE.into(),
+            alert_minutes: 20,
+            priority: TodoPriority::Normal,
+            subtasks: Vec::new(),
+            recurrence: None,
+            series_id: None,
+            done: false,
+            created_at: "2026-11-14T10:00:00Z".into(),
+            done_at: None,
+            snoozed_until: None,
+            source: None,
+            source_stale: false,
+            version,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn todo_envelope_ref_matches_todo_envelope_json_bytes() {
+        let dir = temp_dir("envelope-ref");
+        let mut store = TaskStore::load_at(dir.clone());
+        let item_a = sample_remote_item("a", "Tarefa A", 1);
+        let item_b = sample_remote_item("b", "Tarefa B", 2);
+        store.upsert_remote(item_a.clone()).unwrap();
+        store.upsert_remote(item_b.clone()).unwrap();
+
+        let owned = TodoEnvelope {
+            schema_version: TODO_SCHEMA_VERSION,
+            items: vec![item_a, item_b],
+        };
+        let borrowed = TodoEnvelopeRef {
+            schema_version: TODO_SCHEMA_VERSION,
+            items: store.all_items(),
+        };
+        let owned_bytes = serde_json::to_vec_pretty(&owned).unwrap();
+        let borrowed_bytes = serde_json::to_vec_pretty(&borrowed).unwrap();
+        assert_eq!(borrowed_bytes, owned_bytes);
+        assert_eq!(fs::read(dir.join("todo.json")).unwrap(), owned_bytes);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stage_remote_upsert_and_persist_staged_writes_once_and_rolls_back_on_error() {
+        let dir = temp_dir("staged-batch");
+        let mut store = TaskStore::load_at(dir.clone());
+        assert_eq!(store.persist_count(), 0);
+
+        // Stage two inserts and one in-place update without writing to disk.
+        let idx_a = store.stage_remote_upsert(None, sample_remote_item("a", "A v1", 1));
+        let idx_b = store.stage_remote_upsert(None, sample_remote_item("b", "B v1", 1));
+        let idx_a2 = store.stage_remote_upsert(Some(idx_a), sample_remote_item("a", "A v2", 2));
+        assert_eq!(idx_a, idx_a2);
+        assert_eq!(idx_b, 1);
+        assert_eq!(store.persist_count(), 0);
+        assert!(!dir.join("todo.json").exists());
+
+        // Flush once and verify disk and memory match.
+        store.persist_staged().unwrap();
+        assert_eq!(store.persist_count(), 1);
+        let reloaded = TaskStore::load_at(dir.clone());
+        assert_eq!(reloaded.all_items().len(), 2);
+        assert_eq!(reloaded.find_any("a").unwrap().text, "A v2");
+        assert_eq!(reloaded.find_any("b").unwrap().text, "B v1");
+
+        // Force a cross-platform rename error by replacing todo.json with a non-empty directory.
+        let todo_path = dir.join("todo.json");
+        fs::remove_file(&todo_path).unwrap();
+        fs::create_dir(&todo_path).unwrap();
+        fs::write(todo_path.join("block"), b"x").unwrap();
+
+        store.stage_remote_upsert(None, sample_remote_item("c", "C v1", 1));
+        store.stage_remote_upsert(Some(idx_b), sample_remote_item("b", "B v2", 2));
+        assert!(store.persist_staged().is_err());
+
+        // Memory rolled back to last committed state (a v2, b v1; no c).
+        assert_eq!(store.all_items().len(), 2);
+        assert!(store.find_any("c").is_none());
+        assert_eq!(store.find_any("b").unwrap().text, "B v1");
+        assert!(leftovers(&dir).is_empty());
+
         let _ = fs::remove_dir_all(dir);
     }
 }
