@@ -9,13 +9,16 @@ on:
     paths:
       - 'windows/src-tauri/src/phone_link/**'
       - 'android/app/src/**'
+      - 'android/relay/**'
       - 'docs/ANDROID_LINK.md'
+      - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
   push:
     branches: [main]
     paths:
       - 'windows/src-tauri/src/phone_link/**'
       - 'android/app/src/**'
+      - 'android/relay/**'
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
@@ -23,6 +26,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows:
