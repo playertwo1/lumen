@@ -1135,7 +1135,8 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as del
   // Cotas: 42 % em verde na janela de 5 h, 71 % em laranja na semana, e a renovação escrita.
   assert.match(text, /Cotas/);
   assert.match(text, /42 %Renova em \d+ h/);
-  assert.match(text, /71 %Renova seg\./);
+  // O dia da semana depende do fuso de quem roda o teste (no CI, UTC): só a forma.
+  assert.match(text, /71 %Renova (dom|seg|ter|qua|qui|sex|sáb)\./);
   painel.setShown(false);
 });
 
@@ -1338,10 +1339,11 @@ test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada s
   t.after(() => { State.integrations["integration_mail"] = beforeMail; });
   const now = Date.now();
   const at = (days) => now - days * 864e5;
-  // "De hoje" uma hora atrás, mas nunca antes da meia-noite (logo depois dela, "uma hora atrás" é ontem).
-  const startOfToday = new Date(now).setHours(0, 0, 0, 0);
+  // Sempre de hoje, mesmo logo depois da meia-noite (o CI roda em UTC).
+  const meiaNoite = new Date(now).setHours(0, 0, 0, 0);
+  const hoje = now - Math.min(3600e3, (now - meiaNoite) / 2);
   State.integrations["integration_mail"] = { data: { unread: 4, messages: [
-    unreadMail({ senderName: "Hoje Sintetico", subject: "De hoje", date: Math.max(startOfToday, now - 3600e3) }),
+    unreadMail({ senderName: "Hoje Sintetico", subject: "De hoje", date: hoje }),
     unreadMail({ senderName: "Ontem Sintetico", subject: "De ontem", date: at(1) }),
     unreadMail({ senderName: "Semana Sintetica", subject: "Desta semana", date: at(3) }),
     unreadMail({ senderName: "Antigo Sintetico", subject: "Mais antigo", date: at(30) }),
