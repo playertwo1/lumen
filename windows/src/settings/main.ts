@@ -26,7 +26,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
-import { horaDoBomDia, horaDoFecharDia } from "../core/falas";
+import { horaDoBomDia, horaDoFecharDia, MAX_INSTRUCOES, MAX_TEXTO_INSTRUCAO } from "../core/falas";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -2059,6 +2059,65 @@ function falasRows(): HTMLElement[] {
     h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." }),
     caladasRow(),
     ...fecharDiaRows(),
+    ...instrucoesRows(),
+  ];
+}
+
+/**
+ * Checagens com instrução (L-LB3): "todo dia útil às 8h, me avise só se houver algo do banco". Cada uma com o
+ * texto, a hora, só dias úteis, ligada e Apagar. Salvar aqui é a aprovação do dono: o modelo nunca cria nem muda.
+ */
+function instrucoesRows(): HTMLElement[] {
+  const list = h("div", { class: "fala-instrucoes" });
+  const add = h("button", { text: "Adicionar checagem" }) as HTMLButtonElement;
+  const lista = () => [...(settings.falaInstrucoes ?? [])];
+  const guardar = (next: typeof settings.falaInstrucoes) => {
+    settings.falaInstrucoes = next;
+    void save();
+  };
+  const draw = () => {
+    clear(list);
+    const atuais = lista();
+    add.disabled = atuais.length >= MAX_INSTRUCOES;
+    for (const item of atuais) {
+      const texto = h("input", {
+        type: "text",
+        maxlength: String(MAX_TEXTO_INSTRUCAO),
+        placeholder: "Ex.: me avise só se houver algo de cliente ou do banco",
+        style: "flex:1 1 auto;min-width:0",
+      }) as HTMLInputElement;
+      texto.value = item.texto;
+      texto.addEventListener("change", () => guardar(lista().map((i) => (i.id === item.id ? { ...i, texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO) } : i))));
+      const hora = h("input", { type: "time" }) as HTMLInputElement;
+      hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
+      hora.addEventListener("change", () => {
+        const [hh, mm] = hora.value.split(":").map(Number);
+        if (!Number.isInteger(hh) || !Number.isInteger(mm)) return;
+        guardar(lista().map((i) => (i.id === item.id ? { ...i, hora: hh, minuto: mm } : i)));
+      });
+      const uteis = h("input", { type: "checkbox", title: "Só de segunda a sexta" }) as HTMLInputElement;
+      uteis.checked = item.diasUteis;
+      uteis.addEventListener("change", () => guardar(lista().map((i) => (i.id === item.id ? { ...i, diasUteis: uteis.checked } : i))));
+      list.append(h("div", { class: "row" },
+        texto,
+        hora,
+        h("label", { class: "hint" }, uteis, " dias úteis"),
+        toggle(item.ligada, (v) => guardar(lista().map((i) => (i.id === item.id ? { ...i, ligada: v } : i)))),
+        h("button", { text: "Apagar", onclick: () => { guardar(lista().filter((i) => i.id !== item.id)); draw(); } }),
+      ));
+    }
+  };
+  add.addEventListener("click", () => {
+    if (lista().length >= MAX_INSTRUCOES) return;
+    const id = `i${Date.now().toString(36)}`;
+    guardar([...lista(), { id, texto: "", hora: 8, minuto: 0, diasUteis: true, ligada: true }]);
+    draw();
+  });
+  draw();
+  return [
+    h("div", { class: "row" }, h("label", { text: "Checagens com IA" }), add),
+    list,
+    h("div", { class: "hint", text: "No horário (até 1 hora depois), o Lumen manda a sua instrução e o retrato do dia (agenda, tarefas, quem espera e e-mails não lidos) ao Claude ou ao ChatGPT, e só abre a ilha se houver algo. No máximo 6 chamadas por dia, e nenhuma com as duas assinaturas abaixo de 10 %." }),
   ];
 }
 

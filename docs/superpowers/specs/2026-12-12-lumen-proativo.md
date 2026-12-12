@@ -63,6 +63,7 @@ Como no [estudo do LangBot](2026-12-11-estudo-langbot.md#l-lb3--rotina-com-instr
 - abaixo de 10 % nas duas assinaturas não chama ninguém (D23, "sem_cota");
 - **teto de 6 chamadas por dia somando todas as rotinas com instrução**, e no máximo 1 por rotina por horário; horário perdido não é recuperado;
 - registro só com `pulou`, `avisou`, `sem_cota` ou `falhou`, nunca a resposta.
+- **Como saiu:** em vez de ferramentas, o modelo recebe um retrato só de leitura que a ilha já tem (agenda de hoje, tarefas atrasadas e de hoje, conversas esperando com o resumo, remetente e assunto dos e-mails não lidos), marcado como dado e com `<` e `>` escapados; sem ferramenta nenhuma, nada pode ser feito em nome do dono. As instruções (até 5, 300 caracteres) ficam em `settings.json` (`falaInstrucoes`) e são editadas em Ilha → Geral → "Checagens com IA": salvar ali é a aprovação do dono, e a ilha manda só o id ao Rust (`falas::falas_instrucao_rodar`), que lê o texto salvo. Janela de 1 h depois do horário, conferida nos mesmos momentos das outras falas; o teto de 6 por dia fica em `falas-instrucoes.json` (só o dia e a contagem). Se o dono estiver ocupado, a fala espera a próxima volta tranquila.
 
 ## Ordem e entregas
 

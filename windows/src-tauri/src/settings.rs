@@ -163,6 +163,8 @@ pub struct Settings {
     pub fala_fechar_dia_hora: u8,
     /// Ler as falas em voz alta (voice::voice_say_fala). Desligado por padrão.
     pub fala_voz: bool,
+    /// Checagens com instrução (L-LB3): o texto do dono e o horário; só estas rodam (falas::falas_instrucao_rodar).
+    pub fala_instrucoes: Vec<crate::falas::Instrucao>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -253,6 +255,7 @@ impl Default for Settings {
             fala_fechar_dia: true,
             fala_fechar_dia_hora: 18,
             fala_voz: false,
+            fala_instrucoes: Vec::new(),
         }
     }
 }
@@ -584,7 +587,8 @@ mod tests {
   "falaCaladas": { "conversa": 1765000000000 },
   "falaFecharDia": false,
   "falaFecharDiaHora": 17,
-  "falaVoz": true
+  "falaVoz": true,
+  "falaInstrucoes": [{ "id": "i1", "texto": "Me avise se houver algo do banco", "hora": 8, "minuto": 30, "diasUteis": true, "ligada": true }]
 }"##;
 
     fn custom() -> Value {
@@ -1139,6 +1143,7 @@ mod tests {
                 "falaFecharDia",
                 "falaFecharDiaHora",
                 "falaVoz",
+                "falaInstrucoes",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -40,7 +40,9 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     clear(linesEl);
     clear(actionsEl);
     titleEl.textContent = fala?.title ?? "";
-    for (const line of fala?.lines ?? []) linesEl.append(h("div", { class: "fala-line", text: line, title: line }));
+    // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
+    const cls = fala?.kind === "instrucao" ? "fala-line fala-line-longa" : "fala-line";
+    for (const line of fala?.lines ?? []) linesEl.append(h("div", { class: cls, text: line, title: line }));
     (fala?.actions ?? []).forEach((acao, i) => {
       actionsEl.append(h("button", { type: "button", class: i === 0 ? "btn primary" : "btn secondary", text: ROTULO_ACAO[acao], onclick: () => run(acao) }));
     });

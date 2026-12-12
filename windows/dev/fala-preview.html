@@ -25,7 +25,7 @@
       await import("./tauri-mock.ts");
       await import("/src/main.ts");
       const { Falas } = await import("/src/core/bom-dia.ts");
-      const { bomDia, cutucadaCompromisso, cutucadaConversa, fecharDia } = await import("/src/core/falas.ts");
+      const { bomDia, cutucadaCompromisso, cutucadaConversa, fecharDia, falaDaInstrucao } = await import("/src/core/falas.ts");
       await new Promise((r) => setTimeout(r, 600));
       const now = new Date(); now.setHours(8, 30, 0, 0);
       const at = (h, m) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
@@ -46,6 +46,7 @@
       // ?cutucada=compromisso|conversa: as cutucadas (fala 2) no lugar do bom dia.
       const cut = params.get("cutucada");
       const soon = { id: "c", source: "google", title: "Revisão da oficina", startMs: Date.now() + 10 * 60e3, endMs: Date.now() + 40 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" };
+      if (params.get("fala") === "instrucao") { Falas.show(window.__island, falaDaInstrucao("O Banco X mandou o boleto do aluguel, que vence hoje, e a Lia pediu o orçamento revisado até as 14h.")); } else
       if (params.get("fala") === "fechar") { Falas.show(window.__island, fecharDia(fakeTasks, new Date())); } else
       Falas.show(window.__island, cut === "compromisso" ? cutucadaCompromisso(soon, Date.now()) : cut === "conversa" ? cutucadaConversa(2) : fala);
     </script>

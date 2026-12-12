@@ -11,7 +11,8 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
-  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar, podeFalar, textoParaFalar,
+  adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas,
+  planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar,
   type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
 } from "./falas";
 
@@ -22,6 +23,25 @@ export interface FalaHost {
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
 const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 const COUNT_KEY = "lumen.falas.cutucadas";
+const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
+
+/** O dia em que cada checagem rodou pela última vez (id → aaaa-mm-dd). */
+function ultimasInstrucoes(): Record<string, string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(INSTRUCOES_KEY) ?? "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function marcarInstrucao(id: string, dia: string) {
+  try {
+    localStorage.setItem(INSTRUCOES_KEY, JSON.stringify({ ...ultimasInstrucoes(), [id]: dia }));
+  } catch {
+    // Sem armazenamento: o teto diário do Rust continua valendo.
+  }
+}
 /** As vistas que a fala pode substituir; qualquer outra é o dono ocupado com algo. */
 const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "settings", "greeting"]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
@@ -72,16 +92,13 @@ class FalasController {
     if (this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
     this.checking = true;
     try {
-      if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-      const [snap, board] = await Promise.all([TasksBridge.state(), PainelBridge.board()]);
-      const cards = board.ok ? board.value : null;
-      const mail = State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined;
+      const dia = await this.lerDia();
       const fala = bomDia({
         now,
-        events: IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok") ? IlhaInfo.events : null,
-        tasks: snap ? snap.items ?? [] : null,
-        waiting: cards ? whatsappCards(cards).filter((c) => c.column === "precisa") : null,
-        unreadMail: mail ? unreadMails(mail, mailCards(cards)).length : null,
+        events: dia.events,
+        tasks: dia.tasks,
+        waiting: dia.waiting,
+        unreadMail: dia.mails ? dia.mails.length : null,
         showNames: s.falaNomes ?? false,
       });
       const day = dayKey(now);
@@ -94,6 +111,52 @@ class FalasController {
     } finally {
       this.checking = false;
     }
+  }
+
+  /** Uma checagem que achou algo enquanto o dono estava ocupado: sai na próxima volta tranquila. */
+  private pendente: Fala | null = null;
+
+  /**
+   * Checagens com instrução (fala 5, L-LB3): roda no máximo uma por volta, a primeira devida. O Rust lê a
+   * instrução salva pelo id, confere o teto do dia e a cota e chama o modelo; aqui só vai o retrato do dia.
+   */
+  async checkInstrucoes(host: FalaHost, now = new Date()) {
+    if (this.pendente && this.quiet()) {
+      const fala = this.pendente;
+      this.pendente = null;
+      this.show(host, fala);
+      return;
+    }
+    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes())[0];
+    if (this.checking || !IS_TAURI || !devida) return;
+    this.checking = true;
+    try {
+      // Marca antes de chamar: uma volta seguinte no mesmo minuto não repete a chamada.
+      marcarInstrucao(devida.id, dayKey(now));
+      const dia = await this.lerDia();
+      const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
+      const r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+      if (r?.fim !== "avisou" || !r.texto) return;
+      const fala = falaDaInstrucao(r.texto);
+      if (this.quiet()) this.show(host, fala);
+      else this.pendente = fala;
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** O que as falas leem: agenda, tarefas, quadro e e-mail; `null` em cada fonte que não respondeu. */
+  private async lerDia() {
+    if (!IlhaInfo.loaded) await IlhaInfo.refresh();
+    const [snap, board] = await Promise.all([TasksBridge.state(), PainelBridge.board()]);
+    const cards = board.ok ? board.value : null;
+    const mail = State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined;
+    return {
+      events: IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok") ? IlhaInfo.events : null,
+      tasks: snap ? snap.items ?? [] : null,
+      waiting: cards ? whatsappCards(cards).filter((c) => c.column === "precisa") : null,
+      mails: mail ? unreadMails(mail, mailCards(cards)) : null,
+    };
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */
