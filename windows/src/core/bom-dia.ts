@@ -11,8 +11,7 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
-  adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas,
-  planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar,
+  adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas, planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar, recorrentesDeHoje, semLeituraDeTarefas,
   depoisDaTentativa, type Adiamento, type ContagemDoDia, type Cutucada, type Fala, type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -217,9 +216,10 @@ class FalasController {
       const snap = await TasksBridge.state();
       if (!snap) return;
       const day = dayKey(now);
-      // Sem nada de hoje o dia já está fechado: não pergunta de novo até amanhã.
+      // Sem nada de hoje aberto não há o que fechar: nada aparece e o dia não é marcado, então uma tarefa
+      // criada depois ainda pode fechar o dia. O dia só é marcado quando a fala aparece.
       const fala = fecharDia(snap.items ?? [], now);
-      if (!fala) return markDay(day, LAST_CLOSE_KEY);
+      if (!fala) return;
       window.setTimeout(() => {
         if (!this.quiet() || lastDay(LAST_CLOSE_KEY) === day) return;
         markDay(day, LAST_CLOSE_KEY);
@@ -236,7 +236,9 @@ class FalasController {
     this.busy = true;
     try {
       const snap = await TasksBridge.state();
-      const plano = planoDeAdiar(snap?.items ?? [], now);
+      // Sem leitura, não dá para saber o que adiar: não mostra "0 tarefas foram para amanhã".
+      if (!snap) return this.show(host, semLeituraDeTarefas());
+      const plano = planoDeAdiar(snap.items ?? [], now);
       const feitos: Adiamento[] = [];
       for (const a of plano) {
         try {
@@ -247,7 +249,7 @@ class FalasController {
         }
       }
       this.undo = feitos;
-      this.show(host, adiadas(feitos.length, plano.length - feitos.length));
+      this.show(host, adiadas(feitos.length, plano.length - feitos.length, recorrentesDeHoje(snap.items ?? [], now)));
     } finally {
       this.busy = false;
     }
