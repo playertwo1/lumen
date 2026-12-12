@@ -1593,6 +1593,7 @@ pub fn run() {
             orbit::orbit_complete,
             orbit::orbit_create,
             proativo::proativo_view,
+            proativo::proativo_em_silencio,
             proativo::proativo_dismiss,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,

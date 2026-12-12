@@ -333,6 +333,16 @@ pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
     Ok(current_view())
 }
 
+/// Lumen (bom dia): a ilha pergunta se o silêncio do dono vale agora (22h às 7h, ou o que ele escolheu).
+/// Só lê um bool; a ilha não tem a tela do hub, então este é o único pedido dela.
+#[tauri::command]
+pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
+    if window.label() != crate::island::WINDOW_LABEL {
+        return Err("not from this window".into());
+    }
+    Ok(motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE))
+}
+
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
