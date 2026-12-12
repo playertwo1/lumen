@@ -115,7 +115,6 @@ import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { abaQuadro } from "./aba-quadro";
 import { buildPrompt } from "../views/chat";
-import type { ViewHost } from "../views/views";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import { buildLaunch } from "../views/launch";
