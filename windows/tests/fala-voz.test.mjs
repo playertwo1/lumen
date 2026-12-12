@@ -55,10 +55,20 @@ test("fechar a fala ou trocar de vista para a leitura em andamento", async () =>
   await new Promise((r) => setImmediate(r));
   assert.equal(sent("voice_say_fala").length, 1);
   Falas.pararVoz();
-  assert.equal(sent("voice_stop").length, 1, "a leitura para");
+  assert.equal(sent("voice_stop_fala").length, 1, "a leitura para");
 });
 
-test("sem leitura em andamento, parar não chama o comando (ele também cancela a ferramenta do chat)", () => {
+test("parar a fala nunca chama voice_stop, que também cancela a ferramenta do chat", async () => {
+  segurar = true;
+  Falas.show({ alert: () => true }, fala);
+  await new Promise((r) => setImmediate(r));
+  Falas.pararVoz();
+  assert.deepEqual(sent("voice_stop"), [], "o comando que cancela a ferramenta não é chamado");
+  assert.equal(sent("voice_stop_fala").length, 1);
+});
+
+test("sem leitura em andamento, parar não chama comando nenhum", () => {
   Falas.pararVoz();
   assert.deepEqual(sent("voice_stop"), []);
+  assert.deepEqual(sent("voice_stop_fala"), []);
 });

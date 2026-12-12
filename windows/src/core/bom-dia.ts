@@ -302,8 +302,8 @@ class FalasController {
   }
 
   /**
-   * Fechar a fala ou trocar de vista para a voz: para a leitura. Só chama o comando quando há leitura em
-   * andamento (o `voice_stop` também cancela a ferramenta do chat em execução).
+   * Fechar a fala ou trocar de vista para a voz: para a leitura (`voice_stop_fala`, que não cancela a
+   * ferramenta do chat). Só chama o comando quando há leitura em andamento.
    */
   pararVoz() {
     if (!this.falando) return;

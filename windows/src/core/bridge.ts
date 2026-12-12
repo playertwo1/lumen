@@ -281,8 +281,8 @@ export const Bridge = {
   /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
   falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
     call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", { id, contexto, dia, agora }),
-  /** Para a fala em voz alta (voice::voice_stop); a fala fechada ou a vista trocada usam isto. */
-  pararFala: () => call<boolean>("voice_stop"),
+  /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
+  pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),
   vitalsRead: (top: boolean) => call<VitalsReading>("vitals_read", { top }),
   captureBegin: () => call<void>("capture_begin"),

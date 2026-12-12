@@ -1718,6 +1718,7 @@ pub fn run() {
             voice::voice_done,
             voice::command::voice_command,
             voice::voice_stop,
+            voice::voice_stop_fala,
             voice::voice_say_native,
             voice::voice_say_fala,
             falas::falas_instrucao_rodar,
