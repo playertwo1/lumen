@@ -350,8 +350,8 @@ mod tests {
         assert!(is_shown_kind(CardKind::Email, Column::Waiting));
         assert!(!is_shown_kind(CardKind::Conversation, Column::Done));
         assert!(!is_shown_kind(CardKind::Email, Column::WontDo));
-        assert!(!is_shown_kind(CardKind::Task, Column::NeedsYou));
-        assert!(!is_shown_kind(CardKind::Promise, Column::ToDo));
+        assert!(!is_shown_kind(CardKind::Session, Column::NeedsYou));
+        assert!(!is_shown_kind(CardKind::Session, Column::ToDo));
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {

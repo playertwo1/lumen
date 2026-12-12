@@ -508,12 +508,7 @@ pub fn utc_ms_from_local(y: i64, m: i64, d: i64, hour: i64, min: i64, zone: &str
     (local_secs - offset_secs) * 1000
 }
 
-#[allow(dead_code)]
-pub fn today_date_string(now_ms: i64, zone: &str) -> String {
-    let (y, m, d, _, _) = local_parts_at(now_ms, zone);
-    format_date(y, m, d)
-}
-
+#[cfg(test)]
 pub fn date_for_shortcut(shortcut: TodoDateShortcut, now_ms: i64, zone: &str) -> String {
     let (y, m, d, _, _) = local_parts_at(now_ms, zone);
     let today_days = days_from_civil(y, m, d);
@@ -660,6 +655,7 @@ pub fn fold_pt(value: &str) -> String {
         .collect()
 }
 
+#[cfg(test)]
 pub fn search_todos<'a>(items: &'a [TodoItem], query: &str) -> Vec<&'a TodoItem> {
     let needle = fold_pt(query);
     if needle.is_empty() {

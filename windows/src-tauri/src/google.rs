@@ -1411,8 +1411,6 @@ struct DriveFilesListResponse {
 #[derive(Deserialize)]
 struct DriveFileEntry {
     id: String,
-    #[allow(dead_code)]
-    name: Option<String>,
 }
 
 async fn drive_find_item(
