@@ -5,6 +5,7 @@
 // Regra de segurança da Fase L5: este módulo apenas lê, resume e prepara rascunhos
 // (`mail.new`, `mail.reply`, `compose.set`, `compose.saveDraft`). Nunca envia e-mails.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -24,6 +25,21 @@ use super::triage::{Action, Filter, Query};
 const LABEL: &str = "mailcraft-control-v1 ";
 const IO_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_LINE_BYTES: usize = 4 << 20;
+/// Bounded in-flight window for pipelined read requests on a single session.
+const PIPELINE_WINDOW: usize = 16;
+
+struct BatchOutcome {
+    results: Vec<Result<Value, String>>,
+    transport_broken: bool,
+}
+
+fn redact_control_key(msg: &str, key: &str) -> String {
+    if key.is_empty() || !msg.contains(key) {
+        msg.to_string()
+    } else {
+        msg.replace(key, "[redacted]")
+    }
+}
 
 /// Comandos explicitamente autorizados no MailCraft pelo Lumen.
 /// Qualquer comando de envio, clique/tecla arbitrária, exclusão definitiva ou alteração
@@ -544,6 +560,131 @@ impl ControlSession {
         self.call_raw("engine.execute", json!({ "command": command, "params": params })).await
     }
 
+    /// Sends a bounded wave of commands on the same TCP session, flushes once, and matches
+    /// incoming responses by numeric `id` within `IO_TIMEOUT`.
+    async fn execute_batch(&mut self, commands: &[(&str, Value)]) -> BatchOutcome {
+        if commands.is_empty() {
+            return BatchOutcome {
+                results: Vec::new(),
+                transport_broken: false,
+            };
+        }
+        let mut results: Vec<Option<Result<Value, String>>> = vec![None; commands.len()];
+        let mut pending: HashMap<u64, usize> = HashMap::with_capacity(commands.len());
+        let mut payload = String::new();
+
+        for (slot, (command, params)) in commands.iter().enumerate() {
+            if let Err(err) = ensure_allowed_command(command, params) {
+                results[slot] = Some(Err(err));
+                continue;
+            }
+            let (method, req_params) = if *command == "app.status" {
+                ("app.status", params.clone())
+            } else {
+                ("engine.execute", json!({ "command": command, "params": params }))
+            };
+            let id = self.next_id;
+            self.next_id += 1;
+            let line = json!({
+                "id": id,
+                "method": method,
+                "params": req_params,
+                "key": self.key,
+                "agent": { "allow": [] },
+            })
+            .to_string();
+            payload.push_str(&line);
+            payload.push('\n');
+            pending.insert(id, slot);
+        }
+
+        if pending.is_empty() {
+            return BatchOutcome {
+                results: results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err("erro desconhecido do MailCraft".to_string())))
+                    .collect(),
+                transport_broken: false,
+            };
+        }
+
+        let write_res = tokio::time::timeout(IO_TIMEOUT, async {
+            self.writer.write_all(payload.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.writer.flush().await.map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "Tempo esgotado enviando comandos ao MailCraft.".to_string())
+        .and_then(|r| r);
+
+        if let Err(err) = write_res {
+            let safe = redact_control_key(&err, &self.key);
+            for slot in pending.into_values() {
+                results[slot] = Some(Err(safe.clone()));
+            }
+            return BatchOutcome {
+                results: results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err(safe.clone())))
+                    .collect(),
+                transport_broken: true,
+            };
+        }
+
+        let mut transport_broken = false;
+        let read_res: Result<(), String> = tokio::time::timeout(IO_TIMEOUT, async {
+            let mut buf = String::new();
+            while !pending.is_empty() {
+                buf.clear();
+                let n = self.reader.read_line(&mut buf).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Err("Conexão encerrada pelo MailCraft.".to_string());
+                }
+                if buf.len() > MAX_LINE_BYTES {
+                    return Err("Resposta do MailCraft excedeu o limite seguro.".to_string());
+                }
+                let reply = serde_json::from_str::<Value>(buf.trim())
+                    .map_err(|e| format!("JSON inválido do MailCraft: {e}"))?;
+                let Some(resp_id) = reply.get("id").and_then(Value::as_u64) else {
+                    return Err("Resposta inesperada do MailCraft (sem ID numérico).".to_string());
+                };
+                let Some(slot) = pending.remove(&resp_id) else {
+                    return Err(format!(
+                        "Resposta inesperada do MailCraft (ID {resp_id} fora da janela em andamento)."
+                    ));
+                };
+                if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+                    results[slot] = Some(Ok(reply.get("result").cloned().unwrap_or(Value::Null)));
+                } else {
+                    let err = reply
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("erro desconhecido do MailCraft");
+                    results[slot] = Some(Err(redact_control_key(&strip_untrusted_frame(err), &self.key)));
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| "Tempo esgotado aguardando resposta do MailCraft.".to_string())
+        .and_then(|r| r);
+
+        if let Err(err) = read_res {
+            transport_broken = true;
+            let safe = redact_control_key(&err, &self.key);
+            for slot in pending.into_values() {
+                results[slot] = Some(Err(safe.clone()));
+            }
+        }
+
+        BatchOutcome {
+            results: results
+                .into_iter()
+                .map(|r| r.unwrap_or_else(|| Err("erro desconhecido do MailCraft".to_string())))
+                .collect(),
+            transport_broken,
+        }
+    }
+
     async fn roundtrip_raw(&mut self, json_line: &str) -> Result<Value, String> {
         let mut payload = String::with_capacity(json_line.len() + 1);
         payload.push_str(json_line);
@@ -654,6 +795,31 @@ impl McpSession {
         Ok(())
     }
 
+    fn map_command_to_tool(command: &str, params: Value) -> Result<(&'static str, Value), String> {
+        ensure_allowed_command(command, &params)?;
+        Ok(match command {
+            "app.status" => ("status", json!({})),
+            "folder.list" => ("list_folders", json!({})),
+            "mail.list" => ("list_messages", params),
+            "mail.get" => ("read_message", params),
+            _ => ("execute", json!({ "command": command, "params": params })),
+        })
+    }
+
+    fn parse_tool_call_result(res: &Value) -> Result<Value, String> {
+        let is_err = res.get("isError").and_then(Value::as_bool) == Some(true);
+        let text = res
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.iter().find_map(|c| c.get("text").and_then(Value::as_str)))
+            .unwrap_or("")
+            .to_string();
+        if is_err {
+            return Err(strip_untrusted_frame(&text));
+        }
+        Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| Value::String(text)))
+    }
+
     async fn call_tool(&mut self, tool_name: &str, arguments: Value) -> Result<Value, String> {
         if tool_name == "send_message" || tool_name == "click" || tool_name == "key" {
             return Err(format!("Ferramenta MCP `{tool_name}` bloqueada pelo Lumen."));
@@ -669,30 +835,143 @@ impl McpSession {
         let res = self
             .rpc("tools/call", json!({ "name": tool_name, "arguments": arguments }))
             .await?;
-        let is_err = res.get("isError").and_then(Value::as_bool) == Some(true);
-        let text = res
-            .get("content")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find_map(|c| c.get("text").and_then(Value::as_str)))
-            .unwrap_or("")
-            .to_string();
-        if is_err {
-            return Err(strip_untrusted_frame(&text));
-        }
-        Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| Value::String(text)))
+        Self::parse_tool_call_result(&res)
     }
 
     async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
-        ensure_allowed_command(command, &params)?;
-        match command {
-            "app.status" => self.call_tool("status", json!({})).await,
-            "folder.list" => self.call_tool("list_folders", json!({})).await,
-            "mail.list" => self.call_tool("list_messages", params).await,
-            "mail.get" => self.call_tool("read_message", params).await,
-            _ => {
-                self.call_tool("execute", json!({ "command": command, "params": params }))
-                    .await
+        let (tool_name, arguments) = Self::map_command_to_tool(command, params)?;
+        self.call_tool(tool_name, arguments).await
+    }
+
+    /// Sends a bounded wave of JSON-RPC `tools/call` requests over stdio, flushes once, and
+    /// matches incoming responses by numeric `id` (ignoring notifications) within `IO_TIMEOUT`.
+    async fn execute_batch(&mut self, commands: &[(&str, Value)]) -> BatchOutcome {
+        if commands.is_empty() {
+            return BatchOutcome {
+                results: Vec::new(),
+                transport_broken: false,
+            };
+        }
+        let mut results: Vec<Option<Result<Value, String>>> = vec![None; commands.len()];
+        let mut pending: HashMap<u64, usize> = HashMap::with_capacity(commands.len());
+        let mut payload = String::new();
+
+        for (slot, (command, params)) in commands.iter().enumerate() {
+            let (tool_name, arguments) = match Self::map_command_to_tool(command, params.clone()) {
+                Ok(mapped) => mapped,
+                Err(err) => {
+                    results[slot] = Some(Err(err));
+                    continue;
+                }
+            };
+            if tool_name == "send_message" || tool_name == "click" || tool_name == "key" {
+                results[slot] = Some(Err(format!("Ferramenta MCP `{tool_name}` bloqueada pelo Lumen.")));
+                continue;
             }
+            let id = self.next_id;
+            self.next_id += 1;
+            let line = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": tool_name, "arguments": arguments },
+            })
+            .to_string();
+            payload.push_str(&line);
+            payload.push('\n');
+            pending.insert(id, slot);
+        }
+
+        if pending.is_empty() {
+            return BatchOutcome {
+                results: results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err("erro MCP".to_string())))
+                    .collect(),
+                transport_broken: false,
+            };
+        }
+
+        let write_res = tokio::time::timeout(IO_TIMEOUT, async {
+            self.stdin.write_all(payload.as_bytes()).await.map_err(|e| e.to_string())?;
+            self.stdin.flush().await.map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "Tempo esgotado enviando ao servidor MCP.".to_string())
+        .and_then(|r| r);
+
+        if let Err(err) = write_res {
+            for slot in pending.into_values() {
+                results[slot] = Some(Err(err.clone()));
+            }
+            return BatchOutcome {
+                results: results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err(err.clone())))
+                    .collect(),
+                transport_broken: true,
+            };
+        }
+
+        let mut transport_broken = false;
+        let tail = Arc::clone(&self.stderr_tail);
+        let read_res: Result<(), String> = tokio::time::timeout(IO_TIMEOUT, async {
+            let mut buf = String::new();
+            while !pending.is_empty() {
+                buf.clear();
+                let n = self.stdout.read_line(&mut buf).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    // Dá tempo para a task de stderr ler o que o processo escreveu antes de sair.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    return Err(mcp_exit_message(&tail));
+                }
+                if buf.len() > MAX_LINE_BYTES {
+                    return Err("Resposta MCP excedeu o limite seguro.".to_string());
+                }
+                let val: Value = serde_json::from_str(buf.trim())
+                    .map_err(|e| format!("JSON-RPC inválido do MCP: {e}"))?;
+                let Some(id_val) = val.get("id") else {
+                    // Notificação JSON-RPC sem `id`: ignora e segue lendo a janela.
+                    continue;
+                };
+                if id_val.is_null() {
+                    continue;
+                }
+                let Some(resp_id) = id_val.as_u64() else {
+                    return Err("Resposta inesperada do servidor MCP (ID não numérico).".to_string());
+                };
+                let Some(slot) = pending.remove(&resp_id) else {
+                    return Err(format!(
+                        "Resposta inesperada do servidor MCP (ID {resp_id} fora da janela em andamento)."
+                    ));
+                };
+                if let Some(err) = val.get("error") {
+                    let msg = err.get("message").and_then(Value::as_str).unwrap_or("erro MCP");
+                    results[slot] = Some(Err(strip_untrusted_frame(msg)));
+                } else {
+                    let res = val.get("result").cloned().unwrap_or(Value::Null);
+                    results[slot] = Some(Self::parse_tool_call_result(&res));
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| "Tempo esgotado aguardando servidor MCP.".to_string())
+        .and_then(|r| r);
+
+        if let Err(err) = read_res {
+            transport_broken = true;
+            for slot in pending.into_values() {
+                results[slot] = Some(Err(err.clone()));
+            }
+        }
+
+        BatchOutcome {
+            results: results
+                .into_iter()
+                .map(|r| r.unwrap_or_else(|| Err("erro MCP".to_string())))
+                .collect(),
+            transport_broken,
         }
     }
 
@@ -849,6 +1128,46 @@ impl Transport {
         }
     }
 
+    async fn execute_batch(&mut self, commands: &[(&str, Value)]) -> BatchOutcome {
+        match self {
+            Self::Control(c) => c.execute_batch(commands).await,
+            Self::Mcp {
+                session,
+                read_only_fallback,
+                control_port,
+                ..
+            } => {
+                if !*read_only_fallback {
+                    return session.execute_batch(commands).await;
+                }
+                let mut results: Vec<Option<Result<Value, String>>> = vec![None; commands.len()];
+                let mut allowed_indices = Vec::with_capacity(commands.len());
+                let mut allowed_cmds = Vec::with_capacity(commands.len());
+                for (idx, (cmd, params)) in commands.iter().enumerate() {
+                    if !is_read_only_command(cmd) {
+                        results[idx] = Some(Err(format!(
+                            "MailCraft conectado só para leitura local (sem `--control {control_port}`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control {control_port}`."
+                        )));
+                    } else {
+                        allowed_indices.push(idx);
+                        allowed_cmds.push((*cmd, params.clone()));
+                    }
+                }
+                let outcome = session.execute_batch(&allowed_cmds).await;
+                for (idx, res) in allowed_indices.into_iter().zip(outcome.results) {
+                    results[idx] = Some(res);
+                }
+                BatchOutcome {
+                    results: results
+                        .into_iter()
+                        .map(|r| r.unwrap_or_else(|| Err("erro MCP".to_string())))
+                        .collect(),
+                    transport_broken: outcome.transport_broken,
+                }
+            }
+        }
+    }
+
     async fn close(self) {
         if let Self::Mcp { session, .. } = self {
             session.close().await;
@@ -945,6 +1264,48 @@ pub struct InboxListing {
     pub total_reported: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct InboxSnapshotData {
+    pub listing: InboxListing,
+    pub details: HashMap<String, DetailData>,
+}
+
+/// Carrega a listagem da caixa de entrada e os detalhes das mensagens em uma única sessão
+/// MailCraft (com `mail.list` e `mail.get` em ondas pipelined).
+pub async fn load_inbox_snapshot(
+    cfg: &BackendConfig,
+    limit: usize,
+    detail_max_chars: usize,
+) -> Result<InboxSnapshotData, String> {
+    if cfg.is_nativo() {
+        let listing = nativo::listar(limit, "", Filter::All).await?;
+        let ids: Vec<String> = listing.messages.iter().map(|m| m.entry_id.clone()).collect();
+        let details = nativo::detalhes(&ids, detail_max_chars).await;
+        return Ok(InboxSnapshotData { listing, details });
+    }
+    load_inbox_snapshot_with_key_dir(cfg, limit, detail_max_chars, None).await
+}
+
+pub async fn load_inbox_snapshot_with_key_dir(
+    cfg: &BackendConfig,
+    limit: usize,
+    detail_max_chars: usize,
+    key_dir: Option<&Path>,
+) -> Result<InboxSnapshotData, String> {
+    let mut tr = Transport::connect(cfg, key_dir).await?;
+    let listing = match list_messages_meta_on_transport(&mut tr, "inbox", "", limit, Filter::All).await {
+        Ok(l) => l,
+        Err(e) => {
+            tr.close().await;
+            return Err(e);
+        }
+    };
+    let ids: Vec<String> = listing.messages.iter().map(|m| m.entry_id.clone()).collect();
+    let details = message_details_on_transport(&mut tr, &ids, detail_max_chars).await;
+    tr.close().await;
+    Ok(InboxSnapshotData { listing, details })
+}
+
 pub async fn list_inbox(cfg: &BackendConfig, limit: usize) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
     if cfg.is_nativo() {
         let l = nativo::listar(limit, "", Filter::All).await?;
@@ -1018,6 +1379,18 @@ async fn list_messages_meta_with_key_dir(
     key_dir: Option<&Path>,
 ) -> Result<InboxListing, String> {
     let mut tr = Transport::connect(cfg, key_dir).await?;
+    let res = list_messages_meta_on_transport(&mut tr, folder, query, limit, filter).await;
+    tr.close().await;
+    res
+}
+
+async fn list_messages_meta_on_transport(
+    tr: &mut Transport,
+    folder: &str,
+    query: &str,
+    limit: usize,
+    filter: Filter,
+) -> Result<InboxListing, String> {
     let folders_val = tr.execute("folder.list", json!({})).await.ok();
     let accounts = folders_val.as_ref().map(parse_accounts).unwrap_or_default();
     let default_label = accounts
@@ -1042,9 +1415,7 @@ async fn list_messages_meta_with_key_dir(
         if !query.trim().is_empty() {
             params["query"] = json!(query.trim());
         }
-        let list_val = tr.execute("mail.list", params).await;
-        tr.close().await;
-        let v = list_val?;
+        let v = tr.execute("mail.list", params).await?;
         msgs = parse_messages(&v, &default_label);
         total_reported = v
             .get("total")
@@ -1054,31 +1425,43 @@ async fn list_messages_meta_with_key_dir(
     } else {
         let mut last_err: Option<String> = None;
         let mut any_ok = false;
-        for (folder_id, acc_label) in &inbox_targets {
-            let mut params = json!({
-                "folder": folder_id,
-                "limit": bounded_limit,
-            });
-            if !query.trim().is_empty() {
-                params["query"] = json!(query.trim());
-            }
-            match tr.execute("mail.list", params).await {
-                Ok(v) => {
-                    any_ok = true;
-                    let label = if acc_label.is_empty() { &default_label } else { acc_label };
-                    let parsed = parse_messages(&v, label);
-                    let folder_total = v
-                        .get("total")
-                        .and_then(Value::as_u64)
-                        .map(|n| n as usize)
-                        .unwrap_or(parsed.len());
-                    total_reported += folder_total.max(parsed.len());
-                    msgs.extend(parsed);
+        let trimmed_query = query.trim();
+        for wave in inbox_targets.chunks(PIPELINE_WINDOW) {
+            let cmds: Vec<(&str, Value)> = wave
+                .iter()
+                .map(|(folder_id, _)| {
+                    let mut params = json!({
+                        "folder": folder_id,
+                        "limit": bounded_limit,
+                    });
+                    if !trimmed_query.is_empty() {
+                        params["query"] = json!(trimmed_query);
+                    }
+                    ("mail.list", params)
+                })
+                .collect();
+            let outcome = tr.execute_batch(&cmds).await;
+            for ((_, acc_label), res) in wave.iter().zip(outcome.results) {
+                match res {
+                    Ok(v) => {
+                        any_ok = true;
+                        let label = if acc_label.is_empty() { &default_label } else { acc_label };
+                        let parsed = parse_messages(&v, label);
+                        let folder_total = v
+                            .get("total")
+                            .and_then(Value::as_u64)
+                            .map(|n| n as usize)
+                            .unwrap_or(parsed.len());
+                        total_reported += folder_total.max(parsed.len());
+                        msgs.extend(parsed);
+                    }
+                    Err(e) => last_err = Some(e),
                 }
-                Err(e) => last_err = Some(e),
+            }
+            if outcome.transport_broken {
+                break;
             }
         }
-        tr.close().await;
         if !any_ok {
             if let Some(e) = last_err {
                 return Err(e);
@@ -1165,6 +1548,7 @@ pub async fn message_detail_with_key_dir(
 }
 
 /// Lê os detalhes de várias mensagens em uma única sessão do canal de controle ou MCP.
+#[allow(dead_code)]
 pub async fn message_details(
     cfg: &BackendConfig,
     ids: &[String],
@@ -1181,33 +1565,57 @@ pub async fn message_details_with_key_dir(
     ids: &[String],
     max_chars: usize,
     key_dir: Option<&Path>,
-) -> Result<std::collections::HashMap<String, DetailData>, String> {
+) -> Result<HashMap<String, DetailData>, String> {
+    let has_valid_id = ids.iter().any(|id| id.trim().parse::<u64>().is_ok());
+    if !has_valid_id {
+        return Ok(HashMap::new());
+    }
+    let mut tr = Transport::connect(cfg, key_dir).await?;
+    let out = message_details_on_transport(&mut tr, ids, max_chars).await;
+    tr.close().await;
+    Ok(out)
+}
+
+async fn message_details_on_transport(
+    tr: &mut Transport,
+    ids: &[String],
+    max_chars: usize,
+) -> HashMap<String, DetailData> {
     let parsed_ids: Vec<(String, u64)> = ids
         .iter()
         .filter_map(|id| id.trim().parse::<u64>().ok().map(|n| (id.clone(), n)))
         .collect();
-    let mut out = std::collections::HashMap::with_capacity(parsed_ids.len());
+    let mut out = HashMap::with_capacity(parsed_ids.len());
     if parsed_ids.is_empty() {
-        return Ok(out);
+        return out;
     }
-    let mut tr = Transport::connect(cfg, key_dir).await?;
-    for (raw_id, numeric_id) in parsed_ids {
-        match tr.execute("mail.get", json!({ "id": numeric_id })).await {
-            Ok(v) => {
-                out.insert(raw_id, parse_detail_value(&v, max_chars));
+    for wave in parsed_ids.chunks(PIPELINE_WINDOW) {
+        let cmds: Vec<(&str, Value)> = wave
+            .iter()
+            .map(|(_, numeric_id)| ("mail.get", json!({ "id": numeric_id })))
+            .collect();
+        let outcome = tr.execute_batch(&cmds).await;
+        let mut saw_fatal_err = outcome.transport_broken;
+        for ((raw_id, _), res) in wave.iter().zip(outcome.results) {
+            match res {
+                Ok(v) => {
+                    out.insert(raw_id.clone(), parse_detail_value(&v, max_chars));
+                }
+                Err(err)
+                    if err.contains("Conexão encerrada")
+                        || err.contains("Servidor MCP encerrou")
+                        || err.contains("Tempo esgotado") =>
+                {
+                    saw_fatal_err = true;
+                }
+                Err(_) => continue,
             }
-            Err(err)
-                if err.contains("Conexão encerrada")
-                    || err.contains("Servidor MCP encerrou")
-                    || err.contains("Tempo esgotado") =>
-            {
-                break;
-            }
-            Err(_) => continue,
+        }
+        if saw_fatal_err {
+            break;
         }
     }
-    tr.close().await;
-    Ok(out)
+    out
 }
 
 pub async fn apply_action(cfg: &BackendConfig, id: &str, action: &Action) -> Result<(), String> {
@@ -1999,6 +2407,398 @@ mod tests {
         assert_eq!(details["11"].text, "Corpo #11");
 
         drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn control_snapshot_loads_200_messages_across_folders_in_one_pipelined_session() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("lumen-mc-snap200-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret_key = "fedcba9876543210fedcba9876543210";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), secret_key).unwrap();
+
+        let connections = Arc::new(AtomicUsize::new(0));
+        let challenges = Arc::new(AtomicUsize::new(0));
+        let max_buffered_wave = Arc::new(AtomicUsize::new(0));
+        let conn_c = Arc::clone(&connections);
+        let chal_c = Arc::clone(&challenges);
+        let wave_c = Arc::clone(&max_buffered_wave);
+
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            conn_c.fetch_add(1, Ordering::SeqCst);
+            let (r, mut w) = socket.into_split();
+            let mut reader = BufReader::new(r);
+            let mut line = String::new();
+            let mut pending_replies: Vec<String> = Vec::new();
+
+            loop {
+                line.clear();
+                let n = reader.read_line(&mut line).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                let mut batch = vec![serde_json::from_str::<Value>(line.trim()).unwrap()];
+                // Drain any additional pipelined requests already buffered in the reader.
+                while !reader.buffer().is_empty() {
+                    let mut extra = String::new();
+                    if reader.read_line(&mut extra).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                    batch.push(serde_json::from_str::<Value>(extra.trim()).unwrap());
+                }
+                wave_c.fetch_max(batch.len(), Ordering::SeqCst);
+
+                pending_replies.clear();
+                for v in batch {
+                    if v["method"].as_str() == Some("auth.challenge") {
+                        chal_c.fetch_add(1, Ordering::SeqCst);
+                        let nonce = v["params"]["nonce"].as_str().unwrap();
+                        let proof = compute_proof(secret_key, nonce);
+                        pending_replies.push(format!(
+                            "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                        ));
+                        continue;
+                    }
+                    assert_eq!(v["key"].as_str(), Some(secret_key));
+                    let cmd = v["params"]["command"].as_str().unwrap_or("");
+                    let req_id = v["id"].as_u64().unwrap();
+                    let resp = match cmd {
+                        "folder.list" => json!({
+                            "id": req_id,
+                            "ok": true,
+                            "result": {
+                                "accounts": [
+                                    {
+                                        "id": 1,
+                                        "name": "Conta A",
+                                        "email": "a@example.test",
+                                        "folders": [{ "id": 101, "kind": "inbox", "unread": 5, "folders": [] }]
+                                    },
+                                    {
+                                        "id": 2,
+                                        "name": "Conta B",
+                                        "email": "b@example.test",
+                                        "folders": [{ "id": 202, "kind": "inbox", "unread": 7, "folders": [] }]
+                                    }
+                                ]
+                            }
+                        }),
+                        "mail.list" => {
+                            let folder = v["params"]["params"]["folder"].as_u64().unwrap();
+                            let start = if folder == 101 { 1u64 } else { 101u64 };
+                            let msgs: Vec<Value> = (start..start + 100)
+                                .map(|id| {
+                                    let sec = id % 60;
+                                    let min = (id / 60) % 60;
+                                    json!({
+                                        "id": id,
+                                        "from": format!("Sender {id} <s{id}@example.test>"),
+                                        "subject": format!("Subject #{id}"),
+                                        "date": format!("2026-12-01T10:{min:02}:{sec:02}Z"),
+                                        "read": id % 2 == 0,
+                                        "flag": false
+                                    })
+                                })
+                                .collect();
+                            json!({
+                                "id": req_id,
+                                "ok": true,
+                                "result": { "folder": folder, "total": 100, "rows": 100, "messages": msgs }
+                            })
+                        }
+                        "mail.get" => {
+                            let msg_id = v["params"]["params"]["id"].as_u64().unwrap();
+                            if msg_id == 50 || msg_id == 150 {
+                                json!({ "id": req_id, "ok": false, "error": "mensagem inexistente" })
+                            } else {
+                                json!({
+                                    "id": req_id,
+                                    "ok": true,
+                                    "result": {
+                                        "id": msg_id,
+                                        "body": format!("Body for message {msg_id}"),
+                                        "attachments": []
+                                    }
+                                })
+                            }
+                        }
+                        other => panic!("unexpected command {other}"),
+                    };
+                    pending_replies.push(format!("{resp}\n"));
+                }
+                // Reply in reverse order within a wave to also verify out-of-order ID matching.
+                pending_replies.reverse();
+                for reply_line in &pending_replies {
+                    w.write_all(reply_line.as_bytes()).await.unwrap();
+                }
+                w.flush().await.unwrap();
+            }
+        });
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+        let snap = load_inbox_snapshot_with_key_dir(&cfg, 200, 600, Some(&dir))
+            .await
+            .unwrap();
+
+        assert_eq!(connections.load(Ordering::SeqCst), 1, "must open exactly 1 TCP connection");
+        assert_eq!(challenges.load(Ordering::SeqCst), 1, "must run exactly 1 auth.challenge");
+        assert!(
+            max_buffered_wave.load(Ordering::SeqCst) > 1,
+            "expected pipelined waves of >1 request"
+        );
+        assert_eq!(snap.listing.accounts.len(), 2);
+        assert_eq!(snap.listing.unread, 12);
+        assert_eq!(snap.listing.messages.len(), 200);
+        assert_eq!(snap.details.len(), 198, "must return all 198 valid bodies and skip 2 missing IDs");
+        assert!(!snap.details.contains_key("50"));
+        assert!(!snap.details.contains_key("150"));
+        assert_eq!(snap.details["1"].text, "Body for message 1");
+        assert_eq!(snap.details["200"].text, "Body for message 200");
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mcp_session_pipelines_out_of_order_and_in_order_and_handles_exit() {
+        let dir = std::env::temp_dir().join(format!("lumen-mcp-pipe-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("mock_mcp.py");
+        std::fs::write(
+            &script,
+            r#"import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def read_req():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return json.loads(line)
+
+# 1. initialize
+req = read_req()
+send({"jsonrpc": "2.0", "id": req["id"], "result": {"protocolVersion": "2025-06-18"}})
+# notifications/initialized
+_ = read_req()
+
+# 2. Wave 1: 4 pipelined requests, reply OUT OF ORDER with interleaved notification
+wave1 = [read_req() for _ in range(4)]
+send({"jsonrpc": "2.0", "method": "notifications/message", "params": {"info": "ignore me"}})
+for req in reversed(wave1):
+    msg_id = req["params"]["arguments"]["id"]
+    if msg_id == 999:
+        send({"jsonrpc": "2.0", "id": req["id"], "result": {"isError": True, "content": [{"type": "text", "text": "not found"}]}})
+    else:
+        payload = json.dumps({"id": msg_id, "body": f"MCP body #{msg_id}", "attachments": []})
+        send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": payload}]}})
+
+# 3. Wave 2: 2 pipelined requests, reply IN ORDER
+wave2 = [read_req() for _ in range(2)]
+for req in wave2:
+    msg_id = req["params"]["arguments"]["id"]
+    payload = json.dumps({"id": msg_id, "body": f"MCP body #{msg_id}", "attachments": []})
+    send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": payload}]}})
+
+# 4. Wave 3: read first request, write stderr and exit unexpectedly
+_ = read_req()
+sys.stderr.write("mock mcp crashed intentionally\n")
+sys.stderr.flush()
+sys.exit(1)
+"#,
+        )
+        .unwrap();
+
+        let py = if cfg!(windows) { "python" } else { "python3" };
+        let args = vec!["-u".to_string(), script.to_string_lossy().to_string()];
+        let mut sess = McpSession::spawn_parts(py, &args)
+            .await
+            .expect("spawn mock mcp python server");
+
+        // Wave 1: out-of-order responses + interleaved notification + per-message error
+        let wave1 = sess
+            .execute_batch(&[
+                ("mail.get", json!({ "id": 10 })),
+                ("mail.get", json!({ "id": 999 })),
+                ("mail.get", json!({ "id": 20 })),
+                ("mail.get", json!({ "id": 30 })),
+            ])
+            .await;
+        assert!(!wave1.transport_broken);
+        assert_eq!(wave1.results.len(), 4);
+        assert_eq!(wave1.results[0].as_ref().unwrap()["body"], "MCP body #10");
+        assert!(wave1.results[1].is_err());
+        assert_eq!(wave1.results[2].as_ref().unwrap()["body"], "MCP body #20");
+        assert_eq!(wave1.results[3].as_ref().unwrap()["body"], "MCP body #30");
+
+        // Wave 2: in-order responses
+        let wave2 = sess
+            .execute_batch(&[
+                ("mail.get", json!({ "id": 40 })),
+                ("mail.get", json!({ "id": 50 })),
+            ])
+            .await;
+        assert!(!wave2.transport_broken);
+        assert_eq!(wave2.results[0].as_ref().unwrap()["body"], "MCP body #40");
+        assert_eq!(wave2.results[1].as_ref().unwrap()["body"], "MCP body #50");
+
+        // Wave 3: unexpected process exit
+        let wave3 = sess
+            .execute_batch(&[
+                ("mail.get", json!({ "id": 60 })),
+                ("mail.get", json!({ "id": 70 })),
+            ])
+            .await;
+        assert!(wave3.transport_broken, "must mark transport broken on unexpected MCP exit");
+        let err_msg = wave3.results[0].as_ref().unwrap_err();
+        assert!(
+            err_msg.contains("Servidor MCP encerrou") && err_msg.contains("mock mcp crashed intentionally"),
+            "unexpected exit error: {err_msg}"
+        );
+
+        sess.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn benchmark_pipelined_snapshot_vs_sequential() {
+        let dir = std::env::temp_dir().join(format!("lumen-mc-bench-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret_key = "11223344556677889900aabbccddeeff";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), secret_key).unwrap();
+
+        let per_call_delay = Duration::from_millis(3);
+
+        // Mock server that processes concurrent pipelined requests with a simulated per-request delay.
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else { break };
+                let _ = socket.set_nodelay(true);
+                let delay = per_call_delay;
+                tokio::spawn(async move {
+                    let (r, w) = socket.into_split();
+                    let writer = Arc::new(tokio::sync::Mutex::new(w));
+                    let mut reader = BufReader::new(r);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                        let v: Value = serde_json::from_str(line.trim()).unwrap();
+                        line.clear();
+                        let w_clone = Arc::clone(&writer);
+                        tokio::spawn(async move {
+                            if v["method"].as_str() == Some("auth.challenge") {
+                                let nonce = v["params"]["nonce"].as_str().unwrap();
+                                let proof = compute_proof(secret_key, nonce);
+                                let mut guard = w_clone.lock().await;
+                                let _ = guard
+                                    .write_all(
+                                        format!(
+                                            "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                                        )
+                                        .as_bytes(),
+                                    )
+                                    .await;
+                                let _ = guard.flush().await;
+                                return;
+                            }
+                            tokio::time::sleep(delay).await;
+                            let cmd = v["params"]["command"].as_str().unwrap_or("");
+                            let req_id = v["id"].as_u64().unwrap();
+                            let resp = match cmd {
+                                "folder.list" => json!({
+                                    "id": req_id,
+                                    "ok": true,
+                                    "result": {
+                                        "accounts": [
+                                            { "id": 1, "name": "A", "email": "a@bench.test", "folders": [{ "id": 11, "kind": "inbox", "unread": 1, "folders": [] }] },
+                                            { "id": 2, "name": "B", "email": "b@bench.test", "folders": [{ "id": 22, "kind": "inbox", "unread": 1, "folders": [] }] }
+                                        ]
+                                    }
+                                }),
+                                "mail.list" => {
+                                    let folder = v["params"]["params"]["folder"].as_u64().unwrap();
+                                    let start = if folder == 11 { 1u64 } else { 101u64 };
+                                    let msgs: Vec<Value> = (start..start + 100)
+                                        .map(|id| json!({
+                                            "id": id,
+                                            "from": format!("u{id}@bench.test"),
+                                            "subject": format!("Bench #{id}"),
+                                            "date": "2026-12-01T10:00:00Z",
+                                            "read": true,
+                                            "flag": false
+                                        }))
+                                        .collect();
+                                    json!({ "id": req_id, "ok": true, "result": { "folder": folder, "total": 100, "rows": 100, "messages": msgs } })
+                                }
+                                "mail.get" => {
+                                    let msg_id = v["params"]["params"]["id"].as_u64().unwrap();
+                                    json!({ "id": req_id, "ok": true, "result": { "id": msg_id, "body": format!("Body #{msg_id}"), "attachments": [] } })
+                                }
+                                other => panic!("unexpected {other}"),
+                            };
+                            let mut guard = w_clone.lock().await;
+                            let _ = guard.write_all(format!("{resp}\n").as_bytes()).await;
+                            let _ = guard.flush().await;
+                        });
+                    }
+                });
+            }
+        });
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+
+        // Sequential baseline: 2 separate sessions + serial mail.list + 200 serial mail.get calls.
+        let seq_start = std::time::Instant::now();
+        {
+            let mut tr1 = Transport::connect(&cfg, Some(&dir)).await.unwrap();
+            let _ = tr1.execute("folder.list", json!({})).await.unwrap();
+            let _ = tr1.execute("mail.list", json!({ "folder": 11, "limit": 200 })).await.unwrap();
+            let _ = tr1.execute("mail.list", json!({ "folder": 22, "limit": 200 })).await.unwrap();
+            tr1.close().await;
+
+            let mut tr2 = Transport::connect(&cfg, Some(&dir)).await.unwrap();
+            for id in 1u64..=200 {
+                let _ = tr2.execute("mail.get", json!({ "id": id })).await.unwrap();
+            }
+            tr2.close().await;
+        }
+        let seq_elapsed = seq_start.elapsed();
+
+        // Pipelined unified snapshot: 1 session + pipelined mail.list + pipelined mail.get.
+        let pipe_start = std::time::Instant::now();
+        let snap = load_inbox_snapshot_with_key_dir(&cfg, 200, 600, Some(&dir))
+            .await
+            .unwrap();
+        let pipe_elapsed = pipe_start.elapsed();
+
+        assert_eq!(snap.listing.messages.len(), 200);
+        assert_eq!(snap.details.len(), 200);
+        eprintln!(
+            "mailcraft 200-msg snapshot benchmark: sequential={:?}, pipelined={:?}, speedup={:.2}x",
+            seq_elapsed,
+            pipe_elapsed,
+            seq_elapsed.as_secs_f64() / pipe_elapsed.as_secs_f64().max(1e-6)
+        );
+        assert!(
+            pipe_elapsed * 3 < seq_elapsed,
+            "expected >3x speedup from pipelined snapshot (seq={seq_elapsed:?}, pipe={pipe_elapsed:?})"
+        );
+
+        server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
