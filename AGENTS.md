@@ -75,7 +75,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Mudança | Comando |
 |---|---|
 | TypeScript e testes Windows | em `windows/`: `npx tsc --noEmit` e `npm test` |
-| UI e build | em `windows/`: `npm run build` |
+| UI e build | em `windows/`: `npm run build` e `npm run synthetic:build` |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
 | Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
