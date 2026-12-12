@@ -142,14 +142,10 @@ pub fn load_from(dir: &std::path::Path) -> State {
 
 /// Grava por um temporário e uma troca. Só ids, datas e números vão ao arquivo.
 pub fn save_to(dir: &std::path::Path, state: &State) -> bool {
-    let result = std::fs::create_dir_all(dir)
-        .and_then(|_| serde_json::to_vec(state).map_err(std::io::Error::other))
-        .and_then(|bytes| {
-            let tmp = dir.join("proativo.json.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(&tmp, dir.join("proativo.json"))
-        });
-    result.is_ok()
+    serde_json::to_vec(state)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join("proativo.json"), &bytes))
+        .is_ok()
 }
 
 #[cfg(test)]

@@ -224,10 +224,7 @@ impl Tratados {
 
     pub fn salvar_arquivo(&self, dir: &Path, arquivo: &str) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{arquivo}.tmp"));
-        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(arquivo)).map_err(|e| e.to_string())
+        crate::tasks::store::write_atomic(&dir.join(arquivo), &bytes)
     }
 }
 

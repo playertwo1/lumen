@@ -102,10 +102,7 @@ pub fn carregar_de(dir: &Path) -> Vec<Associacao> {
 
 pub fn salvar_em(dir: &Path, lista: &[Associacao]) -> Result<(), String> {
     let bytes = serde_json::to_vec(lista).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{ARQUIVO}.tmp"));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(ARQUIVO)).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join(ARQUIVO), &bytes)
 }
 
 #[cfg(test)]

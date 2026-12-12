@@ -159,10 +159,7 @@ impl Contador {
     /// Grava por um temporário e uma troca.
     pub fn salvar_em(&self, dir: &Path) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{ARQUIVO_CONTADOR}.tmp"));
-        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(ARQUIVO_CONTADOR)).map_err(|e| e.to_string())
+        crate::tasks::store::write_atomic(&dir.join(ARQUIVO_CONTADOR), &bytes)
     }
 }
 

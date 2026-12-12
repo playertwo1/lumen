@@ -230,15 +230,8 @@ fn load() -> Config {
 }
 
 fn save(config: &Config) -> Result<(), String> {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|_| "Não foi possível salvar o clima.".to_string())?;
-    }
-    let text = serde_json::to_string_pretty(config)
-        .map_err(|_| "Não foi possível salvar o clima.".to_string())?;
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, text)
-        .and_then(|_| std::fs::rename(&temp, &path))
+    let bytes = serde_json::to_vec_pretty(config).map_err(|_| "Não foi possível salvar o clima.".to_string())?;
+    crate::tasks::store::write_atomic(&config_path(), &bytes)
         .map_err(|_| "Não foi possível salvar o clima.".to_string())
 }
 

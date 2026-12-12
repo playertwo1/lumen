@@ -409,13 +409,9 @@ pub fn carregar(dir: &Path) -> Loja {
 
 /// Grava por um temporário e uma troca.
 pub fn gravar(dir: &Path, loja: &Loja) -> bool {
-    std::fs::create_dir_all(dir)
-        .and_then(|_| serde_json::to_vec(loja).map_err(std::io::Error::other))
-        .and_then(|bytes| {
-            let tmp = dir.join("rotinas.json.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(&tmp, dir.join("rotinas.json"))
-        })
+    serde_json::to_vec(loja)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join("rotinas.json"), &bytes))
         .is_ok()
 }
 
