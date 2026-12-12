@@ -9,7 +9,7 @@
 //
 // Built once and synced in place: the field keeps its draft and the keyboard while messages arrive.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { Bridge } from "../core/bridge";
@@ -67,7 +67,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   const convoAvatar = h("span", {});
   const convoName = h("b", { class: "wa-name" });
   const convoHead = h("div", { class: "wa-head" }, back, convoAvatar, convoName);
-  const messages = h("div", { class: "wa-messages" });
+  const messages = scrollableRegion(h("div", { class: "wa-messages" }), "Mensagens do WhatsApp");
   const field = h("textarea", { class: "wa-field", rows: "1", spellcheck: "true", "aria-label": "Responder no WhatsApp" }) as HTMLTextAreaElement;
   const sendBtn = h("button", { class: "wa-send", title: tl("Send") }, svg(ICONS.arrowUp, 12, { fill: "#0B0C0E" }));
   const reply = h("div", { class: "wa-reply" }, field, sendBtn);
@@ -146,7 +146,8 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     sync();
     if (restoreFocus) {
       const rows = listBody.querySelector(".wa-rows")?.children ?? [];
-      const previous = Array.from(rows).find((row) => (row as HTMLElement).dataset.chatId === id) as HTMLElement | undefined;
+      const wrap = Array.from(rows).find((row) => (row as HTMLElement).dataset.chatId === id) as HTMLElement | undefined;
+      const previous = wrap?.querySelector<HTMLElement>(".wa-row") ?? wrap;
       (previous ?? listBody.querySelector<HTMLElement>(".wa-row") ?? listBody.querySelector<HTMLElement>(".wa-settings"))?.focus();
     }
   }
@@ -199,15 +200,27 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
 
   function row(c: WaConversation): HTMLElement {
     const unread = c.unread > 0;
-    const r = h("button", { class: unread ? "int-row wa-row unread" : "int-row wa-row" },
+    const r = h("button", { type: "button", class: unread ? "int-row wa-row unread" : "int-row wa-row" },
       avatar(c.name, c.isGroup),
       h("span", { class: "int-name wa-row-name", text: c.name }),
       h("span", { class: "int-ago", text: timeAgo(c.lastActivity) }),
     );
     r.dataset.chatId = c.id;
     const last = c.messages[c.messages.length - 1];
+    const toggleIgnore = (focusIgnore = false) => {
+      ignoring = ignoring === c.id ? null : c.id;
+      listKey = "";
+      sync();
+      if (focusIgnore && ignoring === c.id) {
+        listBody.querySelector<HTMLElement>(".wa-ignore")?.focus();
+      }
+    };
+    const wrap = h("div", { class: "wa-row-wrap" }, r);
+    wrap.dataset.chatId = c.id;
     if (ignoring === c.id) {
-      r.append(h("span", { class: "wa-spacer" }), h("span", {
+      r.append(h("span", { class: "wa-spacer" }));
+      wrap.append(h("button", {
+        type: "button",
         class: "link-btn wa-ignore",
         text: t("Ignore this chat"),
         onclick: (e: Event) => {
@@ -224,11 +237,15 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     r.addEventListener("click", () => open(c.id));
     r.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      ignoring = ignoring === c.id ? null : c.id;
-      listKey = "";
-      sync();
+      toggleIgnore(false);
     });
-    return r;
+    r.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        toggleIgnore(true);
+      }
+    });
+    return wrap;
   }
 
   function syncList() {
@@ -256,7 +273,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     } else if (v.conversations.length === 0) {
       listBody.append(h("div", { class: "wa-empty", text: t("No new messages") }));
     } else {
-      listBody.append(h("div", { class: "int-rows wa-rows" }, ...v.conversations.map(row)));
+      listBody.append(scrollableRegion(h("div", { class: "int-rows wa-rows" }, ...v.conversations.map(row)), "Conversas do WhatsApp"));
     }
     if (v.unread > 0) {
       listBody.append(h("div", { class: "int-actions" }, h("button", {

@@ -108,12 +108,12 @@ class FakeElement {
       stopImmediatePropagation() { stopped = true; },
       ...init,
     };
+    const bubbles = type === "click" || type === "focusin" || type === "focusout" || type === "keydown";
     let cur = this;
     while (cur) {
-      for (const fn of cur.listeners?.get(type) ?? []) {
-        fn(event);
-      }
-      if (!init.bubbles || stopped) break;
+      event.currentTarget = cur;
+      for (const fn of cur.listeners?.get(type) ?? []) fn(event);
+      if (!bubbles || stopped) break;
       cur = cur.parentNode;
     }
     return event;

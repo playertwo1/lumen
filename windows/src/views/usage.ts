@@ -25,7 +25,7 @@ import {
   type PlanThresholdAlert,
 } from "../core/plan-alerts";
 import { State } from "../core/state";
-import { clear, dot, h, svg } from "./dom";
+import { clear, dot, h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 import { language } from "../i18n/i18n";
 import { UsoHoje, forAgent, modelRowText, todayLine } from "../core/uso-hoje";
@@ -386,7 +386,7 @@ export class PlanCard {
       onclick: () => { this.showModels = !this.showModels; State.notify(); },
     }, h("span", { text: todayLine(usage) }), h("span", { text: this.showModels ? "▴" : "▾" })));
     if (this.showModels) {
-      const rows = h("div", { class: "plan-today-models" });
+      const rows = scrollableRegion(h("div", { class: "plan-today-models" }), "Uso por modelo hoje");
       for (const row of usage.models) {
         const text = modelRowText(row);
         rows.append(h("div", { class: "plan-today-row" }, h("span", { text: text.name }), h("span", { text: text.value })));
@@ -402,7 +402,7 @@ export class PlanCard {
     this.el.append(
       head(agyColor(now), PLAN_TEXT.agyTitle, agySubtitle(u, now)),
       groups
-        ? h("div", { class: "plan-rows plan-groups" }, ...groups.map((g, i) => agyGroupSection(g, i, now)))
+        ? scrollableRegion(h("div", { class: "plan-rows plan-groups" }, ...groups.map((g, i) => agyGroupSection(g, i, now))), "Cotas por grupo")
         : h("div", { class: "plan-rows" },
           gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
           gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),

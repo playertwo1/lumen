@@ -148,3 +148,227 @@ export function dot(color: string, size = 7): HTMLElement {
     style: `width:${size}px;height:${size}px;background:${color}`,
   });
 }
+
+/**
+ * Marks a read-only scrollable container as keyboard-focusable with an accessible
+ * region name (WCAG 2.1.1 Keyboard, ARIA14, axe scrollable-region-focusable).
+ */
+export function scrollableRegion<T extends HTMLElement>(el: T, label: string | Msg): T {
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("role", "region");
+  if (label instanceof Msg) {
+    const text = String(label);
+    write(el, "aria-label", text);
+    bind(el, "aria-label", label, text);
+  } else {
+    el.setAttribute("aria-label", label);
+  }
+  return el;
+}
+
+export interface AccessibleSliderOptions {
+  accent: string;
+  label: string | Msg;
+  min?: number;
+  max?: number;
+  /** Fraction step for Arrow keys (default 0.05 = 5%). */
+  step?: number;
+  /** Fraction step for PageUp / PageDown keys (default 0.1 = 10%). */
+  largeStep?: number;
+  /** Optional custom formatter for aria-valuetext. */
+  formatValue?: (fraction: number, value: number) => string;
+  onChange: (fraction: number) => void;
+  onCommit: (fraction: number) => void;
+}
+
+/**
+ * Shared accessible slider bar (Spotify progress, Spotify volume, Music progress):
+ * pointer hover/click/drag plus full keyboard control (Arrow, PageUp/Down, Home, End)
+ * and ARIA slider semantics (WCAG 2.1.1, 4.1.2, G90, ARIA14).
+ */
+export class AccessibleSlider {
+  readonly el: HTMLElement;
+  private fill: HTMLElement;
+  private knob: HTMLElement;
+  private hovering = false;
+  private dragging = false;
+  private focused = false;
+  private fraction = 0;
+  private _enabled = true;
+  private min: number;
+  private max: number;
+  private step: number;
+  private largeStep: number;
+  private accent: string;
+  private formatValue?: (fraction: number, value: number) => string;
+  private onChange: (fraction: number) => void;
+  private onCommit: (fraction: number) => void;
+
+  constructor(opts: AccessibleSliderOptions) {
+    this.accent = opts.accent;
+    this.min = opts.min ?? 0;
+    this.max = opts.max ?? 100;
+    this.step = opts.step ?? 0.05;
+    this.largeStep = opts.largeStep ?? 0.1;
+    this.formatValue = opts.formatValue;
+    this.onChange = opts.onChange;
+    this.onCommit = opts.onCommit;
+
+    this.fill = h("i", { class: "np-fill" });
+    this.knob = h("i", { class: "np-knob" });
+    this.fill.style.background = "#C5C8CD";
+    this.el = h(
+      "div",
+      {
+        class: "np-bar",
+        role: "slider",
+        tabindex: "0",
+        "aria-label": opts.label,
+        "aria-valuemin": String(this.min),
+        "aria-valuemax": String(this.max),
+        "aria-valuenow": String(this.min),
+      },
+      h("i", { class: "np-track" }),
+      this.fill,
+      this.knob,
+    );
+
+    this.el.addEventListener("mouseenter", () => {
+      this.hovering = true;
+      this.paint();
+    });
+    this.el.addEventListener("mouseleave", () => {
+      this.hovering = false;
+      this.paint();
+    });
+    this.el.addEventListener("focus", () => {
+      this.focused = true;
+      this.paint();
+    });
+    this.el.addEventListener("blur", () => {
+      this.focused = false;
+      this.paint();
+    });
+    this.el.addEventListener("pointerdown", (e) => {
+      if (!this._enabled || e.button !== 0) return;
+      e.stopPropagation();
+      this.dragging = true;
+      try {
+        this.el.setPointerCapture(e.pointerId);
+      } catch {
+        /* capture is a nicety */
+      }
+      const next = this.at(e.clientX);
+      this.set(next);
+      this.onChange(next);
+    });
+    this.el.addEventListener("pointermove", (e) => {
+      if (!this.dragging) return;
+      const next = this.at(e.clientX);
+      this.set(next);
+      this.onChange(next);
+    });
+    const end = (e: PointerEvent) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      const next = this.at(e.clientX);
+      this.set(next);
+      this.onCommit(next);
+    };
+    this.el.addEventListener("pointerup", end);
+    this.el.addEventListener("pointercancel", end);
+
+    this.el.addEventListener("keydown", (e) => {
+      if (!this._enabled) return;
+      let next: number | null = null;
+      switch (e.key) {
+        case "ArrowRight":
+        case "ArrowUp":
+          next = this.fraction + this.step;
+          break;
+        case "ArrowLeft":
+        case "ArrowDown":
+          next = this.fraction - this.step;
+          break;
+        case "PageUp":
+          next = this.fraction + this.largeStep;
+          break;
+        case "PageDown":
+          next = this.fraction - this.largeStep;
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = 1;
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const clamped = Math.min(1, Math.max(0, next));
+      this.set(clamped);
+      this.onChange(clamped);
+      this.onCommit(clamped);
+    });
+  }
+
+  get enabled(): boolean {
+    return this._enabled;
+  }
+
+  set enabled(on: boolean) {
+    if (this._enabled === on) return;
+    this._enabled = on;
+    this.el.setAttribute("tabindex", on ? "0" : "-1");
+    if (on) this.el.removeAttribute("aria-disabled");
+    else this.el.setAttribute("aria-disabled", "true");
+    this.paint();
+  }
+
+  get active(): boolean {
+    return this._enabled && (this.hovering || this.dragging || this.focused);
+  }
+
+  setRange(min: number, max: number) {
+    this.min = min;
+    this.max = max;
+    this.el.setAttribute("aria-valuemin", String(min));
+    this.el.setAttribute("aria-valuemax", String(max));
+    this.syncAria();
+  }
+
+  setSteps(step: number, largeStep: number) {
+    this.step = step;
+    this.largeStep = largeStep;
+  }
+
+  private at(clientX: number): number {
+    const r = this.el.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width)));
+  }
+
+  set(fraction: number) {
+    this.fraction = Math.min(1, Math.max(0, fraction));
+    this.syncAria();
+    this.paint();
+  }
+
+  private syncAria() {
+    const value = Math.round(this.min + this.fraction * (this.max - this.min));
+    this.el.setAttribute("aria-valuenow", String(value));
+    if (this.formatValue) {
+      this.el.setAttribute("aria-valuetext", this.formatValue(this.fraction, value));
+    }
+  }
+
+  private paint() {
+    const active = this.active;
+    this.el.classList.toggle("active", active);
+    const pct = `${this.fraction * 100}%`;
+    this.fill.style.width = pct;
+    this.fill.style.background = active ? this.accent : "#C5C8CD";
+    this.knob.style.left = `clamp(0px, calc(${pct} - 4.5px), calc(100% - 9px))`;
+  }
+}

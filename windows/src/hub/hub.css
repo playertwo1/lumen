@@ -5747,3 +5747,4 @@ button.hub-icon.tasks-cal-close {
   outline: 2px solid var(--hub-accent);
   outline-offset: 2px;
 }
+[role="region"][tabindex="0"]:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; border-radius: 6px; }

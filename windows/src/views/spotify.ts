@@ -7,7 +7,7 @@
 // island/spotify.ts. A click changes the page's copy at once and Spotify
 // confirms it, as the Mac's controller does.
 
-import { h, svg, clear, dot } from "./dom";
+import { AccessibleSlider, h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask } from "../core/state";
@@ -21,7 +21,7 @@ import {
 } from "./now-playing";
 import { createMiniBot } from "../mochi/minibots";
 import { pillDefinition } from "../core/pills";
-import { N_, t } from "../i18n/i18n";
+import { N_, t, tl } from "../i18n/i18n";
 
 
 function lighter(hex: string, amount: number): string {
@@ -89,8 +89,8 @@ export interface SpotifyPillHost {
 }
 
 /** MusicControlButton: a 20 px round button in the pill's colour. */
-function pillButton(color: string, icon: string, onClick: () => void): HTMLElement {
-  const b = h("button", { class: "np-pill-btn" }, svg(icon, 8));
+function pillButton(color: string, icon: string, onClick: () => void): HTMLButtonElement {
+  const b = h("button", { type: "button", class: "np-pill-btn" }, svg(icon, 8));
   b.style.borderColor = `${color}24`;
   b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -113,50 +113,74 @@ function pillButton(color: string, icon: string, onClick: () => void): HTMLEleme
 
 /**
  * SpotifyPill: the agent pill's look, with a mini Mochi that dances while
- * Spotify plays, and play/pause + next on hover when a track is loaded.
+ * Spotify plays, and play/pause + next on hover or keyboard focus when a track
+ * is loaded — kept as sibling buttons inside a non-interactive container.
  */
 export function buildSpotifyPill(task: AgentTask, onTap: () => void): SpotifyPillHost {
   const color = task.color;
   const mini = createMiniBot(task, 24, () => State.spotifyPlaying);
   const label = h("span", { class: "lbl", text: task.name });
+  const mainBtn = h("button", { type: "button", class: "np-pill-main", onclick: onTap }, mini, label);
   const playBtn = pillButton(color, ICONS.play, togglePlay);
   const nextBtn = pillButton(color, ICONS.forward, () => void Bridge.spotifyControl("next"));
   const controls = h("div", { class: "np-pill-controls" }, playBtn, nextBtn);
-  const pill = h("div", { class: "pill np-pill", onclick: onTap }, mini, label, controls);
+  const pill = h("div", { class: "pill np-pill" }, mainBtn, controls);
   pill.style.borderColor = `${color}24`;
   let hovered = false;
+  let focused = false;
   let playing: boolean | null = null;
+
+  const paintHighlight = () => {
+    const active = hovered || focused;
+    pill.style.background = active ? `${color}2e` : "";
+    pill.style.borderColor = active ? `${color}8c` : `${color}24`;
+    pill.style.boxShadow = active ? `0 2px 10px ${color}59` : "";
+    label.style.color = active ? lighter(color, 0.3) : "";
+  };
 
   const sync = () => {
     const s = Spotify.state;
     const current = State.tasks.find((x) => x.id === task.id);
     const name = current?.name ?? task.name;
     if (label.textContent !== name) label.textContent = name;
-    const show = hovered && s.track != null;
+    const hasTrack = s.track != null;
+    const show = (hovered || focused) && hasTrack;
     pill.classList.toggle("controls", show);
+    playBtn.tabIndex = hasTrack ? 0 : -1;
+    nextBtn.tabIndex = hasTrack ? 0 : -1;
     if (playing !== s.playing) {
       playing = s.playing;
       clear(playBtn);
       playBtn.append(svg(s.playing ? ICONS.pause : ICONS.play, 8));
     }
-    playBtn.title = s.playing ? t("Pause") : t("Play");
-    nextBtn.title = t("Next");
+    const playLabel = s.playing ? t("Pause") : t("Play");
+    const nextLabel = t("Next");
+    playBtn.title = playLabel;
+    playBtn.setAttribute("aria-label", playLabel);
+    nextBtn.title = nextLabel;
+    nextBtn.setAttribute("aria-label", nextLabel);
   };
 
   pill.addEventListener("mouseenter", () => {
     hovered = true;
-    pill.style.background = `${color}2e`;
-    pill.style.borderColor = `${color}8c`;
-    pill.style.boxShadow = `0 2px 10px ${color}59`;
-    label.style.color = lighter(color, 0.3);
+    paintHighlight();
     sync();
   });
   pill.addEventListener("mouseleave", () => {
     hovered = false;
-    pill.style.background = "";
-    pill.style.borderColor = `${color}24`;
-    pill.style.boxShadow = "";
-    label.style.color = "";
+    paintHighlight();
+    sync();
+  });
+  pill.addEventListener("focusin", () => {
+    focused = true;
+    paintHighlight();
+    sync();
+  });
+  pill.addEventListener("focusout", (e: Event) => {
+    const next = (e as FocusEvent).relatedTarget as Node | null;
+    if (next && pill.contains(next)) return;
+    focused = false;
+    paintHighlight();
     sync();
   });
   sync();
@@ -232,7 +256,7 @@ export function buildSpotifyCard(): SpotifyCardHost {
   // Idle: the same layout as the other idle cards.
   const idleDot = dot("#22C55E", 5);
   const idleText = h("span");
-  const idleAction = h("button", { class: "link-btn", style: `color:${green}d9` });
+  const idleAction = h("button", { type: "button", class: "link-btn", style: `color:${green}d9` });
   idleAction.addEventListener("click", () => void Bridge.spotifyOpen());
   const idleSub = h("span");
   const idleName = h("b", { text: "Spotify" });
@@ -262,7 +286,9 @@ export function buildSpotifyCard(): SpotifyCardHost {
     progress.paint();
 
     shuffle.style.color = s.shuffle ? green : "#6B7079";
-    shuffle.title = s.shuffle ? t("Shuffle on") : t("Shuffle off");
+    const shuffleLabel = s.shuffle ? t("Shuffle on") : t("Shuffle off");
+    shuffle.title = shuffleLabel;
+    shuffle.setAttribute("aria-label", shuffleLabel);
     repeat.style.color = s.repeat ? green : "#6B7079";
     repeat.title = s.repeat ? t("Repeat on") : t("Repeat off");
     prev.title = t("Previous");

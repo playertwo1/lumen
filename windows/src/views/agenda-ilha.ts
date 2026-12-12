@@ -11,7 +11,7 @@ import {
 } from "../core/ilha-info";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
-import { clear, h } from "./dom";
+import { clear, h, scrollableRegion } from "./dom";
 import type { ViewActions, ViewHost } from "./views";
 
 const DAYS_AHEAD = 7;
@@ -31,7 +31,7 @@ function joinButton(event: IslandEvent, compact = false): HTMLElement | null {
 
 export function buildAgendaView(actions: ViewActions): ViewHost {
   const top = h("div", { class: "ag-top" });
-  const list = h("div", { class: "ag-list" });
+  const list = scrollableRegion(h("div", { class: "ag-list" }), "Compromissos da agenda");
   const monthHead = h("div", { class: "ag-month-head" });
   const weekdays = h("div", { class: "cal-weekdays ag-weekdays" });
   const grid = h("div", { class: "cal-grid ag-grid" });

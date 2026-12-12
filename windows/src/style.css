@@ -721,12 +721,36 @@ body {
   position: absolute;
   left: 0;
   right: 0;
+  width: 100%;
   height: 22px;
   display: flex;
   align-items: center;
   gap: 6px;
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
   transform-origin: left center;
   will-change: transform, opacity;
+}
+
+.ticker-row.diff {
+  cursor: pointer;
+}
+
+.ticker-row:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.ticker-row:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .ticker-row .tick-icon {
@@ -915,7 +939,13 @@ body {
 
 .pill {
   position: relative;
+  width: 100%;
   height: 34px;
+  padding: 0;
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
   border-radius: 999px;
   background: var(--card-flat);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -924,6 +954,11 @@ body {
   cursor: default;
   transition: transform 0.2s cubic-bezier(0.3, 1.2, 0.4, 1), background 0.18s, border-color 0.18s,
     box-shadow 0.18s, filter 0.18s;
+}
+
+.pill:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
 }
 
 .pill .mini {
@@ -2626,6 +2661,22 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
+button.gh-cell {
+  appearance: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  display: block;
+  cursor: default;
+}
+
+button.gh-cell:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 1px;
+}
+
 .int-stats.gh-rows {
   gap: 4px;
   padding-top: 6px;
@@ -3059,6 +3110,29 @@ input[type="range"]::-webkit-slider-thumb {
    SpotifyPill, MusicControlButton and SpotifyCardView (SpotifyViews.swift,
    NowPlayingViews.swift): sizes and colours are the Mac's. */
 
+.np-pill-main {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  cursor: default;
+}
+
+.np-pill-main:focus-visible,
+.np-pill-btn:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
+}
+
 .np-pill .lbl {
   transition: padding 0.2s cubic-bezier(0.3, 1.2, 0.4, 1);
 }
@@ -3128,6 +3202,11 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 36px;
   width: 36px;
   height: 36px;
+  appearance: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.06);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
@@ -3135,6 +3214,11 @@ input[type="range"]::-webkit-slider-thumb {
   place-items: center;
   overflow: hidden;
   cursor: default;
+}
+
+.np-art:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
 }
 
 .np-art::after {
@@ -3223,6 +3307,12 @@ input[type="range"]::-webkit-slider-thumb {
   height: 10px;
   touch-action: none;
   cursor: default;
+}
+
+.np-bar:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .np-track,
@@ -3421,15 +3511,27 @@ input[type="range"]::-webkit-slider-thumb {
   scrollbar-width: thin;
 }
 
+.wa-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  flex: 0 0 auto;
+}
+
 .wa-row {
+  appearance: none;
   border: 0;
   background: transparent;
+  font: inherit;
+  color: inherit;
   text-align: start;
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   gap: 6px;
   padding: 3px 6px;
   cursor: pointer;
-  flex: 0 0 auto;
 }
 
 .wa-row:hover {
@@ -3489,9 +3591,19 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .wa-ignore {
+  appearance: none;
+  background: none;
+  border: none;
+  font: inherit;
   color: #f4505e;
-  padding: 0;
+  padding: 2px 4px;
   flex: 0 0 auto;
+}
+
+[role="region"][tabindex="0"]:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .wa-avatar {

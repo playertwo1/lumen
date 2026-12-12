@@ -4,7 +4,7 @@
 // para…" usa o mesmo token de uso único do Hub. Nada é enviado daqui. Todo texto de conversa e de
 // e-mail entra como texto (textContent), nunca como HTML.
 
-import { h } from "../views/dom";
+import { h, scrollableRegion } from "../views/dom";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
@@ -111,7 +111,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const columns = h("div", { class: "pn-q-cols", style: `--cols: ${cols.length}` });
   for (const column of cols) {
     const cards = groups[column];
-    const list = h("div", { class: "pn-q-list" });
+    const list = scrollableRegion(h("div", { class: "pn-q-list" }), columnTitle(column));
     if (cards.length === 0) list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
     for (const card of cards) list.append(cardView(card, o));
     columns.append(h("section", { class: "pn-pane pn-q-col", "data-column": column, "aria-label": columnTitle(column) },

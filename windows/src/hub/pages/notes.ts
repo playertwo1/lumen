@@ -1,7 +1,7 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { h, clear } from "../../views/dom";
+import { h, clear, scrollableRegion } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import {
@@ -347,7 +347,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (typing) search.focus();
     if (startError) listEl.append(h("div", { class: "hub-warn", role: "alert", text: startError }));
 
-    const itemsWrap = h("div", { class: "notes-items" });
+    const itemsWrap = scrollableRegion(h("div", { class: "notes-items" }), "Lista de notas");
     if (state.notes.length === 0) {
       itemsWrap.append(
         h("div", {

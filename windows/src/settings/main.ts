@@ -34,7 +34,7 @@ import {
   HOST_OS, MAX_DECLARED, PILL_CATEGORIES, availablePills, chooseMainPill, isComingSoon, mainPillChoices,
   sanitizeDeclared, toggleDeclared, type PillDefinition,
 } from "../core/pills";
-import { h, clear } from "../views/dom";
+import { h, clear, scrollableRegion } from "../views/dom";
 import { startHub, type PageId } from "../hub/shell";
 import { FLOW_PAGE_RENDERERS } from "../hub/pages";
 import { WHATSAPP_ID } from "../core/whatsapp";
@@ -1850,7 +1850,7 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
 
     clear(blockedNote);
     const commands = (command: string) => {
-      const list = h("div", { class: "diff" });
+      const list = scrollableRegion(h("div", { class: "diff" }), "Comandos de atalhos");
       for (const d of SHORTCUTS) {
         if (d.ported) list.append(h("div", { class: "ctx", text: `${command} ${d.id}` }));
       }

@@ -2,7 +2,7 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import { h, clear } from "../../views/dom";
+import { h, clear, scrollableRegion } from "../../views/dom";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
@@ -178,7 +178,7 @@ export function renderSummaryBody(target: HTMLElement, summary: string, warnings
         break;
       }
       case "code":
-        target.append(h("pre", { class: "mail-summary-code" }, h("code", { text: block.code })));
+        target.append(scrollableRegion(h("pre", { class: "mail-summary-code" }, h("code", { text: block.code })), "Trecho de código"));
         break;
       case "quote": {
         const q = h("blockquote", { class: "mail-summary-quote" });
