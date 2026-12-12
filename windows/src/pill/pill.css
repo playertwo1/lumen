@@ -1,4 +1,5 @@
 @import "./mascot.css";
+@import "../core/targets.css";
 
 /* Flow dictation's pill (FlowPill.swift): a see-through capsule resting on an
    edge of the screen, black once open, and a bubble beside it. */
@@ -99,6 +100,7 @@ body {
 }
 
 .capsule.open {
+  overflow: visible;
   background: rgba(0, 0, 0, 0.94);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
@@ -191,6 +193,7 @@ body {
 }
 
 .pbtn.small {
+  position: relative;
   width: 22px;
   height: 22px;
   flex-basis: 22px;
@@ -268,6 +271,7 @@ body {
 }
 
 .stop {
+  position: relative;
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -376,6 +380,7 @@ body {
 }
 
 .bubble .close {
+  position: relative;
   border: 0;
   width: 22px;
   height: 22px;
@@ -386,6 +391,27 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.pbtn.small::before,
+.stop::before,
+.bubble .close::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
+}
+
+.pbtn:focus-visible,
+.stop:focus-visible,
+.bubble .close:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline-offset: 2px;
 }
 
 .bubble .close svg {

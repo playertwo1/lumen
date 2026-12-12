@@ -1,3 +1,5 @@
+@import "../core/targets.css";
+
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
    ilha), a frase do Esc e as abas no meio, as pílulas à direita e, embaixo, duas colunas: a lista e o
    detalhe. Usa as cores e as peças da ilha (style.css): cartões escuros, pílulas, o verde dos
@@ -1697,6 +1699,7 @@
 
 /* O círculo de concluir: 20 px, borda de 1,5 px; o ✓ verde só aparece ao passar o mouse (ou focar). */
 .pn-check {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   width: 20px;
@@ -1709,6 +1712,18 @@
   background: transparent;
   color: var(--green-2);
   cursor: pointer;
+}
+
+.pn-check::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
 }
 
 .pn-check svg {
