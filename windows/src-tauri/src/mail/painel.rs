@@ -58,7 +58,7 @@ fn message_of(id: &str) -> Result<Message, String> {
 pub async fn painel_mail_detail(window: WebviewWindow, id: String) -> Result<MailBody, String> {
     only_island(&window)?;
     let message = message_of(&id)?;
-    if message.store_id == "mailcraft" {
+    if mailcraft::via_api(&message.store_id) {
         let backend = active_backend();
         let d = mailcraft::message_detail(&backend, &message.entry_id, BODY_CHARS).await?;
         return Ok(MailBody { text: d.text, attachments: d.attachments });
@@ -101,7 +101,7 @@ pub fn forget() {
 pub async fn painel_mail_delete(window: WebviewWindow, app: AppHandle, id: String) -> Result<(), String> {
     only_island(&window)?;
     let message = message_of(&id)?;
-    if message.store_id != "mailcraft" {
+    if !mailcraft::via_api(&message.store_id) {
         return Err("Excluir usa o MailCraft: escolha o MailCraft como provedor ativo.".into());
     }
     super::mail_act(app, message.clone(), "delete".into()).await?;
