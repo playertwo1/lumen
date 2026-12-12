@@ -2,7 +2,7 @@
 // right-click on Mochi or from the tray menu. Resting the pointer on a button
 // tries the outfit on Mochi; a click keeps it.
 
-import { h } from "./dom";
+import { decorativeCanvas, h } from "./dom";
 import { State } from "../core/state";
 import { drawWardrobeIcon } from "../mochi/outfits";
 import {
@@ -43,7 +43,7 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   };
 
   for (const sel of OUTFIT_SELECTIONS) {
-    const canvas = h("canvas");
+    const canvas = decorativeCanvas();
     const button = h(
       "button",
       { class: "wardrobe-item", title: tl(OUTFIT_KEYS[sel]), "aria-label": tl(OUTFIT_KEYS[sel]) },

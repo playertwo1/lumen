@@ -1240,7 +1240,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (note.keyPoints.length) {
       const ul = h("ul", { class: "notes-points" });
       for (const p of note.keyPoints) ul.append(h("li", { text: p }));
-      el.append(h("div", { class: "notes-section-block" }, h("div", { class: "hub-label", text: "Pontos principais" }), ul));
+      el.append(h("div", { class: "notes-section-block" }, h("h2", { class: "hub-label", text: "Pontos principais" }), ul));
     }
     if (note.todos.length) {
       const todosWrap = h("div", { class: "notes-todos" });
@@ -1268,7 +1268,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       }
-      el.append(h("div", { class: "notes-section-block" }, h("div", { class: "hub-label", text: "Ações / To-do" }), todosWrap));
+      el.append(h("div", { class: "notes-section-block" }, h("h2", { class: "hub-label", text: "Ações / To-do" }), todosWrap));
       if (todoTaskError) el.append(h("div", { class: "hub-warn", role: "alert", text: todoTaskError }));
     }
     if (note.error) {

@@ -12,7 +12,8 @@ import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
 import { PRODUCT_NAME, resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
-import { HUB_ICONS, keyLabel } from "../hub/ui";
+import { icon as svgIcon, keyLabel } from "../hub/ui";
+import { decorativeCanvas } from "../views/dom";
 import { livePreviewCard } from "./live-preview";
 import { listeningMascot } from "./mascot";
 import { announce } from "../core/live-region";
@@ -36,15 +37,6 @@ const target = new Array<number>(BANDS).fill(0);
 
 const root = document.getElementById("pill")!;
 
-function svgIcon(name: string): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", HUB_ICONS[name] ?? "");
-  svg.append(path);
-  return svg;
-}
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -58,7 +50,7 @@ const mochi = new BotEngine();
 mochi.isMini = true;
 mochi.bodyColor = hexToRGB("#F5F6F8");
 mochi.setState("idle", true);
-const mochiCanvas = el("canvas");
+const mochiCanvas = decorativeCanvas();
 
 function mochiSlot(): HTMLElement {
   const slot = el("span", "mochi");

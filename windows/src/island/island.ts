@@ -38,13 +38,13 @@ import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
 import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
-import { language, t, tl } from "../i18n/i18n";
+import { language, N_, t, tl } from "../i18n/i18n";
 import {
   claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen,
   refreshAgyPlanUsage, refreshCodexPlanUsage,
 } from "../views/usage";
 import { buildHeader, buildViews, type ViewActions, type ViewHost, type ViewRegistry } from "../views/views";
-import { h, svg } from "../views/dom";
+import { h, informativeCanvas, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
@@ -106,6 +106,40 @@ const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
 
 const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
 
+const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
+  overview: N_("Overview"),
+  empty: N_("Overview"),
+  approval: N_("Permission request"),
+  question: N_("Question"),
+  error: N_("Error"),
+  finished: N_("Completed"),
+  confused: N_("Island"),
+  upload: N_("Drop your files here"),
+  uploading: N_("Drop your files here"),
+  choose: N_("Drop your files here"),
+  mail: N_("E-mails"),
+  prompt: N_("Ask Lumen"),
+  searching: N_("Ask Lumen"),
+  result: N_("Ask Lumen"),
+  note: N_("Notes"),
+  taskCapture: N_("Tasks"),
+  taskConfirm: N_("Tasks"),
+  taskReminder: N_("Tasks"),
+  fala: N_("Dictation"),
+  capture: N_("Capture part of the screen"),
+  settings: N_("Settings"),
+  greeting: N_("Island"),
+  recap: N_("Weekly recap"),
+  wardrobe: N_("Wardrobe"),
+  update: N_("Update"),
+  whatsNew: N_("What’s new"),
+  launch: N_("New Claude Code session"),
+  clipboard: N_("Clipboard history"),
+  ocr: N_("Copy text from the screen"),
+  agenda: N_("Agenda"),
+  painel: N_("Big panel"),
+};
+
 export class Island {
   readonly fsm = new IslandStateMachine();
   /** Mochi on the desktop: his life cycle and the drag out of the island. */
@@ -116,6 +150,7 @@ export class Island {
   private clipEl!: HTMLElement;
   private contentEl!: HTMLElement;
   private viewsEl!: HTMLElement;
+  private viewHeading!: HTMLHeadingElement;
   private botCanvas!: HTMLCanvasElement;
   private botGlow!: HTMLElement;
   private greetingCanvas!: HTMLCanvasElement;
@@ -468,8 +503,8 @@ export class Island {
     this.closedText = h("span", { class: "text" });
     this.closedEl = h("div", { id: "island-closed" }, this.closedDot, this.closedText);
     this.botGlow = h("div", { id: "bot-glow" });
-    this.botCanvas = h("canvas", { id: "bot-canvas" });
-    this.greetingCanvas = h("canvas", { id: "greeting-canvas" });
+    this.botCanvas = informativeCanvas(tl("Lumen companion"), { id: "bot-canvas" });
+    this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), { id: "greeting-canvas" });
     this.miniGrid = h("div", { id: "mini-grid" });
     this.clockEl = h("div", { id: "island-clock" });
     this.countdown = h("div", { id: "countdown" });
@@ -523,9 +558,11 @@ export class Island {
 
   /** O cabeçalho, as views e a área do arrastar-e-soltar. */
   private buildContent(actions: ViewActions) {
-    this.viewsEl = h("div", { id: "views" });
+    this.viewsEl = h("main", { id: "views" });
     this.header = buildHeader(actions, this.viewsEl);
     this.views = buildViews(actions, () => this.animateGeometry(false));
+    this.viewHeading = h("h1", { class: "sr-only", text: t(ISLAND_VIEW_TITLES[State.view]) });
+    this.viewsEl.append(this.viewHeading);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
     // The drop sequence draws the card, the bar and its own Mochi. It sits under
@@ -2414,6 +2451,9 @@ export class Island {
     if (State.wardrobePreview && !(expanded && State.view === "wardrobe")) State.wardrobePreview = null;
 
     this.header.sync();
+    this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
+    if (State.view === "painel") this.viewsEl.setAttribute("role", "none");
+    else this.viewsEl.removeAttribute("role");
     this.syncActiveView();
 
     // Compact mini grid

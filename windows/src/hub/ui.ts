@@ -1,7 +1,8 @@
 // Small pieces the Coucou window's pages are drawn with: icons, rows, cards,
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
-import { h } from "../views/dom";
+import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
+export { decorativeCanvas, informativeCanvas };
 import { t, type Msg } from "../i18n/i18n";
 import type { FlowKeyId } from "../core/flow";
 
@@ -77,7 +78,7 @@ export function iconButton(name: string, title: string, onclick: () => void): HT
 }
 
 export function label(text: string): HTMLElement {
-  return h("div", { class: "hub-label", text });
+  return h("h2", { class: "hub-label", text });
 }
 
 export function card(...children: (HTMLElement | null | false)[]): HTMLElement {

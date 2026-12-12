@@ -6,6 +6,7 @@
 // exactly as on macOS, because this canvas draws its own.
 
 import { State } from "../core/state";
+import { decorativeCanvas } from "../views/dom";
 import { HOST_OS } from "../core/pills";
 import { SCRIPT_FONTS } from "../core/fonts";
 import { N_, isRtl, t } from "../i18n/i18n";
@@ -135,8 +136,7 @@ export class UploadCanvas {
   readonly defaultTextRight: number = TEXT_RIGHT;
 
   constructor(actions: UploadCanvasActions) {
-    this.canvas = document.createElement("canvas");
-    this.canvas.id = "upload-canvas";
+    this.canvas = decorativeCanvas({ id: "upload-canvas" });
 
     // Invisible hit areas at the reference button positions. The labels are
     // painted on the canvas; these only catch the click.

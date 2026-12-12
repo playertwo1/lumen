@@ -254,9 +254,9 @@ export function buildHeader(actions: ViewActions, panel?: HTMLElement): ViewHost
   const tabListEl = h("div", { class: "tabs-list" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda);
   const headerActions = h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn);
   const el = h(
-    "div",
+    "header",
     { id: "header" },
-    h("div", { class: "tabs" }, tabListEl, tabNotes, tabMail, tabClipboard, tabOcr),
+    h("nav", { class: "tabs", "aria-label": tl("Island navigation") }, tabListEl, tabNotes, tabMail, tabClipboard, tabOcr),
     headerActions,
   );
 

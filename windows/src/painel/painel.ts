@@ -408,7 +408,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
-  const body = h("div", { id: "pn-body", class: "pn-body" });
+  const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
+  const body = h("main", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", { class: "pn-chat-drawer", role: "dialog", "aria-label": t("Ask Lumen") });
   /** A foto ampliada mora fora de `body`, em um <dialog> nativo, para refreshes não fecharem nem perderem o foco. */
@@ -418,10 +419,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let chat: ViewHost | null = null;
   let chatOpen = false;
   const pn = h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
-    h("div", { class: "pn-top" },
+    heading,
+    h("header", { class: "pn-top" },
       h("div", { class: "pn-bot" }),
       h("div", { class: "pn-center" }, today, tabs, hint),
       pills,
+    ),
+    flash,
+    h("div", { class: "pn-stage" }, body, chatDrawer),
+  );
+  const el = h("div", { class: "view painel" }, pn);
     ),
     flash,
     h("div", { class: "pn-stage" }, body, chatDrawer),
@@ -906,7 +913,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pane(title: string, iconPath: string | null, ...children: (HTMLElement | null)[]): HTMLElement {
     const head = h("div", { class: "pn-pane-head" }, iconPath ? svg(iconPath, 22, { stroke: 1.7 }) : null, h("span", { text: title }));
-    const el = h("div", { class: "pn-pane pn-list" }, head);
+    const el = h("aside", { class: "pn-pane pn-list", "aria-label": title }, head);
     for (const c of children) if (c) el.append(c);
     return el;
   }
@@ -1247,7 +1254,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function chatHead(name: string, key: string, last: number): HTMLElement {
     return h("div", { class: "pn-chat-head" }, avatarOf(name, key),
       h("div", { class: "pn-chat-head-text" },
-        h("div", { class: "pn-title", text: name }),
+        h("h2", { class: "pn-title", text: name }),
         last ? h("div", { class: "pn-small", text: t("Last message at {time}", { time: clock(last) }) }) : null,
       ),
     );
@@ -1497,7 +1504,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    */
   function inboxView(o: { unread: number; senders: Remetente[]; drafts: number }): HTMLElement[] {
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: t("Inbox") }),
+      h("h2", { class: "pn-title", text: t("Inbox") }),
       h("div", { class: "pn-caixa-count", text: t("Unread: {n}", { n: String(o.unread) }) }),
       h("div", { class: "pn-small", text: t("Choose an e-mail.") }),
       h("div", { class: "pn-actions" },
@@ -1605,7 +1612,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function messageView(card: KanbanCard): HTMLElement[] {
     const sender = card.mail?.sender ?? card.title;
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: card.mail?.subject || card.title }),
+      h("h2", { class: "pn-title", text: card.mail?.subject || card.title }),
       h("div", { class: "pn-from" },
         h("span", { class: "pn-avatar", text: initials(sender) }),
         h("div", {},
@@ -1634,7 +1641,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function liveMailView(m: MailMessage): HTMLElement[] {
     const sender = senderName(m);
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: m.subject || sender }),
+      h("h2", { class: "pn-title", text: m.subject || sender }),
       h("div", { class: "pn-from" },
         h("span", { class: "pn-avatar", text: initials(sender) }),
         h("div", {},
@@ -1659,11 +1666,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function summaryView(): HTMLElement[] {
-    if (st.mailBusy === "summary") return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarizing the inbox…"))];
-    if (!st.summary) return [h("div", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarize inbox"))];
+    if (st.mailBusy === "summary") return [h("h2", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarizing the inbox…"))];
+    if (!st.summary) return [h("h2", { class: "pn-title", text: t("Inbox summary") }), empty(t("Summarize inbox"))];
     const icons = [PATHS.flag, ICONS.taskCheck, PATHS.bell];
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: t("Inbox summary") }),
+      h("h2", { class: "pn-title", text: t("Inbox summary") }),
       h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.summary.count) }) }),
     ];
     const sections = scrollableRegion(h("div", { class: "pn-sections" }), "Resumo da caixa de entrada");
@@ -1701,7 +1708,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   };
 
   function triageView(): HTMLElement[] {
-    const head = h("div", { class: "pn-title", text: t("MailCraft triage") });
+    const head = h("h2", { class: "pn-title", text: t("MailCraft triage") });
     if (st.mailBusy === "triage") return [head, empty(t("Running the triage…"))];
     if (!st.triage) return [head, empty(t("Run triage"))];
     const out: HTMLElement[] = [head, h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.triage.items.length) }) })];
@@ -1883,7 +1890,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** O cartão de uma proposta: o texto congelado, onde ela está e, se o dono quiser, publicar (um clique) ou descartar. */
   function proposalDetail(p: Proposta): HTMLElement[] {
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
+      h("h2", { class: "pn-title", text: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}` }),
       h("div", { class: "pn-sub", text: p.titulo }),
       h("div", { class: "pn-small", text: situacaoDaProposta(p) }),
     ];
@@ -1989,7 +1996,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function agentDetail(row: AgentRow): HTMLElement[] {
     const out: HTMLElement[] = [
-      h("div", { class: "pn-title", text: row.name }),
+      h("h2", { class: "pn-title", text: row.name }),
       h("div", { class: "pn-sub", text: row.title || row.folder || row.doing || stateLabel(row.state) }),
       agentMeta(row),
     ];
@@ -2034,6 +2041,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const active = document.activeElement as HTMLElement | null;
     const keepTabFocus = Boolean(active && tabs.contains(active));
     const keepFocus = bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
+    heading.textContent = AREA_NAMES[area]();
     drawTabs();
     if (keepTabFocus) focusTab();
     drawToday();

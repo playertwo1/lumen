@@ -270,7 +270,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     if (v.link.state === "needsQr" && !orbit) {
       if (v.qr) {
         out.push(h("div", { class: "row", style: "align-items:flex-start" },
-          h("img", { class: "qr", src: v.qr, width: "168", height: "168", alt: "", style: "width:168px;height:168px;image-rendering:pixelated" }),
+          h("img", { class: "qr", src: v.qr, width: "168", height: "168", alt: t("QR code to link your phone"), style: "width:168px;height:168px;image-rendering:pixelated" }),
           h("div", { class: "hint", style: "flex:1 1 160px", text: t("On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.") }),
         ));
       } else {

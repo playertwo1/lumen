@@ -6,7 +6,7 @@
 // Nothing animates in this view: the image is drawn once, when share mode
 // opens or the privacy toggle changes.
 
-import { h, clear } from "./dom";
+import { h, clear, informativeCanvas } from "./dom";
 import { Bridge } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
@@ -139,7 +139,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
   }
 
   function showShare(s: WeeklySummary) {
-    const thumb = h("canvas", { class: "recap-thumb" });
+    const thumb = informativeCanvas(tl("Weekly recap preview"), { class: "recap-thumb" });
     const status = h("div", { class: "recap-status" });
     const sw = h("button", {
       type: "button",

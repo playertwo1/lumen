@@ -141,6 +141,29 @@ export function clear(el: Element) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
+/** Creates an informative <canvas> with role="img" and a localized aria-label. */
+export function informativeCanvas(label: string | Msg, attrs: Attrs = {}): HTMLCanvasElement {
+  return h("canvas", { ...attrs, role: "img", "aria-label": label });
+}
+
+/** Applies role="img" and a localized aria-label to an existing informative <canvas>. */
+export function labelCanvas(canvas: HTMLCanvasElement, label: string | Msg): HTMLCanvasElement {
+  canvas.setAttribute("role", "img");
+  if (label instanceof Msg) {
+    const text = String(label);
+    write(canvas, "aria-label", text);
+    bind(canvas, "aria-label", label, text);
+  } else {
+    canvas.setAttribute("aria-label", label);
+  }
+  return canvas;
+}
+
+/** Creates a purely decorative <canvas> hidden from assistive technology. */
+export function decorativeCanvas(attrs: Attrs = {}): HTMLCanvasElement {
+  return h("canvas", { ...attrs, "aria-hidden": "true" });
+}
+
 /** Card dot used in every "who" row. */
 export function dot(color: string, size = 7): HTMLElement {
   return h("i", {

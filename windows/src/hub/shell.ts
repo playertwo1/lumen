@@ -9,7 +9,7 @@ import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, dictationModel, flowKeyId } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
-import { icon, keyLabel } from "./ui";
+import { decorativeCanvas, icon, keyLabel } from "./ui";
 import { searchSettings, type SettingsSearchHit } from "./search";
 import { ActionCardsBridge } from "../core/action-cards";
 
@@ -321,7 +321,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   // ── The sidebar ──
   const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
-  const logo = h("canvas", {});
+  const logo = decorativeCanvas();
   side.append(h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })));
   liveMochi(logo as HTMLCanvasElement);
 
