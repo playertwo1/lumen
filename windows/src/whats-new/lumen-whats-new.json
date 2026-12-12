@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "0.8.4",
+      "items": [
+        {
+          "icon": "terminal",
+          "title": { "pt-BR": "Delegar ao Antigravity" },
+          "detail": { "pt-BR": "Peça \"com o Antigravity\" e o Lumen abre o agy no projeto, depois do seu clique." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Margem das contas agy" },
+          "detail": { "pt-BR": "O cartão mostra qual das suas contas agy tem mais cota, pelo OpenUsage." }
+        }
+      ]
+    },
+    {
       "version": "0.8.3",
       "items": [
         {

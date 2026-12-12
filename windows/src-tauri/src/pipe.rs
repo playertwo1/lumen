@@ -285,8 +285,10 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
 
     note_session_window(&pipe, &payload, &event);
     crate::herdr::observe(&payload, &event);
-    crate::delegar_quadro::observe(&payload, &event);
     let hook_decision = crate::uso_agentes::note_agent_hook(&app, &payload, &event);
+    // Depois do controle de rodadas: a reentrega de um fim de turno do Antigravity não leva o cartão
+    // de delegação para Feito duas vezes (J11.7).
+    crate::delegar_quadro::observe(&payload, &event, hook_decision.duplicate_or_stale);
     if !hook_decision.duplicate_or_stale {
         // Counts for the weekly recap — never the command, path or prompt itself.
         crate::recap::observe(&app, &payload);
