@@ -295,8 +295,12 @@ export interface TentativaInstrucao {
   depoisMs: number;
 }
 export const ESPERAS_INSTRUCAO_MIN = [15, 30];
-/** Os fins do Rust que encerram o dia da checagem; os outros ("falhou", "sem_cerebro", "ocupado", sem resposta) tentam de novo. */
-const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set(["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota"]);
+/**
+ * Os fins do Rust que encerram o dia da checagem: o que não é falha temporária ("pausada", "sem_registro",
+ * "sem_cota"). Os outros tentam de novo: "falhou", "ocupado" e o sem resposta. "sem_cerebro" também tenta de
+ * novo, porque o cérebro pode ainda não ter carregado na primeira volta do dia.
+ */
+const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set(["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota", "pausada", "sem_registro"]);
 
 /** Depois de uma tentativa: `null` encerra o dia (marcar como rodada); senão, a próxima tentativa. */
 export function depoisDaTentativa(fim: string | null | undefined, anterior: TentativaInstrucao | undefined, now: Date): TentativaInstrucao | null {

@@ -78,3 +78,25 @@ test("uma fala pendente não é trocada: a próxima checagem espera ela sair", a
   assert.match(Falas.current.lines.join(" "), /Primeiro aviso/, "a pendente é a que sai");
   assert.doesNotMatch(Falas.current.lines.join(" "), /Segundo aviso/);
 });
+
+test("sem armazenamento, a tentativa que falhou vale nesta sessão: o mesmo disparo não chama o modelo de novo", async () => {
+  // Id próprio: a tentativa só da sessão não mexe nas instruções "a" e "b" dos outros testes.
+  State.settings.falaInstrucoes = [instrucao("c")];
+  const armazenamento = globalThis.localStorage;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => null, setItem: () => { throw new Error("cheio"); }, removeItem: () => {} },
+  });
+  try {
+    respostas.push({ fim: "falhou", texto: null }, { fim: "avisou", texto: "Na espera certa" });
+    await Falas.checkInstrucoes(host, NOW);
+    assert.equal(sent("falas_instrucao_rodar").length, 1);
+    await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 10));
+    assert.equal(sent("falas_instrucao_rodar").length, 1, "dentro dos 15 min da tentativa, nada de nova chamada");
+    await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 21));
+    assert.equal(sent("falas_instrucao_rodar").length, 2, "passada a espera, tenta de novo");
+    assert.match(Falas.current.lines.join(" "), /Na espera certa/);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: armazenamento });
+  }
+});

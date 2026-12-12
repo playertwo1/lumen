@@ -38,14 +38,19 @@ function ultimasInstrucoes(): Record<string, string> {
   }
 }
 
-/** As tentativas de hoje que esperam a vez (id → tentativa). */
+/** Tentativas que o armazenamento não aceitou: valem nesta sessão, para o mesmo disparo não chamar de novo. */
+const tentativasSemArmazenamento: Record<string, TentativaInstrucao> = {};
+
+/** As tentativas de hoje que esperam a vez (id → tentativa): as gravadas e as que só valem nesta sessão. */
 function tentativasInstrucoes(): Record<string, TentativaInstrucao> {
+  let gravadas: Record<string, TentativaInstrucao> = {};
   try {
     const raw = JSON.parse(localStorage.getItem(TENTATIVAS_KEY) ?? "{}");
-    return raw && typeof raw === "object" ? raw : {};
+    gravadas = raw && typeof raw === "object" ? raw : {};
   } catch {
-    return {};
+    // Sem armazenamento: só valem as desta sessão.
   }
+  return { ...gravadas, ...tentativasSemArmazenamento };
 }
 
 function guardarTentativa(id: string, t: TentativaInstrucao | null) {
@@ -54,8 +59,11 @@ function guardarTentativa(id: string, t: TentativaInstrucao | null) {
     if (t) todas[id] = t;
     else delete todas[id];
     localStorage.setItem(TENTATIVAS_KEY, JSON.stringify(todas));
+    delete tentativasSemArmazenamento[id];
   } catch {
-    // Sem armazenamento: a próxima volta tenta de novo, ainda dentro do teto do Rust.
+    // Sem armazenamento: a tentativa vale nesta sessão, como se estivesse gravada; o disparo não chama de novo.
+    if (t) tentativasSemArmazenamento[id] = t;
+    else delete tentativasSemArmazenamento[id];
   }
 }
 
