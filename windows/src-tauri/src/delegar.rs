@@ -1,7 +1,8 @@
 //! J11: a ferramenta `delegar_codigo`. Um pedido do chat do Lumen abre uma sessão do Claude Code, do
 //! Codex ou do Antigravity na pasta de um projeto, pelo mesmo `launch_session` da Nova sessão da ilha.
-//! O Antigravity só abre por pedido explícito (`agente: "antigravity"`), na conta com mais margem pelo
-//! OpenUsage (J11.8, `delegar_contas.rs`); o `auto` escolhe só entre Claude Code e Codex.
+//! O Antigravity só abre por pedido explícito (`agente: "antigravity"`), na conta logada no agy; o cartão
+//! mostra a margem de cada conta pelo OpenUsage (J11.8, `delegar_contas.rs`). O `auto` escolhe só entre
+//! Claude Code e Codex.
 //!
 //! O que fica de fora de propósito:
 //! - O texto do pedido nunca passa por shell: vai como argumento do processo (`launch.rs`).
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use crate::delegar_contas::{self, Consulta, Decisao};
+use crate::delegar_contas::{self, Consulta};
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mochi::registry::{
     Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
@@ -279,8 +280,6 @@ pub struct Entradas {
     pub codex: Cota,
     /// J11.8: a leitura do OpenUsage das contas agy (só quando o pedido é do Antigravity).
     pub contas: Option<Consulta>,
-    /// J11.8: a pasta de cada conta no T3 (em produção, `delegar_contas::pasta_da_conta`).
-    pub pasta_de: fn(&str) -> PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,10 +289,9 @@ pub struct Plano {
     pub pedido: String,
     pub pref: Preferencia,
     pub escolha: Escolha,
-    /// J11.8: só com o Antigravity: a conta que o cartão mostra (a padrão quando não há conta com margem).
-    pub agy: Option<Decisao>,
-    /// O que o dono nomeou (`conta`) e o modelo da sugestão: entram na chave do cartão.
-    pub conta_pedida: Option<String>,
+    /// J11.8: só com o Antigravity: o trecho do cartão com a margem das contas agy.
+    pub agy: Option<String>,
+    /// O modelo da consulta de cota: entra na chave do cartão.
     pub modelo: Option<String>,
 }
 
@@ -306,24 +304,26 @@ fn opcional(args: &Value, campo: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// `conta` e `modelo` só valem com o Antigravity (J11.8). Sem eles, o modelo é o da sugestão padrão.
-fn campos_agy(args: &Value, pref: Preferencia) -> Result<(Option<String>, Option<String>), ToolError> {
-    let conta = opcional(args, "conta");
+/// `modelo` só vale com o Antigravity e é o da consulta de cota (padrão: o da sugestão). `conta` não
+/// existe: o agy abre na conta logada, então um pedido de outra conta é recusado para o chat não
+/// prometer o que não faz (J11.8, corrigido em 2026-12-11).
+fn modelo_agy(args: &Value, pref: Preferencia) -> Result<Option<String>, ToolError> {
+    if opcional(args, "conta").is_some() {
+        return Err(ToolError::InvalidInput(
+            "o agy abre na conta logada no computador; o pedido não escolhe conta. Para trocar de conta, use `agy login`".into(),
+        ));
+    }
     let modelo = opcional(args, "modelo");
     if pref != Preferencia::Agente(LaunchAgent::Antigravity) {
-        if conta.is_some() || modelo.is_some() {
-            return Err(ToolError::InvalidInput("conta e modelo só valem com agente antigravity".into()));
+        if modelo.is_some() {
+            return Err(ToolError::InvalidInput("modelo só vale com agente antigravity".into()));
         }
-        return Ok((None, None));
-    }
-    if conta.as_deref().is_some_and(|c| !delegar_contas::alias_valido(c)) {
-        return Err(ToolError::InvalidInput("conta inválida; use o nome da conta agy, como agy-tayne".into()));
+        return Ok(None);
     }
     if modelo.as_deref().is_some_and(|m| !delegar_contas::modelo_valido(m)) {
         return Err(ToolError::InvalidInput("modelo inválido".into()));
     }
-    let modelo = modelo.unwrap_or_else(|| delegar_contas::MODELO_PADRAO.to_string());
-    Ok((conta, Some(modelo)))
+    Ok(Some(modelo.unwrap_or_else(|| delegar_contas::MODELO_PADRAO.to_string())))
 }
 
 pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
@@ -331,10 +331,9 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let pedido = validar_pedido(texto(args, "pedido"))?;
     let pref = Preferencia::de(args)?;
     let escolha = escolher(pref, &e.disponiveis, e.claude, e.codex)?;
-    let (conta_pedida, modelo) = campos_agy(args, pref)?;
+    let modelo = modelo_agy(args, pref)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
-        let consulta = e.contas.clone().unwrap_or(Consulta::Indisponivel("nao_consultada"));
-        delegar_contas::decidir(&consulta, conta_pedida.as_deref(), &e.pasta_de)
+        e.contas.as_ref().map_or_else(|| delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")), delegar_contas::cartao)
     });
     Ok(Plano {
         projeto: nome_da_pasta(&pasta).to_string(),
@@ -343,7 +342,6 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
         pref,
         escolha,
         agy,
-        conta_pedida,
         modelo,
     })
 }
@@ -360,7 +358,8 @@ fn rotulo(a: LaunchAgent) -> &'static str {
 pub fn resumo(p: &Plano) -> String {
     let pedido = p.pedido.replace("\r\n", " / ").replace(['\n', '\r'], " / ");
     let quem = if let Some(d) = p.agy.as_ref().filter(|_| p.escolha.agente == LaunchAgent::Antigravity) {
-        format!("Antigravity · {}", d.texto)
+        // O ponto final do trecho some aqui: o cartão continua com "no projeto ...".
+        format!("Antigravity · {}", d.trim_end_matches('.'))
     } else if p.pref == Preferencia::Auto {
         format!("{} ({})", rotulo(p.escolha.agente), p.escolha.motivo)
     } else {
@@ -379,27 +378,20 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
 }
 
 /// Abre a sessão. `abrir` é o `launch_session` de verdade em produção e um registro nos testes.
-pub fn executar(
-    p: &Plano,
-    abrir: &dyn Fn(&str, &str, LaunchAgent, &[(String, String)]) -> LaunchResult,
-) -> Result<Value, ToolError> {
-    // J11.8: a conta escolhida leva o ambiente dela (GEMINI_HOME); a conta padrão não leva nada.
-    let env: &[(String, String)] = p.agy.as_ref().map(|d| d.env.as_slice()).unwrap_or(&[]);
-    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente, env);
+pub fn executar(p: &Plano, abrir: &dyn Fn(&str, &str, LaunchAgent) -> LaunchResult) -> Result<Value, ToolError> {
+    // O agy abre sempre na conta logada: a abertura é a normal, sem variável de conta (J11.8).
+    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente);
     if !r.ok {
         let motivo = r.error.map(mensagem_de_erro).unwrap_or("falha desconhecida");
         return Err(ToolError::ExecutionFailed(motivo.into()));
     }
-    let mut saida = json!({
+    let saida = json!({
         "ok": true,
         "agente": nome(p.escolha.agente),
         "projeto": p.projeto,
         "motivo": p.escolha.motivo,
         "aviso": "A sessão abriu num terminal. O que o CLI pedir continua pedindo ali, na ilha ou no celular.",
     });
-    if let Some(conta) = p.agy.as_ref().and_then(|d| d.alias.clone()) {
-        saida["conta"] = json!(conta);
-    }
     Ok(saida)
 }
 
@@ -411,17 +403,11 @@ fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
     }
 }
 
-/// J11.6 do registro: só a ferramenta, o agente, a conta (alias, J11.8) e o resultado; nunca o pedido
-/// nem a pasta.
+/// J11.6 do registro: só a ferramenta, o agente e o resultado; nunca o pedido nem a pasta. A conta não
+/// entra: o agy abre na conta logada, e o Lumen não sabe qual é.
 fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
     match res {
-        Ok(v) => {
-            let agente = v.get("agente").and_then(Value::as_str).unwrap_or("?");
-            match v.get("conta").and_then(Value::as_str) {
-                Some(conta) => format!("delegar código: sessão aberta com {agente}, conta {conta}"),
-                None => format!("delegar código: sessão aberta com {agente}"),
-            }
-        }
+        Ok(v) => format!("delegar código: sessão aberta com {}", v.get("agente").and_then(Value::as_str).unwrap_or("?")),
         Err(_) => "delegar código: falhou".into(),
     }
 }
@@ -457,23 +443,23 @@ pub fn cotas_atuais() -> (Cota, Cota) {
     cotas()
 }
 
-/// As entradas do planejamento. Só um pedido do Antigravity consulta o OpenUsage (J11.8); os outros
-/// agentes seguem sem leitura nova.
-fn entradas_para(args: &Value) -> Entradas {
+/// As entradas do planejamento. Só um pedido do Antigravity consulta o OpenUsage (J11.8), e só quando
+/// `consultar` é verdadeiro; os outros agentes seguem sem leitura nova.
+fn entradas_para(args: &Value, consultar: bool) -> Entradas {
     let (claude, codex) = cotas();
     let disponiveis = launch::launch_agents()
         .into_iter()
         .filter(|s| s.available && matches!(s.agent, LaunchAgent::Claude | LaunchAgent::Codex | LaunchAgent::Antigravity))
         .map(|s| s.agent)
         .collect();
-    let contas = (texto(args, "agente") == "antigravity").then(|| {
+    let contas = (consultar && texto(args, "agente") == "antigravity").then(|| {
         // Um modelo inválido é recusado em `planejar`; aqui só não se usa para consultar.
         let modelo = opcional(args, "modelo")
             .filter(|m| delegar_contas::modelo_valido(m))
             .unwrap_or_else(|| delegar_contas::MODELO_PADRAO.to_string());
         delegar_contas::consultar(&modelo)
     });
-    Entradas { projetos: projetos(), disponiveis, claude, codex, contas, pasta_de: delegar_contas::pasta_da_conta }
+    Entradas { projetos: projetos(), disponiveis, claude, codex, contas }
 }
 
 /// A escolha que o cartão mostrou, para a execução abrir o mesmo agente mesmo que a cota mude no
@@ -481,39 +467,35 @@ fn entradas_para(args: &Value) -> Entradas {
 struct Mostrada {
     chave: String,
     agente: LaunchAgent,
-    agy: Option<Decisao>,
+    agy: Option<String>,
     quando: Instant,
 }
 
 static MOSTRADA: Mutex<Option<Mostrada>> = Mutex::new(None);
 
 fn chave(p: &Plano) -> String {
-    // A conta pedida e o modelo entram na chave: outra conta nunca herda a escolha mostrada (J11.8).
-    format!(
-        "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
-        p.pasta,
-        p.pedido,
-        p.pref.chave(),
-        p.conta_pedida.as_deref().unwrap_or(""),
-        p.modelo.as_deref().unwrap_or(""),
-    )
+    // O modelo entra na chave: outro modelo consulta outra cota e não herda a escolha mostrada (J11.8).
+    format!("{}\u{0}{}\u{0}{}\u{0}{}", p.pasta, p.pedido, p.pref.chave(), p.modelo.as_deref().unwrap_or(""))
 }
 
-/// Troca o agente do plano pelo que o cartão mostrou, se a chave bate e ainda vale.
+/// A escolha mostrada vale para este plano: a chave bate e ainda não passou o prazo.
+fn mostrada_vale(p: &Plano, mostrada: Option<&Mostrada>, agora: Instant) -> bool {
+    mostrada.is_some_and(|m| m.chave == chave(p) && agora.duration_since(m.quando) < VALIDADE_ESCOLHA)
+}
+
+/// Troca o agente e o trecho do cartão do plano pelo que foi mostrado, se a escolha ainda vale.
 fn aplicar_mostrada(mut p: Plano, mostrada: Option<&Mostrada>, agora: Instant) -> Plano {
-    if let Some(m) = mostrada {
-        if m.chave == chave(&p) && agora.duration_since(m.quando) < VALIDADE_ESCOLHA {
-            p.escolha.agente = m.agente;
-            if let Some(d) = &m.agy {
-                p.agy = Some(d.clone());
-            }
+    if let Some(m) = mostrada.filter(|m| mostrada_vale(&p, Some(m), agora)) {
+        p.escolha.agente = m.agente;
+        if let Some(t) = &m.agy {
+            p.agy = Some(t.clone());
         }
     }
     p
 }
 
 fn dry_run(args: &Value) -> Result<String, ToolError> {
-    let plano = planejar(args, &entradas_para(args))?;
+    let plano = planejar(args, &entradas_para(args, true))?;
     *MOSTRADA.lock().unwrap_or_else(PoisonError::into_inner) = Some(Mostrada {
         chave: chave(&plano),
         agente: plano.escolha.agente,
@@ -523,32 +505,26 @@ fn dry_run(args: &Value) -> Result<String, ToolError> {
     Ok(resumo(&plano))
 }
 
-/// A pasta da conta escolhida ainda existe na execução: o cartão pode ter sido mostrado antes, e uma
-/// pasta sumida não vira um `agy` numa conta nova em silêncio.
-fn conta_ainda_pronta(p: &Plano) -> bool {
-    match p.agy.as_ref().filter(|d| d.alias.is_some()) {
-        None => true,
-        Some(d) => d
-            .env
-            .iter()
-            .find(|(k, _)| k == "GEMINI_HOME")
-            .is_some_and(|(_, v)| delegar_contas::pasta_pronta(Path::new(v))),
+/// O plano da execução. Se o cartão mostrado ainda vale para este pedido, reaproveita a margem dele e
+/// não consulta o roteador de novo (J11.8: uma consulta por cartão). Senão, consulta.
+fn plano_da_execucao(args: &Value) -> Result<Plano, ToolError> {
+    let agora = Instant::now();
+    let sem_consulta = planejar(args, &entradas_para(args, false))?;
+    {
+        let m = MOSTRADA.lock().unwrap_or_else(PoisonError::into_inner);
+        if mostrada_vale(&sem_consulta, m.as_ref(), agora) {
+            return Ok(aplicar_mostrada(sem_consulta, m.as_ref(), agora));
+        }
     }
+    planejar(args, &entradas_para(args, true))
 }
 
 fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     Box::pin(async move {
         tokio::task::spawn_blocking(move || {
-            let plano = planejar(&args, &entradas_para(&args))?;
-            let plano = {
-                let m = MOSTRADA.lock().unwrap_or_else(PoisonError::into_inner);
-                aplicar_mostrada(plano, m.as_ref(), Instant::now())
-            };
-            if !conta_ainda_pronta(&plano) {
-                return Err(ToolError::ExecutionFailed("a pasta da conta agy não existe mais; peça de novo".into()));
-            }
-            let saida = executar(&plano, &|pasta, pedido, agente, env| {
-                launch::launch_session_com_ambiente(pasta.to_string(), pedido.to_string(), agente, env)
+            let plano = plano_da_execucao(&args)?;
+            let saida = executar(&plano, &|pasta, pedido, agente| {
+                launch::launch_session(pasta.to_string(), pedido.to_string(), agente)
             })?;
             // J11.4: a sessão aberta vira um cartão "Em andamento" no kanban (agente e projeto, nunca o pedido).
             crate::delegar_quadro::abrir(nome(plano.escolha.agente), &plano.projeto, &plano.pasta);
@@ -570,14 +546,13 @@ fn disponivel(ctx: &ToolContext) -> Availability {
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
-        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). Com antigravity, 'conta' (agy-fael, agy-shiny ou agy-tayne) abre essa conta; sem ela, abre a de mais margem pelo OpenUsage, sempre com o clique do dono. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
+        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). Com antigravity, o agy abre na conta logada no computador (não dá para escolher outra conta aqui); o cartão mostra a margem das contas agy pelo OpenUsage. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
         input_schema: json!({
             "type": "object",
             "properties": {
                 "projeto": {"type": "string", "minLength": 1, "maxLength": 260},
                 "pedido": {"type": "string", "minLength": 1, "maxLength": MAX_PEDIDO},
                 "agente": {"type": "string", "enum": ["auto", "claude", "codex", "antigravity"]},
-                "conta": {"type": "string", "minLength": 1, "maxLength": 32},
                 "modelo": {"type": "string", "minLength": 1, "maxLength": 64}
             },
             "required": ["projeto", "pedido"],
@@ -613,7 +588,6 @@ mod tests {
             claude,
             codex,
             contas: None,
-            pasta_de: pasta_sem_conta,
         }
     }
 
@@ -772,7 +746,7 @@ mod tests {
     fn projeto_fora_da_lista_ou_pedido_ruim_nao_chegam_a_abrir_nada() {
         let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
         let abertos: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let abrir = |pasta: &str, _: &str, _: LaunchAgent, _: &[(String, String)]| {
+        let abrir = |pasta: &str, _: &str, _: LaunchAgent| {
             abertos.borrow_mut().push(pasta.to_string());
             LaunchResult { ok: true, error: None }
         };
@@ -798,7 +772,7 @@ mod tests {
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
         let p = planejar(&json!({"projeto": "site", "pedido": hostil}), &e).unwrap();
         let visto: RefCell<Option<(String, String, LaunchAgent)>> = RefCell::new(None);
-        let r = executar(&p, &|pasta, pedido, agente, _| {
+        let r = executar(&p, &|pasta, pedido, agente| {
             *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente));
             LaunchResult { ok: true, error: None }
         })
@@ -814,7 +788,7 @@ mod tests {
         let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
         let p = planejar(&json!({"projeto": "site", "pedido": "oi"}), &e).unwrap();
         for erro in [LaunchError::InvalidFolder, LaunchError::InvalidPrompt, LaunchError::AgentUnavailable, LaunchError::TerminalStartFailed] {
-            let r = executar(&p, &|_, _, _, _| LaunchResult { ok: false, error: Some(erro) });
+            let r = executar(&p, &|_, _, _| LaunchResult { ok: false, error: Some(erro) });
             assert!(matches!(r, Err(ToolError::ExecutionFailed(_))));
         }
         assert!(verificar(&json!({}), &json!({"ok": false})).is_err());
@@ -886,9 +860,9 @@ mod tests {
         assert_eq!(p.escolha.agente, LaunchAgent::Antigravity);
         let r = resumo(&p);
         assert!(r.contains("Antigravity") && r.contains("\"site\"") && r.contains("corrige o login"), "{r}");
-        assert!(r.contains("Antigravity · conta padrão") && !r.contains("C:\\"), "{r}");
+        assert!(r.contains("Antigravity · abre na conta logada no agy") && !r.contains("C:\\"), "{r}");
         let visto: RefCell<Vec<(String, LaunchAgent)>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|pasta, _, agente, _| {
+        let saida = executar(&p, &|pasta, _, agente| {
             visto.borrow_mut().push((pasta.into(), agente));
             LaunchResult { ok: true, error: None }
         })
@@ -905,7 +879,7 @@ mod tests {
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
         let p = planejar(&json!({"projeto": "site", "pedido": hostil, "agente": "antigravity"}), &e).unwrap();
         let visto: RefCell<Option<String>> = RefCell::new(None);
-        executar(&p, &|_, pedido, _, _| {
+        executar(&p, &|_, pedido, _| {
             *visto.borrow_mut() = Some(pedido.to_string());
             LaunchResult { ok: true, error: None }
         })
@@ -919,10 +893,8 @@ mod tests {
         assert!(planejar(&json!({"projeto": "financeiro", "pedido": "oi", "agente": "antigravity"}), &e).is_err());
     }
 
-    // ── J11.8: a conta do Antigravity pela cota do OpenUsage ──
+    // ── J11.8: o cartão do Antigravity mostra a margem das contas; o agy abre na conta logada ──
 
-    const SHINY: &str = "antigravity_agyshiny";
-    const TAYNE: &str = "antigravity_agytayne";
     const COM_RECOMENDACAO: &str = r#"{
         "recommendation": {"alias":"agy-shiny","providerInstanceId":"antigravity_agyshiny","reason":"40% livre na semana"},
         "alternatives": [],
@@ -938,171 +910,98 @@ mod tests {
         delegar_contas::ler_sugestao(&delegar_contas::Saida { codigo: Some(0), stdout: json.as_bytes().to_vec() })
     }
 
-    /// Nenhuma conta com a pasta do T3 pronta (a conta cai na padrão, com o aviso).
-    fn pasta_sem_conta(_id: &str) -> PathBuf {
-        PathBuf::from("lumen-sem-conta-agy-nao-existe")
-    }
-
-    fn raiz_contas() -> PathBuf {
-        std::env::temp_dir().join(format!("lumen-delegar-tests-{}", std::process::id()))
-    }
-
-    /// As pastas das contas de faz de conta, com o `antigravity-cli` que as deixa prontas.
-    fn pasta_com_cli(id: &str) -> PathBuf {
-        raiz_contas().join(delegar_contas::sha256_hex(id))
-    }
-
-    /// Uma raiz só deste teste (os outros não a tocam, então rodam em paralelo sem se atrapalhar).
-    fn pasta_com_cli_do_teste_de_escolha(id: &str) -> PathBuf {
-        std::env::temp_dir()
-            .join(format!("lumen-delegar-tests-escolha-{}", std::process::id()))
-            .join(delegar_contas::sha256_hex(id))
-    }
-
-    fn entradas_agy(contas: Option<Consulta>, pasta_de: fn(&str) -> PathBuf) -> Entradas {
+    fn entradas_agy(contas: Option<Consulta>) -> Entradas {
         Entradas {
             projetos: vec!["C:\\sint\\site".into(), "C:\\sint\\api".into()],
             disponiveis: tres(),
             claude: Cota::default(),
             codex: Cota::default(),
             contas,
-            pasta_de,
         }
     }
 
+    fn pedido_agy(extra: Value) -> Value {
+        let mut args = json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    }
+
     #[test]
-    fn conta_e_modelo_so_valem_com_o_antigravity_e_seguem_o_formato() {
-        let e = entradas_agy(None, pasta_sem_conta);
+    fn modelo_so_vale_com_o_antigravity_e_conta_e_recusada_em_todos_os_agentes() {
+        let e = entradas_agy(None);
         for args in [
-            json!({"projeto": "site", "pedido": "oi", "conta": "agy-shiny"}),
             json!({"projeto": "site", "pedido": "oi", "modelo": "gemini-3-flash"}),
-            json!({"projeto": "site", "pedido": "oi", "agente": "claude", "conta": "agy-shiny"}),
-        ] {
-            assert!(matches!(planejar(&args, &e), Err(ToolError::InvalidInput(_))), "{args}");
-        }
-        for args in [
-            json!({"projeto": "site", "pedido": "oi", "agente": "antigravity", "conta": "agy shiny"}),
-            json!({"projeto": "site", "pedido": "oi", "agente": "antigravity", "conta": "../agy"}),
+            json!({"projeto": "site", "pedido": "oi", "agente": "claude", "modelo": "gemini-3-flash"}),
             json!({"projeto": "site", "pedido": "oi", "agente": "antigravity", "modelo": "gemini 3"}),
+            json!({"projeto": "site", "pedido": "oi", "agente": "antigravity", "conta": "agy-tayne"}),
+            json!({"projeto": "site", "pedido": "oi", "agente": "claude", "conta": "agy-tayne"}),
         ] {
             assert!(matches!(planejar(&args, &e), Err(ToolError::InvalidInput(_))), "{args}");
         }
-        // O schema aceita os dois campos novos, opcionais, e nada além deles.
+        // O schema não tem mais `conta`; `modelo` segue opcional.
         let props = &tool().input_schema["properties"];
-        assert!(props.get("conta").is_some() && props.get("modelo").is_some());
+        assert!(props.get("conta").is_none());
+        assert!(props.get("modelo").is_some());
         assert_eq!(tool().input_schema["additionalProperties"], json!(false));
     }
 
     #[test]
-    fn os_cartoes_do_antigravity_nas_situacoes_do_roteador_e_a_abertura_com_a_conta() {
-        let raiz = raiz_contas();
-        let _ = std::fs::remove_dir_all(&raiz);
-        for id in [SHINY, TAYNE] {
-            std::fs::create_dir_all(pasta_com_cli(id).join("antigravity-cli")).unwrap();
-        }
-        let pedido = |extra: Value| {
-            let mut args = json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"});
-            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            args
-        };
+    fn modelo_padrao_so_vai_a_consulta_de_cota() {
+        let p = planejar(&pedido_agy(json!({})), &entradas_agy(None)).unwrap();
+        assert_eq!(p.modelo.as_deref(), Some(delegar_contas::MODELO_PADRAO));
+        assert!(!p.agy.as_deref().unwrap_or("").contains(delegar_contas::MODELO_PADRAO));
+    }
 
-        // 1) Com recomendação e pasta pronta: o cartão mostra a conta e a margem.
-        let e = entradas_agy(Some(consulta(COM_RECOMENDACAO)), pasta_com_cli);
-        let p = planejar(&pedido(json!({})), &e).unwrap();
-        let r = resumo(&p);
-        assert!(r.contains("Antigravity · conta agy-shiny (mais margem: 40% livre na semana)"), "{r}");
-        assert!(!r.contains("C:\\"), "{r}");
-
-        // 2) Conta nomeada vence a cota, mesmo sem margem: abre agy-tayne e o registro guarda o alias.
-        let p = planejar(&pedido(json!({"conta": "agy-tayne"})), &e).unwrap();
-        assert!(resumo(&p).contains("conta agy-tayne (pedida; sem margem: semana 98% usada)"));
-        let visto: RefCell<Vec<Vec<(String, String)>>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|_, _, _, env| {
-            visto.borrow_mut().push(env.to_vec());
-            LaunchResult { ok: true, error: None }
-        })
-        .unwrap();
-        assert_eq!(saida["conta"], "agy-tayne");
-        assert!(verificar(&json!({}), &saida).is_ok());
-        assert_eq!(
-            audit(&json!({}), &Ok(saida.clone())),
-            "delegar código: sessão aberta com antigravity, conta agy-tayne"
+    #[test]
+    fn os_cartoes_do_antigravity_nas_situacoes_do_roteador_dizem_a_verdade() {
+        // 1) Com recomendação: a margem das contas, e a frase que manda para o T3 ou o `agy login`.
+        let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap());
+        assert!(
+            r.contains("Antigravity · abre na conta logada no agy. Margem pela cota do OpenUsage: agy-shiny (mais margem: 40% livre na semana); agy-tayne (sem margem: semana 98% usada). Para usar a agy-shiny, delegue pelo T3 ou troque a conta com `agy login` no projeto \"site\""),
+            "{r}"
         );
-        let env = visto.borrow()[0].clone();
-        assert!(env.contains(&("GEMINI_HOME".into(), pasta_com_cli(TAYNE).to_string_lossy().into_owned())), "{env:?}");
-        assert!(env.contains(&("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into())));
+        assert!(!r.contains("C:\\") && !r.contains("conta agy-shiny"), "{r}");
 
-        // 3) Sem recomendação: o cartão lista as contas e a conta padrão abre, sem ambiente extra.
-        let e = entradas_agy(Some(consulta(SEM_MARGEM)), pasta_com_cli);
-        let p = planejar(&pedido(json!({})), &e).unwrap();
-        assert!(resumo(&p).contains("Antigravity · conta padrão (nenhuma conta agy com margem: agy-fael: semana 0%)"));
-        let visto: RefCell<Vec<Vec<(String, String)>>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|_, _, _, env| {
-            visto.borrow_mut().push(env.to_vec());
+        // 2) Sem recomendação: a lista das contas sem margem.
+        let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(SEM_MARGEM)))).unwrap());
+        assert!(r.contains("Antigravity · abre na conta logada no agy. Nenhuma conta agy com margem: agy-fael: semana 0% no projeto"), "{r}");
+
+        // 3) Roteador desligado, ausente ou sem leitura: a cota não foi lida.
+        for indisponivel in [Some(Consulta::Indisponivel("router_off")), Some(Consulta::Indisponivel("ausente")), None] {
+            let r = resumo(&planejar(&pedido_agy(json!({})), &entradas_agy(indisponivel)).unwrap());
+            assert!(r.contains("Antigravity · abre na conta logada no agy. Cota das contas agy indisponível no projeto"), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_execucao_abre_o_agy_normal_sem_variavel_de_conta() {
+        let p = planejar(&pedido_agy(json!({})), &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap();
+        let visto: RefCell<Vec<(String, String, LaunchAgent)>> = RefCell::new(Vec::new());
+        let saida = executar(&p, &|pasta, pedido, agente| {
+            visto.borrow_mut().push((pasta.into(), pedido.into(), agente));
             LaunchResult { ok: true, error: None }
         })
         .unwrap();
-        assert!(visto.borrow()[0].is_empty());
+        // A abertura recebe só a pasta, o pedido e o agente: não há como passar GEMINI_HOME nem HOME.
+        assert_eq!(*visto.borrow(), [("C:\\sint\\site".to_string(), "corrige o login".to_string(), LaunchAgent::Antigravity)]);
         assert!(saida.get("conta").is_none());
         assert_eq!(audit(&json!({}), &Ok(saida)), "delegar código: sessão aberta com antigravity");
-
-        // 4) Roteador desligado ou ausente: a conta padrão, com o aviso no cartão.
-        for indisponivel in [Consulta::Indisponivel("router_off"), Consulta::Indisponivel("ausente")] {
-            let e = entradas_agy(Some(indisponivel), pasta_com_cli);
-            let r = resumo(&planejar(&pedido(json!({})), &e).unwrap());
-            assert!(r.contains("Antigravity · conta padrão (cota das contas agy indisponível)"), "{r}");
-        }
-        // Sem leitura nenhuma (a consulta nem foi feita) também cai na padrão.
-        let e = entradas_agy(None, pasta_com_cli);
-        assert!(resumo(&planejar(&pedido(json!({})), &e).unwrap()).contains("cota das contas agy indisponível"));
-
-        let _ = std::fs::remove_dir_all(&raiz);
     }
 
     #[test]
-    fn a_escolha_mostrada_leva_a_conta_mas_outra_conta_pedida_nao_herda() {
-        let raiz = std::env::temp_dir().join(format!("lumen-delegar-tests-escolha-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
-        std::fs::create_dir_all(pasta_com_cli_do_teste_de_escolha(SHINY).join("antigravity-cli")).unwrap();
-        let args = json!({"projeto": "site", "pedido": "corrige", "agente": "antigravity"});
-        // O cartão mostrou a conta padrão (a pasta do T3 não estava pronta).
-        let mostrado = planejar(&args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)), pasta_sem_conta)).unwrap();
-        assert_eq!(mostrado.agy.as_ref().unwrap().alias, None);
+    fn o_cartao_mostrado_vale_so_para_o_mesmo_pedido_e_enquanto_for_novo() {
+        let args = pedido_agy(json!({}));
+        let mostrado = planejar(&args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)))).unwrap();
         let m = Mostrada { chave: chave(&mostrado), agente: mostrado.escolha.agente, agy: mostrado.agy.clone(), quando: Instant::now() };
-        // Agora a conta está pronta e a recomendação mudou: a execução segue o cartão.
-        let agora = planejar(&args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)), pasta_com_cli_do_teste_de_escolha)).unwrap();
-        assert_eq!(agora.agy.as_ref().unwrap().alias.as_deref(), Some("agy-shiny"));
-        assert_eq!(aplicar_mostrada(agora.clone(), Some(&m), Instant::now()).agy.unwrap().alias, None);
-        // Com outra conta pedida, a chave muda e a escolha mostrada não vale.
-        let outra_args = json!({"projeto": "site", "pedido": "corrige", "agente": "antigravity", "conta": "agy-tayne"});
-        let outra = planejar(&outra_args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)), pasta_sem_conta)).unwrap();
-        assert_ne!(chave(&outra), chave(&mostrado));
-        assert_eq!(aplicar_mostrada(outra.clone(), Some(&m), Instant::now()).agy, outra.agy);
-        let _ = std::fs::remove_dir_all(&raiz);
-    }
-
-    /// Raiz exclusiva deste teste (a pasta some no meio dele, então não pode ser compartilhada).
-    fn pasta_do_teste_de_pasta_sumida(id: &str) -> PathBuf {
-        std::env::temp_dir()
-            .join(format!("lumen-delegar-tests-sumida-{}", std::process::id()))
-            .join(delegar_contas::sha256_hex(id))
-    }
-
-    #[test]
-    fn a_conta_escolhida_precisa_ter_a_pasta_na_hora_de_abrir() {
-        let raiz = std::env::temp_dir().join(format!("lumen-delegar-tests-sumida-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
-        let args = json!({"projeto": "site", "pedido": "oi", "agente": "antigravity"});
-        // Conta com pasta pronta: abre.
-        std::fs::create_dir_all(pasta_do_teste_de_pasta_sumida(SHINY).join("antigravity-cli")).unwrap();
-        let com = planejar(&args, &entradas_agy(Some(consulta(COM_RECOMENDACAO)), pasta_do_teste_de_pasta_sumida)).unwrap();
-        assert_eq!(com.agy.as_ref().unwrap().alias.as_deref(), Some("agy-shiny"));
-        assert!(conta_ainda_pronta(&com));
-        // A pasta some depois do cartão: não abre (não vira um agy numa conta nova).
-        std::fs::remove_dir_all(&raiz).unwrap();
-        assert!(!conta_ainda_pronta(&com));
-        // Conta padrão não depende de pasta nenhuma.
-        let padrao = planejar(&args, &entradas_agy(Some(consulta(SEM_MARGEM)), pasta_sem_conta)).unwrap();
-        assert!(conta_ainda_pronta(&padrao));
+        // A execução reaproveita o cartão: o plano sem consulta recebe o mesmo trecho.
+        let sem_consulta = planejar(&args, &entradas_agy(None)).unwrap();
+        assert!(mostrada_vale(&sem_consulta, Some(&m), Instant::now()));
+        assert_eq!(aplicar_mostrada(sem_consulta, Some(&m), Instant::now()).agy, mostrado.agy);
+        // Outro modelo consulta outra cota: não herda.
+        let outro = planejar(&pedido_agy(json!({"modelo": "gemini-4-neon"})), &entradas_agy(None)).unwrap();
+        assert!(!mostrada_vale(&outro, Some(&m), Instant::now()));
+        // Cartão antigo demais não vale.
+        let depois = Instant::now() + VALIDADE_ESCOLHA + Duration::from_secs(1);
+        assert!(!mostrada_vale(&planejar(&args, &entradas_agy(None)).unwrap(), Some(&m), depois));
     }
 }

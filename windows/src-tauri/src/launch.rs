@@ -325,12 +325,6 @@ pub fn drop_text(paths: &[String], windows: bool) -> String {
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
-    comando(spawn, new_console).spawn().map(|_| ())
-}
-
-/// O processo que `start` abre, montado sem shell: o programa, os argumentos, a pasta e o ambiente do
-/// `spawn` (J11.8: `GEMINI_HOME` da conta do Antigravity chega aqui, sobre o ambiente herdado).
-fn comando(spawn: &Spawn, new_console: bool) -> Command {
     let mut cmd = Command::new(&spawn.program);
     cmd.args(&spawn.args).current_dir(&spawn.dir);
     #[cfg(windows)]
@@ -354,17 +348,11 @@ fn comando(spawn: &Spawn, new_console: bool) -> Command {
     for (k, v) in &spawn.env {
         cmd.env(k, v);
     }
-    cmd
-}
-
-/// Acrescenta variáveis ao ambiente do CLI (J11.8: a pasta da conta do Antigravity).
-pub(crate) fn com_ambiente(mut spawn: Spawn, env: &[(String, String)]) -> Spawn {
-    spawn.env.extend(env.iter().cloned());
-    spawn
+    cmd.spawn().map(|_| ())
 }
 
 #[cfg(target_os = "linux")]
-fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent, env: &[(String, String)]) -> Result<String, LaunchError> {
+fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_absolute()).unwrap_or_else(|| "/bin/bash".into());
     let env_terminal = std::env::var("TERMINAL").ok();
@@ -376,7 +364,7 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent, env: &[(String, S
         }) else {
             continue;
         };
-        let spawn = com_ambiente(linux_agent_spawn(&path.to_string_lossy(), &shell, folder, prompt, agent, &program), env);
+        let spawn = linux_agent_spawn(&path.to_string_lossy(), &shell, folder, prompt, agent, &program);
         match start(&spawn, false) {
             Ok(()) => return Ok(candidate),
             Err(err) => crate::log::line(format!("launch: {candidate} didn't start: {err}")),
@@ -386,9 +374,9 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent, env: &[(String, S
 }
 
 #[cfg(windows)]
-fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent, env: &[(String, String)]) -> Result<String, LaunchError> {
+fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
-    let spawn = com_ambiente(windows_agent_spawn(folder, agent, &program, prompt), env);
+    let spawn = windows_agent_spawn(folder, agent, &program, prompt);
     start(&spawn, true).map(|_| "console".into()).map_err(|err| {
         crate::log::line(format!("launch: couldn't start {}: {err}", agent.label()));
         LaunchError::TerminalStartFailed
@@ -398,12 +386,6 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent, env: &[(String, S
 /// Opens the user's terminal in `folder` with the selected agent and prompt.
 #[tauri::command]
 pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> LaunchResult {
-    launch_session_com_ambiente(folder, prompt, agent, &[])
-}
-
-/// Como `launch_session`, com variáveis de ambiente extras para o CLI (J11.8: `GEMINI_HOME` da conta
-/// do Antigravity escolhida). Sem variáveis, é a mesma abertura.
-pub fn launch_session_com_ambiente(folder: String, prompt: String, agent: LaunchAgent, env: &[(String, String)]) -> LaunchResult {
     if !valid_folder(&folder) {
         crate::log::line(format!("launch: {} is not an existing folder", session_window::folder_name(&folder)));
         return LaunchResult { ok: false, error: Some(LaunchError::InvalidFolder) };
@@ -412,7 +394,7 @@ pub fn launch_session_com_ambiente(folder: String, prompt: String, agent: Launch
         return LaunchResult { ok: false, error: Some(LaunchError::InvalidPrompt) };
     }
     let name = session_window::folder_name(&folder).to_string();
-    match launch_here(&folder, &prompt, agent, env) {
+    match launch_here(&folder, &prompt, agent) {
         Ok(terminal) => {
             crate::log::line(format!("launch: {} in {name} with {terminal}", agent.label()));
             LaunchResult { ok: true, error: None }
@@ -572,30 +554,6 @@ segunda linha 你好";
     fn codex_resume_uses_only_a_validated_session_id_as_a_literal_argument() {
         assert_eq!(resume_codex_args("synthetic-session-1"), s(&["resume", "synthetic-session-1"]));
         assert!(!open_codex_session("--help".into()));
-    }
-
-    /// J11.8: a conta do Antigravity leva `GEMINI_HOME` e o armazenamento em arquivo até o `Command`,
-    /// sem shell e sem mexer no pedido; a abertura sem conta não leva ambiente extra.
-    #[test]
-    fn a_conta_do_antigravity_leva_o_ambiente_ate_o_command_sem_shell() {
-        use std::ffi::OsStr;
-        let program = LaunchProgram { executable: PathBuf::from("C:\\sint\\agy.exe"), prefix_args: Vec::new() };
-        let pedido = "corrige o login; & $(whoami)";
-        let base = windows_agent_spawn("C:\\sint\\site", LaunchAgent::Antigravity, &program, pedido);
-        let env = [("GEMINI_HOME".to_string(), "C:\\conta".to_string()), ("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string())];
-        let cmd = comando(&com_ambiente(base.clone(), &env), true);
-        assert_eq!(cmd.get_program(), OsStr::new("C:\\sint\\agy.exe"), "o programa é o agy, nunca um shell");
-        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, ["-i".to_string(), pedido.to_string()]);
-        let envs: Vec<(String, Option<String>)> = cmd
-            .get_envs()
-            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
-            .collect();
-        assert!(envs.contains(&("GEMINI_HOME".to_string(), Some("C:\\conta".to_string()))));
-        assert!(envs.contains(&("AGY_ACP_FORCE_FILE_STORAGE".to_string(), Some("1".to_string()))));
-        // Sem conta, o comando sai como antes: nenhuma variável da conta.
-        let sem = comando(&base, true);
-        assert!(sem.get_envs().all(|(k, _)| k != OsStr::new("GEMINI_HOME")));
     }
 
     #[test]
@@ -770,5 +728,19 @@ segunda linha 你好";
             drop_text(&s(&[r"C:\Users\me\My Shots\a.png", r"D:\x.txt"]), true),
             r#""C:\Users\me\My Shots\a.png" D:\x.txt "#
         );
+    }
+
+    /// J11.8: o `agy` abre sempre na conta logada no computador. Nenhum agente leva variável de conta
+    /// (GEMINI_HOME, HOME, USERPROFILE) nem o armazenamento em arquivo: a abertura é a `agy -i` normal.
+    #[test]
+    fn nenhum_agente_leva_variavel_de_conta_do_antigravity() {
+        let program = LaunchProgram { executable: PathBuf::from("C:\\sint\\agy.exe"), prefix_args: Vec::new() };
+        let proibidas = ["GEMINI_HOME", "HOME", "USERPROFILE", "AGY_ACP_FORCE_FILE_STORAGE"];
+        for agente in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity] {
+            let spawn = windows_agent_spawn("C:\\sint\\site", agente, &program, "corrige o login");
+            assert!(spawn.env.iter().all(|(k, _)| !proibidas.contains(&k.as_str())), "{agente:?}: {:?}", spawn.env);
+        }
+        let agy = windows_agent_spawn("C:\\sint\\site", LaunchAgent::Antigravity, &program, "corrige o login");
+        assert_eq!(agy.args, ["-i", "corrige o login"]);
     }
 }

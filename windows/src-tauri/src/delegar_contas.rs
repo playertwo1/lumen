@@ -1,11 +1,14 @@
-//! J11.8: a conta do Antigravity que o `delegar_codigo` abre. O roteador do OpenUsage
-//! (`OpenUsage.QuotaRouter.exe suggest`) diz qual das contas agy tem mais margem; o Lumen só lê a
-//! resposta dele (stdout em JSON). Nada de token, `accounts.dat` ou `router.json` é lido, e nada é
-//! gravado: a pasta de cada conta é a que o T3 Code já criou, e o caminho dela vai ao `agy` como
-//! `GEMINI_HOME`.
+//! J11.8: a margem das contas agy pela cota do OpenUsage, para o cartão do `delegar_codigo`. O roteador
+//! (`OpenUsage.QuotaRouter.exe suggest`) diz qual das contas tem mais margem; o Lumen só lê a resposta
+//! dele (stdout em JSON). Nada de token, `accounts.dat`, `router.json` ou pasta do T3 é lido, e nada é
+//! gravado.
 //!
-//! As decisões são funções puras (`ler_sugestao`, `decidir`). O processo entra por um trait
-//! (`Processo`), como em `computer_use/adaptador.rs`, para os testes não rodarem o roteador.
+//! O `agy` abre sempre na conta logada no computador: o `agy -i` interativo não troca de conta por
+//! `GEMINI_HOME` nem por `HOME` (teste real de 2026-12-11 com `agy usage`). Por isso o cartão só mostra a
+//! margem de cada conta; não promete abrir outra.
+//!
+//! As decisões são funções puras (`ler_sugestao`, `cartao`). O processo entra por um trait (`Processo`),
+//! como em `computer_use/adaptador.rs`, para os testes não rodarem o roteador.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,10 +24,11 @@ pub const PRAZO: Duration = Duration::from_secs(5);
 /// O teto do que se lê da saída do roteador.
 pub const MAX_SAIDA: usize = 256 * 1024;
 const PROVEDOR: &str = "antigravity";
-const MAX_ALIAS: usize = 32;
 const MAX_MODELO: usize = 64;
 /// O motivo do cartão é curto: o texto inteiro não cabe numa linha do chat.
 const MAX_MOTIVO: usize = 60;
+/// O que o cartão diz sempre sobre a conta que abre.
+const ABRE: &str = "abre na conta logada no agy";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,7 +169,7 @@ pub fn argumentos(modelo: &str) -> Vec<String> {
 }
 
 /// Consulta o roteador. Sem executável, falha ou prazo estourado, a consulta é `Indisponivel` e a
-/// delegação segue na conta padrão.
+/// delegação segue, com o cartão dizendo que a cota não foi lida.
 pub fn consultar_com(processo: &dyn Processo, exe: Option<&Path>, modelo: &str) -> Consulta {
     let Some(exe) = exe else { return Consulta::Indisponivel("ausente") };
     match processo.rodar(exe, &argumentos(modelo), PRAZO) {
@@ -182,62 +186,14 @@ pub fn consultar(modelo: &str) -> Consulta {
     consulta
 }
 
-// ── As pastas das contas (T3 Code) ────────────────────────────────────────────
+// ── O modelo do pedido ────────────────────────────────────────────────────────
 
-/// SHA-256 em hexadecimal (a mesma conta que o `agy_t3.rs` usa para as pastas do T3).
-pub fn sha256_hex(texto: &str) -> String {
-    ring::digest::digest(&ring::digest::SHA256, texto.as_bytes())
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// `~/.t3/userdata/providers/antigravity/<sha256 de providerInstanceId>`.
-pub fn pasta_da_instancia(home: &Path, provider_instance_id: &str) -> PathBuf {
-    home.join(".t3").join("userdata").join("providers").join(PROVEDOR).join(sha256_hex(provider_instance_id))
-}
-
-/// A pasta da conta neste computador (a casa do usuário, como o T3 a usa).
-pub fn pasta_da_conta(provider_instance_id: &str) -> PathBuf {
-    pasta_da_instancia(&crate::platform::home_dir(), provider_instance_id)
-}
-
-/// Válida só se a pasta existe e tem `antigravity-cli`.
-pub fn pasta_pronta(pasta: &Path) -> bool {
-    pasta.join("antigravity-cli").is_dir()
-}
-
-/// O ambiente que faz o `agy` usar a conta: a pasta dela e o armazenamento em arquivo.
-pub fn ambiente(pasta: &Path) -> Vec<(String, String)> {
-    vec![
-        ("GEMINI_HOME".to_string(), pasta.to_string_lossy().into_owned()),
-        ("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string()),
-    ]
-}
-
-// ── Os pedidos (alias e modelo) ───────────────────────────────────────────────
-
-/// Alias de conta: letras, números, `-` e `_`, até 32 caracteres (vai ao cartão e ao registro).
-pub fn alias_valido(alias: &str) -> bool {
-    !alias.is_empty() && alias.chars().count() <= MAX_ALIAS && alias.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Modelo: letras, números, `.`, `_` e `-`, até 64 caracteres.
+/// Modelo: letras, números, `.`, `_` e `-`, até 64 caracteres (só vai à consulta de cota).
 pub fn modelo_valido(modelo: &str) -> bool {
     !modelo.is_empty() && modelo.chars().count() <= MAX_MODELO && modelo.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
-// ── A decisão ─────────────────────────────────────────────────────────────────
-
-/// A conta que o cartão mostra e a execução abre. `alias` é `None` na conta padrão (sem ambiente extra).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decisao {
-    pub alias: Option<String>,
-    pub env: Vec<(String, String)>,
-    /// O trecho do cartão: a conta e o motivo, por exemplo `conta agy-shiny (mais margem: 40% livre)`.
-    pub texto: String,
-}
+// ── O cartão ──────────────────────────────────────────────────────────────────
 
 /// O motivo do roteador, numa linha curta; `None` quando não veio.
 fn curto(motivo: Option<&str>) -> Option<String> {
@@ -252,66 +208,27 @@ fn curto(motivo: Option<&str>) -> Option<String> {
     Some(format!("{corte}…"))
 }
 
-/// `texto` seguido de `: motivo` quando o motivo existe.
-fn com_motivo(texto: String, motivo: Option<String>) -> String {
-    match motivo {
-        Some(m) => format!("{texto}: {m}"),
-        None => texto,
-    }
-}
-
-fn achar<'a>(s: &'a Sugestao, alias: &str) -> Option<&'a Candidata> {
-    s.recommendation
-        .iter()
-        .chain(s.alternatives.iter())
-        .chain(s.rejected.iter())
-        .find(|c| c.alias == alias)
-}
-
-/// Escolhe a conta. Regras (J11.8):
-/// - conta nomeada e conhecida pelo roteador vence a cota, com a margem dela no cartão (mesmo sem margem);
-/// - sem nome: a recomendação do roteador;
-/// - sem recomendação, roteador indisponível, ou conta sem pasta pronta: a conta padrão, com o motivo.
-///
-/// Nunca escolhe outra conta em silêncio: a conta padrão é o que abre quando o dono confirma.
-pub fn decidir(consulta: &Consulta, pedida: Option<&str>, pasta_de: &dyn Fn(&str) -> PathBuf) -> Decisao {
-    let pronta = |id: &str| pasta_pronta(&pasta_de(id));
-    let padrao = |texto: String| Decisao { alias: None, env: Vec::new(), texto: format!("conta padrão ({texto})") };
-    let abrir = |alias: &str, id: &str, texto: String| Decisao {
-        alias: Some(alias.to_string()),
-        env: ambiente(&pasta_de(id)),
-        texto,
+/// O trecho do cartão do Antigravity. Diz a verdade: o `agy` abre na conta logada, e o cartão só mostra
+/// a margem de cada conta pela cota do OpenUsage. Nunca promete abrir outra conta.
+pub fn cartao(consulta: &Consulta) -> String {
+    let Consulta::Sugestao(s) = consulta else {
+        return format!("{ABRE}. Cota das contas agy indisponível.");
     };
-
-    let s = match consulta {
-        Consulta::Indisponivel(_) => {
-            return padrao(match pedida {
-                Some(a) => format!("cota das contas agy indisponível; conta {a} não confirmada"),
-                None => "cota das contas agy indisponível".to_string(),
-            });
-        }
-        Consulta::Sugestao(s) => s,
+    let linha = |c: &Candidata, rotulo: &str| match curto(c.reason.as_deref()) {
+        Some(m) => format!("{} ({rotulo}: {m})", c.alias),
+        None => format!("{} ({rotulo})", c.alias),
     };
-
-    if let Some(a) = pedida {
-        if let Some(c) = achar(s, a) {
-            if !pronta(&c.provider_instance_id) {
-                return padrao(format!("conta {a} sem pasta do T3"));
-            }
-            let rotulo = if s.rejected.iter().any(|r| r.alias == a) { "sem margem" } else { "margem" };
-            let texto = format!("{})", com_motivo(format!("conta {a} (pedida; {rotulo}"), curto(c.reason.as_deref())));
-            return abrir(a, &c.provider_instance_id, texto);
-        }
-    }
-    // Conta nomeada que o roteador não conhece: segue pela cota, com o aviso no cartão.
-    let aviso = pedida.map(|a| format!("; conta {a} não encontrada no OpenUsage")).unwrap_or_default();
-
     match &s.recommendation {
-        Some(c) if pronta(&c.provider_instance_id) => {
-            let texto = format!("{})", com_motivo(format!("conta {} (mais margem", c.alias), curto(c.reason.as_deref())));
-            abrir(&c.alias, &c.provider_instance_id, format!("{texto}{aviso}"))
+        Some(rec) => {
+            let mut lista = vec![linha(rec, "mais margem")];
+            lista.extend(s.alternatives.iter().map(|c| linha(c, "com margem")));
+            lista.extend(s.rejected.iter().map(|c| linha(c, "sem margem")));
+            format!(
+                "{ABRE}. Margem pela cota do OpenUsage: {}. Para usar a {}, delegue pelo T3 ou troque a conta com `agy login`.",
+                lista.join("; "),
+                rec.alias
+            )
         }
-        Some(c) => padrao(format!("conta {} sem pasta do T3{aviso}", c.alias)),
         None => {
             let lista: Vec<String> = s
                 .rejected
@@ -321,12 +238,11 @@ pub fn decidir(consulta: &Consulta, pedida: Option<&str>, pasta_de: &dyn Fn(&str
                     None => r.alias.clone(),
                 })
                 .collect();
-            let base = if lista.is_empty() {
-                "nenhuma conta agy com margem".to_string()
+            if lista.is_empty() {
+                format!("{ABRE}. Nenhuma conta agy com margem.")
             } else {
-                format!("nenhuma conta agy com margem: {}", lista.join("; "))
-            };
-            padrao(format!("{base}{aviso}"))
+                format!("{ABRE}. Nenhuma conta agy com margem: {}.", lista.join("; "))
+            }
         }
     }
 }
@@ -337,8 +253,6 @@ mod tests {
     use std::cell::RefCell;
 
     const SHINY: &str = "antigravity_agyshiny";
-    const TAYNE: &str = "antigravity_agytayne";
-    const FAEL: &str = "antigravity";
 
     fn saida(texto: &str, codigo: Option<i32>) -> Saida {
         Saida { codigo, stdout: texto.as_bytes().to_vec() }
@@ -346,20 +260,6 @@ mod tests {
 
     fn sugestao(json: &str) -> Consulta {
         ler_sugestao(&saida(json, Some(0)))
-    }
-
-    /// Pastas de contas sintéticas numa pasta temporária do teste; só as `prontas` têm `antigravity-cli`.
-    fn contas_em(nome: &str, prontas: &[&str]) -> PathBuf {
-        let raiz = std::env::temp_dir().join(format!("lumen-delegar-contas-{nome}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
-        for id in [SHINY, TAYNE, FAEL] {
-            let pasta = raiz.join(sha256_hex(id));
-            std::fs::create_dir_all(&pasta).unwrap();
-            if prontas.contains(&id) {
-                std::fs::create_dir_all(pasta.join("antigravity-cli")).unwrap();
-            }
-        }
-        raiz
     }
 
     const COM_RECOMENDACAO: &str = r#"{
@@ -503,46 +403,8 @@ mod tests {
         assert!(inicio.elapsed() < Duration::from_secs(5), "não pode esperar o processo: {:?}", inicio.elapsed());
     }
 
-    // ── As pastas ──
-
     #[test]
-    fn sha256_da_conta_shiny_bate_com_o_do_t3() {
-        assert!(sha256_hex("antigravity_agyshiny").starts_with("a515357e3a388309"));
-        assert_eq!(sha256_hex("antigravity").len(), 64);
-    }
-
-    #[test]
-    fn a_pasta_da_conta_fica_sob_o_t3_e_so_vale_com_o_cli() {
-        let home = std::env::temp_dir().join(format!("lumen-delegar-contas-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let pasta = pasta_da_instancia(&home, SHINY);
-        assert_eq!(pasta, home.join(".t3").join("userdata").join("providers").join("antigravity").join(sha256_hex(SHINY)));
-        assert!(!pasta_pronta(&pasta));
-        std::fs::create_dir_all(&pasta).unwrap();
-        assert!(!pasta_pronta(&pasta), "pasta sem antigravity-cli não vale");
-        std::fs::create_dir_all(pasta.join("antigravity-cli")).unwrap();
-        assert!(pasta_pronta(&pasta));
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn o_ambiente_da_conta_leva_a_pasta_e_o_armazenamento_em_arquivo() {
-        assert_eq!(
-            ambiente(Path::new("C:/conta")),
-            vec![
-                ("GEMINI_HOME".to_string(), "C:/conta".to_string()),
-                ("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn alias_e_modelo_so_passam_com_caracteres_seguros() {
-        assert!(alias_valido("agy-tayne") && alias_valido("agy_1"));
-        let longo = "a".repeat(33);
-        for ruim in ["", "agy tayne", "agy;rm", "../agy", longo.as_str()] {
-            assert!(!alias_valido(ruim), "{ruim}");
-        }
+    fn modelo_so_passa_com_caracteres_seguros() {
         assert!(modelo_valido("gemini-3-flash") && modelo_valido("gemini.3_pro"));
         let longo = "m".repeat(65);
         for ruim in ["", "gemini 3", "a/b", "x;y", longo.as_str()] {
@@ -550,92 +412,43 @@ mod tests {
         }
     }
 
-    // ── A decisão ──
+    // ── O cartão (as três situações do roteador) ──
 
     #[test]
-    fn com_recomendacao_e_pasta_pronta_o_cartao_mostra_a_conta_e_a_margem() {
-        let raiz = contas_em("recomendada", &[SHINY, FAEL, TAYNE]);
-        let de = |id: &str| raiz.join(sha256_hex(id));
-        let d = decidir(&sugestao(COM_RECOMENDACAO), None, &de);
-        assert_eq!(d.alias.as_deref(), Some("agy-shiny"));
-        assert_eq!(d.texto, "conta agy-shiny (mais margem: 40% livre na semana)");
+    fn com_recomendacao_o_cartao_mostra_a_margem_das_tres_e_diz_que_abre_a_conta_logada() {
+        let texto = cartao(&sugestao(COM_RECOMENDACAO));
         assert_eq!(
-            d.env,
-            vec![
-                ("GEMINI_HOME".to_string(), raiz.join(sha256_hex(SHINY)).to_string_lossy().into_owned()),
-                ("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string()),
-            ]
+            texto,
+            "abre na conta logada no agy. Margem pela cota do OpenUsage: agy-shiny (mais margem: 40% livre na semana); \
+             agy-fael (com margem: 30% livre); agy-tayne (sem margem: semana 98% usada). \
+             Para usar a agy-shiny, delegue pelo T3 ou troque a conta com `agy login`."
         );
-        let _ = std::fs::remove_dir_all(&raiz);
+        assert!(!texto.contains("conta agy-shiny"), "o cartão não promete abrir a conta recomendada: {texto}");
     }
 
     #[test]
-    fn conta_nomeada_vence_a_cota_mesmo_sem_margem() {
-        let raiz = contas_em("nomeada", &[SHINY, FAEL, TAYNE]);
-        let de = |id: &str| raiz.join(sha256_hex(id));
-        let c = sugestao(COM_RECOMENDACAO);
-        // agy-shiny é a recomendada, mas o dono pediu agy-tayne: ela abre, com a margem dela no cartão.
-        let d = decidir(&c, Some("agy-tayne"), &de);
-        assert_eq!(d.alias.as_deref(), Some("agy-tayne"));
-        assert_eq!(d.texto, "conta agy-tayne (pedida; sem margem: semana 98% usada)");
-        assert_eq!(d.env[0].1, raiz.join(sha256_hex(TAYNE)).to_string_lossy());
-        let d = decidir(&c, Some("agy-fael"), &de);
-        assert_eq!(d.texto, "conta agy-fael (pedida; margem: 30% livre)");
-        let _ = std::fs::remove_dir_all(&raiz);
+    fn sem_recomendacao_o_cartao_lista_as_contas_sem_margem() {
+        assert_eq!(
+            cartao(&sugestao(SEM_MARGEM)),
+            "abre na conta logada no agy. Nenhuma conta agy com margem: agy-fael: semana 0%; agy-shiny: 5h 100%."
+        );
+        let vazio = r#"{"recommendation":null,"noRecommendation":{"code":"no_candidates"},"rejected":[]}"#;
+        assert_eq!(cartao(&sugestao(vazio)), "abre na conta logada no agy. Nenhuma conta agy com margem.");
     }
 
     #[test]
-    fn sem_recomendacao_o_cartao_lista_as_contas_e_abre_a_padrao() {
-        let raiz = contas_em("sem-margem", &[SHINY, FAEL, TAYNE]);
-        let de = |id: &str| raiz.join(sha256_hex(id));
-        let d = decidir(&sugestao(SEM_MARGEM), None, &de);
-        assert_eq!(d.alias, None);
-        assert!(d.env.is_empty(), "a conta padrão não leva ambiente extra");
-        assert_eq!(d.texto, "conta padrão (nenhuma conta agy com margem: agy-fael: semana 0%; agy-shiny: 5h 100%)");
-        let _ = std::fs::remove_dir_all(&raiz);
-    }
-
-    #[test]
-    fn roteador_indisponivel_abre_a_padrao_com_o_aviso() {
-        let de = |id: &str| PathBuf::from(id);
-        let d = decidir(&Consulta::Indisponivel("ausente"), None, &de);
-        assert_eq!(d, Decisao { alias: None, env: Vec::new(), texto: "conta padrão (cota das contas agy indisponível)".into() });
-        let d = decidir(&Consulta::Indisponivel("router_off"), Some("agy-tayne"), &de);
-        assert_eq!(d.alias, None);
-        assert_eq!(d.texto, "conta padrão (cota das contas agy indisponível; conta agy-tayne não confirmada)");
-    }
-
-    #[test]
-    fn conta_sem_pasta_pronta_cai_na_padrao_e_avisa() {
-        let raiz = contas_em("sem-cli", &[FAEL]); // a do agy-shiny existe, mas sem antigravity-cli
-        let de = |id: &str| raiz.join(sha256_hex(id));
-        let d = decidir(&sugestao(COM_RECOMENDACAO), None, &de);
-        assert_eq!(d.alias, None);
-        assert_eq!(d.texto, "conta padrão (conta agy-shiny sem pasta do T3)");
-        let d = decidir(&sugestao(COM_RECOMENDACAO), Some("agy-shiny"), &de);
-        assert_eq!(d.texto, "conta padrão (conta agy-shiny sem pasta do T3)");
-        let _ = std::fs::remove_dir_all(&raiz);
-    }
-
-    #[test]
-    fn conta_nomeada_desconhecida_segue_pela_cota_com_aviso() {
-        let raiz = contas_em("desconhecida", &[SHINY, FAEL, TAYNE]);
-        let de = |id: &str| raiz.join(sha256_hex(id));
-        let d = decidir(&sugestao(COM_RECOMENDACAO), Some("agy-inventada"), &de);
-        assert_eq!(d.alias.as_deref(), Some("agy-shiny"));
-        assert_eq!(d.texto, "conta agy-shiny (mais margem: 40% livre na semana); conta agy-inventada não encontrada no OpenUsage");
-        let _ = std::fs::remove_dir_all(&raiz);
+    fn roteador_indisponivel_diz_que_a_cota_nao_foi_lida() {
+        assert_eq!(cartao(&Consulta::Indisponivel("ausente")), "abre na conta logada no agy. Cota das contas agy indisponível.");
+        assert_eq!(cartao(&Consulta::Indisponivel("router_off")), "abre na conta logada no agy. Cota das contas agy indisponível.");
     }
 
     #[test]
     fn motivo_longo_e_cortado_no_cartao() {
-        let raiz = contas_em("motivo", &[SHINY]);
-        let de = |id: &str| raiz.join(sha256_hex(id));
         let longo = "x".repeat(200);
         let json = format!(r#"{{"recommendation":{{"alias":"agy-shiny","providerInstanceId":"{SHINY}","reason":"{longo}"}}}}"#);
-        let d = decidir(&sugestao(&json), None, &de);
-        assert!(d.texto.chars().count() < 100, "{}", d.texto);
-        assert!(d.texto.ends_with("…)"));
-        let _ = std::fs::remove_dir_all(&raiz);
+        let texto = cartao(&sugestao(&json));
+        assert!(!texto.contains(&"x".repeat(MAX_MOTIVO)), "{texto}");
+        assert!(texto.contains("agy-shiny (mais margem: "), "{texto}");
+        assert!(texto.contains("…)"), "{texto}");
     }
 }
