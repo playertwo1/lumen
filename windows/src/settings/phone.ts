@@ -6,6 +6,7 @@ import { modelId, modelsOf, toggleModel, usableProviders } from "../core/phone-c
 import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
+import { alertBanner, announce } from "../core/live-region";
 import { t } from "../i18n/i18n";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
@@ -29,14 +30,16 @@ function relaySlot(makeToggle: Toggle, refreshPairing: () => void): HTMLElement 
 
 export function phoneSection(on: boolean, makeToggle: Toggle, settings: Settings): HTMLElement {
   const detail = h("div", { class: "phone-detail" });
-  const note = h("div", { class: "notice err phone-error", hidden: true });
+  const note = alertBanner({ class: "notice err phone-error", hidden: true });
   /** Where the pairing code is drawn, so showing it never hides the switches below. */
   const pairingBox = h("div", { class: "phone-pairing-wrap" });
   const statusPill = h("span", { class: "phone-live-pill", text: on ? "Ativo" : "Desligado" });
 
   const showError = (message: string) => {
+    const text = t("Could not turn it on: {error}", { error: message });
     note.hidden = false;
-    note.textContent = t("Could not turn it on: {error}", { error: message });
+    note.textContent = text;
+    announce(text, { politeness: "assertive" });
   };
 
   /** The code itself, which lets a phone in: shown only when asked for. */

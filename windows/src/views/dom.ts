@@ -2,8 +2,8 @@
 
 import { Msg, onLanguageChange } from "../i18n/i18n";
 
-type Attrs = Record<string, string | number | boolean | EventListener | Msg | undefined>;
-type Child = Node | string | Msg | null | undefined | false;
+export type Attrs = Record<string, string | number | boolean | EventListener | Msg | undefined>;
+export type Child = Node | string | Msg | null | undefined | false;
 
 // ── Text that follows the language ────────────────────────────────────────────
 //

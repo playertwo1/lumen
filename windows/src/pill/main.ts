@@ -15,6 +15,7 @@ import { PRODUCT_NAME, resolveLanguage, setLanguage, systemLanguages, t } from "
 import { HUB_ICONS, keyLabel } from "../hub/ui";
 import { livePreviewCard } from "./live-preview";
 import { listeningMascot } from "./mascot";
+import { announce } from "../core/live-region";
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
@@ -171,6 +172,7 @@ let flashTimer: number | null = null;
 /** The result of a command, in the pill's bubble for a moment. */
 function flash(text: string) {
   tooltip = text;
+  announce(text, { politeness: "polite" });
   render();
   if (flashTimer !== null) clearTimeout(flashTimer);
   flashTimer = window.setTimeout(() => {
@@ -303,14 +305,56 @@ function bubble(): HTMLElement | null {
 
 let capsule: HTMLElement | null = null;
 let lastKey = "";
+let lastAnnouncedMessage = "";
+let lastAnnouncedBanner = "";
+let lastAnnouncedVoice = "";
+
+function syncAnnouncements() {
+  const msg = messageText();
+  if (msg) {
+    const key = `${state.phase}|${msg}`;
+    if (key !== lastAnnouncedMessage) {
+      lastAnnouncedMessage = key;
+      announce(msg, { politeness: state.phase === "failed" ? "assertive" : "polite" });
+    }
+  } else {
+    lastAnnouncedMessage = "";
+  }
+
+  const a = state.announcement;
+  if (a && a.text) {
+    const key = `${a.id}|${a.text}`;
+    if (key !== lastAnnouncedBanner) {
+      lastAnnouncedBanner = key;
+      announce(a.text, { politeness: a.icon === "error" ? "assertive" : "polite" });
+    }
+  } else {
+    lastAnnouncedBanner = "";
+  }
+
+  const v = state.voice;
+  if (v?.answer) {
+    const key = `${v.phase}|${v.answer}`;
+    if (key !== lastAnnouncedVoice) {
+      lastAnnouncedVoice = key;
+      announce(v.answer, { politeness: "polite", throttleMs: 500 });
+    }
+  } else if (!v) {
+    lastAnnouncedVoice = "";
+  }
+}
 
 function render() {
   if (!visible) {
     root.style.display = "none";
     root.replaceChildren();
+    lastAnnouncedMessage = "";
+    lastAnnouncedBanner = "";
+    lastAnnouncedVoice = "";
     void FlowBridge.pillHot([]);
     return;
   }
+  syncAnnouncements();
   root.style.display = "flex";
   const l = look();
   const open = l !== "resting";
