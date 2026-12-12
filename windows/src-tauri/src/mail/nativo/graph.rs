@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::mail::mailcraft::DetailData;
 use crate::mail::outlook::Message;
 use crate::net;
+use crate::tasks::model::civil_from_days;
 
 pub const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -69,13 +70,55 @@ fn url_escape(s: &str) -> String {
     out
 }
 
-pub fn listar_entrada(limite: usize, busca: &str) -> Chamada {
+/// Recorte da caixa de entrada que a própria Graph aplica (`$filter`), para as N mensagens pedidas
+/// já virem do recorte e não de um pedaço das mais recentes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recorte {
+    Tudo,
+    NaoLidas,
+    Sinalizadas,
+    /// Recebidas a partir desta data/hora UTC (`AAAA-MM-DDTHH:MM:SSZ`).
+    DesdeHoje(String),
+}
+
+/// A Graph exige que toda propriedade de `$orderby` apareça também no `$filter`, na mesma ordem e
+/// antes das outras; senão responde `InefficientFilter`. A listagem ordena por `receivedDateTime`,
+/// então todo recorte com filtro começa por ele. Esta data é um piso que não exclui nada.
+const DATA_MINIMA_FILTRO: &str = "1900-01-01T00:00:00Z";
+
+impl Recorte {
+    fn expressao(&self) -> Option<String> {
+        match self {
+            Recorte::Tudo => None,
+            Recorte::NaoLidas => Some(format!("receivedDateTime ge {DATA_MINIMA_FILTRO} and isRead eq false")),
+            Recorte::Sinalizadas => Some(format!(
+                "receivedDateTime ge {DATA_MINIMA_FILTRO} and flag/flagStatus eq 'flagged'"
+            )),
+            Recorte::DesdeHoje(desde) => Some(format!("receivedDateTime ge {desde}")),
+        }
+    }
+}
+
+/// Meia-noite UTC do dia de `ms`, em ms.
+pub fn meia_noite_utc(ms: i64) -> i64 {
+    ms.div_euclid(86_400_000) * 86_400_000
+}
+
+/// `AAAA-MM-DDTHH:MM:SSZ` para um instante em ms (usado no `$filter` de "Hoje").
+pub fn desde_utc(ms: i64) -> String {
+    let (y, m, d) = civil_from_days(ms.div_euclid(86_400_000));
+    format!("{y:04}-{m:02}-{d:02}T00:00:00Z")
+}
+
+pub fn listar_entrada(limite: usize, busca: &str, recorte: &Recorte) -> Chamada {
     let top = limite.clamp(1, 100);
     let busca = busca.trim().replace('"', " ");
     let caminho = if busca.is_empty() {
-        format!("/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}&$orderby=receivedDateTime%20desc")
+        let filtro = recorte.expressao().map(|e| format!("&$filter={}", url_escape(&e))).unwrap_or_default();
+        format!("/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}{filtro}&$orderby=receivedDateTime%20desc")
     } else {
-        // `$search` não aceita `$orderby`: a ordem por data é feita aqui depois.
+        // `$search` não aceita `$orderby` nem `$filter`: a ordem por data e o recorte ficam
+        // com o Lumen, depois da resposta.
         format!("/me/mailFolders/inbox/messages?$top={top}&$select={CAMPOS_LISTA}&$search=%22{}%22", url_escape(&busca))
     };
     Chamada { metodo: Method::GET, caminho, corpo: None, texto_puro: false }
@@ -278,16 +321,79 @@ mod tests {
 
     #[test]
     fn lista_pede_so_os_campos_e_ordem_por_data() {
-        let c = listar_entrada(500, "");
+        let c = listar_entrada(500, "", &Recorte::Tudo);
         assert_eq!(c.metodo, Method::GET);
         assert!(c.caminho.starts_with("/me/mailFolders/inbox/messages?$top=100&"));
         assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
         assert!(chamada_permitida(&c).is_ok());
     }
 
+    /// Lê de volta o `$filter` da URL montada, como a Graph vai ler.
+    fn filtro_da_url(c: &Chamada) -> Option<String> {
+        let url = Url::parse(&format!("{GRAPH}{}", c.caminho)).expect("url");
+        url.query_pairs().find(|(k, _)| k == "$filter").map(|(_, v)| v.into_owned())
+    }
+
+    #[test]
+    fn filtros_vao_para_a_graph_e_a_url_e_permitida() {
+        let nao_lidas = listar_entrada(100, "", &Recorte::NaoLidas);
+        assert_eq!(
+            filtro_da_url(&nao_lidas).as_deref(),
+            Some("receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false")
+        );
+        assert!(chamada_permitida(&nao_lidas).is_ok());
+
+        let sinalizadas = listar_entrada(100, "", &Recorte::Sinalizadas);
+        assert_eq!(
+            filtro_da_url(&sinalizadas).as_deref(),
+            Some("receivedDateTime ge 1900-01-01T00:00:00Z and flag/flagStatus eq 'flagged'")
+        );
+        assert!(chamada_permitida(&sinalizadas).is_ok());
+
+        // 2026-12-12T02:15:25Z: "hoje" começa à meia-noite UTC.
+        let hoje = listar_entrada(100, "", &Recorte::DesdeHoje(desde_utc(meia_noite_utc(1_797_041_725_000))));
+        assert_eq!(filtro_da_url(&hoje).as_deref(), Some("receivedDateTime ge 2026-12-12T00:00:00Z"));
+        assert!(chamada_permitida(&hoje).is_ok());
+
+        let tudo = listar_entrada(100, "", &Recorte::Tudo);
+        assert_eq!(filtro_da_url(&tudo), None);
+        assert!(tudo.caminho.contains("$orderby=receivedDateTime%20desc"));
+    }
+
+    #[test]
+    fn todo_filtro_comeca_por_receiveddatetime_como_o_orderby() {
+        // Regra da Graph: a propriedade de `$orderby` precisa abrir o `$filter`.
+        let recortes = [
+            Recorte::NaoLidas,
+            Recorte::Sinalizadas,
+            Recorte::DesdeHoje(desde_utc(meia_noite_utc(1_797_041_725_000))),
+        ];
+        for recorte in &recortes {
+            let c = listar_entrada(100, "", recorte);
+            let filtro = filtro_da_url(&c).expect("recorte com filtro");
+            assert!(filtro.starts_with("receivedDateTime "), "{recorte:?}: {filtro}");
+            assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
+        }
+    }
+
+    #[test]
+    fn busca_nao_leva_filtro_junto() {
+        let c = listar_entrada(10, "boleto", &Recorte::NaoLidas);
+        assert_eq!(filtro_da_url(&c), None);
+        assert!(c.caminho.contains("$search="));
+    }
+
+    #[test]
+    fn inicio_do_dia_utc() {
+        // 2026-12-12T02:15:25Z
+        let ms = 1_797_041_725_000;
+        assert_eq!(desde_utc(meia_noite_utc(ms)), "2026-12-12T00:00:00Z");
+        assert_eq!(meia_noite_utc(ms), 1_797_033_600_000);
+    }
+
     #[test]
     fn busca_escapa_o_texto() {
-        let c = listar_entrada(10, "nota \"fiscal\"&x");
+        let c = listar_entrada(10, "nota \"fiscal\"&x", &Recorte::Tudo);
         assert!(c.caminho.contains("$search=%22nota%20%20fiscal%20%26x%22"));
         assert!(!c.caminho.contains("$orderby"));
     }

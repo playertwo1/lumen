@@ -61,6 +61,10 @@ pub struct Conta {
     pub nome: String,
     #[serde(default)]
     pub conectada_em: i64,
+    /// ID do aplicativo da Microsoft com que esta conta entrou: o refresh_token só renova com ele.
+    /// Vazio só em contas de antes deste campo (elas usam o ID salvo).
+    #[serde(default)]
+    pub client_id: String,
 }
 
 // ── Ids compostos ─────────────────────────────────────────────────────────────
@@ -195,7 +199,8 @@ async fn token(c: &Conta) -> Result<String, String> {
     let refresh = read_internal(&chave(&c.id, "refresh"))?
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("O login de {} venceu. Conecte a conta de novo.", c.email))?;
-    let t = oauth::renovar(&ms_client_id()?, &refresh)
+    let client_id = if c.client_id.is_empty() { ms_client_id()? } else { c.client_id.clone() };
+    let t = oauth::renovar(&client_id, &refresh)
         .await
         .map_err(|e| format!("{}: {e} Conecte a conta de novo.", c.email))?;
     guardar_tokens(&c.id, &t)?;
@@ -259,12 +264,23 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
     let mut erro = None;
     let mut alguma = false;
     let mut nao_lidas = 0i64;
+    // O recorte vai na própria Graph (`$filter`), então as N mensagens já são do recorte. Com busca
+    // o `$filter` não entra (a Graph não combina os dois), e o mesmo recorte é aplicado aqui.
+    let corte = graph::meia_noite_utc(now_utc_ms());
+    let recorte = match filtro {
+        Filter::All => graph::Recorte::Tudo,
+        Filter::Unread => graph::Recorte::NaoLidas,
+        Filter::Flagged => graph::Recorte::Sinalizadas,
+        Filter::Today => graph::Recorte::DesdeHoje(graph::desde_utc(corte)),
+    };
     for c in &lista {
         out.accounts.push((c.nome.clone(), c.email.clone()));
         let lido = match c.provedor {
-            Provedor::Outlook => chamar(c, &graph::listar_entrada(limite.min(100), &termos)).await.map(|v| graph::mensagens(&v, &c.id, &c.email, off)),
-            // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`).
-            Provedor::Gmail => listar_gmail(c, limite.min(100), busca, off).await,
+            Provedor::Outlook => chamar(c, &graph::listar_entrada(limite.min(100), &termos, &recorte))
+                .await
+                .map(|v| graph::mensagens(&v, &c.id, &c.email, off)),
+            // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
+            Provedor::Gmail => listar_gmail(c, limite.min(100), &gmail::busca_com_recorte(busca, filtro, corte), off).await,
         };
         let msgs = match lido {
             Ok(m) => m,
@@ -299,10 +315,7 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
     match filtro {
         Filter::Unread => out.messages.retain(|m| m.unread),
         Filter::Flagged => out.messages.retain(|m| m.flagged),
-        Filter::Today => {
-            let corte = now_utc_ms() - 86_400_000;
-            out.messages.retain(|m| m.date >= corte)
-        }
+        Filter::Today => out.messages.retain(|m| m.date >= corte),
         _ => {}
     }
     out.messages.sort_by(|a, b| b.date.cmp(&a.date));
@@ -481,35 +494,55 @@ pub fn mail_contas() -> EstadoContas {
     EstadoContas { contas: contas(), ms_client_id: read_internal(KEY_MS_CLIENT).ok().flatten().map(|s| previa(&s)) }
 }
 
+/// Só um login que deu certo pode mudar o ID do aplicativo salvo: login cancelado ou com erro sai
+/// aqui, antes de `gravar` rodar.
+fn ao_concluir_login<T, R>(entrou: Result<T, String>, gravar: impl FnOnce(T) -> Result<R, String>) -> Result<R, String> {
+    gravar(entrou?)
+}
+
+/// Contas de antes do ID por conta não têm o campo: herdam o ID que estava salvo quando entraram.
+fn herdar_id_antigo(lista: &mut [Conta], anterior: Option<&str>) {
+    let Some(anterior) = anterior else { return };
+    for c in lista.iter_mut().filter(|c| c.provedor == Provedor::Outlook && c.client_id.is_empty()) {
+        c.client_id = anterior.to_string();
+    }
+}
+
 /// Abre o login da Microsoft no navegador e, ao voltar, guarda a conta. `client_id` vazio usa o já salvo.
 #[tauri::command]
 pub async fn mail_conectar_outlook(client_id: Option<String>) -> Result<Conta, String> {
     let client_id = match client_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let id = oauth::validar_client_id(raw)?;
-            set_internal(KEY_MS_CLIENT, &id)?;
-            id
-        }
+        Some(raw) => oauth::validar_client_id(raw)?,
         None => ms_client_id()?,
     };
-    let t = oauth::entrar(&client_id, crate::platform::open_url).await?;
-    let eu = graph::executar(&t.access_token, &graph::eu()).await?;
-    let email = graph::email_de(&eu).ok_or("A Microsoft não informou o e-mail da conta.")?;
-    let nome = eu.get("displayName").and_then(Value::as_str).unwrap_or("").to_string();
-    let mut lista = contas();
-    let existente = lista.iter().position(|c| c.provedor == Provedor::Outlook && c.email.eq_ignore_ascii_case(&email));
-    let id = match existente {
-        Some(i) => lista[i].id.clone(),
-        None => novo_id_conta()?,
-    };
-    guardar_tokens(&id, &t)?;
-    let conta = Conta { id, provedor: Provedor::Outlook, email, nome, conectada_em: now_utc_ms() };
-    match existente {
-        Some(i) => lista[i] = conta.clone(),
-        None => lista.push(conta.clone()),
+    let entrada = async {
+        let t = oauth::entrar(&client_id, crate::platform::open_url).await?;
+        let eu = graph::executar(&t.access_token, &graph::eu()).await?;
+        Ok::<_, String>((t, eu))
     }
-    salvar_contas(&lista)?;
-    Ok(conta)
+    .await;
+    ao_concluir_login(entrada, |(t, eu)| {
+        let email = graph::email_de(&eu).ok_or("A Microsoft não informou o e-mail da conta.")?;
+        let nome = eu.get("displayName").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut lista = contas();
+        let anterior = read_internal(KEY_MS_CLIENT)?.filter(|s| !s.is_empty());
+        herdar_id_antigo(&mut lista, anterior.as_deref());
+        let existente = lista.iter().position(|c| c.provedor == Provedor::Outlook && c.email.eq_ignore_ascii_case(&email));
+        let id = match existente {
+            Some(i) => lista[i].id.clone(),
+            None => novo_id_conta()?,
+        };
+        guardar_tokens(&id, &t)?;
+        let conta = Conta { id, provedor: Provedor::Outlook, email, nome, conectada_em: now_utc_ms(), client_id: client_id.clone() };
+        match existente {
+            Some(i) => lista[i] = conta.clone(),
+            None => lista.push(conta.clone()),
+        }
+        salvar_contas(&lista)?;
+        // Só agora o ID vira o salvo (o que o formulário mostra e o que contas sem ID herdam).
+        set_internal(KEY_MS_CLIENT, &client_id)?;
+        Ok(conta)
+    })
 }
 
 /// Liga o Gmail: o login Google de sempre, pedindo também o Gmail. O Client ID é o mesmo da Agenda.
@@ -522,7 +555,7 @@ pub async fn mail_conectar_gmail() -> Result<Conta, String> {
         Some(i) => lista[i].id.clone(),
         None => novo_id_conta()?,
     };
-    let conta = Conta { id, provedor: Provedor::Gmail, email, nome: String::new(), conectada_em: now_utc_ms() };
+    let conta = Conta { id, provedor: Provedor::Gmail, email, nome: String::new(), conectada_em: now_utc_ms(), client_id: String::new() };
     match existente {
         Some(i) => lista[i] = conta.clone(),
         None => lista.push(conta.clone()),
@@ -581,6 +614,52 @@ mod tests {
         assert_eq!(kql(""), "");
         let k = kql("from:ana boleto");
         assert!(k.contains("from:ana") && k.contains("boleto"), "{k}");
+    }
+
+    fn conta_teste(client_id: &str) -> Conta {
+        Conta {
+            id: "0123456789abcdef".into(),
+            provedor: Provedor::Outlook,
+            email: "eu@sintetico.test".into(),
+            nome: String::new(),
+            conectada_em: 0,
+            client_id: client_id.into(),
+        }
+    }
+
+    #[test]
+    fn login_cancelado_nao_troca_o_id_em_uso() {
+        let mut gravou = false;
+        let cancelado = ao_concluir_login::<(), ()>(Err("Login cancelado.".into()), |_| {
+            gravou = true;
+            Ok(())
+        });
+        assert!(cancelado.is_err());
+        assert!(!gravou, "login cancelado não pode gravar o ID do aplicativo");
+
+        let ok = ao_concluir_login(Ok(7), |x| {
+            gravou = true;
+            Ok(x)
+        });
+        assert_eq!(ok, Ok(7));
+        assert!(gravou);
+    }
+
+    #[test]
+    fn conta_antiga_herda_o_id_salvo_e_as_novas_mantem_o_proprio() {
+        let mut lista = vec![conta_teste(""), conta_teste("outro-id-0000")];
+        herdar_id_antigo(&mut lista, Some("id-antigo-0000"));
+        assert_eq!(lista[0].client_id, "id-antigo-0000");
+        assert_eq!(lista[1].client_id, "outro-id-0000");
+        herdar_id_antigo(&mut lista, None);
+        assert_eq!(lista[0].client_id, "id-antigo-0000");
+    }
+
+    #[test]
+    fn conta_de_antes_carrega_sem_o_campo() {
+        let antiga = br#"{"id":"0123456789abcdef","provedor":"outlook","email":"eu@sintetico.test"}"#;
+        let c: Conta = serde_json::from_slice(antiga).unwrap();
+        assert_eq!(c.client_id, "");
     }
 
     #[test]

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use super::graph::Chamada;
 use crate::mail::mailcraft::DetailData;
 use crate::mail::outlook::Message;
+use crate::mail::triage::Filter;
 use crate::net;
 
 pub const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1";
@@ -55,6 +56,18 @@ pub fn listar_ids(limite: usize, busca: &str) -> Chamada {
         c.push_str(&format!("&q={}", esc(busca)));
     }
     get(c)
+}
+
+/// A busca do dono com o recorte da lista: Não lidas, Sinalizadas (estrela) ou Hoje (desde
+/// `corte_ms`, a meia-noite UTC que a lista do Outlook também usa).
+pub fn busca_com_recorte(busca: &str, filtro: Filter, corte_ms: i64) -> String {
+    let extra = match filtro {
+        Filter::All => String::new(),
+        Filter::Unread => "is:unread".into(),
+        Filter::Flagged => "is:starred".into(),
+        Filter::Today => format!("after:{}", corte_ms / 1000),
+    };
+    [busca.trim(), extra.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
 }
 
 pub fn cabecalhos(id: &str) -> Chamada {
@@ -406,6 +419,14 @@ mod tests {
         assert_eq!(d.attachments, vec!["nota.pdf"]);
         let so_html = json!({ "payload": { "mimeType": "text/html", "body": { "data": html } } });
         assert_eq!(detalhe(&so_html, 100).text, "Olá HTML");
+    }
+
+    #[test]
+    fn recorte_vira_busca_do_gmail() {
+        assert_eq!(busca_com_recorte("", Filter::All, 0), "");
+        assert_eq!(busca_com_recorte(" boleto ", Filter::Unread, 0), "boleto is:unread");
+        assert_eq!(busca_com_recorte("", Filter::Flagged, 0), "is:starred");
+        assert_eq!(busca_com_recorte("", Filter::Today, 1_765_497_600_000), "after:1765497600");
     }
 
     #[test]
