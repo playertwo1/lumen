@@ -46,6 +46,8 @@ function fakeRust(state) {
       case "painel_board": return state.board;
       case "painel_mail_state": return state.mail ?? "ok";
       case "painel_messages": return state.messages;
+      case "launch_agents": return state.launchAgents ?? [];
+      case "launch_session": return state.launchSession ?? { ok: true, error: null };
       default: return undefined;
     }
   };
@@ -85,38 +87,111 @@ const finish = (t) => t.after(() => {
   reset();
 });
 
-test("Agentes: o cartão Nova sessão grande fica no detalhe e sobrevive a um redesenho com o texto digitado", async (t) => {
+test("Agentes: detalhe aparece no topo por padrão e + Nova sessão expande, preserva rascunho e recolhe ao lançar", async (t) => {
   finish(t);
   setLanguage("pt-BR");
-  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
-  State.tasks = [task()];
+  const { Launch } = await import("../src/core/launch.ts");
+  Launch.folder = "C:\\sintetico\\projeto-um";
+  Launch.projects = ["C:\\sintetico\\projeto-um"];
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    launchAgents: [{ agent: "codex", available: true }],
+    launchSession: { ok: true, error: null },
+  });
+  State.tasks = [task({ state: "approval" })];
+  State.pendingApproval = { requestId: "req-1", sessionId: "sessao-sintetica", pillId: "agent_codex", tool: "Bash", command: "npm test" };
   const { painel, page } = mount();
   painel.setShown(true);
   painel.select("agentes");
   await flush();
   assert.equal(painel.area(), "agentes");
 
-  // O cartão grande com os controles da nova sessão: agente, pasta, recentes e o campo do que fazer.
+  // Por padrão o lançador fica recolhido e o detalhe (com permissão) fica no topo.
+  assert.equal(page.find(".launch-big").length, 0, "lançador começa recolhido");
+  assert.equal(page.find(".pn-perm").length, 1, "cartão de permissão aparece direto no detalhe");
+  const [toggle] = page.find(".pn-launch-toggle");
+  assert.ok(toggle, "botão + Nova sessão no cabeçalho de Sessões");
+  assert.equal(toggle.textContent, "+ Nova sessão");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+  // Clicar em + Nova sessão expande o cartão grande no topo do detalhe.
+  toggle.fire("click");
+  await flush();
   const big = page.find(".launch-big");
-  assert.equal(big.length, 1, "um cartão grande no detalhe");
+  assert.equal(big.length, 1, "um cartão grande no detalhe após expandir");
   const [card] = big;
+  assert.equal(page.find(".pn-launch-toggle")[0].getAttribute("aria-expanded"), "true");
   assert.ok(card.find(".launch-agent").length >= 1, "escolha do agente");
   assert.ok(card.find(".launch-folder-btn").length >= 1, "botão de pasta");
   assert.ok(card.find(".launch-recent").length >= 1, "projetos recentes");
   const [input] = card.find(".chat-input");
   assert.ok(input, "campo do que o agente deve fazer");
-  // O cartão fica no detalhe (à direita), não na lista de sessões.
   assert.ok(page.find(".pn-detail")[0].contains(card), "o cartão está dentro do detalhe");
 
-  // Digita, e o painel redesenha (re-selecionar a aba e sincronizar): o mesmo elemento, com o texto.
+  // Digita, recolhe e reabre: o mesmo elemento e o rascunho continuam preservados.
   input.value = "Revisar o README do projeto sintetico";
+  page.find(".pn-launch-toggle")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".launch-big").length, 0, "recolheu ao clicar novamente no gatilho");
+  page.find(".pn-launch-toggle")[0].fire("click");
+  await flush();
+  const afterReopen = page.find(".launch-big");
+  assert.equal(afterReopen.length, 1, "reabriu o mesmo cartão");
+  assert.equal(afterReopen[0], card, "o mesmo elemento .launch-big (não foi recriado)");
+  assert.equal(afterReopen[0].find(".chat-input")[0], input, "o mesmo campo de texto");
+  assert.equal(input.value, "Revisar o README do projeto sintetico", "o texto digitado continua no campo");
+
+  // Também sobrevive a um redesenho/sync enquanto aberto.
   painel.select("agentes");
   await flush();
   painel.sync();
   await flush();
-  const after = page.find(".launch-big");
-  assert.equal(after.length, 1, "continua um cartão só depois do redesenho");
-  assert.equal(after[0], card, "o mesmo elemento .launch-big (não foi recriado)");
-  assert.equal(after[0].find(".chat-input")[0], input, "o mesmo campo de texto");
-  assert.equal(input.value, "Revisar o README do projeto sintetico", "o texto digitado continua no campo");
+  assert.equal(page.find(".launch-big")[0], card);
+  assert.equal(input.value, "Revisar o README do projeto sintetico");
+
+  // Lançar com sucesso recolhe o formulário automaticamente.
+  card.find(".launch-send")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".launch-big").length, 0, "recolheu automaticamente após lançar");
+  assert.equal(page.find(".pn-launch-toggle")[0].getAttribute("aria-expanded"), "false");
+});
+
+test("Agentes: Esc fecha primeiro o menu do lançador, depois o lançador, e só então o painel", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    launchAgents: [{ agent: "claude", available: true }, { agent: "codex", available: true }],
+  });
+  State.tasks = [task()];
+  const { painel, calls, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  page.find(".pn-launch-toggle")[0].fire("click");
+  await flush();
+  const [card] = page.find(".launch-big");
+  card.find(".launch-agent")[0].fire("click");
+  assert.ok(card.find(".launch-body")[0].classList.contains("choosing"), "menu de agentes aberto");
+
+  const pressEsc = () => {
+    const ev = { key: "Escape", preventDefault() {}, stopImmediatePropagation() {}, stopPropagation() {} };
+    for (const fn of keyHandlers) fn(ev);
+  };
+
+  // 1º Esc: fecha só o menu.
+  pressEsc();
+  assert.ok(!card.find(".launch-body")[0].classList.contains("choosing"), "menu fechado no 1º Esc");
+  assert.equal(page.find(".launch-big").length, 1, "lançador continua aberto");
+  assert.equal(calls.close, 0, "painel não fechou");
+
+  // 2º Esc: recolhe o lançador.
+  pressEsc();
+  assert.equal(page.find(".launch-big").length, 0, "lançador recolhido no 2º Esc");
+  assert.equal(calls.close, 0, "painel ainda não fechou");
+
+  // 3º Esc: fecha o painel.
+  pressEsc();
+  assert.equal(calls.close, 1, "painel fechado no 3º Esc");
 });

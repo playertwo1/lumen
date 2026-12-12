@@ -117,7 +117,7 @@ import { abaQuadro } from "./aba-quadro";
 import { buildPrompt } from "../views/chat";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
-import { buildLaunch } from "../views/launch";
+import { buildLaunch, type LaunchHost } from "../views/launch";
 import type { ViewActions, ViewHost } from "../views/views";
 import type { AskResult } from "../core/ask";
 
@@ -225,6 +225,8 @@ interface PainelState {
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
   agentSelected: string | null;
+  /** Aba Agentes: o cartão "Nova sessão" só expande sob demanda pelo botão "+ Nova sessão". */
+  launchOpen: boolean;
   /** O item escolhido na aba GitHub ("pr:…", "repo:…", "prop:…"); sem ele, a atividade. */
   githubSelected: string | null;
   /** A aba GitHub já pediu a leitura nesta abertura do painel (uma vez só). */
@@ -318,6 +320,7 @@ function initialState(): PainelState {
     triageFilter: "todas",
     mailBusy: null,
     agentSelected: null,
+    launchOpen: false,
     githubSelected: null,
     githubAsked: false,
     ghKey: "",
@@ -380,22 +383,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
-   * A nova sessão em tamanho grande, no topo da aba Agentes: o mesmo cartão da ilha (views/launch.ts),
-   * criado uma vez e reposto a cada desenho, para o texto digitado e a pasta escolhida não se perderem.
+   * A nova sessão em tamanho grande, sob demanda no topo da aba Agentes: o mesmo cartão da ilha
+   * (views/launch.ts), criado uma vez e reutilizado entre abrir/fechar para não perder rascunho nem pasta.
    */
-  let bigLaunch: ViewHost | null = null;
-  function launchCard(): ViewHost {
+  let bigLaunch: LaunchHost | null = null;
+  function launchCard(): LaunchHost {
     if (!bigLaunch) {
       bigLaunch = buildLaunch({
         blip: () => actions.blip?.(),
         keyboard: (on) => actions.keyboard?.(on),
-        // O painel já fica aberto sozinho; abrir a sessão não fecha o painel, só avisa.
+        // O painel já fica aberto sozinho; abrir a sessão não fecha o painel, só avisa e recolhe o formulário.
         holdOpen: () => {},
         launched: () => {
+          st.launchOpen = false;
           setFlash("Sessão aberta no terminal.");
-          drawFlash();
+          draw();
         },
-      }, { variant: "big" });
+      }, {
+        variant: "big",
+        onClose: () => {
+          if (!st.launchOpen) return;
+          st.launchOpen = false;
+          draw();
+        },
+      });
     }
     return bigLaunch;
   }
@@ -1694,14 +1705,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
     const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
-    // Em cima, a nova sessão grande (agente, pasta, o que fazer, recentes); embaixo, a sessão escolhida ou o dia.
-    const launch = launchCard();
-    launch.sync();
-    detail.append(launch.el);
+    // Por padrão o detalhe (permissão e atividade, ou o dia) aparece direto no topo; o formulário só abre sob demanda.
+    if (st.launchOpen) {
+      const launch = launchCard();
+      launch.sync();
+      detail.append(launch.el);
+    }
     if (row) detail.append(...agentDetail(row));
     else detail.append(...todayAgentsDetail({ today: st.todayUsage, history: st.history, delegated: delegatedSessions(st.board?.cards ?? []) }));
-    // Coluna da esquerda: as sessões e, embaixo, as cotas dos planos que a ilha já leu.
+    // Coluna da esquerda: as sessões (com o gatilho "+ Nova sessão" no cabeçalho) e, embaixo, as cotas dos planos.
     const sessions = pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list));
+    const toggle = h("button", {
+      type: "button",
+      class: st.launchOpen ? "pn-launch-toggle on" : "pn-launch-toggle",
+      "aria-expanded": String(st.launchOpen),
+      onclick: () => {
+        st.launchOpen = !st.launchOpen;
+        draw();
+        if (st.launchOpen) launchCard().focus?.();
+      },
+    }, h("span", { text: `+ ${t("New session")}` }));
+    sessions.querySelector(".pn-pane-head")?.append(toggle);
     const cotas = cotasPane(cotasDosAgentes([
       { name: "Claude Code", usage: State.planUsage },
       { name: "Codex", usage: State.codexPlanUsage },
@@ -2381,6 +2405,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     e.stopImmediatePropagation();
     e.preventDefault();
     if (chatOpen) return closeChat();
+    if (area === "agentes" && st.launchOpen) {
+      if (bigLaunch?.closeMenu()) return;
+      st.launchOpen = false;
+      draw();
+      return;
+    }
     actions.closePainel();
   }, true);
 

@@ -25,12 +25,19 @@ import { t, tl } from "../i18n/i18n";
 export interface LaunchOptions {
   /** "big": the panel's Agents tab (no Mochi gap, the recent projects always in view). */
   variant?: "island" | "big";
+  /** Optional close callback for collapsible hosts (e.g. the Big Panel Agents tab). */
+  onClose?: () => void;
+}
+
+export interface LaunchHost extends ViewHost {
+  /** Closes an open agent or project picker menu; returns true if a menu was open. */
+  closeMenu(): boolean;
 }
 
 /** What the card needs from its host: the island, or the big panel. */
 export type LaunchActions = Pick<ViewActions, "blip" | "keyboard" | "holdOpen" | "launched">;
 
-export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {}): ViewHost {
+export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {}): LaunchHost {
   const big = options.variant === "big";
   const title = h("div", { class: "launch-title", text: tl("New agent session") });
   const agentLabel = h("span", { class: "launch-agent-name" });
@@ -62,15 +69,37 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
   const send = h("button", { class: "send-btn launch-send", "aria-label": t("Send") }, svg(ICONS.arrowUp, 11)) as HTMLButtonElement;
   const bar = h("div", { class: "chat-bar launch-bar" }, input, dictateButton(input), send);
   const hint = h("div", { class: "launch-hint" });
+  const configureBtn = h("button", {
+    type: "button",
+    class: "launch-configure",
+    text: tl("Configure agents"),
+  }) as HTMLButtonElement;
+  configureBtn.hidden = true;
+  const hintRow = h("div", { class: "launch-hint-row" }, hint, configureBtn);
   const menu = h("div", { class: "launch-menu picker-list", role: "listbox" });
   // Big: the recent projects stay in view as chips under the field (one click picks one).
   const recents = big ? h("div", { class: "launch-recents", role: "group", "aria-label": "Projetos recentes" }) : null;
+  const closeBtn = big && options.onClose
+    ? h("button", {
+        type: "button",
+        class: "launch-close",
+        "aria-label": t("Close"),
+        title: t("Close"),
+        onclick: () => options.onClose?.(),
+      }, svg(ICONS.xmark, 12))
+    : null;
+  const head = big
+    ? h("div", { class: "launch-head" },
+        h("div", { class: "launch-head-top" }, title, closeBtn),
+        h("div", { class: "launch-controls" }, agentBtn, folderGroup),
+      )
+    : h("div", { class: "launch-head" }, title, agentBtn, folderGroup);
   const body = h(
     "div",
     { class: "stack launch-body" },
-    h("div", { class: "launch-head" }, title, agentBtn, folderGroup),
+    head,
     bar,
-    hint,
+    hintRow,
     recents,
     menu,
   );
@@ -201,6 +230,18 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
     setMenu(menuKind === "projects" ? null : "projects");
   });
   send.addEventListener("click", () => void start());
+  configureBtn.addEventListener("click", () => {
+    actions.blip();
+    void Bridge.openSettingsWindow("agents");
+  });
+  card.addEventListener("keydown", (e) => {
+    const key = (e as KeyboardEvent).key;
+    if (key === "Escape" && menuKind) {
+      e.preventDefault();
+      setMenu(null);
+      e.stopPropagation();
+    }
+  });
   input.addEventListener("input", () => actions.holdOpen(input.value.trim().length > 0));
   input.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
@@ -235,6 +276,8 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
       : agentsLoaded ? t("Opens your terminal in the project with the selected agent.") : "";
     hint.textContent = message;
     hint.classList.toggle("is-failed", failed !== null);
+    const missingCli = failed === "noAgents" || (agentsLoaded && availableAgents.length === 0);
+    configureBtn.hidden = !missingCli;
     if (recents) drawRecents();
   }
 
@@ -278,6 +321,11 @@ export function buildLaunch(actions: LaunchActions, options: LaunchOptions = {})
   return {
     el,
     sync,
+    closeMenu() {
+      if (!menuKind) return false;
+      setMenu(null);
+      return true;
+    },
     // The island calls it each time the card comes up: a fresh hint, the
     // field and not the menu.
     focus() {
