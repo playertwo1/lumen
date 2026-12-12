@@ -28,7 +28,7 @@ document.documentElement = { dataset: {} };
 window.addEventListener = () => {};
 
 const { h } = await import("../src/views/dom.ts");
-const { onLanguageChange, setLanguage, t } = await import("../src/i18n/i18n.ts");
+const { PRODUCT_NAME, onLanguageChange, setLanguage, t } = await import("../src/i18n/i18n.ts");
 const { ASSISTANT_PAGES, FLOW_PAGES, MAIL_PAGES, NOTCH_PAGES, PILOT_PAGES, SIDEBAR_GROUPS, startHub } = await import("../src/hub/shell.ts");
 const everyPage = [...FLOW_PAGES, ...NOTCH_PAGES, ...MAIL_PAGES, ...ASSISTANT_PAGES];
 // The fake status has no Windows (no user agent): the buttons a Linux build draws, in the sidebar's order.
@@ -270,5 +270,29 @@ test("the Hub opens on the conversation board on Windows, on Dictation elsewhere
     }
   } finally {
     internals.invoke = invoke;
+  }
+});
+
+test("document.title updates on Hub initial load, sidebar navigation, and language changes", async () => {
+  const { off, buttons } = await openHub();
+  try {
+    assert.equal(document.title, `${t("Dictation")} - ${PRODUCT_NAME}`);
+
+    buttons[general].fire("click");
+    await settle();
+    assert.equal(document.title, `${t("General")} - ${PRODUCT_NAME}`);
+
+    for (const lang of ["fr", "ar", "en"]) {
+      setLanguage(lang);
+      await settle();
+      assert.equal(document.title, `${t("General")} - ${PRODUCT_NAME}`);
+      assert.equal(document.documentElement.lang, lang);
+    }
+
+    buttons[dictation].fire("click");
+    await settle();
+    assert.equal(document.title, `${t("Dictation")} - ${PRODUCT_NAME}`);
+  } finally {
+    off();
   }
 });

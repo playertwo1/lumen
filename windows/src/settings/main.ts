@@ -2409,7 +2409,7 @@ function applyLanguage() {
 
 function applyDirection() {
   document.documentElement.dir = isRtl() ? "rtl" : "ltr";
-  document.title = PRODUCT_NAME;
+  if (!hub) document.title = PRODUCT_NAME;
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────

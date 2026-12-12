@@ -81,6 +81,7 @@ const TABLE: Table = {
 
 let current: Language = LUMEN_WINDOWS ? "pt-BR" : "en";
 const listeners = new Set<(lang: Language) => void>();
+applyDocumentLanguage();
 
 export function isLanguage(code: unknown): code is Language {
   return typeof code === "string" && (LANGUAGE_CODES as readonly string[]).includes(code);
@@ -131,7 +132,11 @@ export function isRtl(lang: Language = current): boolean {
 /** Switches the language. Returns true when it changed (listeners were told). */
 export function setLanguage(lang: Language): boolean {
   if (LUMEN_WINDOWS) lang = "pt-BR";
-  if (!isLanguage(lang) || lang === current) return false;
+  if (!isLanguage(lang)) return false;
+  if (lang === current) {
+    applyDocumentLanguage();
+    return false;
+  }
   current = lang;
   applyDocumentLanguage();
   for (const listener of [...listeners]) listener(lang);
