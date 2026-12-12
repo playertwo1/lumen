@@ -3,8 +3,19 @@ name: Build
 on:
   push:
     branches: [main]
+    paths:
+      - 'NotchBuddy/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/build.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'NotchBuddy/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
