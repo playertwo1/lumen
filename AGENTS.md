@@ -80,6 +80,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Hook | em `windows/hook/`: `cargo test` |
 | Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
+| macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases
