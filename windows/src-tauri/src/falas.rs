@@ -212,8 +212,8 @@ fn arquivo() -> PathBuf {
     crate::platform::config_dir().join("falas-instrucoes.json")
 }
 
-/// Arquivo que ainda não existe é uso zero. Arquivo ilegível ou corrompido é `None`: sem saber quanto já foi
-/// gasto, a checagem não chama o modelo (falha fechado, como o teto pede).
+/// Arquivo que ainda não existe é uso zero. Arquivo ilegível ou corrompido é `None`: a checagem não chama o
+/// modelo hoje e regrava o teto cheio (`teto_do_corrompido`), para não ficar presa para sempre.
 fn ler_uso(path: &Path) -> Option<Uso> {
     match std::fs::read(path) {
         Ok(b) => serde_json::from_slice(&b).ok(),
@@ -237,6 +237,17 @@ fn gravar_uso(path: &Path, uso: &Uso) -> bool {
 /// Sem o uso gravado, o modelo não é chamado: sem registro não há como provar o teto do dia.
 pub fn sem_registro_se(gravou: bool) -> Option<&'static str> {
     (!gravou).then_some("sem_registro")
+}
+
+/// Arquivo de uso corrompido: regrava o teto cheio de hoje (`ultimos` vazio), então hoje o modelo não é chamado
+/// e amanhã o mesmo registro já não está cheio. Sem gravação, devolve `sem_registro` e o modelo não é chamado.
+pub fn teto_do_corrompido(dia: &str, gravar: impl FnOnce(&Uso) -> bool) -> Result<Uso, &'static str> {
+    let cheio = Uso { dia: dia.to_string(), n: TETO_POR_DIA, ultimos: BTreeMap::new() };
+    if gravar(&cheio) {
+        Ok(cheio)
+    } else {
+        Err("sem_registro")
+    }
 }
 
 /// Uma checagem por vez: duas voltas da ilha no mesmo minuto não gastam duas chamadas.
@@ -306,8 +317,12 @@ pub async fn falas_instrucao_rodar(app: AppHandle, id: String, contexto: String,
     let instrucao = settings.fala_instrucoes.iter().find(|i| i.id == id).cloned();
     let ligada = instrucao.as_ref().is_some_and(|i| i.ligada && !i.texto.trim().is_empty());
     let path = arquivo();
-    let Some(uso) = ler_uso(&path) else {
-        return Resultado::fim("sem_registro");
+    let uso = match ler_uso(&path) {
+        Some(uso) => uso,
+        None => match teto_do_corrompido(&dia, |u| gravar_uso(&path, u)) {
+            Ok(cheio) => cheio,
+            Err(fim) => return Resultado::fim(fim),
+        },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
     if let Some(fim) = parar_antes_da_cota(pausado, ligada, &uso, &dia) {
@@ -458,6 +473,39 @@ mod tests {
         assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"));
         assert_eq!(parar_antes_da_cota(false, true, &Uso::default(), hoje), None, "só então vai para a cota e o modelo");
         assert_eq!(parar_antes_da_cota(false, true, &cheio, "2026-12-11"), None, "o teto recomeça no dia seguinte");
+    }
+
+    #[test]
+    fn a_corrupted_usage_file_stops_today_with_a_full_cap_and_frees_tomorrow() {
+        let hoje = "2026-12-10";
+        // Gravação que funciona: o teto cheio de hoje é o que vai para o arquivo.
+        let mut escrito = None;
+        let cheio = teto_do_corrompido(hoje, |u| {
+            escrito = Some(u.clone());
+            true
+        })
+        .expect("gravou");
+        assert_eq!(escrito, Some(Uso { dia: hoje.into(), n: TETO_POR_DIA, ultimos: BTreeMap::new() }));
+        assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"), "hoje não chama o modelo");
+        assert_eq!(parar_antes_da_cota(false, true, &cheio, "2026-12-11"), None, "amanhã o mesmo registro libera a chamada");
+        // Gravação que falha: sem registro, e o modelo não é chamado.
+        assert_eq!(teto_do_corrompido(hoje, |_| false), Err("sem_registro"));
+    }
+
+    #[test]
+    fn a_corrupted_file_on_disk_is_replaced_by_the_full_cap_and_frees_tomorrow() {
+        let dir = std::env::temp_dir().join(format!("lumen-falas-corrompido-{}", std::process::id()));
+        let path = dir.join("falas-instrucoes.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, b"{nope").unwrap();
+        assert_eq!(ler_uso(&path), None);
+        let hoje = "2026-12-10";
+        let cheio = teto_do_corrompido(hoje, |u| gravar_uso(&path, u)).expect("gravou o teto cheio");
+        assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"));
+        let lido = ler_uso(&path).expect("o arquivo voltou a ser legível");
+        assert_eq!(parar_antes_da_cota(false, true, &lido, hoje), Some("teto"), "o mesmo registro hoje segue cheio");
+        assert_eq!(parar_antes_da_cota(false, true, &lido, "2026-12-11"), None, "o mesmo registro amanhã libera");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
