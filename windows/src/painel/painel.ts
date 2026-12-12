@@ -1211,8 +1211,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
         h("div", { class: "pn-chat-bottom" },
           h("div", { class: "pn-row-sub", text: c.summary ? c.summary : lastLabel(c.lastTs) }),
-          ready ? h("span", { class: "pn-tag rascunho", text: t("Draft ready") }) : null,
         ),
+        ready ? h("div", { class: "pn-chat-meta" }, h("span", { class: "pn-tag rascunho", text: t("Draft ready") })) : null,
       ),
     );
   }
@@ -1364,10 +1364,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
     search.value = st.chatQuery;
     const rows = h("div", { class: "pn-rows" });
-    // "Esperando você" são os cartões abertos do quadro; "Recentes" é o que a ligação mostra, na ordem dela.
+    // "Esperando você" são os cartões em "precisa" (bate com o contador da aba); os demais abertos ("afazer", "esperando") ficam em "Em andamento".
+    const waiting = cards.filter((c) => c.column === "precisa");
+    const inProgress = cards.filter((c) => c.column !== "precisa");
     const fill = () => {
       clear(rows);
-      if (cards.length > 0) rows.append(sectionHead(t("Waiting for you"), cards.length), ...cards.map(cardRow));
+      if (waiting.length > 0) rows.append(sectionHead(t("Waiting for you"), waiting.length), ...waiting.map(cardRow));
+      if (inProgress.length > 0) rows.append(sectionHead(t("In progress"), inProgress.length), ...inProgress.map(cardRow));
       const shown = filterChats(live, st.chatQuery);
       if (shown.length > 0) rows.append(sectionHead(t("Recents"), shown.length), ...shown.map(chatRow));
       if (st.chatQuery.trim() && shown.length === 0 && live.length > 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No conversation matches your search.") }));
@@ -2029,7 +2032,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     if (r.ok) {
       st.board = r.value;
-      setFlash(t("Approval Gate opened. Approve the sending there."));
+      setFlash(t("Confirmation window opened. Confirm the sending there."));
       st.waDraft = "";
       keepSelection();
       draw();

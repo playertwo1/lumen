@@ -604,7 +604,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     busy = false;
     if (r.ok) {
       board = r.value;
-      message.textContent = t("Approval Gate opened. Approve the sending there.");
+      message.textContent = t("Confirmation window opened. Confirm the sending there.");
       draw();
     } else {
       message.textContent = t("Could not approve: {error}", { error: r.error });

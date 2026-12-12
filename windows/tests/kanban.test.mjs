@@ -59,7 +59,7 @@ test("os títulos das colunas e as frases novas estão em português", () => {
   setLanguage("pt-BR");
   try {
     assert.deepEqual(kanban.COLUMN_ORDER.map(kanban.columnTitle), ["Precisa de você", "A fazer", "Esperando alguém", "Feito", "Não vou fazer"]);
-    assert.match(kanban.approveHint(), /^Aprovar cria um rascunho na ponte e abre o Approval Gate; nada é enviado/);
+    assert.match(kanban.approveHint(), /^Aprovar cria um rascunho e abre a janela de confirmação; nada é enviado até você confirmar lá\./);
     assert.match(kanban.statusNote(card({ status: "expired" })), /rascunho expirou/);
     assert.match(kanban.statusNote(card({ status: "noQuota" })), /Sem cota/);
     assert.match(kanban.statusNote(card({ status: "noBrain" })), /Sem cérebro/);
@@ -123,7 +123,7 @@ test("a página desenha as cinco colunas, o resumo e o rascunho, e sem clique na
   const approve = page.find("button").filter((b) => b.textContent === "Aprovar");
   assert.equal(approve.length, 1, "um 'Aprovar', só no cartão com rascunho");
   assert.notEqual(approve[0].disabled, true);
-  assert.match(text, /Aprovar cria um rascunho na ponte e abre o Approval Gate/);
+  assert.match(text, /Aprovar cria um rascunho e abre a janela de confirmação/);
   assert.match(text, /rascunho vale até/);
   assert.ok(page.find("button").some((b) => b.textContent === "Copiar rascunho"));
   assert.equal(page.find("textarea")[0].value, "Mando até sexta.", "o rascunho aparece num campo editável");
@@ -160,8 +160,8 @@ test("Aprovar manda o token do cartão e o texto que o dono deixou, uma vez só 
   release();
   await flush();
   assert.equal(page.find("textarea").length, 0, "o rascunho saiu do cartão");
-  assert.match(page.textContent, /Approval Gate aberto\. Aprove o envio por lá\./);
-  assert.match(page.textContent, /Rascunho criado na ponte em .* \(id d-123\)\. Esperando sua aprovação no Approval Gate\./);
+  assert.match(page.textContent, /Janela de confirmação aberta\. Confirme o envio por lá\./);
+  assert.match(page.textContent, /Rascunho criado em .* \(id d-123\)\. Esperando sua confirmação na janela de confirmação\./);
   assert.equal(page.find("button").filter((b) => b.textContent === "Aprovar").length, 0);
 });
 
