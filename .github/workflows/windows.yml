@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 # Publishing is on: Microsoft reviewed the Defender false positive
 # (Trojan:Win32/Wacatac.H!ml) and removed the detection. Before pushing a
@@ -121,6 +123,27 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           Get-ChildItem release | Format-Table Name, Length
 
+      - name: Generate SHA256SUMS manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = "${{ steps.pack.outputs.version }}"
+          $utf8NoBom = [Text.UTF8Encoding]::new($false)
+          $releaseDir = Join-Path (Get-Location).ProviderPath "release"
+
+          function Write-Sha256Sums([string[]]$Files, [string]$OutName) {
+            $lines = foreach ($name in $Files) {
+              $path = Join-Path $releaseDir $name
+              $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $name"
+            }
+            [IO.File]::WriteAllText((Join-Path $releaseDir $OutName), (($lines -join "`n") + "`n"), $utf8NoBom)
+          }
+
+          Write-Sha256Sums @("Lumen-Windows-$v-setup.exe", "Lumen-Windows-$v.msi") "SHA256SUMS"
+          Write-Sha256Sums @("Lumen-Windows-setup.exe", "Lumen-Windows.msi") "SHA256SUMS-latest"
+          Get-Content (Join-Path $releaseDir "SHA256SUMS")
+
       - name: Test MSI and NSIS upgrades with synthetic user data
         shell: pwsh
         run: |
@@ -161,6 +184,21 @@ jobs:
             windows/release/lumen-hook.exe
           retention-days: 3
 
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || env.PUBLISH == 'true'
+        with:
+          name: Lumen-Windows-checksums
+          path: windows/release/SHA256SUMS
+          retention-days: 3
+
+      - name: Attest build provenance
+        if: env.PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/windows-v')
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            windows/release/Lumen-Windows-${{ steps.pack.outputs.version }}-setup.exe
+            windows/release/Lumen-Windows-${{ steps.pack.outputs.version }}.msi
+
       - name: Publish the release
         if: env.PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/windows-v')
         shell: pwsh
@@ -174,6 +212,8 @@ jobs:
           Baixe ``Lumen-Windows-$v.msi`` (Windows Installer) ou ``Lumen-Windows-$v-setup.exe`` e execute.
           O instalador não tem assinatura digital; o Windows SmartScreen pode exibir um aviso. Nesse caso, clique em
           **Mais informações → Executar mesmo assim**.
+
+          Para verificar a integridade do download, compare o hash com ``SHA256SUMS`` usando ``Get-FileHash Lumen-Windows-$v.msi -Algorithm SHA256`` (ou ``sha256sum -c SHA256SUMS --ignore-missing``) e confira a proveniência do build com ``gh attestation verify Lumen-Windows-$v.msi --repo ${{ github.repository }}``.
           "@
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac
@@ -182,6 +222,7 @@ jobs:
           gh release create "${{ github.ref_name }}" `
             "release/Lumen-Windows-$v-setup.exe" `
             "release/Lumen-Windows-$v.msi" `
+            "release/SHA256SUMS" `
             --title "Lumen para Windows $v" `
             --notes $notes `
             --latest=false
@@ -193,6 +234,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.pack.outputs.version }}"
+          Copy-Item -Force "release/SHA256SUMS-latest" "release/SHA256SUMS"
           $exists = gh release view windows-latest 2>$null
           if ($LASTEXITCODE -eq 0) {
             # The tag has to follow the release, or windows-latest keeps pointing
@@ -201,11 +243,12 @@ jobs:
             git tag -f windows-latest "${{ github.sha }}"
             git push -f origin windows-latest
             gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes "Build atual do Lumen para Windows: $v."
-            gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" --clobber
+            gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" "release/SHA256SUMS" --clobber
           } else {
             gh release create windows-latest `
               "release/Lumen-Windows-setup.exe" `
               "release/Lumen-Windows.msi" `
+              "release/SHA256SUMS" `
               --title "Lumen para Windows (mais recente)" `
               --notes "Build atual do Lumen para Windows: $v." `
               --latest=false
