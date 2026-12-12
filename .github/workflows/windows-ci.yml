@@ -1,8 +1,8 @@
 name: Windows CI
 
-# Type-checks and tests the Windows app on every pull request that touches it.
-# Nothing is packed and nothing is published: releases stay in windows.yml,
-# which only runs on tags.
+# Verifies type checks, tests, the Windows Vite bundle, and the synthetic bundle
+# on every pull request that touches the Windows app. Nothing is packed and
+# nothing is published: releases stay in windows.yml, which only runs on tags.
 
 on:
   pull_request:
@@ -58,6 +58,9 @@ jobs:
       - name: Island tests
         run: npm test
 
+      - name: Build synthetic bundle
+        run: npm run synthetic:build
+
       # Every release brings its "What's new" in the 12 languages (src/whats-new/whats-new.json).
       - name: What's new for this version
         run: python ../scripts/test-whats-new.py windows
@@ -67,6 +70,9 @@ jobs:
       # step: PowerShell carries on after a failed command in the same step.
       - name: Build the relay
         run: cargo build --release -p coucou-hook
+
+      - name: Build Windows Vite bundle
+        run: npm run build
 
       # The Agent Desktop 1.4.1 that the installer carries (see windows.yml); the
       # build script needs it too. The script checks the SHA-256 before using it.
