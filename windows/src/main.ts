@@ -218,8 +218,6 @@ async function main() {
     void Falas.checkBomDia(island);
     void Falas.checkFecharDia(island);
   };
-  // Com a ilha à vista, a agenda é relida a cada 5 min: a mesma batida confere as falas (sem timer novo).
-  IlhaInfo.onChange(checkBomDia);
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
