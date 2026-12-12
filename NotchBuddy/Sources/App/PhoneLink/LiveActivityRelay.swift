@@ -24,7 +24,7 @@ final class LiveActivityRelay {
     static let enabledKey = "iPhoneLiveActivityEnabled"
     /// Overrides the relay address (defaults write fr.louisraille.NotchBuddy phoneRelayURL <url>).
     static let relayURLKey = "phoneRelayURL"
-    /// Keychain account (or fallback UserDefaults key) holding the relay bearer token (`ACCESS_KEY`).
+    /// Keychain account holding the relay bearer token (`ACCESS_KEY`).
     static let relayAccessKeyKey = "phoneRelayAccessKey"
     /// The deployed relay (relay/README.md).
     static let defaultRelayURL = "https://coucou-relay.raillelouis.workers.dev"
@@ -79,7 +79,6 @@ final class LiveActivityRelay {
             return cached
         }
         let raw = Keychain.load(key: Self.relayAccessKeyKey)
-            ?? UserDefaults.standard.string(forKey: Self.relayAccessKeyKey)
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return nil }
         cachedRelayAccessKey = trimmed
