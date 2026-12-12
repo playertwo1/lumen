@@ -17,6 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::Command;
 
+use super::nativo::{self, graph::Pasta};
 use super::outlook::Message;
 use super::triage::{Action, Filter, Query};
 
@@ -122,6 +123,7 @@ impl BackendConfig {
     pub fn normalized(mut self) -> Self {
         self.backend = match self.backend.trim().to_ascii_lowercase().as_str() {
             "outlook" => "outlook".to_string(),
+            "nativo" => "nativo".to_string(),
             _ => "mailcraft".to_string(),
         };
         self.mode = match self.mode.trim().to_ascii_lowercase().as_str() {
@@ -137,9 +139,21 @@ impl BackendConfig {
         self
     }
 
+    /// Verdadeiro quando a fonte fala pela API rica deste módulo: o MailCraft ou as contas
+    /// conectadas (`nativo`, que reaproveita triagem, resumo, limpeza e rascunho daqui).
     pub fn is_mailcraft(&self) -> bool {
         self.backend != "outlook"
     }
+
+    /// Contas conectadas (Outlook pela Graph), sem o MailCraft.
+    pub fn is_nativo(&self) -> bool {
+        self.backend == "nativo"
+    }
+}
+
+/// A mensagem foi lida pela API rica (MailCraft ou contas conectadas), não pelo Outlook clássico.
+pub fn via_api(store_id: &str) -> bool {
+    store_id == "mailcraft" || store_id == super::nativo::STORE
 }
 
 pub fn is_loopback_host(host: &str) -> bool {
@@ -843,6 +857,9 @@ impl Transport {
 }
 
 pub async fn status(cfg: &BackendConfig) -> MailCraftStatus {
+    if cfg.is_nativo() {
+        return nativo::status().await;
+    }
     status_with_key_dir(cfg, None).await
 }
 
@@ -929,15 +946,25 @@ pub struct InboxListing {
 }
 
 pub async fn list_inbox(cfg: &BackendConfig, limit: usize) -> Result<(Vec<Message>, i64, Vec<(String, String)>), String> {
+    if cfg.is_nativo() {
+        let l = nativo::listar(limit, "", Filter::All).await?;
+        return Ok((l.messages, l.unread, l.accounts));
+    }
     let listing = list_messages_meta_with_key_dir(cfg, "inbox", "", limit, Filter::All, None).await?;
     Ok((listing.messages, listing.unread, listing.accounts))
 }
 
 pub async fn list_inbox_with_meta(cfg: &BackendConfig, limit: usize) -> Result<InboxListing, String> {
+    if cfg.is_nativo() {
+        return nativo::listar(limit, "", Filter::All).await;
+    }
     list_messages_meta_with_key_dir(cfg, "inbox", "", limit, Filter::All, None).await
 }
 
 pub async fn search_inbox(cfg: &BackendConfig, raw_query: &str, filter: Filter, limit: usize) -> Result<Vec<Message>, String> {
+    if cfg.is_nativo() {
+        return nativo::listar(limit, raw_query, filter).await.map(|l| l.messages);
+    }
     let parsed = Query::parse(raw_query);
     let mut parts = Vec::new();
     for term in &parsed.words {
@@ -1114,6 +1141,9 @@ fn parse_detail_value(v: &Value, max_chars: usize) -> DetailData {
 }
 
 pub async fn message_detail(cfg: &BackendConfig, id: &str, max_chars: usize) -> Result<DetailData, String> {
+    if nativo::e_nativo(id) {
+        return nativo::detalhe(id, max_chars).await;
+    }
     message_detail_with_key_dir(cfg, id, max_chars, None).await
 }
 
@@ -1140,6 +1170,9 @@ pub async fn message_details(
     ids: &[String],
     max_chars: usize,
 ) -> Result<std::collections::HashMap<String, DetailData>, String> {
+    if cfg.is_nativo() {
+        return Ok(nativo::detalhes(ids, max_chars).await);
+    }
     message_details_with_key_dir(cfg, ids, max_chars, None).await
 }
 
@@ -1178,6 +1211,9 @@ pub async fn message_details_with_key_dir(
 }
 
 pub async fn apply_action(cfg: &BackendConfig, id: &str, action: &Action) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        return nativo::acao(id, action).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1197,6 +1233,9 @@ pub async fn apply_action(cfg: &BackendConfig, id: &str, action: &Action) -> Res
 
 /// Move uma mensagem para Excluídos (`junk == false`) ou para Spam, a pedido do clique do usuário.
 pub async fn discard(cfg: &BackendConfig, id: &str, junk: bool) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        return nativo::mover(id, if junk { Pasta::Spam } else { Pasta::Excluidos }).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1219,6 +1258,10 @@ pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> R
 }
 
 async fn restore_impl(cfg: &BackendConfig, id: &str, account: &str, junk: bool, require_same_account: bool) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        // O id nativo já carrega a conta: volta sempre para a Entrada da mesma conta.
+        return nativo::mover(id, Pasta::Entrada).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1251,6 +1294,10 @@ pub async fn archive(
     cfg: &BackendConfig, id: &str, account: &str,
     before_move: impl FnOnce() -> Result<(), String> + Send,
 ) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        before_move()?;
+        return nativo::mover(id, Pasta::Arquivo).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1272,6 +1319,9 @@ pub async fn archive(
 
 /// "Abrir no MailCraft": mostra a mensagem na pasta dela (não muda nada na caixa).
 pub async fn reveal(cfg: &BackendConfig, id: &str) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        return nativo::revelar(id).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1283,6 +1333,9 @@ pub async fn reveal(cfg: &BackendConfig, id: &str) -> Result<(), String> {
 }
 
 pub async fn clear_flag(cfg: &BackendConfig, id: &str) -> Result<(), String> {
+    if nativo::e_nativo(id) {
+        return nativo::tirar_sinal(id).await;
+    }
     let numeric_id: u64 = id
         .trim()
         .parse()
@@ -1296,6 +1349,10 @@ pub async fn clear_flag(cfg: &BackendConfig, id: &str) -> Result<(), String> {
 /// Prepara e salva um rascunho no MailCraft (`mail.new` / `mail.reply` + `compose.set` + `compose.saveDraft`).
 /// Nunca chama `compose.send`.
 pub async fn prepare_draft(cfg: &BackendConfig, req: &DraftRequest) -> Result<DraftResult, String> {
+    let resposta_nativa = req.reply_to_id.as_deref().is_some_and(nativo::e_nativo);
+    if resposta_nativa || (cfg.is_nativo() && req.reply_to_id.is_none()) {
+        return nativo::rascunho(req).await;
+    }
     prepare_draft_with_key_dir(cfg, req, None).await
 }
 
