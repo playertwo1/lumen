@@ -7,6 +7,7 @@ import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -67,8 +68,7 @@ export function phoneSection(on: boolean, makeToggle: Toggle, settings: Settings
     note.hidden = true;
     if (status?.error) showError(status.error);
     const running = Boolean(status?.running);
-    switchEl.classList.toggle("on", running);
-    switchEl.setAttribute("aria-pressed", String(running));
+    setSwitch(switchEl, running);
     if (!status?.running) {
       statusPill.className = "phone-live-pill";
       statusPill.textContent = "Desligado";
@@ -176,8 +176,7 @@ export function phoneSection(on: boolean, makeToggle: Toggle, settings: Settings
         draw(await Bridge.phoneLinkSetEnabled(next));
       } catch (err) {
         // It could not start: the switch goes back off and says why.
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         detail.replaceChildren();
         statusPill.className = "phone-live-pill";
         statusPill.textContent = "Desligado";
@@ -185,6 +184,7 @@ export function phoneSection(on: boolean, makeToggle: Toggle, settings: Settings
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Phone link"));
 
   void Bridge.phoneLinkStatus().then(draw);
 
@@ -245,8 +245,7 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   const show = (status: PhoneRelayStatus | null) => {
     if (!status) return;
     current = status;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
     if (document.activeElement !== address) address.value = status.url;
     access.placeholder = status.hasAccess ? "••••••••" : "";
     const text = status.enabled ? relayStateText(status.state) : "";
@@ -267,8 +266,7 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   };
   const fail = (err: unknown) => {
     note.textContent = String(err);
-    switchEl.classList.remove("on");
-    switchEl.setAttribute("aria-pressed", "false");
+    setSwitch(switchEl, false);
   };
   const apply = async (enabled: boolean) => {
     note.textContent = "";
@@ -280,6 +278,9 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
     }
   };
   const switchEl = makeToggle(false, (next) => void apply(next));
+  switchEl.setAttribute("aria-label", t("Away from home Wi-Fi"));
+  address.setAttribute("aria-label", t("Relay address"));
+  access.setAttribute("aria-label", t("Relay access key"));
   const saveAddress = h("button", { text: t("Save address") });
   saveAddress.addEventListener("click", () => void apply(current.enabled));
   const saveKey = h("button", { text: t("Save key") });
@@ -345,17 +346,16 @@ function detailsBlock(makeToggle: Toggle): HTMLElement {
       try {
         await Bridge.phoneDetailsSetEnabled(next);
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Show session details on the phone"));
   // The switch shows what Rust says, not what the page remembers.
   void Bridge.phoneDetailsStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
   });
   return h(
     "div",
@@ -387,16 +387,15 @@ function answersBlock(makeToggle: Toggle): HTMLElement {
       try {
         await Bridge.phoneAnswersSetEnabled(next);
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Let the phone answer Claude Code's questions"));
   void Bridge.phoneAnswersStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
   });
   return h(
     "div",
@@ -480,16 +479,15 @@ function usageBlock(makeToggle: Toggle): HTMLElement {
       try {
         await Bridge.phoneUsageSetEnabled(next);
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Show my plan usage on the phone"));
   void Bridge.phoneUsageStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
   });
   return h(
     "div",
@@ -522,16 +520,15 @@ function recapBlock(makeToggle: Toggle): HTMLElement {
       try {
         await Bridge.phoneRecapSetEnabled(next);
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Show my weekly recap on the phone"));
   void Bridge.phoneRecapStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
   });
   return h(
     "div",
@@ -563,16 +560,15 @@ function diffsBlock(makeToggle: Toggle): HTMLElement {
       try {
         await Bridge.phoneDiffsSetEnabled(next);
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Show the files an agent changed on the phone"));
   void Bridge.phoneDiffsStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
   });
   return h(
     "div",
@@ -657,18 +653,17 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
       try {
         await draw(await Bridge.phoneChatSetEnabled(next));
       } catch (err) {
-        switchEl.classList.remove("on");
-        switchEl.setAttribute("aria-pressed", "false");
+        setSwitch(switchEl, false);
         body.replaceChildren();
         note.textContent = String(err);
       }
     })();
   });
+  switchEl.setAttribute("aria-label", t("Let the phone chat with my AI providers"));
   // The switch shows what Rust says, not what the page remembers.
   void Bridge.phoneChatStatus().then((status) => {
     if (!status) return;
-    switchEl.classList.toggle("on", status.enabled);
-    switchEl.setAttribute("aria-pressed", String(status.enabled));
+    setSwitch(switchEl, status.enabled);
     void draw(status);
   });
 

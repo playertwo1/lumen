@@ -10,6 +10,7 @@ import {
 } from "../core/whatsapp";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { labeledRow, setSwitch } from "./parts";
 
 type Gateway = WaPrefs["gateway"];
 
@@ -103,10 +104,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   const testNote = h("div", { class: "hint" });
   const saveNote = h("div", {});
 
-  const switchState = (el: HTMLElement, on: boolean) => {
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-pressed", String(on));
-  };
+  const switchState = setSwitch;
 
   async function setOptions(change: Partial<{ enabled: boolean; muteGroups: boolean; markReadOnOpen: boolean }>) {
     const p = view?.prefs;
@@ -321,12 +319,12 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    h("div", { class: "row" }, h("label", { text: t("Gateway") }), gatewaySelect),
+    labeledRow(t("Gateway"), gatewaySelect),
     orbitHint,
     h("div", { class: "row" }, h("label", { text: "" }), urlInput),
     credentialRow,
     autoStartBlock,
-    h("div", { class: "row" }, h("label", { text: t("Coucou’s webhook port") }), portInput),
+    labeledRow(t("Coucou’s webhook port"), portInput),
     h("div", { class: "row" }, saveBtn, testBtn),
     testNote,
     saveNote,
@@ -336,8 +334,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     dynamic,
     silenceRow,
     silenceNoteRow,
-    h("div", { class: "row" }, h("label", { text: t("Mute groups (unless I’m mentioned)") }), muteSwitch),
-    h("div", { class: "row" }, h("label", { text: t("Mark as read when I open a conversation") }), readSwitch),
+    labeledRow(t("Mute groups (unless I’m mentioned)"), muteSwitch),
+    labeledRow(t("Mark as read when I open a conversation"), readSwitch),
     h("div", { class: "hint", text: t("Off: marked read only when you reply. Never when a message just arrives.") }),
     h("div", { class: "subhead", text: "Silenciar pessoa ou grupo" }),
     h("div", { class: "row" }, recentSelect, silenceChatBtn),
@@ -354,7 +352,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     {},
     h("h2", {}, h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }), h("span", { text: t("WhatsApp (experimental)") })),
     h("div", { class: "hint", style: hintStyle("#F5B83D"), text: t("Unofficial integration: it goes through a gateway you run on this computer. Use it on your own account only. WhatsApp may restrict accounts that abuse it.") }),
-    h("div", { class: "row" }, h("label", { text: t("Show my WhatsApp messages") }), enableSwitch),
+    labeledRow(t("Show my WhatsApp messages"), enableSwitch),
     body,
   );
   body.style.display = "none";

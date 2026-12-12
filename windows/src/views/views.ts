@@ -1041,14 +1041,22 @@ function buildNote(): ViewHost {
 // ── In-island settings ────────────────────────────────────────────────────────
 
 function buildSettings(actions: ViewActions): ViewHost {
-  const soundSwitch = h("button", { class: "switch", onclick: () => actions.toggleSound() });
+  const soundSwitch = h("button", {
+    type: "button",
+    role: "switch",
+    class: "switch",
+    "aria-checked": false,
+    "aria-label": tl("Sound"),
+    onclick: () => actions.toggleSound(),
+  });
   const volume = h("input", {
     type: "range", min: "0", max: "0.2", step: "0.005",
+    "aria-label": tl("Volume"),
     oninput: (e: Event) => actions.setVolume(Number((e.target as HTMLInputElement).value)),
   }) as HTMLInputElement;
   const autoLabel = h("span", {});
   const segButtons = [10, 15, 30].map((s) =>
-    h("button", { onclick: () => actions.setAutoClose(s) }, `${s}s`),
+    h("button", { type: "button", "aria-pressed": false, onclick: () => actions.setAutoClose(s) }, `${s}s`),
   );
   const claudeBadge = h("span", { class: "status-badge" });
   const apiBadge = h("span", { class: "status-badge" });
@@ -1087,10 +1095,15 @@ function buildSettings(actions: ViewActions): ViewHost {
     sync() {
       const s = State.settings;
       soundSwitch.classList.toggle("on", s.soundEnabled);
+      soundSwitch.setAttribute("aria-checked", String(s.soundEnabled));
       volume.value = String(s.soundVolume);
       volume.style.opacity = s.soundEnabled ? "1" : "0.4";
       autoLabel.textContent = t("Auto-close · {seconds}s", { seconds: Math.round(s.autoCloseInterval) });
-      segButtons.forEach((b, i) => b.classList.toggle("on", s.autoCloseInterval === [10, 15, 30][i]));
+      segButtons.forEach((b, i) => {
+        const active = s.autoCloseInterval === [10, 15, 30][i];
+        b.classList.toggle("on", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
       clear(claudeBadge);
       claudeBadge.append(
         dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6),
