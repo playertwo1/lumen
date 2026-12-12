@@ -9,7 +9,7 @@
 //
 // Built once and synced in place: the search field keeps its text and the keyboard.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
@@ -251,7 +251,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
               listBody.append(
                 h("div", { class: "mail-summary-box" },
                   h("b", { text: `Resumo da caixa (${res.count} lidas / ${res.unread} não lidas)` }),
-                  h("div", { class: "mail-detail-text", text: res.summary }),
+                  scrollableRegion(h("div", { class: "mail-detail-text", text: res.summary }), "Resumo da caixa de entrada"),
                   h("button", { class: "link-btn", text: "Voltar à lista", onclick: () => { listKey = ""; syncList(); } }),
                 ),
               );
@@ -447,7 +447,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
     if (clearDetailBtn) headChildren.push(clearDetailBtn);
     headChildren.push(h("span", { class: "int-ago", text: timeAgo(m.date) }));
     const subject = h("div", { class: "mail-detail-subject", tabindex: "-1", role: "heading", "aria-level": "2", text: m.subject || "Sem assunto" });
-    const body = h("div", { class: "mail-detail-text" }, h("div", { ...(preview ? {} : { role: "status" }), text }));
+    const body = scrollableRegion(h("div", { class: "mail-detail-text" }, h("div", { ...(preview ? {} : { role: "status" }), text })), m.subject || "Corpo do e-mail");
     // Um código de verificação na prévia do e-mail: um clique copia.
     const copiar = preview ? botaoCopiarCodigo(preview.text, m.subject || "") : null;
     if (copiar) body.append(copiar);

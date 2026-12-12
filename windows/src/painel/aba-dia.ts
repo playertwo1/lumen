@@ -5,7 +5,7 @@
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
-import { h, svg } from "../views/dom";
+import { h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
@@ -104,7 +104,7 @@ function agendaPane(o: DiaTabOptions): HTMLElement {
   }
   if (o.agenda.lista.length === 0) return pane(t("Today's agenda"), ICONS.calendarLine, empty(t("Nothing on the agenda today.")));
   return pane(t("Today's agenda"), ICONS.calendarLine,
-    h("div", { class: "pn-rows" }, ...o.agenda.lista.map((e) => eventRow(e, e === o.agenda.destaque, o.now))),
+    scrollableRegion(h("div", { class: "pn-rows" }, ...o.agenda.lista.map((e) => eventRow(e, e === o.agenda.destaque, o.now))), t("Today's agenda")),
   );
 }
 
@@ -112,13 +112,13 @@ function agendaPane(o: DiaTabOptions): HTMLElement {
 function pendenciasPane(o: DiaTabOptions): HTMLElement {
   if (o.pendencias.length === 0) return pane(t("Pending on the board"), ICONS.clipboardList, empty(t("Nothing pending on the board.")));
   return pane(t("Pending on the board"), ICONS.clipboardList,
-    h("div", { class: "pn-rows" }, ...o.pendencias.map((c) => {
+    scrollableRegion(h("div", { class: "pn-rows" }, ...o.pendencias.map((c) => {
       const l = linhaDaPendencia(c);
       return h("div", { class: "pn-dia-row" },
         h("div", { class: "pn-row-text" }, h("div", { class: "pn-row-title", text: l.title }), h("div", { class: "pn-row-sub", text: l.sub })),
         button(t("Open on the board"), () => openPage("kanban")),
       );
-    })),
+    })), t("Pending on the board")),
   );
 }
 
@@ -149,7 +149,7 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
   out.classList.add("pn-dia-tarefas");
-  const lista = h("div", { class: "pn-rows pn-dia-lista" });
+  const lista = scrollableRegion(h("div", { class: "pn-rows pn-dia-lista" }), t("Tasks"));
   if (o.tarefas === null) {
     lista.append(empty(t("No tasks to show right now.")));
   } else if (o.tarefas.atrasadas.length + o.tarefas.hoje.length === 0) {

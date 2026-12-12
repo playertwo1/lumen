@@ -222,12 +222,21 @@ function activityDetail(
     const column = h("div", { class: "gh-week" });
     for (const day of weekColumn(week)) {
       if (!day) {
-        column.append(h("i", { class: "gh-cell empty" }));
+        column.append(h("i", { class: "gh-cell empty", "aria-hidden": "true" }));
         continue;
       }
-      const cell = h("i", { class: "gh-cell", style: `background:${contributionColor(day.level)}` });
+      const dayLabel = activityHeader(activity, stats, day);
+      const cell = h("button", {
+        type: "button",
+        class: "gh-cell",
+        "aria-label": dayLabel,
+        title: dayLabel,
+        style: `background:${contributionColor(day.level)}`,
+      });
       cell.addEventListener("mouseenter", () => show(day));
       cell.addEventListener("mouseleave", () => show(null));
+      cell.addEventListener("focus", () => show(day));
+      cell.addEventListener("blur", () => show(null));
       cell.addEventListener("click", () => show(picked?.date === day.date ? null : day));
       column.append(cell);
     }

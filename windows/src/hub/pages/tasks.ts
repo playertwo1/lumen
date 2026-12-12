@@ -3,7 +3,7 @@
 // painel inspetor dedicado para propostas da IA ("IA propõe, usuário confirma") e
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
-import { clear, h } from "../../views/dom";
+import { clear, h, scrollableRegion } from "../../views/dom";
 import {
   GoogleBridge,
   TasksBridge,
@@ -1058,7 +1058,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       onclick: () => closeInspector(true),
     }, icon("x"));
 
-    const body = h(
+    const body = scrollableRegion(h(
       "div",
       { class: "tasks-inspector-body" },
       ambHints.length > 0
@@ -1066,7 +1066,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         : h("div", { class: "tasks-privacy-caption", text: "Revise dia, horário e prioridade antes de gravar." }),
       fields.el,
       errBox,
-    );
+    ), "Detalhes da proposta");
 
     return [
       h("div", { class: "tasks-inspector-head" }, h("h2", { text: "Confirmar proposta" }), closeBtn),
@@ -1316,7 +1316,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
         )
       : null;
 
-    const body = h(
+    const body = scrollableRegion(h(
       "div",
       { class: "tasks-inspector-body" },
       fields.el,
@@ -1337,7 +1337,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
       ),
       calendarSection,
       errBox,
-    );
+    ), "Detalhes da tarefa");
 
     return [
       h("div", { class: "tasks-inspector-head" }, h("h2", { text: "Editar tarefa" }), closeBtn),

@@ -1,5 +1,5 @@
 import { readBookings, dayKey, monthDays, monthIndex, type Booking } from "../core/calendar";
-import { h, clear } from "./dom";
+import { h, clear, scrollableRegion } from "./dom";
 import { language, t } from "../i18n/i18n";
 
 /** Month → day → booking, inside the existing integration detail card. */
@@ -30,7 +30,7 @@ export function calendarDetail(data: Record<string, unknown>, close: () => void,
     const title = selectedBooking?.title || (selectedDay ? dateText(selectedDay) : month.toLocaleDateString(language(), { month: "long", year: "numeric" }));
     root.append(h("div", { class: "int-head" }, backButton, h("b", { text: title, style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap" })));
     // The only part that scrolls: the head, the month's navigation and the Open action always fit the card.
-    const body = h("div", { class: "int-detail-body cal-body" });
+    const body = scrollableRegion(h("div", { class: "int-detail-body cal-body" }), title);
     if (selectedBooking) {
       const booking = selectedBooking;
       body.append(h("div", { class: "int-status", text: dateText(booking.start) }),

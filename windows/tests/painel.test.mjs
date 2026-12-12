@@ -658,13 +658,16 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
   assert.equal(document.activeElement.textContent, "E-mails");
   page.find("button").filter((b) => b.getAttribute("role") === "tab")[3].listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
   assert.equal(painel.area(), "whatsapp");
-  // As pílulas do canto (as mesmas da ilha) alcançam-se por Tab e levam à aba delas.
+  // As pílulas do canto (as mesmas da ilha) são botões nativos, alcançáveis por Tab e acionáveis por teclado/clique.
   const pills = page.find(".pill");
   assert.equal(pills.length, 2);
-  assert.equal(pills[0].tabIndex, 0);
-  pills[0].listeners.get("keydown")[0]({ key: "Enter", preventDefault() {} });
+  assert.equal(pills[0].tagName, "BUTTON");
+  assert.equal(pills[0].getAttribute("type"), "button");
+  pills[0].fire("click");
   assert.equal(painel.area(), "email");
-  pills[1].listeners.get("keydown")[0]({ key: " ", preventDefault() {} });
+  assert.equal(pills[1].tagName, "BUTTON");
+  assert.equal(pills[1].getAttribute("type"), "button");
+  pills[1].fire("click");
   assert.equal(painel.area(), "agentes");
 });
 

@@ -1,7 +1,7 @@
 // Diff card — port of DiffCardView / DiffLineRowView (IslandViewContent.swift).
 // Opens in the overview's left card when a diff step of the ticker is clicked.
 
-import { h, svg } from "./dom";
+import { h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 import { fileName, type DiffKind, type FileDiff } from "../core/diff";
 import { N_, tl } from "../i18n/i18n";
@@ -48,7 +48,7 @@ export function buildDiffCard(diff: FileDiff, hooks: DiffCardHooks): HTMLElement
   } else if (lines.length === 0) {
     content = h("div", { class: "diff-note", text: tl(STRINGS.noChanges) });
   } else {
-    content = h("div", { class: "diff-lines" });
+    content = scrollableRegion(h("div", { class: "diff-lines" }), fileName(diff.path));
     const rows = document.createDocumentFragment();
     for (const line of lines) {
       rows.append(

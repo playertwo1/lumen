@@ -80,10 +80,27 @@ class FakeElement {
   addEventListener(type, fn) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
-  /** Calls the listeners of `type` with a minimal event. */
-  fire(type) {
-    const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
-    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  /** Calls the listeners of `type` with a minimal event, bubbling for standard UI events. */
+  fire(type, init = {}) {
+    let stopped = false;
+    const event = {
+      type,
+      target: this,
+      currentTarget: this,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; },
+      ...init,
+    };
+    const bubbles = type === "click" || type === "focusin" || type === "focusout" || type === "keydown";
+    let cur = this;
+    while (cur) {
+      event.currentTarget = cur;
+      for (const fn of cur.listeners?.get(type) ?? []) fn(event);
+      if (!bubbles || stopped) break;
+      cur = cur.parentNode;
+    }
     return event;
   }
   append(...nodes) {

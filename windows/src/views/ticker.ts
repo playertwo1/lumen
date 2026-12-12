@@ -32,7 +32,8 @@ const STILL_CURRENT = "#c9cdd4";
 const DIM = "#6b7079";
 
 interface Row {
-  el: HTMLElement;
+  el: HTMLButtonElement;
+  interactive: boolean;
   chevron: SVGElement;
   check: SVGElement;
   body: HTMLElement;
@@ -47,7 +48,7 @@ interface Row {
   diff: DiffStep | null;
 }
 
-function makeRow(): Row {
+function makeRow(interactive: boolean): Row {
   const chevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
   const check = svg(ICONS.check, 8, { stroke: 2.2 });
   check.style.color = "#454850"; // the completed tick is dimmer than the chevron
@@ -65,12 +66,13 @@ function makeRow(): Row {
   const minus = h("span", { class: "minus" });
   const counts = h("span", { class: "tick-count" }, plus, minus);
   const el = h(
-    "div",
-    { class: "ticker-row" },
+    "button",
+    { type: "button", class: "ticker-row", tabindex: "-1" },
     h("span", { class: "tick-icon", style: "position:relative" }, chevron, check),
     body,
-  );
-  return { el, chevron, check, body, shimmer, dim, counts, plus, minus, text: "", diff: null };
+  ) as HTMLButtonElement;
+  el.disabled = true;
+  return { el, interactive, chevron, check, body, shimmer, dim, counts, plus, minus, text: "", diff: null };
 }
 
 function setText(row: Row, text: string) {
@@ -84,15 +86,27 @@ function setText(row: Row, text: string) {
   if (diff) {
     // Filename, then the counts right after it; the name truncates first.
     row.body.style.flex = "0 1 auto";
-    row.plus.textContent = diff.added > 0 ? ` +${diff.added}` : "";
-    row.minus.textContent = diff.removed > 0 ? ` −${diff.removed}` : "";
+    const added = diff.added > 0 ? ` +${diff.added}` : "";
+    const removed = diff.removed > 0 ? ` −${diff.removed}` : "";
+    row.plus.textContent = added;
+    row.minus.textContent = removed;
     if (row.counts.parentNode !== row.el) row.el.append(row.counts);
     row.el.classList.add("diff");
-  } else if (row.el.classList.contains("diff")) {
-    // Back to an ordinary step: exactly the row it always was.
-    row.body.style.flex = "1 1 auto";
-    row.counts.remove();
-    row.el.classList.remove("diff");
+    if (row.interactive) {
+      row.el.disabled = false;
+      row.el.tabIndex = 0;
+      row.el.setAttribute("aria-label", `${diff.filename}${added}${removed}`);
+    }
+  } else {
+    if (row.el.classList.contains("diff")) {
+      // Back to an ordinary step: exactly the row it always was.
+      row.body.style.flex = "1 1 auto";
+      row.counts.remove();
+      row.el.classList.remove("diff");
+    }
+    row.el.disabled = true;
+    row.el.tabIndex = -1;
+    row.el.removeAttribute("aria-label");
   }
 }
 
@@ -124,9 +138,9 @@ function place(row: Row, y: number, phase: number, opacity: number, still: boole
 
 export class Ticker {
   readonly el: HTMLElement;
-  private a = makeRow(); // completed
-  private b = makeRow(); // current
-  private c = makeRow(); // incoming
+  private a = makeRow(true); // completed
+  private b = makeRow(true); // current
+  private c = makeRow(false); // incoming
   private queue: string[] = [];
   private startMs: number | null = null;
   private displayIndex = -1;

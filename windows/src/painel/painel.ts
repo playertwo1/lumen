@@ -15,7 +15,7 @@
 // dono mandou do celular); ao fechar, desliga os dois e esquece o conteúdo. As sessões dos agentes vêm do estado da ilha, sem timer. Todo texto
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
-import { clear, h, svg } from "../views/dom";
+import { clear, h, scrollableRegion, svg } from "../views/dom";
 import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
@@ -870,15 +870,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(pills);
     for (const x of tasks) {
       const pill = buildPill(x, () => pickPill(x));
-      // A pílula da ilha é um div com clique: aqui também se alcança e se aciona pelo teclado.
-      pill.tabIndex = 0;
-      pill.setAttribute("role", "button");
-      pill.setAttribute("aria-label", x.name);
-      pill.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
-        e.preventDefault();
-        pickPill(x);
-      });
       pills.append(pill);
     }
     pruneMiniBots();
@@ -932,7 +923,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // ── Conversas ──
 
   function messagesView(): HTMLElement {
-    const list = h("div", { class: "pn-messages", "aria-live": "polite" });
+    const list = scrollableRegion(h("div", { class: "pn-messages", "aria-live": "polite" }), "Mensagens da conversa");
     if (!st.waMessages) {
       list.append(empty(t("Loading…")));
       return list;
@@ -955,6 +946,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return list;
   }
 
+  let lastZoomTrigger: HTMLElement | null = null;
+
+  function closeZoom() {
+    if (!st.zoomKey) return;
+    st.zoomKey = null;
+    draw();
+    const trigger = lastZoomTrigger;
+    lastZoomTrigger = null;
+    if (trigger && trigger.isConnected) trigger.focus();
+  }
+
   /** O elemento da mídia já baixada (o mesmo nó a cada desenho, para a imagem não piscar). */
   function mediaNode(key: string, kind: string): HTMLElement | null {
     const entry = st.media.get(key);
@@ -964,11 +966,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         entry.el = h("audio", { class: "pn-audio", controls: true, preload: "none", src: entry.url, "aria-label": "Mensagem de áudio" });
       } else {
         const img = h("img", { class: "pn-photo", src: entry.url, alt: "Foto", decoding: "sync" });
-        img.addEventListener("click", () => {
+        const btn = h("button", { type: "button", class: "pn-photo-btn", "aria-label": "Ampliar foto" }, img);
+        btn.addEventListener("click", () => {
+          lastZoomTrigger = btn;
           st.zoomKey = key;
           draw();
+          el.querySelector<HTMLElement>(".pn-zoom")?.focus();
         });
-        entry.el = img;
+        entry.el = btn;
       }
     }
     return entry.el;
@@ -981,14 +986,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return bubble;
   }
 
-  /** A foto em tamanho maior: um clique em qualquer lugar fecha. */
+  /** A foto em tamanho maior: clique em qualquer lugar ou Escape fecha. */
   function zoomView(): HTMLElement | null {
     const entry = st.zoomKey ? st.media.get(st.zoomKey) : undefined;
     if (!entry || entry.state !== "ok") return null;
-    const overlay = h("div", { class: "pn-zoom", role: "dialog", "aria-label": "Foto" }, h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }));
-    overlay.addEventListener("click", () => {
-      st.zoomKey = null;
-      draw();
+    const overlay = h("div", { class: "pn-zoom", role: "dialog", "aria-modal": "true", "aria-label": "Foto", tabindex: "-1" },
+      h("img", { class: "pn-zoom-img", src: entry.url, alt: "Foto" }),
+    );
+    overlay.addEventListener("click", () => closeZoom());
+    overlay.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeZoom();
+      }
     });
     return overlay;
   }
@@ -1006,7 +1017,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    * recentes; o resto fica como rótulo).
    */
   function liveMessagesView(conv: PanelConversation): HTMLElement {
-    const list = h("div", { class: "pn-messages pn-wa", "aria-live": "polite" });
+    const list = scrollableRegion(h("div", { class: "pn-messages pn-wa", "aria-live": "polite" }), "Mensagens do WhatsApp");
     const messages = conv.messages.slice(-LIVE_MESSAGES);
     let index = 0;
     for (const group of groupByDay(messages)) {
@@ -1363,8 +1374,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // A busca do topo fica sempre à vista e filtra as conversas da ligação pelo nome; os cartões do quadro ficam sempre.
     const search = h("input", { type: "search", class: "pn-search", placeholder: t("Search conversations"), "aria-label": t("Search conversations"), spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
     search.value = st.chatQuery;
-    const rows = h("div", { class: "pn-rows" });
-    // "Esperando você" são os cartões abertos do quadro; "Recentes" é o que a ligação mostra, na ordem dela.
+    const rows = scrollableRegion(h("div", { class: "pn-rows" }), "Lista de conversas");
     const fill = () => {
       clear(rows);
       if (cards.length > 0) rows.append(sectionHead(t("Waiting for you"), cards.length), ...cards.map(cardRow));
@@ -1523,7 +1533,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.mailFrom !== null) {
       chips.append(h("button", { type: "button", class: "pn-chip on", text: t("From: {name}", { name: st.mailFrom }), onclick: () => pickSender(st.mailFrom ?? "") }));
     }
-    const rows = h("div", { class: "pn-rows" });
+    const rows = scrollableRegion(h("div", { class: "pn-rows" }), "Lista de e-mails");
     if (drafts.length > 0) {
       const draftsHead = sectionHead(t("Drafts ready"), drafts.length);
       draftsHead.classList.add("pn-secao-rascunhos");
@@ -1533,7 +1543,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (visible.length === 0) rows.append(h("div", { class: "pn-small pn-nomatch", text: t("No e-mail matches this filter.") }));
     const list = pane(t("Inbox"), ICONS.envelope, chips, rows);
     // Rola: em 125 % e 150 % a Caixa (quem mais escreveu, Limpar a caixa) passa da altura da ilha.
-    const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+    const detail = scrollableRegion(h("div", { class: "pn-pane pn-detail pn-detail-scroll" }), "Detalhes do e-mail");
     if (st.mailMode === "summary") detail.append(...summaryView(), backToInbox());
     else if (st.mailMode === "triage") detail.append(...triageView(), backToInbox());
     else {
@@ -1563,7 +1573,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     ];
     if (card.summary) out.push(h("div", { class: "pn-summary", text: card.summary }));
     if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
-    else if (st.mailBody) out.push(h("div", { class: "pn-mail-body", text: st.mailBody.text }));
+    else if (st.mailBody) out.push(scrollableRegion(h("div", { class: "pn-mail-body", text: st.mailBody.text }), "Corpo do e-mail"));
     else out.push(empty(t("Loading…")));
     if (st.mailBody && st.mailBody.attachments.length > 0) {
       out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
@@ -1591,7 +1601,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ),
     ];
     if (st.mailError) out.push(h("div", { class: "pn-error", role: "alert", text: st.mailError }));
-    else if (st.mailBody) out.push(h("div", { class: "pn-mail-body", text: st.mailBody.text }));
+    else if (st.mailBody) out.push(scrollableRegion(h("div", { class: "pn-mail-body", text: st.mailBody.text }), "Corpo do e-mail"));
     else out.push(empty(t("Loading…")));
     if (st.mailBody && st.mailBody.attachments.length > 0) {
       out.push(h("div", { class: "pn-small", text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}` }));
@@ -1613,7 +1623,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-title", text: t("Inbox summary") }),
       h("div", { class: "pn-small", text: t("Messages analyzed: {n}", { n: String(st.summary.count) }) }),
     ];
-    const sections = h("div", { class: "pn-sections" });
+    const sections = scrollableRegion(h("div", { class: "pn-sections" }), "Resumo da caixa de entrada");
     summarySections(st.summary.summary).forEach((s, i) => {
       const card = h("div", { class: "pn-section" }, svg(icons[i % icons.length], 22, { stroke: 1.7 }));
       const text = h("div", { class: "pn-section-text md" });
@@ -1655,7 +1665,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.triage.note) out.push(h("div", { class: "pn-small", text: st.triage.note }));
     out.push(h("div", { class: "pn-chips" }, ...TRIAGE_FILTERS.map((f) =>
       h("button", { type: "button", class: f === st.triageFilter ? "pn-chip on" : "pn-chip", text: FILTER_NAMES[f](), onclick: () => { st.triageFilter = f; draw(); } }))));
-    const list = h("div", { class: "pn-triage" });
+    const list = scrollableRegion(h("div", { class: "pn-triage" }), "Triagem de e-mails");
     for (const item of triageRows(st.triage.items, st.triageFilter)) {
       const tag = triageTag(item);
       const m = item.message;
@@ -1693,7 +1703,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
     if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
-    const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+    const detail = scrollableRegion(h("div", { class: "pn-pane pn-detail pn-detail-scroll" }), "Detalhes do agente");
     // Em cima, a nova sessão grande (agente, pasta, o que fazer, recentes); embaixo, a sessão escolhida ou o dia.
     const launch = launchCard();
     launch.sync();
@@ -1701,13 +1711,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (row) detail.append(...agentDetail(row));
     else detail.append(...todayAgentsDetail({ today: st.todayUsage, history: st.history, delegated: delegatedSessions(st.board?.cards ?? []) }));
     // Coluna da esquerda: as sessões e, embaixo, as cotas dos planos que a ilha já leu.
-    const sessions = pane(t("Sessions"), null, h("div", { class: "pn-rows" }, ...list));
+    const sessions = pane(t("Sessions"), null, scrollableRegion(h("div", { class: "pn-rows" }, ...list), "Sessões dos agentes"));
     const cotas = cotasPane(cotasDosAgentes([
       { name: "Claude Code", usage: State.planUsage },
       { name: "Codex", usage: State.codexPlanUsage },
       { name: "Antigravity", usage: State.agyPlanUsage },
     ]));
-    return split(h("div", { class: "pn-col" }, sessions, cotas), detail);
+    return split(scrollableRegion(h("div", { class: "pn-col" }, sessions, cotas), "Sessões e cotas"), detail);
   }
 
   /** A aba GitHub: os dados que a ilha já lê da integração, e as propostas dos ajudantes (o mesmo cartão de antes). */
@@ -2373,9 +2383,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(flash);
   }
 
-  // Esc fecha o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
+  // Esc fecha o zoom, o chat ou o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !shown) return;
+    if (st.zoomKey) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeZoom();
+      return;
+    }
     // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
     if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
     e.stopImmediatePropagation();

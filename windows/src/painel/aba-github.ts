@@ -4,7 +4,7 @@
 // Os botões de publicar e de abrir PR são os da proposta (o `proposalDetail` do painel), com as mesmas
 // confirmações; nada é publicado daqui por conta própria.
 
-import { h, svg } from "../views/dom";
+import { h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
@@ -232,12 +232,12 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
   const sections = githubSections(conn.pulse, o.proposals);
   const list = pane("GitHub", ICONS.pull,
     conn.error ? h("div", { class: "pn-small pn-error", role: "alert", text: conn.error }) : null,
-    h("div", { class: "pn-rows" },
+    scrollableRegion(h("div", { class: "pn-rows" },
       ...sections.flatMap((s) => sectionBlock(s, o.selected, o.select)),
-    ),
+    ), "Itens do GitHub"),
   );
 
-  const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+  const detail = scrollableRegion(h("div", { class: "pn-pane pn-detail pn-detail-scroll" }), "Detalhes do GitHub");
   const key = o.selected ?? "";
   const picked = findGhItem(sections, o.selected);
   if (picked && key.startsWith("pr:")) {

@@ -2,7 +2,7 @@
 // "Mostrar letra" ligado, a linha da letra em cena. No estilo do cartão do Spotify (as mesmas classes np-*),
 // sem mexer nele. O que mostra vem de src-tauri/src/music.rs, pelos eventos de island/music.ts.
 
-import { h, svg, clear, dot } from "./dom";
+import { AccessibleSlider, h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
@@ -39,78 +39,8 @@ function seek(seconds: number) {
   void Bridge.musicControl("seek", target);
 }
 
-/** A barra de progresso: arrastar ou clicar em qualquer ponto. */
-class Bar {
-  readonly el: HTMLElement;
-  private fill: HTMLElement;
-  private knob: HTMLElement;
-  private hovering = false;
-  private dragging = false;
-  private fraction = 0;
-  enabled = true;
-  private accent: string;
-
-  constructor(accent: string, onChange: (f: number) => void, onCommit: (f: number) => void) {
-    this.accent = accent;
-    this.fill = h("i", { class: "np-fill" });
-    this.knob = h("i", { class: "np-knob" });
-    this.fill.style.background = "#C5C8CD";
-    this.el = h("div", { class: "np-bar" }, h("i", { class: "np-track" }), this.fill, this.knob);
-    this.el.addEventListener("mouseenter", () => {
-      this.hovering = true;
-      this.paint();
-    });
-    this.el.addEventListener("mouseleave", () => {
-      this.hovering = false;
-      this.paint();
-    });
-    this.el.addEventListener("pointerdown", (e) => {
-      if (!this.enabled || e.button !== 0) return;
-      e.stopPropagation();
-      this.dragging = true;
-      try {
-        this.el.setPointerCapture(e.pointerId);
-      } catch {
-        /* a captura é um mimo */
-      }
-      onChange(this.at(e.clientX));
-      this.paint();
-    });
-    this.el.addEventListener("pointermove", (e) => {
-      if (this.dragging) onChange(this.at(e.clientX));
-    });
-    const end = (e: PointerEvent) => {
-      if (!this.dragging) return;
-      this.dragging = false;
-      onCommit(this.at(e.clientX));
-      this.paint();
-    };
-    this.el.addEventListener("pointerup", end);
-    this.el.addEventListener("pointercancel", end);
-  }
-
-  private at(clientX: number): number {
-    const r = this.el.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width)));
-  }
-
-  set(fraction: number) {
-    this.fraction = Math.min(1, Math.max(0, fraction));
-    this.paint();
-  }
-
-  private paint() {
-    const active = this.enabled && (this.hovering || this.dragging);
-    this.el.classList.toggle("active", active);
-    const pct = `${this.fraction * 100}%`;
-    this.fill.style.width = pct;
-    this.fill.style.background = active ? this.accent : "#C5C8CD";
-    this.knob.style.left = `clamp(0px, calc(${pct} - 4.5px), calc(100% - 9px))`;
-  }
-}
-
 function iconButton(icon: string, size: number, onClick: () => void, title: string): HTMLElement {
-  const b = h("button", { class: "np-icon", title }, svg(icon, size));
+  const b = h("button", { type: "button", class: "np-icon", title, "aria-label": title }, svg(icon, size));
   b.style.color = "#C5C8CD";
   b.addEventListener("click", onClick);
   return b;
@@ -137,23 +67,30 @@ export function buildMusicCard(): MusicCardHost {
   let dragFraction: number | null = null;
   const elapsed = h("span", { class: "np-time elapsed" });
   const remaining = h("span", { class: "np-time remaining" });
-  const progress = new Bar(
+  const progress = new AccessibleSlider({
     accent,
-    (f) => {
+    label: "Progresso da reprodução",
+    min: 0,
+    max: 100,
+    formatValue: (f) => {
+      const d = Music.state.duration;
+      return d > 0 ? `${formatTime(f * d)} / ${formatTime(d)}` : `${Math.round(f * 100)}%`;
+    },
+    onChange: (f) => {
       dragFraction = f;
       paintProgress();
     },
-    (f) => {
+    onCommit: (f) => {
       dragFraction = null;
       seek(f * Music.state.duration);
     },
-  );
+  });
   const progressRow = h("div", { class: "np-progress" }, elapsed, progress.el, remaining);
 
   const prev = iconButton(ICONS.backward, 11, () => void Bridge.musicControl("previous"), "Anterior");
   const next = iconButton(ICONS.forward, 11, () => void Bridge.musicControl("next"), "Próxima");
-  const play = h("button", { class: "np-play", onclick: togglePlay });
-  const letra = h("button", { class: "np-letra", text: "Letra", onclick: toggleLyrics });
+  const play = h("button", { type: "button", class: "np-play", onclick: togglePlay });
+  const letra = h("button", { type: "button", class: "np-letra", text: "Letra", onclick: toggleLyrics });
   const controls = h("div", { class: "np-controls" },
     h("div", { class: "np-buttons" }, prev, play, next),
     h("div", { class: "grow" }),
@@ -185,6 +122,13 @@ export function buildMusicCard(): MusicCardHost {
     const d = s.duration;
     const pos = dragFraction != null ? dragFraction * d : musicPosition(s, Date.now());
     const f = dragFraction ?? (d > 0 ? Math.min(1, Math.max(0, pos / d)) : 0);
+    if (d > 0) {
+      progress.setRange(0, Math.round(d));
+      progress.setSteps(Math.min(0.05, 5 / d), Math.min(0.1, 15 / d));
+    } else {
+      progress.setRange(0, 100);
+      progress.setSteps(0.05, 0.1);
+    }
     progress.set(f);
     elapsed.textContent = formatTime(f * d);
     remaining.textContent = d > 0 ? `-${formatTime(Math.max(0, d - f * d))}` : "";

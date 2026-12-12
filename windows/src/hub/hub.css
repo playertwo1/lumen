@@ -5734,3 +5734,5 @@ button.hub-icon.tasks-cal-close {
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .av-limit .hub-input { width: 84px; }
+
+[role="region"][tabindex="0"]:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; border-radius: 6px; }
