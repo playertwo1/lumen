@@ -276,13 +276,9 @@ pub fn load_from(dir: &std::path::Path) -> State {
 
 /// Grava por um temporário e uma troca.
 pub fn save_to(dir: &std::path::Path, state: &State) -> bool {
-    std::fs::create_dir_all(dir)
-        .and_then(|_| serde_json::to_vec(state).map_err(std::io::Error::other))
-        .and_then(|bytes| {
-            let tmp = dir.join("vigia.json.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(&tmp, dir.join("vigia.json"))
-        })
+    serde_json::to_vec(state)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join("vigia.json"), &bytes))
         .is_ok()
 }
 
