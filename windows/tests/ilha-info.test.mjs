@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  compactEventLine, countdown, dayHeading, dedupeEvents, dueHeadsUp, eventsOnDay, nextBoundary, nextEvent, nothingConnected, rainHint,
+  capitalizeFirst, compactEventLine, countdown, dayHeading, dedupeEvents, longDayTitle, monthTitle, monthWeeks, weekdayLabels, dueHeadsUp, eventsOnDay, nextBoundary, nextEvent, nothingConnected, rainHint,
   weatherLine,
 } from "../src/core/ilha-info.ts";
+import { monthDays } from "../src/core/calendar.ts";
 import { compactCenter } from "../src/core/compact.ts";
 import { forAgent, formatTokens, formatUsd, modelLabel, todayLine } from "../src/core/uso-hoje.ts";
 
@@ -124,4 +125,28 @@ test("usage: tokens, dollars and model names read the way the card shows them", 
   assert.equal(claude.partial, true);
   assert.equal(todayLine(claude), "Hoje: ≥ US$ 3,40 · 1,3 mi tokens");
   assert.equal(todayLine(forAgent(today, "codex")), "Hoje: ~US$ 1,10 · 300 mil tokens");
+});
+
+test("the island calendar titles capitalize only the first letter", () => {
+  assert.equal(capitalizeFirst(""), "");
+  assert.equal(monthTitle(new Date(2026, 11, 1)), "Dezembro de 2026");
+  assert.equal(longDayTitle(new Date(2026, 11, 12)), "Sábado, 12 de dezembro");
+  assert.match(dayHeading(new Date(2026, 11, 12), new Date(NOW)), /^S\S+ 12 de dez/);
+});
+
+test("the island calendar weekdays are short names from Monday, never repeated letters", () => {
+  const labels = weekdayLabels();
+  assert.equal(labels.length, 7);
+  assert.equal(labels[0], "Seg");
+  assert.equal(labels[6], "Dom");
+  assert.equal(new Set(labels).size, 7);
+});
+
+test("the island calendar keeps only the weeks that have a day of the month", () => {
+  const dec = new Date(2026, 11, 1);
+  assert.equal(monthWeeks(monthDays(dec), dec).length, 35); // 30 nov … 3 jan
+  const feb = new Date(2021, 1, 1); // starts on a Monday, 28 days
+  assert.equal(monthWeeks(monthDays(feb), feb).length, 28);
+  const aug = new Date(2026, 7, 1); // starts on a Saturday, 31 days
+  assert.equal(monthWeeks(monthDays(aug), aug).length, 42);
 });

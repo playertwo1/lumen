@@ -129,7 +129,7 @@ class FalasController {
    */
   async checkInstrucoes(host: FalaHost, now = new Date()) {
     // Com o Lumen pausado nada é checado nem chamado (o Rust também não chama o modelo).
-    if (State.paused) return;
+    if (!LUMEN_WINDOWS || State.paused) return;
     // Uma fala achada espera a vez de sair: enquanto ela estiver pendente, nenhuma checagem nova gasta a cota,
     // e a pendente nunca é trocada por outra.
     if (this.pendente) {
@@ -179,7 +179,7 @@ class FalasController {
   /** Fechar o dia (fala 3): dia útil, do horário escolhido até as 22h, só com tarefa de hoje aberta. */
   async checkFecharDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
-    if (this.checking || !IS_TAURI || !(s.falaFecharDia ?? true) || !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) || !this.quiet()) return;
+    if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaFecharDia ?? true) || !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) || !this.quiet()) return;
     this.checking = true;
     try {
       const snap = await TasksBridge.state();
@@ -249,6 +249,8 @@ class FalasController {
    * de sempre.
    */
   cutucar(host: FalaHost, fala: Fala & { kind: Cutucada }, now = new Date()): boolean {
+    // As falas são do Lumen: no Coucou o aviso de sempre sai como antes.
+    if (!LUMEN_WINDOWS) return false;
     const s = State.settings;
     // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
     if (!popAllowed(State.quietApp, "fala")) return false;
@@ -300,8 +302,8 @@ class FalasController {
   }
 
   /**
-   * Fechar a fala ou trocar de vista para a voz: para a leitura. Só chama o comando quando há leitura em
-   * andamento (o `voice_stop` também cancela a ferramenta do chat em execução).
+   * Fechar a fala ou trocar de vista para a voz: para a leitura (`voice_stop_fala`, que não cancela a
+   * ferramenta do chat). Só chama o comando quando há leitura em andamento.
    */
   pararVoz() {
     if (!this.falando) return;

@@ -963,6 +963,11 @@ mod tests {
             "Back to inbox",
             "Today: {usage}",
             "From: {name}",
+            "Board",
+            "Show finished",
+            "Full board",
+            "Task",
+            "Promise",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
