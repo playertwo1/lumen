@@ -153,7 +153,7 @@ pub fn run_with_endpoint_and_stdio<R: BufRead, W: Write>(
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn is_silent_notification(line: &str) -> bool {
     let Ok(parsed) = serde_json::from_str::<Value>(line) else {
         return false;

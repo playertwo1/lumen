@@ -75,12 +75,6 @@ pub struct McpServerHandle {
 }
 
 impl McpServerHandle {
-    /// Caminho padrão do arquivo de descoberta em `local_dir()`.
-    #[allow(dead_code)]
-    pub fn default_endpoint_path() -> PathBuf {
-        default_endpoint_path()
-    }
-
     /// Inicia o listener loopback em `127.0.0.1:0`, grava o endpoint e aceita clientes autenticados.
     pub async fn start(
         runtime: MochiRuntime,
@@ -155,11 +149,6 @@ impl McpServerHandle {
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    #[allow(dead_code)]
-    pub fn endpoint_path(&self) -> &Path {
-        &self.endpoint_path
     }
 
     /// Encerra o servidor e remove o arquivo de descoberta.

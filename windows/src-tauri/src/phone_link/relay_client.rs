@@ -31,9 +31,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 use super::pairing::SecretStore;
-#[allow(unused_imports)]
-pub use super::relay_crypto::MailboxRole;
-use super::relay_crypto::{self as crypto, PairingKey, Session};
+use super::relay_crypto::{self as crypto, MailboxRole, PairingKey, Session};
 use super::server::{self, Shared};
 
 pub(super) const ROOM_KEY: &str = "phone-relay-room";
