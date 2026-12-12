@@ -405,19 +405,25 @@ pub fn kanban_board(window: WebviewWindow) -> Result<Board, String> {
 #[tauri::command]
 pub fn kanban_move(window: WebviewWindow, id: String, token: String, to: Column) -> Result<Board, String> {
     pessoal::only_hub(&window)?;
+    move_any(&id, &token, to)
+}
+
+/// O mesmo mover do Hub, para quem já conferiu a janela (o Hub em `kanban_move`, a ilha grande em
+/// `painel_move`): o token de uso único é a garantia de que o dono viu o cartão.
+pub(crate) fn move_any(id: &str, token: &str, to: Column) -> Result<Board, String> {
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
-    if crate::delegar_quadro::is_sessao_id(&id) {
-        let moved = crate::delegar_quadro::mover(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to);
+    if crate::delegar_quadro::is_sessao_id(id) {
+        let moved = crate::delegar_quadro::mover(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), id, token, to);
         return moved.map(|()| board()).map_err(|e| e.to_string());
     }
-    if crate::mail::cartoes::is_mail_id(&id) {
-        let moved = crate::mail::quadro::kanban_move(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to);
+    if crate::mail::cartoes::is_mail_id(id) {
+        let moved = crate::mail::quadro::kanban_move(&mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), id, token, to);
         return moved.map(|()| board()).map_err(|e| e.to_string());
     }
     let moved = pessoal::with_store_saved(|store| {
-        move_card(store, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), &id, &token, to, super::gateway::now_ms())
+        move_card(store, &mut TOKENS.lock().unwrap_or_else(PoisonError::into_inner), id, token, to, super::gateway::now_ms())
     })
     .unwrap_or(Err(MoveError::Unavailable));
     match moved {
