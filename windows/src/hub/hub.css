@@ -1,6 +1,7 @@
 @import "../tokens.css";
 @import "../focus-tokens.css";
 @import "../pill/mascot.css";
+@import "../core/targets.css";
 
 /* The Coucou window: an OLED-black sidebar, a dark panel holding the pages,
    and on top of each page a coloured band where little Mochis walk. Same
@@ -148,6 +149,7 @@ body.hub-window ::selection {
 }
 
 .hub-search-clear {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4206,6 +4208,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .tasks-preset-remove {
+  position: relative;
   width: 18px;
   height: 18px;
   padding: 0;
@@ -4601,6 +4604,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-page #settings-root button.switch {
+  position: relative;
   width: 36px;
   min-height: 20px;
   height: 20px;
@@ -5717,3 +5721,29 @@ button.hub-icon.tasks-cal-close {
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .av-limit .hub-input { width: 84px; }
+
+/* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
+.hub-search-clear::before,
+.hub-todo input[type="checkbox"]::before,
+.notes-checkbox::before,
+.tasks-checkbox::before,
+.tasks-subtask-label input[type="checkbox"]::before,
+.tasks-preset-remove::before,
+.hub-page #settings-root button.switch::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: max(100%, var(--target-min));
+  height: max(100%, var(--target-min));
+  transform: translate(-50%, -50%);
+}
+
+.hub-search-clear:focus-visible,
+.tasks-preset-remove:focus-visible,
+.hub-page #settings-root button.switch:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
