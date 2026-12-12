@@ -94,6 +94,9 @@ class FalasController {
     if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
     this.checking = true;
     try {
+      // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
+      // Quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
+      if ((await Bridge.proativoEmSilencio()) !== false) return;
       const dia = await this.lerDia();
       const fala = bomDia({
         now,
