@@ -25,14 +25,21 @@ message. It stores nothing and logs nothing.
    npx wrangler login
    npx wrangler secret put APNS_KEY_ID      # paste the Key ID
    npx wrangler secret put APNS_KEY < ~/Downloads/AuthKey_XXXXXXXXXX.p8
+   # Generate a random access key (43 chars) and store it as a secret (keep it for the Mac app):
+   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+   npx wrangler secret put ACCESS_KEY       # paste the generated access key (fail-closed if unset)
    npx wrangler deploy
    ```
    `deploy` prints the URL, like `https://coucou-relay.<you>.workers.dev`.
-3. Check it: `curl https://coucou-relay.<you>.workers.dev/` answers "Coucou relay".
+3. Configure the same access key on your Mac (in Keychain under service `fr.louisraille.NotchBuddy`, account `phoneRelayAccessKey`):
+   ```
+   security add-generic-password -U -s fr.louisraille.NotchBuddy -a phoneRelayAccessKey -w "<ACCESS_KEY>"
+   ```
+4. Check it: `curl https://coucou-relay.<you>.workers.dev/` answers "Coucou relay".
 
 ## API
 
-`POST /v1/live-activity`
+`POST /v1/live-activity` with header `Authorization: Bearer <ACCESS_KEY>`
 
 ```json
 { "token": "<hex>", "env": "development|production", "event": "start|update|end",
@@ -41,5 +48,5 @@ message. It stores nothing and logs nothing.
   "urgent": false, "dismissAfter": 0 }
 ```
 
-200 when Apple accepted the push, 410 when the token is no longer valid,
-400 when the request is malformed.
+200 when Apple accepted the push, 401 when the bearer token is missing/invalid or `ACCESS_KEY` is unset,
+429 when rate-limited, 410 when the token is no longer valid, 400 when the request is malformed.

@@ -1,5 +1,5 @@
 # Coucou relay: forwards Live Activity pushes from the Mac app to Apple (APNs).
-# Deploy: see README.md. Secrets (never in git): APNS_KEY, APNS_KEY_ID.
+# Deploy: see README.md. Secrets (never in git): APNS_KEY, APNS_KEY_ID, ACCESS_KEY.
 name = "coucou-relay"
 main = "src/index.ts"
 compatibility_date = "2026-09-01"
@@ -11,3 +11,9 @@ APNS_TOPIC = "fr.louisraille.Coucou.push-type.liveactivity"
 
 [observability]
 enabled = false
+
+# Push requests per source address (Workers Rate Limiting binding). Optional: the relay works without it.
+[[ratelimits]]
+name = "PUSH_LIMIT"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }
