@@ -190,11 +190,26 @@ export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
   return { kind: "fecharDia", title: "Fechando o dia", lines: [`${partes.join(" e ")}.`], actions };
 }
 
-/** Depois de adiar: quantas foram, com Desfazer enquanto a fala estiver aberta. */
-export function adiadas(n: number, falhas: number): Fala {
+/**
+ * As recorrentes abertas de hoje e as atrasadas. "Adiar tudo" não mexe nelas (adiar uma mexeria na série),
+ * então ficam em hoje: a fala de resultado conta quantas.
+ */
+export function recorrentesDeHoje(tasks: TodoItem[], now: Date): number {
+  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+  return [...atrasadas, ...hoje].filter((t) => !t.done && t.recurrence).length;
+}
+
+/** Depois de adiar: quantas foram, quantas recorrentes ficaram em hoje, com Desfazer enquanto a fala estiver aberta. */
+export function adiadas(n: number, falhas: number, recorrentes = 0): Fala {
   const lines = [n === 1 ? "1 tarefa foi para amanhã." : `${n} tarefas foram para amanhã.`];
   if (falhas > 0) lines.push(falhas === 1 ? "1 não deu para adiar; veja em Meu dia." : `${falhas} não deram para adiar; veja em Meu dia.`);
+  if (recorrentes > 0) lines.push(recorrentes === 1 ? "1 recorrente ficou em hoje." : `${recorrentes} recorrentes ficaram em hoje.`);
   return { kind: "adiadas", title: "Até amanhã!", lines, actions: n > 0 ? ["desfazer", "depois"] : ["verDia", "depois"] };
+}
+
+/** "Adiar tudo" sem conseguir ler as tarefas: diz isso, em vez de "0 tarefas foram para amanhã". */
+export function semLeituraDeTarefas(): Fala {
+  return { kind: "adiadas", title: "Não deu para adiar", lines: ["Não deu para ler as tarefas agora; nada foi adiado."], actions: ["verDia", "depois"] };
 }
 
 // ── Cutucadas (fala 2) ──
