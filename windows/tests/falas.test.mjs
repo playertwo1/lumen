@@ -241,8 +241,12 @@ test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o f
   const i = { id: "i1", texto: "Me avise do banco", hora: 8, minuto: 0, diasUteis: true, ligada: true };
   const t0 = new Date(2026, 11, 10, 8, 0);
   assert.deepEqual(ESPERAS_INSTRUCAO_MIN, [15, 30]);
-  for (const fim of ["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota"]) {
+  // "pausada" e "sem_registro" não são falha temporária: encerram o dia, sem novas tentativas.
+  for (const fim of ["avisou", "pulou", "sem_novidade", "teto", "desligada", "sem_cota", "pausada", "sem_registro"]) {
     assert.equal(depoisDaTentativa(fim, undefined, t0), null, fim);
+  }
+  for (const fim of ["falhou", "ocupado", null]) {
+    assert.notEqual(depoisDaTentativa(fim, undefined, t0), null, `${fim} tenta de novo`);
   }
   const t1 = depoisDaTentativa("falhou", undefined, t0);
   assert.deepEqual(t1, { dia: "2026-12-10", n: 1, depoisMs: t0.getTime() + 15 * MIN });

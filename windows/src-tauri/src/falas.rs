@@ -54,7 +54,7 @@ pub struct Instrucao {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resultado {
-    /// "avisou", "pulou", "sem_novidade", "sem_cota", "sem_cerebro", "teto", "desligada", "pausada", "ocupado" ou "falhou".
+    /// "avisou", "pulou", "sem_novidade", "sem_cota", "sem_cerebro", "sem_registro", "teto", "desligada", "pausada", "ocupado" ou "falhou".
     pub fim: &'static str,
     pub texto: Option<String>,
 }
@@ -119,22 +119,25 @@ fn linha_limpa(raw: &str) -> Option<String> {
     Some(cortar(sem_aspas, MAX_RESPOSTA).trim_end().to_string())
 }
 
-/// Lê a resposta: o primeiro objeto JSON dela (uma cerca de código em volta é tolerada). `{"avisar": false}`,
-/// resposta vazia ou o `[NADA]` antigo são quieto; `{"avisar": true, "texto": "…"}` com texto é aviso; o
-/// resto é inválido.
+/// O primeiro objeto JSON da resposta, se ele for JSON válido (uma cerca de código em volta é tolerada).
+fn objeto_json(t: &str) -> Option<serde_json::Value> {
+    let (ini, fim) = (t.find('{')?, t.rfind('}')?);
+    if fim < ini {
+        return None;
+    }
+    serde_json::from_str(&t[ini..=fim]).ok()
+}
+
+/// Lê a resposta. Um JSON válido manda: `{"avisar": false}` é quieto; `{"avisar": true, "texto": "…"}` com
+/// texto é aviso, mesmo que o texto contenha `[NADA]`. Sem JSON válido, o `[NADA]` antigo (ou resposta vazia)
+/// é quieto; o resto é inválido.
 pub fn ler_resposta(raw: &str) -> Leitura {
     let t = raw.trim();
-    if t.is_empty() || t.to_uppercase().contains(NADA) {
+    if t.is_empty() {
         return Leitura::Quieto;
     }
-    let (Some(ini), Some(fim)) = (t.find('{'), t.rfind('}')) else {
-        return Leitura::Invalida;
-    };
-    if fim < ini {
-        return Leitura::Invalida;
-    }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t[ini..=fim]) else {
-        return Leitura::Invalida;
+    let Some(v) = objeto_json(t) else {
+        return if t.to_uppercase().contains(NADA) { Leitura::Quieto } else { Leitura::Invalida };
     };
     match v.get("avisar").and_then(|a| a.as_bool()) {
         Some(false) => Leitura::Quieto,
@@ -209,20 +212,31 @@ fn arquivo() -> PathBuf {
     crate::platform::config_dir().join("falas-instrucoes.json")
 }
 
-fn ler_uso(path: &Path) -> Uso {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// Arquivo que ainda não existe é uso zero. Arquivo ilegível ou corrompido é `None`: sem saber quanto já foi
+/// gasto, a checagem não chama o modelo (falha fechado, como o teto pede).
+fn ler_uso(path: &Path) -> Option<Uso> {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Uso::default()),
+        Err(_) => None,
+    }
 }
 
-fn gravar_uso(path: &Path, uso: &Uso) {
+/// `true` só se o uso ficou gravado no disco.
+fn gravar_uso(path: &Path, uso: &Uso) -> bool {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(bytes) = serde_json::to_vec(uso) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
+    let Ok(bytes) = serde_json::to_vec(uso) else {
+        return false;
+    };
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, path).is_ok()
+}
+
+/// Sem o uso gravado, o modelo não é chamado: sem registro não há como provar o teto do dia.
+pub fn sem_registro_se(gravou: bool) -> Option<&'static str> {
+    (!gravou).then_some("sem_registro")
 }
 
 /// Uma checagem por vez: duas voltas da ilha no mesmo minuto não gastam duas chamadas.
@@ -292,7 +306,9 @@ pub async fn falas_instrucao_rodar(app: AppHandle, id: String, contexto: String,
     let instrucao = settings.fala_instrucoes.iter().find(|i| i.id == id).cloned();
     let ligada = instrucao.as_ref().is_some_and(|i| i.ligada && !i.texto.trim().is_empty());
     let path = arquivo();
-    let uso = ler_uso(&path);
+    let Some(uso) = ler_uso(&path) else {
+        return Resultado::fim("sem_registro");
+    };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
     if let Some(fim) = parar_antes_da_cota(pausado, ligada, &uso, &dia) {
         return Resultado::fim(fim);
@@ -314,9 +330,11 @@ pub async fn falas_instrucao_rodar(app: AppHandle, id: String, contexto: String,
         Err(NoBrain::NoQuota) => return Resultado::fim("sem_cota"),
         Err(NoBrain::NoEngine) => return Resultado::fim("sem_cerebro"),
     };
-    // Conta antes de chamar: uma chamada que falha também gastou.
+    // Conta antes de chamar: uma chamada que falha também gastou. Se a contagem não grava, não chama.
     let contado = uso.contar(&dia);
-    gravar_uso(&path, &contado);
+    if let Some(fim) = sem_registro_se(gravar_uso(&path, &contado)) {
+        return Resultado::fim(fim);
+    }
     let resposta = brain.complete(engine, SYSTEM, &user_prompt(&instrucao.texto, &contexto, &agora)).await;
     let fim = match resposta.as_deref().map(ler_resposta) {
         Ok(Leitura::Avisar(texto)) => Resultado { fim: "avisou", texto: Some(texto) },
@@ -341,6 +359,37 @@ mod tests {
         for raw in ["", "   ", "[NADA]", " [nada] ", "\"[NADA]\"", "{\"avisar\": false}", "```json\n{\"avisar\":false}\n```"] {
             assert_eq!(ler_resposta(raw), Leitura::Quieto, "{raw:?}");
         }
+    }
+
+    #[test]
+    fn a_valid_json_answer_is_never_silenced_by_a_nada_inside_its_text() {
+        assert_eq!(
+            ler_resposta("{\"avisar\": true, \"texto\": \"[NADA] Cliente X pediu retorno.\"}"),
+            Leitura::Avisar("[NADA] Cliente X pediu retorno.".into())
+        );
+        assert_eq!(ler_resposta("{\"avisar\": false, \"texto\": \"[NADA]\"}"), Leitura::Quieto);
+        // Sem JSON válido, o [NADA] continua sendo o silêncio antigo.
+        assert_eq!(ler_resposta("O banco disse [NADA] hoje"), Leitura::Quieto);
+        assert_eq!(ler_resposta("{avisar: true, texto: \"[NADA]\"}"), Leitura::Quieto);
+    }
+
+    #[test]
+    fn no_usage_record_means_no_model_call() {
+        assert_eq!(sem_registro_se(true), None, "gravou: segue para o modelo");
+        assert_eq!(sem_registro_se(false), Some("sem_registro"), "não gravou: não chama");
+    }
+
+    #[test]
+    fn an_unwritable_usage_file_is_reported_as_not_recorded() {
+        let dir = std::env::temp_dir().join(format!("lumen-falas-sem-reg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // O "diretório" do arquivo é um arquivo comum: não há onde gravar.
+        let bloqueio = dir.join("bloqueio");
+        std::fs::write(&bloqueio, b"x").unwrap();
+        let path = bloqueio.join("falas-instrucoes.json");
+        assert!(!gravar_uso(&path, &Uso { dia: "2026-12-10".into(), n: 1, ultimos: BTreeMap::new() }));
+        assert_eq!(sem_registro_se(gravar_uso(&path, &Uso::default())), Some("sem_registro"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -426,17 +475,20 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_file_survives_a_round_trip_and_a_bad_file_is_zero() {
+    fn the_usage_file_survives_a_round_trip_and_a_bad_file_is_unknown() {
         let dir = std::env::temp_dir().join(format!("lumen-falas-{}", std::process::id()));
         let path = dir.join("falas-instrucoes.json");
         let uso = Uso { dia: "2026-12-10".into(), n: 3, ultimos: BTreeMap::from([("a".to_string(), "0123".to_string())]) };
-        gravar_uso(&path, &uso);
-        assert_eq!(ler_uso(&path), uso);
+        assert!(gravar_uso(&path, &uso));
+        assert_eq!(ler_uso(&path), Some(uso));
         // O arquivo de antes, sem os resumos, continua valendo.
         std::fs::write(&path, br#"{"dia":"2026-12-10","n":2}"#).unwrap();
-        assert_eq!(ler_uso(&path), Uso { dia: "2026-12-10".into(), n: 2, ultimos: BTreeMap::new() });
+        assert_eq!(ler_uso(&path), Some(Uso { dia: "2026-12-10".into(), n: 2, ultimos: BTreeMap::new() }));
+        // Sem arquivo ainda é uso zero; arquivo corrompido não é zero: é desconhecido, e a checagem não chama.
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(ler_uso(&path), Some(Uso::default()));
         std::fs::write(&path, b"{nope").unwrap();
-        assert_eq!(ler_uso(&path), Uso::default());
+        assert_eq!(ler_uso(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
