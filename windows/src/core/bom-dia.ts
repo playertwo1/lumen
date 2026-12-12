@@ -11,7 +11,7 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
-  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar,
+  adiadas, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, fecharDia, fecharDiaDevido, planoDeAdiar, podeCutucar,
   type Adiamento, type ContagemDoDia, type Cutucada, type Fala,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -178,11 +178,23 @@ class FalasController {
    */
   cutucar(host: FalaHost, fala: Fala & { kind: Cutucada }, now = new Date()): boolean {
     const s = State.settings;
+    // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
+    if (!popAllowed(State.quietApp, "fala")) return false;
     const count = readCount();
     if (!podeCutucar(s.falaCutucadas ?? true, s.falaCaladas, fala.kind, count, now) || !this.quiet()) return false;
     writeCount(contarCutucada(count, now));
     this.show(host, fala);
     return true;
+  }
+
+  /**
+   * A cutucada de conversa (J6.1) diz quantas esperam no quadro, não só as que saíram neste ciclo.
+   * Sem quadro lido, vale o que saiu no ciclo.
+   */
+  async cutucarConversa(host: FalaHost, liberadas: number, now = new Date()): Promise<boolean> {
+    const board = await PainelBridge.board();
+    const esperando = board.ok ? whatsappCards(board.value).filter((c) => c.column === "precisa").length : 0;
+    return this.cutucar(host, cutucadaConversa(Math.max(esperando, liberadas)), now);
   }
 
   /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
