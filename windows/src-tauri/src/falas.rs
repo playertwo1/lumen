@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use crate::whatsapp::resposta::{pick_engine, Brain, NoBrain, SystemBrain};
+use crate::whatsapp::resposta::{Brain, Engine, EngineState, Engines, NoBrain, SystemBrain, LOW_QUOTA_PCT};
 
 /// Quantas instruções o dono pode guardar.
 pub const MAX_INSTRUCOES: usize = 5;
@@ -50,7 +50,7 @@ pub struct Instrucao {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resultado {
-    /// "avisou", "pulou", "sem_cota", "sem_cerebro", "teto", "desligada" ou "falhou".
+    /// "avisou", "pulou", "sem_cota", "sem_cerebro", "teto", "desligada", "pausada" ou "falhou".
     pub fim: &'static str,
     pub texto: Option<String>,
 }
@@ -176,29 +176,68 @@ impl Drop for Vez {
     }
 }
 
+/// A ordem em que a checagem para antes de qualquer chamada ao modelo: o Lumen pausado, a instrução
+/// desligada (ou sem texto) e o teto do dia. `None` segue para a cota e para o modelo.
+pub fn parar_antes_da_cota(pausado: bool, instrucao_ligada: bool, uso: &Uso, dia: &str) -> Option<&'static str> {
+    if pausado {
+        return Some("pausada");
+    }
+    if !instrucao_ligada {
+        return Some("desligada");
+    }
+    if !uso.cabe(dia) {
+        return Some("teto");
+    }
+    None
+}
+
+/// A escolha do motor para a checagem. Diferente do WhatsApp (`pick_engine`, que vale 50 % quando a cota não
+/// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23).
+pub fn escolher_motor(engines: Engines) -> Result<Engine, NoBrain> {
+    let prontos: Vec<(Engine, EngineState)> = [(Engine::Claude, engines.claude), (Engine::ChatGpt, engines.chatgpt)]
+        .into_iter()
+        .filter(|(_, s)| s.ready)
+        .collect();
+    if prontos.is_empty() {
+        return Err(NoBrain::NoEngine);
+    }
+    prontos
+        .into_iter()
+        .filter_map(|(e, s)| s.remaining.filter(|r| r.is_finite() && *r >= LOW_QUOTA_PCT).map(|r| (e, r)))
+        .fold(None::<(Engine, f64)>, |best, c| match best {
+            Some(b) if b.1 >= c.1 => Some(b),
+            _ => Some(c),
+        })
+        .map(|(e, _)| e)
+        .ok_or(NoBrain::NoQuota)
+}
+
 // ── O comando ─────────────────────────────────────────────────────────────────
 
 /// Roda a instrução `id` com o retrato que a ilha montou. `dia` é o dia local (`aaaa-mm-dd`) e `agora`,
 /// a hora em palavras ("quinta, 10/12, 08:00").
 #[tauri::command]
 pub async fn falas_instrucao_rodar(app: AppHandle, id: String, contexto: String, dia: String, agora: String) -> Resultado {
-    let Some(_vez) = Vez::pegar() else {
-        return Resultado::fim("pulou");
-    };
     if !dia_valido(&dia) {
         return Resultado::fim("falhou");
     }
     let settings = crate::settings::load();
-    let Some(instrucao) = settings.fala_instrucoes.iter().find(|i| i.id == id && i.ligada && !i.texto.trim().is_empty()).cloned() else {
-        return Resultado::fim("desligada");
-    };
+    let instrucao = settings.fala_instrucoes.iter().find(|i| i.id == id).cloned();
+    let ligada = instrucao.as_ref().is_some_and(|i| i.ligada && !i.texto.trim().is_empty());
     let path = arquivo();
     let uso = ler_uso(&path);
-    if !uso.cabe(&dia) {
-        return Resultado::fim("teto");
+    let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
+    if let Some(fim) = parar_antes_da_cota(pausado, ligada, &uso, &dia) {
+        return Resultado::fim(fim);
     }
+    let Some(instrucao) = instrucao else {
+        return Resultado::fim("desligada");
+    };
+    let Some(_vez) = Vez::pegar() else {
+        return Resultado::fim("pulou");
+    };
     let brain = SystemBrain { app };
-    let engine = match pick_engine(brain.engines().await) {
+    let engine = match escolher_motor(brain.engines().await) {
         Ok(e) => e,
         Err(NoBrain::NoQuota) => return Resultado::fim("sem_cota"),
         Err(NoBrain::NoEngine) => return Resultado::fim("sem_cerebro"),
@@ -255,6 +294,32 @@ mod tests {
         assert!(!uso.cabe("2026-12-10"));
         assert!(uso.cabe("2026-12-11"));
         assert_eq!(uso.contar("2026-12-11"), Uso { dia: "2026-12-11".into(), n: 1 });
+    }
+
+    #[test]
+    fn the_checagem_stops_in_order_before_any_call_paused_off_and_cap() {
+        let hoje = "2026-12-10";
+        let cheio = Uso { dia: hoje.into(), n: TETO_POR_DIA };
+        assert_eq!(parar_antes_da_cota(true, true, &Uso::default(), hoje), Some("pausada"), "pausado sempre vence");
+        assert_eq!(parar_antes_da_cota(true, false, &Uso::default(), hoje), Some("pausada"));
+        assert_eq!(parar_antes_da_cota(false, false, &Uso::default(), hoje), Some("desligada"));
+        assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"));
+        assert_eq!(parar_antes_da_cota(false, true, &Uso::default(), hoje), None, "só então vai para a cota e o modelo");
+        assert_eq!(parar_antes_da_cota(false, true, &cheio, "2026-12-11"), None, "o teto recomeça no dia seguinte");
+    }
+
+    #[test]
+    fn the_quota_is_read_strictly_and_unknown_is_never_called() {
+        let st = |ready, remaining| EngineState { ready, remaining };
+        let escolher = |c, g| escolher_motor(Engines { claude: c, chatgpt: g });
+        assert_eq!(escolher(st(true, Some(40.0)), st(false, None)), Ok(Engine::Claude));
+        assert_eq!(escolher(st(true, Some(30.0)), st(true, Some(80.0))), Ok(Engine::ChatGpt));
+        assert_eq!(escolher(st(true, Some(10.0)), st(false, None)), Ok(Engine::Claude), "10 % ainda pode");
+        assert_eq!(escolher(st(true, Some(9.9)), st(true, Some(0.0))), Err(NoBrain::NoQuota));
+        assert_eq!(escolher(st(true, None), st(true, None)), Err(NoBrain::NoQuota), "cota desconhecida: não chama");
+        assert_eq!(escolher(st(true, None), st(true, Some(40.0))), Ok(Engine::ChatGpt), "a conhecida ainda serve");
+        assert_eq!(escolher(st(true, Some(f64::NAN)), st(false, None)), Err(NoBrain::NoQuota));
+        assert_eq!(escolher(st(false, Some(90.0)), st(false, None)), Err(NoBrain::NoEngine));
     }
 
     #[test]
