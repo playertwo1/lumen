@@ -53,7 +53,7 @@ function draw(opened = []) {
   const [search] = card.find("INPUT");
   const [agent, state] = card.find("SELECT");
   const pick = (select, value) => { select.value = value; select.fire("change"); };
-  const groups = () => card.find("DIV").filter((el) => el.getAttribute("role") === "group").map((el) => el.getAttribute("aria-label"));
+  const groups = () => card.find("DIV").filter((el) => el.getAttribute("role") === "group" && !el.classList.contains("hub-segmented")).map((el) => el.getAttribute("aria-label"));
   const buttons = () => card.find("BUTTON");
   const byText = (text) => buttons().find((b) => b.textContent === text);
   return { card, search, agent, state, pick, groups, buttons, byText };
@@ -139,7 +139,7 @@ test("the card drops a session when its 24 h end passes while it stays open", ()
   };
   const history = [row("fresh", "Orbit", "codex", "active", hoursAgo(3)), row("older", "Garden", "codex", "done", hoursAgo(10))];
   const card = sessionHistoryCard(history, async () => true, () => now, timers);
-  const groups = () => card.find("DIV").filter((el) => el.getAttribute("role") === "group").map((el) => el.getAttribute("aria-label"));
+  const groups = () => card.find("DIV").filter((el) => el.getAttribute("role") === "group" && !el.classList.contains("hub-segmented")).map((el) => el.getAttribute("aria-label"));
   assert.deepEqual(groups(), ["Orbit", "Garden"]);
   assert.match(card.textContent, /Session in progress · Codex/);
   const first = pending.at(-1);

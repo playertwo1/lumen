@@ -84,7 +84,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     summaryBox.append(
       h("div", { class: "av-title", text: t("Daily summary") }),
       h("div", { class: "hub-note", text: t("Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.") }),
-      h("div", { class: "av-actions" }, toggle(v.summaryOn, (on) => save(on)), h("span", { text: t("Send the summary every day at") }), hourInput, h("span", { text: ":" }), minuteInput, h("span", { class: "hub-note", text: timeLabel(hour, minute) })),
+      h("div", { class: "av-actions" }, toggle(v.summaryOn, (on) => save(on), t("Daily summary")), h("span", { text: t("Send the summary every day at") }), hourInput, h("span", { text: ":" }), minuteInput, h("span", { class: "hub-note", text: timeLabel(hour, minute) })),
       h("div", { class: "av-actions" }, button(t("Send the summary now"), () => void VigiaBridge.summaryNow().then(show), "", true)),
       h("div", { class: "hub-note", text: v.ownChat ? t("It goes to the island and to the “Message yourself” chat.") : t("The “Message yourself” chat is off: the summary only goes to the island and the notification.") }),
       h("div", { class: "hub-note", text: t("Quiet hours and the grouping of notices are the ones on the Notices page.") }),
@@ -97,7 +97,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     beforeBox.append(
       h("div", { class: "av-title", text: t("Notice before an appointment") }),
       h("div", { class: "hub-note", text: t("30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.") }),
-      h("div", { class: "av-actions" }, toggle(v.beforeOn, (on) => void VigiaBridge.setBefore(on).then(show))),
+      h("div", { class: "av-actions" }, toggle(v.beforeOn, (on) => void VigiaBridge.setBefore(on).then(show), t("Notice before an appointment"))),
     );
   }
 
@@ -118,7 +118,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (detail) card.append(h("div", { class: "hub-note", text: detail }));
     }
     card.append(
-      h("div", { class: "av-actions" }, toggle(w.enabled, (on) => void VigiaBridge.setEnabled(w.id, on).then(show)), h("span", { text: t("Every {count} min", { count: "" }).trim() }), interval),
+      h("div", { class: "av-actions" }, toggle(w.enabled, (on) => void VigiaBridge.setEnabled(w.id, on).then(show), kindLabel(w.kind)), h("span", { text: t("Every {count} min", { count: "" }).trim() }), interval),
     );
     const next = nextLabel(w);
     if (next) card.append(h("div", { class: "hub-note", text: next }));

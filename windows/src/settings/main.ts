@@ -51,7 +51,7 @@ import { avisosWindowsSection } from "./avisos-windows";
 import { updateRows, updatesListener } from "./updates";
 import { backupRows } from "./backup";
 import { colorDot } from "./colors";
-import { renderDiff, statusDot } from "./parts";
+import { labeledRow, renderDiff, setSwitch, statusDot } from "./parts";
 import {
   LANGUAGES, LUMEN_WINDOWS, N_, PRODUCT_NAME, isRtl, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t, tn,
 } from "../i18n/i18n";
@@ -81,20 +81,22 @@ function pickColor(next: Record<string, string>) {
 
 // ── Reusable bits ─────────────────────────────────────────────────────────────
 
-function toggle(on: boolean, onChange: (v: boolean) => void): HTMLElement {
-  const el = h("button", { class: on ? "switch on" : "switch", "aria-pressed": on });
+export { labeledRow, setSwitch };
+
+export function toggle(on: boolean, onChange: (v: boolean) => void, label?: string): HTMLElement {
+  const el = h("button", {
+    type: "button",
+    role: "switch",
+    class: on ? "switch on" : "switch",
+    "aria-checked": on,
+    ...(label ? { "aria-label": label } : {}),
+  });
   el.addEventListener("click", () => {
     const next = !el.classList.contains("on");
-    el.classList.toggle("on", next);
+    setSwitch(el, next);
     onChange(next);
   });
   return el;
-}
-
-/** Shows a switch made by toggle() as on or off, without calling its onChange. */
-function setSwitch(el: HTMLElement, on: boolean) {
-  el.classList.toggle("on", on);
-  el.setAttribute("aria-pressed", String(on));
 }
 
 // ── Changes to Claude Code's settings.json ────────────────────────────────────
@@ -359,8 +361,8 @@ function planSection(status: HookStatus): HTMLElement {
         text: PLAN_SETTINGS_TEXT.claude,
       }),
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.claudeCli }),
-      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showClaude }), sw),
-      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showClaudeCompact }), swCompact),
+      labeledRow(PLAN_SETTINGS_TEXT.showClaude, sw),
+      labeledRow(PLAN_SETTINGS_TEXT.showClaudeCompact, swCompact),
       h("div", { class: "row" },
         h("label", { text: t("Relay") }),
         statusDot(status.planRelayInstalled),
@@ -379,8 +381,8 @@ function planSection(status: HookStatus): HTMLElement {
       ),
       // Codex: nothing to install, Coucou asks the Codex CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.codex }),
-      h("div", { class: "row" },
-        h("label", { text: PLAN_SETTINGS_TEXT.showCodex }),
+      labeledRow(
+        PLAN_SETTINGS_TEXT.showCodex,
         toggle(settings.showCodexPlanInNotch, (on) => {
           settings.showCodexPlanInNotch = on;
           void save();
@@ -388,8 +390,8 @@ function planSection(status: HookStatus): HTMLElement {
       ),
       // Antigravity: same, Coucou asks the agy CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agy }),
-      h("div", { class: "row" },
-        h("label", { text: PLAN_SETTINGS_TEXT.showAgy }),
+      labeledRow(
+        PLAN_SETTINGS_TEXT.showAgy,
         toggle(settings.showAntigravityPlanInNotch, (on) => {
           settings.showAntigravityPlanInNotch = on;
           void save();
@@ -399,8 +401,8 @@ function planSection(status: HookStatus): HTMLElement {
         class: "hint",
         text: "Avisa na ilha e no Windows quando a janela de 5h ou semanal de Claude, Codex ou Antigravity chegar a 50%, 40%, 30%, 20% e 10% restantes.",
       }),
-      h("div", { class: "row" },
-        h("label", { text: "Avisar nos limites de cota (50% a 10% restantes)" }),
+      labeledRow(
+        "Avisar nos limites de cota (50% a 10% restantes)",
         toggle(settings.planThresholdAlerts, (on) => {
           settings.planThresholdAlerts = on;
           void save();
@@ -435,7 +437,7 @@ function subscriptionsSection(): HTMLElement {
         void Bridge.subscriptionSet(row.provider, on).then((next) => {
           if (next) draw(next);
         });
-      });
+      }, SUBSCRIPTION_NAMES[row.provider] ?? p.name);
       const lines: HTMLElement[] = [];
       if (row.installed) {
         lines.push(h("div", { class: "hint", style: "color:#22c55e", text: t("{tool} found ✓", { tool: row.tool }) }));
@@ -618,7 +620,7 @@ function apiSection(hasKey: boolean, relay: boolean): HTMLElement {
     {},
     h("h2", {}, dot, h("span", { text: "Claude" })),
     state,
-    h("div", { class: "row" }, h("label", { text: t("API key") }), field, saveBtn, clearBtn),
+    labeledRow(t("API key"), field, { extra: [saveBtn, clearBtn] }),
     model.element,
     feedback,
   );
@@ -657,17 +659,26 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     const isMain = def.id === settings.mainPill;
     const on = settings.activeIntegrations.includes(def.id);
     const full = !isMain && !on && settings.activeIntegrations.length >= MAX_ACTIVE;
+    const nameId = `settings-pill-name-${def.id}`;
     const el = h("div", { class: full ? "pill-row full" : "pill-row" },
       colorDot(def, "width:10px;height:10px", () => settings.pillColors, pickColor),
-      h("span", { class: "name", text: def.name }),
+      h("span", { class: "name", id: nameId, text: def.name }),
     );
     if (isMain) {
       el.append(h("span", { class: "state", text: t("Main") }));
       return el;
     }
     const why = hint(def);
-    el.append(h("span", { class: "state", text: why ?? "" }));
-    const sw = h("button", { class: on ? "switch on" : "switch" }) as HTMLButtonElement;
+    const stateId = why ? `settings-pill-state-${def.id}` : undefined;
+    el.append(h("span", { class: "state", ...(stateId ? { id: stateId } : {}), text: why ?? "" }));
+    const sw = h("button", {
+      type: "button",
+      role: "switch",
+      class: on ? "switch on" : "switch",
+      "aria-checked": on,
+      "aria-labelledby": nameId,
+      ...(stateId ? { "aria-describedby": stateId } : {}),
+    }) as HTMLButtonElement;
     sw.disabled = full;
     sw.addEventListener("click", () => {
       const next = toggleDeclared(settings, def.id);
@@ -701,7 +712,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     h("h2", {}, h("span", { text: t("Active pills") })),
     h("div", { class: "hint", text: t("Choose the tools you use. Coucou only shows what you declare here.") }),
     slots,
-    h("div", { class: "row" }, h("label", { text: t("Main tool") }), main),
+    labeledRow(t("Main tool"), main),
     groups,
   );
 }
@@ -1257,8 +1268,8 @@ function googleSection(initial: GoogleStatus | null, initialError: string | null
     // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
     const driveBox = h("div", { style: "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--line, #333)" });
     driveBox.append(
-      h("div", { class: "row" },
-        h("label", { text: "Backup semanal automático" }),
+      labeledRow(
+        "Backup semanal automático",
         toggle(status.weeklyBackupEnabled, (enabled) => {
           void runAction(async () => {
             status = await GoogleBridge.setWeeklyBackup(enabled);
@@ -1341,7 +1352,14 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
   const offered = new Set(availablePills().map((p) => p.id));
   for (const def of INTEGRATIONS.filter((d) => offered.has(d.id))) {
     const active = settings.activeIntegrations.includes(def.id);
-    const sw = h("button", { class: active ? "switch on" : "switch" });
+    const nameId = `settings-int-name-${def.id}`;
+    const sw = h("button", {
+      type: "button",
+      role: "switch",
+      class: active ? "switch on" : "switch",
+      "aria-checked": active,
+      "aria-labelledby": nameId,
+    });
     sw.addEventListener("click", () => {
       const on = settings.activeIntegrations.includes(def.id);
       if (on) {
@@ -1350,7 +1368,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
         if (settings.activeIntegrations.length >= MAX_ACTIVE) return;
         settings.activeIntegrations = [...settings.activeIntegrations, def.id];
       }
-      sw.classList.toggle("on", !on);
+      setSwitch(sw, !on);
       declaredChanged();
     });
 
@@ -1378,24 +1396,23 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
         }
       });
       rows.append(
-        h("div", { class: "row" },
-          h("label", { style: "min-width:104px", text: t(field.label) }),
-          input, saveBtn, dotEl,
-        ),
+        labeledRow(t(field.label), input, { labelStyle: "min-width:104px", extra: [saveBtn, dotEl] }),
       );
     }
 
     if (def.hint) rows.append(h("div", { class: "hint", text: t(def.hint) }));
     if (def.id === "integration_player") {
+      const lyricsHint = h("div", { class: "hint",
+        text: "Letra sincronizada do LRCLIB (lrclib.net), sem conta. Só com isto ligado o Lumen consulta a internet: envia o artista, o título e a duração da faixa. As letras ficam guardadas neste computador." });
       rows.append(
         h("div", { class: "hint", style: "padding-top:5px",
           text: "Segue o que está tocando no Windows, em qualquer player: navegador, YouTube Music, Apple Music, VLC…" }),
-        h("div", { class: "row" },
-          h("label", { style: "min-width:104px", text: "Mostrar letra" }),
+        labeledRow(
+          "Mostrar letra",
           toggle(settings.showLyrics, (v) => { settings.showLyrics = v; void save(); }),
+          { labelStyle: "min-width:104px", describedBy: lyricsHint },
         ),
-        h("div", { class: "hint",
-          text: "Letra sincronizada do LRCLIB (lrclib.net), sem conta. Só com isto ligado o Lumen consulta a internet: envia o artista, o título e a duração da faixa. As letras ficam guardadas neste computador." }),
+        lyricsHint,
       );
     }
     if (def.id === "integration_spotify") {
@@ -1412,7 +1429,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
         h("div", { style: "display:flex;align-items:center;gap:8px;min-width:132px;padding-top:4px" },
           sw,
           colorDot(def, "", () => settings.pillColors, pickColor),
-          h("span", { style: "font-size:12.5px", text: def.name }),
+          h("span", { id: nameId, style: "font-size:12.5px", text: def.name }),
         ),
         rows,
       ),
@@ -1456,7 +1473,7 @@ function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
       }
     });
     rows.append(
-      h("div", { class: "row" }, h("label", { style: "min-width:104px", text: field.label }), input, saveBtn, dotEl),
+      labeledRow(field.label, input, { labelStyle: "min-width:104px", extra: [saveBtn, dotEl] }),
     );
   }
   const hint = h("div", {
@@ -1519,6 +1536,7 @@ export function generalSection(): HTMLElement {
   const volume = h("input", {
     type: "range", min: "0", max: "0.2", step: "0.005",
     value: String(settings.soundVolume),
+    "aria-label": t("Volume"),
   }) as HTMLInputElement;
   volume.addEventListener("input", () => {
     settings.soundVolume = Number(volume.value);
@@ -1629,67 +1647,53 @@ export function generalSection(): HTMLElement {
   volume.addEventListener("blur", () => generalSync?.());
   autoClose.addEventListener("blur", () => generalSync?.());
 
+  const openOnHoverHint = h("div", { class: "hint", text: t("Hovering the island opens it; it folds again shortly after the pointer leaves. Click inside to keep it open.") });
+  const pcVitalsHint = h("div", { class: "hint", text: t("Mochi reacts to your CPU, memory, temperature and battery while he is visible.") });
+  const alertsHint = h("div", { class: "hint", text: t("When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.") });
+  const clickOpensHint = h("div", { class: "hint", text: t("A click on a session's pill brings its terminal or editor forward, as Open terminal does.") });
+  const showClockHint = h("div", { class: "hint", text: t("The date and the time in the middle of the island when it is compact.") });
+  const cornerHint = h("div", { class: "hint", text: "Ou segure a ilha (fora da Bússola e dos botões) e arraste: ao soltar, ela gruda na borda mais próxima." });
+  const closedHint = h("div", { class: "hint", text: t("A PC has no notch: once closed, a small island stays at the top of the screen. Hover it to bring Coucou back. Hidden, move the pointer to the very top of the screen.") });
+  const autoCloseHint = h("span", { class: "hint", text: t("seconds after you leave the island") });
+
   return h(
     "section",
     {},
     h("h2", {}, h("span", { text: t("General") })),
-    h("div", { class: "row" },
-      h("label", { text: t("Sound") }),
-      sound,
-      volume,
-    ),
+    labeledRow(t("Sound"), sound, { extra: [volume] }),
     h("div", { class: "row" }, soundsFolder, reloadSounds, customCount),
     h("div", { class: "hint", text: t("Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.") }),
-    h("div", { class: "row" },
-      h("label", { text: t("Open on hover") }),
-      openOnHover,
-    ),
-    h("div", { class: "hint", text: t("Hovering the island opens it; it folds again shortly after the pointer leaves. Click inside to keep it open.") }),
+    labeledRow(t("Open on hover"), openOnHover, { describedBy: openOnHoverHint }),
+    openOnHoverHint,
     ...(pcVitals ? [
-      h("div", { class: "row" },
-        h("label", { text: t("Mochi reacts to your PC") }),
-        pcVitals,
-      ),
-      h("div", { class: "hint", text: t("Mochi reacts to your CPU, memory, temperature and battery while he is visible.") }),
+      labeledRow(t("Mochi reacts to your PC"), pcVitals, { describedBy: pcVitalsHint }),
+      pcVitalsHint,
     ] : []),
-    h("div", { class: "row" },
-      h("label", { text: t("Open for every pill’s alerts") }),
+    labeledRow(
+      t("Open for every pill’s alerts"),
       toggle(settings.alertsFromAllPills, (v) => { settings.alertsFromAllPills = v; void save(); }),
+      { describedBy: alertsHint },
     ),
-    h("div", { class: "hint", text: t("When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.") }),
-    h("div", { class: "row" },
-      h("label", { text: t("Clicking an agent opens its window") }),
+    alertsHint,
+    labeledRow(
+      t("Clicking an agent opens its window"),
       toggle(settings.clickOpensWindow, (v) => { settings.clickOpensWindow = v; void save(); }),
+      { describedBy: clickOpensHint },
     ),
-    h("div", { class: "hint", text: t("A click on a session's pill brings its terminal or editor forward, as Open terminal does.") }),
-    h("div", { class: "row" },
-      h("label", { text: t("Show clock in the island") }),
+    clickOpensHint,
+    labeledRow(
+      t("Show clock in the island"),
       toggle(settings.showClock, (v) => { settings.showClock = v; void save(); }),
+      { describedBy: showClockHint },
     ),
-    h("div", { class: "hint", text: t("The date and the time in the middle of the island when it is compact.") }),
-    h("div", { class: "row" },
-      h("label", { text: t("Position") }),
-      corner,
-    ),
-    h("div", { class: "hint", text: "Ou segure a ilha (fora da Bússola e dos botões) e arraste: ao soltar, ela gruda na borda mais próxima." }),
-    h("div", { class: "row" },
-      h("label", { text: t("Closed island shows") }),
-      closed,
-    ),
-    h("div", { class: "hint", text: t("A PC has no notch: once closed, a small island stays at the top of the screen. Hover it to bring Coucou back. Hidden, move the pointer to the very top of the screen.") }),
-    h("div", { class: "row" },
-      h("label", { text: t("Auto-close") }),
-      autoClose,
-      h("span", { class: "hint", text: t("seconds after you leave the island") }),
-    ),
-    h("div", { class: "row" },
-      h("label", { text: t("Island lives on") }),
-      screen,
-    ),
-    h("div", { class: "row" },
-      h("label", { text: t("Launch at startup") }),
-      autostart,
-    ),
+    showClockHint,
+    labeledRow(t("Position"), corner, { describedBy: cornerHint }),
+    cornerHint,
+    labeledRow(t("Closed island shows"), closed, { describedBy: closedHint }),
+    closedHint,
+    labeledRow(t("Auto-close"), autoClose, { describedBy: autoCloseHint, extra: [autoCloseHint] }),
+    labeledRow(t("Island lives on"), screen),
+    labeledRow(t("Launch at startup"), autostart),
     ...(LUMEN_WINDOWS ? falasRows() : []),
     ...(LUMEN_WINDOWS ? appProfilesRows() : []),
     ...recapRows(),
@@ -1716,7 +1720,7 @@ function languageRow(): HTMLElement {
     void save();
     applyLanguage();
   });
-  return h("div", { class: "row" }, h("label", { text: t("Language") }), select);
+  return labeledRow(t("Language"), select);
 }
 
 // ── Shortcuts section ─────────────────────────────────────────────────────────
@@ -1851,7 +1855,7 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       }) as HTMLButtonElement;
       keycap.disabled = !binding.enabled;
       keycap.addEventListener("click", () => record(d.id, binding, keycap));
-      const sw = toggle(binding.enabled, (on) => store(d.id, { keys: binding.keys, enabled: on }));
+      const sw = toggle(binding.enabled, (on) => store(d.id, { keys: binding.keys, enabled: on }), t(SHORTCUT_TEXT[d.id]));
       const tag = binding.enabled ? tagFor(d.id, dups) : null;
       list.append(h("div", { class: binding.enabled ? "row shortcut" : "row shortcut off" },
         sw,
@@ -1975,7 +1979,7 @@ function appProfilesRows(): HTMLElement[] {
           draw();
         },
       });
-      list.append(h("div", { class: "row" }, h("label", { style: "min-width:150px", text: appLabel(exe) }), select, remove));
+      list.append(labeledRow(appLabel(exe), select, { labelStyle: "min-width:150px", extra: [remove] }));
     }
   };
 
@@ -2005,22 +2009,24 @@ function appProfilesRows(): HTMLElement[] {
   });
 
   draw();
+  const clickThroughHint = h("div", { class: "hint", text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal." });
   return [
     h("div", { class: "row" }, h("label", { text: "Perfis por app" }), add, feedback),
     picker,
     list,
     h("div", { class: "hint", text: "Para cada app, a ilha esconde ou só mostra avisos importantes (pedidos de permissão) enquanto ele está na frente. Um pedido de permissão sempre aparece." }),
-    h("div", { class: "row" },
-      h("label", { text: "Segurar Ctrl+Alt para clicar através da ilha" }),
+    labeledRow(
+      "Segurar Ctrl+Alt para clicar através da ilha",
       toggle(settings.clickThroughHold ?? false, (v) => { settings.clickThroughHold = v; void save(); }),
+      { describedBy: clickThroughHint },
     ),
-    h("div", { class: "hint", text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal." }),
+    clickThroughHint,
   ];
 }
 
 /** Falas do Lumen (spec 2026-12-12-lumen-proativo): o bom dia na ilha e se as falas dizem nomes. */
 function falasRows(): HTMLElement[] {
-  const hora = h("select", {}) as HTMLSelectElement;
+  const hora = h("select", { "aria-label": "Horário do bom dia" }) as HTMLSelectElement;
   for (let hh = 5; hh <= 11; hh++) {
     hora.append(h("option", { value: String(hh), text: `${String(hh).padStart(2, "0")}:00` }));
   }
@@ -2030,33 +2036,39 @@ function falasRows(): HTMLElement[] {
     settings.falaBomDiaHora = horaDoBomDia(Number(hora.value));
     void save();
   });
+  const bomDiaHint = h("div", { class: "hint", text: "Uma vez por dia, na primeira vez que você volta ao computador depois do horário (até o meio-dia), o Lumen abre a ilha com o próximo compromisso, as tarefas de hoje e quem espera resposta. Não usa IA." });
+  const nomesHint = h("div", { class: "hint", text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada)." });
+  const vozHint = h("div", { class: "hint", text: "Com a voz escolhida em Voz e ditado → OK Lumen. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando." });
+  const cutucadasHint = h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." });
   return [
-    h("div", { class: "row" },
-      h("label", { text: "Bom dia na ilha" }),
+    labeledRow(
+      "Bom dia na ilha",
       toggle(settings.falaBomDia ?? true, (v) => {
         settings.falaBomDia = v;
         hora.disabled = !v;
         void save();
       }),
-      h("span", { class: "hint", text: "a partir de" }),
-      hora,
+      { describedBy: bomDiaHint, extra: [h("span", { class: "hint", text: "a partir de" }), hora] },
     ),
-    h("div", { class: "hint", text: "Uma vez por dia, na primeira vez que você volta ao computador depois do horário (até o meio-dia), o Lumen abre a ilha com o próximo compromisso, as tarefas de hoje e quem espera resposta. Não usa IA." }),
-    h("div", { class: "row" },
-      h("label", { text: "Mostrar nomes nas falas" }),
+    bomDiaHint,
+    labeledRow(
+      "Mostrar nomes nas falas",
       toggle(settings.falaNomes ?? false, (v) => { settings.falaNomes = v; void save(); }),
+      { describedBy: nomesHint },
     ),
-    h("div", { class: "hint", text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada)." }),
-    h("div", { class: "row" },
-      h("label", { text: "Ler as falas em voz alta" }),
+    nomesHint,
+    labeledRow(
+      "Ler as falas em voz alta",
       toggle(settings.falaVoz ?? false, (v) => { settings.falaVoz = v; void save(); }),
+      { describedBy: vozHint },
     ),
-    h("div", { class: "hint", text: "Com a voz escolhida em Voz e ditado → OK Lumen. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando." }),
-    h("div", { class: "row" },
-      h("label", { text: "Cutucadas" }),
+    vozHint,
+    labeledRow(
+      "Cutucadas",
       toggle(settings.falaCutucadas ?? true, (v) => { settings.falaCutucadas = v; void save(); }),
+      { describedBy: cutucadasHint },
     ),
-    h("div", { class: "hint", text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre." }),
+    cutucadasHint,
     caladasRow(),
     ...fecharDiaRows(),
     ...instrucoesRows(),
@@ -2084,11 +2096,12 @@ function instrucoesRows(): HTMLElement[] {
         type: "text",
         maxlength: String(MAX_TEXTO_INSTRUCAO),
         placeholder: "Ex.: me avise só se houver algo de cliente ou do banco",
+        "aria-label": "Instrução da checagem",
         style: "flex:1 1 auto;min-width:0",
       }) as HTMLInputElement;
       texto.value = item.texto;
       texto.addEventListener("change", () => guardar(lista().map((i) => (i.id === item.id ? { ...i, texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO) } : i))));
-      const hora = h("input", { type: "time" }) as HTMLInputElement;
+      const hora = h("input", { type: "time", "aria-label": "Horário da checagem" }) as HTMLInputElement;
       hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
       hora.addEventListener("change", () => {
         const [hh, mm] = hora.value.split(":").map(Number);
@@ -2102,7 +2115,7 @@ function instrucoesRows(): HTMLElement[] {
         texto,
         hora,
         h("label", { class: "hint" }, uteis, " dias úteis"),
-        toggle(item.ligada, (v) => guardar(lista().map((i) => (i.id === item.id ? { ...i, ligada: v } : i)))),
+        toggle(item.ligada, (v) => guardar(lista().map((i) => (i.id === item.id ? { ...i, ligada: v } : i))), "Ativar checagem"),
         h("button", { text: "Apagar", onclick: () => { guardar(lista().filter((i) => i.id !== item.id)); draw(); } }),
       ));
     }
@@ -2123,7 +2136,7 @@ function instrucoesRows(): HTMLElement[] {
 
 /** Fechar o dia (fala 3): ligar e a hora, de 15:00 a 21:00. */
 function fecharDiaRows(): HTMLElement[] {
-  const hora = h("select", {}) as HTMLSelectElement;
+  const hora = h("select", { "aria-label": "Horário de fechar o dia" }) as HTMLSelectElement;
   for (let hh = 15; hh <= 21; hh++) hora.append(h("option", { value: String(hh), text: `${hh}:00` }));
   hora.value = String(horaDoFecharDia(settings.falaFecharDiaHora));
   hora.disabled = !(settings.falaFecharDia ?? true);
@@ -2131,18 +2144,18 @@ function fecharDiaRows(): HTMLElement[] {
     settings.falaFecharDiaHora = horaDoFecharDia(Number(hora.value));
     void save();
   });
+  const fecharHint = h("div", { class: "hint", text: "Em dia útil, se ficou tarefa de hoje ou atrasada, o Lumen pergunta se você quer adiar tudo para amanhã (com Desfazer). Tarefas que se repetem ficam como estão." });
   return [
-    h("div", { class: "row" },
-      h("label", { text: "Fechar o dia" }),
+    labeledRow(
+      "Fechar o dia",
       toggle(settings.falaFecharDia ?? true, (v) => {
         settings.falaFecharDia = v;
         hora.disabled = !v;
         void save();
       }),
-      h("span", { class: "hint", text: "a partir de" }),
-      hora,
+      { describedBy: fecharHint, extra: [h("span", { class: "hint", text: "a partir de" }), hora] },
     ),
-    h("div", { class: "hint", text: "Em dia útil, se ficou tarefa de hoje ou atrasada, o Lumen pergunta se você quer adiar tudo para amanhã (com Desfazer). Tarefas que se repetem ficam como estão." }),
+    fecharHint,
   ];
 }
 
@@ -2186,7 +2199,7 @@ function recapRows(): HTMLElement[] {
   const feedback = h("span", { class: "hint" });
   const sw = toggle(true, (v) => { void Bridge.recapSetEnabled(v); });
   void Bridge.recapPrefs().then((prefs) => {
-    if (prefs) sw.classList.toggle("on", prefs.enabled);
+    if (prefs) setSwitch(sw, prefs.enabled);
   });
   const clearBtn = h("button", {
     class: "danger",
@@ -2201,12 +2214,9 @@ function recapRows(): HTMLElement[] {
       }, 2400);
     },
   }) as HTMLButtonElement;
+  const keepHint = h("span", { class: "hint", text: T.keep });
   return [
-    h("div", { class: "row" },
-      h("label", { text: T.label }),
-      sw,
-      h("span", { class: "hint", text: T.keep }),
-    ),
+    labeledRow(T.label, sw, { describedBy: keepHint, extra: [keepHint] }),
     h("div", { class: "row" },
       h("label", {}),
       clearBtn,

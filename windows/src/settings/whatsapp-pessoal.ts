@@ -13,6 +13,7 @@ import { WHATSAPP_GREEN } from "../core/whatsapp";
 import { chatProprioSection } from "./chat-proprio";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -59,10 +60,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const saveBtn = h("button", { class: "primary", text: t("Save personal WhatsApp") });
   const saveNote = h("div", {});
 
-  const switchState = (el: HTMLElement, on: boolean) => {
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-pressed", String(on));
-  };
+  const switchState = setSwitch;
 
   async function save(change: Partial<{ enabled: boolean }> = {}) {
     const p = view?.prefs;
@@ -238,9 +236,9 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    h("div", { class: "row" }, h("label", { text: t("Bridge port") }), portInput),
-    h("div", { class: "row" }, h("label", { text: t("Approval Gate port") }), approvalInput),
-    h("div", { class: "row" }, h("label", { text: t("Start the bridge automatically") }), autoStartSwitch),
+    labeledRow(t("Bridge port"), portInput),
+    labeledRow(t("Approval Gate port"), approvalInput),
+    labeledRow(t("Start the bridge automatically"), autoStartSwitch),
     h("div", { class: "row" }, h("label", { text: "" }), pathInput),
     autoStartHint,
     h("div", { class: "row" }, saveBtn),
@@ -269,7 +267,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     {},
     h("h2", {}, h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }), h("span", { text: t("Personal WhatsApp (read-only)") })),
     h("div", { class: "hint", text: t("Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.") }),
-    h("div", { class: "row" }, h("label", { text: t("Read my personal WhatsApp") }), enableSwitch),
+    labeledRow(t("Read my personal WhatsApp"), enableSwitch),
     body,
   );
   body.style.display = "none";

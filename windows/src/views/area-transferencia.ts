@@ -20,7 +20,7 @@ export function buildClipboardView(_actions: ViewActions): ViewHost {
   const title = h("b", { class: "cb-title", text: "Área de transferência" });
   const count = h("span", { class: "cb-count" });
   const note = h("span", { class: "cb-note" });
-  const toggle = h("button", { class: "btn secondary cb-btn" }) as HTMLButtonElement;
+  const toggle = h("button", { type: "button", class: "btn secondary cb-btn", text: "Pausar histórico" }) as HTMLButtonElement;
   const clearBtn = h("button", { class: "btn secondary cb-btn", text: "Limpar tudo" }) as HTMLButtonElement;
   const list = h("div", { class: "picker-list cb-list" });
   const head = h("div", { class: "cb-head" }, title, count, note, h("span", { class: "cb-spacer" }), toggle, clearBtn);

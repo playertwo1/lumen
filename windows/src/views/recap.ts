@@ -141,7 +141,13 @@ export function buildRecap(actions: ViewActions): ViewHost {
   function showShare(s: WeeklySummary) {
     const thumb = h("canvas", { class: "recap-thumb" });
     const status = h("div", { class: "recap-status" });
-    const sw = h("button", { class: Recap.prefs.hideProjects ? "switch on" : "switch" });
+    const sw = h("button", {
+      type: "button",
+      role: "switch",
+      class: Recap.prefs.hideProjects ? "switch on" : "switch",
+      "aria-checked": Recap.prefs.hideProjects,
+      "aria-label": tl("Hide project names"),
+    });
 
     const draw = () => {
       shareCanvas = renderShareImage(s, Recap.prefs.hideProjects);
@@ -164,6 +170,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
     sw.addEventListener("click", () => {
       const next = !Recap.prefs.hideProjects;
       sw.classList.toggle("on", next);
+      sw.setAttribute("aria-checked", String(next));
       void Recap.setHideProjects(next);
       draw();
       clear(status);

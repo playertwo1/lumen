@@ -176,7 +176,7 @@ export function sessionHistoryCard(
     const stateOptions: [string, string][] = [["all", t("All states")], ...HISTORY_STATES.map((state): [string, string] => [state, STATE_LABELS[state]()])];
     const state = select<string>(stateOptions, filter.state, (value) => { filter.state = value as HistoryFilter["state"]; draw(); });
     state.setAttribute("aria-label", t("Filter by state"));
-    const windowPicker = segmented<HistoryFilter["window"]>([["day", t("Last 24 h")], ["all", t("All time")]], filter.window, (value) => { filter.window = value; draw(); });
+    const windowPicker = segmented<HistoryFilter["window"]>([["day", t("Last 24 h")], ["all", t("All time")]], filter.window, (value) => { filter.window = value; draw(); }, t("Recent sessions"));
     controls.append(agent, state, windowPicker, button(t("Clear filters"), () => {
       Object.assign(filter, DEFAULT_HISTORY_FILTER);
       search.value = "";
