@@ -1,5 +1,7 @@
-//! J11: a ferramenta `delegar_codigo`. Um pedido do chat do Lumen abre uma sessão do Claude Code ou
-//! do Codex na pasta de um projeto, pelo mesmo `launch_session` da Nova sessão da ilha.
+//! J11: a ferramenta `delegar_codigo`. Um pedido do chat do Lumen abre uma sessão do Claude Code, do
+//! Codex ou do Antigravity na pasta de um projeto, pelo mesmo `launch_session` da Nova sessão da ilha.
+//! O Antigravity só abre por pedido explícito (`agente: "antigravity"`): a cota dele não é lida, então
+//! o `auto` escolhe só entre Claude Code e Codex.
 //!
 //! O que fica de fora de propósito:
 //! - O texto do pedido nunca passa por shell: vai como argumento do processo (`launch.rs`).
@@ -204,7 +206,8 @@ impl Preferencia {
             "auto" => Ok(Preferencia::Auto),
             "claude" => Ok(Preferencia::Agente(LaunchAgent::Claude)),
             "codex" => Ok(Preferencia::Agente(LaunchAgent::Codex)),
-            _ => Err(ToolError::InvalidInput("agente deve ser auto, claude ou codex".into())),
+            "antigravity" => Ok(Preferencia::Agente(LaunchAgent::Antigravity)),
+            _ => Err(ToolError::InvalidInput("agente deve ser auto, claude, codex ou antigravity".into())),
         }
     }
 
@@ -216,9 +219,11 @@ impl Preferencia {
     }
 }
 
+/// O nome do agente como o quadro e o registro o guardam (é o `coucou_agent` que o hook manda).
 fn nome(a: LaunchAgent) -> &'static str {
     match a {
         LaunchAgent::Codex => "codex",
+        LaunchAgent::Antigravity => "antigravity",
         _ => "claude",
     }
 }
@@ -235,6 +240,7 @@ pub const PADRAO: LaunchAgent = LaunchAgent::Claude;
 /// Escolhe o agente. Pedido explícito vale (e falha se o CLI não está instalado, sem trocar de agente
 /// em silêncio). No automático: um só instalado, esse; com as duas cotas lidas, a de mais folga (a
 /// diferença abaixo de 5 pontos é empate e vale o padrão); faltando leitura de uma delas, o padrão.
+/// O Antigravity nunca entra no automático (a cota dele não é lida): só pelo pedido explícito.
 pub fn escolher(
     pref: Preferencia,
     disponiveis: &[LaunchAgent],
@@ -246,7 +252,7 @@ pub fn escolher(
         Preferencia::Agente(a) if tem(a) => Ok(Escolha { agente: a, motivo: "escolha do pedido" }),
         Preferencia::Agente(a) => Err(ToolError::PrerequisiteMissing(format!(
             "o {} não está instalado neste computador",
-            if a == LaunchAgent::Codex { "Codex" } else { "Claude Code" }
+            rotulo(a)
         ))),
         Preferencia::Auto => match (tem(LaunchAgent::Claude), tem(LaunchAgent::Codex)) {
             (false, false) => Err(ToolError::PrerequisiteMissing("nem o Claude Code nem o Codex estão instalados".into())),
@@ -294,7 +300,11 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
 }
 
 fn rotulo(a: LaunchAgent) -> &'static str {
-    if a == LaunchAgent::Codex { "Codex" } else { "Claude Code" }
+    match a {
+        LaunchAgent::Codex => "Codex",
+        LaunchAgent::Antigravity => "Antigravity",
+        _ => "Claude Code",
+    }
 }
 
 /// O que o cartão de clique mostra (J11.5): o agente, o projeto e o texto inteiro, numa linha.
@@ -387,7 +397,7 @@ fn entradas() -> Entradas {
     let (claude, codex) = cotas();
     let disponiveis = launch::launch_agents()
         .into_iter()
-        .filter(|s| s.available && matches!(s.agent, LaunchAgent::Claude | LaunchAgent::Codex))
+        .filter(|s| s.available && matches!(s.agent, LaunchAgent::Claude | LaunchAgent::Codex | LaunchAgent::Antigravity))
         .map(|s| s.agent)
         .collect();
     Entradas { projetos: projetos(), disponiveis, claude, codex }
@@ -453,13 +463,13 @@ fn disponivel(ctx: &ToolContext) -> Availability {
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
-        description: "Abre uma sessão do Claude Code ou do Codex num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota), claude ou codex. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
+        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
         input_schema: json!({
             "type": "object",
             "properties": {
                 "projeto": {"type": "string", "minLength": 1, "maxLength": 260},
                 "pedido": {"type": "string", "minLength": 1, "maxLength": MAX_PEDIDO},
-                "agente": {"type": "string", "enum": ["auto", "claude", "codex"]}
+                "agente": {"type": "string", "enum": ["auto", "claude", "codex", "antigravity"]}
             },
             "required": ["projeto", "pedido"],
             "additionalProperties": false
@@ -722,5 +732,74 @@ mod tests {
         // Escolha antiga demais não vale.
         let depois = Instant::now() + VALIDADE_ESCOLHA + Duration::from_secs(1);
         assert_eq!(aplicar_mostrada(agora, Some(&m), depois).escolha.agente, LaunchAgent::Claude);
+    }
+
+    // ── J11.7: o Antigravity só abre por pedido explícito ──────────────────────
+
+    fn tres() -> Vec<LaunchAgent> {
+        vec![LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity]
+    }
+
+    #[test]
+    fn antigravity_so_abre_por_pedido_explicito_e_o_auto_nunca_o_escolhe() {
+        let sem_cota = Cota::default();
+        let e = escolher(Preferencia::Agente(LaunchAgent::Antigravity), &tres(), sem_cota, sem_cota).unwrap();
+        assert_eq!((e.agente, e.motivo), (LaunchAgent::Antigravity, "escolha do pedido"));
+        // Sem o CLI, falha dizendo qual, sem trocar de agente em silêncio.
+        let err = escolher(Preferencia::Agente(LaunchAgent::Antigravity), &ambos(), sem_cota, sem_cota).unwrap_err();
+        assert!(matches!(err, ToolError::PrerequisiteMissing(m) if m.contains("Antigravity")));
+        // O automático ignora o Antigravity, com ou sem cota lida.
+        for (c, x) in [(Cota::default(), Cota::default()), (cota(99.0, 99.0), cota(98.0, 98.0)), (cota(1.0, 1.0), cota(1.0, 1.0))] {
+            let a = escolher(Preferencia::Auto, &tres(), c, x).unwrap().agente;
+            assert!(matches!(a, LaunchAgent::Claude | LaunchAgent::Codex), "{a:?}");
+        }
+        // Só o Antigravity instalado: o automático recusa em vez de abri-lo.
+        assert!(matches!(
+            escolher(Preferencia::Auto, &[LaunchAgent::Antigravity], sem_cota, sem_cota),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+        assert_eq!(Preferencia::de(&json!({"agente": "antigravity"})).unwrap(), Preferencia::Agente(LaunchAgent::Antigravity));
+        assert!(Preferencia::de(&json!({"agente": "hermes"})).is_err());
+        assert_eq!(tool().input_schema["properties"]["agente"]["enum"], json!(["auto", "claude", "codex", "antigravity"]));
+    }
+
+    #[test]
+    fn delegar_com_antigravity_mostra_o_cartao_e_abre_o_mesmo_agente() {
+        let e = entradas_fixas(Cota::default(), Cota::default(), &tres());
+        let p = planejar(&json!({"projeto": "site", "pedido": "corrige o login", "agente": "antigravity"}), &e).unwrap();
+        assert_eq!(p.escolha.agente, LaunchAgent::Antigravity);
+        let r = resumo(&p);
+        assert!(r.contains("Antigravity") && r.contains("\"site\"") && r.contains("corrige o login"), "{r}");
+        assert!(!r.contains("cota") && !r.contains("C:\\"), "{r}");
+        let visto: RefCell<Vec<(String, LaunchAgent)>> = RefCell::new(Vec::new());
+        let saida = executar(&p, &|pasta, _, agente| {
+            visto.borrow_mut().push((pasta.into(), agente));
+            LaunchResult { ok: true, error: None }
+        })
+        .unwrap();
+        assert_eq!(*visto.borrow(), [("C:\\sint\\site".to_string(), LaunchAgent::Antigravity)]);
+        assert_eq!(saida["agente"], "antigravity");
+        assert!(verificar(&json!({}), &saida).is_ok());
+        assert_eq!(audit(&json!({}), &Ok(saida)), "delegar código: sessão aberta com antigravity");
+    }
+
+    #[test]
+    fn o_pedido_hostil_chega_intacto_ao_antigravity_e_o_perigoso_e_recusado() {
+        let e = entradas_fixas(Cota::default(), Cota::default(), &tres());
+        let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
+        let p = planejar(&json!({"projeto": "site", "pedido": hostil, "agente": "antigravity"}), &e).unwrap();
+        let visto: RefCell<Option<String>> = RefCell::new(None);
+        executar(&p, &|_, pedido, _| {
+            *visto.borrow_mut() = Some(pedido.to_string());
+            LaunchResult { ok: true, error: None }
+        })
+        .unwrap();
+        assert_eq!(visto.into_inner().as_deref(), Some(hostil));
+        // Com o Antigravity valem as mesmas recusas: `-i`, `--help`, `/`, `!` e `#` no começo.
+        for ruim in ["-i outra coisa", "--help", "/login", "!del tudo", "# lembrar"] {
+            let r = planejar(&json!({"projeto": "site", "pedido": ruim, "agente": "antigravity"}), &e);
+            assert!(matches!(r, Err(ToolError::InvalidInput(_))), "{ruim}");
+        }
+        assert!(planejar(&json!({"projeto": "financeiro", "pedido": "oi", "agente": "antigravity"}), &e).is_err());
     }
 }

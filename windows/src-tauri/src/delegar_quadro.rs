@@ -13,6 +13,15 @@
 // "clear" e "resume") não encerram: a sessão do dono continua. O que falta ao teste real: uma sessão
 // aberta à mão na mesma pasta e no mesmo agente dentro da janela ainda pode ser confundida com a
 // delegada.
+//
+// J11.7, Antigravity: o hook dele não manda `SessionStart` nem `SessionEnd`. Por isso o cartão liga
+// no primeiro `UserPromptSubmit` (o `PreInvocation` do Antigravity) do mesmo agente, na mesma pasta,
+// dentro da janela, com o mesmo critério de candidato único; o próprio pedido delegado é esse primeiro
+// envio. O fim é o fim de rodada: `Stop` (sucesso), `StopFailure` e `Interrupt` levam para Feito. Um
+// evento repetido ou atrasado (`uso_agentes/antigravity.rs` diz que a rodada já acabou) não mexe em
+// nada, e `StopPending` (trabalho em segundo plano) e `StopInconclusive` não encerram. O que falta ao
+// teste real: confirmar que `workspacePaths` do Antigravity traz a pasta da abertura, e que uma conversa
+// já aberta na mesma pasta não manda o primeiro pedido dentro da janela.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +34,9 @@ use tauri::Emitter;
 use crate::delegar::{mesma_pasta, sem_barra_final};
 use crate::whatsapp::kanban::{Card, CardKind, CardStatus, Column, MoveError};
 
+/// O nome que o hook manda para o Antigravity (`coucou_agent`) e que o cartão guarda.
+const AGENTE_ANTIGRAVITY: &str = "antigravity";
+
 /// A janela entre abrir o terminal e o `SessionStart` chegar ao app.
 const JANELA_MS: i64 = 10 * 60 * 1000;
 /// Cartões guardados (os mais novos); o resto sai.
@@ -36,7 +48,7 @@ const VALIDADE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub struct Sessao {
     /// `sessao-` + hash curto; estável para o cartão.
     pub id: String,
-    /// "claude" ou "codex".
+    /// "claude", "codex" ou "antigravity".
     pub agente: String,
     pub projeto: String,
     pub pasta: String,
@@ -90,20 +102,29 @@ impl Quadro {
         }
         match evento {
             "SessionStart" => self.ligar(sessao, agente, cwd, agora),
+            // J11.7: o Antigravity não manda `SessionStart`; o primeiro pedido da conversa faz esse papel.
+            "UserPromptSubmit" if agente == AGENTE_ANTIGRAVITY => self.ligar(sessao, agente, cwd, agora),
             "SessionEnd" => {
                 if matches!(motivo, "clear" | "resume") {
                     return false;
                 }
-                let Some(item) = self.itens.iter_mut().find(|s| s.sessao.as_deref() == Some(sessao)) else { return false };
-                if item.coluna != "afazer" {
-                    return false;
-                }
-                item.coluna = "feito".into();
-                item.fim = Some(agora);
-                true
+                self.encerrar(sessao, agora)
             }
+            // J11.7: o fim de rodada do Antigravity. `StopPending` e `StopInconclusive` não caem aqui.
+            "Stop" | "StopFailure" | "Interrupt" if agente == AGENTE_ANTIGRAVITY => self.encerrar(sessao, agora),
             _ => false,
         }
+    }
+
+    /// Leva para Feito o cartão ligado àquela sessão, se ainda estiver em "Em andamento".
+    fn encerrar(&mut self, sessao: &str, agora: i64) -> bool {
+        let Some(item) = self.itens.iter_mut().find(|s| s.sessao.as_deref() == Some(sessao)) else { return false };
+        if item.coluna != "afazer" {
+            return false;
+        }
+        item.coluna = "feito".into();
+        item.fim = Some(agora);
+        true
     }
 
     fn ligar(&mut self, sessao: &str, agente: &str, cwd: &str, agora: i64) -> bool {
@@ -140,12 +161,11 @@ impl Quadro {
             .iter()
             .map(|s| {
                 let token = tokens.entry(s.id.clone()).or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default()).clone();
-                let agente = if s.agente == "codex" { "Codex" } else { "Claude Code" };
                 Card {
                     id: s.id.clone(),
                     kind: CardKind::Session,
                     column: Column::from_slug(&s.coluna).unwrap_or(Column::ToDo),
-                    title: format!("{agente} · {}", s.projeto),
+                    title: format!("{} · {}", rotulo_do_agente(&s.agente), s.projeto),
                     group: false,
                     summary: None,
                     summary_parts: Vec::new(),
@@ -233,9 +253,29 @@ fn agente_do_hook(payload: &Value) -> &str {
     }
 }
 
-/// Chamada pelo relay do hook a cada evento. Barata: sai logo quando não há cartão.
-pub fn observe(payload: &Value, evento: &str) {
-    if !matches!(evento, "SessionStart" | "SessionEnd") {
+/// O que mostrar no título do cartão para o agente guardado.
+fn rotulo_do_agente(agente: &str) -> &'static str {
+    match agente {
+        "codex" => "Codex",
+        AGENTE_ANTIGRAVITY => "Antigravity",
+        _ => "Claude Code",
+    }
+}
+
+/// Os eventos que podem mexer no quadro. Uma reentrega ou um atraso de rodada já encerrada
+/// (`repetida`, vindo do controle de rodadas do Antigravity) não mexe em nada.
+pub fn relevante(evento: &str, repetida: bool) -> bool {
+    !repetida
+        && matches!(
+            evento,
+            "SessionStart" | "SessionEnd" | "UserPromptSubmit" | "Stop" | "StopFailure" | "Interrupt"
+        )
+}
+
+/// Chamada pelo relay do hook a cada evento, depois do controle de rodadas (`repetida` é a decisão
+/// dele). Barata: sai logo quando não há cartão.
+pub fn observe(payload: &Value, evento: &str, repetida: bool) {
+    if !relevante(evento, repetida) {
         return;
     }
     let texto = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
@@ -412,6 +452,114 @@ mod tests {
         assert_eq!(agente_do_hook(&json!({})), "claude");
         assert_eq!(agente_do_hook(&json!({"coucou_agent": "claude-desktop"})), "claude");
         assert_eq!(agente_do_hook(&json!({"coucou_agent": "codex"})), "codex");
+    }
+
+    // ── J11.7: o Antigravity entra no quadro ──────────────────────────────────
+
+    const CONV: &str = "conv-agy-1";
+
+    fn com_cartao_agy() -> (Quadro, String) {
+        let mut q = Quadro::default();
+        let id = q.abrir("antigravity", "site", PASTA, T0);
+        (q, id)
+    }
+
+    #[test]
+    fn o_cartao_do_antigravity_tem_o_titulo_dele() {
+        let (q, _) = com_cartao_agy();
+        let cartoes = q.cartoes(&mut HashMap::new());
+        assert_eq!(cartoes[0].title, "Antigravity · site");
+        assert!(!serde_json::to_string(&cartoes[0]).unwrap().contains("sint"));
+    }
+
+    #[test]
+    fn o_primeiro_pedido_do_antigravity_liga_o_cartao() {
+        let (mut q, id) = com_cartao_agy();
+        // O pedido de outro agente na mesma pasta não liga.
+        assert!(!q.observar("UserPromptSubmit", CONV, "claude", PASTA, "", T0 + 1));
+        assert!(q.itens[0].sessao.is_none());
+        // O primeiro envio da conversa do Antigravity liga (o próprio pedido delegado).
+        assert!(q.observar("UserPromptSubmit", CONV, "antigravity", "C:\\sint\\site\\", "", T0 + 2_000));
+        assert_eq!(q.itens[0].sessao.as_deref(), Some(CONV));
+        assert_eq!(coluna(&q, &id), "afazer");
+        // Um segundo envio da mesma conversa não muda o vínculo nem mexe no cartão.
+        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 3_000));
+    }
+
+    #[test]
+    fn o_primeiro_pedido_do_antigravity_fora_da_janela_ou_de_outra_pasta_nao_liga() {
+        let (mut q, _) = com_cartao_agy();
+        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", "C:\\sint\\outra", "", T0 + 1));
+        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + JANELA_MS + 1));
+        assert!(q.itens[0].sessao.is_none());
+    }
+
+    #[test]
+    fn dois_cartoes_do_antigravity_na_mesma_pasta_nao_ligam_nenhum() {
+        let mut q = Quadro::default();
+        q.abrir("antigravity", "site", PASTA, T0);
+        q.abrir("antigravity", "site", PASTA, T0 + 1_000);
+        assert!(!q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 2_000));
+        assert!(q.itens.iter().all(|s| s.sessao.is_none()));
+    }
+
+    #[test]
+    fn o_fim_de_rodada_do_antigravity_leva_o_cartao_para_feito_uma_vez() {
+        let (mut q, id) = com_cartao_agy();
+        q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 1);
+        assert!(q.observar("Stop", CONV, "antigravity", "", "", T0 + 60_000));
+        assert_eq!(coluna(&q, &id), "feito");
+        assert_eq!(q.itens[0].fim, Some(T0 + 60_000));
+        // Outra rodada da mesma conversa, já com o cartão em Feito: não mexe de novo.
+        assert!(!q.observar("Stop", CONV, "antigravity", "", "", T0 + 70_000));
+        assert_eq!(q.itens[0].fim, Some(T0 + 60_000));
+    }
+
+    #[test]
+    fn falha_e_interrupcao_do_antigravity_tambem_encerram_a_rodada() {
+        for evento in ["StopFailure", "Interrupt"] {
+            let (mut q, id) = com_cartao_agy();
+            q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 1);
+            assert!(q.observar(evento, CONV, "antigravity", "", "", T0 + 2), "{evento}");
+            assert_eq!(coluna(&q, &id), "feito", "{evento}");
+        }
+    }
+
+    #[test]
+    fn segundo_plano_e_inconclusivo_do_antigravity_nao_encerram() {
+        let (mut q, id) = com_cartao_agy();
+        q.observar("UserPromptSubmit", CONV, "antigravity", PASTA, "", T0 + 1);
+        for evento in ["StopPending", "StopInconclusive", "PostToolUse", "PreToolUse"] {
+            assert!(!q.observar(evento, CONV, "antigravity", "", "", T0 + 2), "{evento}");
+        }
+        assert_eq!(coluna(&q, &id), "afazer");
+        // Os eventos que mexem no quadro são só os de início e de fim.
+        assert!(!relevante("StopPending", false));
+        assert!(!relevante("StopInconclusive", false));
+        assert!(relevante("Stop", false));
+    }
+
+    #[test]
+    fn reentrega_ou_atraso_do_antigravity_nao_mexe_no_quadro() {
+        assert!(!relevante("Stop", true), "reentrega de rodada encerrada");
+        assert!(!relevante("UserPromptSubmit", true));
+        assert!(!relevante("Interrupt", true));
+        // Sem a decisão de repetida, a rodada segue o caminho normal.
+        assert!(relevante("Stop", false));
+    }
+
+    #[test]
+    fn o_fim_de_rodada_nunca_encerra_cartao_de_claude_ou_codex() {
+        let (mut q, id) = com_cartao("claude");
+        q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1);
+        for evento in ["Stop", "StopFailure", "Interrupt"] {
+            assert!(!q.observar(evento, "s1", "claude", "", "", T0 + 2), "{evento}");
+        }
+        assert_eq!(coluna(&q, &id), "afazer");
+        // Um Stop de uma conversa do Antigravity sem vínculo não move nenhum cartão.
+        let (mut q2, id2) = com_cartao_agy();
+        assert!(!q2.observar("Stop", CONV, "antigravity", "", "", T0 + 1));
+        assert_eq!(coluna(&q2, &id2), "afazer");
     }
 
     #[test]
