@@ -15,6 +15,7 @@ use tauri::AppHandle;
 use crate::cli_relay::Cli;
 use crate::flow::store::SummaryEngine;
 use crate::settings::Settings;
+use crate::tasks::model::days_from_civil;
 use crate::{claude, claude_code, cli_relay, local_chat, openai_compat, secrets};
 
 pub const ANTHROPIC: &str = "anthropic";
@@ -186,11 +187,6 @@ const WEEKDAYS: [&str; 7] = [
     "Friday",
     "Saturday",
 ];
-
-/// Days since 1970-01-01 of a calendar date (proleptic Gregorian).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    crate::tasks::model::days_from_civil(year, month, day)
-}
 
 fn unix_now_secs() -> i64 {
     std::time::SystemTime::now()

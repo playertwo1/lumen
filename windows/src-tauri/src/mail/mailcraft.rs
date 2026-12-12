@@ -2254,19 +2254,9 @@ fn parse_iso_utc_ms(s: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    let days = days_from_civil(y, m, d);
+    let days = crate::tasks::model::days_from_civil(y, i64::from(m), i64::from(d));
     let secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
     Some(secs * 1000)
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = y - if m <= 2 { 1 } else { 0 };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m_i = m as i64;
-    let doy = (153 * (m_i + if m_i > 2 { -3 } else { 9 }) + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
@@ -3069,5 +3059,19 @@ sys.exit(1)
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_iso_utc_ms_handles_epoch_leap_days_and_pre_epoch_round_trips() {
+        assert_eq!(parse_iso_utc_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_utc_ms("1969-12-31T00:00:00Z"), Some(-86_400_000));
+        assert_eq!(parse_iso_utc_ms("2000-02-29T00:00:00Z"), Some(951_782_400_000));
+        assert_eq!(parse_iso_utc_ms("2024-02-29T12:34:56Z"), Some(1_709_210_096_000));
+
+        for (y, m, d) in [(1968, 2, 29), (1969, 12, 31), (1970, 1, 1), (2000, 2, 29), (2024, 2, 29)] {
+            let iso = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
+            let ms = parse_iso_utc_ms(&iso).expect("valid ISO timestamp");
+            assert_eq!(crate::tasks::model::civil_from_days(ms.div_euclid(86_400_000)), (y, m, d));
+        }
     }
 }

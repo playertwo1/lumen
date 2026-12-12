@@ -517,22 +517,8 @@ fn gitlab_ci(raw: Option<&str>) -> CiState {
 
 /// Gregorian date and Sunday-based weekday for a day counted from 1970-01-01.
 fn civil_day(day: i64) -> (i32, u32, u32, u8) {
-    let z = day + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + i64::from(m <= 2);
-    (
-        year as i32,
-        m as u32,
-        d as u32,
-        (day + 4).rem_euclid(7) as u8,
-    )
+    let (year, month, date) = crate::tasks::model::civil_from_days(day);
+    (year as i32, month as u32, date as u32, (day + 4).rem_euclid(7) as u8)
 }
 
 fn gitlab_activity(events: &[Value], fetched_at: u64) -> GitHubActivity {
@@ -1934,5 +1920,28 @@ mod tests {
             Some("42".to_string())
         );
         assert_eq!(parse_execution_id(&json!({ "foo": "bar" })), None);
+    }
+
+    #[test]
+    fn civil_day_handles_epoch_leap_days_and_pre_epoch_round_trips() {
+        // 1970-01-01 was a Thursday (weekday 4 in Sunday=0..Saturday=6).
+        assert_eq!(civil_day(0), (1970, 1, 1, 4));
+        // 1969-12-31 was a Wednesday (3).
+        assert_eq!(civil_day(-1), (1969, 12, 31, 3));
+        // 2000-02-29 was a Tuesday (2).
+        let leap_2000 = crate::tasks::model::days_from_civil(2000, 2, 29);
+        assert_eq!(civil_day(leap_2000), (2000, 2, 29, 2));
+        // 2024-02-29 was a Thursday (4).
+        let leap_2024 = crate::tasks::model::days_from_civil(2024, 2, 29);
+        assert_eq!(civil_day(leap_2024), (2024, 2, 29, 4));
+        // Pre-epoch leap day: 1968-02-29 was a Thursday (4).
+        let leap_1968 = crate::tasks::model::days_from_civil(1968, 2, 29);
+        assert_eq!(civil_day(leap_1968), (1968, 2, 29, 4));
+
+        for day in [leap_1968, -1, 0, leap_2000, leap_2024] {
+            let (y, m, d, weekday) = civil_day(day);
+            assert_eq!(crate::tasks::model::days_from_civil(i64::from(y), i64::from(m), i64::from(d)), day);
+            assert_eq!(weekday, (day + 4).rem_euclid(7) as u8);
+        }
     }
 }
