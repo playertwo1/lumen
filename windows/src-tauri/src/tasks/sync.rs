@@ -1891,15 +1891,12 @@ mod tests {
     }
 
     impl MemMailbox {
-        fn push_for_pc_raw(&self, id: &str, sealed_bytes: Vec<u8>) -> u64 {
+        fn push_for_pc_raw(&self, _id: &str, sealed_bytes: Vec<u8>) -> u64 {
             let mut seq_guard = self.next_seq.lock().unwrap();
             let seq = *seq_guard;
             *seq_guard += 1;
             self.to_pc.lock().unwrap().push(MailboxEnvelopeItem {
                 seq,
-                id: id.to_string(),
-                created_at: 1_794_668_400_000,
-                size_bytes: sealed_bytes.len(),
                 payload: sealed_bytes,
             });
             seq
@@ -1930,19 +1927,11 @@ mod tests {
             }
             assert_eq!(to, MailboxRole::Phone);
             let mut phone_q = self.to_phone.lock().unwrap();
-            if let Some(pos) = phone_q.iter().position(|(id, _)| id == msg_id) {
-                return Ok(MailboxPostOutcome {
-                    seq: (pos + 1) as u64,
-                    id: msg_id.to_string(),
-                    duplicate: true,
-                });
+            if phone_q.iter().any(|(id, _)| id == msg_id) {
+                return Ok(MailboxPostOutcome);
             }
             phone_q.push((msg_id.to_string(), body.to_vec()));
-            Ok(MailboxPostOutcome {
-                seq: phone_q.len() as u64,
-                id: msg_id.to_string(),
-                duplicate: false,
-            })
+            Ok(MailboxPostOutcome)
         }
 
         fn list(
@@ -1971,10 +1960,8 @@ mod tests {
             let total_pending = pending.len() as u64;
             let messages: Vec<MailboxEnvelopeItem> =
                 pending.into_iter().take(limit as usize).collect();
-            let latest_seq = messages.last().map(|m| m.seq).unwrap_or(after_seq);
             Ok(MailboxListResponse {
                 messages,
-                latest_seq,
                 pending_count: total_pending,
             })
         }
@@ -1994,15 +1981,9 @@ mod tests {
             }
             assert_eq!(for_role, MailboxRole::Pc);
             let mut q = self.to_pc.lock().unwrap();
-            let before = q.len();
             q.retain(|m| m.seq > upto_seq);
-            let deleted = (before - q.len()) as u64;
             *self.acked_pc.lock().unwrap() = upto_seq;
-            Ok(MailboxAckResponse {
-                acked_upto: upto_seq,
-                deleted,
-                remaining: q.len() as u64,
-            })
+            Ok(MailboxAckResponse)
         }
 
         fn stats(
@@ -2017,16 +1998,13 @@ mod tests {
             if revoked {
                 return Err(MailboxHttpError::Revoked);
             }
-            let pending_pc = self.to_pc.lock().unwrap().len() as u64;
             let pending_phone = self
                 .pending_phone_override
                 .lock()
                 .unwrap()
                 .unwrap_or_else(|| self.to_phone.lock().unwrap().len() as u64);
             Ok(MailboxStatsResponse {
-                pending_pc,
                 pending_phone,
-                stored_bytes: 0,
                 revoked,
             })
         }

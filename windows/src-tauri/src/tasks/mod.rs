@@ -1521,15 +1521,11 @@ mod tests {
             _target: &Target,
             _creds: &Credentials,
             _to: MailboxRole,
-            msg_id: &str,
+            _msg_id: &str,
             _body: &[u8],
         ) -> Result<MailboxPostOutcome, MailboxHttpError> {
             *self.posted.lock().unwrap() += 1;
-            Ok(MailboxPostOutcome {
-                seq: 1,
-                id: msg_id.to_string(),
-                duplicate: false,
-            })
+            Ok(MailboxPostOutcome)
         }
 
         fn list(
@@ -1548,10 +1544,8 @@ mod tests {
                 .filter(|m| m.seq > after_seq)
                 .cloned()
                 .collect();
-            let latest_seq = messages.last().map(|m| m.seq).unwrap_or(after_seq);
             Ok(MailboxListResponse {
                 messages,
-                latest_seq,
                 pending_count: 0,
             })
         }
@@ -1565,11 +1559,7 @@ mod tests {
         ) -> Result<MailboxAckResponse, MailboxHttpError> {
             let mut acked = self.acked.lock().unwrap();
             *acked = (*acked).max(upto_seq);
-            Ok(MailboxAckResponse {
-                acked_upto: *acked,
-                deleted: 1,
-                remaining: 0,
-            })
+            Ok(MailboxAckResponse)
         }
 
         fn stats(
@@ -1578,9 +1568,7 @@ mod tests {
             _creds: &Credentials,
         ) -> Result<MailboxStatsResponse, MailboxHttpError> {
             Ok(MailboxStatsResponse {
-                pending_pc: 0,
                 pending_phone: 0,
-                stored_bytes: 0,
                 revoked: false,
             })
         }
@@ -1670,9 +1658,6 @@ mod tests {
         let conflict_transport = OneShotMailbox {
             to_pc: Mutex::new(vec![MailboxEnvelopeItem {
                 seq: 1,
-                id: "mut-remote-conflict".into(),
-                created_at: 1,
-                size_bytes: sealed.len(),
                 payload: sealed,
             }]),
             acked: Mutex::new(0),

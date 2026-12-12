@@ -16,7 +16,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::permissions::{PermissionDecision, PermitToken};
+#[cfg(test)]
+use super::permissions::PermissionDecision;
+use super::permissions::PermitToken;
 
 /// Nível de risco da ferramenta, usado para decidir a exigência de clique na camada de permissões.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -118,7 +120,9 @@ impl ToolContext {
 #[derive(Debug, Clone)]
 pub struct ExecutionContext {
     pub cancel_rx: tokio::sync::watch::Receiver<bool>,
+    #[cfg(test)]
     permit_tool_id: String,
+    #[cfg(test)]
     permit_decision: PermissionDecision,
     _private: (),
 }
@@ -139,7 +143,9 @@ impl ExecutionContext {
         }
         Ok(Self {
             cancel_rx,
+            #[cfg(test)]
             permit_tool_id: permit.tool_id().to_string(),
+            #[cfg(test)]
             permit_decision: permit.decision(),
             _private: (),
         })
@@ -151,11 +157,13 @@ impl ExecutionContext {
     }
 
     /// Identificador da ferramenta autorizada pelo `PermitToken`.
+    #[cfg(test)]
     pub fn permit_tool_id(&self) -> &str {
         &self.permit_tool_id
     }
 
     /// Decisão registrada que originou o `PermitToken`.
+    #[cfg(test)]
     pub fn permit_decision(&self) -> PermissionDecision {
         self.permit_decision
     }
@@ -296,6 +304,7 @@ impl ToolRegistry {
     }
 
     /// Desabilita uma ferramenta sem removê-la do registro.
+    #[cfg(test)]
     pub fn disable(&mut self, id: &str) -> bool {
         self.enabled.remove(id)
     }
@@ -308,6 +317,7 @@ impl ToolRegistry {
     }
 
     /// Indica se uma ferramenta existe e está explicitamente habilitada.
+    #[cfg(test)]
     pub fn is_enabled(&self, id: &str) -> bool {
         self.tools.contains_key(id) && self.enabled.contains(id)
     }

@@ -638,7 +638,6 @@ pub(crate) fn normalize_decision(kind: PendingKind, decision: &str) -> &'static 
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn next_mochi_request_id() -> String {
     format!("mochi-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
@@ -660,6 +659,7 @@ impl Pending {
         rx
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_external_for_test(
         &self,
         request_id: String,
@@ -741,7 +741,6 @@ fn send(app: &AppHandle, request_id: &str, reply: Reply, keep: bool) -> bool {
 }
 
 /// Registers an internal Mochi tool approval request and emits it to the island.
-#[allow(dead_code)]
 pub(crate) fn start_mochi_request(
     app: &AppHandle,
     request_id: String,
@@ -758,7 +757,6 @@ pub(crate) fn start_mochi_request(
 }
 
 /// Cleans up a Mochi request after waiting completes; emits `approval-expired` on timeout or decline.
-#[allow(dead_code)]
 pub(crate) fn finish_mochi_request(app: &AppHandle, request_id: &str, declined: bool) {
     crate::chat_proprio::on_closed(request_id);
     let removed = app
@@ -771,7 +769,6 @@ pub(crate) fn finish_mochi_request(app: &AppHandle, request_id: &str, declined: 
 }
 
 /// Cancels/expires a pending Mochi request from outside (e.g., cancellation or timeout).
-#[allow(dead_code)]
 pub(crate) fn expire_mochi_request(app: &AppHandle, request_id: &str) -> bool {
     crate::chat_proprio::on_closed(request_id);
     let removed = app

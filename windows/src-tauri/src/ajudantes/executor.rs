@@ -417,11 +417,9 @@ fn executar_interno(proc_: &dyn Processos, base: &Path, p: &Pedido, com_diff: bo
 
 // ── O processo de verdade ─────────────────────────────────────────────────────
 
-/// O executor em produção. Ainda sem chamador: os ajudantes das próximas subfases o usam.
-#[allow(dead_code)]
+/// O executor em produção.
 pub struct Real;
 
-#[allow(dead_code)]
 impl Processos for Real {
     fn agentes_instalados(&self) -> Vec<LaunchAgent> {
         crate::launch::launch_agents()
