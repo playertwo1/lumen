@@ -22,6 +22,7 @@ import {
   type MailCraftConfig,
   type MailCraftMode,
   type MailCraftStatus,
+  type MailContasEstado,
   type MailField,
   type MailSettings,
   type TriageView,
@@ -947,6 +948,95 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
   return triageCard;
 }
 
+// ── Contas conectadas (e-mail nativo, spec 2026-12-12) ───────────────────────
+
+const PASSOS_MICROSOFT = [
+  "Entre em portal.azure.com com sua conta Microsoft pessoal. Se pedir, crie a conta Azure gratuita: ela pede cartão só para verificar; registrar um app não cobra.",
+  "Microsoft Entra ID → Registros de aplicativo → Novo registro. Nome: Lumen. Tipos de conta: \"Somente contas pessoais da Microsoft\".",
+  "URI de redirecionamento: plataforma \"Cliente público/nativo (móvel e área de trabalho)\", endereço http://localhost. Registrar.",
+  "Em Autenticação, ligue \"Permitir fluxos de clientes públicos\" e salve. Não crie segredo de cliente.",
+  "Em Permissões de API → Microsoft Graph → Permissões delegadas, adicione User.Read, Mail.ReadWrite e offline_access. Não adicione Mail.Send.",
+  "Copie o \"ID do aplicativo (cliente)\" da Visão geral e cole abaixo.",
+];
+
+async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> {
+  const wrap = h("div");
+  const render = (estado: MailContasEstado | null, aviso?: { ok: boolean; text: string }) => {
+    clear(wrap);
+    const contas = estado?.contas ?? [];
+    const status = h("div", {
+      class: aviso ? `mail-status-line ${aviso.ok ? "ok" : "err"}` : "mail-status-line is-empty",
+      role: "status",
+      "aria-live": "polite",
+      text: aviso?.text ?? "",
+    });
+    const lista = contas.length
+      ? contas.map((c) =>
+          row(
+            c.email,
+            `Outlook · ${c.nome || "conta pessoal"} · leitura, limpeza e rascunhos, sem envio`,
+            button("Desconectar", () => {
+              void MailBridge.desconectar(c.id)
+                .then((next) => {
+                  render(next, { ok: true, text: `${c.email} desconectada. Os tokens foram apagados do Credential Manager.` });
+                  onChange();
+                })
+                .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
+            }, "", true),
+          ),
+        )
+      : [h("p", { class: "mail-summary-empty-hint", text: "Nenhuma conta conectada ainda." })];
+
+    const clientInput = input(
+      estado?.msClientId ? `Salvo: ${estado.msClientId}` : "00000000-0000-0000-0000-000000000000",
+      undefined,
+      "ID do aplicativo (cliente) da Microsoft",
+    );
+    let conectando = false;
+    const conectar = button("Conectar Outlook", () => {
+      if (conectando) return;
+      const id = clientInput.value.trim();
+      if (!id && !estado?.msClientId) {
+        render(estado, { ok: false, text: "Cole primeiro o ID do aplicativo (cliente). O passo a passo está logo abaixo." });
+        return;
+      }
+      conectando = true;
+      conectar.disabled = true;
+      conectar.setAttribute("aria-busy", "true");
+      conectar.textContent = "Esperando o login no navegador…";
+      void MailBridge.conectarOutlook(id || null)
+        .then(async (conta) => {
+          render(await MailBridge.contas(), { ok: true, text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.` });
+          onChange();
+        })
+        .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
+    }, "primary");
+
+    const passos = h(
+      "details",
+      { class: "mail-advanced-details", open: !estado?.msClientId },
+      h("summary", { class: "mail-advanced-summary" }, h("span", { text: "Como registrar o app na Microsoft (uma vez, uns 10 minutos)" })),
+      h("ol", { class: "mail-advanced-body" }, ...PASSOS_MICROSOFT.map((p) => h("li", { text: p }))),
+    );
+
+    const c = card(
+      h("div", { class: "mail-section-head" }, h("h2", { class: "mail-section-title", text: "Contas conectadas" })),
+      h("p", {
+        class: "mail-summary-empty-hint",
+        text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para Itens Excluídos, com Desfazer; respostas viram rascunho na própria conta.",
+      }),
+      ...lista,
+      row("Outlook pessoal", "Outlook.com, Hotmail ou Live. O Gmail chega no próximo passo.", clientInput, conectar),
+      status,
+      passos,
+    );
+    c.classList.add("mail-card");
+    wrap.append(c);
+  };
+  render(await MailBridge.contas());
+  return wrap;
+}
+
 // ── Visão geral (MailCraft + Triagem secundária) ─────────────────────────────
 
 export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
@@ -1023,6 +1113,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     [
       ["mailcraft", "MailCraft (principal)"],
       ["outlook", "Outlook clássico (secundário)"],
+      ["nativo", "Contas conectadas"],
     ],
     cfg.backend,
     (b) => {
@@ -1087,7 +1178,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     testBtn.textContent = "Verificando…";
     const portNum = Math.max(1, Math.min(65535, Number.parseInt(portInput.value, 10) || 7991));
     const draftCfg: MailCraftConfig = { ...cfg, port: portNum, mcpCommand: mcpInput.value.trim() };
-    setConnectionReadout(connBadge, statusReadout, "busy", "Verificando…", "Validando canal local com o MailCraft…");
+    setConnectionReadout(connBadge, statusReadout, "busy", "Verificando…", cfg.backend === "nativo" ? "Conferindo o login das contas conectadas…" : "Validando canal local com o MailCraft…");
     const step = persistFirst ? persistCfg(draftCfg).then(() => MailBridge.testConnection(draftCfg)) : MailBridge.testConnection(draftCfg);
     void step
       .then((st) => {
@@ -1146,6 +1237,8 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   });
 
   const onMailCraft = cfg.backend !== "outlook";
+  // O app MailCraft (abrir, porta, MCP) só existe na fonte MailCraft; as contas conectadas têm o card delas.
+  const onMailCraftApp = cfg.backend === "mailcraft";
   const activeRules = view.settings.rules.filter((r) => r.enabled).length;
   const quickLink = (id: PageId, text: string) =>
     h("button", { type: "button", class: "mail-quick-link", text, onclick: () => ctx.navigate(id) });
@@ -1187,12 +1280,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         { class: "mail-config-controls" },
         backendSel,
         onMailCraft ? testBtn : null,
-        onMailCraft ? openBtn : null,
+        onMailCraftApp ? openBtn : null,
       ),
     ),
     onMailCraft ? statusReadout : null,
-    onMailCraft ? openStatus : null,
-    onMailCraft ? advancedDetails : null,
+    onMailCraftApp ? openStatus : null,
+    onMailCraftApp ? advancedDetails : null,
     h(
       "div",
       { class: "mail-quick-links" },
@@ -1203,6 +1296,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   );
   configCard.classList.add("mail-card", "mail-config-top");
   page.append(configCard);
+  if (cfg.backend === "nativo") page.append(await contasConectadasCard(() => runConnTest(false)));
 
   // ── Resumo rápido da caixa ─────────────────────────────────────────────────
   const summaryWrap = h("div", { class: "mail-summary-output is-idle" });
