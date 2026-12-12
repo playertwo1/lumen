@@ -170,14 +170,14 @@ pub fn mensagem(m: &Value, conta_id: &str, email: &str, offset_min: i64) -> Opti
     let id = m.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     let rotulos: Vec<&str> = m.get("labelIds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let date = m.get("internalDate").and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    let (sender_name, address) = remetente(cabecalho(m, "From").unwrap_or(""));
+    let (sender_name, address) = remetente(&decodificar_cabecalho(cabecalho(m, "From").unwrap_or("")));
     Some(Message {
         entry_id: super::id_composto(super::Provedor::Gmail, conta_id, id),
         store_id: super::STORE.to_string(),
         account: email.to_string(),
         sender_name,
         address,
-        subject: cabecalho(m, "Subject").unwrap_or("").to_string(),
+        subject: decodificar_cabecalho(cabecalho(m, "Subject").unwrap_or("")),
         date,
         unread: rotulos.contains(&"UNREAD"),
         flagged: rotulos.contains(&"STARRED"),
@@ -189,13 +189,130 @@ pub fn nao_lidas(v: &Value) -> i64 {
     v.get("messagesUnread").and_then(Value::as_i64).unwrap_or(-1)
 }
 
-fn decodificar(data: &str) -> String {
+fn decodificar(data: &str, charset: &str) -> String {
     let limpo: String = data.chars().filter(|c| !c.is_whitespace()).collect();
     URL_SAFE
         .decode(limpo.as_bytes())
         .or_else(|_| URL_SAFE_NO_PAD.decode(limpo.trim_end_matches('=').as_bytes()))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map(|b| texto_do_charset(&b, charset))
         .unwrap_or_default()
+}
+
+/// Texto de bytes no charset da parte: UTF-8, ISO-8859-1 (latin1, byte a byte) e Windows-1252.
+/// Charset desconhecido (ou sem charset) segue com UTF-8 e troca o que não couber.
+pub fn texto_do_charset(bytes: &[u8], charset: &str) -> String {
+    match charset.trim().trim_matches('"').to_ascii_lowercase().as_str() {
+        "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin1" | "latin-1" => bytes.iter().map(|&b| char::from(b)).collect(),
+        "windows-1252" | "cp1252" | "x-cp1252" => bytes.iter().map(|&b| windows_1252(b)).collect(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Windows-1252: só a faixa 0x80–0x9F difere do latin1. Os cinco códigos não usados ficam como controle.
+const CP1252_80_9F: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{8D}', '\u{017D}', '\u{8F}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{017E}', '\u{0178}',
+];
+
+fn windows_1252(b: u8) -> char {
+    if (0x80..=0x9F).contains(&b) {
+        CP1252_80_9F[usize::from(b - 0x80)]
+    } else {
+        char::from(b)
+    }
+}
+
+/// O `charset` do `Content-Type` de uma parte (vazio se não houver).
+fn charset_da_parte(p: &Value) -> String {
+    let ct = p
+        .get("headers")
+        .and_then(Value::as_array)
+        .and_then(|hs| hs.iter().find(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case("Content-Type"))))
+        .and_then(|h| h.get("value").and_then(Value::as_str))
+        .unwrap_or("");
+    for parte in ct.split(';').skip(1) {
+        if let Some((chave, valor)) = parte.trim().split_once('=') {
+            if chave.trim().eq_ignore_ascii_case("charset") {
+                return valor.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// RFC 2047 no cabeçalho: `=?charset?Q?…?=` e `=?charset?B?…?=` viram texto. Sem encoded-word, volta igual.
+/// Espaço só entre duas encoded-words some (RFC 2047, 6.2).
+pub fn decodificar_cabecalho(valor: &str) -> String {
+    if !valor.contains("=?") {
+        return valor.to_string();
+    }
+    let mut out = String::new();
+    let mut resto = valor;
+    let mut logo_depois_de_palavra = false;
+    while let Some(i) = resto.find("=?") {
+        let (antes, depois) = resto.split_at(i);
+        match encoded_word(depois) {
+            Some((texto, tamanho)) => {
+                if !(logo_depois_de_palavra && antes.trim().is_empty()) {
+                    out.push_str(antes);
+                }
+                out.push_str(&texto);
+                resto = &depois[tamanho..];
+                logo_depois_de_palavra = true;
+            }
+            None => {
+                out.push_str(antes);
+                out.push_str("=?");
+                resto = &depois[2..];
+                logo_depois_de_palavra = false;
+            }
+        }
+    }
+    out.push_str(resto);
+    out
+}
+
+/// Uma encoded-word no começo de `s` (que começa com `=?`): o texto e quantos bytes ocupa.
+fn encoded_word(s: &str) -> Option<(String, usize)> {
+    let corpo = &s[2..];
+    let fim = corpo.find("?=")?;
+    let partes: Vec<&str> = corpo[..fim].splitn(3, '?').collect();
+    if partes.len() != 3 || partes[0].is_empty() {
+        return None;
+    }
+    let (charset, codigo, texto) = (partes[0], partes[1], partes[2]);
+    let bytes = match codigo.to_ascii_uppercase().as_str() {
+        "Q" => q_bytes(texto)?,
+        "B" => STANDARD.decode(texto.as_bytes()).ok()?,
+        _ => return None,
+    };
+    Some((texto_do_charset(&bytes, charset), 2 + fim + 2))
+}
+
+/// O texto Q do RFC 2047: `_` é espaço e `=XX` é um byte em hexadecimal.
+fn q_bytes(texto: &str) -> Option<Vec<u8>> {
+    let b = texto.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'_' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'=' => {
+                out.push(u8::from_str_radix(texto.get(i + 1..i + 3)?, 16).ok()?);
+                i += 3;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Texto puro do e-mail (ou o HTML sem as tags) e os nomes dos anexos.
@@ -220,9 +337,9 @@ fn percorrer(p: &Value, texto: &mut Option<String>, html: &mut Option<String>, a
         anexos.push(arquivo.to_string());
     } else if let Some(data) = p.pointer("/body/data").and_then(Value::as_str) {
         if mime.eq_ignore_ascii_case("text/plain") && texto.is_none() {
-            *texto = Some(decodificar(data));
+            *texto = Some(decodificar(data, &charset_da_parte(p)));
         } else if mime.eq_ignore_ascii_case("text/html") && html.is_none() {
-            *html = Some(decodificar(data));
+            *html = Some(decodificar(data, &charset_da_parte(p)));
         }
     }
     if let Some(partes) = p.get("parts").and_then(Value::as_array) {
@@ -261,7 +378,8 @@ fn sem_tags(html: &str) -> String {
         }
         i += c.len_utf8();
     }
-    let out = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+    // `&amp;` por último: `&amp;lt;` tem de virar `&lt;` (texto), não `<`.
+    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -419,6 +537,65 @@ mod tests {
         assert_eq!(d.attachments, vec!["nota.pdf"]);
         let so_html = json!({ "payload": { "mimeType": "text/html", "body": { "data": html } } });
         assert_eq!(detalhe(&so_html, 100).text, "Olá HTML");
+    }
+
+    #[test]
+    fn corpo_no_charset_da_parte() {
+        let b64 = |bytes: &[u8]| URL_SAFE.encode(bytes);
+        // latin1: "Olá" com á = 0xE1, byte a byte.
+        let latin1 = json!({ "mimeType": "text/plain", "headers": [
+            { "name": "Content-Type", "value": "text/plain; charset=\"ISO-8859-1\"" }
+        ], "body": { "data": b64(&[0x4F, 0x6C, 0xE1]) } });
+        assert_eq!(detalhe(&json!({ "payload": latin1 }), 100).text, "Olá");
+        // Windows-1252: 0x80 é €, 0x93/0x94 são aspas curvas, 0x96 é travessão.
+        let cp = json!({ "mimeType": "text/plain", "headers": [
+            { "name": "Content-Type", "value": "text/plain; charset=windows-1252" }
+        ], "body": { "data": b64(&[0x80, b' ', 0x93, b'o', b'i', 0x94, b' ', 0x96, b' ', 0xE7, 0xE3]) } });
+        assert_eq!(detalhe(&json!({ "payload": cp }), 100).text, "€ “oi” – çã");
+        // UTF-8 segue igual; charset desconhecido cai no UTF-8 com troca.
+        let utf8 = json!({ "mimeType": "text/plain", "headers": [
+            { "name": "Content-Type", "value": "text/plain; charset=UTF-8" }
+        ], "body": { "data": b64("Olá".as_bytes()) } });
+        assert_eq!(detalhe(&json!({ "payload": utf8 }), 100).text, "Olá");
+        let raro = json!({ "mimeType": "text/plain", "headers": [
+            { "name": "Content-Type", "value": "text/plain; charset=koi8-r" }
+        ], "body": { "data": b64(&[b'a', 0xFF]) } });
+        assert_eq!(detalhe(&json!({ "payload": raro }), 100).text, "a\u{FFFD}");
+        assert_eq!(texto_do_charset(&[0x80], "windows-1252"), "€");
+        assert_eq!(texto_do_charset(&[0x80], "iso-8859-1"), "\u{80}");
+    }
+
+    #[test]
+    fn cabecalho_rfc2047_q_b_e_normal() {
+        // Q: `_` é espaço, `=C3=A7` é ç.
+        assert_eq!(decodificar_cabecalho("=?UTF-8?Q?Or=C3=A7amento_de_maio?="), "Orçamento de maio");
+        // B: base64 de "Olá, tudo bem?".
+        assert_eq!(decodificar_cabecalho("=?UTF-8?B?T2zDoSwgdHVkbyBiZW0/?="), "Olá, tudo bem?");
+        // ISO-8859-1 em Q: é = 0xE9.
+        assert_eq!(decodificar_cabecalho("=?ISO-8859-1?Q?caf=E9?="), "café");
+        // Duas encoded-words coladas: o espaço entre elas some; texto em volta fica.
+        assert_eq!(decodificar_cabecalho("Re: =?UTF-8?Q?Ol=C3=A1?= =?UTF-8?Q?_mundo?= fim"), "Re: Olá mundo fim");
+        // Valor sem encoded-word fica como está, e encoded-word quebrada também.
+        assert_eq!(decodificar_cabecalho("Assunto normal, com vírgula"), "Assunto normal, com vírgula");
+        assert_eq!(decodificar_cabecalho("=?UTF-8?X?abc?= ok"), "=?UTF-8?X?abc?= ok");
+        // Na mensagem, o assunto e o remetente saem decodificados.
+        let m = json!({
+            "id": "18c2a", "labelIds": ["INBOX"], "internalDate": "0",
+            "payload": { "headers": [
+                { "name": "From", "value": "=?UTF-8?B?QW5hIFNpbnTDqXRpY2E=?= <ana@sintetico.test>" },
+                { "name": "Subject", "value": "=?UTF-8?Q?Or=C3=A7amento?=" }
+            ]}
+        });
+        let msg = mensagem(&m, "0123456789abcdef", "eu@sintetico.test", 0).unwrap();
+        assert_eq!(msg.sender_name, "Ana Sintética");
+        assert_eq!(msg.address, "ana@sintetico.test");
+        assert_eq!(msg.subject, "Orçamento");
+    }
+
+    #[test]
+    fn sem_tags_decodifica_amp_por_ultimo() {
+        assert_eq!(sem_tags("<p>&amp;lt;b&gt; &lt;i&gt;&amp;nbsp;</p>"), "&lt;b> <i>&nbsp;");
+        assert_eq!(sem_tags("Preço&nbsp;R$&nbsp;5 &amp; frete"), "Preço R$ 5 & frete");
     }
 
     #[test]

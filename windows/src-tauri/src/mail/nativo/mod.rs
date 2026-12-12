@@ -443,7 +443,7 @@ async fn rascunho_resposta_gmail(c: &Conta, id: &str, req: &DraftRequest) -> Res
     let thread = orig.get("threadId").and_then(Value::as_str);
     let de = gmail::cabecalho(&orig, "From").map(|f| gmail::remetente(f).1).unwrap_or_default();
     let para = if req.to.trim().is_empty() { de } else { req.to.clone() };
-    let assunto_orig = gmail::cabecalho(&orig, "Subject").unwrap_or("");
+    let assunto_orig = gmail::decodificar_cabecalho(gmail::cabecalho(&orig, "Subject").unwrap_or(""));
     let assunto = if !req.subject.trim().is_empty() {
         req.subject.clone()
     } else if assunto_orig.to_ascii_lowercase().starts_with("re:") {
