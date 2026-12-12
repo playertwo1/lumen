@@ -13,6 +13,7 @@ function dashedFrame(): SVGSVGElement {
   const el = document.createElementNS(ns, "svg");
   el.setAttribute("class", "drop-frame");
   el.setAttribute("preserveAspectRatio", "none");
+  el.setAttribute("aria-hidden", "true");
   const rect = document.createElementNS(ns, "rect");
   rect.setAttribute("x", "0.75");
   rect.setAttribute("y", "0.75");

@@ -668,6 +668,7 @@ button.hub-icon:focus-visible,
 /* ── Cards, rows and controls of the Flow pages ───────────────────────────── */
 
 .hub-label {
+  margin: 0;
   font: 700 11px var(--font);
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -4468,7 +4469,7 @@ button.hub-icon.tasks-cal-close {
   flex-wrap: wrap;
 }
 
-.tasks-google-title-wrap h3 {
+.tasks-google-title-wrap h2 {
   margin: 0;
   font: 700 14px/1.25 var(--font);
 }

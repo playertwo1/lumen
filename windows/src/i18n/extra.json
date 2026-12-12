@@ -10428,6 +10428,27 @@
     },
     "From: {name}": {
       "pt-BR": "De: {name}"
+    },
+    "Task details": {
+      "zh-Hans": "任务详情", "hi": "कार्य विवरण", "es": "Detalles de la tarea", "ar": "تفاصيل المهمة", "fr": "Détails de la tâche", "bn": "কাজের বিবরণ", "pt-BR": "Detalhes da tarefa", "ru": "Сведения о задаче", "id": "Detail tugas", "de": "Aufgabendetails", "tr": "Görev ayrıntıları", "ko": "작업 세부 정보", "ja": "タスクの詳細"
+    },
+    "Island navigation": {
+      "zh-Hans": "灵动岛导航", "hi": "आइलैंड नेविगेशन", "es": "Navegación de la isla", "ar": "التنقل في الجزيرة", "fr": "Navigation de l’îlot", "bn": "আইল্যান্ড নেভিগেশন", "pt-BR": "Navegação da ilha", "ru": "Навигация острова", "id": "Navigasi pulau", "de": "Insel-Navigation", "tr": "Ada gezintisi", "ko": "아일랜드 탐색", "ja": "アイランドナビゲーション"
+    },
+    "Lumen compass": {
+      "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
+    },
+    "Lumen companion": {
+      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
+    },
+    "Lumen greeting animation": {
+      "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
+    },
+    "Weekly recap preview": {
+      "zh-Hans": "每周回顾预览", "hi": "साप्ताहिक सारांश पूर्वावलोकन", "es": "Vista previa del resumen semanal", "ar": "معاينة الملخص الأسبوعي", "fr": "Aperçu du récapitulatif hebdomadaire", "bn": "সাপ্তাহিক সারসংক্ষেপ প্রিভিউ", "pt-BR": "Prévia do resumo semanal", "ru": "Предпросмотр недельной сводки", "id": "Pratinjau ringkasan mingguan", "de": "Vorschau des Wochenrückblicks", "tr": "Haftalık özet önizlemesi", "ko": "주간 요약 미리 보기", "ja": "週間サマリーのプレビュー"
+    },
+    "Question": {
+      "zh-Hans": "问题", "hi": "प्रश्न", "es": "Pregunta", "ar": "سؤال", "fr": "Question", "bn": "প্রশ্ন", "pt-BR": "Pergunta", "ru": "Вопрос", "id": "Pertanyaan", "de": "Frage", "tr": "Soru", "ko": "질문", "ja": "質問"
     }
   }
 }
