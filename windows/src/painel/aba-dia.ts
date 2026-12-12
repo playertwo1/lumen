@@ -1,6 +1,6 @@
 // A aba Meu dia do painel grande: duas colunas. À esquerda, a agenda de hoje (o compromisso em andamento
 // ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, a Nova
-// tarefa (com o Pergunte ao Lumen e os atalhos dentro dela, e a proposta), e depois a lista de tarefas, que
+// tarefa (e a proposta), e depois a lista de tarefas, que
 // é a parte que rola. A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
@@ -43,8 +43,6 @@ export interface DiaTabOptions {
   discard(): void;
   done(item: TodoItem): void;
   snooze(item: TodoItem): void;
-  /** "Pergunte ao Lumen": o painel encolhe e o chat abre com o foco no campo. */
-  openChat(): void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e os dois botões do cartão. */
@@ -208,8 +206,7 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
 }
 
 /**
- * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText). Logo abaixo, o Pergunte ao
- * Lumen e os dois atalhos do Hub (o resumo e os vigias, e as rotinas), e depois a proposta.
+ * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText), e depois a proposta.
  */
 function novaTarefaPane(o: DiaTabOptions): HTMLElement {
   const field = h("input", {
@@ -235,11 +232,6 @@ function novaTarefaPane(o: DiaTabOptions): HTMLElement {
   });
   const out = pane(t("New task"), ICONS.plus,
     h("div", { class: "pn-dia-new" }, field, propose),
-    h("div", { class: "pn-dia-acts-row" },
-      button(t("Ask Lumen"), o.openChat, "primary"),
-      button(t("Summary and watchers"), () => openPage("vigia")),
-      button(t("Routines"), () => openPage("rotinas")),
-    ),
     ...propostaBloco({ now: o.now, pensando: o.pensando, erro: o.erro, proposta: o.proposta, create: o.create, discard: o.discard }),
   );
   out.classList.add("pn-dia-nova");

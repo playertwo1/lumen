@@ -1755,7 +1755,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
-      openChat: () => openChat(),
     });
   }
 
