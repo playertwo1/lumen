@@ -82,7 +82,10 @@ pub struct State {
 
 pub fn hash_id(prefix: &str, seed: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, seed.as_bytes());
-    let hex: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest.as_ref()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("{prefix}-{hex}")
 }
 
@@ -92,7 +95,10 @@ pub fn clamp_hours(hours: i64) -> i64 {
 
 impl State {
     pub fn limit_hours(&self, chat_id: &str) -> i64 {
-        self.limits.get(chat_id).copied().map_or(DEFAULT_WAIT_H, clamp_hours)
+        self.limits
+            .get(chat_id)
+            .copied()
+            .map_or(DEFAULT_WAIT_H, clamp_hours)
     }
 
     pub fn has_key(&self, key: &str) -> bool {
@@ -128,7 +134,10 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn load_from(dir: &std::path::Path) -> State {
-    std::fs::read(dir.join("proativo.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(dir.join("proativo.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Grava por um temporário e uma troca. Só ids, datas e números vão ao arquivo.
@@ -161,11 +170,27 @@ mod tests {
 
     #[test]
     fn the_file_holds_ids_and_dates_but_no_text() {
-        let dir = std::env::temp_dir().join(format!("lumen-proativo-estado-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lumen-proativo-estado-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = State::default();
-        s.push_promise(Promise { id: "pr-1".into(), chat_id: "c1".into(), msg_id: "m1".into(), date: Some("2026-12-04".into()), why: None, state: PState::Open, at_ms: 5 });
-        s.push_aviso(Aviso { key: "espera:c1:m1".into(), kind: Kind::Waiting, chat_id: "c1".into(), ref_id: "m1".into(), at_ms: 9, state: AState::New });
+        s.push_promise(Promise {
+            id: "pr-1".into(),
+            chat_id: "c1".into(),
+            msg_id: "m1".into(),
+            date: Some("2026-12-04".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: 5,
+        });
+        s.push_aviso(Aviso {
+            key: "espera:c1:m1".into(),
+            kind: Kind::Waiting,
+            chat_id: "c1".into(),
+            ref_id: "m1".into(),
+            at_ms: 9,
+            state: AState::New,
+        });
         assert!(save_to(&dir, &s));
         let back = load_from(&dir);
         assert_eq!(back.promises, s.promises);
@@ -178,7 +203,15 @@ mod tests {
     #[test]
     fn duplicates_are_ignored_and_the_oldest_leave_first() {
         let mut s = State::default();
-        let p = |id: &str| Promise { id: id.into(), chat_id: "c".into(), msg_id: id.into(), date: None, why: None, state: PState::Open, at_ms: 0 };
+        let p = |id: &str| Promise {
+            id: id.into(),
+            chat_id: "c".into(),
+            msg_id: id.into(),
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: 0,
+        };
         s.push_promise(p("a"));
         s.push_promise(p("a"));
         assert_eq!(s.promises.len(), 1);

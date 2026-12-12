@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sherpa_onnx::{
-    OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig,
-    OfflineTransducerModelConfig, OfflineWhisperModelConfig,
+    OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization,
+    OfflineSpeakerDiarizationConfig, OfflineTransducerModelConfig, OfflineWhisperModelConfig,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -55,7 +55,11 @@ impl ModelSet {
 
     /// Every file is there with its size (the hash was checked when it came in).
     pub fn is_present(&self) -> bool {
-        self.files.iter().all(|f| std::fs::metadata(self.dir().join(f.name)).map(|m| m.len() == f.size).unwrap_or(false))
+        self.files.iter().all(|f| {
+            std::fs::metadata(self.dir().join(f.name))
+                .map(|m| m.len() == f.size)
+                .unwrap_or(false)
+        })
     }
 }
 
@@ -174,7 +178,11 @@ impl DictationProfile {
 
     /// The only engine this profile may run on; nothing stands in for it.
     pub fn exact_engine(self) -> Engine {
-        if self.uses_whisper() { Engine::Whisper } else { Engine::Parakeet }
+        if self.uses_whisper() {
+            Engine::Whisper
+        } else {
+            Engine::Parakeet
+        }
     }
 
     fn language_override(self) -> Option<&'static str> {
@@ -249,16 +257,28 @@ struct Downloads {
 
 fn downloads() -> &'static Mutex<Downloads> {
     static D: OnceLock<Mutex<Downloads>> = OnceLock::new();
-    D.get_or_init(|| Mutex::new(Downloads { running: None, fraction: 0.0, error: None, diagnostic: None, cancel: fetch::CancelToken::default() }))
+    D.get_or_init(|| {
+        Mutex::new(Downloads {
+            running: None,
+            fraction: 0.0,
+            error: None,
+            diagnostic: None,
+            cancel: fetch::CancelToken::default(),
+        })
+    })
 }
 
 fn state_of(d: &Downloads, which: &'static str) -> ModelState {
     if d.running == Some(which) {
-        ModelState::Downloading { fraction: d.fraction }
+        ModelState::Downloading {
+            fraction: d.fraction,
+        }
     } else if sets_of(which).iter().all(|s| s.is_present()) {
         ModelState::Ready
     } else if let Some((_, error)) = d.error.as_ref().filter(|(w, _)| *w == which) {
-        ModelState::Failed { error: error.clone() }
+        ModelState::Failed {
+            error: error.clone(),
+        }
     } else {
         ModelState::Missing
     }
@@ -293,7 +313,11 @@ fn emit_status(app: &AppHandle) {
 
 /// Downloads what is missing, with the progress in `speech-models` events.
 pub fn download(app: AppHandle, which: &str) {
-    let which: &'static str = if which == "whisper" { "whisper" } else { "parakeet" };
+    let which: &'static str = if which == "whisper" {
+        "whisper"
+    } else {
+        "parakeet"
+    };
     let cancel = fetch::CancelToken::default();
     {
         let mut d = downloads().lock().unwrap();
@@ -327,7 +351,11 @@ pub fn download(app: AppHandle, which: &str) {
     });
 }
 
-async fn download_all(app: &AppHandle, sets: &[&ModelSet], cancel: &fetch::CancelToken) -> Result<(), String> {
+async fn download_all(
+    app: &AppHandle,
+    sets: &[&ModelSet],
+    cancel: &fetch::CancelToken,
+) -> Result<(), String> {
     let total: u64 = sets.iter().map(|s| s.total_size()).sum();
     let mut done: u64 = 0;
     let client = reqwest::Client::builder()
@@ -342,11 +370,19 @@ async fn download_all(app: &AppHandle, sets: &[&ModelSet], cancel: &fetch::Cance
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for file in set.files {
             let path = dir.join(file.name);
-            if std::fs::metadata(&path).map(|m| m.len() == file.size).unwrap_or(false) {
+            if std::fs::metadata(&path)
+                .map(|m| m.len() == file.size)
+                .unwrap_or(false)
+            {
                 done += file.size;
                 continue;
             }
-            let spec = fetch::Spec { name: file.name, url: file.url, size: file.size, sha256: file.sha256 };
+            let spec = fetch::Spec {
+                name: file.name,
+                url: file.url,
+                size: file.size,
+                sha256: file.sha256,
+            };
             let base = done;
             let mut progress = |got: u64| {
                 if last_emit.elapsed() > Duration::from_millis(250) {
@@ -356,7 +392,17 @@ async fn download_all(app: &AppHandle, sets: &[&ModelSet], cancel: &fetch::Cance
                 }
             };
             let policy = fetch::Policy::default();
-            if let Err(e) = fetch::fetch(&client, &spec, &path, &policy, &fetch::RealClock, cancel, &mut progress).await {
+            if let Err(e) = fetch::fetch(
+                &client,
+                &spec,
+                &path,
+                &policy,
+                &fetch::RealClock,
+                cancel,
+                &mut progress,
+            )
+            .await
+            {
                 let diag = e.diagnostic(set.id);
                 crate::log::line(format!("speech download: {diag}"));
                 downloads().lock().unwrap().diagnostic = Some(diag);
@@ -404,7 +450,9 @@ fn load_lock() -> &'static Mutex<()> {
 }
 
 fn threads() -> i32 {
-    std::thread::available_parallelism().map(|n| n.get().clamp(1, 4) as i32).unwrap_or(2)
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4) as i32)
+        .unwrap_or(2)
 }
 
 /// The loaded recognizer, loading it on first use (about 2 s).
@@ -450,13 +498,24 @@ fn whisper_slot() -> &'static Mutex<CachedWhisper> {
 
 /// Whisper's language code ("pt") from the app's language; empty lets it guess.
 fn whisper_language() -> String {
-    let lang = crate::i18n::current().split(['-', '_']).next().unwrap_or("").to_lowercase();
-    if lang.len() == 2 { lang } else { String::new() }
+    let lang = crate::i18n::current()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if lang.len() == 2 {
+        lang
+    } else {
+        String::new()
+    }
 }
 
 fn cached_whisper(language: &str) -> Option<Arc<OfflineRecognizer>> {
     let cache = whisper_slot().lock().unwrap();
-    cache.as_ref().filter(|(lang, _)| lang == language).map(|(_, r)| Arc::clone(r))
+    cache
+        .as_ref()
+        .filter(|(lang, _)| lang == language)
+        .map(|(_, r)| Arc::clone(r))
 }
 
 /// The loaded Whisper for this language, loading it on first use.
@@ -496,11 +555,18 @@ fn whisper_recognizer(language: String) -> Option<Arc<OfflineRecognizer>> {
 }
 
 fn shared_profile() -> DictationProfile {
-    if whisper_chosen() { DictationProfile::Whisper } else { DictationProfile::Parakeet }
+    if whisper_chosen() {
+        DictationProfile::Whisper
+    } else {
+        DictationProfile::Parakeet
+    }
 }
 
 fn profile_language(profile: DictationProfile) -> String {
-    profile.language_override().map(str::to_owned).unwrap_or_else(whisper_language)
+    profile
+        .language_override()
+        .map(str::to_owned)
+        .unwrap_or_else(whisper_language)
 }
 
 /// The desktop Flow profile picked at the start of the recording.
@@ -563,27 +629,35 @@ fn ensure_reaper() {
     if REAPER_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let spawned = std::thread::Builder::new().name("coucou-speech-idle".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(20));
-        if !models_loaded() {
-            REAPER_RUNNING.store(false, Ordering::SeqCst);
-            // A model loaded while the flag was being cleared: this thread stays on.
-            if models_loaded() && !REAPER_RUNNING.swap(true, Ordering::SeqCst) {
-                continue;
+    let spawned = std::thread::Builder::new()
+        .name("coucou-speech-idle".into())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(20));
+            if !models_loaded() {
+                REAPER_RUNNING.store(false, Ordering::SeqCst);
+                // A model loaded while the flag was being cleared: this thread stays on.
+                if models_loaded() && !REAPER_RUNNING.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                break;
             }
-            break;
-        }
-        // strong_count 1: only the slot holds it, so no transcription is running.
-        let parakeet_busy = recognizer_slot().lock().unwrap().as_ref()
-            .is_some_and(|r| Arc::strong_count(r) > 1);
-        let whisper_busy = whisper_slot().lock().unwrap().as_ref()
-            .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
-        let busy = parakeet_busy || whisper_busy;
-        if !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
-            unload();
-            crate::log::line("speech models freed (idle)");
-        }
-    });
+            // strong_count 1: only the slot holds it, so no transcription is running.
+            let parakeet_busy = recognizer_slot()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|r| Arc::strong_count(r) > 1);
+            let whisper_busy = whisper_slot()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
+            let busy = parakeet_busy || whisper_busy;
+            if !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
+                unload();
+                crate::log::line("speech models freed (idle)");
+            }
+        });
     if spawned.is_err() {
         REAPER_RUNNING.store(false, Ordering::SeqCst);
     }
@@ -606,7 +680,11 @@ pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<
             return Some(transcribe_with(&rec, samples));
         }
     }
-    if profile.requires_whisper() { None } else { transcribe(samples) }
+    if profile.requires_whisper() {
+        None
+    } else {
+        transcribe(samples)
+    }
 }
 
 /// Like `transcribe_profile`, but never swaps the engine: None when the
@@ -616,7 +694,9 @@ pub fn transcribe_profile_exact(profile: DictationProfile, samples: &[f32]) -> O
         return None;
     }
     match profile.exact_engine() {
-        Engine::Whisper => whisper_recognizer(profile_language(profile)).map(|rec| transcribe_with(&rec, samples)),
+        Engine::Whisper => {
+            whisper_recognizer(profile_language(profile)).map(|rec| transcribe_with(&rec, samples))
+        }
         Engine::Parakeet => transcribe(samples),
     }
 }
@@ -668,10 +748,17 @@ fn transcribe_with(rec: &OfflineRecognizer, samples: &[f32]) -> Transcript {
         let audio = padded(chunk);
         stream.accept_waveform(SAMPLE_RATE as i32, &audio);
         rec.decode(&stream);
-        let Some(result) = stream.get_result() else { continue };
+        let Some(result) = stream.get_result() else {
+            continue;
+        };
         // The words' times count from the start of the silence: take it off.
         let start = (offset as f64 - LEAD_SILENCE as f64) / SAMPLE_RATE as f64;
-        let mut words = words_from_tokens(&result.tokens, result.timestamps.as_deref().unwrap_or(&[]), start, audio.len() as f64 / SAMPLE_RATE as f64);
+        let mut words = words_from_tokens(
+            &result.tokens,
+            result.timestamps.as_deref().unwrap_or(&[]),
+            start,
+            audio.len() as f64 / SAMPLE_RATE as f64,
+        );
         // A word the model places a hair into the silence starts with the audio.
         let from = offset as f64 / SAMPLE_RATE as f64;
         for w in &mut words {
@@ -693,7 +780,12 @@ fn transcribe_with(rec: &OfflineRecognizer, samples: &[f32]) -> Transcript {
 /// Parakeet's tokens (" Ne", " vous", " dem", "ande", "z") → words with times.
 /// A token starting with a space starts a word; a word ends where the next
 /// token begins (or a moment after its last token, for the last word).
-pub fn words_from_tokens(tokens: &[String], timestamps: &[f32], offset: f64, length: f64) -> Vec<TimedWord> {
+pub fn words_from_tokens(
+    tokens: &[String],
+    timestamps: &[f32],
+    offset: f64,
+    length: f64,
+) -> Vec<TimedWord> {
     let mut out: Vec<TimedWord> = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let at = offset + timestamps.get(i).copied().unwrap_or(0.0) as f64;
@@ -706,7 +798,11 @@ pub fn words_from_tokens(tokens: &[String], timestamps: &[f32], offset: f64, len
             if piece.is_empty() {
                 continue;
             }
-            out.push(TimedWord { text: piece.to_string(), start: at, end: at + 0.08 });
+            out.push(TimedWord {
+                text: piece.to_string(),
+                start: at,
+                end: at + 0.08,
+            });
         } else if let Some(last) = out.last_mut() {
             last.text.push_str(piece);
             last.end = at + 0.08;
@@ -738,11 +834,17 @@ pub fn diarize(samples: &[f32]) -> Vec<Turn> {
         crate::log::line("diarizer could not be loaded");
         return Vec::new();
     };
-    let Some(result) = d.process(samples) else { return Vec::new() };
+    let Some(result) = d.process(samples) else {
+        return Vec::new();
+    };
     result
         .sort_by_start_time()
         .into_iter()
-        .map(|s| Turn { speaker: s.speaker.to_string(), start: s.start as f64, end: s.end as f64 })
+        .map(|s| Turn {
+            speaker: s.speaker.to_string(),
+            start: s.start as f64,
+            end: s.end as f64,
+        })
         .collect()
 }
 
@@ -752,10 +854,22 @@ mod tests {
 
     #[test]
     fn arara_is_opt_in_and_does_not_use_shared_whisper_policy() {
-        assert_eq!(DictationProfile::from_pref("whisper"), DictationProfile::Whisper);
-        assert_eq!(DictationProfile::from_pref("unknown"), DictationProfile::Parakeet);
-        assert_eq!(DictationProfile::from_pref("arara_pt_br"),
-            if cfg!(windows) { DictationProfile::AraraPtBr } else { DictationProfile::Parakeet });
+        assert_eq!(
+            DictationProfile::from_pref("whisper"),
+            DictationProfile::Whisper
+        );
+        assert_eq!(
+            DictationProfile::from_pref("unknown"),
+            DictationProfile::Parakeet
+        );
+        assert_eq!(
+            DictationProfile::from_pref("arara_pt_br"),
+            if cfg!(windows) {
+                DictationProfile::AraraPtBr
+            } else {
+                DictationProfile::Parakeet
+            }
+        );
         assert_eq!(DictationProfile::AraraPtBr.language_override(), Some("pt"));
         assert!(DictationProfile::AraraPtBr.requires_whisper());
         assert!(!DictationProfile::AraraPtBr.permits_cleanup());
@@ -792,7 +906,10 @@ mod tests {
 
     #[test]
     fn the_downloads_add_up() {
-        assert_eq!(PARAKEET.total_size(), 652_184_281 + 11_845_275 + 6_355_277 + 93_939);
+        assert_eq!(
+            PARAKEET.total_size(),
+            652_184_281 + 11_845_275 + 6_355_277 + 93_939
+        );
         assert!(DIARIZER.total_size() < 40_000_000);
         assert_eq!(WHISPER.total_size(), 674_716_297 + 361_080_764 + 816_730);
         assert_eq!(sets_of("whisper").len(), 1);
@@ -813,10 +930,18 @@ mod with_models {
     fn the_model_hears_silence_around_the_words() {
         let chunk = vec![0.5f32; 1000];
         let audio = super::padded(&chunk);
-        assert_eq!(audio.len(), super::LEAD_SILENCE + 1000 + super::TAIL_SILENCE);
+        assert_eq!(
+            audio.len(),
+            super::LEAD_SILENCE + 1000 + super::TAIL_SILENCE
+        );
         assert!(audio[..super::LEAD_SILENCE].iter().all(|&s| s == 0.0));
-        assert_eq!(&audio[super::LEAD_SILENCE..super::LEAD_SILENCE + 1000], &chunk[..]);
-        assert!(audio[super::LEAD_SILENCE + 1000..].iter().all(|&s| s == 0.0));
+        assert_eq!(
+            &audio[super::LEAD_SILENCE..super::LEAD_SILENCE + 1000],
+            &chunk[..]
+        );
+        assert!(audio[super::LEAD_SILENCE + 1000..]
+            .iter()
+            .all(|&s| s == 0.0));
     }
 
     /// A dictation that starts with the microphone's click and the first word
@@ -831,8 +956,16 @@ mod with_models {
         let t = super::transcribe(&samples).expect("models");
         println!("{}", t.text);
         let english = ["that", "is", "for", "it", "when", "the"];
-        let words: Vec<String> = t.text.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase).collect();
-        assert!(!words.iter().any(|w| english.contains(&w.as_str())), "{}", t.text);
+        let words: Vec<String> = t
+            .text
+            .split(|c: char| !c.is_alphabetic())
+            .map(str::to_lowercase)
+            .collect();
+        assert!(
+            !words.iter().any(|w| english.contains(&w.as_str())),
+            "{}",
+            t.text
+        );
         assert!(t.words.first().is_some_and(|w| w.start >= 0.0));
     }
 
@@ -842,12 +975,24 @@ mod with_models {
         let path = std::env::var("COUCOU_TEST_WAV").expect("COUCOU_TEST_WAV");
         let bytes = std::fs::read(&path).unwrap();
         let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
-        let pcm: Vec<f32> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let pcm: Vec<f32> = bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| i16::from_le_bytes(b) as f32 / 32768.0)
+            .collect();
         let mut r = super::audio::Resampler::new(rate);
         let mut samples = Vec::new();
         r.process(&pcm, &mut samples);
         let t = super::transcribe(&samples).expect("models");
-        println!("{}\n{:?}", t.text, t.words.iter().map(|w| (&w.text, (w.start * 100.0).round() / 100.0)).collect::<Vec<_>>());
+        println!(
+            "{}\n{:?}",
+            t.text,
+            t.words
+                .iter()
+                .map(|w| (&w.text, (w.start * 100.0).round() / 100.0))
+                .collect::<Vec<_>>()
+        );
         assert!(!t.text.is_empty());
         let turns = super::diarize(&samples);
         println!("{turns:?}");

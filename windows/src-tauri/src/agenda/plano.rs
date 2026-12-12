@@ -32,7 +32,10 @@ pub struct Quiet {
 }
 
 /// O padrão da D25. Ainda não é configurável (ver o cabeçalho).
-pub const QUIET: Quiet = Quiet { start_hour: 22, end_hour: 7 };
+pub const QUIET: Quiet = Quiet {
+    start_hour: 22,
+    end_hour: 7,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanTask {
@@ -61,11 +64,17 @@ pub struct Plan {
 /// O dia útil de uma data: do fim do silêncio ao começo do próximo. `None` se a configuração não
 /// deixa nenhum dia útil.
 pub fn day_window(day: (i64, i64, i64), zone: &str, quiet: Quiet) -> Option<(i64, i64)> {
-    if !(0..=23).contains(&quiet.end_hour) || !(1..=24).contains(&quiet.start_hour) || quiet.end_hour >= quiet.start_hour {
+    if !(0..=23).contains(&quiet.end_hour)
+        || !(1..=24).contains(&quiet.start_hour)
+        || quiet.end_hour >= quiet.start_hour
+    {
         return None;
     }
     let (y, m, d) = day;
-    Some((utc_ms_from_local(y, m, d, quiet.end_hour, 0, zone), utc_ms_from_local(y, m, d, quiet.start_hour, 0, zone)))
+    Some((
+        utc_ms_from_local(y, m, d, quiet.end_hour, 0, zone),
+        utc_ms_from_local(y, m, d, quiet.start_hour, 0, zone),
+    ))
 }
 
 /// O instante cai no horário de silêncio (no fuso do dono)?
@@ -84,7 +93,12 @@ fn busy_ranges(events: &[AgendaEvent]) -> Vec<(i64, i64)> {
     let mut ranges: Vec<(i64, i64)> = events
         .iter()
         .filter(|e| !e.all_day)
-        .map(|e| (e.start_ms - BUFFER_MIN * MIN, e.end_ms.max(e.start_ms) + BUFFER_MIN * MIN))
+        .map(|e| {
+            (
+                e.start_ms - BUFFER_MIN * MIN,
+                e.end_ms.max(e.start_ms) + BUFFER_MIN * MIN,
+            )
+        })
         .collect();
     ranges.sort();
     let mut merged: Vec<(i64, i64)> = Vec::new();
@@ -120,9 +134,20 @@ fn free_slots(from: i64, to: i64, busy: &[(i64, i64)]) -> Vec<(i64, i64)> {
     slots
 }
 
-pub fn plan_day(day: (i64, i64, i64), zone: &str, now_ms: i64, events: &[AgendaEvent], tasks: &[PlanTask], quiet: Quiet) -> Plan {
+pub fn plan_day(
+    day: (i64, i64, i64),
+    zone: &str,
+    now_ms: i64,
+    events: &[AgendaEvent],
+    tasks: &[PlanTask],
+    quiet: Quiet,
+) -> Plan {
     let Some((open, close)) = day_window(day, zone, quiet) else {
-        return Plan { window: (0, 0), blocks: Vec::new(), left_out: tasks.iter().map(|t| t.id.clone()).collect() };
+        return Plan {
+            window: (0, 0),
+            blocks: Vec::new(),
+            left_out: tasks.iter().map(|t| t.id.clone()).collect(),
+        };
     };
     let from = round_up(open.max(now_ms), 15);
     let busy = busy_ranges(events);
@@ -132,12 +157,21 @@ pub fn plan_day(day: (i64, i64, i64), zone: &str, now_ms: i64, events: &[AgendaE
     for task in tasks {
         let minutes = task.minutes.clamp(5, 240);
         let need = minutes * MIN;
-        let spot = if blocks.len() >= MAX_BLOCKS { None } else { slots.iter().position(|(s, e)| e - round_up(*s, 5) >= need) };
+        let spot = if blocks.len() >= MAX_BLOCKS {
+            None
+        } else {
+            slots.iter().position(|(s, e)| e - round_up(*s, 5) >= need)
+        };
         match spot {
             Some(i) => {
                 let start = round_up(slots[i].0, 5);
                 let end = start + need;
-                blocks.push(Block { task_id: task.id.clone(), title: task.title.clone(), start_ms: start, end_ms: end });
+                blocks.push(Block {
+                    task_id: task.id.clone(),
+                    title: task.title.clone(),
+                    start_ms: start,
+                    end_ms: end,
+                });
                 // O resto do buraco começa depois da folga.
                 slots[i].0 = end + BUFFER_MIN * MIN;
                 if slots[i].0 >= slots[i].1 {
@@ -148,12 +182,23 @@ pub fn plan_day(day: (i64, i64, i64), zone: &str, now_ms: i64, events: &[AgendaE
         }
     }
     blocks.sort_by_key(|b| b.start_ms);
-    Plan { window: (open, close), blocks, left_out }
+    Plan {
+        window: (open, close),
+        blocks,
+        left_out,
+    }
 }
 
 /// Os blocos que o dono ajustou ainda cabem? Confere de novo (no Rust, não na tela): dentro do dia
 /// útil, fora do silêncio, sem se sobrepor a um evento nem entre si, e no futuro.
-pub fn check_blocks(day: (i64, i64, i64), zone: &str, now_ms: i64, events: &[AgendaEvent], blocks: &[(i64, i64)], quiet: Quiet) -> Result<(), &'static str> {
+pub fn check_blocks(
+    day: (i64, i64, i64),
+    zone: &str,
+    now_ms: i64,
+    events: &[AgendaEvent],
+    blocks: &[(i64, i64)],
+    quiet: Quiet,
+) -> Result<(), &'static str> {
     let (open, close) = day_window(day, zone, quiet).ok_or("Sem horário útil nesse dia.")?;
     if blocks.is_empty() || blocks.len() > MAX_BLOCKS {
         return Err("O plano precisa de 1 a 10 blocos.");
@@ -171,7 +216,10 @@ pub fn check_blocks(day: (i64, i64, i64), zone: &str, now_ms: i64, events: &[Age
         if start < now_ms {
             return Err("Um bloco começa no passado.");
         }
-        if timed.iter().any(|e| start < e.end_ms.max(e.start_ms) && e.start_ms < end) {
+        if timed
+            .iter()
+            .any(|e| start < e.end_ms.max(e.start_ms) && e.start_ms < end)
+        {
             return Err("Um bloco se sobrepõe a um evento da agenda.");
         }
         if sorted.get(i + 1).is_some_and(|&(next, _)| next < end) {
@@ -199,11 +247,26 @@ mod tests {
     }
 
     fn ev(id: &str, start: (i64, i64), end: (i64, i64)) -> AgendaEvent {
-        AgendaEvent { id: id.into(), source: "google", title: "Sintético".into(), start_ms: at(start.0, start.1), end_ms: at(end.0, end.1), all_day: false, tz: None, link: None }
+        AgendaEvent {
+            id: id.into(),
+            source: "google",
+            title: "Sintético".into(),
+            start_ms: at(start.0, start.1),
+            end_ms: at(end.0, end.1),
+            all_day: false,
+            tz: None,
+            link: None,
+        }
     }
 
     fn tasks(n: usize, minutes: i64) -> Vec<PlanTask> {
-        (0..n).map(|i| PlanTask { id: format!("t{i}"), title: format!("Tarefa {i}"), minutes }).collect()
+        (0..n)
+            .map(|i| PlanTask {
+                id: format!("t{i}"),
+                title: format!("Tarefa {i}"),
+                minutes,
+            })
+            .collect()
     }
 
     /// Ontem à noite: o dia inteiro está à frente.
@@ -213,18 +276,34 @@ mod tests {
 
     #[test]
     fn blocks_never_overlap_events_or_each_other() {
-        let events = vec![ev("a", (9, 0), (10, 0)), ev("b", (10, 30), (12, 0)), ev("c", (13, 0), (13, 45))];
+        let events = vec![
+            ev("a", (9, 0), (10, 0)),
+            ev("b", (10, 30), (12, 0)),
+            ev("c", (13, 0), (13, 45)),
+        ];
         let plan = plan_day(DAY, Z, before_day(), &events, &tasks(8, 45), QUIET);
         assert!(!plan.blocks.is_empty());
         for b in &plan.blocks {
-            assert!(events.iter().all(|e| b.end_ms <= e.start_ms - BUFFER_MIN * MIN || b.start_ms >= e.end_ms + BUFFER_MIN * MIN), "sobrepõe um evento: {b:?}");
+            assert!(
+                events
+                    .iter()
+                    .all(|e| b.end_ms <= e.start_ms - BUFFER_MIN * MIN
+                        || b.start_ms >= e.end_ms + BUFFER_MIN * MIN),
+                "sobrepõe um evento: {b:?}"
+            );
         }
         for pair in plan.blocks.windows(2) {
-            assert!(pair[0].end_ms + BUFFER_MIN * MIN <= pair[1].start_ms, "blocos colados ou sobrepostos");
+            assert!(
+                pair[0].end_ms + BUFFER_MIN * MIN <= pair[1].start_ms,
+                "blocos colados ou sobrepostos"
+            );
         }
         // A conferência do Rust concorda com o que o plano propôs.
         let ranges: Vec<(i64, i64)> = plan.blocks.iter().map(|b| (b.start_ms, b.end_ms)).collect();
-        assert_eq!(check_blocks(DAY, Z, before_day(), &events, &ranges, QUIET), Ok(()));
+        assert_eq!(
+            check_blocks(DAY, Z, before_day(), &events, &ranges, QUIET),
+            Ok(())
+        );
     }
 
     #[test]
@@ -258,7 +337,11 @@ mod tests {
         // Buraco de 7h às 9h e outro das 12h às 22h; o evento do meio ocupa das 9h às 12h.
         let events = vec![ev("a", (9, 0), (12, 0))];
         let mut list = tasks(1, 90);
-        list.push(PlanTask { id: "curta".into(), title: "Curta".into(), minutes: 15 });
+        list.push(PlanTask {
+            id: "curta".into(),
+            title: "Curta".into(),
+            minutes: 15,
+        });
         let plan = plan_day(DAY, Z, before_day(), &events, &list, QUIET);
         // 90 min não cabem em 7h-8h55 com folga (buraco útil de 1h50 menos...): cabem; a tarefa vai para 7h.
         assert_eq!(plan.blocks[0].start_ms, at(7, 0));
@@ -270,21 +353,61 @@ mod tests {
         // Evento de dia inteiro não ocupa horário.
         let mut all_day = ev("x", (0, 0), (0, 0));
         all_day.all_day = true;
-        assert_eq!(plan_day(DAY, Z, before_day(), &[all_day], &tasks(1, 30), QUIET).blocks.len(), 1);
+        assert_eq!(
+            plan_day(DAY, Z, before_day(), &[all_day], &tasks(1, 30), QUIET)
+                .blocks
+                .len(),
+            1
+        );
     }
 
     #[test]
     fn adjusted_blocks_are_checked_again_by_the_rust_side() {
         let events = vec![ev("a", (9, 0), (10, 0))];
         let ok = [(at(10, 30), at(11, 0))];
-        assert_eq!(check_blocks(DAY, Z, before_day(), &events, &ok, QUIET), Ok(()));
+        assert_eq!(
+            check_blocks(DAY, Z, before_day(), &events, &ok, QUIET),
+            Ok(())
+        );
         // Em cima do evento.
-        assert!(check_blocks(DAY, Z, before_day(), &events, &[(at(9, 30), at(10, 15))], QUIET).is_err());
+        assert!(check_blocks(
+            DAY,
+            Z,
+            before_day(),
+            &events,
+            &[(at(9, 30), at(10, 15))],
+            QUIET
+        )
+        .is_err());
         // No silêncio (6h30 e 22h).
-        assert!(check_blocks(DAY, Z, before_day(), &events, &[(at(6, 30), at(7, 15))], QUIET).is_err());
-        assert!(check_blocks(DAY, Z, before_day(), &events, &[(at(21, 45), at(22, 15))], QUIET).is_err());
+        assert!(check_blocks(
+            DAY,
+            Z,
+            before_day(),
+            &events,
+            &[(at(6, 30), at(7, 15))],
+            QUIET
+        )
+        .is_err());
+        assert!(check_blocks(
+            DAY,
+            Z,
+            before_day(),
+            &events,
+            &[(at(21, 45), at(22, 15))],
+            QUIET
+        )
+        .is_err());
         // Dois blocos sobrepostos, passado e vazio.
-        assert!(check_blocks(DAY, Z, before_day(), &[], &[(at(11, 0), at(12, 0)), (at(11, 30), at(12, 30))], QUIET).is_err());
+        assert!(check_blocks(
+            DAY,
+            Z,
+            before_day(),
+            &[],
+            &[(at(11, 0), at(12, 0)), (at(11, 30), at(12, 30))],
+            QUIET
+        )
+        .is_err());
         assert!(check_blocks(DAY, Z, at(12, 0), &[], &[(at(11, 0), at(11, 30))], QUIET).is_err());
         assert!(check_blocks(DAY, Z, before_day(), &[], &[], QUIET).is_err());
     }

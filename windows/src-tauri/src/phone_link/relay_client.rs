@@ -75,13 +75,21 @@ impl Target {
             return Err("Use only the address, like wss://relay.example.workers.dev");
         }
         let (host, port) = match rest.rsplit_once(':') {
-            Some((h, p)) if !h.ends_with(':') && !h.is_empty() && !p.is_empty() && !h.starts_with('[') => {
+            Some((h, p))
+                if !h.ends_with(':') && !h.is_empty() && !p.is_empty() && !h.starts_with('[') =>
+            {
                 (h, p.parse::<u16>().map_err(|_| "That port is not valid")?)
             }
-            Some((h, p)) if h.starts_with('[') && h.ends_with(']') => (h, p.parse::<u16>().map_err(|_| "That port is not valid")?),
+            Some((h, p)) if h.starts_with('[') && h.ends_with(']') => {
+                (h, p.parse::<u16>().map_err(|_| "That port is not valid")?)
+            }
             _ => (rest, if tls { 443 } else { 80 }),
         };
-        let name_ok = host == "[::1]" || (host.len() <= 253 && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'));
+        let name_ok = host == "[::1]"
+            || (host.len() <= 253
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'));
         if !name_ok || host.starts_with('.') || host.starts_with('-') || host.contains("..") {
             return Err("That is not a valid address");
         }
@@ -91,7 +99,11 @@ impl Target {
         if !tls && !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
             return Err("The address must start with wss://");
         }
-        Ok(Target { tls, host: host.to_string(), port })
+        Ok(Target {
+            tls,
+            host: host.to_string(),
+            port,
+        })
     }
 
     /// The address as it is written into the pairing link (the default port is left out).
@@ -135,7 +147,9 @@ impl std::fmt::Debug for Credentials {
 fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| "no secure random source".to_string())?;
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "no secure random source".to_string())?;
     Ok(bytes)
 }
 
@@ -151,7 +165,9 @@ pub fn is_access_key(s: &str) -> bool {
 /// This pairing's room and K: the stored ones, else new ones (made once, kept until "Pair again").
 pub fn pairing(store: &dyn SecretStore) -> Result<(String, PairingKey), String> {
     let room = store.get(ROOM_KEY).filter(|r| is_room(r));
-    let key = store.get(PAIRING_KEY).and_then(|k| PairingKey::from_base64url(&k));
+    let key = store
+        .get(PAIRING_KEY)
+        .and_then(|k| PairingKey::from_base64url(&k));
     if let (Some(room), Some(key)) = (room, key) {
         return Ok((room, key));
     }
@@ -190,14 +206,20 @@ pub fn credentials(store: &dyn SecretStore) -> Result<Credentials, String> {
 pub fn existing_credentials(store: &dyn SecretStore) -> Option<Credentials> {
     let access = access_key(store)?;
     let room = store.get(ROOM_KEY).filter(|r| is_room(r))?;
-    let key = store.get(PAIRING_KEY).and_then(|k| PairingKey::from_base64url(&k))?;
+    let key = store
+        .get(PAIRING_KEY)
+        .and_then(|k| PairingKey::from_base64url(&k))?;
     Some(Credentials { room, key, access })
 }
 
 /// Revokes the persistent mailbox room on the relay before local rotation. Returns the HTTP status
 /// (`200` or `410`) or an error without ever including secrets or addresses.
 pub async fn revoke_mailbox(target: &Target, creds: &Credentials) -> Result<u16, String> {
-    let url = format!("{}/v1/mailbox/{}/revoke", target.http_base_url(), creds.room);
+    let url = format!(
+        "{}/v1/mailbox/{}/revoke",
+        target.http_base_url(),
+        creds.room
+    );
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -365,12 +387,17 @@ fn mailbox_client() -> Result<reqwest::Client, MailboxHttpError> {
         .map_err(|_| MailboxHttpError::Transport("http client error".to_string()))
 }
 
-fn apply_mailbox_auth(req: reqwest::RequestBuilder, creds: &Credentials) -> reqwest::RequestBuilder {
+fn apply_mailbox_auth(
+    req: reqwest::RequestBuilder,
+    creds: &Credentials,
+) -> reqwest::RequestBuilder {
     req.header("Authorization", format!("Bearer {}", creds.access))
         .header("X-Lumen-Join", crypto::join_proof(&creds.key))
 }
 
-async fn send_mailbox_request(req: reqwest::RequestBuilder) -> Result<reqwest::Response, MailboxHttpError> {
+async fn send_mailbox_request(
+    req: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, MailboxHttpError> {
     // Never include reqwest's error string here because it embeds the URL (host + room id).
     let resp = req.send().await.map_err(|err| {
         if err.is_timeout() {
@@ -387,7 +414,9 @@ async fn send_mailbox_request(req: reqwest::RequestBuilder) -> Result<reqwest::R
     }
 }
 
-async fn read_mailbox_json<T: serde::de::DeserializeOwned>(resp: reqwest::Response) -> Result<T, MailboxHttpError> {
+async fn read_mailbox_json<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+) -> Result<T, MailboxHttpError> {
     resp.json::<T>()
         .await
         .map_err(|_| MailboxHttpError::Transport("invalid mailbox response".to_string()))
@@ -406,9 +435,11 @@ fn block_on_mailbox<T: Send>(
     // Guard against panicking if called from inside an active Tokio runtime without `rt-multi-thread`.
     if tokio::runtime::Handle::try_current().is_ok() {
         std::thread::scope(|s| {
-            s.spawn(run)
-                .join()
-                .unwrap_or_else(|_| Err(MailboxHttpError::Transport("http worker panicked".to_string())))
+            s.spawn(run).join().unwrap_or_else(|_| {
+                Err(MailboxHttpError::Transport(
+                    "http worker panicked".to_string(),
+                ))
+            })
         })
     } else {
         run()
@@ -424,7 +455,12 @@ pub async fn mailbox_post_async(
     msg_id: &str,
     body: &[u8],
 ) -> Result<MailboxPostOutcome, MailboxHttpError> {
-    let url = format!("{}/v1/mailbox/{}/messages?to={}", target.http_base_url(), creds.room, to.as_str());
+    let url = format!(
+        "{}/v1/mailbox/{}/messages?to={}",
+        target.http_base_url(),
+        creds.room,
+        to.as_str()
+    );
     let req = apply_mailbox_auth(mailbox_client()?.post(&url), creds)
         .header("Content-Type", "application/octet-stream")
         .header("X-Lumen-Msg-Id", msg_id)
@@ -500,7 +536,9 @@ pub fn mailbox_list(
     after_seq: u64,
     limit: u32,
 ) -> Result<MailboxListResponse, MailboxHttpError> {
-    block_on_mailbox(mailbox_list_async(target, creds, for_role, after_seq, limit))
+    block_on_mailbox(mailbox_list_async(
+        target, creds, for_role, after_seq, limit,
+    ))
 }
 
 /// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`), async variant.
@@ -511,8 +549,14 @@ pub async fn mailbox_ack_async(
     for_role: MailboxRole,
     upto_seq: u64,
 ) -> Result<MailboxAckResponse, MailboxHttpError> {
-    let url = format!("{}/v1/mailbox/{}/ack?for={}", target.http_base_url(), creds.room, for_role.as_str());
-    let req = apply_mailbox_auth(mailbox_client()?.post(&url), creds).json(&AckRequest { upto_seq });
+    let url = format!(
+        "{}/v1/mailbox/{}/ack?for={}",
+        target.http_base_url(),
+        creds.room,
+        for_role.as_str()
+    );
+    let req =
+        apply_mailbox_auth(mailbox_client()?.post(&url), creds).json(&AckRequest { upto_seq });
     let resp = send_mailbox_request(req).await?;
     let raw: RawAckResponse = read_mailbox_json(resp).await?;
     Ok(MailboxAckResponse {
@@ -632,7 +676,12 @@ enum Failure {
     TooMany,
 }
 
-async fn supervise(shared: Arc<Shared>, target: Target, creds: Arc<Credentials>, status: StatusCell) {
+async fn supervise(
+    shared: Arc<Shared>,
+    target: Target,
+    creds: Arc<Credentials>,
+    status: StatusCell,
+) {
     let mut delay = FIRST_RETRY;
     loop {
         status.set(State::Connecting);
@@ -689,35 +738,62 @@ fn tls_config() -> Arc<ClientConfig> {
 
 async fn connect(target: &Target, creds: &Credentials) -> Result<Ws, Failure> {
     let attempt = async {
-        let tcp = TcpStream::connect((target.host.trim_matches(['[', ']']), target.port)).await.map_err(|_| Failure::Unreachable)?;
+        let tcp = TcpStream::connect((target.host.trim_matches(['[', ']']), target.port))
+            .await
+            .map_err(|_| Failure::Unreachable)?;
         let _ = tcp.set_nodelay(true);
         let stream: Box<dyn Io> = if target.tls {
-            let name = ServerName::try_from(target.host.clone()).map_err(|_| Failure::Unreachable)?;
-            Box::new(TlsConnector::from(tls_config()).connect(name, tcp).await.map_err(|_| Failure::Unreachable)?)
+            let name =
+                ServerName::try_from(target.host.clone()).map_err(|_| Failure::Unreachable)?;
+            Box::new(
+                TlsConnector::from(tls_config())
+                    .connect(name, tcp)
+                    .await
+                    .map_err(|_| Failure::Unreachable)?,
+            )
         } else {
             Box::new(tcp)
         };
-        let url = format!("{}://{}:{}/v1/room/{}?role=pc", if target.tls { "wss" } else { "ws" }, target.host, target.port, creds.room);
-        let mut request = url.into_client_request().map_err(|_| Failure::Unreachable)?;
+        let url = format!(
+            "{}://{}:{}/v1/room/{}?role=pc",
+            if target.tls { "wss" } else { "ws" },
+            target.host,
+            target.port,
+            creds.room
+        );
+        let mut request = url
+            .into_client_request()
+            .map_err(|_| Failure::Unreachable)?;
         let headers = request.headers_mut();
         let bad = |_| Failure::Unreachable;
-        headers.insert("Authorization", format!("Bearer {}", creds.access).parse().map_err(bad)?);
+        headers.insert(
+            "Authorization",
+            format!("Bearer {}", creds.access).parse().map_err(bad)?,
+        );
         headers.insert(
             "Sec-WebSocket-Protocol",
-            format!("coucou.v1, coucou.join.{}", crypto::join_proof(&creds.key)).parse().map_err(bad)?,
+            format!("coucou.v1, coucou.join.{}", crypto::join_proof(&creds.key))
+                .parse()
+                .map_err(bad)?,
         );
-        let config = WebSocketConfig::default().max_message_size(Some(crypto::MAX_FRAME + 1024)).max_frame_size(Some(crypto::MAX_FRAME + 1024));
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(crypto::MAX_FRAME + 1024))
+            .max_frame_size(Some(crypto::MAX_FRAME + 1024));
         match tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await {
             Ok((ws, _)) => Ok(ws),
-            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => Err(match response.status().as_u16() {
-                401 | 403 => Failure::Refused,
-                429 => Failure::TooMany,
-                _ => Failure::Unreachable,
-            }),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                Err(match response.status().as_u16() {
+                    401 | 403 => Failure::Refused,
+                    429 => Failure::TooMany,
+                    _ => Failure::Unreachable,
+                })
+            }
             Err(_) => Err(Failure::Unreachable),
         }
     };
-    tokio::time::timeout(Duration::from_secs(15), attempt).await.unwrap_or(Err(Failure::Unreachable))
+    tokio::time::timeout(Duration::from_secs(15), attempt)
+        .await
+        .unwrap_or(Err(Failure::Unreachable))
 }
 
 enum End {
@@ -754,7 +830,12 @@ async fn next_out(live: &mut Option<Live>) -> Option<String> {
     }
 }
 
-async fn run_connection(mut ws: Ws, shared: &Arc<Shared>, creds: &Credentials, status: &StatusCell) -> End {
+async fn run_connection(
+    mut ws: Ws,
+    shared: &Arc<Shared>,
+    creds: &Credentials,
+    status: &StatusCell,
+) -> End {
     let mut live: Option<Live> = None;
     let mut bad = 0u32;
     let mut quiet_until: Option<Instant> = None;
@@ -877,7 +958,6 @@ async fn run_connection(mut ws: Ws, shared: &Arc<Shared>, creds: &Credentials, s
     }
 }
 
-
 // ── Tests ────────────────────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -895,7 +975,11 @@ mod tests {
     const TOKEN: &str = "test-token-0123456789abcdef";
 
     fn block_on<F: Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     #[derive(Default)]
@@ -925,21 +1009,35 @@ mod tests {
         let seen2 = seen.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((tcp, _)) = listener.accept().await else { return };
-                let seen = seen2.clone();
-                let callback = move |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
-                    let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-                    seen.auth.lock().unwrap().push(header("authorization"));
-                    seen.protocols.lock().unwrap().push(header("sec-websocket-protocol"));
-                    seen.paths.lock().unwrap().push(req.uri().to_string());
-                    if let Some(code) = refuse {
-                        let mut r = ErrorResponse::new(None);
-                        *r.status_mut() = StatusCode::from_u16(code).unwrap();
-                        return Err(r);
-                    }
-                    resp.headers_mut().insert("sec-websocket-protocol", "coucou.v1".parse().unwrap());
-                    Ok(resp)
+                let Ok((tcp, _)) = listener.accept().await else {
+                    return;
                 };
+                let seen = seen2.clone();
+                #[allow(clippy::result_large_err)]
+                let callback =
+                    move |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
+                        let header = |n: &str| {
+                            req.headers()
+                                .get(n)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("")
+                                .to_string()
+                        };
+                        seen.auth.lock().unwrap().push(header("authorization"));
+                        seen.protocols
+                            .lock()
+                            .unwrap()
+                            .push(header("sec-websocket-protocol"));
+                        seen.paths.lock().unwrap().push(req.uri().to_string());
+                        if let Some(code) = refuse {
+                            let mut r = ErrorResponse::new(None);
+                            *r.status_mut() = StatusCode::from_u16(code).unwrap();
+                            return Err(r);
+                        }
+                        resp.headers_mut()
+                            .insert("sec-websocket-protocol", "coucou.v1".parse().unwrap());
+                        Ok(resp)
+                    };
                 if let Ok(ws) = tokio_tungstenite::accept_hdr_async(tcp, callback).await {
                     let _ = tx.send(ws);
                 }
@@ -970,12 +1068,40 @@ mod tests {
             let store = MemStore::default();
             set_access_key(&store, &crypto::base64url_encode(&[7u8; 32])).unwrap();
             let creds = credentials(&store).unwrap();
-            let (room, creds_key, access) = (creds.room.clone(), creds.key.to_base64url(), creds.access.clone());
+            let (room, creds_key, access) = (
+                creds.room.clone(),
+                creds.key.to_base64url(),
+                creds.access.clone(),
+            );
             let host = Arc::new(Recorder::default());
             let hub = Hub::new(host.clone());
-            let shared = Shared::with_features(hub.clone(), TOKEN.to_string(), "Test PC".to_string(), None, Arc::new(server::NoFeatures));
-            let handle = start(shared.clone(), Target { tls: false, host: "127.0.0.1".into(), port }, creds);
-            Rig { creds_key, room, access, seen, conns, hub, host, shared, handle }
+            let shared = Shared::with_features(
+                hub.clone(),
+                TOKEN.to_string(),
+                "Test PC".to_string(),
+                None,
+                Arc::new(server::NoFeatures),
+            );
+            let handle = start(
+                shared.clone(),
+                Target {
+                    tls: false,
+                    host: "127.0.0.1".into(),
+                    port,
+                },
+                creds,
+            );
+            Rig {
+                creds_key,
+                room,
+                access,
+                seen,
+                conns,
+                hub,
+                host,
+                shared,
+                handle,
+            }
         }
 
         fn key(&self) -> PairingKey {
@@ -983,7 +1109,10 @@ mod tests {
         }
 
         async fn socket(&mut self) -> Server {
-            tokio::time::timeout(Duration::from_secs(5), self.conns.recv()).await.expect("the computer connects").unwrap()
+            tokio::time::timeout(Duration::from_secs(5), self.conns.recv())
+                .await
+                .expect("the computer connects")
+                .unwrap()
         }
 
         async fn wait_state(&self, want: State) {
@@ -1006,9 +1135,18 @@ mod tests {
     impl Phone {
         async fn join(rig: &Rig, mut ws: Server) -> Phone {
             let n = crypto::fresh_nonce();
-            ws.send(Message::Binary(crypto::init_frame(&rig.key(), &rig.room, n).into())).await.unwrap();
+            ws.send(Message::Binary(
+                crypto::init_frame(&rig.key(), &rig.room, n).into(),
+            ))
+            .await
+            .unwrap();
             let accept = loop {
-                match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("accept arrives").unwrap().unwrap() {
+                match tokio::time::timeout(Duration::from_secs(5), ws.next())
+                    .await
+                    .expect("accept arrives")
+                    .unwrap()
+                    .unwrap()
+                {
                     Message::Binary(b) => break b,
                     _ => continue,
                 }
@@ -1024,8 +1162,15 @@ mod tests {
 
         async fn recv(&mut self) -> Value {
             loop {
-                match tokio::time::timeout(Duration::from_secs(5), self.ws.next()).await.expect("a frame arrives").unwrap().unwrap() {
-                    Message::Binary(b) => return serde_json::from_slice(&self.session.open(&b).unwrap()).unwrap(),
+                match tokio::time::timeout(Duration::from_secs(5), self.ws.next())
+                    .await
+                    .expect("a frame arrives")
+                    .unwrap()
+                    .unwrap()
+                {
+                    Message::Binary(b) => {
+                        return serde_json::from_slice(&self.session.open(&b).unwrap()).unwrap()
+                    }
                     _ => continue,
                 }
             }
@@ -1042,13 +1187,16 @@ mod tests {
         }
 
         async fn hello(&mut self) -> Value {
-            self.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "caps": [] })).await;
+            self.send(json!({ "type": "hello", "v": 1, "token": TOKEN, "caps": [] }))
+                .await;
             self.expect("welcome").await
         }
 
         /// True when nothing arrives for a moment.
         async fn silent(&mut self) -> bool {
-            tokio::time::timeout(Duration::from_millis(300), self.ws.next()).await.is_err()
+            tokio::time::timeout(Duration::from_millis(300), self.ws.next())
+                .await
+                .is_err()
         }
     }
 
@@ -1057,19 +1205,47 @@ mod tests {
     #[test]
     fn only_a_wss_address_with_nothing_else_is_accepted() {
         let ok = |s: &str| Target::parse(s).unwrap();
-        assert_eq!(ok("wss://relay.example.workers.dev"), Target { tls: true, host: "relay.example.workers.dev".into(), port: 443 });
+        assert_eq!(
+            ok("wss://relay.example.workers.dev"),
+            Target {
+                tls: true,
+                host: "relay.example.workers.dev".into(),
+                port: 443
+            }
+        );
         assert_eq!(ok("  wss://relay.example.workers.dev/  ").port, 443);
         assert_eq!(ok("wss://relay.example.com:8443").port, 8443);
-        assert_eq!(ok("wss://relay.example.com:8443").display(), "wss://relay.example.com:8443");
-        assert_eq!(ok("wss://relay.example.com").display(), "wss://relay.example.com");
+        assert_eq!(
+            ok("wss://relay.example.com:8443").display(),
+            "wss://relay.example.com:8443"
+        );
+        assert_eq!(
+            ok("wss://relay.example.com").display(),
+            "wss://relay.example.com"
+        );
         // Plain ws:// is for a relay on this same computer only.
         assert!(!ok("ws://127.0.0.1:8787").tls);
         assert!(!ok("ws://localhost:8787").tls);
         for bad in [
-            "", "relay.example.com", "https://relay.example.com", "http://relay.example.com", "ws://relay.example.com",
-            "ws://192.168.1.5:8787", "wss://", "wss://user:pw@relay.example.com", "wss://relay.example.com/path", "wss://relay.example.com/?x=1",
-            "wss://relay.example.com#frag", "wss://relay example.com", "wss://-bad.example.com", "wss://a..b", "wss://relay.example.com:0",
-            "wss://relay.example.com:99999", "wss://relay.example.com:", "wss://rélay.example.com", "wss://relay.example.com\\x",
+            "",
+            "relay.example.com",
+            "https://relay.example.com",
+            "http://relay.example.com",
+            "ws://relay.example.com",
+            "ws://192.168.1.5:8787",
+            "wss://",
+            "wss://user:pw@relay.example.com",
+            "wss://relay.example.com/path",
+            "wss://relay.example.com/?x=1",
+            "wss://relay.example.com#frag",
+            "wss://relay example.com",
+            "wss://-bad.example.com",
+            "wss://a..b",
+            "wss://relay.example.com:0",
+            "wss://relay.example.com:99999",
+            "wss://relay.example.com:",
+            "wss://rélay.example.com",
+            "wss://relay.example.com\\x",
         ] {
             assert!(Target::parse(bad).is_err(), "{bad:?} must be refused");
         }
@@ -1081,7 +1257,11 @@ mod tests {
         let (room, key) = pairing(&store).unwrap();
         assert!(is_room(&room));
         let (room2, key2) = pairing(&store).unwrap();
-        assert_eq!((room.clone(), key.to_base64url()), (room2, key2.to_base64url()), "kept");
+        assert_eq!(
+            (room.clone(), key.to_base64url()),
+            (room2, key2.to_base64url()),
+            "kept"
+        );
         let (room3, key3) = new_pairing(&store).unwrap();
         assert_ne!(room, room3);
         assert_ne!(key.to_base64url(), key3.to_base64url());
@@ -1100,13 +1280,27 @@ mod tests {
         assert_eq!(good.len(), 43);
         set_access_key(&store, &format!("  {good}  ")).unwrap();
         assert_eq!(access_key(&store).as_deref(), Some(good.as_str()));
-        for bad in ["short", &"a".repeat(44), &format!("{}=", &good[..42]), &format!("{}!", &good[..42])] {
+        for bad in [
+            "short",
+            &"a".repeat(44),
+            &format!("{}=", &good[..42]),
+            &format!("{}!", &good[..42]),
+        ] {
             assert!(set_access_key(&store, bad).is_err(), "{bad:?}");
         }
-        assert_eq!(access_key(&store).as_deref(), Some(good.as_str()), "a refused value changes nothing");
+        assert_eq!(
+            access_key(&store).as_deref(),
+            Some(good.as_str()),
+            "a refused value changes nothing"
+        );
         let creds = credentials(&store).unwrap();
         let shown = format!("{creds:?}");
-        assert!(!shown.contains(&good) && !shown.contains(&creds.room) && !shown.contains(&creds.key.to_base64url()), "{shown}");
+        assert!(
+            !shown.contains(&good)
+                && !shown.contains(&creds.room)
+                && !shown.contains(&creds.key.to_base64url()),
+            "{shown}"
+        );
         set_access_key(&store, "").unwrap();
         assert!(access_key(&store).is_none(), "empty clears it");
     }
@@ -1118,9 +1312,18 @@ mod tests {
         block_on(async {
             let mut rig = Rig::start().await;
             let _ws = rig.socket().await;
-            assert_eq!(rig.seen.auth.lock().unwrap()[0], format!("Bearer {}", rig.access));
-            assert_eq!(rig.seen.protocols.lock().unwrap()[0], format!("coucou.v1, coucou.join.{}", crypto::join_proof(&rig.key())));
-            assert_eq!(rig.seen.paths.lock().unwrap()[0], format!("/v1/room/{}?role=pc", rig.room));
+            assert_eq!(
+                rig.seen.auth.lock().unwrap()[0],
+                format!("Bearer {}", rig.access)
+            );
+            assert_eq!(
+                rig.seen.protocols.lock().unwrap()[0],
+                format!("coucou.v1, coucou.join.{}", crypto::join_proof(&rig.key()))
+            );
+            assert_eq!(
+                rig.seen.paths.lock().unwrap()[0],
+                format!("/v1/room/{}?role=pc", rig.room)
+            );
             rig.wait_state(State::Waiting).await;
             rig.handle.stop();
         });
@@ -1151,12 +1354,26 @@ mod tests {
             );
             let approval = phone.expect("approval").await;
             let fp = approval["fingerprint"].as_str().unwrap().to_string();
-            assert_eq!(fp, super::super::hub::fingerprint("integration_claude", "s1", "Bash", "npm run build", "req-1"));
+            assert_eq!(
+                fp,
+                super::super::hub::fingerprint(
+                    "integration_claude",
+                    "s1",
+                    "Bash",
+                    "npm run build",
+                    "req-1"
+                )
+            );
             // A decision for another fingerprint does nothing; the right one is applied once.
             phone.send(json!({ "type": "decision", "fingerprint": "0".repeat(64), "decision": "allow" })).await;
-            phone.send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" })).await;
+            phone
+                .send(json!({ "type": "decision", "fingerprint": fp, "decision": "allow" }))
+                .await;
             phone.expect("approvalResolved").await;
-            assert_eq!(rig.host.0.lock().unwrap().clone(), vec![("req-1".to_string(), true)]);
+            assert_eq!(
+                rig.host.0.lock().unwrap().clone(),
+                vec![("req-1".to_string(), true)]
+            );
             rig.handle.stop();
         });
     }
@@ -1181,13 +1398,28 @@ mod tests {
             let mut rig = Rig::start().await;
             let mut ws = rig.socket().await;
             // Data without a handshake, a wrong-MAC init, and garbage: all ignored, no answer.
-            let mut other = crypto::init_frame(&PairingKey::from_bytes([1u8; 32]), &rig.room, crypto::fresh_nonce());
-            ws.send(Message::Binary(other.clone().into())).await.unwrap();
+            let mut other = crypto::init_frame(
+                &PairingKey::from_bytes([1u8; 32]),
+                &rig.room,
+                crypto::fresh_nonce(),
+            );
+            ws.send(Message::Binary(other.clone().into()))
+                .await
+                .unwrap();
             other[2] ^= 1;
             ws.send(Message::Binary(other.into())).await.unwrap();
-            ws.send(Message::Binary(vec![1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3].into())).await.unwrap();
+            ws.send(Message::Binary(
+                vec![1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3].into(),
+            ))
+            .await
+            .unwrap();
             ws.send(Message::Binary(vec![].into())).await.unwrap();
-            assert!(tokio::time::timeout(Duration::from_millis(300), ws.next()).await.is_err(), "no answer to a stranger");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), ws.next())
+                    .await
+                    .is_err(),
+                "no answer to a stranger"
+            );
             assert_eq!(rig.shared.admission_counts().0, 0, "no slot was used");
             assert_eq!(rig.hub.clients(), 0);
             rig.handle.stop();
@@ -1201,12 +1433,22 @@ mod tests {
             let mut ws = rig.socket().await;
             let wrong = PairingKey::from_bytes([2u8; 32]);
             for _ in 0..3 {
-                ws.send(Message::Binary(crypto::init_frame(&wrong, &rig.room, crypto::fresh_nonce()).into())).await.unwrap();
+                ws.send(Message::Binary(
+                    crypto::init_frame(&wrong, &rig.room, crypto::fresh_nonce()).into(),
+                ))
+                .await
+                .unwrap();
             }
             // Even the right key is not answered during the quiet period.
             let n = crypto::fresh_nonce();
-            ws.send(Message::Binary(crypto::init_frame(&rig.key(), &rig.room, n).into())).await.unwrap();
-            assert!(tokio::time::timeout(Duration::from_millis(400), ws.next()).await.is_err());
+            ws.send(Message::Binary(
+                crypto::init_frame(&rig.key(), &rig.room, n).into(),
+            ))
+            .await
+            .unwrap();
+            assert!(tokio::time::timeout(Duration::from_millis(400), ws.next())
+                .await
+                .is_err());
             rig.handle.stop();
         });
     }
@@ -1219,8 +1461,15 @@ mod tests {
             let mut phone = Phone::join(&rig, ws).await;
             phone.hello().await;
             // A recorded frame sent again.
-            let frame = phone.session.seal(json!({ "type": "ping" }).to_string().as_bytes()).unwrap();
-            phone.ws.send(Message::Binary(frame.clone().into())).await.unwrap();
+            let frame = phone
+                .session
+                .seal(json!({ "type": "ping" }).to_string().as_bytes())
+                .unwrap();
+            phone
+                .ws
+                .send(Message::Binary(frame.clone().into()))
+                .await
+                .unwrap();
             phone.expect("pong").await;
             phone.ws.send(Message::Binary(frame.into())).await.unwrap();
             // The server connection was dropped: the slot is given back and nothing more is answered.
@@ -1252,7 +1501,13 @@ mod tests {
             let old_session = std::mem::replace(&mut first.session, {
                 // Keep the old keys to try them after the new handshake.
                 let n = crypto::fresh_nonce();
-                first.ws.send(Message::Binary(crypto::init_frame(&rig.key(), &rig.room, n).into())).await.unwrap();
+                first
+                    .ws
+                    .send(Message::Binary(
+                        crypto::init_frame(&rig.key(), &rig.room, n).into(),
+                    ))
+                    .await
+                    .unwrap();
                 let accept = loop {
                     // Frames of the old conversation may still be in flight; the accept is the one of type 2.
                     if let Message::Binary(b) = first.ws.next().await.unwrap().unwrap() {
@@ -1269,7 +1524,9 @@ mod tests {
             assert_eq!(rig.shared.admission_counts().0, 1);
             // …and a frame sealed under the old keys does not.
             let mut stale = old_session;
-            let frame = stale.seal(json!({ "type": "ping" }).to_string().as_bytes()).unwrap();
+            let frame = stale
+                .seal(json!({ "type": "ping" }).to_string().as_bytes())
+                .unwrap();
             first.ws.send(Message::Binary(frame.into())).await.unwrap();
             for _ in 0..100 {
                 if rig.hub.clients() == 0 {
@@ -1291,7 +1548,11 @@ mod tests {
             let mut phone = Phone::join(&rig, ws).await;
             phone.hello().await;
             assert_eq!(rig.hub.clients(), 1);
-            phone.ws.send(Message::Text(r#"{"peer":"offline"}"#.into())).await.unwrap();
+            phone
+                .ws
+                .send(Message::Text(r#"{"peer":"offline"}"#.into()))
+                .await
+                .unwrap();
             for _ in 0..100 {
                 if rig.hub.clients() == 0 {
                     break;
@@ -1311,13 +1572,23 @@ mod tests {
             let mut rig = Rig::start().await;
             let ws = rig.socket().await;
             let mut phone = Phone::join(&rig, ws).await;
-            assert_eq!(rig.shared.admission_counts().0, 1, "one slot for the conversation");
+            assert_eq!(
+                rig.shared.admission_counts().0,
+                1,
+                "one slot for the conversation"
+            );
             phone.hello().await;
             assert_eq!(rig.shared.admission_counts().0, 1);
             // A flood of inits does not grow it: only the newest conversation holds a slot.
             for _ in 0..5 {
                 let n = crypto::fresh_nonce();
-                phone.ws.send(Message::Binary(crypto::init_frame(&rig.key(), &rig.room, n).into())).await.unwrap();
+                phone
+                    .ws
+                    .send(Message::Binary(
+                        crypto::init_frame(&rig.key(), &rig.room, n).into(),
+                    ))
+                    .await
+                    .unwrap();
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
             assert!(rig.shared.admission_counts().0 <= 1);
@@ -1328,7 +1599,11 @@ mod tests {
     #[test]
     fn the_status_names_why_the_relay_was_not_reached() {
         block_on(async {
-            for (code, want) in [(401u16, State::AccessRefused), (429, State::TooMany), (404, State::Unreachable)] {
+            for (code, want) in [
+                (401u16, State::AccessRefused),
+                (429, State::TooMany),
+                (404, State::Unreachable),
+            ] {
                 let (port, seen, conns) = fake_relay(Some(code)).await;
                 let rig = Rig::start_at(port, seen, conns).await;
                 rig.wait_state(want).await;
@@ -1369,8 +1644,19 @@ mod tests {
     fn the_source_never_logs_or_prints() {
         let source = include_str!("relay_client.rs");
         let code = &source[..source.find("// ── Tests").unwrap()];
-        for forbidden in ["log::", "println!", "eprintln!", "dbg!", "tracing::", "format!(\"{:?}\", creds", "{creds:?}"] {
-            assert!(!code.contains(forbidden), "relay_client.rs must not use {forbidden}");
+        for forbidden in [
+            "log::",
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "tracing::",
+            "format!(\"{:?}\", creds",
+            "{creds:?}",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "relay_client.rs must not use {forbidden}"
+            );
         }
     }
 
@@ -1381,26 +1667,68 @@ mod tests {
             let store = MemStore::default();
             set_access_key(&store, &crypto::base64url_encode(&[7u8; 32])).unwrap();
             let old = credentials(&store).unwrap();
-            let (old_room, old_key) = (old.room.clone(), PairingKey::from_base64url(&old.key.to_base64url()).unwrap());
+            let (old_room, old_key) = (
+                old.room.clone(),
+                PairingKey::from_base64url(&old.key.to_base64url()).unwrap(),
+            );
             // "Pair again": a new room and key, then the client reconnects with them (what the PC does).
             let (new_room, _) = new_pairing(&store).unwrap();
             assert_ne!(old_room, new_room);
             let host = Arc::new(Recorder::default());
             let hub = Hub::new(host.clone());
-            let shared = Shared::with_features(hub.clone(), TOKEN.to_string(), "Test PC".to_string(), None, Arc::new(server::NoFeatures));
-            let handle = start(shared.clone(), Target { tls: false, host: "127.0.0.1".into(), port }, credentials(&store).unwrap());
-            let mut ws = tokio::time::timeout(Duration::from_secs(5), conns.recv()).await.unwrap().unwrap();
+            let shared = Shared::with_features(
+                hub.clone(),
+                TOKEN.to_string(),
+                "Test PC".to_string(),
+                None,
+                Arc::new(server::NoFeatures),
+            );
+            let handle = start(
+                shared.clone(),
+                Target {
+                    tls: false,
+                    host: "127.0.0.1".into(),
+                    port,
+                },
+                credentials(&store).unwrap(),
+            );
+            let mut ws = tokio::time::timeout(Duration::from_secs(5), conns.recv())
+                .await
+                .unwrap()
+                .unwrap();
             // The phone that still holds the old room and K is not answered.
-            ws.send(Message::Binary(crypto::init_frame(&old_key, &old_room, crypto::fresh_nonce()).into())).await.unwrap();
-            ws.send(Message::Binary(crypto::init_frame(&old_key, &new_room, crypto::fresh_nonce()).into())).await.unwrap();
-            assert!(tokio::time::timeout(Duration::from_millis(300), ws.next()).await.is_err(), "no answer for the old pairing");
+            ws.send(Message::Binary(
+                crypto::init_frame(&old_key, &old_room, crypto::fresh_nonce()).into(),
+            ))
+            .await
+            .unwrap();
+            ws.send(Message::Binary(
+                crypto::init_frame(&old_key, &new_room, crypto::fresh_nonce()).into(),
+            ))
+            .await
+            .unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), ws.next())
+                    .await
+                    .is_err(),
+                "no answer for the old pairing"
+            );
             assert_eq!(shared.admission_counts().0, 0);
             // The new pairing is answered.
             let new_key = credentials(&store).unwrap().key;
             let n = crypto::fresh_nonce();
-            ws.send(Message::Binary(crypto::init_frame(&new_key, &new_room, n).into())).await.unwrap();
+            ws.send(Message::Binary(
+                crypto::init_frame(&new_key, &new_room, n).into(),
+            ))
+            .await
+            .unwrap();
             let accept = loop {
-                if let Message::Binary(b) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap() {
+                if let Message::Binary(b) = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                {
                     break b;
                 }
             };
@@ -1419,14 +1747,28 @@ mod tests {
     fn e2e_the_computer_side_for_the_phone_test() {
         let url = std::env::var("COUCOU_E2E_RELAY_URL").expect("COUCOU_E2E_RELAY_URL");
         let store = MemStore::default();
-        store.set(ROOM_KEY, &crypto::base64url_encode(&[0x11; 16])).unwrap();
-        store.set(PAIRING_KEY, &crypto::base64url_encode(&[0x22; 32])).unwrap();
+        store
+            .set(ROOM_KEY, &crypto::base64url_encode(&[0x11; 16]))
+            .unwrap();
+        store
+            .set(PAIRING_KEY, &crypto::base64url_encode(&[0x22; 32]))
+            .unwrap();
         set_access_key(&store, &crypto::base64url_encode(&[0x33; 32])).unwrap();
         block_on(async {
             let host = Arc::new(Recorder::default());
             let hub = Hub::new(host.clone());
-            let shared = Shared::with_features(hub.clone(), "e2e-token-0123456789abcdef".to_string(), "E2E PC".to_string(), None, Arc::new(server::NoFeatures));
-            let handle = start(shared, Target::parse(&url).unwrap(), credentials(&store).unwrap());
+            let shared = Shared::with_features(
+                hub.clone(),
+                "e2e-token-0123456789abcdef".to_string(),
+                "E2E PC".to_string(),
+                None,
+                Arc::new(server::NoFeatures),
+            );
+            let handle = start(
+                shared,
+                Target::parse(&url).unwrap(),
+                credentials(&store).unwrap(),
+            );
             // The phone side is a Gradle run that may take minutes to compile on a cold runner, and an approval expires after about two
             // minutes: ask for the decision only once the phone is connected.
             let mut connecting = 0;
@@ -1450,7 +1792,11 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 waited += 1;
             }
-            assert_eq!(host.0.lock().unwrap().clone(), vec![("e2e-req".to_string(), true)], "the phone's decision reached the computer");
+            assert_eq!(
+                host.0.lock().unwrap().clone(),
+                vec![("e2e-req".to_string(), true)],
+                "the phone's decision reached the computer"
+            );
             handle.stop();
         });
     }
@@ -1471,7 +1817,11 @@ mod tests {
 
     fn spawn_mailbox_mock(
         responses: Vec<(u16, &'static str, &'static str, Vec<u8>)>,
-    ) -> (Target, std::sync::mpsc::Receiver<CapturedHttp>, std::thread::JoinHandle<()>) {
+    ) -> (
+        Target,
+        std::sync::mpsc::Receiver<CapturedHttp>,
+        std::thread::JoinHandle<()>,
+    ) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1479,7 +1829,9 @@ mod tests {
         let handle = std::thread::spawn(move || {
             for (status, reason, content_type, resp_body) in responses {
                 let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
                 let header_end = loop {
@@ -1499,7 +1851,10 @@ mod tests {
                         headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
                     }
                 }
-                let content_length: usize = headers.get("content-length").and_then(|s| s.parse().ok()).unwrap_or(0);
+                let content_length: usize = headers
+                    .get("content-length")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
                 let body_start = header_end + 4;
                 while buf.len() < body_start + content_length {
                     let n = stream.read(&mut tmp).unwrap();
@@ -1507,7 +1862,12 @@ mod tests {
                     buf.extend_from_slice(&tmp[..n]);
                 }
                 let body = buf[body_start..body_start + content_length].to_vec();
-                tx.send(CapturedHttp { request_line, headers, body }).unwrap();
+                tx.send(CapturedHttp {
+                    request_line,
+                    headers,
+                    body,
+                })
+                .unwrap();
 
                 let head_resp = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1518,7 +1878,15 @@ mod tests {
                 stream.flush().unwrap();
             }
         });
-        (Target { tls: false, host: "127.0.0.1".into(), port }, rx, handle)
+        (
+            Target {
+                tls: false,
+                host: "127.0.0.1".into(),
+                port,
+            },
+            rx,
+            handle,
+        )
     }
 
     #[test]
@@ -1541,19 +1909,50 @@ mod tests {
             ),
         ]);
 
-        let first = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
-        assert_eq!(first, MailboxPostOutcome { seq: 1, id: "msg-0001".into(), duplicate: false });
+        let first =
+            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        assert_eq!(
+            first,
+            MailboxPostOutcome {
+                seq: 1,
+                id: "msg-0001".into(),
+                duplicate: false
+            }
+        );
 
-        let second = mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
-        assert_eq!(second, MailboxPostOutcome { seq: 1, id: "msg-0001".into(), duplicate: true });
+        let second =
+            mailbox_post(&target, &creds, MailboxRole::Phone, "msg-0001", &payload).unwrap();
+        assert_eq!(
+            second,
+            MailboxPostOutcome {
+                seq: 1,
+                id: "msg-0001".into(),
+                duplicate: true
+            }
+        );
 
         server.join().unwrap();
         for cap in [rx.recv().unwrap(), rx.recv().unwrap()] {
-            assert_eq!(cap.request_line, format!("POST /v1/mailbox/{}/messages?to=phone HTTP/1.1", creds.room));
-            assert_eq!(cap.headers.get("authorization").map(String::as_str), Some(format!("Bearer {}", creds.access).as_str()));
-            assert_eq!(cap.headers.get("x-lumen-join").map(String::as_str), Some(expected_join.as_str()));
-            assert_eq!(cap.headers.get("x-lumen-msg-id").map(String::as_str), Some("msg-0001"));
-            assert_eq!(cap.headers.get("content-type").map(String::as_str), Some("application/octet-stream"));
+            assert_eq!(
+                cap.request_line,
+                format!("POST /v1/mailbox/{}/messages?to=phone HTTP/1.1", creds.room)
+            );
+            assert_eq!(
+                cap.headers.get("authorization").map(String::as_str),
+                Some(format!("Bearer {}", creds.access).as_str())
+            );
+            assert_eq!(
+                cap.headers.get("x-lumen-join").map(String::as_str),
+                Some(expected_join.as_str())
+            );
+            assert_eq!(
+                cap.headers.get("x-lumen-msg-id").map(String::as_str),
+                Some("msg-0001")
+            );
+            assert_eq!(
+                cap.headers.get("content-type").map(String::as_str),
+                Some("application/octet-stream")
+            );
             assert_eq!(cap.body, payload);
         }
     }
@@ -1618,9 +2017,21 @@ mod tests {
 
         server.join().unwrap();
         let cap = rx.recv().unwrap();
-        assert_eq!(cap.request_line, format!("GET /v1/mailbox/{}/messages?for=pc&after=7&limit=25 HTTP/1.1", creds.room));
-        assert_eq!(cap.headers.get("authorization").map(String::as_str), Some(format!("Bearer {}", creds.access).as_str()));
-        assert_eq!(cap.headers.get("x-lumen-join").map(String::as_str), Some(expected_join.as_str()));
+        assert_eq!(
+            cap.request_line,
+            format!(
+                "GET /v1/mailbox/{}/messages?for=pc&after=7&limit=25 HTTP/1.1",
+                creds.room
+            )
+        );
+        assert_eq!(
+            cap.headers.get("authorization").map(String::as_str),
+            Some(format!("Bearer {}", creds.access).as_str())
+        );
+        assert_eq!(
+            cap.headers.get("x-lumen-join").map(String::as_str),
+            Some(expected_join.as_str())
+        );
     }
 
     #[test]
@@ -1643,24 +2054,60 @@ mod tests {
         ]);
 
         let ack = mailbox_ack(&target, &creds, MailboxRole::Pc, 12).unwrap();
-        assert_eq!(ack, MailboxAckResponse { acked_upto: 12, deleted: 3, remaining: 1 });
+        assert_eq!(
+            ack,
+            MailboxAckResponse {
+                acked_upto: 12,
+                deleted: 3,
+                remaining: 1
+            }
+        );
 
         let stats = mailbox_stats(&target, &creds).unwrap();
-        assert_eq!(stats, MailboxStatsResponse { pending_pc: 1, pending_phone: 4, stored_bytes: 4096, revoked: false });
+        assert_eq!(
+            stats,
+            MailboxStatsResponse {
+                pending_pc: 1,
+                pending_phone: 4,
+                stored_bytes: 4096,
+                revoked: false
+            }
+        );
 
         server.join().unwrap();
         let ack_cap = rx.recv().unwrap();
-        assert_eq!(ack_cap.request_line, format!("POST /v1/mailbox/{}/ack?for=pc HTTP/1.1", creds.room));
-        assert_eq!(ack_cap.headers.get("authorization").map(String::as_str), Some(format!("Bearer {}", creds.access).as_str()));
-        assert_eq!(ack_cap.headers.get("x-lumen-join").map(String::as_str), Some(expected_join.as_str()));
-        assert_eq!(ack_cap.headers.get("content-type").map(String::as_str), Some("application/json"));
+        assert_eq!(
+            ack_cap.request_line,
+            format!("POST /v1/mailbox/{}/ack?for=pc HTTP/1.1", creds.room)
+        );
+        assert_eq!(
+            ack_cap.headers.get("authorization").map(String::as_str),
+            Some(format!("Bearer {}", creds.access).as_str())
+        );
+        assert_eq!(
+            ack_cap.headers.get("x-lumen-join").map(String::as_str),
+            Some(expected_join.as_str())
+        );
+        assert_eq!(
+            ack_cap.headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
         let ack_json: Value = serde_json::from_slice(&ack_cap.body).unwrap();
         assert_eq!(ack_json, json!({ "uptoSeq": 12 }));
 
         let stats_cap = rx.recv().unwrap();
-        assert_eq!(stats_cap.request_line, format!("GET /v1/mailbox/{}/stats HTTP/1.1", creds.room));
-        assert_eq!(stats_cap.headers.get("authorization").map(String::as_str), Some(format!("Bearer {}", creds.access).as_str()));
-        assert_eq!(stats_cap.headers.get("x-lumen-join").map(String::as_str), Some(expected_join.as_str()));
+        assert_eq!(
+            stats_cap.request_line,
+            format!("GET /v1/mailbox/{}/stats HTTP/1.1", creds.room)
+        );
+        assert_eq!(
+            stats_cap.headers.get("authorization").map(String::as_str),
+            Some(format!("Bearer {}", creds.access).as_str())
+        );
+        assert_eq!(
+            stats_cap.headers.get("x-lumen-join").map(String::as_str),
+            Some(expected_join.as_str())
+        );
     }
 
     #[test]
@@ -1673,8 +2120,16 @@ mod tests {
             (413, "Payload Too Large", MailboxHttpError::PayloadTooLarge),
             (429, "Too Many Requests", MailboxHttpError::RateLimited),
             (507, "Insufficient Storage", MailboxHttpError::MailboxFull),
-            (400, "Bad Request", MailboxHttpError::BadRequest("http 400".into())),
-            (502, "Bad Gateway", MailboxHttpError::Transport("http 502".into())),
+            (
+                400,
+                "Bad Request",
+                MailboxHttpError::BadRequest("http 400".into()),
+            ),
+            (
+                502,
+                "Bad Gateway",
+                MailboxHttpError::Transport("http 502".into()),
+            ),
         ];
         let responses = cases
             .iter()
@@ -1690,11 +2145,18 @@ mod tests {
 
         // Unreachable port maps to Transport without exposing room or secrets.
         let closed_port = crate::whatsapp::provider::CLOSED_PORT;
-        let dead_target = Target { tls: false, host: "127.0.0.1".into(), port: closed_port };
+        let dead_target = Target {
+            tls: false,
+            host: "127.0.0.1".into(),
+            port: closed_port,
+        };
         let err = mailbox_stats(&dead_target, &creds).unwrap_err();
         assert!(matches!(err, MailboxHttpError::Transport(_)));
         let msg = err.to_string();
-        assert!(!msg.contains(&creds.room) && !msg.contains(&creds.access), "{msg}");
+        assert!(
+            !msg.contains(&creds.room) && !msg.contains(&creds.access),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1718,16 +2180,30 @@ mod tests {
         .into_bytes();
 
         let (target, _rx, server) = spawn_mailbox_mock(vec![
-            (201, "Created", "application/json", br#"{"seq":1,"id":"mut-test-1","duplicate":false}"#.to_vec()),
+            (
+                201,
+                "Created",
+                "application/json",
+                br#"{"seq":1,"id":"mut-test-1","duplicate":false}"#.to_vec(),
+            ),
             (200, "OK", "application/json", list_body),
         ]);
 
         block_on(async {
-            let posted = mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
+            let posted =
+                mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
             assert_eq!(posted.seq, 1);
-            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50).await.unwrap();
+            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50)
+                .await
+                .unwrap();
             assert_eq!(listed.messages.len(), 1);
-            let opened = crypto::open_mailbox(&km, &creds.room, MailboxRole::Phone, &listed.messages[0].payload).unwrap();
+            let opened = crypto::open_mailbox(
+                &km,
+                &creds.room,
+                MailboxRole::Phone,
+                &listed.messages[0].payload,
+            )
+            .unwrap();
             assert_eq!(opened, plaintext);
         });
         server.join().unwrap();

@@ -95,16 +95,39 @@ pub fn parse(heard: &str) -> Option<(&'static str, Value)> {
     let norm = wake::normalize(heard);
     let words: Vec<&str> = norm.split(' ').collect();
     // "birlho" e "brilo": como o modelo às vezes escreve "brilho".
-    if let Some(at) = words.iter().position(|w| matches!(*w, "brilho" | "birlho" | "brilo" | "brillo")) {
+    if let Some(at) = words
+        .iter()
+        .position(|w| matches!(*w, "brilho" | "birlho" | "brilo" | "brillo"))
+    {
         let nivel = number(&words[at + 1..])?.clamp(0, 100);
         return Some(("brilho", json!({ "nivel": nivel })));
     }
     let padded = format!(" {norm} ");
     let has = |phrases: &[&str]| phrases.iter().any(|p| padded.contains(&format!(" {p} ")));
-    if has(&["volta o som", "voltar o som", "volta som", "voltar som", "liga o som", "ligar o som", "ligar som", "reativar o som", "reativar som", "reativa o som"]) {
+    if has(&[
+        "volta o som",
+        "voltar o som",
+        "volta som",
+        "voltar som",
+        "liga o som",
+        "ligar o som",
+        "ligar som",
+        "reativar o som",
+        "reativar som",
+        "reativa o som",
+    ]) {
         return Some(("audio", json!({ "acao": "reativar_som" })));
     }
-    if has(&["tirar o som", "tira o som", "tirar som", "tira som", "silenciar", "silencia", "mudo", "sem som"]) {
+    if has(&[
+        "tirar o som",
+        "tira o som",
+        "tirar som",
+        "tira som",
+        "silenciar",
+        "silencia",
+        "mudo",
+        "sem som",
+    ]) {
         return Some(("audio", json!({ "acao": "silenciar" })));
     }
     None
@@ -127,7 +150,14 @@ pub fn voice_command(app: AppHandle) {
         .spawn(move || {
             let answer = listen_and_run(&app);
             crate::log::line(format!("voice command: {answer}"));
-            show(&app, Some(VoiceView { phase: "speaking".into(), heard: String::new(), answer }));
+            show(
+                &app,
+                Some(VoiceView {
+                    phase: "speaking".into(),
+                    heard: String::new(),
+                    answer,
+                }),
+            );
             BUSY.store(false, Ordering::SeqCst);
             std::thread::sleep(Duration::from_secs(4));
             // Só some se nenhum outro comando começou nesse meio-tempo.
@@ -149,28 +179,57 @@ fn listen_and_run(app: &AppHandle) -> String {
         }
         return "Não ouvi nenhum comando.".into();
     };
-    show(app, Some(VoiceView { phase: "thinking".into(), heard: String::new(), answer: String::new() }));
-    let heard = speech::transcribe_dictation(&samples).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    show(
+        app,
+        Some(VoiceView {
+            phase: "thinking".into(),
+            heard: String::new(),
+            answer: String::new(),
+        }),
+    );
+    let heard = speech::transcribe_dictation(&samples)
+        .map(|t| t.text.trim().to_string())
+        .unwrap_or_default();
     let Some((tool, args)) = parse(&heard) else {
         // J14.1: o que as regras não entendem segue o caminho do chat digitado, se a pessoa ligou isso.
-        let via_chat = crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
+        let via_chat =
+            crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
         if via_chat && !heard.is_empty() {
-            show(app, Some(VoiceView { phase: "thinking".into(), heard: heard.clone(), answer: String::new() }));
+            show(
+                app,
+                Some(VoiceView {
+                    phase: "thinking".into(),
+                    heard: heard.clone(),
+                    answer: String::new(),
+                }),
+            );
             return super::via_chat::pedir(app, &heard).text;
         }
         return format!("Não entendi: \"{heard}\"");
     };
-    show(app, Some(VoiceView { phase: "thinking".into(), heard: heard.clone(), answer: String::new() }));
+    show(
+        app,
+        Some(VoiceView {
+            phase: "thinking".into(),
+            heard: heard.clone(),
+            answer: String::new(),
+        }),
+    );
     tauri::async_runtime::block_on(run_tool(app, tool, args)).unwrap_or_else(|e| e)
 }
 
 /// Grava até o fim da primeira fala (o mesmo detector do « OK Lumen »), ou até `LISTEN_FOR`.
 fn listen(app: &AppHandle) -> Option<Vec<f32>> {
-    let mic = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.mic.clone()).unwrap_or_default();
+    let mic = crate::flow::get(app)
+        .map(|f| f.store.lock().unwrap().prefs.mic.clone())
+        .unwrap_or_default();
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
-    let capture = audio::Capture::start(audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) }), move |s| {
-        let _ = tx.send(s.to_vec());
-    });
+    let capture = audio::Capture::start(
+        audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) }),
+        move |s| {
+            let _ = tx.send(s.to_vec());
+        },
+    );
     let mut capture = match capture {
         Ok(c) => c,
         Err(err) => {
@@ -179,7 +238,14 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
         }
     };
     super::mic_aberto(app, true);
-    show(app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer: String::new() }));
+    show(
+        app,
+        Some(VoiceView {
+            phase: "listening".into(),
+            heard: String::new(),
+            answer: String::new(),
+        }),
+    );
     let mut vad = wake::Vad::default();
     // 1,2 s de silêncio encerram a frase, como as perguntas do « OK Lumen »: com 0,75 s, "brilho a … vinte" era cortado.
     vad.hangover = 40;
@@ -193,7 +259,10 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
             all.extend_from_slice(&chunk);
             meter.feed(&chunk);
             let _ = app.emit_to(crate::flow::pill::LABEL, "pill-bands", meter.levels);
-            heard = vad.feed(&chunk).into_iter().find(|s| s.len() >= speech::SAMPLE_RATE as usize * 3 / 10);
+            heard = vad
+                .feed(&chunk)
+                .into_iter()
+                .find(|s| s.len() >= speech::SAMPLE_RATE as usize * 3 / 10);
         }
     }
     capture.stop();
@@ -203,9 +272,13 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
     }
     // O tempo acabou no meio de uma fala (ruído perto do limiar, frase longa): vale o que foi gravado.
     let peak = all.iter().fold(0f32, |m, s| m.max(s.abs()));
-    crate::log::line(format!("voice command: {:.1} s gravados, pico {peak:.3}, fim de frase {}", all.len() as f32 / speech::SAMPLE_RATE as f32, heard.is_some()));
-    let heard = heard.or_else(|| (peak >= 0.02).then_some(all));
-    heard
+    crate::log::line(format!(
+        "voice command: {:.1} s gravados, pico {peak:.3}, fim de frase {}",
+        all.len() as f32 / speech::SAMPLE_RATE as f32,
+        heard.is_some()
+    ));
+
+    heard.or_else(|| (peak >= 0.02).then_some(all))
 }
 
 /// O mesmo caminho do botão de comando (`mochi_button_run`), com os argumentos já montados.
@@ -214,7 +287,9 @@ async fn run_tool(app: &AppHandle, tool: &str, args: Value) -> Result<String, St
     let (run_id, cancel_rx) = runtime.begin_run();
     let requester = TauriApprovalRequester::for_run(app.clone(), runtime.clone(), run_id);
     let ctx = host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
-    let result = runtime.invoke_tool(tool, args, &ctx, &requester, cancel_rx).await;
+    let result = runtime
+        .invoke_tool(tool, args, &ctx, &requester, cancel_rx)
+        .await;
     runtime.finish_run(run_id);
     result.map(|ok| ok.audit_summary).map_err(|e| e.to_string())
 }
@@ -225,28 +300,62 @@ mod tests {
 
     #[test]
     fn brightness_with_digits_words_and_the_misheard_word() {
-        assert_eq!(parse("Brilho a 20%."), Some(("brilho", json!({ "nivel": 20 }))));
-        assert_eq!(parse("birlho a 20%"), Some(("brilho", json!({ "nivel": 20 }))));
-        assert_eq!(parse("brilho em vinte por cento"), Some(("brilho", json!({ "nivel": 20 }))));
-        assert_eq!(parse("põe o brilho em trinta e cinco"), Some(("brilho", json!({ "nivel": 35 }))));
-        assert_eq!(parse("brilho cem"), Some(("brilho", json!({ "nivel": 100 }))));
-        assert_eq!(parse("brilho 250"), Some(("brilho", json!({ "nivel": 100 }))));
+        assert_eq!(
+            parse("Brilho a 20%."),
+            Some(("brilho", json!({ "nivel": 20 })))
+        );
+        assert_eq!(
+            parse("birlho a 20%"),
+            Some(("brilho", json!({ "nivel": 20 })))
+        );
+        assert_eq!(
+            parse("brilho em vinte por cento"),
+            Some(("brilho", json!({ "nivel": 20 })))
+        );
+        assert_eq!(
+            parse("põe o brilho em trinta e cinco"),
+            Some(("brilho", json!({ "nivel": 35 })))
+        );
+        assert_eq!(
+            parse("brilho cem"),
+            Some(("brilho", json!({ "nivel": 100 })))
+        );
+        assert_eq!(
+            parse("brilho 250"),
+            Some(("brilho", json!({ "nivel": 100 })))
+        );
         assert_eq!(parse("brilho"), None, "sem número, nada acontece");
     }
 
     #[test]
     fn mute_and_unmute() {
-        assert_eq!(parse("Tirar som."), Some(("audio", json!({ "acao": "silenciar" }))));
-        assert_eq!(parse("tira o som"), Some(("audio", json!({ "acao": "silenciar" }))));
-        assert_eq!(parse("silenciar"), Some(("audio", json!({ "acao": "silenciar" }))));
-        assert_eq!(parse("Volta o som"), Some(("audio", json!({ "acao": "reativar_som" }))));
+        assert_eq!(
+            parse("Tirar som."),
+            Some(("audio", json!({ "acao": "silenciar" })))
+        );
+        assert_eq!(
+            parse("tira o som"),
+            Some(("audio", json!({ "acao": "silenciar" })))
+        );
+        assert_eq!(
+            parse("silenciar"),
+            Some(("audio", json!({ "acao": "silenciar" })))
+        );
+        assert_eq!(
+            parse("Volta o som"),
+            Some(("audio", json!({ "acao": "reativar_som" })))
+        );
     }
 
     #[test]
     fn anything_else_is_not_a_command() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("abre o navegador"), None);
-        assert_eq!(parse("somente isso"), None, "\"som\" dentro de outra palavra não conta");
+        assert_eq!(
+            parse("somente isso"),
+            None,
+            "\"som\" dentro de outra palavra não conta"
+        );
     }
 
     #[test]
@@ -254,7 +363,9 @@ mod tests {
         let registry = crate::mochi::registry::ToolRegistry::with_default_tools();
         let caps = ["audio_endpoint", "internal_display", "display"]
             .into_iter()
-            .fold(crate::mochi::registry::ToolContext::new(), |c, cap| c.with_capability(cap));
+            .fold(crate::mochi::registry::ToolContext::new(), |c, cap| {
+                c.with_capability(cap)
+            });
         for heard in ["brilho a 20%", "tirar som", "volta o som"] {
             let (tool, args) = parse(heard).unwrap();
             let def = registry.get_if_available(tool, &caps).unwrap();
@@ -262,4 +373,3 @@ mod tests {
         }
     }
 }
-

@@ -31,7 +31,11 @@ const MAX_MESSAGES: usize = 50;
 
 /// Os comandos do painel só atendem a janela da ilha: é nela que o painel vive.
 pub(crate) fn only_island(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == island::WINDOW_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 // ── Comandos: crescer e encolher ──────────────────────────────────────────────
@@ -40,7 +44,11 @@ pub(crate) fn only_island(window: &WebviewWindow) -> Result<(), String> {
 /// presa ao topo do monitor dela, e devolve o tamanho da forma preta (px lógicos) para a ilha animar
 /// até ele. A área fora da forma continua deixando o clique passar (o vigia do cursor usa a forma).
 #[tauri::command]
-pub fn painel_expandir(window: WebviewWindow, app: AppHandle, shared: State<crate::Shared>) -> Result<BigSize, String> {
+pub fn painel_expandir(
+    window: WebviewWindow,
+    app: AppHandle,
+    shared: State<crate::Shared>,
+) -> Result<BigSize, String> {
     only_island(&window)?;
     let pref = shared.settings.lock().unwrap().screen.clone();
     island::set_big(true);
@@ -51,7 +59,11 @@ pub fn painel_expandir(window: WebviewWindow, app: AppHandle, shared: State<crat
 
 /// Só o tamanho, de novo (o monitor mudou de escala ou de lugar com o painel aberto).
 #[tauri::command]
-pub fn painel_tamanho(window: WebviewWindow, shared: State<crate::Shared>, app: AppHandle) -> Result<BigSize, String> {
+pub fn painel_tamanho(
+    window: WebviewWindow,
+    shared: State<crate::Shared>,
+    app: AppHandle,
+) -> Result<BigSize, String> {
     only_island(&window)?;
     let pref = shared.settings.lock().unwrap().screen.clone();
     Ok(island::big_size_for(&app, &pref))
@@ -59,12 +71,19 @@ pub fn painel_tamanho(window: WebviewWindow, shared: State<crate::Shared>, app: 
 
 /// O painel encolheu (a ilha já voltou ao tamanho de antes): a janela volta ao tamanho de sempre.
 #[tauri::command]
-pub fn painel_recolher(window: WebviewWindow, app: AppHandle, shared: State<crate::Shared>) -> Result<(), String> {
+pub fn painel_recolher(
+    window: WebviewWindow,
+    app: AppHandle,
+    shared: State<crate::Shared>,
+) -> Result<(), String> {
     only_island(&window)?;
     island::set_big(false);
     crate::mail::painel::forget();
     let pref = shared.settings.lock().unwrap().screen.clone();
-    let collapsed = shared.gate.collapsed.load(std::sync::atomic::Ordering::Relaxed);
+    let collapsed = shared
+        .gate
+        .collapsed
+        .load(std::sync::atomic::Ordering::Relaxed);
     let size = *shared.gate.collapsed_size.lock().unwrap();
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
     island::refresh_click_through(&app, &shared.gate);
@@ -105,11 +124,17 @@ pub struct MessagesView {
 /// As mensagens recentes da conversa do cartão `id`, da cópia cifrada. `None` quando o cartão não
 /// é de uma conversa da cópia. Só leitura.
 pub fn messages_view(store: &crate::whatsapp::store::Store, id: &str) -> Option<MessagesView> {
-    let chat = store.chat_ids().into_iter().find(|c| kanban::card_id(c) == id)?;
+    let chat = store
+        .chat_ids()
+        .into_iter()
+        .find(|c| kanban::card_id(c) == id)?;
     let copy = store.chat(&chat)?;
     let skip = copy.messages.len().saturating_sub(MAX_MESSAGES);
     let mut more = copy.more;
-    more.add(crate::whatsapp::store::More { count: skip as u32, unknown: false });
+    more.add(crate::whatsapp::store::More {
+        count: skip as u32,
+        unknown: false,
+    });
     Some(MessagesView {
         messages: copy
             .messages
@@ -118,7 +143,11 @@ pub fn messages_view(store: &crate::whatsapp::store::Store, id: &str) -> Option<
             .map(|m| MessageView {
                 id: m.id.clone(),
                 from_me: m.from_me,
-                from: if m.from_me { String::new() } else { m.sender_name.clone() },
+                from: if m.from_me {
+                    String::new()
+                } else {
+                    m.sender_name.clone()
+                },
                 text: m.text.clone(),
                 ts: m.ts,
                 media: m.media.clone(),
@@ -174,40 +203,68 @@ pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
 
 /// Lê (só leitura) a mídia pelo GOWA ou pela ponte pessoal. Qualquer outro provedor, ou nenhum,
 /// recusa; o Lumen não grava nada em disco.
-pub async fn media_data(provider: Option<&crate::whatsapp::provider::Provider>, chat: &str, message_id: &str, kind: &str) -> Result<MediaData, String> {
-    use base64::Engine;
+pub async fn media_data(
+    provider: Option<&crate::whatsapp::provider::Provider>,
+    chat: &str,
+    message_id: &str,
+    kind: &str,
+) -> Result<MediaData, String> {
     use crate::whatsapp::provider::Provider;
+    use base64::Engine;
     let Some(provider @ (Provider::Pessoal { .. } | Provider::Gowa { .. })) = provider else {
-        return Err("Foto e áudio só aparecem com a ligação do WhatsApp (GOWA) ou a ponte pessoal.".into());
+        return Err(
+            "Foto e áudio só aparecem com a ligação do WhatsApp (GOWA) ou a ponte pessoal.".into(),
+        );
     };
     let (max, want_audio) = match kind {
         "image" | "sticker" => (MAX_IMAGE_BYTES, false),
         "audio" | "voice" => (MAX_AUDIO_BYTES, true),
         _ => return Err("Este tipo de mídia não aparece no painel.".into()),
     };
-    let bytes = provider.media(chat, message_id, max).await.map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
+    let bytes = provider
+        .media(chat, message_id, max)
+        .await
+        .map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
     if bytes.len() as u64 > max {
         return Err("A mídia é grande demais para o painel.".into());
     }
-    let mime = sniff_mime(&bytes).filter(|m| m.starts_with("audio/") == want_audio).ok_or_else(|| "Formato de mídia não reconhecido.".to_string())?;
-    Ok(MediaData { mime: mime.into(), base64: base64::engine::general_purpose::STANDARD.encode(&bytes) })
+    let mime = sniff_mime(&bytes)
+        .filter(|m| m.starts_with("audio/") == want_audio)
+        .ok_or_else(|| "Formato de mídia não reconhecido.".to_string())?;
+    Ok(MediaData {
+        mime: mime.into(),
+        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
 }
 
 /// A foto ou o áudio de uma mensagem da conversa do cartão `id`, sob demanda e só leitura. O chat e
 /// o tipo vêm da cópia cifrada, nunca da página.
 #[tauri::command]
-pub async fn painel_wa_media(window: WebviewWindow, id: String, message_id: String) -> Result<MediaData, String> {
+pub async fn painel_wa_media(
+    window: WebviewWindow,
+    id: String,
+    message_id: String,
+) -> Result<MediaData, String> {
     only_island(&window)?;
     if id.len() > 64 || message_id.len() > 200 {
         return Err("pedido inválido".into());
     }
     let found = pessoal::with_store(|store| {
-        let chat = store.chat_ids().into_iter().find(|c| kanban::card_id(c) == id)?;
-        let m = store.chat(&chat)?.messages.iter().find(|m| m.id == message_id)?;
+        let chat = store
+            .chat_ids()
+            .into_iter()
+            .find(|c| kanban::card_id(c) == id)?;
+        let m = store
+            .chat(&chat)?
+            .messages
+            .iter()
+            .find(|m| m.id == message_id)?;
         Some((chat, m.media.clone()))
     })
     .flatten();
-    let Some((chat, kind)) = found else { return Err("Mensagem não encontrada.".into()) };
+    let Some((chat, kind)) = found else {
+        return Err("Mensagem não encontrada.".into());
+    };
     let provider = pessoal::provider();
     media_data(provider.as_deref(), &chat, &message_id, &kind).await
 }
@@ -216,13 +273,20 @@ pub async fn painel_wa_media(window: WebviewWindow, id: String, message_id: Stri
 /// leitura. O chat e o tipo da mídia vêm da caixa em memória, nunca da página; sem a ligação ao
 /// vivo, tenta a ponte pessoal.
 #[tauri::command]
-pub async fn painel_wa_live_media(window: WebviewWindow, chat: String, message_id: String) -> Result<MediaData, String> {
+pub async fn painel_wa_live_media(
+    window: WebviewWindow,
+    chat: String,
+    message_id: String,
+) -> Result<MediaData, String> {
     only_island(&window)?;
     if chat.len() > 200 || message_id.len() > 200 {
         return Err("pedido inválido".into());
     }
     if let Some((provider, key, kind)) = whatsapp::panel_media_target(&chat, &message_id) {
-        if matches!(provider.as_ref(), crate::whatsapp::provider::Provider::Gowa { .. }) {
+        if matches!(
+            provider.as_ref(),
+            crate::whatsapp::provider::Provider::Gowa { .. }
+        ) {
             return media_data(Some(provider.as_ref()), &key, &message_id, kind).await;
         }
         let bridge = pessoal::provider();
@@ -241,7 +305,10 @@ pub async fn painel_wa_chats(window: WebviewWindow) -> Result<Vec<whatsapp::Chat
 /// A conversa aberta, lida de novo do gateway (as últimas 50 mensagens, inclusive o que o dono
 /// mandou do celular).
 #[tauri::command]
-pub async fn painel_wa_conversation(window: WebviewWindow, chat: String) -> Result<whatsapp::ConversationView, String> {
+pub async fn painel_wa_conversation(
+    window: WebviewWindow,
+    chat: String,
+) -> Result<whatsapp::ConversationView, String> {
     only_island(&window)?;
     if chat.is_empty() || chat.len() > 200 {
         return Err("pedido inválido".into());
@@ -252,19 +319,32 @@ pub async fn painel_wa_conversation(window: WebviewWindow, chat: String) -> Resu
 /// "Gerar resposta": o texto que o modelo sugere para a conversa ao vivo, a partir das últimas 30
 /// mensagens da caixa. Só devolve o texto: quem edita e envia é o dono, pelo clique em Enviar.
 #[tauri::command]
-pub async fn painel_wa_generate(window: WebviewWindow, app: AppHandle, chat: String) -> Result<String, String> {
+pub async fn painel_wa_generate(
+    window: WebviewWindow,
+    app: AppHandle,
+    chat: String,
+) -> Result<String, String> {
     only_island(&window)?;
     if chat.is_empty() || chat.len() > 200 {
         return Err("pedido inválido".into());
     }
-    let messages: Vec<_> = whatsapp::panel_thread(&chat, resposta::REPLY_MESSAGES).iter().map(resposta::stored_for_prompt).collect();
+    let messages: Vec<_> = whatsapp::panel_thread(&chat, resposta::REPLY_MESSAGES)
+        .iter()
+        .map(resposta::stored_for_prompt)
+        .collect();
     resposta::generate_for_app(app, &messages).await
 }
 
 /// "Aprovar" no cartão da conversa: o mesmo caminho do Hub (cria o rascunho na ponte e abre o
 /// Approval Gate; quem envia é o Gate, depois que o dono aprova lá). Devolve o quadro novo.
 #[tauri::command]
-pub async fn painel_approve(window: WebviewWindow, runtime: tauri::State<'_, MochiRuntime>, id: String, token: String, text: String) -> Result<Board, String> {
+pub async fn painel_approve(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: String,
+    token: String,
+    text: String,
+) -> Result<Board, String> {
     only_island(&window)?;
     if id.len() > 64 || token.len() > 128 || text.len() > aprovar::MAX_SEND_CHARS * 4 {
         return Err("pedido inválido".into());
@@ -276,16 +356,22 @@ pub async fn painel_approve(window: WebviewWindow, runtime: tauri::State<'_, Moc
 /// "Mover" na aba Quadro da ilha grande: o mesmo caminho do Hub (token de uso único), só da ilha.
 /// Devolve o quadro já com os tokens novos.
 #[tauri::command]
-pub fn painel_move(window: WebviewWindow, id: String, token: String, to: Column) -> Result<Board, String> {
+pub fn painel_move(
+    window: WebviewWindow,
+    id: String,
+    token: String,
+    to: Column,
+) -> Result<Board, String> {
     only_island(&window)?;
     kanban::move_any(&id, &token, to)
 }
 
 /// Só cartões de conversa e de e-mail têm tela no painel; o resto do quadro (tarefa, promessa) fica no Hub.
+#[allow(dead_code)]
 pub fn is_shown_kind(kind: CardKind, column: Column) -> bool {
-    matches!(kind, CardKind::Conversation | CardKind::Email) && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)
+    matches!(kind, CardKind::Conversation | CardKind::Email)
+        && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -298,24 +384,49 @@ mod tests {
     fn store() -> Store {
         use std::sync::atomic::AtomicUsize;
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!("lumen-painel-{}-{}.lumen", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let path = std::env::temp_dir().join(format!(
+            "lumen-painel-{}-{}.lumen",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_file(&path);
         Store::open(&path, [7u8; 32]).unwrap()
     }
 
     fn msg(n: usize, from_me: bool) -> StoredMessage {
-        StoredMessage { id: format!("m{n}"), sender: A.into(), sender_name: "Ana Sintetica".into(), text: format!("mensagem sintetica {n}"), ts: 1000 + n as i64, from_me, media: String::new() }
+        StoredMessage {
+            id: format!("m{n}"),
+            sender: A.into(),
+            sender_name: "Ana Sintetica".into(),
+            text: format!("mensagem sintetica {n}"),
+            ts: 1000 + n as i64,
+            from_me,
+            media: String::new(),
+        }
     }
 
     #[test]
     fn the_messages_come_oldest_first_with_who_wrote_and_the_marker_of_what_was_left_out() {
         let mut store = store();
-        store.upsert(A, "Ana Sintetica", (1..=3).map(|n| msg(n, n == 2)).collect());
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            (1..=3).map(|n| msg(n, n == 2)).collect(),
+        );
         let view = messages_view(&store, &kanban::card_id(A)).unwrap();
-        assert_eq!(view.messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m1", "m2", "m3"]);
+        assert_eq!(
+            view.messages
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["m1", "m2", "m3"]
+        );
         assert_eq!(view.messages[0].from, "Ana Sintetica");
         assert!(!view.messages[0].from_me);
-        assert!(view.messages[1].from_me && view.messages[1].from.is_empty(), "o dono não leva nome");
+        assert!(
+            view.messages[1].from_me && view.messages[1].from.is_empty(),
+            "o dono não leva nome"
+        );
         assert_eq!(view.messages[2].text, "mensagem sintetica 3");
         assert_eq!(view.more, "");
         // O formato que a página recebe.
@@ -328,7 +439,11 @@ mod tests {
     #[test]
     fn only_the_last_50_messages_are_shown_and_the_rest_is_counted() {
         let mut store = store();
-        store.upsert(A, "Ana Sintetica", (1..=53).map(|n| msg(n, false)).collect());
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            (1..=53).map(|n| msg(n, false)).collect(),
+        );
         let view = messages_view(&store, &kanban::card_id(A)).unwrap();
         assert_eq!(view.messages.len(), 50);
         assert_eq!(view.messages[0].id, "m4");
@@ -355,15 +470,26 @@ mod tests {
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     #[test]
     fn the_mime_comes_from_the_first_bytes() {
-        assert_eq!(sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]), Some("image/jpeg"));
+        assert_eq!(
+            sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]),
+            Some("image/jpeg")
+        );
         assert_eq!(sniff_mime(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
         assert_eq!(sniff_mime(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(sniff_mime(b"RIFF\x10\0\0\0WAVEfmt "), None, "RIFF que não é WEBP");
+        assert_eq!(
+            sniff_mime(b"RIFF\x10\0\0\0WAVEfmt "),
+            None,
+            "RIFF que não é WEBP"
+        );
         assert_eq!(sniff_mime(b"GIF89a\x01\0"), Some("image/gif"));
         assert_eq!(sniff_mime(b"OggS\0\x02"), Some("audio/ogg"));
         assert_eq!(sniff_mime(b"ID3\x04\0\0"), Some("audio/mpeg"));
@@ -378,31 +504,48 @@ mod tests {
     fn media_is_refused_unless_the_bridge_is_the_personal_one() {
         use crate::whatsapp::gateway::Kind;
         use crate::whatsapp::provider::{parse_base, Provider};
-        let orbit = Provider::new(Kind::Orbit, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
+        let orbit =
+            Provider::new(Kind::Orbit, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
         let err = block_on(media_data(Some(&orbit), A, "m1", "image")).unwrap_err();
         assert!(err.contains("ponte pessoal"), "{err}");
         let none = block_on(media_data(None, A, "m1", "voice")).unwrap_err();
         assert!(none.contains("ponte pessoal"), "{none}");
-        let pessoal = Provider::new(Kind::Pessoal, parse_base("http://127.0.0.1:9").unwrap(), None).unwrap();
+        let pessoal = Provider::new(
+            Kind::Pessoal,
+            parse_base("http://127.0.0.1:9").unwrap(),
+            None,
+        )
+        .unwrap();
         let kind = block_on(media_data(Some(&pessoal), A, "m1", "video")).unwrap_err();
         assert!(kind.contains("não aparece"), "{kind}");
     }
 
     /// Um GOWA falso na porta de loopback: responde pelo caminho, com o corpo dado.
     fn fake_gowa(routes: Vec<(&'static str, &'static str)>) -> crate::whatsapp::provider::Provider {
-        use std::io::{Read, Write};
         use crate::whatsapp::gateway::Kind;
         use crate::whatsapp::provider::{parse_base, Provider};
+        use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         std::thread::spawn(move || {
             for mut conn in listener.incoming().flatten().take(3) {
                 let mut buf = [0u8; 4096];
                 let n = conn.read(&mut buf).unwrap_or(0);
-                let target = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let target = String::from_utf8_lossy(&buf[..n])
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string();
                 let path = target.split('?').next().unwrap_or("");
-                let body = routes.iter().find(|r| r.0 == path).map(|r| r.1).unwrap_or("{}");
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let body = routes
+                    .iter()
+                    .find(|r| r.0 == path)
+                    .map(|r| r.1)
+                    .unwrap_or("{}");
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 let _ = conn.write_all(head.as_bytes());
                 let _ = conn.write_all(body.as_bytes());
             }
@@ -413,8 +556,14 @@ mod tests {
     #[test]
     fn gowa_media_is_read_and_typed_by_its_first_bytes_and_the_kind_must_match() {
         let gowa = fake_gowa(vec![
-            ("/devices", r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#),
-            ("/message/m1/download", r#"{"results":{"file_path":"statics/media/a.ogg"}}"#),
+            (
+                "/devices",
+                r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#,
+            ),
+            (
+                "/message/m1/download",
+                r#"{"results":{"file_path":"statics/media/a.ogg"}}"#,
+            ),
             ("/statics/media/a.ogg", "OggS\0\x02abc"),
         ]);
         let ok = block_on(media_data(Some(&gowa), A, "m1", "voice")).unwrap();
@@ -428,8 +577,14 @@ mod tests {
     #[test]
     fn gowa_audio_is_not_taken_for_a_photo() {
         let gowa = fake_gowa(vec![
-            ("/devices", r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#),
-            ("/message/m1/download", r#"{"results":{"file_path":"statics/media/a.ogg"}}"#),
+            (
+                "/devices",
+                r#"{"results":[{"id":"d1","state":"logged_in","jid":"5500000000002@s.whatsapp.net"}]}"#,
+            ),
+            (
+                "/message/m1/download",
+                r#"{"results":{"file_path":"statics/media/a.ogg"}}"#,
+            ),
             ("/statics/media/a.ogg", "OggS\0\x02abc"),
         ]);
         let err = block_on(media_data(Some(&gowa), A, "m1", "image")).unwrap_err();
@@ -441,9 +596,22 @@ mod tests {
         use crate::whatsapp::model::Media;
         assert_eq!(whatsapp::panel_media_kind(&Media::Image), Some("image"));
         assert_eq!(whatsapp::panel_media_kind(&Media::Sticker), Some("sticker"));
-        assert_eq!(whatsapp::panel_media_kind(&Media::Voice { seconds: None }), Some("voice"));
-        assert_eq!(whatsapp::panel_media_kind(&Media::Audio { seconds: Some(3) }), Some("audio"));
-        for other in [Media::None, Media::Video, Media::Document { name: None }, Media::Location, Media::Contact, Media::Other] {
+        assert_eq!(
+            whatsapp::panel_media_kind(&Media::Voice { seconds: None }),
+            Some("voice")
+        );
+        assert_eq!(
+            whatsapp::panel_media_kind(&Media::Audio { seconds: Some(3) }),
+            Some("audio")
+        );
+        for other in [
+            Media::None,
+            Media::Video,
+            Media::Document { name: None },
+            Media::Location,
+            Media::Contact,
+            Media::Other,
+        ] {
             assert_eq!(whatsapp::panel_media_kind(&other), None);
         }
         // Sem a ligação ao vivo no teste, o chat e a mensagem não existem: nada a ler.
@@ -453,7 +621,17 @@ mod tests {
     #[test]
     fn the_media_kind_reaches_the_page() {
         let mut store = store();
-        store.upsert(A, "Ana Sintetica", vec![StoredMessage { media: "image".into(), ..msg(1, false) }, msg(2, false)]);
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![
+                StoredMessage {
+                    media: "image".into(),
+                    ..msg(1, false)
+                },
+                msg(2, false),
+            ],
+        );
         let view = messages_view(&store, &kanban::card_id(A)).unwrap();
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(json["messages"][0]["media"], "image");
@@ -462,28 +640,44 @@ mod tests {
 
     /// Os corpos dos comandos de cada arquivo, a partir do `#[tauri::command]`, sem os testes.
     fn command_bodies(source: &str) -> Vec<String> {
-        let code = source.split("#[cfg(test)]").next().unwrap();
-        code.split("#[tauri::command]").skip(1).map(|part| part.split("\n}\n").next().unwrap_or(part).to_string()).collect()
+        let normalized = source.replace("\r\n", "\n");
+        let code = normalized.split("#[cfg(test)]").next().unwrap();
+        code.split("#[tauri::command]")
+            .skip(1)
+            .map(|part| part.split("\n}\n").next().unwrap_or(part).to_string())
+            .collect()
     }
 
     #[test]
     fn every_new_command_refuses_a_window_that_is_not_its_own() {
-        let files = [("painel/mod.rs", include_str!("mod.rs")), ("mail/painel.rs", include_str!("../mail/painel.rs"))];
+        let files = [
+            ("painel/mod.rs", include_str!("mod.rs")),
+            ("mail/painel.rs", include_str!("../mail/painel.rs")),
+        ];
         let mut seen = 0;
         for (name, source) in files {
             for body in command_bodies(source) {
                 seen += 1;
-                let head: String = body.lines().take(8).collect::<Vec<_>>().join("\n");
-                assert!(head.contains("only_island(&window)?"), "{name}: um comando sem a conferência da janela:\n{head}");
+                let after_sig = body.split_once('{').map(|(_, rest)| rest).unwrap_or(&body);
+                let head: String = after_sig.lines().take(8).collect::<Vec<_>>().join("\n");
+                assert!(
+                    head.contains("only_island(&window)?"),
+                    "{name}: um comando sem a conferência da janela:\n{head}"
+                );
             }
         }
-        assert!(seen >= 10, "só {seen} comandos achados: a varredura quebrou?");
+        assert!(
+            seen >= 10,
+            "só {seen} comandos achados: a varredura quebrou?"
+        );
     }
 
     #[test]
     fn only_the_island_window_is_let_in() {
         assert_eq!(crate::island::WINDOW_LABEL, "island");
-        for other in ["settings", "mochi", "pill", "painel", "", "Island", "island ", "main"] {
+        for other in [
+            "settings", "mochi", "pill", "painel", "", "Island", "island ", "main",
+        ] {
             assert_ne!(other, crate::island::WINDOW_LABEL, "{other:?}");
         }
     }
@@ -492,8 +686,19 @@ mod tests {
     fn this_file_never_logs_or_writes_what_it_shows() {
         let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         // Nenhum log: nenhum texto de conversa ou e-mail pode entrar num.
-        assert_eq!(code.matches("log::line(").count(), 0, "um log novo precisa ser revisto: nenhum texto de conversa ou e-mail pode entrar nele");
-        for forbidden in ["fs::write", "File::create", "OpenOptions", "println!", "eprintln!", "dbg!"] {
+        assert_eq!(
+            code.matches("log::line(").count(),
+            0,
+            "um log novo precisa ser revisto: nenhum texto de conversa ou e-mail pode entrar nele"
+        );
+        for forbidden in [
+            "fs::write",
+            "File::create",
+            "OpenOptions",
+            "println!",
+            "eprintln!",
+            "dbg!",
+        ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
     }

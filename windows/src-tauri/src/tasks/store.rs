@@ -128,7 +128,9 @@ impl TaskStore {
     }
 
     pub fn get(&self, id: &str) -> Option<&TodoItem> {
-        self.items.iter().find(|item| item.id == id && !item.is_tombstoned())
+        self.items
+            .iter()
+            .find(|item| item.id == id && !item.is_tombstoned())
     }
 
     pub fn all_items(&self) -> &[TodoItem] {
@@ -140,7 +142,11 @@ impl TaskStore {
     }
 
     pub fn upsert_remote(&mut self, item: TodoItem) -> Result<(), String> {
-        if let Some(idx) = self.items.iter().position(|existing| existing.id == item.id) {
+        if let Some(idx) = self
+            .items
+            .iter()
+            .position(|existing| existing.id == item.id)
+        {
             self.items[idx] = item;
         } else {
             self.items.push(item);
@@ -384,7 +390,12 @@ impl TaskStore {
         Ok(next)
     }
 
-    pub fn toggle_done(&mut self, id: &str, force_done: Option<bool>, now_ms: i64) -> Result<ToggleDoneOutcome, String> {
+    pub fn toggle_done(
+        &mut self,
+        id: &str,
+        force_done: Option<bool>,
+        now_ms: i64,
+    ) -> Result<ToggleDoneOutcome, String> {
         let Some(idx) = self
             .items
             .iter()
@@ -401,15 +412,24 @@ impl TaskStore {
             });
         }
         current.done = next_done;
-        current.done_at = if next_done { Some(iso_utc(now_ms)) } else { None };
+        current.done_at = if next_done {
+            Some(iso_utc(now_ms))
+        } else {
+            None
+        };
         current.snoozed_until = None;
         current.version = current.version.saturating_add(1);
         self.items[idx] = current.clone();
 
         let mut next_occurrence = None;
         if next_done {
-            if let (Some(rec), Some(after_date)) = (&current.recurrence, current.due_date.as_deref()) {
-                let series = current.series_id.clone().unwrap_or_else(|| current.id.clone());
+            if let (Some(rec), Some(after_date)) =
+                (&current.recurrence, current.due_date.as_deref())
+            {
+                let series = current
+                    .series_id
+                    .clone()
+                    .unwrap_or_else(|| current.id.clone());
                 let already_open = self.items.iter().any(|other| {
                     !other.is_tombstoned()
                         && !other.done
@@ -466,7 +486,12 @@ impl TaskStore {
         })
     }
 
-    pub fn snooze(&mut self, id: &str, minutes: Option<i64>, now_ms: i64) -> Result<TodoItem, String> {
+    pub fn snooze(
+        &mut self,
+        id: &str,
+        minutes: Option<i64>,
+        now_ms: i64,
+    ) -> Result<TodoItem, String> {
         let Some(idx) = self
             .items
             .iter()
@@ -596,7 +621,12 @@ impl TaskStore {
                     .is_some_and(|del| now_ms.saturating_sub(del) >= idade_ms)
                 && !manter(&item.id)
         };
-        let saem: Vec<String> = self.items.iter().filter(|i| velha(i)).map(|i| i.id.clone()).collect();
+        let saem: Vec<String> = self
+            .items
+            .iter()
+            .filter(|i| velha(i))
+            .map(|i| i.id.clone())
+            .collect();
         if saem.is_empty() {
             return Ok(saem);
         }
@@ -865,7 +895,10 @@ mod tests {
             b"novo conteudo grande",
             |tmp, bytes| {
                 fs::write(tmp, &bytes[..4])?;
-                Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "disco cheio"))
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "disco cheio",
+                ))
             },
             |from, to| fs::rename(from, to),
         )
@@ -882,7 +915,10 @@ mod tests {
         let path = dir.join("sync.json");
         write_atomic(&path, b"anterior").unwrap();
         let err = write_atomic_with(&path, b"novo", write_synced, |_, _| {
-            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "negado"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "negado",
+            ))
         })
         .unwrap_err();
         assert!(err.contains("negado"));
@@ -939,6 +975,7 @@ mod tests {
 
         // Depois que o problema passa, a mesma operação conclui uma vez.
         let mut perms = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         fs::set_permissions(&path, perms).unwrap();
         store.create(new_task("B", None), now).unwrap();

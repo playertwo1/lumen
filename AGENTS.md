@@ -78,6 +78,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | UI e build | em `windows/`: `npm run build` e `npm run synthetic:build` |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
+| Formatação e lint Rust | em `windows/`: `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Relay | em `relay/`: `npm ci`, `npm run typecheck`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |

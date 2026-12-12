@@ -19,7 +19,10 @@ pub struct Brain {
 
 impl Default for Brain {
     fn default() -> Self {
-        Self { messages: Vec::new(), last: Instant::now() }
+        Self {
+            messages: Vec::new(),
+            last: Instant::now(),
+        }
     }
 }
 
@@ -108,9 +111,11 @@ impl Brain {
             self.messages.clear();
         }
         self.last = Instant::now();
-        self.messages.push(json!({ "role": "user", "content": transcript }));
+        self.messages
+            .push(json!({ "role": "user", "content": transcript }));
         self.trim();
-        let pills = super::ask_island(app, "pills", json!({ "action": "list" })).unwrap_or_default();
+        let pills =
+            super::ask_island(app, "pills", json!({ "action": "list" })).unwrap_or_default();
         let system = system_prompt(&pills);
         let tools = tools();
         let chat_model = app
@@ -125,7 +130,8 @@ impl Brain {
                     Ok(v) => Ok(v),
                     Err(err) if !chat_model.is_empty() => {
                         crate::log::line(format!("voice: {err}; the chat's model instead"));
-                        crate::claude::voice_turn(&chat_model, &system, &self.messages, &tools).await
+                        crate::claude::voice_turn(&chat_model, &system, &self.messages, &tools)
+                            .await
                     }
                     Err(err) => Err(err),
                 }
@@ -134,15 +140,28 @@ impl Brain {
                 Ok(t) => t,
                 Err(err) => {
                     crate::log::line(format!("voice: Claude turn failed: {err}"));
-                    if self.messages.last().is_some_and(|m| m["content"].is_string()) {
+                    if self
+                        .messages
+                        .last()
+                        .is_some_and(|m| m["content"].is_string())
+                    {
                         self.messages.pop();
                     }
-                    return acted.then(|| Reply { text: String::new(), acted });
+                    return acted.then(|| Reply {
+                        text: String::new(),
+                        acted,
+                    });
                 }
             };
             let content = turn["content"].as_array().cloned().unwrap_or_default();
-            self.messages.push(json!({ "role": "assistant", "content": content.clone() }));
-            let text: String = content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(" ");
+            self.messages
+                .push(json!({ "role": "assistant", "content": content.clone() }));
+            let text: String = content
+                .iter()
+                .filter(|b| b["type"] == "text")
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             if !text.trim().is_empty() {
                 spoken = text;
             }
@@ -156,15 +175,22 @@ impl Brain {
             }
             let mut results = Vec::new();
             for u in uses {
-                let (result, did) = super::run_tool(app, u["name"].as_str().unwrap_or(""), &u["input"]);
+                let (result, did) =
+                    super::run_tool(app, u["name"].as_str().unwrap_or(""), &u["input"]);
                 acted |= did;
-                results.push(json!({ "type": "tool_result", "tool_use_id": u["id"], "content": result }));
+                results.push(
+                    json!({ "type": "tool_result", "tool_use_id": u["id"], "content": result }),
+                );
             }
-            self.messages.push(json!({ "role": "user", "content": results }));
+            self.messages
+                .push(json!({ "role": "user", "content": results }));
             spoken.clear();
         }
         self.repair();
-        Some(Reply { text: spoken_text(&spoken), acted })
+        Some(Reply {
+            text: spoken_text(&spoken),
+            acted,
+        })
     }
 
     /// Keeps the last exchanges, never cutting between a tool call and its result.
@@ -173,7 +199,9 @@ impl Brain {
             return;
         }
         let mut cut = self.messages.len() - 24;
-        while cut < self.messages.len() && !(self.messages[cut]["role"] == "user" && self.messages[cut]["content"].is_string()) {
+        while cut < self.messages.len()
+            && !(self.messages[cut]["role"] == "user" && self.messages[cut]["content"].is_string())
+        {
             cut += 1;
         }
         self.messages.drain(..cut.min(self.messages.len() - 1));
@@ -181,11 +209,15 @@ impl Brain {
 
     /// The API refuses a history ending on a tool call with no result after it.
     fn repair(&mut self) {
-        let Some(last) = self.messages.last() else { return };
+        let Some(last) = self.messages.last() else {
+            return;
+        };
         if last["role"] != "assistant" {
             return;
         }
-        let calls = last["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"));
+        let calls = last["content"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"));
         if calls {
             self.messages.pop();
         }
@@ -214,8 +246,14 @@ mod tests {
 
     #[test]
     fn markdown_and_citations_are_not_read_aloud() {
-        assert_eq!(spoken_text("**Done** — Stripe [1] is in the island."), "Done — Stripe is in the island.");
-        assert_eq!(spoken_text("  Il fait  20 °C à Bordeaux. "), "Il fait 20 °C à Bordeaux.");
+        assert_eq!(
+            spoken_text("**Done** — Stripe [1] is in the island."),
+            "Done — Stripe is in the island."
+        );
+        assert_eq!(
+            spoken_text("  Il fait  20 °C à Bordeaux. "),
+            "Il fait 20 °C à Bordeaux."
+        );
     }
 
     #[test]

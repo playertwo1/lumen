@@ -74,12 +74,16 @@ pub fn verify(kind: Kind, headers: &HashMap<String, String>, body: &[u8], secret
     if secret.is_empty() {
         return false;
     }
-    let Some(sent) = headers.get(kind.signature_header()) else { return false };
+    let Some(sent) = headers.get(kind.signature_header()) else {
+        return false;
+    };
     sent.starts_with("sha256=") && constant_time_eq(sent, &signature(body, secret))
 }
 
 fn text(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+    v.and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// Parses one delivery. None when it isn't JSON at all. `me` is this account's JID or number.
@@ -102,15 +106,36 @@ fn parse_gowa(json: &Value, me: Option<&str>) -> WebhookEvent {
     if json.get("event").and_then(Value::as_str) != Some("message") {
         return WebhookEvent::Ignored;
     }
-    let Some(p) = json.get("payload").filter(|p| p.is_object()) else { return WebhookEvent::Ignored };
-    let (Some(id), Some(chat)) = (text(p.get("id")), text(p.get("chat_id"))) else { return WebhookEvent::Ignored };
+    let Some(p) = json.get("payload").filter(|p| p.is_object()) else {
+        return WebhookEvent::Ignored;
+    };
+    let (Some(id), Some(chat)) = (text(p.get("id")), text(p.get("chat_id"))) else {
+        return WebhookEvent::Ignored;
+    };
     let from = text(p.get("from")).unwrap_or_else(|| chat.clone());
-    let body = p.get("body").and_then(Value::as_str).unwrap_or("").to_string();
-    let mine = me.map(str::to_string).or_else(|| text(json.get("device_id")));
-    let mut m = Message::new(&id, &chat, &from, &body, rfc3339_ms(p.get("timestamp").and_then(Value::as_str)).unwrap_or_else(now_ms));
-    m.sender_name = text(p.get("sender_display_name")).or_else(|| text(p.get("from_name"))).unwrap_or_default();
+    let body = p
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mine = me
+        .map(str::to_string)
+        .or_else(|| text(json.get("device_id")));
+    let mut m = Message::new(
+        &id,
+        &chat,
+        &from,
+        &body,
+        rfc3339_ms(p.get("timestamp").and_then(Value::as_str)).unwrap_or_else(now_ms),
+    );
+    m.sender_name = text(p.get("sender_display_name"))
+        .or_else(|| text(p.get("from_name")))
+        .unwrap_or_default();
     m.media = gowa_media(p);
-    m.from_me = p.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
+    m.from_me = p
+        .get("is_from_me")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     m.mentions_me = model::is_group(&chat) && model::text_mentions(&body, mine.as_deref());
     WebhookEvent::Message(m)
 }
@@ -125,7 +150,9 @@ pub fn gowa_media(p: &Value) -> Media {
     } else if has("audio") {
         Media::Voice { seconds: None }
     } else if has("document") {
-        Media::Document { name: text(p.get("document").and_then(|d| d.get("filename"))) }
+        Media::Document {
+            name: text(p.get("document").and_then(|d| d.get("filename"))),
+        }
     } else if has("sticker") {
         Media::Sticker
     } else if has("location") || has("live_location") {
@@ -146,27 +173,51 @@ fn parse_openwa(json: &Value, me: Option<&str>) -> WebhookEvent {
     if event != Some("message.received") && event != Some("message.sent") {
         return WebhookEvent::Ignored;
     }
-    let Some(d) = json.get("data").filter(|d| d.is_object()) else { return WebhookEvent::Ignored };
-    let Some(id) = text(d.get("id")) else { return WebhookEvent::Ignored };
-    let Some(chat) = text(d.get("chatId")).or_else(|| text(d.get("from"))) else { return WebhookEvent::Ignored };
+    let Some(d) = json.get("data").filter(|d| d.is_object()) else {
+        return WebhookEvent::Ignored;
+    };
+    let Some(id) = text(d.get("id")) else {
+        return WebhookEvent::Ignored;
+    };
+    let Some(chat) = text(d.get("chatId")).or_else(|| text(d.get("from"))) else {
+        return WebhookEvent::Ignored;
+    };
     let kind = d.get("type").and_then(Value::as_str).unwrap_or("text");
     if kind == "revoked" {
         return WebhookEvent::Ignored;
     }
-    let from_me = d.get("fromMe").and_then(Value::as_bool).unwrap_or(event == Some("message.sent"));
+    let from_me = d
+        .get("fromMe")
+        .and_then(Value::as_bool)
+        .unwrap_or(event == Some("message.sent"));
     let contact = d.get("contact");
-    let sender = text(d.get("author")).or_else(|| text(d.get("from"))).unwrap_or_else(|| chat.clone());
+    let sender = text(d.get("author"))
+        .or_else(|| text(d.get("from")))
+        .unwrap_or_else(|| chat.clone());
     let body = d.get("body").and_then(Value::as_str).unwrap_or("");
-    let mut m = Message::new(&id, &chat, &sender, body, epoch_ms(d.get("timestamp")).unwrap_or_else(now_ms));
+    let mut m = Message::new(
+        &id,
+        &chat,
+        &sender,
+        body,
+        epoch_ms(d.get("timestamp")).unwrap_or_else(now_ms),
+    );
     m.sender_name = text(contact.and_then(|c| c.get("name")))
         .or_else(|| text(contact.and_then(|c| c.get("pushName"))))
         .unwrap_or_default();
     m.media = openwa_media(kind, text(d.get("media").and_then(|x| x.get("filename"))));
     m.from_me = from_me;
-    let group = d.get("isGroup").and_then(Value::as_bool).unwrap_or_else(|| model::is_group(&chat));
+    let group = d
+        .get("isGroup")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| model::is_group(&chat));
     if let (true, Some(mine)) = (group, me) {
         let ids = d.get("mentionedIds").and_then(Value::as_array);
-        let named = ids.is_some_and(|ids| ids.iter().filter_map(Value::as_str).any(|x| model::same_user(x, mine)));
+        let named = ids.is_some_and(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .any(|x| model::same_user(x, mine))
+        });
         m.mentions_me = named || model::text_mentions(body, Some(mine));
     }
     WebhookEvent::Message(m)
@@ -212,7 +263,10 @@ pub mod gowa {
 
     /// GOWA's envelope: `{code, message, results}`.
     pub fn results(data: &[u8]) -> Option<Value> {
-        serde_json::from_slice::<Value>(data).ok()?.get("results").cloned()
+        serde_json::from_slice::<Value>(data)
+            .ok()?
+            .get("results")
+            .cloned()
     }
 
     /// `GET /devices` → `results: [{id, phone_number, display_name, state, jid, created_at}]`.
@@ -220,7 +274,10 @@ pub mod gowa {
     pub fn device(data: &[u8]) -> Option<(String, Status)> {
         let list = results(data)?;
         let list = list.as_array()?;
-        let pick = list.iter().find(|d| d.get("state").and_then(Value::as_str) == Some("logged_in")).or(list.first())?;
+        let pick = list
+            .iter()
+            .find(|d| d.get("state").and_then(Value::as_str) == Some("logged_in"))
+            .or(list.first())?;
         let id = text(pick.get("id"))?;
         let jid = text(pick.get("jid"));
         let link = match pick.get("state").and_then(Value::as_str) {
@@ -241,7 +298,10 @@ pub mod gowa {
         if path.is_empty() || path == "/" {
             return None;
         }
-        Some((path, r.get("qr_duration").and_then(Value::as_u64).unwrap_or(30)))
+        Some((
+            path,
+            r.get("qr_duration").and_then(Value::as_u64).unwrap_or(30),
+        ))
     }
 
     /// `whatsapp rest` for "Start GOWA automatically": on this computer only, on the URL's port,
@@ -262,13 +322,25 @@ pub mod gowa {
 
     /// `GET /chats` → `results: {data: [{jid, name, last_message_time, …}], pagination}`.
     pub fn chats(data: &[u8]) -> Vec<(String, String, i64)> {
-        let Some(r) = results(data) else { return vec![] };
-        let Some(list) = r.get("data").and_then(Value::as_array) else { return vec![] };
+        let Some(r) = results(data) else {
+            return vec![];
+        };
+        let Some(list) = r.get("data").and_then(Value::as_array) else {
+            return vec![];
+        };
         list.iter()
             .filter_map(|c| {
                 let jid = text(c.get("jid"))?;
-                let name = c.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                Some((jid, name, rfc3339_ms(c.get("last_message_time").and_then(Value::as_str)).unwrap_or(0)))
+                let name = c
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                Some((
+                    jid,
+                    name,
+                    rfc3339_ms(c.get("last_message_time").and_then(Value::as_str)).unwrap_or(0),
+                ))
             })
             .collect()
     }
@@ -276,19 +348,35 @@ pub mod gowa {
     /// `GET /chat/{jid}/messages` → `results: {data: [{id, chat_jid, sender_jid, sender_display_name,
     /// content, timestamp, is_from_me, media_type, filename}], chat_info}`. Newest first there.
     pub fn messages(data: &[u8], me: Option<&str>) -> Vec<Message> {
-        let Some(r) = results(data) else { return vec![] };
+        let Some(r) = results(data) else {
+            return vec![];
+        };
         let chat_name = text(r.get("chat_info").and_then(|c| c.get("name")));
-        let Some(list) = r.get("data").and_then(Value::as_array) else { return vec![] };
+        let Some(list) = r.get("data").and_then(Value::as_array) else {
+            return vec![];
+        };
         list.iter()
             .filter_map(|m| {
                 let id = m.get("id")?.as_str()?;
                 let chat = m.get("chat_jid")?.as_str()?;
                 let content = m.get("content").and_then(Value::as_str).unwrap_or("");
                 let sender = m.get("sender_jid").and_then(Value::as_str).unwrap_or(chat);
-                let mut msg = Message::new(id, chat, sender, content, rfc3339_ms(m.get("timestamp").and_then(Value::as_str)).unwrap_or(0));
+                let mut msg = Message::new(
+                    id,
+                    chat,
+                    sender,
+                    content,
+                    rfc3339_ms(m.get("timestamp").and_then(Value::as_str)).unwrap_or(0),
+                );
                 msg.sender_name = text(m.get("sender_display_name")).unwrap_or_default();
-                msg.media = stored_media(m.get("media_type").and_then(Value::as_str), text(m.get("filename")));
-                msg.from_me = m.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
+                msg.media = stored_media(
+                    m.get("media_type").and_then(Value::as_str),
+                    text(m.get("filename")),
+                );
+                msg.from_me = m
+                    .get("is_from_me")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let group = model::is_group(chat);
                 msg.chat_name = if group { chat_name.clone() } else { None };
                 msg.mentions_me = group && model::text_mentions(content, me);
@@ -315,9 +403,22 @@ pub mod gowa {
     /// nomeia) volta: a mídia é lida do próprio gateway, em `/statics/…`, sem `..`.
     pub fn media_path(data: &[u8]) -> Option<String> {
         let r = results(data)?;
-        let from_url = r.get("file_url").and_then(Value::as_str).and_then(|u| reqwest::Url::parse(u).ok()).map(|u| u.path().to_string());
-        let from_file = r.get("file_path").and_then(Value::as_str).map(|p| format!("/{}", p.replace('\\', "/").trim_start_matches("./").trim_start_matches('/')));
-        from_url.into_iter().chain(from_file).find(|p| p.starts_with("/statics/") && !p.contains("..") && !p.contains('?') && !p.contains('#'))
+        let from_url = r
+            .get("file_url")
+            .and_then(Value::as_str)
+            .and_then(|u| reqwest::Url::parse(u).ok())
+            .map(|u| u.path().to_string());
+        let from_file = r.get("file_path").and_then(Value::as_str).map(|p| {
+            format!(
+                "/{}",
+                p.replace('\\', "/")
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+            )
+        });
+        from_url.into_iter().chain(from_file).find(|p| {
+            p.starts_with("/statics/") && !p.contains("..") && !p.contains('?') && !p.contains('#')
+        })
     }
 
     /// `GET /group/info?group_id=…` → `results: {Name, …}`.
@@ -346,8 +447,16 @@ pub mod openwa {
     pub fn session(v: &Value) -> Option<Session> {
         Some(Session {
             id: text(v.get("id"))?,
-            name: v.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-            status: v.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+            name: v
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            status: v
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             phone: text(v.get("phone")),
         })
     }
@@ -363,9 +472,18 @@ pub mod openwa {
 
     pub fn status(s: &Session) -> Status {
         match s.status.as_str() {
-            "ready" => Status { link: Link::Connected, me: s.phone.clone() },
-            "qr_ready" => Status { link: Link::NeedsQr, me: None },
-            _ => Status { link: Link::Connecting, me: s.phone.clone() },
+            "ready" => Status {
+                link: Link::Connected,
+                me: s.phone.clone(),
+            },
+            "qr_ready" => Status {
+                link: Link::NeedsQr,
+                me: None,
+            },
+            _ => Status {
+                link: Link::Connecting,
+                me: s.phone.clone(),
+            },
         }
     }
 
@@ -380,15 +498,22 @@ pub mod openwa {
         let v: Value = serde_json::from_slice(data).ok()?;
         let url = v.get("qrCode")?.as_str()?;
         let b64 = url.strip_prefix("data:image/png;base64,")?;
-        (!b64.is_empty() && b64.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='))
-            .then(|| url.to_string())
+        (!b64.is_empty()
+            && b64
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='))
+        .then(|| url.to_string())
     }
 
     /// `GET /api/sessions/{id}/messages` → `{messages: [{waMessageId, chatId, from, author, chatName,
     /// body, type, direction, timestamp (s), metadata}], total}`.
     pub fn messages(data: &[u8], me: Option<&str>) -> Vec<Message> {
-        let Ok(v) = serde_json::from_slice::<Value>(data) else { return vec![] };
-        let Some(list) = v.get("messages").and_then(Value::as_array) else { return vec![] };
+        let Ok(v) = serde_json::from_slice::<Value>(data) else {
+            return vec![];
+        };
+        let Some(list) = v.get("messages").and_then(Value::as_array) else {
+            return vec![];
+        };
         list.iter()
             .filter_map(|m| {
                 let id = text(m.get("waMessageId")).or_else(|| text(m.get("id")))?;
@@ -397,10 +522,22 @@ pub mod openwa {
                 if kind == "revoked" {
                     return None;
                 }
-                let sender = text(m.get("author")).or_else(|| text(m.get("from"))).unwrap_or_else(|| chat.clone());
+                let sender = text(m.get("author"))
+                    .or_else(|| text(m.get("from")))
+                    .unwrap_or_else(|| chat.clone());
                 let body = m.get("body").and_then(Value::as_str).unwrap_or("");
-                let mut msg = Message::new(&id, &chat, &sender, body, epoch_ms(m.get("timestamp")).unwrap_or(0));
-                let filename = text(m.get("metadata").and_then(|x| x.get("media")).and_then(|x| x.get("filename")));
+                let mut msg = Message::new(
+                    &id,
+                    &chat,
+                    &sender,
+                    body,
+                    epoch_ms(m.get("timestamp")).unwrap_or(0),
+                );
+                let filename = text(
+                    m.get("metadata")
+                        .and_then(|x| x.get("media"))
+                        .and_then(|x| x.get("filename")),
+                );
                 msg.media = openwa_media(kind, filename);
                 msg.from_me = m.get("direction").and_then(Value::as_str) == Some("outgoing");
                 msg.chat_name = text(m.get("chatName"));
@@ -417,7 +554,12 @@ pub mod openwa {
         let v: Value = serde_json::from_slice(data).ok()?;
         match v.get("message")? {
             Value::String(s) => Some(s.clone()),
-            Value::Array(list) => Some(list.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+            Value::Array(list) => Some(
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
             _ => None,
         }
     }
@@ -440,14 +582,24 @@ pub mod orbit {
     /// means WhatsApp is not linked to the bridge: it is linked in Orbit, not here.
     pub fn status(data: &[u8]) -> Option<Status> {
         let v: Value = serde_json::from_slice(data).ok()?;
-        let authed = v.get("authenticated").and_then(Value::as_bool).unwrap_or(false);
+        let authed = v
+            .get("authenticated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let connected = v.get("connected").and_then(Value::as_bool).unwrap_or(false);
         let link = match (authed, connected) {
             (true, true) => Link::Connected,
             (true, false) => Link::Connecting,
             (false, _) => Link::NeedsQr,
         };
-        Some(Status { link, me: if authed { text(v.get("device_jid")) } else { None } })
+        Some(Status {
+            link,
+            me: if authed {
+                text(v.get("device_jid"))
+            } else {
+                None
+            },
+        })
     }
 
     /// `GET /api/auth/qr` → `{state, qr_code, expires_at}`: the text of the pairing code and when it
@@ -456,8 +608,13 @@ pub mod orbit {
     /// drawing: it is never logged or sent to the window.
     pub fn qr(data: &[u8]) -> Option<(String, Option<i64>)> {
         let v: Value = serde_json::from_slice(data).ok()?;
-        let state = text(v.get("state")).unwrap_or_default().to_ascii_lowercase();
-        if matches!(state.as_str(), "authenticated" | "connected" | "linked" | "paired") {
+        let state = text(v.get("state"))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(
+            state.as_str(),
+            "authenticated" | "connected" | "linked" | "paired"
+        ) {
             return None;
         }
         let code = text(v.get("qr_code"))?;
@@ -474,7 +631,11 @@ pub mod orbit {
         let s = s.trim();
         let (date, rest) = s.split_once(['T', ' '])?;
         let mut d = date.split('-');
-        let (y, m, day) = (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
+        let (y, m, day) = (
+            d.next()?.parse::<i64>().ok()?,
+            d.next()?.parse::<i64>().ok()?,
+            d.next()?.parse::<i64>().ok()?,
+        );
         let split = rest.find(['Z', 'z', '+', '-']);
         let (clock, zone) = match split {
             Some(i) => rest.split_at(i),
@@ -482,7 +643,11 @@ pub mod orbit {
         };
         let clock = clock.split('.').next()?;
         let mut c = clock.split(':');
-        let (h, mi, sec) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?, c.next().unwrap_or("0").parse::<i64>().ok()?);
+        let (h, mi, sec) = (
+            c.next()?.parse::<i64>().ok()?,
+            c.next()?.parse::<i64>().ok()?,
+            c.next().unwrap_or("0").parse::<i64>().ok()?,
+        );
         let offset = match zone {
             "Z" | "z" => 0,
             z => {
@@ -497,12 +662,20 @@ pub mod orbit {
 
     /// `GET /api/chats` → `{chats: [{jid, name, last_message_time (s), unread_count, …}]}`, newest first.
     pub fn chats(data: &[u8]) -> Vec<(String, String, i64)> {
-        let Ok(v) = serde_json::from_slice::<Value>(data) else { return vec![] };
-        let Some(list) = v.get("chats").and_then(Value::as_array) else { return vec![] };
+        let Ok(v) = serde_json::from_slice::<Value>(data) else {
+            return vec![];
+        };
+        let Some(list) = v.get("chats").and_then(Value::as_array) else {
+            return vec![];
+        };
         list.iter()
             .filter_map(|c| {
                 let jid = text(c.get("jid"))?;
-                let name = c.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = c
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 Some((jid, name, epoch_ms(c.get("last_message_time")).unwrap_or(0)))
             })
             .collect()
@@ -512,8 +685,12 @@ pub mod orbit {
     /// timestamp (s), type, content_text, is_from_me, attachment?}], chat?: {name}}`, newest first.
     /// Reactions, system rows and revoked messages are not shown.
     pub fn messages(data: &[u8], me: Option<&str>) -> Vec<Message> {
-        let Ok(v) = serde_json::from_slice::<Value>(data) else { return vec![] };
-        let Some(list) = v.get("messages").and_then(Value::as_array) else { return vec![] };
+        let Ok(v) = serde_json::from_slice::<Value>(data) else {
+            return vec![];
+        };
+        let Some(list) = v.get("messages").and_then(Value::as_array) else {
+            return vec![];
+        };
         let chat_name = text(v.get("chat").and_then(|c| c.get("name")));
         list.iter()
             .filter_map(|m| {
@@ -525,16 +702,32 @@ pub mod orbit {
                 }
                 let body = m.get("content_text").and_then(Value::as_str).unwrap_or("");
                 let sender = text(m.get("sender_jid")).unwrap_or_else(|| chat.clone());
-                let mut msg = Message::new(&id, &chat, &sender, body, epoch_ms(m.get("timestamp")).unwrap_or(0));
+                let mut msg = Message::new(
+                    &id,
+                    &chat,
+                    &sender,
+                    body,
+                    epoch_ms(m.get("timestamp")).unwrap_or(0),
+                );
                 msg.sender_name = text(m.get("sender_display")).unwrap_or_default();
-                msg.media = openwa_media(kind, text(m.get("attachment").and_then(|a| a.get("filename"))));
+                msg.media = openwa_media(
+                    kind,
+                    text(m.get("attachment").and_then(|a| a.get("filename"))),
+                );
                 // A ponte diz quanto dura um áudio (`attachment.duration_seconds`): a J1.6 decide
                 // por isso se ele é transcrito já ou entra na fila.
-                let seconds = m.get("attachment").and_then(|a| a.get("duration_seconds")).and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok());
+                let seconds = m
+                    .get("attachment")
+                    .and_then(|a| a.get("duration_seconds"))
+                    .and_then(Value::as_u64)
+                    .and_then(|s| u32::try_from(s).ok());
                 if let Media::Audio { seconds: s } | Media::Voice { seconds: s } = &mut msg.media {
                     *s = seconds;
                 }
-                msg.from_me = m.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
+                msg.from_me = m
+                    .get("is_from_me")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let group = model::is_group(&chat);
                 msg.chat_name = if group { chat_name.clone() } else { None };
                 msg.mentions_me = group && model::text_mentions(body, me);
@@ -549,7 +742,8 @@ pub mod orbit {
 pub mod release {
     use super::*;
 
-    pub const LATEST_URL: &str = "https://api.github.com/repos/aldinokemal/go-whatsapp-web-multidevice/releases/latest";
+    pub const LATEST_URL: &str =
+        "https://api.github.com/repos/aldinokemal/go-whatsapp-web-multidevice/releases/latest";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Asset {
@@ -582,18 +776,32 @@ pub mod release {
 
     /// GOWA's system names: "windows" or "linux"; "amd64" or "arm64".
     pub fn this_os() -> &'static str {
-        if cfg!(windows) { "windows" } else { "linux" }
+        if cfg!(windows) {
+            "windows"
+        } else {
+            "linux"
+        }
     }
 
     pub fn this_arch() -> &'static str {
-        if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }
+        if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "amd64"
+        }
     }
 
     /// The zip for this system (`whatsapp_<version>_<os>_<arch>.zip`, as GOWA's release workflow names
     /// them) and its checksums file (`checksums-<os>.txt`, else a plain `checksums.txt`).
-    pub fn pick<'a>(assets: &'a [Asset], os: &str, arch: &str) -> Option<(&'a Asset, Option<&'a Asset>)> {
+    pub fn pick<'a>(
+        assets: &'a [Asset],
+        os: &str,
+        arch: &str,
+    ) -> Option<(&'a Asset, Option<&'a Asset>)> {
         let suffix = format!("_{os}_{arch}.zip");
-        let zip = assets.iter().find(|a| a.name.starts_with("whatsapp_") && a.name.ends_with(&suffix))?;
+        let zip = assets
+            .iter()
+            .find(|a| a.name.starts_with("whatsapp_") && a.name.ends_with(&suffix))?;
         let os_sums = match os {
             "windows" => "checksums-windows.txt",
             "linux" => "checksums-linux.txt",
@@ -611,8 +819,14 @@ pub mod release {
     pub fn binary_entry<'a>(names: &'a [String], os: &str, arch: &str) -> Option<&'a String> {
         let base = |n: &str| n.rsplit('/').next().unwrap_or(n).to_string();
         let exe = if os == "windows" { ".exe" } else { "" };
-        let wanted = [format!("{os}-{arch}{exe}"), format!("{os}-{arch}"), format!("whatsapp{exe}")];
-        wanted.iter().find_map(|w| names.iter().find(|n| !n.ends_with('/') && base(n) == *w))
+        let wanted = [
+            format!("{os}-{arch}{exe}"),
+            format!("{os}-{arch}"),
+            format!("whatsapp{exe}"),
+        ];
+        wanted
+            .iter()
+            .find_map(|w| names.iter().find(|n| !n.ends_with('/') && base(n) == *w))
     }
 
     /// The SHA-256 (lowercase hex) of `asset` in a GoReleaser checksums file ("<hex>  <name>" per
@@ -620,11 +834,18 @@ pub mod release {
     pub fn expected_sha256(asset: &Asset, checksums: Option<&str>) -> Option<String> {
         for line in checksums.unwrap_or("").lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() == 2 && parts[1] == asset.name && parts[0].len() == 64 && parts[0].bytes().all(|b| b.is_ascii_hexdigit()) {
+            if parts.len() == 2
+                && parts[1] == asset.name
+                && parts[0].len() == 64
+                && parts[0].bytes().all(|b| b.is_ascii_hexdigit())
+            {
                 return Some(parts[0].to_ascii_lowercase());
             }
         }
-        asset.digest.as_deref().and_then(crate::update::parse_digest)
+        asset
+            .digest
+            .as_deref()
+            .and_then(crate::update::parse_digest)
     }
 }
 
@@ -652,11 +873,24 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 pub fn rfc3339_ms(s: Option<&str>) -> Option<i64> {
     let s = s?.trim();
     let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b't' || b[10] == b' ') || b[13] != b':' || b[16] != b':' {
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !(b[10] == b'T' || b[10] == b't' || b[10] == b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, mo, d, h, mi, se) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    let (y, mo, d, h, mi, se) = (
+        num(0..4)?,
+        num(5..7)?,
+        num(8..10)?,
+        num(11..13)?,
+        num(14..16)?,
+        num(17..19)?,
+    );
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
@@ -690,7 +924,7 @@ pub fn epoch_ms(v: Option<&Value>) -> Option<i64> {
         Value::String(s) => s.trim().parse::<f64>().ok()?,
         _ => return None,
     };
-    (secs > 0.0).then(|| (secs * 1000.0) as i64)
+    (secs > 0.0).then_some((secs * 1000.0) as i64)
 }
 
 /// The ISO 8601 form GOWA's `start_time` takes (UTC, seconds).
@@ -709,7 +943,12 @@ pub fn iso_utc(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", tod / 3600, tod % 3600 / 60, tod % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        tod % 3600 / 60,
+        tod % 60
+    )
 }
 
 /// Standard base64 with padding (RFC 4648).
@@ -717,11 +956,21 @@ pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
         out.push(ABC[(n >> 18) as usize & 63] as char);
         out.push(ABC[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { ABC[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { ABC[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            ABC[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ABC[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -756,10 +1005,22 @@ mod tests {
     #[test]
     fn the_media_path_comes_from_the_download_answer_and_only_under_statics() {
         let url = br#"{"results":{"file_url":"http://localhost:3000/statics/media/628/2026-06-09/a b.ogg","file_path":"statics/media/628/x.ogg"}}"#;
-        assert_eq!(gowa::media_path(url).as_deref(), Some("/statics/media/628/2026-06-09/a%20b.ogg"));
+        assert_eq!(
+            gowa::media_path(url).as_deref(),
+            Some("/statics/media/628/2026-06-09/a%20b.ogg")
+        );
         let only_path = br#"{"results":{"file_path":".\\statics\\media\\628\\x.jpg"}}"#;
-        assert_eq!(gowa::media_path(only_path).as_deref(), Some("/statics/media/628/x.jpg"));
-        for bad in [r#"{"results":{"file_path":"/etc/passwd"}}"#, r#"{"results":{"file_url":"http://x/other/a.jpg"}}"#, r#"{"results":{"file_path":"statics/../secret"}}"#, r#"{"results":{}}"#, "nope"] {
+        assert_eq!(
+            gowa::media_path(only_path).as_deref(),
+            Some("/statics/media/628/x.jpg")
+        );
+        for bad in [
+            r#"{"results":{"file_path":"/etc/passwd"}}"#,
+            r#"{"results":{"file_url":"http://x/other/a.jpg"}}"#,
+            r#"{"results":{"file_path":"statics/../secret"}}"#,
+            r#"{"results":{}}"#,
+            "nope",
+        ] {
             assert_eq!(gowa::media_path(bad.as_bytes()), None, "{bad}");
         }
     }
@@ -767,41 +1028,75 @@ mod tests {
     #[test]
     fn gowa_webhooks_from_its_docs() {
         let m = message(Kind::Gowa, GOWA_TEXT, None);
-        assert_eq!((m.id.as_str(), m.chat.as_str()), ("3EB0C127D7BACC83D6A1", "628987654321@s.whatsapp.net"));
+        assert_eq!(
+            (m.id.as_str(), m.chat.as_str()),
+            ("3EB0C127D7BACC83D6A1", "628987654321@s.whatsapp.net")
+        );
         assert_eq!(m.sender_name, "Saved Contact");
-        assert_eq!((m.text.as_str(), &m.media), ("Hello, how are you?", &Media::None));
+        assert_eq!(
+            (m.text.as_str(), &m.media),
+            ("Hello, how are you?", &Media::None)
+        );
         assert_eq!(m.date, 1_697_365_800_000);
         assert!(!m.from_me);
         let m = message(Kind::Gowa, GOWA_IMAGE, None);
-        assert_eq!((&m.media, m.text.as_str(), m.from_me), (&Media::Image, "Check this out!", false));
-        assert_eq!(message(Kind::Gowa, GOWA_AUDIO, None).media, Media::Voice { seconds: None });
-        assert_eq!(parse_webhook(Kind::Gowa, GOWA_ACK.as_bytes(), None), Some(WebhookEvent::Ignored));
+        assert_eq!(
+            (&m.media, m.text.as_str(), m.from_me),
+            (&Media::Image, "Check this out!", false)
+        );
+        assert_eq!(
+            message(Kind::Gowa, GOWA_AUDIO, None).media,
+            Media::Voice { seconds: None }
+        );
+        assert_eq!(
+            parse_webhook(Kind::Gowa, GOWA_ACK.as_bytes(), None),
+            Some(WebhookEvent::Ignored)
+        );
         assert_eq!(parse_webhook(Kind::Gowa, b"nope", None), None);
         let m = message(Kind::Gowa, GOWA_GROUP_MENTION, None);
         assert!(m.mentions_me);
         assert_eq!(m.sender, "628123456789@s.whatsapp.net");
         let mut inbox = model::Inbox::default();
-        assert_eq!(inbox.add(m, &model::Filters::default(), None, false), model::Outcome::Notify);
+        assert_eq!(
+            inbox.add(m, &model::Filters::default(), None, false),
+            model::Outcome::Notify
+        );
     }
 
     #[test]
     fn openwa_webhooks_from_its_docs() {
         let m = message(Kind::Openwa, OPENWA_TEXT, None);
-        assert_eq!((m.id.as_str(), m.chat.as_str()), ("ABC123_DEF456", "628123456789@c.us"));
+        assert_eq!(
+            (m.id.as_str(), m.chat.as_str()),
+            ("ABC123_DEF456", "628123456789@c.us")
+        );
         assert_eq!(m.date, 1_706_868_600_000);
         assert!(!m.from_me);
         let mut inbox = model::Inbox::default();
         inbox.add(m, &model::Filters::default(), None, false);
-        assert!(inbox.conversations.contains_key("628123456789@s.whatsapp.net"), "@c.us folded into GOWA's form");
+        assert!(
+            inbox
+                .conversations
+                .contains_key("628123456789@s.whatsapp.net"),
+            "@c.us folded into GOWA's form"
+        );
         let m = message(Kind::Openwa, OPENWA_MINIMAL, None);
         assert_eq!(m.id, "3EB0F5A2B4C...");
         let m = message(Kind::Openwa, OPENWA_GROUP_VOICE, Some("6280000000000"));
-        assert_eq!((m.sender.as_str(), m.sender_name.as_str()), ("6281111111111@c.us", "Budi"));
+        assert_eq!(
+            (m.sender.as_str(), m.sender_name.as_str()),
+            ("6281111111111@c.us", "Budi")
+        );
         assert_eq!(m.media, Media::Voice { seconds: None });
         assert!(m.mentions_me);
         let ping = r#"{"event":"test","data":{"message":"This is a test webhook from OpenWA"}}"#;
-        assert_eq!(parse_webhook(Kind::Openwa, ping.as_bytes(), None), Some(WebhookEvent::Ignored));
-        let sent = OPENWA_TEXT.replace("message.received", "message.sent").replace(r#""fromMe":false"#, r#""fromMe":true"#);
+        assert_eq!(
+            parse_webhook(Kind::Openwa, ping.as_bytes(), None),
+            Some(WebhookEvent::Ignored)
+        );
+        let sent = OPENWA_TEXT
+            .replace("message.received", "message.sent")
+            .replace(r#""fromMe":false"#, r#""fromMe":true"#);
         assert!(message(Kind::Openwa, &sent, None).from_me);
     }
 
@@ -817,34 +1112,84 @@ mod tests {
         let mut flipped = body.to_vec();
         flipped[3] ^= 1;
         assert!(!verify(Kind::Openwa, &h(header), &flipped, secret));
-        assert!(!verify(Kind::Openwa, &h(header), body, &format!("{secret}x")));
+        assert!(!verify(
+            Kind::Openwa,
+            &h(header),
+            body,
+            &format!("{secret}x")
+        ));
         assert!(!verify(Kind::Openwa, &h(&header[7..]), body, secret));
-        assert!(!verify(Kind::Openwa, &h(&format!("SHA256={}", &header[7..])), body, secret));
-        assert!(!verify(Kind::Openwa, &h(&header[..header.len() - 1]), body, secret));
+        assert!(!verify(
+            Kind::Openwa,
+            &h(&format!("SHA256={}", &header[7..])),
+            body,
+            secret
+        ));
+        assert!(!verify(
+            Kind::Openwa,
+            &h(&header[..header.len() - 1]),
+            body,
+            secret
+        ));
         assert!(!verify(Kind::Openwa, &HashMap::new(), body, secret));
         assert!(!verify(Kind::Openwa, &h(header), body, ""));
-        assert!(!verify(Kind::Gowa, &h(header), body, secret), "GOWA's header is its own");
+        assert!(
+            !verify(Kind::Gowa, &h(header), body, secret),
+            "GOWA's header is its own"
+        );
         // RFC 4231 test case 2.
-        assert_eq!(signature(b"what do ya want for nothing?", "Jefe"),
-            "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(
+            signature(b"what do ya want for nothing?", "Jefe"),
+            "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
     }
 
     #[test]
     fn rest_answers() {
         let devices = r#"{"code":"SUCCESS","results":[{"id":"coucou","state":"disconnected"},{"id":"my-device-id","state":"logged_in","jid":"628123456789@s.whatsapp.net"}]}"#;
-        assert_eq!(gowa::device(devices.as_bytes()),
-            Some(("my-device-id".into(), Status { link: Link::Connected, me: Some("628123456789@s.whatsapp.net".into()) })));
+        assert_eq!(
+            gowa::device(devices.as_bytes()),
+            Some((
+                "my-device-id".into(),
+                Status {
+                    link: Link::Connected,
+                    me: Some("628123456789@s.whatsapp.net".into())
+                }
+            ))
+        );
         let fresh = r#"{"code":"SUCCESS","results":[{"id":"coucou","state":"disconnected"}]}"#;
-        assert_eq!(gowa::device(fresh.as_bytes()).unwrap().1.link, Link::NeedsQr);
+        assert_eq!(
+            gowa::device(fresh.as_bytes()).unwrap().1.link,
+            Link::NeedsQr
+        );
         assert_eq!(gowa::device(br#"{"code":"SUCCESS","results":[]}"#), None);
         let login = r#"{"code":"SUCCESS","results":{"device_id":"coucou","qr_duration":30,"qr_link":"http://localhost:3000/statics/qrcode/scan-qr-b0b7.png"}}"#;
-        assert_eq!(gowa::qr_path(login.as_bytes()), Some(("/statics/qrcode/scan-qr-b0b7.png".into(), 30)));
-        assert_eq!(gowa::launch_arguments(3001), ["rest", "--host=127.0.0.1", "--port=3001", "--auto-download-media=false"]);
-        assert_eq!(gowa::error_code(br#"{"code":"ALREADY_LOGGED_IN","message":"x"}"#).as_deref(), Some("ALREADY_LOGGED_IN"));
+        assert_eq!(
+            gowa::qr_path(login.as_bytes()),
+            Some(("/statics/qrcode/scan-qr-b0b7.png".into(), 30))
+        );
+        assert_eq!(
+            gowa::launch_arguments(3001),
+            [
+                "rest",
+                "--host=127.0.0.1",
+                "--port=3001",
+                "--auto-download-media=false"
+            ]
+        );
+        assert_eq!(
+            gowa::error_code(br#"{"code":"ALREADY_LOGGED_IN","message":"x"}"#).as_deref(),
+            Some("ALREADY_LOGGED_IN")
+        );
         let msgs = r#"{"code":"SUCCESS","results":{"data":[{"id":"M2","chat_jid":"120363402106000001@g.us","sender_jid":"628123456789@s.whatsapp.net","sender_display_name":"John","content":"","timestamp":"2025-07-13T11:06:00Z","is_from_me":false,"media_type":"document","filename":"devis.pdf"},{"id":"M1","chat_jid":"120363402106000001@g.us","sender_jid":"628987654321@s.whatsapp.net","content":"salut","timestamp":"2025-07-13T11:05:00Z","is_from_me":true,"media_type":""}],"chat_info":{"name":"Famille"}}}"#;
         let list = gowa::messages(msgs.as_bytes(), None);
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].media, Media::Document { name: Some("devis.pdf".into()) });
+        assert_eq!(
+            list[0].media,
+            Media::Document {
+                name: Some("devis.pdf".into())
+            }
+        );
         assert!(list[1].from_me);
         assert_eq!(list[0].chat_name.as_deref(), Some("Famille"));
         let chats = r#"{"code":"SUCCESS","results":{"data":[{"jid":"628123456789@s.whatsapp.net","name":"John","last_message_time":"2025-07-13T11:06:00Z"}]}}"#;
@@ -852,16 +1197,39 @@ mod tests {
 
         let session = r#"[{"id":"0b5d","name":"coucou","status":"ready","phone":"628123456789"}]"#;
         let s = &openwa::sessions(session.as_bytes())[0];
-        assert_eq!(openwa::status(s), Status { link: Link::Connected, me: Some("628123456789".into()) });
+        assert_eq!(
+            openwa::status(s),
+            Status {
+                link: Link::Connected,
+                me: Some("628123456789".into())
+            }
+        );
         assert!(openwa::needs_start("created") && !openwa::needs_start("qr_ready"));
-        assert_eq!(openwa::qr_data_url(br#"{"qrCode":"data:image/png;base64,iVBORw==","status":"qr_ready"}"#).as_deref(),
-            Some("data:image/png;base64,iVBORw=="));
-        assert_eq!(openwa::qr_data_url(br#"{"qrCode":"data:text/html;base64,PHA+"}"#), None);
-        assert_eq!(openwa::qr_data_url(br#"{"qrCode":"data:image/png;base64,\"><script>"}"#), None);
+        assert_eq!(
+            openwa::qr_data_url(
+                br#"{"qrCode":"data:image/png;base64,iVBORw==","status":"qr_ready"}"#
+            )
+            .as_deref(),
+            Some("data:image/png;base64,iVBORw==")
+        );
+        assert_eq!(
+            openwa::qr_data_url(br#"{"qrCode":"data:text/html;base64,PHA+"}"#),
+            None
+        );
+        assert_eq!(
+            openwa::qr_data_url(br#"{"qrCode":"data:image/png;base64,\"><script>"}"#),
+            None
+        );
         let stored = r#"{"messages":[{"waMessageId":"3EB0AB","chatId":"628123456789@c.us","from":"628123456789@c.us","chatName":"Alice","author":null,"body":"See you","type":"text","direction":"incoming","timestamp":1719306115}],"total":1}"#;
         let om = openwa::messages(stored.as_bytes(), None);
-        assert_eq!((om[0].id.as_str(), om[0].chat_name.as_deref(), om[0].from_me), ("3EB0AB", Some("Alice"), false));
-        assert_eq!(openwa::error_message(br#"{"statusCode":400,"message":["a","b"]}"#).as_deref(), Some("a, b"));
+        assert_eq!(
+            (om[0].id.as_str(), om[0].chat_name.as_deref(), om[0].from_me),
+            ("3EB0AB", Some("Alice"), false)
+        );
+        assert_eq!(
+            openwa::error_message(br#"{"statusCode":400,"message":["a","b"]}"#).as_deref(),
+            Some("a, b")
+        );
         assert_eq!(openwa::chat_id("336@s.whatsapp.net"), "336@c.us");
     }
 
@@ -877,41 +1245,90 @@ mod tests {
         let (version, assets) = release::parse(json.as_bytes()).unwrap();
         assert_eq!(version, "9.6.0");
         let (zip, sums) = release::pick(&assets, "linux", "amd64").unwrap();
-        assert_eq!((zip.name.as_str(), sums.map(|s| s.name.as_str())), ("whatsapp_9.6.0_linux_amd64.zip", Some("checksums-linux.txt")));
+        assert_eq!(
+            (zip.name.as_str(), sums.map(|s| s.name.as_str())),
+            (
+                "whatsapp_9.6.0_linux_amd64.zip",
+                Some("checksums-linux.txt")
+            )
+        );
         let (zip, sums) = release::pick(&assets, "windows", "amd64").unwrap();
         assert_eq!(zip.name, "whatsapp_9.6.0_windows_amd64.zip");
-        assert!(sums.is_none(), "no checksums-windows.txt nor checksums.txt here");
+        assert!(
+            sums.is_none(),
+            "no checksums-windows.txt nor checksums.txt here"
+        );
         assert!(release::pick(&assets, "windows", "arm64").is_none());
-        let text = format!("{}  whatsapp_9.6.0_linux_amd64.zip\n{}  whatsapp_9.6.0_linux_arm64.zip\n", "1".repeat(64), "2".repeat(64));
+        let text = format!(
+            "{}  whatsapp_9.6.0_linux_amd64.zip\n{}  whatsapp_9.6.0_linux_arm64.zip\n",
+            "1".repeat(64),
+            "2".repeat(64)
+        );
         let (zip, _) = release::pick(&assets, "linux", "arm64").unwrap();
-        assert_eq!(release::expected_sha256(zip, Some(&text)), Some("2".repeat(64)));
+        assert_eq!(
+            release::expected_sha256(zip, Some(&text)),
+            Some("2".repeat(64))
+        );
         let (win, _) = release::pick(&assets, "windows", "amd64").unwrap();
-        assert_eq!(release::expected_sha256(win, None), Some("a".repeat(64)), "GitHub's digest");
+        assert_eq!(
+            release::expected_sha256(win, None),
+            Some("a".repeat(64)),
+            "GitHub's digest"
+        );
         let (lin, _) = release::pick(&assets, "linux", "amd64").unwrap();
         assert_eq!(release::expected_sha256(lin, Some("nothing here")), None);
-        let names: Vec<String> = ["README.md", "bin/", "bin/linux-amd64", "windows-amd64.exe"].map(String::from).to_vec();
-        assert_eq!(release::binary_entry(&names, "linux", "amd64").map(String::as_str), Some("bin/linux-amd64"));
-        assert_eq!(release::binary_entry(&names, "windows", "amd64").map(String::as_str), Some("windows-amd64.exe"));
+        let names: Vec<String> = ["README.md", "bin/", "bin/linux-amd64", "windows-amd64.exe"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            release::binary_entry(&names, "linux", "amd64").map(String::as_str),
+            Some("bin/linux-amd64")
+        );
+        assert_eq!(
+            release::binary_entry(&names, "windows", "amd64").map(String::as_str),
+            Some("windows-amd64.exe")
+        );
         let plain: Vec<String> = ["whatsapp.exe".to_string()].to_vec();
-        assert_eq!(release::binary_entry(&plain, "windows", "amd64").map(String::as_str), Some("whatsapp.exe"));
+        assert_eq!(
+            release::binary_entry(&plain, "windows", "amd64").map(String::as_str),
+            Some("whatsapp.exe")
+        );
         assert_eq!(release::binary_entry(&plain, "linux", "amd64"), None);
     }
 
     #[test]
     fn dates_and_data_urls() {
         assert_eq!(rfc3339_ms(Some("1970-01-01T00:00:00Z")), Some(0));
-        assert_eq!(rfc3339_ms(Some("2023-10-15T10:30:00Z")), Some(1_697_365_800_000));
-        assert_eq!(rfc3339_ms(Some("2023-10-15T12:30:00.5+02:00")), Some(1_697_365_800_500));
-        assert_eq!(rfc3339_ms(Some("2023-10-15T10:30:00.123456Z")), Some(1_697_365_800_123));
+        assert_eq!(
+            rfc3339_ms(Some("2023-10-15T10:30:00Z")),
+            Some(1_697_365_800_000)
+        );
+        assert_eq!(
+            rfc3339_ms(Some("2023-10-15T12:30:00.5+02:00")),
+            Some(1_697_365_800_500)
+        );
+        assert_eq!(
+            rfc3339_ms(Some("2023-10-15T10:30:00.123456Z")),
+            Some(1_697_365_800_123)
+        );
         assert_eq!(rfc3339_ms(Some("yesterday")), None);
         assert_eq!(rfc3339_ms(Some("2023-13-15T10:30:00Z")), None);
         assert_eq!(rfc3339_ms(None), None);
-        assert_eq!(epoch_ms(Some(&serde_json::json!(1706868600))), Some(1_706_868_600_000));
-        assert_eq!(epoch_ms(Some(&serde_json::json!("1706868600"))), Some(1_706_868_600_000));
+        assert_eq!(
+            epoch_ms(Some(&serde_json::json!(1706868600))),
+            Some(1_706_868_600_000)
+        );
+        assert_eq!(
+            epoch_ms(Some(&serde_json::json!("1706868600"))),
+            Some(1_706_868_600_000)
+        );
         assert_eq!(epoch_ms(Some(&serde_json::json!(0))), None);
         assert_eq!(iso_utc(1_697_365_800_000), "2023-10-15T10:30:00Z");
         assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
-        assert_eq!(png_data_url(&[0x89, 0x50, 0x4E, 0x47]), "data:image/png;base64,iVBORw==");
+        assert_eq!(
+            png_data_url(&[0x89, 0x50, 0x4E, 0x47]),
+            "data:image/png;base64,iVBORw=="
+        );
         assert_eq!(png_data_url(b"Man"), "data:image/png;base64,TWFu");
         assert_eq!(png_data_url(b"Ma"), "data:image/png;base64,TWE=");
         assert_eq!(base64(b""), "");
@@ -936,21 +1353,40 @@ mod tests {
             assert_eq!(sums.map(|s| s.name.as_str()), Some("checksums.txt"));
         }
         let names = vec!["windows-amd64.exe".to_string()];
-        assert_eq!(release::binary_entry(&names, "windows", "amd64").map(String::as_str), Some("windows-amd64.exe"));
+        assert_eq!(
+            release::binary_entry(&names, "windows", "amd64").map(String::as_str),
+            Some("windows-amd64.exe")
+        );
         let names = vec!["linux-amd64".to_string()];
-        assert_eq!(release::binary_entry(&names, "linux", "amd64").map(String::as_str), Some("linux-amd64"));
+        assert_eq!(
+            release::binary_entry(&names, "linux", "amd64").map(String::as_str),
+            Some("linux-amd64")
+        );
     }
 
     // Synthetic answers in the Orbit bridge's shape (whatsapp-pj-mcp): no real chats, names or numbers.
     #[test]
     fn orbit_status_says_whether_it_is_linked_and_online() {
         let s = |json: &str| orbit::status(json.as_bytes()).unwrap();
-        let ready = s(r#"{"connected":true,"authenticated":true,"device_jid":"5500000000002:3@s.whatsapp.net","auth_state":"paired"}"#);
-        assert_eq!((ready.link, ready.me.as_deref()), (Link::Connected, Some("5500000000002:3@s.whatsapp.net")));
-        let offline = s(r#"{"connected":false,"authenticated":true,"device_jid":"5500000000002@s.whatsapp.net"}"#);
+        let ready = s(
+            r#"{"connected":true,"authenticated":true,"device_jid":"5500000000002:3@s.whatsapp.net","auth_state":"paired"}"#,
+        );
+        assert_eq!(
+            (ready.link, ready.me.as_deref()),
+            (Link::Connected, Some("5500000000002:3@s.whatsapp.net"))
+        );
+        let offline = s(
+            r#"{"connected":false,"authenticated":true,"device_jid":"5500000000002@s.whatsapp.net"}"#,
+        );
         assert_eq!(offline.link, Link::Connecting);
-        let unlinked = s(r#"{"connected":false,"authenticated":false,"device_jid":"5500000000002@s.whatsapp.net","auth_state":"qr_pending"}"#);
-        assert_eq!((unlinked.link, unlinked.me), (Link::NeedsQr, None), "not linked: no number is kept");
+        let unlinked = s(
+            r#"{"connected":false,"authenticated":false,"device_jid":"5500000000002@s.whatsapp.net","auth_state":"qr_pending"}"#,
+        );
+        assert_eq!(
+            (unlinked.link, unlinked.me),
+            (Link::NeedsQr, None),
+            "not linked: no number is kept"
+        );
         assert!(orbit::status(b"not json").is_none());
     }
 
@@ -960,7 +1396,11 @@ mod tests {
         assert_eq!(
             orbit::chats(json),
             vec![
-                ("5500000000001@s.whatsapp.net".to_string(), "Contato Teste".to_string(), 1_700_000_500_000),
+                (
+                    "5500000000001@s.whatsapp.net".to_string(),
+                    "Contato Teste".to_string(),
+                    1_700_000_500_000
+                ),
                 ("120363000000000001@g.us".to_string(), String::new(), 0),
             ]
         );
@@ -980,15 +1420,29 @@ mod tests {
         let ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["A1", "A3"], "reactions and system rows are not shown");
         let first = &msgs[0];
-        assert_eq!((first.date, first.sender_name.as_str(), first.from_me), (1_700_000_400_000, "Pessoa Teste", false));
+        assert_eq!(
+            (first.date, first.sender_name.as_str(), first.from_me),
+            (1_700_000_400_000, "Pessoa Teste", false)
+        );
         assert_eq!(first.chat_name.as_deref(), Some("Grupo Teste"));
-        assert!(first.mentions_me, "a group message that names this account is a mention");
-        assert_eq!(msgs[1].media, Media::Document { name: Some("relatorio.pdf".into()) });
+        assert!(
+            first.mentions_me,
+            "a group message that names this account is a mention"
+        );
+        assert_eq!(
+            msgs[1].media,
+            Media::Document {
+                name: Some("relatorio.pdf".into())
+            }
+        );
         assert!(msgs[1].from_me);
         // Without a group, no name is kept and nothing is a mention.
         let direct = br#"{"messages":[{"id":"B1","chat_jid":"5500000000001@s.whatsapp.net","timestamp":1700000500,"type":"image","content_text":"oi @5500000000002"}]}"#;
         let msg = orbit::messages(direct, me).remove(0);
-        assert_eq!((msg.chat_name.is_none(), msg.mentions_me, msg.media.clone()), (true, false, Media::Image));
+        assert_eq!(
+            (msg.chat_name.is_none(), msg.mentions_me, msg.media.clone()),
+            (true, false, Media::Image)
+        );
         assert!(orbit::messages(b"[]", None).is_empty());
     }
 }

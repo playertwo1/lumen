@@ -104,7 +104,11 @@ impl PessoalPrefs {
             self.port = DEFAULT_PORT;
         }
         if self.approval_port < 1024 || self.approval_port == self.port {
-            self.approval_port = if self.port == DEFAULT_APPROVAL_PORT { DEFAULT_APPROVAL_PORT + 1 } else { DEFAULT_APPROVAL_PORT };
+            self.approval_port = if self.port == DEFAULT_APPROVAL_PORT {
+                DEFAULT_APPROVAL_PORT + 1
+            } else {
+                DEFAULT_APPROVAL_PORT
+            };
         }
         clean_ids(&mut self.groups_on);
         clean_ids(&mut self.no_read);
@@ -122,7 +126,11 @@ fn prefs_path() -> PathBuf {
 }
 
 pub fn load_prefs() -> PessoalPrefs {
-    std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice::<PessoalPrefs>(&b).ok()).unwrap_or_default().cleaned()
+    std::fs::read(prefs_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<PessoalPrefs>(&b).ok())
+        .unwrap_or_default()
+        .cleaned()
 }
 
 fn save_prefs(prefs: &PessoalPrefs) {
@@ -178,7 +186,11 @@ pub fn decide(jid: &str, prefs: &PessoalPrefs) -> Reason {
         return Reason::NoRead;
     }
     if model::is_group(&jid) {
-        return if prefs.groups_on.contains(&jid) { Reason::GroupOn } else { Reason::GroupOff };
+        return if prefs.groups_on.contains(&jid) {
+            Reason::GroupOn
+        } else {
+            Reason::GroupOff
+        };
     }
     Reason::Individual
 }
@@ -234,7 +246,13 @@ pub fn window(mut messages: Vec<Message>, now_ms: i64, cursor_ms: i64, ask: usiz
     let kept: Vec<Message> = messages.split_off(skip);
     let kept_new = kept.iter().filter(|m| m.date > cursor_ms).count();
     let omitted = new_total.saturating_sub(kept_new);
-    Windowed { kept, more: More { count: u32::try_from(omitted).unwrap_or(u32::MAX), unknown: capped } }
+    Windowed {
+        kept,
+        more: More {
+            count: u32::try_from(omitted).unwrap_or(u32::MAX),
+            unknown: capped,
+        },
+    }
 }
 
 #[derive(Debug, Default)]
@@ -270,16 +288,35 @@ fn media_kind(media: &Media) -> &'static str {
 }
 
 fn to_stored(m: &Message) -> Option<StoredMessage> {
-    let text = if m.text.trim().is_empty() { media_label(&m.media).to_string() } else { m.text.clone() };
+    let text = if m.text.trim().is_empty() {
+        media_label(&m.media).to_string()
+    } else {
+        m.text.clone()
+    };
     if text.is_empty() {
         return None;
     }
-    Some(StoredMessage { id: m.id.clone(), sender: m.sender.clone(), sender_name: m.sender_name.clone(), text, ts: m.date, from_me: m.from_me, media: media_kind(&m.media).into() })
+    Some(StoredMessage {
+        id: m.id.clone(),
+        sender: m.sender.clone(),
+        sender_name: m.sender_name.clone(),
+        text,
+        ts: m.date,
+        from_me: m.from_me,
+        media: media_kind(&m.media).into(),
+    })
 }
 
 /// Pede à ponte a lista de conversas e, das que a regra deixa ler e que mexeram desde o cursor, as
 /// mensagens novas. Só GET. Uma conversa que a ponte recusa é pulada; a ponte fora do ar aborta.
-pub async fn fetch(provider: &Provider, prefs: &PessoalPrefs, cursors: &HashMap<String, i64>, copied: &HashMap<String, usize>, me: Option<&str>, now_ms: i64) -> Result<Fetch, WaError> {
+pub async fn fetch(
+    provider: &Provider,
+    prefs: &PessoalPrefs,
+    cursors: &HashMap<String, i64>,
+    copied: &HashMap<String, usize>,
+    me: Option<&str>,
+    now_ms: i64,
+) -> Result<Fetch, WaError> {
     let chats = provider.bridge_chats(CHATS_LIMIT).await?;
     let mut out = Fetch::default();
     let mut eligible = Vec::new();
@@ -326,7 +363,11 @@ pub fn apply(store: &mut Store, fetched: Vec<Fetched>) -> usize {
         let stored: Vec<StoredMessage> = f
             .messages
             .iter()
-            .filter(|m| !(matches!(m.media, Media::Audio { .. } | Media::Voice { .. }) && m.text.trim().is_empty() && store.has_message(&f.chat, &m.id)))
+            .filter(|m| {
+                !(matches!(m.media, Media::Audio { .. } | Media::Voice { .. })
+                    && m.text.trim().is_empty()
+                    && store.has_message(&f.chat, &m.id))
+            })
             .filter_map(to_stored)
             .collect();
         added += store.upsert(&f.chat, &f.name, stored);
@@ -346,7 +387,12 @@ pub fn bridge_dir() -> PathBuf {
 
 /// O ambiente com que a 2ª instância sobe (J1.1). Tudo explícito e vazio onde a ponte leria o
 /// `.env` da outra instância (o processo vence o arquivo, mesmo com valor vazio).
-pub fn bridge_env(dir: &Path, port: u16, approval_port: u16, self_send: bool) -> Vec<(String, String)> {
+pub fn bridge_env(
+    dir: &Path,
+    port: u16,
+    approval_port: u16,
+    self_send: bool,
+) -> Vec<(String, String)> {
     let p = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
     let v = |k: &str, val: String| (k.to_string(), val);
     vec![
@@ -380,7 +426,10 @@ pub fn bridge_env(dir: &Path, port: u16, approval_port: u16, self_send: bool) ->
         v("WHATSAPP_SUGGEST_COMMAND", "off".into()),
         // J7.1: a rota de envio **só para o próprio número** (`POST /api/self-send`) existe apenas
         // nesta instância e só quando o dono ligou o chat próprio. A do Orbit nunca a recebe.
-        v("WHATSAPP_SELF_SEND", if self_send { "1" } else { "0" }.into()),
+        v(
+            "WHATSAPP_SELF_SEND",
+            if self_send { "1" } else { "0" }.into(),
+        ),
     ]
 }
 
@@ -390,15 +439,23 @@ struct Child1 {
     launched_with: Option<String>,
 }
 
-static BRIDGE: Mutex<Child1> = Mutex::new(Child1 { child: None, last_start: None, launched_with: None });
+static BRIDGE: Mutex<Child1> = Mutex::new(Child1 {
+    child: None,
+    last_start: None,
+    launched_with: None,
+});
 
 fn bridge_alive(s: &mut Child1) -> bool {
-    s.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    s.child
+        .as_mut()
+        .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
 }
 
 fn stop_bridge_locked(s: &mut Child1) {
     s.launched_with = None;
-    let Some(mut child) = s.child.take() else { return };
+    let Some(mut child) = s.child.take() else {
+        return;
+    };
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -421,13 +478,21 @@ fn sync_bridge(prefs: &PessoalPrefs) {
         return;
     }
     let self_send = crate::chat_proprio::enabled();
-    let signature = format!("{}|{}|{}|{}", path.to_string_lossy(), prefs.port, prefs.approval_port, self_send);
+    let signature = format!(
+        "{}|{}|{}|{}",
+        path.to_string_lossy(),
+        prefs.port,
+        prefs.approval_port,
+        self_send
+    );
     if bridge_alive(&mut s) {
         if s.launched_with.as_deref() == Some(&signature) {
             return;
         }
         stop_bridge_locked(&mut s);
-    } else if s.launched_with.as_deref() == Some(&signature) && s.last_start.is_some_and(|t| t.elapsed() < CYCLE) {
+    } else if s.launched_with.as_deref() == Some(&signature)
+        && s.last_start.is_some_and(|t| t.elapsed() < CYCLE)
+    {
         return;
     }
     let dir = bridge_dir();
@@ -436,10 +501,17 @@ fn sync_bridge(prefs: &PessoalPrefs) {
         return;
     }
     let mut cmd = Command::new(&path);
-    cmd.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     // O que o Lumen herdou de WHATSAPP_* (de um terminal do Orbit, por exemplo) não passa.
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().to_ascii_uppercase().starts_with("WHATSAPP_") {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("WHATSAPP_")
+        {
             cmd.env_remove(&key);
         }
     }
@@ -489,7 +561,9 @@ pub enum PessoalLink {
     Down,
     BadUrl,
     /// A ponte respondeu com erro (o texto de erro dela, nunca de mensagem).
-    Failed { detail: String },
+    Failed {
+        detail: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -567,20 +641,40 @@ pub struct PessoalView {
 
 impl State {
     fn more_of(&self, chat: &str) -> More {
-        self.store.as_ref().and_then(|s| s.chat(chat)).map(|c| c.more).unwrap_or_default()
+        self.store
+            .as_ref()
+            .and_then(|s| s.chat(chat))
+            .map(|c| c.more)
+            .unwrap_or_default()
     }
 
     fn view(&self) -> PessoalView {
-        let copies: HashMap<String, usize> = self.store.as_ref().map(|s| s.counts().into_iter().collect()).unwrap_or_default();
+        let copies: HashMap<String, usize> = self
+            .store
+            .as_ref()
+            .map(|s| s.counts().into_iter().collect())
+            .unwrap_or_default();
         let mut chats: Vec<ChatRow> = self
             .rows
             .iter()
-            .map(|r| ChatRow { reason: decide(&r.id, &self.prefs), copied: copies.get(&r.id).copied().unwrap_or(0), more: self.more_of(&r.id), ..r.clone() })
+            .map(|r| ChatRow {
+                reason: decide(&r.id, &self.prefs),
+                copied: copies.get(&r.id).copied().unwrap_or(0),
+                more: self.more_of(&r.id),
+                ..r.clone()
+            })
             .collect();
         // O que as preferências lembram e a ponte não listou agora: só o id.
         for id in self.prefs.groups_on.iter().chain(self.prefs.no_read.iter()) {
             if !chats.iter().any(|r| &r.id == id) {
-                chats.push(ChatRow { id: id.clone(), name: model::display_number(id), group: model::is_group(id), reason: decide(id, &self.prefs), copied: copies.get(id).copied().unwrap_or(0), more: self.more_of(id) });
+                chats.push(ChatRow {
+                    id: id.clone(),
+                    name: model::display_number(id),
+                    group: model::is_group(id),
+                    reason: decide(id, &self.prefs),
+                    copied: copies.get(id).copied().unwrap_or(0),
+                    more: self.more_of(id),
+                });
             }
         }
         PessoalView {
@@ -593,7 +687,9 @@ impl State {
             store: self.store_state,
             last_sync_ms: self.last_sync_ms,
             audio_queued: self.audio.len(),
-            bridge_running: bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)),
+            bridge_running: bridge_alive(
+                &mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner),
+            ),
             default_port: DEFAULT_PORT,
             default_approval_port: DEFAULT_APPROVAL_PORT,
             bridge_dir: bridge_dir().to_string_lossy().into_owned(),
@@ -633,7 +729,11 @@ fn ensure_store(s: &mut State) {
     };
     let (opened, state) = open_store(&store::path(), key);
     s.store = opened;
-    s.store_state = if s.store.is_some() { state } else { StoreState::NoKey };
+    s.store_state = if s.store.is_some() {
+        state
+    } else {
+        StoreState::NoKey
+    };
 }
 
 struct WriterSlot {
@@ -813,7 +913,10 @@ pub(crate) fn own_channel() -> Option<(Arc<Provider>, String)> {
     if s.link != PessoalLink::Connected {
         return None;
     }
-    Some((s.provider.clone()?, s.me.clone().filter(|m| !m.trim().is_empty())?))
+    Some((
+        s.provider.clone()?,
+        s.me.clone().filter(|m| !m.trim().is_empty())?,
+    ))
 }
 
 /// J7: a escolha do chat próprio mudou o ambiente da ponte (`WHATSAPP_SELF_SEND`): reinicia a que
@@ -935,7 +1038,9 @@ fn link_of_error(error: &WaError) -> PessoalLink {
     match error {
         WaError::Unreachable => PessoalLink::Down,
         WaError::Unauthorized | WaError::NotLoggedIn => PessoalLink::NoDevice,
-        WaError::Refused(why) => PessoalLink::Failed { detail: why.clone() },
+        WaError::Refused(why) => PessoalLink::Failed {
+            detail: why.clone(),
+        },
     }
 }
 
@@ -978,7 +1083,9 @@ async fn cycle(gen: u64) {
             let store = s.store.as_ref();
             (
                 store.map(Store::cursors).unwrap_or_default(),
-                store.map(|st| st.counts().into_iter().collect::<HashMap<_, _>>()).unwrap_or_default(),
+                store
+                    .map(|st| st.counts().into_iter().collect::<HashMap<_, _>>())
+                    .unwrap_or_default(),
                 s.me.clone(),
             )
         };
@@ -1062,7 +1169,16 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 fn dictation_profile() -> speech::DictationProfile {
     APP.get()
         .and_then(crate::flow::get)
-        .map(|flow| speech::DictationProfile::from_pref(&flow.store.lock().unwrap_or_else(PoisonError::into_inner).prefs.speech_model))
+        .map(|flow| {
+            speech::DictationProfile::from_pref(
+                &flow
+                    .store
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .prefs
+                    .speech_model,
+            )
+        })
         .unwrap_or(speech::DictationProfile::Parakeet)
 }
 
@@ -1079,7 +1195,11 @@ fn kick_worker(gen: u64) {
         loop {
             let next = {
                 let mut s = st();
-                let job = if s.generation == gen { s.audio.pop() } else { None };
+                let job = if s.generation == gen {
+                    s.audio.pop()
+                } else {
+                    None
+                };
                 if job.is_none() && s.audio_worker == Some(gen) {
                     s.audio_worker = None;
                 }
@@ -1106,7 +1226,11 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
         audit(voz::Code::NoModel.audit_word(), Some(&job.chat), 0);
         return;
     };
-    let env = voz::Env { tmp_dir: voz_tmp_dir(), ffmpeg: PathBuf::from("ffmpeg"), transcribe };
+    let env = voz::Env {
+        tmp_dir: voz_tmp_dir(),
+        ffmpeg: PathBuf::from("ffmpeg"),
+        transcribe,
+    };
     let result = {
         let _one = ONE_AT_A_TIME.lock().await;
         voz::process(&provider, &job, &env).await
@@ -1119,7 +1243,11 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
                 if s.generation != gen || !decide(&job.chat, &s.prefs).reads() {
                     return;
                 }
-                if !s.store.as_mut().is_some_and(|store| store.set_text(&job.chat, &job.id, voz::label(&text))) {
+                if !s
+                    .store
+                    .as_mut()
+                    .is_some_and(|store| store.set_text(&job.chat, &job.id, voz::label(&text)))
+                {
                     return;
                 }
                 let pending = take_pending_save(&mut s);
@@ -1140,7 +1268,9 @@ async fn test_connection() -> PessoalLink {
         match s.provider.clone() {
             Some(p) => p,
             None => {
-                let Some(base) = provider::parse_base(&s.prefs.url()) else { return PessoalLink::BadUrl };
+                let Some(base) = provider::parse_base(&s.prefs.url()) else {
+                    return PessoalLink::BadUrl;
+                };
                 match Provider::new(Kind::Pessoal, base, None) {
                     Ok(p) => Arc::new(p),
                     Err(_) => return PessoalLink::Down,
@@ -1252,7 +1382,11 @@ fn erase_all() {
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
 fn hub_label(label: &str) -> Result<(), String> {
-    if label == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if label == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 pub(super) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
@@ -1266,7 +1400,14 @@ pub fn pessoal_settings(window: WebviewWindow) -> Result<PessoalView, String> {
 }
 
 #[tauri::command]
-pub fn pessoal_save(window: WebviewWindow, enabled: bool, auto_start: bool, bridge_path: String, port: u16, approval_port: u16) -> Result<(), String> {
+pub fn pessoal_save(
+    window: WebviewWindow,
+    enabled: bool,
+    auto_start: bool,
+    bridge_path: String,
+    port: u16,
+    approval_port: u16,
+) -> Result<(), String> {
     only_hub(&window)?;
     if bridge_path.len() > 1024 {
         return Err("too long".into());
@@ -1352,7 +1493,8 @@ mod tests {
     use std::io::{Read, Write};
 
     /// Frase sintética conhecida: não pode aparecer no arquivo em disco nem no log.
-    const SYNTHETIC: &str = "Frase sintetica de teste: a reuniao do projeto Alfa-Zeta fica para quinta";
+    const SYNTHETIC: &str =
+        "Frase sintetica de teste: a reuniao do projeto Alfa-Zeta fica para quinta";
     const KEY: [u8; 32] = [9u8; 32];
     /// "Agora" nos testes: 500 s depois das mensagens da ponte falsa (1700000500 s).
     const NOW: i64 = 1_700_001_000_000;
@@ -1363,11 +1505,19 @@ mod tests {
     const G2: &str = "120363000000000002@g.us"; // grupo ligado
 
     fn prefs() -> PessoalPrefs {
-        PessoalPrefs { groups_on: vec![G2.into()], no_read: vec![B.into()], ..PessoalPrefs::default() }
+        PessoalPrefs {
+            groups_on: vec![G2.into()],
+            no_read: vec![B.into()],
+            ..PessoalPrefs::default()
+        }
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     fn temp(name: &str) -> PathBuf {
@@ -1380,7 +1530,8 @@ mod tests {
     /// Uma ponte falsa em loopback com dados sintéticos. Anota cada requisição ("MÉTODO alvo").
     fn fake_bridge() -> (Provider, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let base =
+            provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
@@ -1389,7 +1540,10 @@ mod tests {
                 let n = conn.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
                 let mut parts = head.split_whitespace();
-                let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+                let (method, target) = (
+                    parts.next().unwrap_or("").to_string(),
+                    parts.next().unwrap_or("").to_string(),
+                );
                 log.lock().unwrap().push(format!("{method} {target}"));
                 let path = target.split('?').next().unwrap_or("");
                 let body = match path {
@@ -1418,7 +1572,13 @@ mod tests {
                     }
                     _ => r#"{"error":"not found"}"#.to_string(),
                 };
-                let status = if path.starts_with("/api/") && matches!(path, "/api/status" | "/api/chats" | "/api/messages") { "200 OK" } else { "404 Not Found" };
+                let status = if path.starts_with("/api/")
+                    && matches!(path, "/api/status" | "/api/chats" | "/api/messages")
+                {
+                    "200 OK"
+                } else {
+                    "404 Not Found"
+                };
                 let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = conn.write_all(head.as_bytes());
                 let _ = conn.write_all(body.as_bytes());
@@ -1431,12 +1591,20 @@ mod tests {
     fn the_rule_reads_individuals_and_only_the_groups_the_owner_turned_on() {
         let p = prefs();
         assert_eq!(decide(A, &p), Reason::Individual);
-        assert_eq!(decide("5500000000003:7@s.whatsapp.net", &p), Reason::Individual);
+        assert_eq!(
+            decide("5500000000003:7@s.whatsapp.net", &p),
+            Reason::Individual
+        );
         assert_eq!(decide("5500000000004@lid", &p), Reason::Individual);
         assert_eq!(decide(B, &p), Reason::NoRead);
         assert_eq!(decide(G1, &p), Reason::GroupOff);
         assert_eq!(decide(G2, &p), Reason::GroupOn);
-        for other in ["status@broadcast", "120363@newsletter", "x@call", "semservidor"] {
+        for other in [
+            "status@broadcast",
+            "120363@newsletter",
+            "x@call",
+            "semservidor",
+        ] {
             assert_eq!(decide(other, &p), Reason::NotAChat, "{other}");
         }
         // "Não ler" vale também para um grupo ligado.
@@ -1449,15 +1617,25 @@ mod tests {
 
     #[test]
     fn prefs_are_cleaned_and_the_ports_stay_apart() {
-        let odd: PessoalPrefs = serde_json::from_str(&format!(r#"{{"port":80,"approvalPort":80,"noRead":["b","a","a",""],"groupsOn":["{G2}:3"]}}"#)).unwrap();
+        let odd: PessoalPrefs = serde_json::from_str(&format!(
+            r#"{{"port":80,"approvalPort":80,"noRead":["b","a","a",""],"groupsOn":["{G2}:3"]}}"#
+        ))
+        .unwrap();
         let odd = odd.cleaned();
-        assert_eq!((odd.port, odd.approval_port), (DEFAULT_PORT, DEFAULT_APPROVAL_PORT));
+        assert_eq!(
+            (odd.port, odd.approval_port),
+            (DEFAULT_PORT, DEFAULT_APPROVAL_PORT)
+        );
         assert_eq!(odd.no_read, ["a", "b"]);
-        let same: PessoalPrefs = serde_json::from_str(r#"{"port":9000,"approvalPort":9000}"#).unwrap();
+        let same: PessoalPrefs =
+            serde_json::from_str(r#"{"port":9000,"approvalPort":9000}"#).unwrap();
         assert_ne!(same.cleaned().approval_port, 9000);
         assert_eq!(PessoalPrefs::default().url(), "http://127.0.0.1:8092");
         assert_ne!(DEFAULT_PORT, 8080, "a ponte do Orbit usa a 8080");
-        assert_ne!(DEFAULT_APPROVAL_PORT, 8081, "o Approval Gate do Orbit usa a 8081");
+        assert_ne!(
+            DEFAULT_APPROVAL_PORT, 8081,
+            "o Approval Gate do Orbit usa a 8081"
+        );
     }
 
     #[test]
@@ -1468,11 +1646,27 @@ mod tests {
         assert_eq!(env["WHATSAPP_APPROVAL_PORT"], "8093");
         assert_eq!(env["WHATSAPP_BRIDGE_HOST"], "127.0.0.1");
         assert_eq!(env["WHATSAPP_KEYCHAIN_ACCOUNT"], "lumen-pessoal");
-        for key in ["WHATSAPP_DB_PATH", "WHATSAPP_MEDIA_PATH", "WHATSAPP_BACKUP_PATH", "WHATSAPP_AUDIT_LOG_PATH", "WHATSAPP_BRIDGE_LOG", "WHATSAPP_APPROVAL_SECRET_PATH"] {
-            assert!(env[key].replace('\\', "/").starts_with("C:/dados/Ponte"), "{key} fora da pasta da instância");
+        for key in [
+            "WHATSAPP_DB_PATH",
+            "WHATSAPP_MEDIA_PATH",
+            "WHATSAPP_BACKUP_PATH",
+            "WHATSAPP_AUDIT_LOG_PATH",
+            "WHATSAPP_BRIDGE_LOG",
+            "WHATSAPP_APPROVAL_SECRET_PATH",
+        ] {
+            assert!(
+                env[key].replace('\\', "/").starts_with("C:/dados/Ponte"),
+                "{key} fora da pasta da instância"
+            );
         }
         // Vazios de propósito: o `.env` da outra instância não entra.
-        for key in ["WHATSAPP_WEBHOOK_URL", "WHATSAPP_DB_KEY", "WHATSAPP_DEVICE_SECRET_PATH", "WHATSAPP_ORBIT_URL", "WHATSAPP_ALLOWED_ORIGINS"] {
+        for key in [
+            "WHATSAPP_WEBHOOK_URL",
+            "WHATSAPP_DB_KEY",
+            "WHATSAPP_DEVICE_SECRET_PATH",
+            "WHATSAPP_ORBIT_URL",
+            "WHATSAPP_ALLOWED_ORIGINS",
+        ] {
             assert_eq!(env[key], "", "{key}");
         }
         // Nada de rede além do loopback, nada de toast, nada de whisper por enquanto.
@@ -1493,7 +1687,10 @@ mod tests {
         assert!(is_own_chat(me, Some("5500000000099:12@s.whatsapp.net")));
         assert!(!is_own_chat("5500000000001@s.whatsapp.net", Some(me)));
         assert!(!is_own_chat(me, None));
-        assert!(!is_own_chat("120363000000000001@g.us", Some("120363000000000001@g.us")), "grupo nunca é o chat próprio");
+        assert!(
+            !is_own_chat("120363000000000001@g.us", Some("120363000000000001@g.us")),
+            "grupo nunca é o chat próprio"
+        );
         // A regra comum continuaria a ler; o chat próprio é separado dela em `fetch`.
         assert!(decide(me, &p).reads());
     }
@@ -1519,9 +1716,21 @@ mod tests {
 
         // 1ª leitura.
         let mut store = Store::open(&path, KEY).unwrap();
-        let first = block_on(fetch(&provider, &p, &store.cursors(), &HashMap::new(), Some("5500000000099@s.whatsapp.net"), NOW)).unwrap();
+        let first = block_on(fetch(
+            &provider,
+            &p,
+            &store.cursors(),
+            &HashMap::new(),
+            Some("5500000000099@s.whatsapp.net"),
+            NOW,
+        ))
+        .unwrap();
         // A lista mostra todas, cada uma com o motivo.
-        let reasons: HashMap<&str, Reason> = first.rows.iter().map(|r| (r.id.as_str(), r.reason)).collect();
+        let reasons: HashMap<&str, Reason> = first
+            .rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.reason))
+            .collect();
         assert_eq!(reasons[A], Reason::Individual);
         assert_eq!(reasons[B], Reason::NoRead);
         assert_eq!(reasons[G1], Reason::GroupOff);
@@ -1532,11 +1741,26 @@ mod tests {
         assert_eq!(store.chat_ids(), [G2, A], "em ordem de id");
 
         // Só as conversas lidas foram pedidas à ponte: a individual e o grupo ligado.
-        let asked: Vec<String> = seen.lock().unwrap().iter().filter(|r| r.contains("/api/messages")).cloned().collect();
+        let asked: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains("/api/messages"))
+            .cloned()
+            .collect();
         assert_eq!(asked.len(), 2, "{asked:?}");
-        assert!(asked.iter().any(|r| r.contains("5500000000001%40s.whatsapp.net")));
-        assert!(asked.iter().any(|r| r.contains("120363000000000002%40g.us")));
-        assert!(!asked.iter().any(|r| r.contains("5500000000002") || r.contains("120363000000000001") || r.contains("broadcast")), "{asked:?}");
+        assert!(asked
+            .iter()
+            .any(|r| r.contains("5500000000001%40s.whatsapp.net")));
+        assert!(asked
+            .iter()
+            .any(|r| r.contains("120363000000000002%40g.us")));
+        assert!(
+            !asked.iter().any(|r| r.contains("5500000000002")
+                || r.contains("120363000000000001")
+                || r.contains("broadcast")),
+            "{asked:?}"
+        );
 
         // Reiniciar o Lumen mantém as conversas.
         drop(store);
@@ -1547,16 +1771,35 @@ mod tests {
 
         // Segunda leitura: o cursor evita pedir de novo o que já veio.
         let before = seen.lock().unwrap().len();
-        let second = block_on(fetch(&provider, &p, &again.cursors(), &HashMap::new(), None, NOW)).unwrap();
+        let second = block_on(fetch(
+            &provider,
+            &p,
+            &again.cursors(),
+            &HashMap::new(),
+            None,
+            NOW,
+        ))
+        .unwrap();
         assert!(second.fetched.is_empty(), "nada mudou desde o cursor");
         assert_eq!(apply(&mut again, second.fetched), 0);
         let after: Vec<String> = seen.lock().unwrap().iter().skip(before).cloned().collect();
-        assert!(after.iter().all(|r| !r.contains("/api/messages")), "{after:?}");
+        assert!(
+            after.iter().all(|r| !r.contains("/api/messages")),
+            "{after:?}"
+        );
 
         // O arquivo em disco não tem texto legível: nem a frase, nem nome, nem número.
         let bytes = std::fs::read(&path).unwrap();
         let hay = String::from_utf8_lossy(&bytes);
-        for needle in [SYNTHETIC, "Alfa-Zeta", "texto do grupo ligado", "Contato Um", "Grupo Dois", "5500000000001", "g.us"] {
+        for needle in [
+            SYNTHETIC,
+            "Alfa-Zeta",
+            "texto do grupo ligado",
+            "Contato Um",
+            "Grupo Dois",
+            "5500000000001",
+            "g.us",
+        ] {
             assert!(!hay.contains(needle), "o arquivo contém {needle:?}");
         }
         // O que ficou de fora não está nem na cópia.
@@ -1570,14 +1813,20 @@ mod tests {
 
         // Nenhuma chamada de envio: tudo o que a ponte viu foi GET, nas três rotas de leitura.
         for request in seen.lock().unwrap().iter() {
-            assert!(request.starts_with("GET /api/status") || request.starts_with("GET /api/chats") || request.starts_with("GET /api/messages"), "{request}");
+            assert!(
+                request.starts_with("GET /api/status")
+                    || request.starts_with("GET /api/chats")
+                    || request.starts_with("GET /api/messages"),
+                "{request}"
+            );
         }
     }
 
     /// Uma ponte falsa em loopback que só fala `/api/status` e `/api/auth/qr`, com as respostas dadas.
     fn qr_bridge(status: &'static str, qr: &'static str) -> Provider {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let base =
+            provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         std::thread::spawn(move || {
             for mut conn in listener.incoming().flatten() {
                 let mut buf = [0u8; 4096];
@@ -1604,25 +1853,51 @@ mod tests {
     fn the_pairing_qr_is_an_svg_only_with_a_bridge_waiting_for_a_phone() {
         // Sem aparelho: o texto do código vira SVG, e só o SVG e a hora de expirar saem daqui.
         let qr = block_on(read_qr(&qr_bridge(NO_DEVICE, QR))).expect("um QR");
-        assert!(qr.svg.starts_with("<svg") || qr.svg.starts_with("<?xml"), "{}", &qr.svg[..40.min(qr.svg.len())]);
-        assert!(!qr.svg.contains("SINTETICO"), "o texto do código não pode ir junto");
+        assert!(
+            qr.svg.starts_with("<svg") || qr.svg.starts_with("<?xml"),
+            "{}",
+            &qr.svg[..40.min(qr.svg.len())]
+        );
+        assert!(
+            !qr.svg.contains("SINTETICO"),
+            "o texto do código não pode ir junto"
+        );
         assert_eq!(qr.expires_at, Some(1_700_000_060_000));
         // Já vinculado: nada, mesmo que a ponte ainda devolva um código.
-        assert!(block_on(read_qr(&qr_bridge(r#"{"connected":true,"authenticated":true}"#, QR))).is_none());
+        assert!(block_on(read_qr(&qr_bridge(
+            r#"{"connected":true,"authenticated":true}"#,
+            QR
+        )))
+        .is_none());
         // Sem código a mostrar, ou com a ponte dizendo que já vinculou: nada.
         assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"waiting"}"#))).is_none());
-        assert!(block_on(read_qr(&qr_bridge(NO_DEVICE, r#"{"state":"authenticated","qr_code":"x"}"#))).is_none());
+        assert!(block_on(read_qr(&qr_bridge(
+            NO_DEVICE,
+            r#"{"state":"authenticated","qr_code":"x"}"#
+        )))
+        .is_none());
         // Sem ponte (porta fechada): nada.
         let port = provider::CLOSED_PORT;
-        let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
+        let down = Provider::new(
+            Kind::Pessoal,
+            provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(),
+            None,
+        )
+        .unwrap();
         assert!(block_on(read_qr(&down)).is_none());
     }
 
     #[test]
     fn the_qr_expiry_reads_seconds_or_a_timestamp_and_the_command_is_for_the_hub_only() {
         let q = |s: &str| super::super::gateway::orbit::qr(s.as_bytes());
-        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T17:22:10Z"}"#), Some(("a".into(), Some(1_796_491_330_000))));
-        assert_eq!(q(r#"{"qr_code":"a","expires_at":"2026-12-05T14:22:10-03:00"}"#), Some(("a".into(), Some(1_796_491_330_000))));
+        assert_eq!(
+            q(r#"{"qr_code":"a","expires_at":"2026-12-05T17:22:10Z"}"#),
+            Some(("a".into(), Some(1_796_491_330_000)))
+        );
+        assert_eq!(
+            q(r#"{"qr_code":"a","expires_at":"2026-12-05T14:22:10-03:00"}"#),
+            Some(("a".into(), Some(1_796_491_330_000)))
+        );
         assert_eq!(q(r#"{"qr_code":"a"}"#), Some(("a".into(), None)));
         assert_eq!(q(r#"{"qr_code":""}"#), None);
         assert_eq!(hub_label(crate::HUB_LABEL), Ok(()));
@@ -1634,26 +1909,53 @@ mod tests {
     #[test]
     fn nothing_can_be_sent_through_the_personal_provider() {
         let (provider, seen) = fake_bridge();
-        assert!(matches!(block_on(provider.send("oi", A)), Err(WaError::Refused(_))));
+        assert!(matches!(
+            block_on(provider.send("oi", A)),
+            Err(WaError::Refused(_))
+        ));
         assert_eq!(block_on(provider.mark_read(A, Some("M1"))), Ok(()));
-        assert_eq!(block_on(provider.register_webhook("http://127.0.0.1:1/x", "s")), Ok(()));
+        assert_eq!(
+            block_on(provider.register_webhook("http://127.0.0.1:1/x", "s")),
+            Ok(())
+        );
         assert!(block_on(provider.qr()).unwrap().is_none());
-        assert!(seen.lock().unwrap().is_empty(), "nenhuma dessas chamadas chega à ponte: {:?}", seen.lock().unwrap());
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "nenhuma dessas chamadas chega à ponte: {:?}",
+            seen.lock().unwrap()
+        );
     }
 
     #[test]
     fn the_state_of_the_bridge_is_the_real_one() {
         // Fora do ar: nada ouve na porta.
         let port = provider::CLOSED_PORT;
-        let down = Provider::new(Kind::Pessoal, provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
-        assert_eq!(link_of_error(&block_on(down.status()).unwrap_err()), PessoalLink::Down);
+        let down = Provider::new(
+            Kind::Pessoal,
+            provider::parse_base(&format!("http://127.0.0.1:{port}")).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            link_of_error(&block_on(down.status()).unwrap_err()),
+            PessoalLink::Down
+        );
         // Sem aparelho vinculado: a ponte responde, authenticated=false.
         assert_eq!(link_of_error(&WaError::NotLoggedIn), PessoalLink::NoDevice);
-        let s = super::super::gateway::orbit::status(br#"{"connected":false,"authenticated":false}"#).unwrap();
+        let s =
+            super::super::gateway::orbit::status(br#"{"connected":false,"authenticated":false}"#)
+                .unwrap();
         assert_eq!(s.link, Link::NeedsQr);
-        let s = super::super::gateway::orbit::status(br#"{"connected":false,"authenticated":true}"#).unwrap();
+        let s =
+            super::super::gateway::orbit::status(br#"{"connected":false,"authenticated":true}"#)
+                .unwrap();
         assert_eq!(s.link, Link::Connecting);
-        assert_eq!(link_of_error(&WaError::Refused("query failed".into())), PessoalLink::Failed { detail: "query failed".into() });
+        assert_eq!(
+            link_of_error(&WaError::Refused("query failed".into())),
+            PessoalLink::Failed {
+                detail: "query failed".into()
+            }
+        );
     }
 
     #[test]
@@ -1680,13 +1982,25 @@ mod tests {
     fn the_window_keeps_the_last_48_hours_and_50_messages_and_counts_the_rest() {
         let now = 1_700_000_000_000;
         // 70 mensagens nas últimas 40 h, 30 de 3 dias atrás: entram as 50 mais novas, 50 ficam de fora.
-        let mut all: Vec<Message> = (0..70).map(|i| at(i, now - 40 * HOUR + i as i64 * 1000)).collect();
+        let mut all: Vec<Message> = (0..70)
+            .map(|i| at(i, now - 40 * HOUR + i as i64 * 1000))
+            .collect();
         all.extend((100..130).map(|i| at(i, now - 72 * HOUR + i as i64)));
         let w = window(all, now, 0, ASK);
         assert_eq!(w.kept.len(), 50);
-        assert_eq!(w.kept.first().unwrap().id, "W20", "as 50 mais novas da janela, em ordem");
+        assert_eq!(
+            w.kept.first().unwrap().id,
+            "W20",
+            "as 50 mais novas da janela, em ordem"
+        );
         assert_eq!(w.kept.last().unwrap().id, "W69");
-        assert_eq!(w.more, More { count: 50, unknown: false });
+        assert_eq!(
+            w.more,
+            More {
+                count: 50,
+                unknown: false
+            }
+        );
         assert_eq!(w.more.label(), "e mais 50 mensagens");
 
         // Nada de fora: sem marcador.
@@ -1694,9 +2008,16 @@ mod tests {
         assert_eq!(window(few, now, 0, ASK).more, More::default());
 
         // O limite é de 48 h cravadas: dentro entra, um milissegundo antes não.
-        let edge = vec![at(1, now - WINDOW_MS - 1), at(2, now - WINDOW_MS), at(3, now)];
+        let edge = vec![
+            at(1, now - WINDOW_MS - 1),
+            at(2, now - WINDOW_MS),
+            at(3, now),
+        ];
         let w = window(edge, now, 0, ASK);
-        assert_eq!(w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["W2", "W3"]);
+        assert_eq!(
+            w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["W2", "W3"]
+        );
         assert_eq!(w.more.count, 1);
 
         // Só mensagens velhas: nenhuma entra e todas contam.
@@ -1709,8 +2030,14 @@ mod tests {
         let cursor = now - 60 * HOUR;
         let back: Vec<Message> = vec![at(1, cursor), at(2, cursor + HOUR), at(3, now - HOUR)];
         let w = window(back, now, cursor, ASK);
-        assert_eq!(w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["W3"]);
-        assert_eq!(w.more.count, 1, "só a W2 é nova e ficou de fora; a W1 é a que já estava na cópia");
+        assert_eq!(
+            w.kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["W3"]
+        );
+        assert_eq!(
+            w.more.count, 1,
+            "só a W2 é nova e ficou de fora; a W1 é a que já estava na cópia"
+        );
 
         // O pedido veio cheio: a ponte pode ter mais, e a contagem perde o número.
         let full: Vec<Message> = (0..ASK).map(|i| at(i, now - HOUR + i as i64)).collect();
@@ -1726,16 +2053,48 @@ mod tests {
         let p = prefs();
         // As mensagens da ponte falsa são de 1700000500 s. 10 h depois: dentro da janela.
         let soon = 1_700_000_500_000 + 10 * HOUR;
-        let first = block_on(fetch(&provider, &p, &HashMap::new(), &HashMap::new(), None, soon)).unwrap();
-        assert_eq!(first.fetched.iter().map(|f| f.messages.len()).sum::<usize>(), 2);
-        assert!(first.fetched.iter().all(|f| f.more.is_none() && f.newest_ms == 1_700_000_500_000));
+        let first = block_on(fetch(
+            &provider,
+            &p,
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            soon,
+        ))
+        .unwrap();
+        assert_eq!(
+            first
+                .fetched
+                .iter()
+                .map(|f| f.messages.len())
+                .sum::<usize>(),
+            2
+        );
+        assert!(first
+            .fetched
+            .iter()
+            .all(|f| f.more.is_none() && f.newest_ms == 1_700_000_500_000));
         // 3 dias depois (o PC ficou desligado): nada entra, tudo conta como "de fora", o cursor anda.
         let later = 1_700_000_500_000 + 72 * HOUR;
-        let back = block_on(fetch(&provider, &p, &HashMap::new(), &HashMap::new(), None, later)).unwrap();
-        assert!(back.fetched.iter().all(|f| f.messages.is_empty() && f.more.count == 1 && f.newest_ms == 1_700_000_500_000));
+        let back = block_on(fetch(
+            &provider,
+            &p,
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            later,
+        ))
+        .unwrap();
+        assert!(back.fetched.iter().all(|f| f.messages.is_empty()
+            && f.more.count == 1
+            && f.newest_ms == 1_700_000_500_000));
         let mut store = Store::open(&temp("janela"), KEY).unwrap();
         assert_eq!(apply(&mut store, back.fetched), 0);
-        assert_eq!(store.cursor(A), 1_700_000_500_000, "a próxima leitura não pede a conversa de novo");
+        assert_eq!(
+            store.cursor(A),
+            1_700_000_500_000,
+            "a próxima leitura não pede a conversa de novo"
+        );
         assert_eq!(store.chat(A).unwrap().more.label(), "e mais 1 mensagem");
         assert!(store.chat(A).unwrap().messages.is_empty());
     }
@@ -1745,7 +2104,8 @@ mod tests {
     /// Uma ponte em loopback com uma conversa de áudios (dados sintéticos). Anota "MÉTODO alvo corpo".
     fn voice_bridge() -> (Provider, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let base =
+            provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
@@ -1754,27 +2114,57 @@ mod tests {
                 let n = conn.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
                 let mut parts = head.split_whitespace();
-                let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+                let (method, target) = (
+                    parts.next().unwrap_or("").to_string(),
+                    parts.next().unwrap_or("").to_string(),
+                );
                 let request_body = head.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
-                log.lock().unwrap().push(format!("{method} {target} {request_body}"));
+                log.lock()
+                    .unwrap()
+                    .push(format!("{method} {target} {request_body}"));
                 let path = target.split('?').next().unwrap_or("");
                 let mut wav = None;
                 let (status, body) = match (method.as_str(), path) {
-                    ("GET", "/api/chats") => ("200 OK", format!(r#"{{"chats":[{{"jid":"{A}","name":"Contato Um","last_message_time":1700000500}}]}}"#)),
+                    ("GET", "/api/chats") => (
+                        "200 OK",
+                        format!(
+                            r#"{{"chats":[{{"jid":"{A}","name":"Contato Um","last_message_time":1700000500}}]}}"#
+                        ),
+                    ),
                     ("GET", "/api/messages") => {
                         let msg = |id: &str, kind: &str, text: &str, extra: &str| {
-                            format!(r#"{{"id":"{id}","chat_jid":"{A}","sender_jid":"{A}","timestamp":1700000500,"type":"{kind}","content_text":"{text}","is_from_me":false{extra}}}"#)
+                            format!(
+                                r#"{{"id":"{id}","chat_jid":"{A}","sender_jid":"{A}","timestamp":1700000500,"type":"{kind}","content_text":"{text}","is_from_me":false{extra}}}"#
+                            )
                         };
                         let list = [
-                            msg("V1", "voice", "", r#","attachment":{"duration_seconds":12,"downloadable":true}"#),
-                            msg("V2", "voice", "", r#","attachment":{"duration_seconds":400,"downloadable":true}"#),
-                            msg("V3", "audio", "", r#","attachment":{"duration_seconds":8,"downloadable":false}"#),
+                            msg(
+                                "V1",
+                                "voice",
+                                "",
+                                r#","attachment":{"duration_seconds":12,"downloadable":true}"#,
+                            ),
+                            msg(
+                                "V2",
+                                "voice",
+                                "",
+                                r#","attachment":{"duration_seconds":400,"downloadable":true}"#,
+                            ),
+                            msg(
+                                "V3",
+                                "audio",
+                                "",
+                                r#","attachment":{"duration_seconds":8,"downloadable":false}"#,
+                            ),
                             msg("I1", "image", "", r#","attachment":{"filename":"x.jpg"}"#),
                             msg("T1", "text", "so texto", ""),
                         ];
                         ("200 OK", format!(r#"{{"messages":[{}]}}"#, list.join(",")))
                     }
-                    ("POST", "/api/media/content") if request_body.contains("\"V3\"") => ("404 Not Found", r#"{"error":"media key not available for message V3"}"#.to_string()),
+                    ("POST", "/api/media/content") if request_body.contains("\"V3\"") => (
+                        "404 Not Found",
+                        r#"{"error":"media key not available for message V3"}"#.to_string(),
+                    ),
                     ("POST", "/api/media/content") => {
                         wav = Some(voz::tests::tone_wav(16_000, 1, 1.0));
                         ("200 OK", String::new())
@@ -1796,20 +2186,52 @@ mod tests {
         let path = temp("audios");
         let tmp = path.parent().unwrap().join("voz-tmp");
         let mut store = Store::open(&path, KEY).unwrap();
-        let first = block_on(fetch(&provider, &prefs(), &HashMap::new(), &HashMap::new(), None, NOW)).unwrap();
-        let jobs: Vec<voz::Job> = first.fetched.iter().flat_map(|f| voz::jobs_from(&f.messages)).collect();
+        let first = block_on(fetch(
+            &provider,
+            &prefs(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            NOW,
+        ))
+        .unwrap();
+        let jobs: Vec<voz::Job> = first
+            .fetched
+            .iter()
+            .flat_map(|f| voz::jobs_from(&f.messages))
+            .collect();
         // Só os áudios viram trabalho; a duração vem da ponte.
-        assert_eq!(jobs.iter().map(|j| (j.id.as_str(), j.seconds)).collect::<Vec<_>>(), [("V1", Some(12)), ("V2", Some(400)), ("V3", Some(8))]);
+        assert_eq!(
+            jobs.iter()
+                .map(|j| (j.id.as_str(), j.seconds))
+                .collect::<Vec<_>>(),
+            [("V1", Some(12)), ("V2", Some(400)), ("V3", Some(8))]
+        );
         apply(&mut store, first.fetched);
-        let texts: Vec<String> = store.chat(A).unwrap().messages.iter().map(|m| m.text.clone()).collect();
-        assert_eq!(texts, ["[áudio]", "[áudio]", "[áudio]", "[imagem]", "so texto"]);
+        let texts: Vec<String> = store
+            .chat(A)
+            .unwrap()
+            .messages
+            .iter()
+            .map(|m| m.text.clone())
+            .collect();
+        assert_eq!(
+            texts,
+            ["[áudio]", "[áudio]", "[áudio]", "[imagem]", "so texto"]
+        );
 
         // A fila: o curto de 12 s e o de 8 s antes do de 400 s.
         let mut queue = voz::Queue::default();
         for job in jobs {
             assert!(queue.push(job));
         }
-        let env = voz::Env { tmp_dir: tmp.clone(), ffmpeg: "ffmpeg-que-nao-existe-aqui".into(), transcribe: Arc::new(|samples: &[f32]| Some(format!("fala de {} amostras", samples.len()))) };
+        let env = voz::Env {
+            tmp_dir: tmp.clone(),
+            ffmpeg: "ffmpeg-que-nao-existe-aqui".into(),
+            transcribe: Arc::new(|samples: &[f32]| {
+                Some(format!("fala de {} amostras", samples.len()))
+            }),
+        };
         let mut order = vec![];
         let mut codes = vec![];
         while let Some(job) = queue.pop() {
@@ -1822,8 +2244,23 @@ mod tests {
         assert_eq!(order, ["V1", "V3", "V2"]);
         // V3 a ponte não tem mais: fica "[áudio]" e o motivo é só um código.
         assert_eq!(codes, [("V3".to_string(), voz::Code::NotAvailable)]);
-        let texts: Vec<String> = store.chat(A).unwrap().messages.iter().map(|m| m.text.clone()).collect();
-        assert_eq!(texts, ["[áudio] fala de 16000 amostras", "[áudio] fala de 16000 amostras", "[áudio]", "[imagem]", "so texto"]);
+        let texts: Vec<String> = store
+            .chat(A)
+            .unwrap()
+            .messages
+            .iter()
+            .map(|m| m.text.clone())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "[áudio] fala de 16000 amostras",
+                "[áudio] fala de 16000 amostras",
+                "[áudio]",
+                "[imagem]",
+                "so texto"
+            ]
+        );
         assert!(!tmp.exists(), "um WAV nunca toca o disco");
 
         // A transcrição vai para a cópia cifrada: nem ela nem a conversa estão legíveis no arquivo.
@@ -1832,9 +2269,20 @@ mod tests {
         assert!(!hay.contains("fala de") && !hay.contains("so texto"));
 
         // Uma nova leitura da mesma mensagem não desfaz a transcrição.
-        let again = block_on(fetch(&provider, &prefs(), &HashMap::new(), &HashMap::new(), None, NOW)).unwrap();
+        let again = block_on(fetch(
+            &provider,
+            &prefs(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            NOW,
+        ))
+        .unwrap();
         apply(&mut store, again.fetched);
-        assert_eq!(store.chat(A).unwrap().messages[0].text, "[áudio] fala de 16000 amostras");
+        assert_eq!(
+            store.chat(A).unwrap().messages[0].text,
+            "[áudio] fala de 16000 amostras"
+        );
 
         // Só leitura: a ponte viu GET e os POST da rota de mídia (V1, V3 que ela recusou, e V2);
         // nenhum outro método e nenhuma outra rota.
@@ -1843,19 +2291,37 @@ mod tests {
         assert_eq!(posts.len(), 3, "{posts:?}");
         for post in &posts {
             assert!(post.starts_with("POST /api/media/content "), "{post}");
-            assert!(post.contains("chat_jid") && post.contains("message_id") && post.contains("max_bytes"));
+            assert!(
+                post.contains("chat_jid")
+                    && post.contains("message_id")
+                    && post.contains("max_bytes")
+            );
         }
         for get in log.iter().filter(|r| r.starts_with("GET ")) {
-            assert!(get.starts_with("GET /api/chats") || get.starts_with("GET /api/messages"), "{get}");
+            assert!(
+                get.starts_with("GET /api/chats") || get.starts_with("GET /api/messages"),
+                "{get}"
+            );
         }
     }
 
     #[test]
     fn an_audio_longer_than_the_ceiling_is_never_downloaded() {
         let (provider, seen) = voice_bridge();
-        let env = voz::Env { tmp_dir: temp("longo").parent().unwrap().join("voz-tmp"), ffmpeg: "x".into(), transcribe: Arc::new(|_| Some("x".into())) };
-        let job = voz::Job { chat: A.into(), id: "V9".into(), seconds: Some(voz::MAX_SECS + 1) };
-        assert_eq!(block_on(voz::process(&provider, &job, &env)), Err(voz::Code::TooLong));
+        let env = voz::Env {
+            tmp_dir: temp("longo").parent().unwrap().join("voz-tmp"),
+            ffmpeg: "x".into(),
+            transcribe: Arc::new(|_| Some("x".into())),
+        };
+        let job = voz::Job {
+            chat: A.into(),
+            id: "V9".into(),
+            seconds: Some(voz::MAX_SECS + 1),
+        };
+        assert_eq!(
+            block_on(voz::process(&provider, &job, &env)),
+            Err(voz::Code::TooLong)
+        );
         assert!(seen.lock().unwrap().is_empty(), "nem chegou à ponte");
     }
 
@@ -1879,7 +2345,10 @@ mod tests {
         for secret in ["5500000000001", "whatsapp.net", SYNTHETIC, "Contato"] {
             assert!(!line.contains(secret), "{line}");
         }
-        assert_eq!(audit_line("ponte-iniciada", None, 0), "pessoal: ponte-iniciada n=0");
+        assert_eq!(
+            audit_line("ponte-iniciada", None, 0),
+            "pessoal: ponte-iniciada n=0"
+        );
     }
 
     /// Só `audit` escreve no log neste módulo e o armazenamento não escreve em lugar nenhum: quem
@@ -1888,11 +2357,24 @@ mod tests {
     fn only_audit_writes_to_the_log() {
         let code = |src: &'static str| src.split("#[cfg(test)]").next().unwrap().to_string();
         let pessoal = code(include_str!("pessoal.rs"));
-        assert_eq!(pessoal.matches("log::line(").count(), 1, "pessoal.rs deve ter um único ponto de log: o audit");
+        assert_eq!(
+            pessoal.matches("log::line(").count(),
+            1,
+            "pessoal.rs deve ter um único ponto de log: o audit"
+        );
         assert!(pessoal.contains("crate::log::line(audit_line("));
         assert_eq!(code(include_str!("store.rs")).matches("log::").count(), 0);
         assert_eq!(code(include_str!("voz.rs")).matches("log::").count(), 0);
-        for forbidden in ["println!", "eprintln!", "dbg!", "tracing::", "log::info", "log::warn", "log::error", "log::debug"] {
+        for forbidden in [
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "tracing::",
+            "log::info",
+            "log::warn",
+            "log::error",
+            "log::debug",
+        ] {
             assert!(!pessoal.contains(forbidden), "{forbidden}");
         }
     }

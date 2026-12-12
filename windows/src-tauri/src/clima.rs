@@ -47,7 +47,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { city: None, unit: "c".into() }
+        Config {
+            city: None,
+            unit: "c".into(),
+        }
     }
 }
 
@@ -102,7 +105,10 @@ pub fn rain_in_minutes(now_min: i64, slots: &[(i64, f64)], width: i64) -> Option
 /// Código do tempo (WMO) em texto e ícone.
 pub fn describe(code: i64, is_day: bool) -> (&'static str, &'static str) {
     match code {
-        0 => (if is_day { "Céu limpo" } else { "Noite limpa" }, if is_day { "sol" } else { "lua" }),
+        0 => (
+            if is_day { "Céu limpo" } else { "Noite limpa" },
+            if is_day { "sol" } else { "lua" },
+        ),
         1 | 2 => ("Parcialmente nublado", "parcial"),
         3 => ("Nublado", "nublado"),
         45 | 48 => ("Neblina", "neblina"),
@@ -133,7 +139,12 @@ pub fn parse_cities(body: &Value) -> Vec<City> {
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    Some(City { name: name.to_string(), region, latitude: lat, longitude: lon })
+                    Some(City {
+                        name: name.to_string(),
+                        region,
+                        latitude: lat,
+                        longitude: lon,
+                    })
                 })
                 .take(8)
                 .collect()
@@ -142,7 +153,10 @@ pub fn parse_cities(body: &Value) -> Vec<City> {
 }
 
 fn valid_coords(lat: f64, lon: f64) -> bool {
-    lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
+    lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
 }
 
 /// A resposta da previsão.
@@ -156,12 +170,20 @@ pub fn parse_forecast(city: &City, unit: &str, body: &Value, now_ms: i64) -> Opt
         let times = body[key]["time"].as_array();
         let values = body[key][value].as_array();
         match (times, values) {
-            (Some(t), Some(v)) => t.iter().zip(v).filter_map(|(t, v)| Some((local_minutes(t.as_str()?)?, v.as_f64()?))).collect(),
+            (Some(t), Some(v)) => t
+                .iter()
+                .zip(v)
+                .filter_map(|(t, v)| Some((local_minutes(t.as_str()?)?, v.as_f64()?)))
+                .collect(),
             _ => Vec::new(),
         }
     };
     let quarter = slots("minutely_15", "precipitation");
-    let rain_min = if quarter.is_empty() { rain_in_minutes(now_min, &slots("hourly", "precipitation"), 60) } else { rain_in_minutes(now_min, &quarter, 15) };
+    let rain_min = if quarter.is_empty() {
+        rain_in_minutes(now_min, &slots("hourly", "precipitation"), 60)
+    } else {
+        rain_in_minutes(now_min, &quarter, 15)
+    };
     let (label, icon) = describe(code, is_day);
     Some(Weather {
         city: city.name.clone(),
@@ -186,7 +208,11 @@ fn forecast_url(city: &City, unit: &str) -> String {
 
 fn search_url(query: &str) -> Option<String> {
     let mut url = reqwest::Url::parse("https://geocoding-api.open-meteo.com/v1/search").ok()?;
-    url.query_pairs_mut().append_pair("name", query).append_pair("count", "8").append_pair("language", "pt").append_pair("format", "json");
+    url.query_pairs_mut()
+        .append_pair("name", query)
+        .append_pair("count", "8")
+        .append_pair("language", "pt")
+        .append_pair("format", "json");
     Some(url.to_string())
 }
 
@@ -197,7 +223,10 @@ fn config_path() -> std::path::PathBuf {
 }
 
 fn load() -> Config {
-    std::fs::read_to_string(config_path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    std::fs::read_to_string(config_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 fn save(config: &Config) -> Result<(), String> {
@@ -205,9 +234,12 @@ fn save(config: &Config) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|_| "Não foi possível salvar o clima.".to_string())?;
     }
-    let text = serde_json::to_string_pretty(config).map_err(|_| "Não foi possível salvar o clima.".to_string())?;
+    let text = serde_json::to_string_pretty(config)
+        .map_err(|_| "Não foi possível salvar o clima.".to_string())?;
     let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, text).and_then(|_| std::fs::rename(&temp, &path)).map_err(|_| "Não foi possível salvar o clima.".to_string())
+    std::fs::write(&temp, text)
+        .and_then(|_| std::fs::rename(&temp, &path))
+        .map_err(|_| "Não foi possível salvar o clima.".to_string())
 }
 
 static CACHE: LazyLock<Mutex<Option<Weather>>> = LazyLock::new(|| Mutex::new(None));
@@ -223,12 +255,20 @@ async fn fetch_json(url: &str) -> Result<Value, String> {
         .user_agent("Lumen")
         .build()
         .map_err(|_| "Sem conexão.".to_string())?;
-    let mut response = http.get(url).send().await.map_err(|_| "Sem conexão com o Open-Meteo.".to_string())?;
+    let mut response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "Sem conexão com o Open-Meteo.".to_string())?;
     if !response.status().is_success() {
         return Err("O Open-Meteo não respondeu agora.".into());
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "Sem conexão com o Open-Meteo.".to_string())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Sem conexão com o Open-Meteo.".to_string())?
+    {
         if body.len() + chunk.len() > MAX_BODY {
             return Err("Resposta grande demais.".into());
         }
@@ -266,9 +306,17 @@ pub async fn clima_buscar(window: WebviewWindow, query: String) -> Result<Vec<Ci
 
 /// O clique numa cidade da lista: liga o clima.
 #[tauri::command]
-pub fn clima_escolher(window: WebviewWindow, city: City, unit: Option<String>) -> Result<Config, String> {
+pub fn clima_escolher(
+    window: WebviewWindow,
+    city: City,
+    unit: Option<String>,
+) -> Result<Config, String> {
     only_ours(&window)?;
-    if !valid_coords(city.latitude, city.longitude) || city.name.trim().is_empty() || city.name.len() > 120 || city.region.len() > 160 {
+    if !valid_coords(city.latitude, city.longitude)
+        || city.name.trim().is_empty()
+        || city.name.len() > 120
+        || city.region.len() > 160
+    {
         return Err("Cidade inválida.".into());
     }
     let mut config = load();
@@ -307,19 +355,31 @@ pub fn clima_desligar(window: WebviewWindow) -> Result<Config, String> {
 pub async fn clima_ler(window: WebviewWindow) -> Result<Option<Weather>, String> {
     only_ours(&window)?;
     let config = load();
-    let Some(city) = config.city.clone() else { return Ok(None) };
+    let Some(city) = config.city.clone() else {
+        return Ok(None);
+    };
     let now = now_utc_ms();
-    if let Some(hit) = cache().as_ref().filter(|w| w.city == city.name && w.unit == config.unit && now - w.fetched_ms < CACHE_MS) {
+    if let Some(hit) = cache()
+        .as_ref()
+        .filter(|w| w.city == city.name && w.unit == config.unit && now - w.fetched_ms < CACHE_MS)
+    {
         return Ok(Some(hit.clone()));
     }
     let body = fetch_json(&forecast_url(&city, &config.unit)).await;
-    match body.ok().and_then(|b| parse_forecast(&city, &config.unit, &b, now)) {
+    match body
+        .ok()
+        .and_then(|b| parse_forecast(&city, &config.unit, &b, now))
+    {
         Some(weather) => {
             *cache() = Some(weather.clone());
             Ok(Some(weather))
         }
         // Sem rede: a última leitura da mesma cidade ainda serve, senão o erro aparece.
-        None => cache().clone().filter(|w| w.city == city.name && w.unit == config.unit).map(Some).ok_or_else(|| "Sem previsão agora.".into()),
+        None => cache()
+            .clone()
+            .filter(|w| w.city == city.name && w.unit == config.unit)
+            .map(Some)
+            .ok_or_else(|| "Sem previsão agora.".into()),
     }
 }
 
@@ -329,14 +389,22 @@ mod tests {
     use serde_json::json;
 
     fn city() -> City {
-        City { name: "Cidade Sintética".into(), region: "Região, País".into(), latitude: -10.0, longitude: -50.0 }
+        City {
+            name: "Cidade Sintética".into(),
+            region: "Região, País".into(),
+            latitude: -10.0,
+            longitude: -50.0,
+        }
     }
 
     #[test]
     fn local_minutes_orders_times_of_one_answer() {
         let a = local_minutes("2026-12-08T14:15").unwrap();
         assert_eq!(local_minutes("2026-12-08T14:45").unwrap() - a, 30);
-        assert_eq!(local_minutes("2026-12-09T00:00").unwrap() - local_minutes("2026-12-08T23:45").unwrap(), 15);
+        assert_eq!(
+            local_minutes("2026-12-09T00:00").unwrap() - local_minutes("2026-12-08T23:45").unwrap(),
+            15
+        );
         assert!(local_minutes("amanhã").is_none() && local_minutes("2026-13-01T10:00").is_none());
     }
 
@@ -344,19 +412,34 @@ mod tests {
     fn rain_hint_picks_the_first_wet_slot_inside_the_hour() {
         let now = local_minutes("2026-12-08T14:10").unwrap();
         let slot = |t: &str, mm: f64| (local_minutes(t).unwrap(), mm);
-        let dry = [slot("2026-12-08T14:00", 0.0), slot("2026-12-08T14:15", 0.0), slot("2026-12-08T14:30", 0.0)];
+        let dry = [
+            slot("2026-12-08T14:00", 0.0),
+            slot("2026-12-08T14:15", 0.0),
+            slot("2026-12-08T14:30", 0.0),
+        ];
         assert_eq!(rain_in_minutes(now, &dry, 15), None);
-        let coming = [slot("2026-12-08T14:00", 0.0), slot("2026-12-08T14:15", 0.0), slot("2026-12-08T14:30", 0.4), slot("2026-12-08T14:45", 1.0)];
+        let coming = [
+            slot("2026-12-08T14:00", 0.0),
+            slot("2026-12-08T14:15", 0.0),
+            slot("2026-12-08T14:30", 0.4),
+            slot("2026-12-08T14:45", 1.0),
+        ];
         assert_eq!(rain_in_minutes(now, &coming, 15), Some(20));
         // O intervalo em curso com chuva: chovendo agora.
         let raining = [slot("2026-12-08T14:00", 0.3)];
         assert_eq!(rain_in_minutes(now, &raining, 15), Some(0));
         let raining_now = [slot("2026-12-08T14:00", 0.3), slot("2026-12-08T14:15", 0.0)];
-        assert_eq!(rain_in_minutes(local_minutes("2026-12-08T14:05").unwrap(), &raining_now, 15), Some(0));
+        assert_eq!(
+            rain_in_minutes(local_minutes("2026-12-08T14:05").unwrap(), &raining_now, 15),
+            Some(0)
+        );
         // Chuva depois da janela de 60 min não vira dica.
         let late = [slot("2026-12-08T15:30", 2.0)];
         assert_eq!(rain_in_minutes(now, &late, 15), None);
-        assert_eq!(rain_in_minutes(now, &[slot("2026-12-08T15:00", 2.0)], 60), Some(50));
+        assert_eq!(
+            rain_in_minutes(now, &[slot("2026-12-08T15:00", 2.0)], 60),
+            Some(50)
+        );
     }
 
     #[test]
@@ -397,15 +480,22 @@ mod tests {
             "current":{"time":"2026-12-08T14:10","temperature_2m":20.0,"weather_code":0,"is_day":1},
             "hourly":{"time":["2026-12-08T14:00","2026-12-08T15:00"],"precipitation":[0.0,1.2]}
         });
-        assert_eq!(parse_forecast(&city(), "c", &hourly, 0).unwrap().rain_at_ms, Some(50 * 60_000));
+        assert_eq!(
+            parse_forecast(&city(), "c", &hourly, 0).unwrap().rain_at_ms,
+            Some(50 * 60_000)
+        );
         assert!(parse_forecast(&city(), "c", &json!({"current":{}}), 0).is_none());
     }
 
     #[test]
     fn urls_carry_only_the_chosen_place_and_unit() {
         let url = forecast_url(&city(), "f");
-        assert!(url.starts_with("https://api.open-meteo.com/v1/forecast?latitude=-10.0000&longitude=-50.0000"));
+        assert!(url.starts_with(
+            "https://api.open-meteo.com/v1/forecast?latitude=-10.0000&longitude=-50.0000"
+        ));
         assert!(url.contains("temperature_unit=fahrenheit"));
-        assert!(search_url("São Paulo").unwrap().starts_with("https://geocoding-api.open-meteo.com/v1/search?name="));
+        assert!(search_url("São Paulo")
+            .unwrap()
+            .starts_with("https://geocoding-api.open-meteo.com/v1/search?name="));
     }
 }

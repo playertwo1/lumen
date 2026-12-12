@@ -48,13 +48,17 @@ impl AgyRules {
     /// Adds the `command(...)` entries of a grants object: `{"allow": [...], "deny": [...]}`.
     /// Other rule kinds (read_file, mcp, read_url…) do not apply to shell commands.
     pub fn add_grants(&mut self, grants: &Value) {
-        self.allow.extend(command_rules(&string_list(grants.get("allow"))));
-        self.deny.extend(command_rules(&string_list(grants.get("deny"))));
+        self.allow
+            .extend(command_rules(&string_list(grants.get("allow"))));
+        self.deny
+            .extend(command_rules(&string_list(grants.get("deny"))));
     }
 
     /// What Antigravity's rules say about `command`.
     pub fn verdict(&self, command: &str) -> Verdict {
-        let Some(parsed) = parse(command) else { return Verdict::Unknown };
+        let Some(parsed) = parse(command) else {
+            return Verdict::Unknown;
+        };
         if parsed.segments.is_empty() {
             return Verdict::Unknown;
         }
@@ -65,7 +69,10 @@ impl AgyRules {
             return Verdict::Denied;
         }
         // A chained command saved as one rule ("git fetch && git rebase") matches exactly.
-        if allow_rules.iter().any(|r| r.segments.len() > 1 && r.segments == parsed.segments) {
+        if allow_rules
+            .iter()
+            .any(|r| r.segments.len() > 1 && r.segments == parsed.segments)
+        {
             return Verdict::Allowed;
         }
         // A command run inside $(…) or backticks is hidden from the rules below.
@@ -77,9 +84,15 @@ impl AgyRules {
             };
         }
         let every_part_allowed = parsed.segments.iter().all(|segment| {
-            allow_rules.iter().any(|r| r.segments.len() == 1 && has_prefix(segment, &r.segments[0]))
+            allow_rules
+                .iter()
+                .any(|r| r.segments.len() == 1 && has_prefix(segment, &r.segments[0]))
         });
-        if every_part_allowed { Verdict::Allowed } else { Verdict::Unknown }
+        if every_part_allowed {
+            Verdict::Allowed
+        } else {
+            Verdict::Unknown
+        }
     }
 
     /// The rules that apply to a session working in `cwd`: the CLI's settings, the shared
@@ -88,13 +101,19 @@ impl AgyRules {
     pub fn load(home: &Path, cwd: &str) -> AgyRules {
         let mut rules = AgyRules::default();
         let gemini = home.join(".gemini");
-        if let Some(permissions) = read_object(&gemini.join("antigravity-cli").join("settings.json"))
-            .and_then(|s| s.get("permissions").filter(|p| p.is_object()).cloned())
+        if let Some(permissions) =
+            read_object(&gemini.join("antigravity-cli").join("settings.json"))
+                .and_then(|s| s.get("permissions").filter(|p| p.is_object()).cloned())
         {
             rules.add_grants(&permissions);
         }
-        if let Some(grants) = read_object(&gemini.join("config").join("config.json"))
-            .and_then(|c| c.get("userSettings")?.get("globalPermissionGrants").filter(|g| g.is_object()).cloned())
+        if let Some(grants) =
+            read_object(&gemini.join("config").join("config.json")).and_then(|c| {
+                c.get("userSettings")?
+                    .get("globalPermissionGrants")
+                    .filter(|g| g.is_object())
+                    .cloned()
+            })
         {
             rules.add_grants(&grants);
         }
@@ -105,12 +124,22 @@ impl AgyRules {
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         let mut in_project = false;
         for file in files {
-            let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if file.extension().and_then(|e| e.to_str()) != Some("json") || name == "outside-of-project.json" {
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if file.extension().and_then(|e| e.to_str()) != Some("json")
+                || name == "outside-of-project.json"
+            {
                 continue;
             }
-            let Some(project) = read_object(&file) else { continue };
-            if !project_folders(&project).iter().any(|f| folder_contains(f, cwd)) {
+            let Some(project) = read_object(&file) else {
+                continue;
+            };
+            if !project_folders(&project)
+                .iter()
+                .any(|f| folder_contains(f, cwd))
+            {
                 continue;
             }
             in_project = true;
@@ -127,9 +156,18 @@ impl AgyRules {
 
 /// A JSON list of strings, as Swift's `as? [String]` reads it: anything else is empty.
 fn string_list(value: Option<&Value>) -> Vec<String> {
-    let Some(items) = value.and_then(Value::as_array) else { return Vec::new() };
-    let strings: Vec<String> = items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
-    if strings.len() == items.len() { strings } else { Vec::new() }
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let strings: Vec<String> = items
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    if strings.len() == items.len() {
+        strings
+    } else {
+        Vec::new()
+    }
 }
 
 /// A rule's words start every part (single-part rule) or match the whole chain.
@@ -137,7 +175,9 @@ fn matches(rule: &Parsed, command: &Parsed) -> bool {
     if rule.segments.len() > 1 {
         return rule.segments == command.segments;
     }
-    let Some(words) = rule.segments.first() else { return false };
+    let Some(words) = rule.segments.first() else {
+        return false;
+    };
     command.segments.iter().any(|s| has_prefix(s, words))
 }
 
@@ -179,7 +219,12 @@ pub fn parse(line: &str) -> Option<Parsed> {
         word.clear();
         *in_word = false;
     }
-    fn end_segment(segments: &mut Vec<Vec<String>>, words: &mut Vec<String>, word: &mut String, in_word: &mut bool) {
+    fn end_segment(
+        segments: &mut Vec<Vec<String>>,
+        words: &mut Vec<String>,
+        word: &mut String,
+        in_word: &mut bool,
+    ) {
         end_word(words, word, in_word);
         if !words.is_empty() {
             segments.push(std::mem::take(words));
@@ -219,7 +264,9 @@ pub fn parse(line: &str) -> Option<Parsed> {
             ' ' | '\t' => end_word(&mut words, &mut word, &mut in_word),
             '\n' | '\r' | ';' => end_segment(&mut segments, &mut words, &mut word, &mut in_word),
             // A redirection (2>&1, >&2, &>file), not a separator.
-            '&' if (in_word && (word.ends_with('>') || word.ends_with('<'))) || next == Some('>') => {
+            '&' if (in_word && (word.ends_with('>') || word.ends_with('<')))
+                || next == Some('>') =>
+            {
                 word.push(c);
                 in_word = true;
             }
@@ -251,7 +298,10 @@ pub fn parse(line: &str) -> Option<Parsed> {
         return None;
     }
     end_segment(&mut segments, &mut words, &mut word, &mut in_word);
-    Some(Parsed { segments, has_substitution: substitution })
+    Some(Parsed {
+        segments,
+        has_substitution: substitution,
+    })
 }
 
 // ── Antigravity's files ───────────────────────────────────────────────────────
@@ -389,7 +439,9 @@ pub fn folder_contains(folder: &str, cwd: &str) -> bool {
 fn read_object(path: &Path) -> Option<Value> {
     let bytes = std::fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice::<Value>(bytes).ok().filter(Value::is_object)
+    serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .filter(Value::is_object)
 }
 
 // Same cases as tests/AgyPermissionRulesTests.swift, in the same order, plus Windows paths.
@@ -403,7 +455,12 @@ mod tests {
     }
 
     fn w(parts: &[&[&str]]) -> Option<Vec<Vec<String>>> {
-        Some(parts.iter().map(|p| p.iter().map(|s| s.to_string()).collect()).collect())
+        Some(
+            parts
+                .iter()
+                .map(|p| p.iter().map(|s| s.to_string()).collect())
+                .collect(),
+        )
     }
 
     fn write(path: &Path, text: &str) {
@@ -415,14 +472,29 @@ mod tests {
     fn shell_words_are_read_as_a_shell_reads_them() {
         assert_eq!(words("npm test"), w(&[&["npm", "test"]]));
         assert_eq!(words("  git   log  "), w(&[&["git", "log"]]));
-        assert_eq!(words("git fetch && git rebase"), w(&[&["git", "fetch"], &["git", "rebase"]]));
-        assert_eq!(words("a || b; c | d & e\nf"), w(&[&["a"], &["b"], &["c"], &["d"], &["e"], &["f"]]));
-        assert_eq!(words("git log --grep=\"a|b\""), w(&[&["git", "log", "--grep=a|b"]]));
+        assert_eq!(
+            words("git fetch && git rebase"),
+            w(&[&["git", "fetch"], &["git", "rebase"]])
+        );
+        assert_eq!(
+            words("a || b; c | d & e\nf"),
+            w(&[&["a"], &["b"], &["c"], &["d"], &["e"], &["f"]])
+        );
+        assert_eq!(
+            words("git log --grep=\"a|b\""),
+            w(&[&["git", "log", "--grep=a|b"]])
+        );
         assert_eq!(words("echo 'x && y'"), w(&[&["echo", "x && y"]]));
-        assert_eq!(words("echo \"say \\\"hi\\\"\""), w(&[&["echo", "say \"hi\""]]));
+        assert_eq!(
+            words("echo \"say \\\"hi\\\"\""),
+            w(&[&["echo", "say \"hi\""]])
+        );
         assert_eq!(words("echo a\\ b"), w(&[&["echo", "a b"]]));
         assert_eq!(words("npm test 2>&1"), w(&[&["npm", "test", "2>&1"]]));
-        assert_eq!(words("npm test &> log.txt"), w(&[&["npm", "test", "&>", "log.txt"]]));
+        assert_eq!(
+            words("npm test &> log.txt"),
+            w(&[&["npm", "test", "&>", "log.txt"]])
+        );
         assert_eq!(words("echo \"\""), w(&[&["echo", ""]]));
         assert_eq!(words("echo 'open"), None); // open quote: unreadable
         assert!(parse("echo $(whoami)").unwrap().has_substitution);
@@ -432,14 +504,30 @@ mod tests {
 
     #[test]
     fn only_command_entries_count() {
-        let entries: Vec<String> =
-            ["command(git log)", "mcp(x/y)", "read_file(/tmp)", " command(ls) "].iter().map(|s| s.to_string()).collect();
+        let entries: Vec<String> = [
+            "command(git log)",
+            "mcp(x/y)",
+            "read_file(/tmp)",
+            " command(ls) ",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         assert_eq!(command_rules(&entries), vec!["git log", "ls"]);
     }
 
     fn rules() -> AgyRules {
         AgyRules::new(
-            &["git log", "git status", "ls", "npm test", "git fetch && git rebase", "curl -s \"http://localhost:3000/\"", "", "   "],
+            &[
+                "git log",
+                "git status",
+                "ls",
+                "npm test",
+                "git fetch && git rebase",
+                "curl -s \"http://localhost:3000/\"",
+                "",
+                "   ",
+            ],
             &["rm -rf", "git push"],
         )
     }
@@ -451,7 +539,10 @@ mod tests {
         assert_eq!(r.verdict("ls -la && git status"), Verdict::Allowed);
         assert_eq!(r.verdict("npm test 2>&1"), Verdict::Allowed);
         assert_eq!(r.verdict("git fetch && git rebase"), Verdict::Allowed);
-        assert_eq!(r.verdict("curl -s http://localhost:3000/"), Verdict::Allowed);
+        assert_eq!(
+            r.verdict("curl -s http://localhost:3000/"),
+            Verdict::Allowed
+        );
     }
 
     #[test]
@@ -471,21 +562,33 @@ mod tests {
         assert_eq!(r.verdict(""), Verdict::Unknown);
         assert_eq!(r.verdict(" ; "), Verdict::Unknown);
         // Empty rules match nothing.
-        assert_eq!(AgyRules::new(&[""], &[]).verdict("anything"), Verdict::Unknown);
+        assert_eq!(
+            AgyRules::new(&[""], &[]).verdict("anything"),
+            Verdict::Unknown
+        );
     }
 
     #[test]
     fn denied_when_any_part_is_covered_by_a_deny_rule() {
         let r = rules();
         assert_eq!(r.verdict("rm -rf build"), Verdict::Denied);
-        assert_eq!(r.verdict("git status && git push origin main"), Verdict::Denied);
+        assert_eq!(
+            r.verdict("git status && git push origin main"),
+            Verdict::Denied
+        );
         assert_eq!(r.verdict("rm build"), Verdict::Unknown);
     }
 
     #[test]
     fn a_rule_with_a_substitution_only_matches_that_exact_command() {
-        let exact = AgyRules::new(&["TOKEN=$(gcloud auth print-access-token) terraform apply"], &[]);
-        assert_eq!(exact.verdict("TOKEN=$(gcloud auth print-access-token) terraform apply"), Verdict::Allowed);
+        let exact = AgyRules::new(
+            &["TOKEN=$(gcloud auth print-access-token) terraform apply"],
+            &[],
+        );
+        assert_eq!(
+            exact.verdict("TOKEN=$(gcloud auth print-access-token) terraform apply"),
+            Verdict::Allowed
+        );
         assert_eq!(
             exact.verdict("TOKEN=$(gcloud auth print-access-token) terraform apply -auto-approve"),
             Verdict::Unknown
@@ -511,7 +614,10 @@ mod tests {
             { "gitFolder": { "folderUri": "file:///Users/me/repo", "defaultBranch": "main" } },
             { "folderUri": "https://example.com/x" },
         ]}});
-        assert_eq!(project_folders(&project), vec!["/Users/me/My App", "/Users/me/repo"]);
+        assert_eq!(
+            project_folders(&project),
+            vec!["/Users/me/My App", "/Users/me/repo"]
+        );
         assert!(folder_contains("/Users/me/repo", "/Users/me/repo"));
         assert!(folder_contains("/Users/me/repo", "/Users/me/repo/sub/dir"));
         assert!(folder_contains("/Users/me/repo/", "/Users/me/repo/sub"));
@@ -522,23 +628,40 @@ mod tests {
 
     #[test]
     fn windows_folders_match_a_windows_working_directory() {
-        assert_eq!(file_uri_path("file:///c%3A/Users/me/My%20App").as_deref(), Some("c:/Users/me/My App"));
-        assert_eq!(file_uri_path("file:///C:/work/app").as_deref(), Some("C:/work/app"));
-        assert_eq!(file_uri_path("file://server/share/app").as_deref(), Some("//server/share/app"));
+        assert_eq!(
+            file_uri_path("file:///c%3A/Users/me/My%20App").as_deref(),
+            Some("c:/Users/me/My App")
+        );
+        assert_eq!(
+            file_uri_path("file:///C:/work/app").as_deref(),
+            Some("C:/work/app")
+        );
+        assert_eq!(
+            file_uri_path("file://server/share/app").as_deref(),
+            Some("//server/share/app")
+        );
         assert_eq!(file_uri_path("vscode-remote://wsl+Ubuntu/home/me"), None);
-        assert!(folder_contains("c:/Users/me/My App", r"C:\Users\me\My App\src"));
+        assert!(folder_contains(
+            "c:/Users/me/My App",
+            r"C:\Users\me\My App\src"
+        ));
         assert!(folder_contains("c:/Users/me/repo", r"C:\Users\me\repo"));
         assert!(!folder_contains("c:/Users/me/repo", r"C:\Users\me\repo-2"));
         assert!(!folder_contains("c:/", r"C:\Users\me"));
         assert!(!folder_contains("C:", r"C:\Users\me"));
-        assert!(folder_contains("//server/share/app", r"\\server\share\app\x"));
+        assert!(folder_contains(
+            "//server/share/app",
+            r"\\server\share\app\x"
+        ));
         // Linux paths keep their case.
         assert!(!folder_contains("/home/me/App", "/home/me/app"));
     }
 
     #[test]
     fn current_files_nest_the_grants_twice_older_ones_once() {
-        let current = project_grants(&json!({ "permissionGrants": { "permissionGrants": { "allow": ["command(a)"] } } }));
+        let current = project_grants(
+            &json!({ "permissionGrants": { "permissionGrants": { "allow": ["command(a)"] } } }),
+        );
         assert_eq!(current["allow"], json!(["command(a)"]));
         let older = project_grants(&json!({ "permissionGrants": { "allow": ["command(b)"] } }));
         assert_eq!(older["allow"], json!(["command(b)"]));
@@ -549,7 +672,10 @@ mod tests {
         let home = std::env::temp_dir().join(format!(
             "coucou-agy-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let gemini = home.join(".gemini");
         write(
@@ -575,12 +701,18 @@ mod tests {
         write(&gemini.join("config/projects/broken.json"), "not json");
 
         let in_app = AgyRules::load(&home, "/work/app/src");
-        assert_eq!(in_app, AgyRules::new(&["ls", "git status", "npm test"], &["rm -rf"]));
+        assert_eq!(
+            in_app,
+            AgyRules::new(&["ls", "git status", "npm test"], &["rm -rf"])
+        );
         assert_eq!(in_app.verdict("npm test"), Verdict::Allowed);
         assert_eq!(in_app.verdict("make"), Verdict::Unknown); // another project's grant
         assert_eq!(in_app.verdict("rm -rf /tmp/x"), Verdict::Denied);
         let outside = AgyRules::load(&home, "/elsewhere");
-        assert_eq!(outside, AgyRules::new(&["ls", "git status", "cat"], &["rm -rf"]));
+        assert_eq!(
+            outside,
+            AgyRules::new(&["ls", "git status", "cat"], &["rm -rf"])
+        );
         // No Antigravity files at all: no rules, every command is unknown.
         let empty = AgyRules::load(&home.join("nobody"), "/work/app");
         assert_eq!(empty, AgyRules::default());

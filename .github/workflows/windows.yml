@@ -43,6 +43,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -78,6 +81,9 @@ jobs:
 
       - name: Test the app
         run: npm test
+
+      - name: Rust lint (clippy)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust tests
         run: cargo test --workspace --locked

@@ -14,14 +14,16 @@ use std::sync::OnceLock;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    RemoveClipboardFormatListener,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
-    TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, HWND_MESSAGE, MSG,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW,
 };
 
 use super::history::{skip, HistoryMark, Marks, MAX_IMAGE_BYTES, MAX_TEXT_CHARS};
@@ -83,10 +85,17 @@ pub fn stop() {
 
 fn run() {
     unsafe {
-        let Ok(module) = GetModuleHandleW(PCWSTR::null()) else { return };
+        let Ok(module) = GetModuleHandleW(PCWSTR::null()) else {
+            return;
+        };
         let instance = HINSTANCE(module.0);
         let class = w!("LumenClipboardWatch");
-        let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, lpszClassName: class, ..Default::default() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: instance,
+            lpszClassName: class,
+            ..Default::default()
+        };
         // Registered again after a restart: "class already exists" is fine.
         RegisterClassW(&wc);
         let Ok(hwnd) = CreateWindowExW(
@@ -120,7 +129,12 @@ fn run() {
     }
 }
 
-unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match message {
         WM_CLIPBOARDUPDATE => {
             TRIES.store(0, Ordering::Relaxed);
@@ -200,7 +214,10 @@ fn read(hwnd: HWND) -> Read {
 /// The clipboard is open.
 unsafe fn read_open() -> Read {
     let marks = Marks {
-        exclude_monitor: IsClipboardFormatAvailable(format(w!("ExcludeClipboardContentFromMonitorProcessing"))).is_ok(),
+        exclude_monitor: IsClipboardFormatAvailable(format(w!(
+            "ExcludeClipboardContentFromMonitorProcessing"
+        )))
+        .is_ok(),
         history: history_mark(),
         has_files: IsClipboardFormatAvailable(CF_HDROP).is_ok(),
     };
@@ -243,7 +260,9 @@ unsafe fn history_mark() -> HistoryMark {
     if IsClipboardFormatAvailable(id).is_err() {
         return HistoryMark::Absent;
     }
-    let Ok(handle) = GetClipboardData(id) else { return HistoryMark::Unreadable };
+    let Ok(handle) = GetClipboardData(id) else {
+        return HistoryMark::Unreadable;
+    };
     let global = HGLOBAL(handle.0);
     if GlobalSize(global) < 4 {
         return HistoryMark::Unreadable;

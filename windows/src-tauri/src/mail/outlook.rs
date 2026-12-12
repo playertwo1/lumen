@@ -142,10 +142,19 @@ const FROM_EMAIL: &str = "urn:schemas:httpmail:fromemail";
 pub fn dasl(q: &Query, filter: Filter) -> Option<String> {
     let mut parts = Vec::new();
     for w in &q.words {
-        parts.push(format!("({} OR {} OR {})", like(SUBJECT, w), like(FROM_NAME, w), like(FROM_EMAIL, w)));
+        parts.push(format!(
+            "({} OR {} OR {})",
+            like(SUBJECT, w),
+            like(FROM_NAME, w),
+            like(FROM_EMAIL, w)
+        ));
     }
     for f in &q.from {
-        parts.push(format!("({} OR {})", like(FROM_NAME, f), like(FROM_EMAIL, f)));
+        parts.push(format!(
+            "({} OR {})",
+            like(FROM_NAME, f),
+            like(FROM_EMAIL, f)
+        ));
     }
     for s in &q.subject {
         parts.push(like(SUBJECT, s));
@@ -153,7 +162,9 @@ pub fn dasl(q: &Query, filter: Filter) -> Option<String> {
     match filter {
         Filter::All => {}
         Filter::Unread => parts.push("\"urn:schemas:httpmail:read\" = 0".into()),
-        Filter::Flagged => parts.push("\"http://schemas.microsoft.com/mapi/proptag/0x10900003\" = 2".into()),
+        Filter::Flagged => {
+            parts.push("\"http://schemas.microsoft.com/mapi/proptag/0x10900003\" = 2".into())
+        }
         Filter::Today => parts.push("%today(\"urn:schemas:httpmail:datereceived\")%".into()),
     }
     (!parts.is_empty()).then(|| format!("@SQL={}", parts.join(" AND ")))
@@ -391,6 +402,7 @@ pub enum RunError {
     /// Outlook is not open (or is the new Outlook, which has no COM objects).
     NotRunning,
     /// Not on Windows.
+    #[allow(dead_code)]
     Unsupported,
     Failed(String),
 }
@@ -417,7 +429,10 @@ pub fn parse_output(stdout: &str, stderr: &str, ok: bool) -> Result<serde_json::
             return Ok(v);
         }
     }
-    let why = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or(if ok { "no answer" } else { "failed" });
+    let why = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(if ok { "no answer" } else { "failed" });
     Err(RunError::Failed(why.trim().to_string()))
 }
 
@@ -483,14 +498,21 @@ pub async fn run(source: String, input: Value, timeout: std::time::Duration) -> 
         }
         let out = out?;
         drop(_guard);
-        parse_output(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr), out.status.success())
+        parse_output(
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+            out.status.success(),
+        )
     })
     .await
     .unwrap_or_else(|e| Err(RunError::Failed(e.to_string())))
 }
 
 #[cfg(windows)]
-fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<std::process::Output, RunError> {
+fn wait(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, RunError> {
     use std::io::Read;
     // Both pipes are drained on their own threads: a long listing would
     // otherwise fill the pipe and stall PowerShell until the time limit.
@@ -509,7 +531,9 @@ fn wait(mut child: std::process::Child, timeout: std::time::Duration) -> Result<
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) if start.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -558,7 +582,9 @@ mod tests {
         assert!(f.contains("\"urn:schemas:httpmail:subject\" LIKE '%devis mai%'"));
         assert!(f.ends_with("\"urn:schemas:httpmail:read\" = 0"));
         assert_eq!(dasl(&Query::default(), Filter::All), None);
-        assert!(dasl(&Query::default(), Filter::Today).unwrap().contains("%today("));
+        assert!(dasl(&Query::default(), Filter::Today)
+            .unwrap()
+            .contains("%today("));
         let tricky = dasl(&Query::parse("l'été"), Filter::All).unwrap();
         assert!(tricky.contains("'%l''été%'"));
         let (s, payload) = search_script(&tricky, 30);
@@ -717,10 +743,21 @@ mod tests {
 
     #[test]
     fn outputs_are_read() {
-        assert_eq!(parse_output("{\"error\":\"notRunning\"}", "", true), Err(RunError::NotRunning));
-        let v = parse_output("\u{feff}WARNING x\n{\"unread\":3,\"messages\":[]}\n", "", true).unwrap();
+        assert_eq!(
+            parse_output("{\"error\":\"notRunning\"}", "", true),
+            Err(RunError::NotRunning)
+        );
+        let v = parse_output(
+            "\u{feff}WARNING x\n{\"unread\":3,\"messages\":[]}\n",
+            "",
+            true,
+        )
+        .unwrap();
         assert_eq!(v["unread"], 3);
-        assert_eq!(parse_output("", "Exception: boom\n", false), Err(RunError::Failed("Exception: boom".into())));
+        assert_eq!(
+            parse_output("", "Exception: boom\n", false),
+            Err(RunError::Failed("Exception: boom".into()))
+        );
         let listing: Listing = serde_json::from_str(
             r#"{"unread":2,"messages":[{"entryId":"E","storeId":"S","account":"a@b.fr","senderName":"Paul","address":"p@c.fr","subject":"Hi","date":1700000000000,"unread":true,"flagged":false}]}"#,
         ).unwrap();
@@ -742,6 +779,9 @@ mod tests {
         {
             let _guard = TempScript(test_path.clone());
         }
-        assert!(!test_path.exists(), "TempScript must delete the file on drop");
+        assert!(
+            !test_path.exists(),
+            "TempScript must delete the file on drop"
+        );
     }
 }

@@ -294,7 +294,11 @@ impl SyncStore {
             paired,
             device_id: self.state.device_id.clone(),
             pending_outbox: self.state.outbox.len(),
-            pending_peer: if paired { self.state.pending_peer } else { None },
+            pending_peer: if paired {
+                self.state.pending_peer
+            } else {
+                None
+            },
             last_synced_at: self.state.last_synced_at.clone(),
             last_error,
             quarantined_count: self.state.quarantine.len(),
@@ -307,7 +311,12 @@ impl SyncStore {
 
     /// Detecta troca de sala/pareamento (armazenando apenas o digest SHA-256 de `room`, nunca a sala em claro)
     /// e enfileira o snapshot das tarefas locais atuais (ou tombstones < 90d) na outbox da nova sala.
-    pub fn ensure_room(&mut self, room: &str, all_items: &[TodoItem], now_ms: i64) -> Result<bool, String> {
+    pub fn ensure_room(
+        &mut self,
+        room: &str,
+        all_items: &[TodoItem],
+        now_ms: i64,
+    ) -> Result<bool, String> {
         let tag = room_tag(room);
         if self.state.paired_room.as_deref() == Some(tag.as_str()) {
             return Ok(false);
@@ -329,7 +338,13 @@ impl SyncStore {
             if !should_sync_in_snapshot(item, now_ms) {
                 continue;
             }
-            if !had_previous && self.state.outbox.iter().any(|e| e.envelope.entity_id == item.id) {
+            if !had_previous
+                && self
+                    .state
+                    .outbox
+                    .iter()
+                    .any(|e| e.envelope.entity_id == item.id)
+            {
                 if let Some(meta) = self.state.item_meta.get_mut(&item.id) {
                     meta.unsynced = true;
                 }
@@ -364,8 +379,15 @@ impl SyncStore {
 
     /// J10.7: a lápide fica enquanto está na outbox ou tem conflito aberto.
     pub fn holds_item(&self, entity_id: &str) -> bool {
-        self.state.outbox.iter().any(|e| e.envelope.entity_id == entity_id)
-            || self.state.conflicts.values().any(|c| c.entity_id == entity_id)
+        self.state
+            .outbox
+            .iter()
+            .any(|e| e.envelope.entity_id == entity_id)
+            || self
+                .state
+                .conflicts
+                .values()
+                .any(|c| c.entity_id == entity_id)
     }
 
     /// J10.7: o estado do sync que só servia à lápide que saiu.
@@ -438,7 +460,9 @@ impl SyncStore {
         base_version: u32,
         now_ms: i64,
     ) {
-        self.state.outbox.retain(|e| e.envelope.entity_id != merged.id);
+        self.state
+            .outbox
+            .retain(|e| e.envelope.entity_id != merged.id);
         self.set_extra_fields(&merged.id, merged_extras.clone());
         self.push_outbox_entry(merged, base_version, now_ms);
     }
@@ -646,6 +670,7 @@ pub struct SyncCycleOutcome {
     pub status_changed: bool,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledItem {
     Poison {
         seq: u64,
@@ -673,7 +698,9 @@ pub fn run_sync_cycle<F, R>(
     mut with_local: F,
 ) -> Result<SyncCycleOutcome, String>
 where
-    F: FnMut(&mut dyn FnMut(&mut TaskStore, &mut SyncStore) -> Result<(), String>) -> Result<R, String>
+    F: FnMut(
+            &mut dyn FnMut(&mut TaskStore, &mut SyncStore) -> Result<(), String>,
+        ) -> Result<R, String>
         + Sync
         + Send,
 {
@@ -703,7 +730,8 @@ where
 
     // 1) Pull + aplicação atômica + ack contíguo
     loop {
-        let list = match transport.list(target, creds, MailboxRole::Pc, after_seq, PULL_PAGE_LIMIT) {
+        let list = match transport.list(target, creds, MailboxRole::Pc, after_seq, PULL_PAGE_LIMIT)
+        {
             Ok(resp) => resp,
             Err(err) => {
                 let mut res = record_http_error(err, &mut with_local)?;
@@ -776,7 +804,9 @@ where
             Err(_) => {
                 with_local(&mut |_, sync| {
                     sync.increment_outbox_attempt(&entry.envelope.mutation_id)?;
-                    sync.set_error("Uma tarefa excedeu o limite de 64 KiB para sincronização.".into())
+                    sync.set_error(
+                        "Uma tarefa excedeu o limite de 64 KiB para sincronização.".into(),
+                    )
                 })?;
                 return Ok(SyncCycleOutcome {
                     changed_tasks: any_changed_tasks,
@@ -837,9 +867,14 @@ where
     }
 }
 
-fn record_http_error<F, R>(err: MailboxHttpError, with_local: &mut F) -> Result<SyncCycleOutcome, String>
+fn record_http_error<F, R>(
+    err: MailboxHttpError,
+    with_local: &mut F,
+) -> Result<SyncCycleOutcome, String>
 where
-    F: FnMut(&mut dyn FnMut(&mut TaskStore, &mut SyncStore) -> Result<(), String>) -> Result<R, String>,
+    F: FnMut(
+        &mut dyn FnMut(&mut TaskStore, &mut SyncStore) -> Result<(), String>,
+    ) -> Result<R, String>,
 {
     let pause = match &err {
         MailboxHttpError::Revoked => SyncPauseReason::Revoked,
@@ -1182,8 +1217,9 @@ fn apply_pulled_batch(
                         if should_dismiss {
                             dismiss_ids.push(id.clone());
                         }
-                        let diverges_from_remote = !merge.item.same_content_ignoring_version(remote_item)
-                            || merge.extra_fields != *remote_extras;
+                        let diverges_from_remote =
+                            !merge.item.same_content_ignoring_version(remote_item)
+                                || merge.extra_fields != *remote_extras;
                         if diverges_from_remote {
                             // Mantém `remote_item` como base comum até a outbox recém-enfileirada ser enviada com sucesso.
                             sync.state
@@ -1518,9 +1554,19 @@ fn earlier_opt_iso(a: Option<&String>, b: Option<&String>) -> Option<String> {
     match (a, b) {
         (Some(sa), Some(sb)) => match (rfc3339_ms(Some(sa)), rfc3339_ms(Some(sb))) {
             (Some(ma), Some(mb)) if ma != mb => {
-                if ma <= mb { Some(sa.clone()) } else { Some(sb.clone()) }
+                if ma <= mb {
+                    Some(sa.clone())
+                } else {
+                    Some(sb.clone())
+                }
             }
-            _ => if sa <= sb { Some(sa.clone()) } else { Some(sb.clone()) },
+            _ => {
+                if sa <= sb {
+                    Some(sa.clone())
+                } else {
+                    Some(sb.clone())
+                }
+            }
         },
         (Some(sa), None) => Some(sa.clone()),
         (None, Some(sb)) => Some(sb.clone()),
@@ -1532,9 +1578,19 @@ fn later_opt_iso(a: Option<&String>, b: Option<&String>, remote_wins: bool) -> O
     match (a, b) {
         (Some(sa), Some(sb)) => match (rfc3339_ms(Some(sa)), rfc3339_ms(Some(sb))) {
             (Some(ma), Some(mb)) if ma != mb => {
-                if ma > mb { Some(sa.clone()) } else { Some(sb.clone()) }
+                if ma > mb {
+                    Some(sa.clone())
+                } else {
+                    Some(sb.clone())
+                }
             }
-            _ => if remote_wins { Some(sb.clone()) } else { Some(sa.clone()) },
+            _ => {
+                if remote_wins {
+                    Some(sb.clone())
+                } else {
+                    Some(sa.clone())
+                }
+            }
         },
         (Some(sa), None) => Some(sa.clone()),
         (None, Some(sb)) => Some(sb.clone()),
@@ -1542,7 +1598,11 @@ fn later_opt_iso(a: Option<&String>, b: Option<&String>, remote_wins: bool) -> O
     }
 }
 
-fn merge_done(base: Option<&TodoItem>, local: &TodoItem, remote: &TodoItem) -> (bool, Option<String>) {
+fn merge_done(
+    base: Option<&TodoItem>,
+    local: &TodoItem,
+    remote: &TodoItem,
+) -> (bool, Option<String>) {
     if let Some(b) = base {
         let l_changed = local.done != b.done || local.done_at != b.done_at;
         let r_changed = remote.done != b.done || remote.done_at != b.done_at;
@@ -1709,9 +1769,7 @@ fn collect_subtask_order(
         let base_ids: BTreeSet<&str> = b.iter().map(|s| s.id.as_str()).collect();
         let b_existing: Vec<&str> = b
             .iter()
-            .filter(|s| {
-                local.iter().any(|l| l.id == s.id) && remote.iter().any(|r| r.id == s.id)
-            })
+            .filter(|s| local.iter().any(|l| l.id == s.id) && remote.iter().any(|r| r.id == s.id))
             .map(|s| s.id.as_str())
             .collect();
         let l_existing: Vec<&str> = local
@@ -1727,9 +1785,7 @@ fn collect_subtask_order(
 
         let (first_slice, second_slice) = if r_existing == b_existing && l_existing != b_existing {
             (local, remote)
-        } else if l_existing == b_existing && r_existing != b_existing {
-            (remote, local)
-        } else if remote_wins {
+        } else if (l_existing == b_existing && r_existing != b_existing) || remote_wins {
             (remote, local)
         } else {
             (local, remote)
@@ -1779,7 +1835,11 @@ fn collect_subtask_order(
 
 /// J10.7: tira as lápides de 90 dias ou mais (menos as presas na outbox ou num conflito aberto) e,
 /// na mesma passada, o estado do sync que só servia a elas. Rodar duas vezes não muda nada.
-pub fn purge_old_tombstones(store: &mut TaskStore, sync: &mut SyncStore, now_ms: i64) -> Result<usize, String> {
+pub fn purge_old_tombstones(
+    store: &mut TaskStore,
+    sync: &mut SyncStore,
+    now_ms: i64,
+) -> Result<usize, String> {
     let saem = store.purge_tombstones(now_ms, NINETY_DAYS_MS, |id| sync.holds_item(id))?;
     sync.forget_items(&saem)?;
     Ok(saem.len())
@@ -1794,10 +1854,7 @@ fn should_sync_in_snapshot(item: &TodoItem, now_ms: i64) -> bool {
         .unwrap_or(true)
 }
 
-pub fn serialize_task_payload(
-    item: &TodoItem,
-    extra: Option<&BTreeMap<String, Value>>,
-) -> Value {
+pub fn serialize_task_payload(item: &TodoItem, extra: Option<&BTreeMap<String, Value>>) -> Value {
     let mut map = match serde_json::to_value(item) {
         Ok(Value::Object(obj)) => obj,
         _ => serde_json::Map::new(),
@@ -2164,7 +2221,9 @@ mod tests {
 
     fn com_estado(sync: &mut SyncStore, item: &TodoItem) {
         sync.state.base_copies.insert(item.id.clone(), item.clone());
-        sync.state.item_meta.insert(item.id.clone(), ItemSyncMeta::default());
+        sync.state
+            .item_meta
+            .insert(item.id.clone(), ItemSyncMeta::default());
         let mut extras = BTreeMap::new();
         extras.insert("futuro".to_string(), Value::from(1));
         sync.state.extra_fields.insert(item.id.clone(), extras);
@@ -2202,7 +2261,10 @@ mod tests {
         assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 0);
         let mut store2 = TaskStore::load_at(dir.clone());
         let mut sync2 = SyncStore::load_at(dir.clone());
-        assert_eq!(purge_old_tombstones(&mut store2, &mut sync2, now).unwrap(), 0);
+        assert_eq!(
+            purge_old_tombstones(&mut store2, &mut sync2, now).unwrap(),
+            0
+        );
         assert_eq!(store2.all_items().len(), 2);
         assert!(!sync2.state.item_meta.contains_key("velha"));
         let _ = fs::remove_dir_all(dir);
@@ -2269,7 +2331,9 @@ mod tests {
         let now = 1_796_569_200_000;
         let mut store = TaskStore::load_at(dir.clone());
         let mut sync = SyncStore::load_at(dir.clone());
-        store.upsert_remote(lapide("limpa", now - 95 * DIA)).unwrap();
+        store
+            .upsert_remote(lapide("limpa", now - 95 * DIA))
+            .unwrap();
         assert_eq!(purge_old_tombstones(&mut store, &mut sync, now).unwrap(), 1);
 
         // A versão viva da tarefa, de antes de ela ser apagada, chega atrasada.
@@ -2282,7 +2346,8 @@ mod tests {
 
         // Uma tarefa nova de verdade (envelope recente) continua entrando.
         let nova = sample_item("nova-remota", "Synthetic", 1);
-        let out = apply_pulled_batch(&mut store, &mut sync, &[envelope_de(&nova, now - DIA)], now).unwrap();
+        let out = apply_pulled_batch(&mut store, &mut sync, &[envelope_de(&nova, now - DIA)], now)
+            .unwrap();
         assert!(out.changed_tasks);
         assert!(store.find_any("nova-remota").is_some());
         let _ = fs::remove_dir_all(dir);
@@ -2409,7 +2474,8 @@ mod tests {
                 clear_snooze: false,
             })
             .unwrap();
-        sync.enqueue_local_mutation(&updated, 1, now + 1000).unwrap();
+        sync.enqueue_local_mutation(&updated, 1, now + 1000)
+            .unwrap();
         assert_eq!(
             sync.outbox()[0].envelope.payload["future_badge"],
             serde_json::json!({ "color": "amber" })
@@ -2504,13 +2570,15 @@ mod tests {
         assert_eq!(res.item.priority, TodoPriority::Urgent);
         assert!(res.item.done);
         assert_eq!(res.item.done_at.as_deref(), Some("2026-11-14T11:30:00Z"));
-        assert_eq!(res.item.snoozed_until.as_deref(), Some("2026-11-14T12:15:00Z"));
+        assert_eq!(
+            res.item.snoozed_until.as_deref(),
+            Some("2026-11-14T12:15:00Z")
+        );
         assert_eq!(res.item.version, 3);
         assert_eq!(res.conflicts.len(), 2);
-        assert!(res
-            .conflicts
-            .iter()
-            .any(|c| c.id == "t-merge:text" && c.winner_side == "remote" && c.loser_text == "PC text"));
+        assert!(res.conflicts.iter().any(|c| c.id == "t-merge:text"
+            && c.winner_side == "remote"
+            && c.loser_text == "PC text"));
         assert!(res
             .conflicts
             .iter()
@@ -2648,7 +2716,14 @@ mod tests {
         // New room pairing resets revoked and queues local tasks snapshot
         let (_t2, new_creds) = test_creds(90);
         let new_mailbox = MemMailbox::default();
-        run_local_sync(&mut store, &mut sync, &target, &new_creds, &new_mailbox, now + 6000);
+        run_local_sync(
+            &mut store,
+            &mut sync,
+            &target,
+            &new_creds,
+            &new_mailbox,
+            now + 6000,
+        );
         assert!(!sync.is_revoked());
         assert_eq!(sync.status(true).state, TaskSyncState::WaitingPhone);
         assert_eq!(new_mailbox.to_phone.lock().unwrap().len(), 1);
@@ -2678,7 +2753,8 @@ mod tests {
             base_version: 0,
             new_version: 1,
             updated_at: "2026-11-14T12:00:00Z".into(),
-            payload: serde_json::to_value(sample_item("task-http-1", "Tarefa vinda do S25", 1)).unwrap(),
+            payload: serde_json::to_value(sample_item("task-http-1", "Tarefa vinda do S25", 1))
+                .unwrap(),
         };
         let sealed_for_pc = seal_mailbox(
             &km,
@@ -2738,12 +2814,14 @@ mod tests {
                 (
                     "POST /v1/mailbox/",
                     201,
-                    r#"{"seq":1,"id":"pc-msg","createdAt":1794668401000,"duplicate":false}"#.to_string(),
+                    r#"{"seq":1,"id":"pc-msg","createdAt":1794668401000,"duplicate":false}"#
+                        .to_string(),
                 ),
                 (
                     "GET /v1/mailbox/",
                     200,
-                    r#"{"pendingPc":0,"pendingPhone":0,"storedBytes":0,"revoked":false}"#.to_string(),
+                    r#"{"pendingPc":0,"pendingPhone":0,"storedBytes":0,"revoked":false}"#
+                        .to_string(),
                 ),
             ];
             for (expected_prefix, code, body) in responses {
@@ -2832,17 +2910,35 @@ mod tests {
             source: None,
         };
 
-        let t_done = store.create(mk_input("Tarefa concluída no S25"), t_create).unwrap();
-        let t_del = store.create(mk_input("Tarefa excluída no S25"), t_create).unwrap();
-        let t_snooze = store.create(mk_input("Tarefa adiada no S25"), t_create).unwrap();
-        let t_text = store.create(mk_input("Tarefa editada no S25"), t_create).unwrap();
+        let t_done = store
+            .create(mk_input("Tarefa concluída no S25"), t_create)
+            .unwrap();
+        let t_del = store
+            .create(mk_input("Tarefa excluída no S25"), t_create)
+            .unwrap();
+        let t_snooze = store
+            .create(mk_input("Tarefa adiada no S25"), t_create)
+            .unwrap();
+        let t_text = store
+            .create(mk_input("Tarefa editada no S25"), t_create)
+            .unwrap();
         for item in [&t_done, &t_del, &t_snooze, &t_text] {
             sync.enqueue_local_mutation(item, 0, t_create).unwrap();
-            assert_eq!(due_trigger_for_now(item, now_alarm, None), Some(trigger_09_40));
+            assert_eq!(
+                due_trigger_for_now(item, now_alarm, None),
+                Some(trigger_09_40)
+            );
         }
 
         // Sincroniza v1 inicial para estabelecer `base_copies` e limpar a outbox.
-        let initial_out = run_local_sync(&mut store, &mut sync, &target, &creds, &mailbox, t_create + 1_000);
+        let initial_out = run_local_sync(
+            &mut store,
+            &mut sync,
+            &target,
+            &creds,
+            &mailbox,
+            t_create + 1_000,
+        );
         assert!(initial_out.dismiss_ids.is_empty());
 
         let push_phone_v2 = |item: &TodoItem, mut_id: &str| {
@@ -2883,7 +2979,14 @@ mod tests {
         r_text.version = 2;
         push_phone_v2(&r_text, "mut-phone-text");
 
-        let out = run_local_sync(&mut store, &mut sync, &target, &creds, &mailbox, now_alarm + 10_000);
+        let out = run_local_sync(
+            &mut store,
+            &mut sync,
+            &target,
+            &creds,
+            &mailbox,
+            now_alarm + 10_000,
+        );
         assert!(out.changed_tasks);
         assert!(out.dismiss_ids.contains(&t_done.id));
         assert!(out.dismiss_ids.contains(&t_del.id));
@@ -2893,19 +2996,32 @@ mod tests {
         // Concluída e excluída não disparam nunca mais no scheduler (nem com `last_fired = None`).
         let done_item = store.find_any(&t_done.id).unwrap();
         assert!(done_item.done);
-        assert_eq!(due_trigger_for_now(done_item, now_alarm + 20_000, None), None);
         assert_eq!(
-            due_trigger_for_now(done_item, utc_ms_from_local(2026, 11, 15, 10, 0, TODO_TIME_ZONE), None),
+            due_trigger_for_now(done_item, now_alarm + 20_000, None),
+            None
+        );
+        assert_eq!(
+            due_trigger_for_now(
+                done_item,
+                utc_ms_from_local(2026, 11, 15, 10, 0, TODO_TIME_ZONE),
+                None
+            ),
             None
         );
 
         let del_item = store.find_any(&t_del.id).unwrap();
         assert!(del_item.is_tombstoned());
-        assert_eq!(due_trigger_for_now(del_item, now_alarm + 20_000, None), None);
+        assert_eq!(
+            due_trigger_for_now(del_item, now_alarm + 20_000, None),
+            None
+        );
 
         // Adiada cancela alerta anterior (não dispara antes das 09:55) e reagenda para `snoozed_until`.
         let snoozed_item = store.find_any(&t_snooze.id).unwrap();
-        assert_eq!(due_trigger_for_now(snoozed_item, now_alarm + 20_000, None), None);
+        assert_eq!(
+            due_trigger_for_now(snoozed_item, now_alarm + 20_000, None),
+            None
+        );
         assert_eq!(
             due_trigger_for_now(snoozed_item, snooze_09_55 + 5_000, None),
             Some(snooze_09_55)
@@ -2982,13 +3098,19 @@ mod tests {
         // 1. Conclusão remota (done: true)
         let mut done_item = base.clone();
         done_item.done = true;
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &done_item));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &done_item
+        ));
         assert!(should_dismiss_reminder_on_remote_change(None, &done_item));
 
         // 2. Exclusão remota (tombstone)
         let mut tombstoned = base.clone();
         tombstoned.deleted_at = Some("2026-11-15T10:00:00Z".into());
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &tombstoned));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &tombstoned
+        ));
         assert!(should_dismiss_reminder_on_remote_change(None, &tombstoned));
 
         // 3. Perda de alarme (!has_alarm_time)
@@ -2997,12 +3119,18 @@ mod tests {
         no_alarm.due_time = None;
         assert!(!no_alarm.has_alarm_time());
         // Se tinha alarme no PC e perdeu -> deve dispensar
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &no_alarm));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &no_alarm
+        ));
         // Se não tinha alarme no PC nem remoto -> false
         let mut base_no_alarm = base.clone();
         base_no_alarm.due_date = None;
         base_no_alarm.due_time = None;
-        assert!(!should_dismiss_reminder_on_remote_change(Some(&base_no_alarm), &no_alarm));
+        assert!(!should_dismiss_reminder_on_remote_change(
+            Some(&base_no_alarm),
+            &no_alarm
+        ));
         // Se não havia cópia local e remoto veio sem alarme e sem snooze -> false
         assert!(!should_dismiss_reminder_on_remote_change(None, &no_alarm));
 
@@ -3012,39 +3140,66 @@ mod tests {
         // Novo item vindo com snooze sem cópia local prévia
         assert!(should_dismiss_reminder_on_remote_change(None, &snoozed));
         // Cópia local sem snooze e remoto com snooze
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &snoozed));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &snoozed
+        ));
         // Ambos com mesmo snooze -> false
-        assert!(!should_dismiss_reminder_on_remote_change(Some(&snoozed), &snoozed));
+        assert!(!should_dismiss_reminder_on_remote_change(
+            Some(&snoozed),
+            &snoozed
+        ));
         // Remoto com snooze diferente
         let mut snoozed_again = snoozed.clone();
         snoozed_again.snoozed_until = Some("2026-11-20T11:00:00Z".into());
-        assert!(should_dismiss_reminder_on_remote_change(Some(&snoozed), &snoozed_again));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&snoozed),
+            &snoozed_again
+        ));
 
         // 5. Reagendamento (T05)
         let mut resched_date = base.clone();
         resched_date.due_date = Some("2026-11-21".into());
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &resched_date));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &resched_date
+        ));
 
         let mut resched_time = base.clone();
         resched_time.due_time = Some("15:00".into());
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &resched_time));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &resched_time
+        ));
 
         let mut resched_tz = base.clone();
         resched_tz.time_zone = "UTC".into();
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &resched_tz));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &resched_tz
+        ));
 
         let mut resched_alert = base.clone();
         resched_alert.alert_minutes = 10;
-        assert!(should_dismiss_reminder_on_remote_change(Some(&base), &resched_alert));
+        assert!(should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &resched_alert
+        ));
 
         // 6. Edição de título apenas ou prioridade -> false
         let mut text_edit = base.clone();
         text_edit.text = "Comprar café torrado especial".into();
-        assert!(!should_dismiss_reminder_on_remote_change(Some(&base), &text_edit));
+        assert!(!should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &text_edit
+        ));
 
         let mut prio_edit = base.clone();
         prio_edit.priority = TodoPriority::Urgent;
-        assert!(!should_dismiss_reminder_on_remote_change(Some(&base), &prio_edit));
+        assert!(!should_dismiss_reminder_on_remote_change(
+            Some(&base),
+            &prio_edit
+        ));
     }
 
     #[test]
@@ -3052,7 +3207,10 @@ mod tests {
         let src = include_str!("sync.rs");
         let code = src.split("#[cfg(test)]").next().unwrap();
         for forbidden in ["println!", "eprintln!", "dbg!", "log::", "tracing::"] {
-            assert!(!code.contains(forbidden), "tasks/sync.rs must not use {forbidden}");
+            assert!(
+                !code.contains(forbidden),
+                "tasks/sync.rs must not use {forbidden}"
+            );
         }
     }
 

@@ -99,8 +99,15 @@ pub struct LaunchResult {
 }
 
 fn launch_args(agent: LaunchAgent, prompt: Option<&str>) -> Vec<String> {
-    let Some(prompt) = prompt else { return Vec::new() };
-    agent.prompt_flags().iter().map(|arg| (*arg).to_string()).chain([prompt.to_string()]).collect()
+    let Some(prompt) = prompt else {
+        return Vec::new();
+    };
+    agent
+        .prompt_flags()
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .chain([prompt.to_string()])
+        .collect()
 }
 
 fn resume_codex_args(session_id: &str) -> Vec<String> {
@@ -112,15 +119,27 @@ fn npm_entrypoint(shim: &Path) -> Option<PathBuf> {
     let body = std::fs::read_to_string(shim).ok()?;
     let parent = shim.parent()?;
     for line in body.lines().filter(|line| line.contains("%_prog%")) {
-        let Some((_, suffix)) = ["%dp0%", "%~dp0"].into_iter().find_map(|marker| line.find(marker).map(|at| (marker, &line[at + marker.len()..]))) else {
+        let Some((_, suffix)) = ["%dp0%", "%~dp0"].into_iter().find_map(|marker| {
+            line.find(marker)
+                .map(|at| (marker, &line[at + marker.len()..]))
+        }) else {
             continue;
         };
-        let relative = suffix.split('"').next()?.trim_start_matches('\\').trim_start_matches('/');
-        if !relative.to_ascii_lowercase().starts_with("node_modules\\") || relative.split(|c| c == '\\' || c == '/').any(|part| part == "..") {
+        let relative = suffix
+            .split('"')
+            .next()?
+            .trim_start_matches('\\')
+            .trim_start_matches('/');
+        if !relative.to_ascii_lowercase().starts_with("node_modules\\")
+            || relative.split(['\\', '/']).any(|part| part == "..")
+        {
             continue;
         }
         let extension = Path::new(relative).extension()?.to_str()?;
-        if !["js", "cjs", "mjs"].iter().any(|allowed| extension.eq_ignore_ascii_case(allowed)) {
+        if !["js", "cjs", "mjs"]
+            .iter()
+            .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+        {
             continue;
         }
         let relative = relative.replace('\\', std::path::MAIN_SEPARATOR_STR);
@@ -136,22 +155,40 @@ fn launch_program(agent: LaunchAgent) -> Option<LaunchProgram> {
     let candidates = platform::cli_candidates(agent.binary());
     #[cfg(not(windows))]
     {
-        return Some(LaunchProgram { executable: candidates.into_iter().next()?, prefix_args: Vec::new() });
+        return Some(LaunchProgram {
+            executable: candidates.into_iter().next()?,
+            prefix_args: Vec::new(),
+        });
     }
     #[cfg(windows)]
     {
-    if let Some(executable) = candidates.iter().find(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))) {
-        return Some(LaunchProgram { executable: executable.clone(), prefix_args: Vec::new() });
-    }
-    if let (Some(shim), Some(node)) = (
-        candidates.iter().find(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))),
-        platform::cli_candidates("node").into_iter().find(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))),
-    ) {
-        if let Some(entrypoint) = npm_entrypoint(shim) {
-            return Some(LaunchProgram { executable: node, prefix_args: vec![entrypoint.to_string_lossy().into_owned()] });
+        if let Some(executable) = candidates.iter().find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        }) {
+            return Some(LaunchProgram {
+                executable: executable.clone(),
+                prefix_args: Vec::new(),
+            });
         }
-    }
-    None
+        if let (Some(shim), Some(node)) = (
+            candidates.iter().find(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+            }),
+            platform::cli_candidates("node").into_iter().find(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            }),
+        ) {
+            if let Some(entrypoint) = npm_entrypoint(shim) {
+                return Some(LaunchProgram {
+                    executable: node,
+                    prefix_args: vec![entrypoint.to_string_lossy().into_owned()],
+                });
+            }
+        }
+        None
     }
 }
 
@@ -162,10 +199,18 @@ pub(crate) fn cli_program(agent: LaunchAgent) -> Option<(PathBuf, Vec<String>)> 
 
 #[tauri::command]
 pub fn launch_agents() -> Vec<LaunchAgentStatus> {
-    [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity, LaunchAgent::Hermes]
-        .into_iter()
-        .map(|agent| LaunchAgentStatus { agent, available: launch_program(agent).is_some() })
-        .collect()
+    [
+        LaunchAgent::Claude,
+        LaunchAgent::Codex,
+        LaunchAgent::Antigravity,
+        LaunchAgent::Hermes,
+    ]
+    .into_iter()
+    .map(|agent| LaunchAgentStatus {
+        agent,
+        available: launch_program(agent).is_some(),
+    })
+    .collect()
 }
 
 /// Keep prompt text literal; line breaks and surrounding whitespace are data.
@@ -186,7 +231,9 @@ pub fn picker_start(last: &str) -> Option<String> {
     if !path.is_absolute() {
         return None;
     }
-    path.ancestors().find(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
+    path.ancestors()
+        .find(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 // ── Linux ─────────────────────────────────────────────────────────────────────
@@ -194,7 +241,9 @@ pub fn picker_start(last: &str) -> Option<String> {
 /// The shell's single quotes, only where needed: 'it'\''s' for it's.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn sh_quote(s: &str) -> String {
-    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:@,".contains(c));
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:@,".contains(c));
     if plain {
         s.to_string()
     } else {
@@ -207,15 +256,37 @@ pub fn sh_quote(s: &str) -> String {
 /// shell again in the project once Claude Code quits.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn shell_command(shell: &str, has_prompt: bool) -> Vec<String> {
-    let run = if has_prompt { r#"claude "$COUCOU_PROMPT""# } else { "claude" };
-    vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
+    let run = if has_prompt {
+        r#"claude "$COUCOU_PROMPT""#
+    } else {
+        "claude"
+    };
+    vec![
+        shell.to_string(),
+        "-lic".to_string(),
+        format!("{run}; exec {} -l", sh_quote(shell)),
+    ]
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-fn agent_shell_command(shell: &str, agent: LaunchAgent, program: &LaunchProgram, has_prompt: bool) -> Vec<String> {
+fn agent_shell_command(
+    shell: &str,
+    agent: LaunchAgent,
+    program: &LaunchProgram,
+    has_prompt: bool,
+) -> Vec<String> {
     let executable = sh_quote(&program.executable.to_string_lossy());
-    let prefix_args = program.prefix_args.iter().map(|arg| sh_quote(arg)).collect::<Vec<_>>().join(" ");
-    let executable = if prefix_args.is_empty() { executable } else { format!("{executable} {prefix_args}") };
+    let prefix_args = program
+        .prefix_args
+        .iter()
+        .map(|arg| sh_quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let executable = if prefix_args.is_empty() {
+        executable
+    } else {
+        format!("{executable} {prefix_args}")
+    };
     let args = if has_prompt {
         let prefix = agent.prompt_flags().join(" ");
         if prefix.is_empty() {
@@ -226,7 +297,11 @@ fn agent_shell_command(shell: &str, agent: LaunchAgent, program: &LaunchProgram,
     } else {
         executable
     };
-    vec![shell.to_string(), "-lic".to_string(), format!("{args}; exec {} -l", sh_quote(shell))]
+    vec![
+        shell.to_string(),
+        "-lic".to_string(),
+        format!("{args}; exec {} -l", sh_quote(shell)),
+    ]
 }
 
 /// The terminals we know how to hand a command and a folder to, best first
@@ -234,7 +309,15 @@ fn agent_shell_command(shell: &str, agent: LaunchAgent, program: &LaunchProgram,
 /// then the usual ones.
 #[cfg_attr(windows, allow(dead_code))]
 pub const LINUX_TERMINALS: &[&str] = &[
-    "x-terminal-emulator", "gnome-terminal", "ptyxis", "konsole", "kitty", "alacritty", "wezterm", "foot", "xterm",
+    "x-terminal-emulator",
+    "gnome-terminal",
+    "ptyxis",
+    "konsole",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "foot",
+    "xterm",
 ];
 
 /// The terminals to try, in order: $TERMINAL's program first, if set.
@@ -258,14 +341,28 @@ pub fn linux_candidates(env_terminal: Option<&str>) -> Vec<String> {
 /// gets this environment (COUCOU_PROMPT) and not the one of a running copy.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn linux_terminal_args(terminal: &str, dir: &str, command: &[String]) -> Vec<String> {
-    let name = Path::new(terminal).file_name().and_then(|n| n.to_str()).unwrap_or(terminal);
+    let name = Path::new(terminal)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(terminal);
     let mut args: Vec<String> = match name {
         "gnome-terminal" => vec![format!("--working-directory={dir}"), "--".into()],
         "ptyxis" => vec!["--new-window".into(), "-d".into(), dir.into(), "--".into()],
-        "konsole" => vec!["--separate".into(), "--workdir".into(), dir.into(), "-e".into()],
+        "konsole" => vec![
+            "--separate".into(),
+            "--workdir".into(),
+            dir.into(),
+            "-e".into(),
+        ],
         "kitty" => vec!["--directory".into(), dir.into()],
         "alacritty" => vec!["--working-directory".into(), dir.into(), "-e".into()],
-        "wezterm" => vec!["start".into(), "--always-new-process".into(), "--cwd".into(), dir.into(), "--".into()],
+        "wezterm" => vec![
+            "start".into(),
+            "--always-new-process".into(),
+            "--cwd".into(),
+            dir.into(),
+            "--".into(),
+        ],
         "foot" => vec![format!("--working-directory={dir}")],
         _ => vec!["-e".into()],
     };
@@ -279,26 +376,62 @@ pub fn linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str) -> S
     let prompt = clean_prompt(prompt);
     let has_prompt = !prompt.trim().is_empty();
     let command = shell_command(shell, has_prompt);
-    let env = if has_prompt { vec![("COUCOU_PROMPT".to_string(), prompt)] } else { Vec::new() };
-    Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env, dir: folder.to_string() }
+    let env = if has_prompt {
+        vec![("COUCOU_PROMPT".to_string(), prompt)]
+    } else {
+        Vec::new()
+    };
+    Spawn {
+        program: terminal.to_string(),
+        args: linux_terminal_args(terminal, folder, &command),
+        env,
+        dir: folder.to_string(),
+    }
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-fn linux_agent_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str, agent: LaunchAgent, program: &LaunchProgram) -> Spawn {
+fn linux_agent_spawn(
+    terminal: &str,
+    shell: &str,
+    folder: &str,
+    prompt: &str,
+    agent: LaunchAgent,
+    program: &LaunchProgram,
+) -> Spawn {
     let prompt = clean_prompt(prompt);
     let has_prompt = !prompt.trim().is_empty();
     let command = agent_shell_command(shell, agent, program, has_prompt);
-    let env = if has_prompt { vec![("COUCOU_PROMPT".to_string(), prompt)] } else { Vec::new() };
-    Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env, dir: folder.to_string() }
+    let env = if has_prompt {
+        vec![("COUCOU_PROMPT".to_string(), prompt)]
+    } else {
+        Vec::new()
+    };
+    Spawn {
+        program: terminal.to_string(),
+        args: linux_terminal_args(terminal, folder, &command),
+        env,
+        dir: folder.to_string(),
+    }
 }
 
 // ── Windows ───────────────────────────────────────────────────────────────────
 
-fn windows_agent_spawn(folder: &str, agent: LaunchAgent, program: &LaunchProgram, prompt: &str) -> Spawn {
+fn windows_agent_spawn(
+    folder: &str,
+    agent: LaunchAgent,
+    program: &LaunchProgram,
+    prompt: &str,
+) -> Spawn {
     Spawn {
         program: program.executable.to_string_lossy().into_owned(),
-        args: program.prefix_args.iter().cloned()
-            .chain(launch_args(agent, (!prompt.trim().is_empty()).then_some(prompt)))
+        args: program
+            .prefix_args
+            .iter()
+            .cloned()
+            .chain(launch_args(
+                agent,
+                (!prompt.trim().is_empty()).then_some(prompt),
+            ))
             .collect(),
         env: Vec::new(),
         dir: folder.to_string(),
@@ -318,14 +451,25 @@ pub fn drop_text(paths: &[String], windows: bool) -> String {
         .iter()
         .map(|path| {
             if windows {
-                if path.chars().any(|c| c == ' ' || "&()[]{}^=;!'+,`~".contains(c)) {
+                if path
+                    .chars()
+                    .any(|c| c == ' ' || "&()[]{}^=;!'+,`~".contains(c))
+                {
                     format!("\"{path}\"")
                 } else {
                     path.clone()
                 }
             } else {
                 let special = " ()'\"\\&;|<>*?[]{}$`!#~";
-                path.chars().map(|c| if special.contains(c) { format!("\\{c}") } else { c.to_string() }).collect()
+                path.chars()
+                    .map(|c| {
+                        if special.contains(c) {
+                            format!("\\{c}")
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect()
             }
         })
         .collect();
@@ -364,7 +508,10 @@ fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
-    let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_absolute()).unwrap_or_else(|| "/bin/bash".into());
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| Path::new(s).is_absolute())
+        .unwrap_or_else(|| "/bin/bash".into());
     let env_terminal = std::env::var("TERMINAL").ok();
     for candidate in linux_candidates(env_terminal.as_deref()) {
         let Some(path) = (if Path::new(&candidate).is_absolute() {
@@ -374,7 +521,14 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String,
         }) else {
             continue;
         };
-        let spawn = linux_agent_spawn(&path.to_string_lossy(), &shell, folder, prompt, agent, &program);
+        let spawn = linux_agent_spawn(
+            &path.to_string_lossy(),
+            &shell,
+            folder,
+            prompt,
+            agent,
+            &program,
+        );
         match start(&spawn, false) {
             Ok(()) => return Ok(candidate),
             Err(err) => crate::log::line(format!("launch: {candidate} didn't start: {err}")),
@@ -387,31 +541,54 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String,
 fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
     let spawn = windows_agent_spawn(folder, agent, &program, prompt);
-    start(&spawn, true).map(|_| "console".into()).map_err(|err| {
-        crate::log::line(format!("launch: couldn't start {}: {err}", agent.label()));
-        LaunchError::TerminalStartFailed
-    })
+    start(&spawn, true)
+        .map(|_| "console".into())
+        .map_err(|err| {
+            crate::log::line(format!("launch: couldn't start {}: {err}", agent.label()));
+            LaunchError::TerminalStartFailed
+        })
 }
 
 /// Opens the user's terminal in `folder` with the selected agent and prompt.
 #[tauri::command]
 pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> LaunchResult {
     if !valid_folder(&folder) {
-        crate::log::line(format!("launch: {} is not an existing folder", session_window::folder_name(&folder)));
-        return LaunchResult { ok: false, error: Some(LaunchError::InvalidFolder) };
+        crate::log::line(format!(
+            "launch: {} is not an existing folder",
+            session_window::folder_name(&folder)
+        ));
+        return LaunchResult {
+            ok: false,
+            error: Some(LaunchError::InvalidFolder),
+        };
     }
     if prompt.contains('\0') {
-        return LaunchResult { ok: false, error: Some(LaunchError::InvalidPrompt) };
+        return LaunchResult {
+            ok: false,
+            error: Some(LaunchError::InvalidPrompt),
+        };
     }
     let name = session_window::folder_name(&folder).to_string();
     match launch_here(&folder, &prompt, agent) {
         Ok(terminal) => {
-            crate::log::line(format!("launch: {} in {name} with {terminal}", agent.label()));
-            LaunchResult { ok: true, error: None }
+            crate::log::line(format!(
+                "launch: {} in {name} with {terminal}",
+                agent.label()
+            ));
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
         }
         Err(err) => {
-            crate::log::line(format!("launch: couldn't start {} in {name}: {err:?}", agent.label()));
-            LaunchResult { ok: false, error: Some(err) }
+            crate::log::line(format!(
+                "launch: couldn't start {} in {name}: {err:?}",
+                agent.label()
+            ));
+            LaunchResult {
+                ok: false,
+                error: Some(err),
+            }
         }
     }
 }
@@ -430,7 +607,10 @@ fn open_codex_session_sync(session_id: &str) -> bool {
     #[cfg(windows)]
     {
         let opened = start(&spawn, true).is_ok();
-        crate::log::line(format!("session history: Codex resume {}", if opened { "started" } else { "failed" }));
+        crate::log::line(format!(
+            "session history: Codex resume {}",
+            if opened { "started" } else { "failed" }
+        ));
         opened
     }
     #[cfg(not(windows))]
@@ -453,24 +633,38 @@ pub async fn open_codex_session(session_id: String) -> bool {
 pub async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
     let title = crate::i18n::t("Choose a folder…");
     let start = start.as_deref().and_then(picker_start);
-    tauri::async_runtime::spawn_blocking(move || platform::pick_folder(&app, start.as_deref(), &title))
-        .await
-        .ok()
-        .flatten()
-        .filter(|p| valid_folder(p))
+    tauri::async_runtime::spawn_blocking(move || {
+        platform::pick_folder(&app, start.as_deref(), &title)
+    })
+    .await
+    .ok()
+    .flatten()
+    .filter(|p| valid_folder(p))
 }
 
 /// Brings the session's window forward and pastes the paths into it.
 /// "pasted"; "copied" when they could only be put on the clipboard (the
 /// window wasn't found, or the keystroke was refused); "failed".
 #[tauri::command]
-pub async fn drop_into_session(session_id: String, path: Option<String>, paths: Vec<String>) -> String {
-    let paths: Vec<String> = paths.into_iter().filter(|p| Path::new(p).is_absolute()).take(32).collect();
+pub async fn drop_into_session(
+    session_id: String,
+    path: Option<String>,
+    paths: Vec<String>,
+) -> String {
+    let paths: Vec<String> = paths
+        .into_iter()
+        .filter(|p| Path::new(p).is_absolute())
+        .take(32)
+        .collect();
     if paths.is_empty() {
         return "failed".into();
     }
     let text = drop_text(&paths, cfg!(windows));
-    let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
+    let folder = path
+        .as_deref()
+        .map(session_window::folder_name)
+        .unwrap_or_default()
+        .to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let in_herdr = herdr::focus(&session_id);
         let owners = session_window::lookup(&session_id);
@@ -478,7 +672,8 @@ pub async fn drop_into_session(session_id: String, path: Option<String>, paths: 
         let focused = match owners.as_deref() {
             Some(owners) => {
                 let title = session_window::title(&session_id);
-                let terminal_focus = platform::focus_session_window_for_drop(owners, &folder, title.as_deref());
+                let terminal_focus =
+                    platform::focus_session_window_for_drop(owners, &folder, title.as_deref());
                 if terminal_focus == platform::DropSessionFocus::NotWindowsTerminal {
                     platform::focus_session_window(owners, &folder) || in_herdr
                 } else {
@@ -488,10 +683,21 @@ pub async fn drop_into_session(session_id: String, path: Option<String>, paths: 
             None => in_herdr,
         };
         #[cfg(not(windows))]
-        let focused = owners.as_deref().is_some_and(|owners| platform::focus_session_window(owners, &folder)) || in_herdr;
-        crate::log::line(format!("drop: {} file(s) into a session, target selected: {focused}", paths.len()));
+        let focused = owners
+            .as_deref()
+            .is_some_and(|owners| platform::focus_session_window(owners, &folder))
+            || in_herdr;
+        crate::log::line(format!(
+            "drop: {} file(s) into a session, target selected: {focused}",
+            paths.len()
+        ));
         if !focused {
-            return if flow::paste::copy(&text) { "copied" } else { "failed" }.to_string();
+            return if flow::paste::copy(&text) {
+                "copied"
+            } else {
+                "failed"
+            }
+            .to_string();
         }
         // The window takes a moment to come forward and take the keyboard.
         std::thread::sleep(Duration::from_millis(250));
@@ -522,17 +728,32 @@ mod tests {
         let kept = dir.join("kept");
         std::fs::create_dir_all(&kept).unwrap();
         let kept_s = kept.to_string_lossy().into_owned();
-        assert_eq!(picker_start(&kept_s), Some(kept_s.clone()), "an existing folder opens as it is");
+        assert_eq!(
+            picker_start(&kept_s),
+            Some(kept_s.clone()),
+            "an existing folder opens as it is"
+        );
         let gone = kept.join("gone").join("deeper");
-        assert_eq!(picker_start(&gone.to_string_lossy()), Some(kept_s), "a deleted folder opens at the nearest one left");
-        assert_eq!(picker_start("relative/path"), None, "a relative path leaves the system's default");
+        assert_eq!(
+            picker_start(&gone.to_string_lossy()),
+            Some(kept_s),
+            "a deleted folder opens at the nearest one left"
+        );
+        assert_eq!(
+            picker_start("relative/path"),
+            None,
+            "a relative path leaves the system's default"
+        );
         assert_eq!(picker_start(""), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn prompt_text_keeps_line_breaks_and_surrounding_whitespace() {
-        assert_eq!(clean_prompt("  fix the bug \n\r\n and test it  "), "  fix the bug \n\r\n and test it  ");
+        assert_eq!(
+            clean_prompt("  fix the bug \n\r\n and test it  "),
+            "  fix the bug \n\r\n and test it  "
+        );
         assert_eq!(clean_prompt("   "), "   ");
     }
 
@@ -541,9 +762,20 @@ mod tests {
         let prompt = "first: \"quote\"; & safe\r\nsecond: á你好";
         assert_eq!(launch_args(LaunchAgent::Claude, Some(prompt)), vec![prompt]);
         assert_eq!(launch_args(LaunchAgent::Codex, Some(prompt)), vec![prompt]);
-        assert_eq!(launch_args(LaunchAgent::Antigravity, Some(prompt)), s(&["-i", prompt]));
-        assert_eq!(launch_args(LaunchAgent::Hermes, Some(prompt)), s(&["chat", "-q", prompt]));
-        for agent in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity, LaunchAgent::Hermes] {
+        assert_eq!(
+            launch_args(LaunchAgent::Antigravity, Some(prompt)),
+            s(&["-i", prompt])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Hermes, Some(prompt)),
+            s(&["chat", "-q", prompt])
+        );
+        for agent in [
+            LaunchAgent::Claude,
+            LaunchAgent::Codex,
+            LaunchAgent::Antigravity,
+            LaunchAgent::Hermes,
+        ] {
             assert!(launch_args(agent, None).is_empty());
         }
     }
@@ -553,30 +785,72 @@ mod tests {
     fn delegated_hostile_prompt_reaches_the_command_as_one_literal_argument() {
         let fixture = "aspas \"x\" 'y'; ponto e virgula & | ^ %PATH% $(whoami) `z`
 segunda linha 你好";
-        let direct = LaunchProgram { executable: PathBuf::from("synthetic-agent"), prefix_args: Vec::new() };
-        let shim = LaunchProgram { executable: PathBuf::from("synthetic-node"), prefix_args: vec!["entry.js".into()] };
+        let direct = LaunchProgram {
+            executable: PathBuf::from("synthetic-agent"),
+            prefix_args: Vec::new(),
+        };
+        let shim = LaunchProgram {
+            executable: PathBuf::from("synthetic-node"),
+            prefix_args: vec!["entry.js".into()],
+        };
         // J11.7: o Antigravity também recebe o pedido como um argumento só, depois do `-i` (a opção dele).
-        for agent in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity] {
+        for agent in [
+            LaunchAgent::Claude,
+            LaunchAgent::Codex,
+            LaunchAgent::Antigravity,
+        ] {
             let flags: Vec<String> = agent.prompt_flags().iter().map(|f| f.to_string()).collect();
-            let com_flags = |antes: Vec<String>| antes.into_iter().chain(flags.clone()).chain([fixture.to_string()]).collect::<Vec<String>>();
-            for (program, expected) in [(&direct, com_flags(Vec::new())), (&shim, com_flags(vec!["entry.js".to_string()]))] {
+            let com_flags = |antes: Vec<String>| {
+                antes
+                    .into_iter()
+                    .chain(flags.clone())
+                    .chain([fixture.to_string()])
+                    .collect::<Vec<String>>()
+            };
+            for (program, expected) in [
+                (&direct, com_flags(Vec::new())),
+                (&shim, com_flags(vec!["entry.js".to_string()])),
+            ] {
                 let spawn = windows_agent_spawn(r"C:\synthetic\project", agent, program, fixture);
                 assert_eq!(spawn.args, expected);
                 assert!(spawn.env.is_empty());
                 // O mesmo `Command` que `start` monta: os argumentos saem iguais, sem shell no meio.
                 let mut cmd = Command::new(&spawn.program);
                 cmd.args(&spawn.args);
-                let got: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+                let got: Vec<String> = cmd
+                    .get_args()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect();
                 assert_eq!(got, expected);
-                let exe = Path::new(&spawn.program).file_stem().unwrap().to_string_lossy().to_ascii_lowercase();
-                assert!(!["cmd", "powershell", "pwsh", "sh", "bash", "wt"].contains(&exe.as_str()), "{exe}");
+                let exe = Path::new(&spawn.program)
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                assert!(
+                    !["cmd", "powershell", "pwsh", "sh", "bash", "wt"].contains(&exe.as_str()),
+                    "{exe}"
+                );
             }
         }
         // No Linux o texto viaja só no ambiente do terminal, nunca na linha de comando.
         for agent in [LaunchAgent::Claude, LaunchAgent::Antigravity] {
-            let linux = linux_agent_spawn("synthetic-term", "/bin/sh", "/synthetic/project", fixture, agent, &direct);
-            assert_eq!(linux.env, vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]);
-            assert!(linux.args.iter().all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
+            let linux = linux_agent_spawn(
+                "synthetic-term",
+                "/bin/sh",
+                "/synthetic/project",
+                fixture,
+                agent,
+                &direct,
+            );
+            assert_eq!(
+                linux.env,
+                vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]
+            );
+            assert!(linux
+                .args
+                .iter()
+                .all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
         }
     }
 
@@ -588,10 +862,22 @@ segunda linha 你好";
 
     #[test]
     fn launch_agent_names_are_stable_for_the_bridge() {
-        assert_eq!(serde_json::to_string(&LaunchAgent::Claude).unwrap(), "\"claude\"");
-        assert_eq!(serde_json::to_string(&LaunchAgent::Codex).unwrap(), "\"codex\"");
-        assert_eq!(serde_json::to_string(&LaunchAgent::Antigravity).unwrap(), "\"antigravity\"");
-        assert_eq!(serde_json::to_string(&LaunchAgent::Hermes).unwrap(), "\"hermes\"");
+        assert_eq!(
+            serde_json::to_string(&LaunchAgent::Claude).unwrap(),
+            "\"claude\""
+        );
+        assert_eq!(
+            serde_json::to_string(&LaunchAgent::Codex).unwrap(),
+            "\"codex\""
+        );
+        assert_eq!(
+            serde_json::to_string(&LaunchAgent::Antigravity).unwrap(),
+            "\"antigravity\""
+        );
+        assert_eq!(
+            serde_json::to_string(&LaunchAgent::Hermes).unwrap(),
+            "\"hermes\""
+        );
     }
 
     #[cfg(windows)]
@@ -624,23 +910,41 @@ segunda linha 你好";
     #[cfg(windows)]
     #[test]
     fn native_spawn_preserves_prompt_as_one_argument_for_every_agent() {
-        let dir = std::env::temp_dir().join(format!("coucou-launch-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "coucou-launch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir(&dir).unwrap();
         let capture = dir.join("capture.js");
         let output = dir.join("argv.json");
-        let fixture = "quote: \"double\"; shell: ; & | ^ %PATH% $HOME ` $(synthetic)\nunicode: áé你好";
+        let fixture =
+            "quote: \"double\"; shell: ; & | ^ %PATH% $HOME ` $(synthetic)\nunicode: áé你好";
         std::fs::write(
             &capture,
             "require('node:fs').writeFileSync(process.env.COUCOU_LAUNCH_ARGV, JSON.stringify(process.argv.slice(2)), 'utf8');",
         )
         .unwrap();
-        let node = platform::find_on_path("node").expect("synthetic Windows build provides node.exe");
-        let program = LaunchProgram { executable: node, prefix_args: vec![capture.to_string_lossy().into_owned()] };
+        let node =
+            platform::find_on_path("node").expect("synthetic Windows build provides node.exe");
+        let program = LaunchProgram {
+            executable: node,
+            prefix_args: vec![capture.to_string_lossy().into_owned()],
+        };
         let expected_args = [
             (LaunchAgent::Claude, vec![fixture.to_string()]),
             (LaunchAgent::Codex, vec![fixture.to_string()]),
-            (LaunchAgent::Antigravity, vec!["-i".to_string(), fixture.to_string()]),
-            (LaunchAgent::Hermes, vec!["chat".to_string(), "-q".to_string(), fixture.to_string()]),
+            (
+                LaunchAgent::Antigravity,
+                vec!["-i".to_string(), fixture.to_string()],
+            ),
+            (
+                LaunchAgent::Hermes,
+                vec!["chat".to_string(), "-q".to_string(), fixture.to_string()],
+            ),
         ];
         for (agent, expected) in expected_args {
             let spawn = windows_agent_spawn(&dir.to_string_lossy(), agent, &program, fixture);
@@ -650,11 +954,21 @@ segunda linha 你好";
                 .env("COUCOU_LAUNCH_ARGV", &output)
                 .output()
                 .unwrap();
-            let actual = std::fs::read(&output).ok().and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok());
+            let actual = std::fs::read(&output)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok());
             let matched = actual.as_ref().is_some_and(|args| args == &expected);
             let _ = std::fs::remove_file(&output);
-            assert!(result.status.success(), "synthetic native launch failed for {}", agent.label());
-            assert!(matched, "native argv did not preserve the synthetic prompt for {}", agent.label());
+            assert!(
+                result.status.success(),
+                "synthetic native launch failed for {}",
+                agent.label()
+            );
+            assert!(
+                matched,
+                "native argv did not preserve the synthetic prompt for {}",
+                agent.label()
+            );
         }
         let _ = std::fs::remove_file(&capture);
         let _ = std::fs::remove_dir(&dir);
@@ -662,12 +976,28 @@ segunda linha 你好";
 
     #[test]
     fn invalid_synthetic_input_is_rejected_before_any_process_is_started() {
-        let result = launch_session("relative/not-a-folder".into(), "request".into(), LaunchAgent::Claude);
-        assert_eq!(result, LaunchResult { ok: false, error: Some(LaunchError::InvalidFolder) });
+        let result = launch_session(
+            "relative/not-a-folder".into(),
+            "request".into(),
+            LaunchAgent::Claude,
+        );
+        assert_eq!(
+            result,
+            LaunchResult {
+                ok: false,
+                error: Some(LaunchError::InvalidFolder)
+            }
+        );
 
         let folder = std::env::temp_dir().to_string_lossy().into_owned();
         let result = launch_session(folder, "bad\0prompt".into(), LaunchAgent::Claude);
-        assert_eq!(result, LaunchResult { ok: false, error: Some(LaunchError::InvalidPrompt) });
+        assert_eq!(
+            result,
+            LaunchResult {
+                ok: false,
+                error: Some(LaunchError::InvalidPrompt)
+            }
+        );
     }
 
     #[test]
@@ -679,7 +1009,10 @@ segunda linha 你好";
         assert!(!valid_folder("/no/such/folder/coucou-xyz"));
         let file = dir.join("coucou-launch-test-file.txt");
         std::fs::write(&file, "x").unwrap();
-        assert!(!valid_folder(&file.to_string_lossy()), "a file is not a folder");
+        assert!(
+            !valid_folder(&file.to_string_lossy()),
+            "a file is not a folder"
+        );
         let _ = std::fs::remove_file(file);
     }
 
@@ -695,9 +1028,16 @@ segunda linha 你好";
     fn the_shell_runs_claude_with_the_variable_never_the_prompt() {
         assert_eq!(
             shell_command("/bin/zsh", true),
-            s(&["/bin/zsh", "-lic", r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#])
+            s(&[
+                "/bin/zsh",
+                "-lic",
+                r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#
+            ])
         );
-        assert_eq!(shell_command("/usr/bin/fish", false), s(&["/usr/bin/fish", "-lic", "claude; exec /usr/bin/fish -l"]));
+        assert_eq!(
+            shell_command("/usr/bin/fish", false),
+            s(&["/usr/bin/fish", "-lic", "claude; exec /usr/bin/fish -l"])
+        );
     }
 
     #[test]
@@ -720,12 +1060,18 @@ segunda linha 你好";
             want.extend(cmd.iter().cloned());
             assert_eq!(args, want);
         };
-        tail(with("/usr/bin/gnome-terminal"), &["--working-directory=/home/me/My Project", "--"]);
+        tail(
+            with("/usr/bin/gnome-terminal"),
+            &["--working-directory=/home/me/My Project", "--"],
+        );
         tail(with("ptyxis"), &["--new-window", "-d", dir, "--"]);
         tail(with("konsole"), &["--separate", "--workdir", dir, "-e"]);
         tail(with("kitty"), &["--directory", dir]);
         tail(with("alacritty"), &["--working-directory", dir, "-e"]);
-        tail(with("wezterm"), &["start", "--always-new-process", "--cwd", dir, "--"]);
+        tail(
+            with("wezterm"),
+            &["start", "--always-new-process", "--cwd", dir, "--"],
+        );
         tail(with("foot"), &["--working-directory=/home/me/My Project"]);
         tail(with("x-terminal-emulator"), &["-e"]);
         tail(with("/opt/st/st"), &["-e"]);
@@ -737,9 +1083,22 @@ segunda linha 你好";
         let spawn = linux_spawn("/usr/bin/kitty", "/bin/zsh", "/home/me/p", nasty);
         assert_eq!(spawn.program, "/usr/bin/kitty");
         assert_eq!(spawn.dir, "/home/me/p");
-        assert_eq!(spawn.env, vec![("COUCOU_PROMPT".to_string(), nasty.to_string())]);
-        assert!(spawn.args.iter().all(|a| !a.contains("login") && !a.contains("rm -rf")), "{:?}", spawn.args);
-        assert_eq!(spawn.args.last().unwrap(), r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#);
+        assert_eq!(
+            spawn.env,
+            vec![("COUCOU_PROMPT".to_string(), nasty.to_string())]
+        );
+        assert!(
+            spawn
+                .args
+                .iter()
+                .all(|a| !a.contains("login") && !a.contains("rm -rf")),
+            "{:?}",
+            spawn.args
+        );
+        assert_eq!(
+            spawn.args.last().unwrap(),
+            r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#
+        );
 
         let empty = linux_spawn("kitty", "/bin/zsh", "/home/me/p", "  \n ");
         assert!(empty.env.is_empty());
@@ -752,8 +1111,14 @@ segunda linha 你好";
             drop_text(&s(&["/tmp/Screenshot 2026-11-06 at 14.03.22.png"]), false),
             r"/tmp/Screenshot\ 2026-11-06\ at\ 14.03.22.png "
         );
-        assert_eq!(drop_text(&s(&["/a/b.txt", "/c/it's (1).md"]), false), r"/a/b.txt /c/it\'s\ \(1\).md ");
-        assert_eq!(drop_text(&s(&[r"C:\Users\me\a.png"]), true), r"C:\Users\me\a.png ");
+        assert_eq!(
+            drop_text(&s(&["/a/b.txt", "/c/it's (1).md"]), false),
+            r"/a/b.txt /c/it\'s\ \(1\).md "
+        );
+        assert_eq!(
+            drop_text(&s(&[r"C:\Users\me\a.png"]), true),
+            r"C:\Users\me\a.png "
+        );
         assert_eq!(
             drop_text(&s(&[r"C:\Users\me\My Shots\a.png", r"D:\x.txt"]), true),
             r#""C:\Users\me\My Shots\a.png" D:\x.txt "#
@@ -764,13 +1129,37 @@ segunda linha 你好";
     /// (GEMINI_HOME, HOME, USERPROFILE) nem o armazenamento em arquivo: a abertura é a `agy -i` normal.
     #[test]
     fn nenhum_agente_leva_variavel_de_conta_do_antigravity() {
-        let program = LaunchProgram { executable: PathBuf::from("C:\\sint\\agy.exe"), prefix_args: Vec::new() };
-        let proibidas = ["GEMINI_HOME", "HOME", "USERPROFILE", "AGY_ACP_FORCE_FILE_STORAGE"];
-        for agente in [LaunchAgent::Claude, LaunchAgent::Codex, LaunchAgent::Antigravity] {
+        let program = LaunchProgram {
+            executable: PathBuf::from("C:\\sint\\agy.exe"),
+            prefix_args: Vec::new(),
+        };
+        let proibidas = [
+            "GEMINI_HOME",
+            "HOME",
+            "USERPROFILE",
+            "AGY_ACP_FORCE_FILE_STORAGE",
+        ];
+        for agente in [
+            LaunchAgent::Claude,
+            LaunchAgent::Codex,
+            LaunchAgent::Antigravity,
+        ] {
             let spawn = windows_agent_spawn("C:\\sint\\site", agente, &program, "corrige o login");
-            assert!(spawn.env.iter().all(|(k, _)| !proibidas.contains(&k.as_str())), "{agente:?}: {:?}", spawn.env);
+            assert!(
+                spawn
+                    .env
+                    .iter()
+                    .all(|(k, _)| !proibidas.contains(&k.as_str())),
+                "{agente:?}: {:?}",
+                spawn.env
+            );
         }
-        let agy = windows_agent_spawn("C:\\sint\\site", LaunchAgent::Antigravity, &program, "corrige o login");
+        let agy = windows_agent_spawn(
+            "C:\\sint\\site",
+            LaunchAgent::Antigravity,
+            &program,
+            "corrige o login",
+        );
         assert_eq!(agy.args, ["-i", "corrige o login"]);
     }
 }
