@@ -1,5 +1,8 @@
 // Fechar o dia (fala 3) and "Adiar tudo" through the real bridge, with Rust's answers stubbed.
 
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, internals, sent } from "./tauri.mjs";
