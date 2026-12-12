@@ -305,3 +305,111 @@ test("the pill shows play/pause and next on hover, only with a track", () => {
   pill.el.fire("mouseleave");
   assert.ok(!pill.el.classList.contains("controls"));
 });
+
+test("the Spotify card syncs artwork, play icon offset, and scrub bar (with ad and zero-duration guards)", () => {
+  const card = buildSpotifyCard();
+  Spotify.state = playing({ playing: false, position: 20 });
+  card.sync();
+
+  const art = card.el.querySelector("np-art");
+  const img = art.find("IMG")[0];
+  assert.equal(art.classList.contains("has-art"), false);
+  assert.equal(img.getAttribute("src"), null);
+
+  Spotify.artwork = { artUrl: "https://i.scdn.co/image/abc", dataUrl: "data:image/jpeg;base64,BB" };
+  card.sync();
+  assert.equal(art.classList.contains("has-art"), true);
+  assert.equal(img.getAttribute("src"), "data:image/jpeg;base64,BB");
+
+  const play = card.el.querySelector("np-play");
+  assert.equal(play.children[0].style.transform, "translateX(1px)");
+  Spotify.state = playing({ playing: true });
+  card.sync();
+  assert.equal(play.children[0].style.transform, undefined);
+
+  // Dragging the progress bar previews times and commits seek on release.
+  const bar = card.el.querySelector("np-progress").querySelector("np-bar");
+  const elapsed = card.el.querySelector("np-time.elapsed");
+  const remaining = card.el.querySelector("np-time.remaining");
+  bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 10, right: 100, bottom: 10 });
+
+  bar.fire("pointerdown", { button: 0, clientX: 50, pointerId: 1 });
+  assert.equal(bar.classList.contains("active"), true);
+  assert.equal(elapsed.textContent, "1:30");
+  assert.equal(remaining.textContent, "-1:30");
+
+  const before = sent("spotify_control").length;
+  bar.fire("pointerup", { clientX: 50 });
+  assert.deepEqual(sent("spotify_control").slice(before), [{ action: "seek", value: 90 }]);
+  assert.equal(Spotify.state.position, 90);
+
+  // Ads and zero-duration tracks disable scrubbing and never emit seek.
+  for (const blocked of [
+    track({ id: "spotify:ad:42", duration: 30 }),
+    track({ id: "spotify:track:live", duration: 0 }),
+  ]) {
+    Spotify.state = playing({ track: blocked });
+    card.sync();
+    const beforeBlocked = sent("spotify_control").length;
+    bar.fire("pointerdown", { button: 0, clientX: 50, pointerId: 2 });
+    bar.fire("pointerup", { clientX: 50 });
+    assert.equal(bar.classList.contains("active"), false);
+    assert.equal(sent("spotify_control").length, beforeBlocked);
+  }
+});
+
+test("the Spotify card's 500 ms timer cleans up on pause, hide, and disconnect", () => {
+  const realSet = window.setInterval;
+  const realClear = window.clearInterval;
+  let nextId = 1;
+  const active = new Map();
+  window.setInterval = (fn, ms) => {
+    const id = nextId++;
+    active.set(id, { fn, ms });
+    return id;
+  };
+  window.clearInterval = (id) => active.delete(id);
+
+  const card = buildSpotifyCard();
+  try {
+    Spotify.state = playing({ playing: true, positionAt: Date.now() });
+    State.mode = "expanded";
+    State.view = "overview";
+
+    // Disconnected: no interval.
+    card.el.isConnected = false;
+    card.sync();
+    assert.equal(active.size, 0);
+
+    // Connected, playing, expanded overview: 500 ms interval starts.
+    card.el.isConnected = true;
+    card.sync();
+    assert.equal(active.size, 1);
+    assert.equal([...active.values()][0].ms, 500);
+
+    // Pausing clears it.
+    Spotify.state = playing({ playing: false });
+    card.sync();
+    assert.equal(active.size, 0);
+
+    // Leaving overview clears it.
+    Spotify.state = playing({ playing: true });
+    card.sync();
+    assert.equal(active.size, 1);
+    State.view = "prompt";
+    card.sync();
+    assert.equal(active.size, 0);
+
+    // Disconnecting without another sync cleans up on the next tick.
+    State.view = "overview";
+    card.sync();
+    assert.equal(active.size, 1);
+    card.el.isConnected = false;
+    for (const { fn } of [...active.values()]) fn();
+    assert.equal(active.size, 0);
+  } finally {
+    card.el.isConnected = false;
+    window.setInterval = realSet;
+    window.clearInterval = realClear;
+  }
+});
