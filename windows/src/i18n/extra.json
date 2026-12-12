@@ -10428,6 +10428,51 @@
     },
     "From: {name}": {
       "pt-BR": "De: {name}"
+    },
+    "Try again": {
+      "zh-Hans": "重试", "hi": "फिर से कोशिश करें", "es": "Intentar de nuevo", "ar": "حاول مرة أخرى", "fr": "Réessayer", "bn": "আবার চেষ্টা করুন", "pt-BR": "Tentar novamente", "ru": "Попробовать снова", "id": "Coba lagi", "de": "Erneut versuchen", "tr": "Tekrar dene", "ko": "다시 시도", "ja": "もう一度試す"
+    },
+    "Could not open this page": {
+      "zh-Hans": "无法打开此页面", "hi": "यह पेज नहीं खुल सका", "es": "No se pudo abrir esta página", "ar": "تعذر فتح هذه الصفحة", "fr": "Impossible d’ouvrir cette page", "bn": "এই পৃষ্ঠাটি খোলা যায়নি", "pt-BR": "Não foi possível abrir esta página", "ru": "Не удалось открыть эту страницу", "id": "Tidak dapat membuka halaman ini", "de": "Diese Seite konnte nicht geöffnet werden", "tr": "Bu sayfa açılamadı", "ko": "이 페이지를 열 수 없습니다", "ja": "このページを開けませんでした"
+    },
+    "Something went wrong while loading this section. You can try again or switch to another page.": {
+      "zh-Hans": "加载此部分时出错。您可以重试或切换到其他页面。", "hi": "इस अनुभाग को लोड करते समय कुछ गलत हो गया। आप फिर से कोशिश कर सकते हैं या दूसरे पेज पर जा सकते हैं।", "es": "Algo salió mal al cargar esta sección. Puedes intentarlo de nuevo o cambiar a otra página.", "ar": "حدث خطأ أثناء تحميل هذا القسم. يمكنك المحاولة مرة أخرى أو الانتقال إلى صفحة أخرى.", "fr": "Un problème est survenu lors du chargement de cette section. Vous pouvez réessayer ou ouvrir une autre page.", "bn": "এই বিভাগটি লোড করার সময় কিছু ভুল হয়েছে। আপনি আবার চেষ্টা করতে পারেন বা অন্য পৃষ্ঠায় যেতে পারেন।", "pt-BR": "Algo deu errado ao carregar esta seção. Você pode tentar novamente ou abrir outra página.", "ru": "При загрузке этого раздела произошла ошибка. Попробуйте снова или перейдите на другую страницу.", "id": "Terjadi kesalahan saat memuat bagian ini. Anda dapat mencoba lagi atau beralih ke halaman lain.", "de": "Beim Laden dieses Bereichs ist ein Fehler aufgetreten. Du kannst es erneut versuchen oder zu einer anderen Seite wechseln.", "tr": "Bu bölüm yüklenirken bir sorun oluştu. Tekrar deneyebilir veya başka bir sayfaya geçebilirsiniz.", "ko": "이 섹션을 불러오는 중 문제가 발생했습니다. 다시 시도하거나 다른 페이지로 이동할 수 있습니다.", "ja": "このセクションの読み込み中に問題が発生しました。もう一度試すか、別のページに切り替えてください。"
+    },
+    "Loading routines…": {
+      "zh-Hans": "正在加载例程…", "hi": "रूटीन लोड हो रहे हैं…", "es": "Cargando rutinas…", "ar": "جارٍ تحميل الروتين…", "fr": "Chargement des routines…", "bn": "রুটিন লোড হচ্ছে…", "pt-BR": "Carregando rotinas…", "ru": "Загрузка рутин…", "id": "Memuat rutinitas…", "de": "Routinen werden geladen…", "tr": "Rutinler yükleniyor…", "ko": "루틴 불러오는 중…", "ja": "ルーティンを読み込み中…"
+    },
+    "Could not load routines": {
+      "zh-Hans": "无法加载例程", "hi": "रूटीन लोड नहीं हो सके", "es": "No se pudieron cargar las rutinas", "ar": "تعذر تحميل الروتين", "fr": "Impossible de charger les routines", "bn": "রুটিন লোড করা যায়নি", "pt-BR": "Não foi possível carregar as rotinas", "ru": "Не удалось загрузить рутины", "id": "Tidak dapat memuat rutinitas", "de": "Routinen konnten nicht geladen werden", "tr": "Rutinler yüklenemedi", "ko": "루틴을 불러올 수 없습니다", "ja": "ルーティンを読み込めませんでした"
+    },
+    "Could not load your routines right now. Try again in a moment.": {
+      "zh-Hans": "目前无法加载您的例程。请稍后重试。", "hi": "अभी आपके रूटीन लोड नहीं हो सके। कुछ देर बाद फिर से कोशिश करें।", "es": "No se pudieron cargar tus rutinas en este momento. Inténtalo de nuevo en un momento.", "ar": "تعذر تحميل الروتين الخاص بك الآن. حاول مرة أخرى بعد لحظة.", "fr": "Impossible de charger vos routines pour le moment. Réessayez dans un instant.", "bn": "এই মুহূর্তে আপনার রুটিনগুলো লোড করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।", "pt-BR": "Não foi possível carregar suas rotinas agora. Tente novamente em instantes.", "ru": "Не удалось загрузить ваши рутины прямо сейчас. Попробуйте снова через мгновение.", "id": "Tidak dapat memuat rutinitas Anda saat ini. Coba lagi sebentar lagi.", "de": "Deine Routinen konnten gerade nicht geladen werden. Versuche es gleich noch einmal.", "tr": "Rutinleriniz şu anda yüklenemedi. Birazdan tekrar deneyin.", "ko": "지금은 루틴을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.", "ja": "現在ルーティンを読み込めませんでした。しばらくしてからもう一度お試しください。"
+    },
+    "Loading repository helpers…": {
+      "zh-Hans": "正在加载仓库助手…", "hi": "रिपॉज़िटरी हेल्पर लोड हो रहे हैं…", "es": "Cargando ayudantes de repositorio…", "ar": "جارٍ تحميل مساعدي المستودعات…", "fr": "Chargement des assistants de dépôt…", "bn": "রিপোজিটরি হেল্পার লোড হচ্ছে…", "pt-BR": "Carregando ajudantes de repositório…", "ru": "Загрузка помощников репозиториев…", "id": "Memuat pembantu repositori…", "de": "Repository-Helfer werden geladen…", "tr": "Depo yardımcıları yükleniyor…", "ko": "저장소 도우미 불러오는 중…", "ja": "リポジトリヘルパーを読み込み中…"
+    },
+    "Could not load repository helpers": {
+      "zh-Hans": "无法加载仓库助手", "hi": "रिपॉज़िटरी हेल्पर लोड नहीं हो सके", "es": "No se pudieron cargar los ayudantes de repositorio", "ar": "تعذر تحميل مساعدي المستودعات", "fr": "Impossible de charger les assistants de dépôt", "bn": "রিপোজিটরি হেল্পার লোড করা যায়নি", "pt-BR": "Não foi possível carregar os ajudantes de repositório", "ru": "Не удалось загрузить помощников репозиториев", "id": "Tidak dapat memuat pembantu repositori", "de": "Repository-Helfer konnten nicht geladen werden", "tr": "Depo yardımcıları yüklenemedi", "ko": "저장소 도우미를 불러올 수 없습니다", "ja": "リポジトリヘルパーを読み込めませんでした"
+    },
+    "Could not load your repository helper settings right now. Try again in a moment.": {
+      "zh-Hans": "目前无法加载您的仓库助手设置。请稍后重试。", "hi": "अभी आपकी रिपॉज़िटरी हेल्पर सेटिंग्स लोड नहीं हो सकीं। कुछ देर बाद फिर से कोशिश करें।", "es": "No se pudo cargar la configuración de ayudantes de repositorio ahora. Inténtalo de nuevo en un momento.", "ar": "تعذر تحميل إعدادات مساعدي المستودعات الآن. حاول مرة أخرى بعد لحظة.", "fr": "Impossible de charger les réglages des assistants de dépôt pour le moment. Réessayez dans un instant.", "bn": "এই মুহূর্তে আপনার রিপোজিটরি হেল্পার সেটিংস লোড করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।", "pt-BR": "Não foi possível carregar as configurações dos ajudantes de repositório agora. Tente novamente em instantes.", "ru": "Не удалось загрузить настройки помощников репозиториев. Попробуйте снова через мгновение.", "id": "Tidak dapat memuat pengaturan pembantu repositori Anda saat ini. Coba lagi sebentar lagi.", "de": "Deine Einstellungen für Repository-Helfer konnten gerade nicht geladen werden. Versuche es gleich noch einmal.", "tr": "Depo yardımcısı ayarlarınız şu anda yüklenemedi. Birazdan tekrar deneyin.", "ko": "지금은 저장소 도우미 설정을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.", "ja": "現在リポジトリヘルパーの設定を読み込めませんでした。しばらくしてからもう一度お試しください。"
+    },
+    "Loading conversations…": {
+      "zh-Hans": "正在加载对话…", "hi": "बातचीत लोड हो रही हैं…", "es": "Cargando conversaciones…", "ar": "جارٍ تحميل المحادثات…", "fr": "Chargement des conversations…", "bn": "কথোপকথন লোড হচ্ছে…", "pt-BR": "Carregando conversas…", "ru": "Загрузка переписок…", "id": "Memuat percakapan…", "de": "Unterhaltungen werden geladen…", "tr": "Konuşmalar yükleniyor…", "ko": "대화 불러오는 중…", "ja": "会話を読み込み中…"
+    },
+    "No conversations yet": {
+      "zh-Hans": "暂无对话", "hi": "अभी कोई बातचीत नहीं", "es": "Todavía no hay conversaciones", "ar": "لا توجد محادثات بعد", "fr": "Aucune conversation pour le moment", "bn": "এখনও কোনো কথোপকথন নেই", "pt-BR": "Nenhuma conversa ainda", "ru": "Переписок пока нет", "id": "Belum ada percakapan", "de": "Noch keine Unterhaltungen", "tr": "Henüz konuşma yok", "ko": "아직 대화가 없습니다", "ja": "まだ会話はありません"
+    },
+    "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.": {
+      "zh-Hans": "连接电子邮件、WhatsApp 或 Orbit，让 Lumen 总结收到的消息并起草回复供您审批。", "hi": "ई-मेल, WhatsApp या Orbit कनेक्ट करें ताकि Lumen आने वाले संदेशों का सारांश बना सके और आपकी स्वीकृति के लिए उत्तर का मसौदा तैयार कर सके।", "es": "Conecta E-mail, WhatsApp u Orbit para que Lumen resuma los mensajes entrantes y redacte respuestas para tu aprobación.", "ar": "اربط البريد الإلكتروني أو WhatsApp أو Orbit ليتمكن Lumen من تلخيص الرسائل الواردة وصياغة ردود لموافقتك.", "fr": "Connectez E-mail, WhatsApp ou Orbit pour que Lumen résume les messages entrants et prépare des réponses à approuver.", "bn": "ই-মেইল, WhatsApp বা Orbit সংযুক্ত করুন যাতে Lumen আসা বার্তাগুলোর সারাংশ তৈরি করতে পারে এবং আপনার অনুমোদনের জন্য উত্তরের খসড়া প্রস্তুত করতে পারে।", "pt-BR": "Conecte E-mail, WhatsApp ou Orbit para que o Lumen resuma as mensagens recebidas e prepare rascunhos de resposta para sua aprovação.", "ru": "Подключите почту, WhatsApp или Orbit, чтобы Lumen кратко пересказывал входящие сообщения и готовил черновики ответов на ваше одобрение.", "id": "Hubungkan E-mail, WhatsApp, atau Orbit agar Lumen dapat meringkas pesan masuk dan menyusun draf balasan untuk persetujuan Anda.", "de": "Verbinde E-Mail, WhatsApp oder Orbit, damit Lumen eingehende Nachrichten zusammenfassen und Antwortentwürfe zur Freigabe vorbereiten kann.", "tr": "Lumen'in gelen mesajları özetleyip onayınız için yanıt taslakları hazırlayabilmesi için E-posta, WhatsApp veya Orbit'i bağlayın.", "ko": "이메일, WhatsApp 또는 Orbit을 연결하면 Lumen이 받은 메시지를 요약하고 승인할 답장 초안을 작성합니다.", "ja": "メール、WhatsApp、または Orbit を接続すると、Lumen が受信メッセージを要約し、承認用の返信下書きを作成します。"
+    },
+    "Connect E-mail": {
+      "zh-Hans": "连接电子邮件", "hi": "ई-मेल कनेक्ट करें", "es": "Conectar E-mail", "ar": "ربط البريد الإلكتروني", "fr": "Connecter E-mail", "bn": "ই-মেইল সংযুক্ত করুন", "pt-BR": "Conectar E-mail", "ru": "Подключить почту", "id": "Hubungkan E-mail", "de": "E-Mail verbinden", "tr": "E-posta bağla", "ko": "이메일 연결", "ja": "メールを接続"
+    },
+    "Open Integrations": {
+      "zh-Hans": "打开集成", "hi": "इंटीग्रेशन खोलें", "es": "Abrir integraciones", "ar": "فتح التكاملات", "fr": "Ouvrir les intégrations", "bn": "ইন্টিগ্রেশন খুলুন", "pt-BR": "Abrir integrações", "ru": "Открыть интеграции", "id": "Buka integrasi", "de": "Integrationen öffnen", "tr": "Entegrasyonları aç", "ko": "연동 열기", "ja": "連携を開く"
+    },
+    "Check again": {
+      "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
     }
   }
 }
