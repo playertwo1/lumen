@@ -193,10 +193,7 @@ pub fn definir_em(dir: &Path, usar: bool) -> Result<(), String> {
         return Ok(());
     }
     let bytes = serde_json::to_vec(&Preferencia { usar_gh: true }).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{ARQUIVO}.tmp"));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(ARQUIVO)).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join(ARQUIVO), &bytes)
 }
 
 pub fn usa_gh() -> bool {
