@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows 0.8.4 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **Delegar ao Antigravity:** "corrige o bug X no projeto Y com o Antigravity" abre o `agy` na pasta certa com o pedido, depois do clique, como o Claude Code e o Codex. A sessão aparece no quadro e vai para Feito pelo hook do Antigravity. O "auto" continua escolhendo só entre Claude Code e Codex.
+- **Margem das 3 contas agy:** o cartão mostra, pela cota do OpenUsage, qual conta agy tem mais margem e quais estão sem. O `agy` abre na conta logada nele; para usar outra conta, delegue pelo T3 ou troque com `agy login`.
+
 ## Windows 0.8.3 — 11 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Agent-desktop embutido:** o instalador traz o agent-desktop 1.4.1 (Apache-2.0, conferido por SHA-256), e o Controle do PC usa essa cópia primeiro. Não é mais preciso instalar o agent-desktop pelo npm; quem já tem outro no PATH continua funcionando.
