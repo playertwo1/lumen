@@ -81,12 +81,19 @@ pub enum Recorte {
     DesdeHoje(String),
 }
 
+/// A Graph exige que toda propriedade de `$orderby` apareça também no `$filter`, na mesma ordem e
+/// antes das outras; senão responde `InefficientFilter`. A listagem ordena por `receivedDateTime`,
+/// então todo recorte com filtro começa por ele. Esta data é um piso que não exclui nada.
+const DATA_MINIMA_FILTRO: &str = "1900-01-01T00:00:00Z";
+
 impl Recorte {
     fn expressao(&self) -> Option<String> {
         match self {
             Recorte::Tudo => None,
-            Recorte::NaoLidas => Some("isRead eq false".into()),
-            Recorte::Sinalizadas => Some("flag/flagStatus eq 'flagged'".into()),
+            Recorte::NaoLidas => Some(format!("receivedDateTime ge {DATA_MINIMA_FILTRO} and isRead eq false")),
+            Recorte::Sinalizadas => Some(format!(
+                "receivedDateTime ge {DATA_MINIMA_FILTRO} and flag/flagStatus eq 'flagged'"
+            )),
             Recorte::DesdeHoje(desde) => Some(format!("receivedDateTime ge {desde}")),
         }
     }
@@ -330,11 +337,17 @@ mod tests {
     #[test]
     fn filtros_vao_para_a_graph_e_a_url_e_permitida() {
         let nao_lidas = listar_entrada(100, "", &Recorte::NaoLidas);
-        assert_eq!(filtro_da_url(&nao_lidas).as_deref(), Some("isRead eq false"));
+        assert_eq!(
+            filtro_da_url(&nao_lidas).as_deref(),
+            Some("receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false")
+        );
         assert!(chamada_permitida(&nao_lidas).is_ok());
 
         let sinalizadas = listar_entrada(100, "", &Recorte::Sinalizadas);
-        assert_eq!(filtro_da_url(&sinalizadas).as_deref(), Some("flag/flagStatus eq 'flagged'"));
+        assert_eq!(
+            filtro_da_url(&sinalizadas).as_deref(),
+            Some("receivedDateTime ge 1900-01-01T00:00:00Z and flag/flagStatus eq 'flagged'")
+        );
         assert!(chamada_permitida(&sinalizadas).is_ok());
 
         // 2026-12-12T02:15:25Z: "hoje" começa à meia-noite UTC.
@@ -345,6 +358,22 @@ mod tests {
         let tudo = listar_entrada(100, "", &Recorte::Tudo);
         assert_eq!(filtro_da_url(&tudo), None);
         assert!(tudo.caminho.contains("$orderby=receivedDateTime%20desc"));
+    }
+
+    #[test]
+    fn todo_filtro_comeca_por_receiveddatetime_como_o_orderby() {
+        // Regra da Graph: a propriedade de `$orderby` precisa abrir o `$filter`.
+        let recortes = [
+            Recorte::NaoLidas,
+            Recorte::Sinalizadas,
+            Recorte::DesdeHoje(desde_utc(meia_noite_utc(1_797_041_725_000))),
+        ];
+        for recorte in &recortes {
+            let c = listar_entrada(100, "", recorte);
+            let filtro = filtro_da_url(&c).expect("recorte com filtro");
+            assert!(filtro.starts_with("receivedDateTime "), "{recorte:?}: {filtro}");
+            assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
+        }
     }
 
     #[test]
