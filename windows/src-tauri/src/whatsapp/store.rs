@@ -220,6 +220,7 @@ impl Store {
     }
 
     /// Grava o arquivo inteiro de novo, por um temporário e uma troca (nunca um arquivo pela metade).
+    #[cfg(test)]
     pub fn save(&self) -> Result<(), StoreError> {
         StoreSnapshot {
             path: self.path.clone(),

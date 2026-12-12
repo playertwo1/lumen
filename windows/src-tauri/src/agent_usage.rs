@@ -566,7 +566,7 @@ fn snapshot_from_parsed<'a>(
         };
         let session = sessions.entry(id.clone()).or_default();
         if let Some(date) = file_last_active {
-            if session.last_active.as_ref().map_or(true, |old| date > old) {
+            if session.last_active.as_ref().is_none_or(|old| date > old) {
                 session.last_active = Some(date.clone());
             }
         }
@@ -574,7 +574,7 @@ fn snapshot_from_parsed<'a>(
             if session
                 .project
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
             {
                 session.project = Some(candidate.clone());
             }
@@ -583,7 +583,7 @@ fn snapshot_from_parsed<'a>(
             if session
                 .model
                 .as_ref()
-                .map_or(true, |current| candidate.0 > current.0)
+                .is_none_or(|current| candidate.0 > current.0)
             {
                 session.model = Some(candidate.clone());
             }
@@ -699,12 +699,12 @@ fn turn_state(
                 ended_ids.insert(id);
             }
             None => {
-                if latest_unidentified_end.map_or(true, |best| ts > best) {
+                if latest_unidentified_end.is_none_or(|best| ts > best) {
                     latest_unidentified_end = Some(ts);
                 }
             }
         }
-        if latest_end.map_or(true, |(best_ts, _)| ts >= best_ts) {
+        if latest_end.is_none_or(|(best_ts, _)| ts >= best_ts) {
             latest_end = Some((ts, *kind));
         }
     }

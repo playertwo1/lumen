@@ -457,7 +457,7 @@ pub async fn mail_search(query: String, filter: Filter) -> Result<Vec<Message>, 
     let mut list = serde_json::from_value::<outlook::Listing>(v)
         .unwrap_or_default()
         .messages;
-    list.sort_by(|a, b| b.date.cmp(&a.date));
+    list.sort_by_key(|a| std::cmp::Reverse(a.date));
     list.truncate(MAX_SHOWN);
     Ok(list)
 }
@@ -993,8 +993,14 @@ pub struct ClassifyResult {
     pub total_reported: Option<usize>,
 }
 
+type ClassifiedMessage = (usize, (Message, Option<mailcraft::DetailData>));
+#[cfg(test)]
+type ClassifiedAsk = Vec<ClassifiedMessage>;
+#[cfg(test)]
+type ClassifiedFacts = (ClassifiedAsk, Vec<Facts>);
+
 async fn classify_ai_batches<F, Fut>(
-    ask: &[(usize, (Message, Option<mailcraft::DetailData>))],
+    ask: &[ClassifiedMessage],
     facts: &[Facts],
     verdicts: &mut [Option<classify::Verdict>],
     max_concurrency: usize,
@@ -1008,8 +1014,7 @@ where
         return None;
     }
     let total_ask = ask.len();
-    let chunks: Vec<&[(usize, (Message, Option<mailcraft::DetailData>))]> =
-        ask.chunks(CLASSIFY_BATCH_SIZE).collect();
+    let chunks: Vec<&[ClassifiedMessage]> = ask.chunks(CLASSIFY_BATCH_SIZE).collect();
     let concurrency = max_concurrency.max(1).min(chunks.len());
     let sem = Arc::new(tokio::sync::Semaphore::new(concurrency));
     let mut join_set = tokio::task::JoinSet::new();
@@ -1815,7 +1820,7 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
         (first, run.my_address.clone().ok_or("no address")?)
     };
     let (source, input) = outlook::send_script(
-        &[me.clone()],
+        std::slice::from_ref(&me),
         &[],
         &format!("[Test] {}", first.subject),
         &first.body,
@@ -2117,12 +2122,7 @@ mod tests {
         );
     }
 
-    fn synthetic_ask_items(
-        count: usize,
-    ) -> (
-        Vec<(usize, (Message, Option<mailcraft::DetailData>))>,
-        Vec<Facts>,
-    ) {
+    fn synthetic_ask_items(count: usize) -> ClassifiedFacts {
         let mut ask = Vec::with_capacity(count);
         let mut facts = Vec::with_capacity(count);
         for i in 0..count {
@@ -2217,7 +2217,7 @@ mod tests {
         assert!(note.is_none());
         let peak = peak_in_flight.load(Ordering::SeqCst);
         assert!(
-            peak >= 2 && peak <= 3,
+            (2..=3).contains(&peak),
             "expected peak concurrency in 2..=3, got {peak}"
         );
         for (i, v) in verdicts.iter().enumerate() {
@@ -2276,9 +2276,10 @@ mod tests {
 
     #[test]
     fn oneshot_batch_concurrency_respects_provider_class() {
-        let mut s = crate::settings::Settings::default();
-
-        s.chat_provider = "openai".to_string();
+        let mut s = crate::settings::Settings {
+            chat_provider: "openai".to_string(),
+            ..Default::default()
+        };
         s.chat_subscriptions.insert("openai".to_string(), false);
         assert_eq!(crate::chat::oneshot_batch_concurrency(&s), 4);
 

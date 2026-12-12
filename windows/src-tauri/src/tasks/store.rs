@@ -141,6 +141,7 @@ impl TaskStore {
         self.items.iter().find(|item| item.id == id)
     }
 
+    #[cfg(test)]
     pub fn upsert_remote(&mut self, item: TodoItem) -> Result<(), String> {
         if let Some(idx) = self
             .items

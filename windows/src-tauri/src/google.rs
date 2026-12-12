@@ -598,6 +598,7 @@ pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummar
         &crate::notes::folder(),
         &crate::notes::personas::store_dir(),
         &crate::settings::config_dir(),
+        &crate::settings::local_dir().join("BackupRestoreSafety"),
         now_utc_ms(),
     )
     .await?;
@@ -1854,6 +1855,7 @@ fn write_json_atomic(path: &Path, val: &Value) -> Result<(), String> {
     write_atomic(path, &bytes)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_backup_at(
     store: &impl CredentialStore,
     endpoints: &GoogleEndpoints,
@@ -1861,6 +1863,7 @@ async fn restore_backup_at(
     notes_dir: &Path,
     personas_dir: &Path,
     config_dir: &Path,
+    safety_dir: &Path,
     now_ms: i64,
 ) -> Result<GoogleRestoreSummary, String> {
     let token = ensure_valid_access_token(store, endpoints).await?;
@@ -1908,6 +1911,7 @@ async fn restore_backup_at(
     let notes_dir = notes_dir.to_path_buf();
     let personas_dir = personas_dir.to_path_buf();
     let config_dir = config_dir.to_path_buf();
+    let safety_dir = safety_dir.to_path_buf();
     let summary = tokio::task::spawn_blocking(move || -> Result<GoogleRestoreSummary, String> {
         let pkg: LumenBackupPackage = serde_json::from_slice(&bytes)
             .map_err(|_| "Arquivo de backup no Google Drive tem formato inválido.".to_string())?;
@@ -1933,7 +1937,6 @@ async fn restore_backup_at(
         let safety =
             build_backup_package_at(&tasks_dir, &notes_dir, &personas_dir, &config_dir, now_ms)?;
         let safety_bytes = serde_json::to_vec_pretty(&safety).map_err(|e| e.to_string())?;
-        let safety_dir = crate::settings::local_dir().join("BackupRestoreSafety");
         let _ = write_atomic(&safety_dir.join("pre-restore.json"), &safety_bytes);
 
         let mut tasks_restored = false;
@@ -3249,6 +3252,7 @@ mod tests {
             &notes_dst,
             &personas_dst,
             &cfg_dst,
+            &cfg_dst.with_file_name("Safety"),
             1_763_200_100_000,
         )
         .await
@@ -3272,6 +3276,7 @@ mod tests {
             &notes_dst,
             &personas_dst,
             &cfg_dst,
+            &cfg_dst.with_file_name("Safety"),
             1_763_200_200_000,
         )
         .await
@@ -4136,6 +4141,7 @@ mod tests {
                 &notes_dst,
                 &personas_dst,
                 &cfg_dst,
+                &cfg_dst.with_file_name("Safety"),
                 1_763_200_100_000,
             ))
             .await;
@@ -4154,9 +4160,7 @@ mod tests {
             restore_max_gap
         );
 
-        let safety_path = crate::settings::local_dir()
-            .join("BackupRestoreSafety")
-            .join("pre-restore.json");
+        let safety_path = cfg_dst.with_file_name("Safety").join("pre-restore.json");
         let safety_text = fs::read_to_string(&safety_path).unwrap();
         assert!(safety_text.contains("pre-restore-marker"));
 
@@ -4169,6 +4173,7 @@ mod tests {
             &notes_dst,
             &personas_dst,
             &cfg_dst,
+            &cfg_dst.with_file_name("Safety"),
             1_763_200_200_000,
         )
         .await

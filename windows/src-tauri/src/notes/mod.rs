@@ -2960,7 +2960,7 @@ mod baseline_tests {
         let mut state_bytes_by_n = Vec::new();
         for n in [100usize, 1000, 5000] {
             let mut notes: Vec<Note> = (0..n).map(synthetic).collect();
-            notes.sort_by(|a, b| b.start.cmp(&a.start));
+            notes.sort_by_key(|a| std::cmp::Reverse(a.start));
             let target_id = notes[n / 2].id.clone();
 
             let mut state_times = Vec::new();

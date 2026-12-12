@@ -26,7 +26,6 @@ pub struct RunOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub stdout_truncated: bool,
-    pub stderr_truncated: bool,
 }
 
 /// Failure modes for [`run`].
@@ -129,7 +128,7 @@ pub fn run(mut cmd: Command, opts: RunOptions) -> Result<RunOutput, SubprocessEr
         let _ = handle.join();
     }
     let (stdout, stdout_truncated) = stdout_reader.join().unwrap_or_default();
-    let (stderr, stderr_truncated) = stderr_reader
+    let (stderr, _) = stderr_reader
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
 
@@ -138,7 +137,6 @@ pub fn run(mut cmd: Command, opts: RunOptions) -> Result<RunOutput, SubprocessEr
         stdout,
         stderr,
         stdout_truncated,
-        stderr_truncated,
     })
 }
 
@@ -183,7 +181,6 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
         assert!(out.stderr.is_empty());
         assert!(!out.stdout_truncated);
-        assert!(!out.stderr_truncated);
     }
 
     #[test]
@@ -249,7 +246,6 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "out_msg");
         assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "err_msg");
         assert!(!out.stdout_truncated);
-        assert!(!out.stderr_truncated);
     }
 
     #[test]
@@ -266,7 +262,6 @@ mod tests {
         assert!(out.status.success());
         assert_eq!(out.stdout, b"01234567");
         assert!(out.stdout_truncated);
-        assert!(!out.stderr_truncated);
     }
 
     #[test]
