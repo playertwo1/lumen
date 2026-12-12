@@ -238,6 +238,18 @@ pub fn is_internal(key: &str) -> bool {
         || is_siwc_profile_key(key)
         || is_google_internal_key(key)
         || is_pessoal_internal_key(key)
+        || is_mail_conta_key(key)
+}
+
+/// E-mail nativo (contas conectadas): o ID do app da Microsoft e os tokens de cada conta,
+/// `mail-conta-<16 hex>-access|refresh|expira`.
+fn is_mail_conta_key(key: &str) -> bool {
+    if key == "mail-ms-client-id" {
+        return true;
+    }
+    let Some(rest) = key.strip_prefix("mail-conta-") else { return false };
+    let Some((id, kind)) = rest.split_once('-') else { return false };
+    is_lower_hex(id, 16) && matches!(kind, "access" | "refresh" | "expira")
 }
 
 fn is_lower_hex(s: &str, len: usize) -> bool {
@@ -420,6 +432,17 @@ mod tests {
             assert!(set(key, "x").is_err(), "{key}");
             assert!(clear(key).is_err(), "{key}");
             assert!(!present(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn mail_conta_keys_accept_only_the_fixed_shapes() {
+        for key in ["mail-ms-client-id", "mail-conta-0123456789abcdef-access", "mail-conta-0123456789abcdef-refresh", "mail-conta-0123456789abcdef-expira"] {
+            assert!(is_internal(key), "{key}");
+            assert!(entry(key).is_none(), "{key}");
+        }
+        for key in ["mail-conta-0123456789ABCDEF-access", "mail-conta-0123-access", "mail-conta-0123456789abcdef-outro", "mail-conta-0123456789abcdef"] {
+            assert!(!is_internal(key), "{key}");
         }
     }
 
