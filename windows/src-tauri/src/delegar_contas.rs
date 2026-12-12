@@ -115,41 +115,30 @@ pub struct ProcessoReal;
 
 impl Processo for ProcessoReal {
     fn rodar(&self, exe: &Path, args: &[String], prazo: Duration) -> Result<Saida, String> {
-        use std::io::Read;
-        use std::process::Stdio;
-        use std::time::Instant;
+        use crate::platform::subprocess::{run, RunOptions, SubprocessError};
 
         let mut cmd = Command::new(exe);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        crate::platform::no_console(&mut cmd);
-        let mut filho = cmd.spawn().map_err(|_| "não abriu".to_string())?;
-        crate::platform::job::adopt_std(&filho);
-        // A leitura roda à parte, limitada a um byte acima do teto: uma saída maior não enche a memória.
-        let leitor = filho.stdout.take().map(|mut saida| {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = saida.by_ref().take(MAX_SAIDA as u64 + 1).read_to_end(&mut buf);
-                buf
-            })
-        });
-        let inicio = Instant::now();
-        let codigo = loop {
-            match filho.try_wait() {
-                Ok(Some(st)) => break st.code(),
-                Ok(None) if inicio.elapsed() >= prazo => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err("o prazo acabou".into());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-                Err(e) => return Err(e.to_string()),
-            }
-        };
-        let stdout = leitor.and_then(|h| h.join().ok()).unwrap_or_default();
-        if stdout.len() > MAX_SAIDA {
+        cmd.args(args);
+        let out = run(
+            cmd,
+            RunOptions {
+                timeout: prazo,
+                poll_interval: Duration::from_millis(25),
+                stdin: None,
+                capture_stderr: false,
+                max_output_bytes: Some(MAX_SAIDA),
+                adopt_job: true,
+            },
+        )
+        .map_err(|e| match e {
+            SubprocessError::Spawn(_) => "não abriu".to_string(),
+            SubprocessError::Timeout => "o prazo acabou".into(),
+            SubprocessError::Wait(err) => err.to_string(),
+        })?;
+        if out.stdout_truncated {
             return Err("a saída é grande demais".into());
         }
-        Ok(Saida { codigo, stdout })
+        Ok(Saida { codigo: out.status.code(), stdout: out.stdout })
     }
 }
 
