@@ -272,7 +272,16 @@ function buildPicker(onChange: () => void): Picker {
 
 // ── View ──────────────────────────────────────────────────────────────────────
 
-export function buildPrompt(onHeightChange: () => void): ViewHost {
+/** Onde o chat mora: na ilha (a vista "prompt") ou dentro do painel grande ("Pergunte ao Lumen"). */
+export interface PromptOptions {
+  /** O chat está à vista agora (na ilha: a vista é "prompt"). */
+  active?: () => boolean;
+  /** Dentro do painel: um erro fica na faixa do chat em vez de trocar a vista da ilha. */
+  embedded?: boolean;
+}
+
+export function buildPrompt(onHeightChange: () => void, options: PromptOptions = {}): ViewHost {
+  const active = options.active ?? (() => State.view === "prompt");
   const chipRow = h("div", { class: "chip-row" });
   const log = h("div", { class: "chat-log" });
   const input = h("input", {
@@ -484,8 +493,10 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       if (last && last.id === userMsg.id) State.chatHistory.pop();
       const msg = String(err).replace(/^Error:\s*/, "");
       State.applyMochiRunState({ state: MOCHI_RUN_FAILED_PHASE, tool: null, detail: msg });
-      State.noteMessage = msg;
-      State.view = "note";
+      if (!options.embedded) {
+        State.noteMessage = msg;
+        State.view = "note";
+      }
       Sound.play("error");
     } finally {
       sending = false;
@@ -498,7 +509,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       // Back to typing without a click. The field was disabled while the
       // answer came, which took the focus away, and the sync that enables it
       // again is a frame away: a disabled field can't take the focus.
-      if (State.view === "prompt") {
+      if (active()) {
         input.disabled = false;
         input.focus();
       }
@@ -539,8 +550,8 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       }
 
       // Leaving the chat folds the picker away.
-      if (State.view !== "prompt" && picker.isOpen) picker.close();
-      if (State.view !== "prompt") fazer?.close();
+      if (!active() && picker.isOpen) picker.close();
+      if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
 

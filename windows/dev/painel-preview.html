@@ -6,7 +6,7 @@
     <div id="root"></div>
     <script type="module">
       // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
-      // Abra com ?cenario=dia|conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
+      // Abra com ?cenario=quadro|quadro-feito|chat|dia|conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
       // (sem o parâmetro, abre a ilha compacta).
       const params = new URLSearchParams(location.search);
       const now = new Date(); now.setHours(9, 24, 0, 0);
@@ -32,6 +32,10 @@
           // Meu dia: uma promessa e uma sugestão de tarefa nas colunas abertas (as pendências do quadro).
           card("p1", "promessa", "Enviar a proposta", { column: "afazer", summary: "Prometeu mandar a proposta até sexta." }),
           card("t1", "tarefa", "Ligar para o cliente", { summary: "Sugestão a partir da conversa com Lia." }),
+          // Aba Quadro: uma conversa esperando os outros, uma sessão delegada e uma concluída.
+          card("c7", "conversa", "Grupo da oficina", { column: "esperando", group: true, summary: "Esperando a Nina confirmar o horário." }),
+          card("sessao-1", "sessao", "Corrigir o teste do painel", { column: "afazer", summary: null }),
+          card("c8", "conversa", "Davi Ramos", { column: "feito", summary: "Respondido ontem." }),
         ],
       };
       const msgs = [
@@ -65,6 +69,12 @@
         painel_tamanho: () => big(),
         painel_recolher: () => (window.__calls.push("painel_recolher"), null),
         painel_board: () => board,
+        painel_move: (a) => {
+          window.__calls.push("painel_move:" + a.id + ":" + a.to);
+          const c = board.cards.find((x) => x.id === a.id);
+          if (c) c.column = a.to;
+          return board;
+        },
         agenda_island: (a) => ({ fromMs: a.fromMs, toMs: a.toMs, sources: [{ id: "google", label: "Agenda sintética", state: "ok" }], events: [
           { id: "ev1", source: "google", title: "Revisão da oficina", startMs: Date.now() + 25 * 60e3, endMs: Date.now() + 55 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" },
           { id: "ev2", source: "google", title: "Almoço com Bia", startMs: at(12, 30), endMs: at(13, 30), allDay: false, tz: null },
@@ -183,11 +193,15 @@
         const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
         if (c !== "conversas") {
           if (c === "dia") click("Meu dia");
+          else if (c === "quadro" || c === "quadro-feito") click("Quadro");
+          else if (c === "chat") { click("Meu dia"); }
           else if (c === "github") click("GitHub");
           else if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
           else click("Agentes");
           await new Promise((r) => setTimeout(r, 300));
         }
+        if (c === "quadro-feito") click("Mostrar concluídas · 1");
+        if (c === "chat") { document.querySelector(".pn-ask")?.click(); }
         if (c === "triagem") { click("Fazer triagem"); }
         if (c === "resumo") { click("Resumir caixa"); }
         if (c === "emails") document.querySelector(".pn-mail")?.click();

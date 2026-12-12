@@ -35,6 +35,7 @@ import {
   statusNote,
   type KanbanBoard,
   type KanbanCard,
+  type KanbanColumn,
 } from "../core/kanban";
 import {
   AREAS,
@@ -112,6 +113,8 @@ import type { HistorySession } from "../core/agent-usage";
 import { ageLabel } from "../core/plan";
 import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
+import { abaQuadro } from "./aba-quadro";
+import { buildPrompt } from "../views/chat";
 import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import { buildLaunch } from "../views/launch";
@@ -129,6 +132,7 @@ const MAX_LIVE_MEDIA = 12;
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
   dia: () => t("My day"),
+  quadro: () => t("Board"),
   whatsapp: () => t("Conversations"),
   email: () => t("E-mails"),
   agentes: () => t("Agents"),
@@ -190,6 +194,9 @@ interface PainelState {
   mailState: MailState | null;
   loadedOnce: boolean;
   waSelected: string | null;
+  /** Aba Quadro: "Mostrar concluídas" e o motivo de um "Mover" que não saiu. */
+  quadroDone: boolean;
+  quadroError: string;
   waMessages: PanelMessages | null;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
@@ -289,6 +296,8 @@ function initialState(): PainelState {
     mailState: null,
     loadedOnce: false,
     waSelected: null,
+    quadroDone: false,
+    quadroError: "",
     waMessages: null,
     waDraft: "",
     waReply: "",
@@ -398,6 +407,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const pills = h("div", { class: "pn-pills" });
   const flash = h("div", { class: "pn-flash", role: "status", "aria-live": "polite" });
   const body = h("div", { class: "pn-body" });
+  /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
+  const chatDrawer = h("div", { class: "pn-chat-drawer", role: "dialog", "aria-label": t("Ask Lumen") });
+  let chat: ViewHost | null = null;
+  let chatOpen = false;
   const el = h("div", { class: "view painel" },
     h("div", { class: "pn", role: "region", "aria-label": tl("Big panel") },
       h("div", { class: "pn-top" },
@@ -406,7 +419,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pills,
       ),
       flash,
-      body,
+      h("div", { class: "pn-stage" }, body, chatDrawer),
     ),
   );
 
@@ -806,7 +819,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ));
     }
     if (IlhaInfo.weatherOn && IlhaInfo.weather) line.append(h("span", { class: "pn-today-weather", text: weatherLine(IlhaInfo.weather, now) }));
-    if (line.childNodes.length > 0) today.append(line);
+    // O chat do Lumen, de qualquer aba: abre dentro do painel.
+    const ask = actionButton(t("Ask Lumen"), openChat, "plain", ICONS.bubbleRound);
+    ask.classList.add("pn-ask");
+    ask.setAttribute("aria-label", t("Ask Lumen"));
+    ask.title = t("Ask Lumen");
+    line.append(ask);
+    today.append(line);
   }
 
   function drawTabs() {
@@ -1736,8 +1755,68 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
-      openChat: () => actions.openChat(),
+      openChat: () => openChat(),
     });
+  }
+
+  function drawQuadro(): HTMLElement {
+    return abaQuadro({
+      board: st.board,
+      showDone: st.quadroDone,
+      busy,
+      error: st.quadroError,
+      open: (card, to) => {
+        if (to === "whatsapp") st.waSelected = card.id;
+        if (to === "email") st.mailSelected = card.id;
+        select(to);
+      },
+      move: (card, to) => void moveCard(card, to),
+      toggleDone: () => {
+        st.quadroDone = !st.quadroDone;
+        draw();
+      },
+    });
+  }
+
+  /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
+  async function moveCard(card: KanbanCard, to: KanbanColumn) {
+    if (busy) return;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.move(card, to);
+    busy = false;
+    if (!shown) return;
+    if (r.ok) st.board = r.value;
+    else {
+      st.quadroError = failureText(r.error);
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+    }
+    draw();
+  }
+
+  /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
+  function openChat() {
+    if (!shown) return;
+    if (!chat) {
+      chat = buildPrompt(() => chat?.sync(), { active: () => shown && chatOpen, embedded: true });
+      const card = chat.el.children[0] as HTMLElement;
+      const close = h("button", { type: "button", class: "pn-chat-close", "aria-label": t("Close"), title: t("Close"), onclick: closeChat }, svg(ICONS.xmark, 12));
+      chatDrawer.append(close, card);
+    }
+    chatOpen = true;
+    chatDrawer.classList.add("on");
+    chat.sync();
+    chat.focus?.();
+  }
+
+  function closeChat() {
+    if (!chatOpen) return;
+    chatOpen = false;
+    chatDrawer.classList.remove("on");
+    chat?.sync();
   }
 
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
@@ -1906,7 +1985,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     clear(body);
-    body.append(area === "dia" ? drawDia() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
+    body.append(area === "dia" ? drawDia() : area === "quadro" ? drawQuadro() : area === "whatsapp" ? drawWhatsapp() : area === "email" ? drawMail() : area === "github" ? drawGithub() : drawAgents());
     const zoom = area === "whatsapp" ? zoomView() : null;
     if (zoom) body.append(zoom);
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
@@ -2281,6 +2360,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
     // abertura começa em Conversas, a aba padrão, e não na última usada.
     area = "whatsapp";
+    closeChat();
     stopTimer();
     syncLiveTimer();
     markOpen(null);
@@ -2296,8 +2376,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // Esc fecha o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !shown) return;
+    // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+    if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
     e.stopImmediatePropagation();
     e.preventDefault();
+    if (chatOpen) return closeChat();
     actions.closePainel();
   }, true);
 

@@ -1631,6 +1631,7 @@ pub fn run() {
             painel::painel_wa_conversation,
             painel::painel_wa_generate,
             painel::painel_approve,
+            painel::painel_move,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
