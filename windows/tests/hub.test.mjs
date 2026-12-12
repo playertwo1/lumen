@@ -292,7 +292,62 @@ test("document.title updates on Hub initial load, sidebar navigation, and langua
     buttons[dictation].fire("click");
     await settle();
     assert.equal(document.title, `${t("Dictation")} - ${PRODUCT_NAME}`);
+test("sidebar search renders grouped Pages and Settings with arrow-key navigation and live language switching", async () => {
+  const { root, hub, off } = await openHub();
+  try {
+    const input = root.find(".hub-search-input")[0];
+    const results = root.find(".hub-search-results")[0];
+    const type = (value) => {
+      input.value = value;
+      input.fire("input");
+    };
+    const keydown = (el, key) => {
+      let prevented = false;
+      el.listeners.get("keydown")?.forEach((fn) => fn({ key, preventDefault() { prevented = true; } }));
+      return prevented;
+    };
+
+    type("claude");
+    const groupTitles = results.find(".hub-search-group-title").map((el) => el.textContent);
+    assert.deepEqual(groupTitles, ["Pages", "Settings"]);
+
+    const rows = results.find(".hub-search-row");
+    const titles = rows.map((r) => r.find(".hub-search-row-title")[0].textContent);
+    const subtitles = rows.map((r) => r.find(".hub-search-row-subtitle")[0].textContent);
+
+    assert.ok(titles.includes("Agents"));
+    assert.ok(titles.includes("Chat"));
+    assert.ok(titles.includes("Claude Code"));
+    assert.ok(titles.includes("Claude Desktop"));
+    assert.ok(titles.includes("Anthropic API"));
+    assert.ok(subtitles.includes("Agents and connections"));
+    assert.ok(subtitles.includes("Chat › Claude"));
+    assert.ok(!titles.some((txt) => txt.includes("hooks.") || txt.includes("chat.") || txt.includes("claude-desktop.")));
+
+    // Top row is highlighted by default; ArrowDown moves highlight to next row, Enter activates it.
+    assert.equal(rows[0].classList.contains("on"), true);
+    assert.equal(keydown(input, "ArrowDown"), true);
+    assert.equal(rows[0].classList.contains("on"), false);
+    assert.equal(rows[1].classList.contains("on"), true);
+    assert.equal(keydown(input, "Enter"), true);
+    await settle();
+    assert.equal(hub.current(), "chat");
+
+    // Live language switch updates search headings and labels in place.
+    setLanguage("pt-BR");
+    await settle();
+    const ptGroupTitles = results.find(".hub-search-group-title").map((el) => el.textContent);
+    assert.deepEqual(ptGroupTitles, ["Páginas", "Ajustes"]);
+    const ptTitles = results.find(".hub-search-row-title").map((el) => el.textContent);
+    assert.ok(ptTitles.includes("API da Anthropic"));
+
+    // Linux build omits Windows-only pages (mail, kanban) and pilot disabled omits actionCards.
+    type("mail");
+    assert.equal(results.find(".hub-search-row").length, 0);
+    type("cartoes de acao");
+    assert.equal(results.find(".hub-search-row").length, 0);
   } finally {
     off();
   }
 });
+

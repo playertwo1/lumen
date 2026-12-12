@@ -10458,6 +10458,20 @@
     },
     "Question": {
       "zh-Hans": "问题", "hi": "प्रश्न", "es": "Pregunta", "ar": "سؤال", "fr": "Question", "bn": "প্রশ্ন", "pt-BR": "Pergunta", "ru": "Вопрос", "id": "Pertanyaan", "de": "Frage", "tr": "Soru", "ko": "질문", "ja": "質問"
+    "Pages": {
+      "zh-Hans": "页面",
+      "hi": "पृष्ठ",
+      "es": "Páginas",
+      "ar": "الصفحات",
+      "fr": "Pages",
+      "bn": "পৃষ্ঠা",
+      "pt-BR": "Páginas",
+      "ru": "Страницы",
+      "id": "Halaman",
+      "de": "Seiten",
+      "tr": "Sayfalar",
+      "ko": "페이지",
+      "ja": "ページ"
     }
   }
 }
