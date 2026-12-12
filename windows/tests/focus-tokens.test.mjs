@@ -1,0 +1,128 @@
+// Shared keyboard focus indicator baseline (src/focus-tokens.css):
+// verifies custom properties, two-color :focus-visible ring, forced-colors
+// fallback, imports across all four entry stylesheets, contrast >= 3:1
+// (WCAG 2.2 SC 1.4.11), and absence of unguarded outline suppressions.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+
+function readCss(relPath) {
+  return readFileSync(resolve(srcDir, relPath), "utf8");
+}
+
+function hexToLuminance(hex) {
+  const clean = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(clean.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA, hexB) {
+  const la = hexToLuminance(hexA);
+  const lb = hexToLuminance(hexB);
+  const [hi, lo] = la >= lb ? [la, lb] : [lb, la];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test("focus-tokens.css defines shared tokens, global two-color :focus-visible, and forced-colors fallback", () => {
+  const css = readCss("focus-tokens.css");
+
+  assert.match(css, /--focus-ring-color:\s*#[0-9a-fA-F]{6}\s*;/);
+  assert.match(css, /--focus-ring-width:\s*\d+px\s*;/);
+  assert.match(css, /--focus-ring-offset:\s*\d+px\s*;/);
+  assert.match(css, /--focus-ring-separator:\s*#[0-9a-fA-F]{6}\s*;/);
+
+  assert.match(css, /:focus-visible\s*\{[\s\S]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/);
+  assert.match(css, /:focus-visible\s*\{[\s\S]*outline-offset:\s*var\(--focus-ring-offset\)/);
+  assert.match(css, /:focus-visible\s*\{[\s\S]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/);
+  assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
+
+  const ringColor = css.match(/--focus-ring-color:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  const sepColor = css.match(/--focus-ring-separator:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  assert.ok(ringColor && sepColor);
+
+  // Outer ring against dark card surfaces (#141518, #18191c, #1f2024, #0b0c0e).
+  for (const darkSurface of ["#0b0c0e", "#141518", "#18191c", "#1f2024"]) {
+    assert.ok(
+      contrastRatio(ringColor, darkSurface) >= 3,
+      `expected ${ringColor} on ${darkSurface} to meet 3:1 contrast`,
+    );
+  }
+  // Inner separator against light primary buttons (#f5f6f8, #ffffff) and outer ring.
+  for (const lightSurface of ["#f5f6f8", "#ffffff"]) {
+    assert.ok(
+      contrastRatio(sepColor, lightSurface) >= 3,
+      `expected ${sepColor} on ${lightSurface} to meet 3:1 contrast`,
+    );
+  }
+  assert.ok(
+    contrastRatio(ringColor, sepColor) >= 3,
+    `expected ${ringColor} against ${sepColor} to meet 3:1 contrast`,
+  );
+});
+
+test("all four entry stylesheets import focus-tokens.css at the top", () => {
+  const entries = [
+    ["style.css", '@import "./focus-tokens.css";'],
+    ["settings/settings.css", '@import "../focus-tokens.css";'],
+    ["hub/hub.css", '@import "../focus-tokens.css";'],
+    ["painel/painel.css", '@import "../focus-tokens.css";'],
+  ];
+  for (const [file, expectedImport] of entries) {
+    const css = readCss(file);
+    assert.ok(
+      css.trimStart().startsWith(expectedImport),
+      `${file} should start with ${expectedImport}`,
+    );
+  }
+});
+
+test("painel.css .pn :focus-visible references shared focus tokens", () => {
+  const css = readCss("painel/painel.css");
+  assert.match(
+    css,
+    /\.pn\s+:focus-visible\s*\{[\s\S]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/,
+  );
+  assert.match(
+    css,
+    /\.pn\s+:focus-visible\s*\{[\s\S]*outline-offset:\s*var\(--focus-ring-offset\)/,
+  );
+});
+
+test("no interactive control has unguarded outline: none or outline: 0 across the four stylesheets", () => {
+  // Only composite wrapper inputs with a compliant :focus-within ring (.hub-search-input)
+  // and non-interactive programmatic-focus containers (.tasks-inspector) may suppress outline.
+  const allowedByFile = {
+    "style.css": [],
+    "settings/settings.css": [],
+    "painel/painel.css": [],
+    "hub/hub.css": [
+      ".hub-search-input",
+      ".hub-search .hub-search-input:focus",
+      ".tasks-inspector",
+    ],
+  };
+
+  for (const [file, allowedSelectors] of Object.entries(allowedByFile)) {
+    const css = readCss(file);
+    const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+    for (const match of css.matchAll(ruleRegex)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      if (/outline\s*:\s*(none|0)\b/i.test(body)) {
+        const isAllowed = allowedSelectors.some((allowed) => selector.includes(allowed));
+        assert.ok(
+          isAllowed,
+          `Unexpected outline suppression in ${file} on selector: ${selector}`,
+        );
+      }
+    }
+  }
+});

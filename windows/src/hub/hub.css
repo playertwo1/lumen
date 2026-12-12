@@ -1,3 +1,4 @@
+@import "../focus-tokens.css";
 @import "../pill/mascot.css";
 
 /* The Coucou window: an OLED-black sidebar, a dark panel holding the pages,
@@ -824,7 +825,6 @@ textarea.hub-textarea,
   border: 1px solid var(--hub-line-strong);
   border-radius: 10px;
   padding: 8px 12px;
-  outline: none;
   color-scheme: dark;
   transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
@@ -5519,7 +5519,12 @@ button.hub-icon.tasks-cal-close {
 .mail-row-menu-item:focus-visible {
   background: rgba(243, 238, 230, 0.09);
   color: var(--hub-text);
-  outline: none;
+}
+
+.mail-row-menu-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .mail-row-menu-item.danger {
