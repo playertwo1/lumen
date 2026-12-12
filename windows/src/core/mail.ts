@@ -135,13 +135,13 @@ export interface PlanRun {
   stepCount: number;
 }
 
-/** `nativo`: contas conectadas direto pelo provedor (Outlook pela Microsoft Graph), sem o MailCraft. */
+/** `nativo`: contas conectadas direto pelo provedor (Outlook pela Microsoft Graph, Gmail pela Gmail API), sem o MailCraft. */
 export type MailBackend = "mailcraft" | "outlook" | "nativo";
 
 /** Uma conta conectada. Os tokens ficam no Credential Manager; aqui só o que a tela mostra. */
 export interface MailConta {
   id: string;
-  provedor: "outlook";
+  provedor: "outlook" | "gmail";
   email: string;
   nome: string;
   conectadaEm: number;
@@ -235,6 +235,11 @@ export const MailBridge = {
   conectarOutlook: async (clientId: string | null): Promise<MailConta> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<MailConta>("mail_conectar_outlook", { clientId });
+  },
+  /** Liga o Gmail no login Google da Agenda (pede também o Gmail); o erro chega à tela. */
+  conectarGmail: async (): Promise<MailConta> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<MailConta>("mail_conectar_gmail");
   },
   desconectar: async (id: string): Promise<MailContasEstado> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");

@@ -959,6 +959,14 @@ const PASSOS_MICROSOFT = [
   "Copie o \"ID do aplicativo (cliente)\" da Visão geral e cole abaixo.",
 ];
 
+const PASSOS_GOOGLE = [
+  "Se a Agenda ainda não está ligada, configure primeiro o login Google em Meu dia → Agenda (o Client ID do seu projeto).",
+  "No console.cloud.google.com, no mesmo projeto: APIs e serviços → Biblioteca → ative a \"Gmail API\".",
+  "Google Auth Platform → Acesso a dados → Adicionar escopos: .../auth/gmail.modify. Salve.",
+  "Público-alvo: se o status for \"Teste\", seu e-mail precisa estar em Usuários de teste, e o login vence a cada 7 dias. Para não vencer, use \"Publicar app\" (sem verificação, para uso pessoal).",
+  "Volte aqui e clique em Ligar Gmail. Na tela do Google, marque a permissão do Gmail.",
+];
+
 async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> {
   const wrap = h("div");
   const render = (estado: MailContasEstado | null, aviso?: { ok: boolean; text: string }) => {
@@ -974,11 +982,16 @@ async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> 
       ? contas.map((c) =>
           row(
             c.email,
-            `Outlook · ${c.nome || "conta pessoal"} · leitura, limpeza e rascunhos, sem envio`,
+            `${c.provedor === "gmail" ? "Gmail" : "Outlook"}${c.nome ? ` · ${c.nome}` : ""} · leitura, limpeza e rascunhos, sem envio`,
             button("Desconectar", () => {
               void MailBridge.desconectar(c.id)
                 .then((next) => {
-                  render(next, { ok: true, text: `${c.email} desconectada. Os tokens foram apagados do Credential Manager.` });
+                  render(next, {
+                    ok: true,
+                    text: c.provedor === "gmail"
+                      ? `${c.email} desconectada do e-mail. O login Google continua para a Agenda e o backup.`
+                      : `${c.email} desconectada. Os tokens foram apagados do Credential Manager.`,
+                  });
                   onChange();
                 })
                 .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
@@ -1012,6 +1025,28 @@ async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> 
         .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
     }, "primary");
 
+    let ligandoGmail = false;
+    const conectarGmail = button("Ligar Gmail", () => {
+      if (ligandoGmail) return;
+      ligandoGmail = true;
+      conectarGmail.disabled = true;
+      conectarGmail.setAttribute("aria-busy", "true");
+      conectarGmail.textContent = "Esperando o login no navegador…";
+      void MailBridge.conectarGmail()
+        .then(async (conta) => {
+          render(await MailBridge.contas(), { ok: true, text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.` });
+          onChange();
+        })
+        .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
+    }, contas.some((x) => x.provedor === "gmail") ? "" : "primary");
+
+    const passosGoogle = h(
+      "details",
+      { class: "mail-advanced-details" },
+      h("summary", { class: "mail-advanced-summary" }, h("span", { text: "Como liberar o Gmail no Google Cloud (uma vez)" })),
+      h("ol", { class: "mail-advanced-body" }, ...PASSOS_GOOGLE.map((p) => h("li", { text: p }))),
+    );
+
     const passos = h(
       "details",
       { class: "mail-advanced-details", open: !estado?.msClientId },
@@ -1023,12 +1058,14 @@ async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> 
       h("div", { class: "mail-section-head" }, h("h2", { class: "mail-section-title", text: "Contas conectadas" })),
       h("p", {
         class: "mail-summary-empty-hint",
-        text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para Itens Excluídos, com Desfazer; respostas viram rascunho na própria conta.",
+        text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas viram rascunho na própria conta.",
       }),
       ...lista,
-      row("Outlook pessoal", "Outlook.com, Hotmail ou Live. O Gmail chega no próximo passo.", clientInput, conectar),
+      row("Outlook pessoal", "Outlook.com, Hotmail ou Live.", clientInput, conectar),
+      row("Gmail", "Usa o mesmo projeto do Google Cloud da Agenda; o Google pede a permissão do Gmail.", conectarGmail),
       status,
       passos,
+      passosGoogle,
     );
     c.classList.add("mail-card");
     wrap.append(c);

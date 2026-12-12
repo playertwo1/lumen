@@ -1341,6 +1341,7 @@ pub fn run() {
             mail::mail_plan_cancel,
             mail::nativo::mail_contas,
             mail::nativo::mail_conectar_outlook,
+            mail::nativo::mail_conectar_gmail,
             mail::nativo::mail_desconectar,
             save_settings,
             island_drag_start,

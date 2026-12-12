@@ -59,6 +59,9 @@ const DRIVE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files
 const CALENDAR_EVENTS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
 const OAUTH_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events";
+/// Gmail (e-mail nativo, spec 2026-12-12): pedido só quando o dono liga o Gmail, somado aos
+/// escopos de cima pelo login incremental (`include_granted_scopes`).
+pub const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
 const CALLBACK_PATH: &str = "/oauth2callback";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -460,6 +463,53 @@ pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
     Ok(status)
 }
 
+/// Liga o Gmail: o mesmo login Google, pedindo também `gmail.modify`. Devolve o e-mail da conta.
+pub async fn sign_in_gmail() -> Result<String, String> {
+    sign_in_gmail_with(&SystemCredentialStore, &GoogleEndpoints::default(), open_browser_url).await
+}
+
+/// Com uma conta Google já conectada (Agenda e backup usam as mesmas credenciais), o login só vale se
+/// for a mesma conta: outra é recusada antes de gravar qualquer coisa.
+async fn sign_in_gmail_with<F>(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    open_url: F,
+) -> Result<String, String>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+{
+    clear_agenda_cache(&AGENDA_CACHE);
+    let scopes = format!("{OAUTH_SCOPES} {GMAIL_SCOPE}");
+    let login = fazer_login(store, endpoints, &scopes, open_url).await?;
+    if let Some(conectada) = read_account_meta(store).and_then(|m| m.email) {
+        let mesma = login
+            .meta
+            .email
+            .as_deref()
+            .is_some_and(|nova| nova.eq_ignore_ascii_case(&conectada));
+        if !mesma {
+            return Err(format!(
+                "Escolha a mesma conta Google que já está conectada ({conectada}). Para trocar de conta, desconecte o Google em Ajustes primeiro."
+            ));
+        }
+    }
+    let status = gravar_login(store, &login)?;
+    if !status.scopes.iter().any(|s| s == GMAIL_SCOPE) {
+        return Err("O Google não liberou o Gmail. Na tela do Google, marque a permissão do Gmail; no Google Cloud, confira se a Gmail API está ativada e o escopo gmail.modify adicionado.".into());
+    }
+    status.email.ok_or_else(|| "O Google não informou o e-mail da conta.".to_string())
+}
+
+/// Token de acesso do login Google com o Gmail liberado (renovado quando preciso).
+pub async fn gmail_access_token() -> Result<String, String> {
+    let meta = read_account_meta(&SystemCredentialStore)
+        .ok_or_else(|| "A conta Google foi desconectada. Ligue o Gmail de novo em E-mail → Contas conectadas.".to_string())?;
+    if !meta.scopes.iter().any(|s| s == GMAIL_SCOPE) {
+        return Err("O login Google não tem mais a permissão do Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.".into());
+    }
+    ensure_valid_access_token(&SystemCredentialStore, &GoogleEndpoints::default()).await
+}
+
 #[tauri::command]
 pub async fn google_sign_out() -> Result<GoogleStatus, String> {
     disconnect_google(
@@ -832,6 +882,7 @@ fn build_authorize_url(
     redirect_uri: &str,
     state: &str,
     challenge: &str,
+    scopes: &str,
 ) -> Result<String, String> {
     let mut url = Url::parse(&endpoints.authorize_url)
         .map_err(|_| "URL de autorização Google inválida.".to_string())?;
@@ -840,7 +891,7 @@ fn build_authorize_url(
         q.append_pair("client_id", client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
-            .append_pair("scope", OAUTH_SCOPES)
+            .append_pair("scope", scopes)
             .append_pair("state", state)
             .append_pair("code_challenge", challenge)
             .append_pair("code_challenge_method", "S256")
@@ -1064,6 +1115,39 @@ async fn sign_in_with<F>(
 where
     F: FnOnce(&str) -> Result<(), String>,
 {
+    sign_in_with_scopes(store, endpoints, OAUTH_SCOPES, open_url).await
+}
+
+async fn sign_in_with_scopes<F>(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    scopes: &str,
+    open_url: F,
+) -> Result<GoogleStatus, String>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+{
+    let login = fazer_login(store, endpoints, scopes, open_url).await?;
+    gravar_login(store, &login)
+}
+
+/// Login feito no Google, ainda sem nada gravado no cofre.
+struct LoginFeito {
+    access_token: String,
+    refresh_token: Option<String>,
+    meta: GoogleAccountMeta,
+}
+
+/// Abre o navegador, recebe o código, troca por tokens e lê a conta. Não grava nada.
+async fn fazer_login<F>(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    scopes: &str,
+    open_url: F,
+) -> Result<LoginFeito, String>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+{
     let cfg = resolve_client_config(store).ok_or_else(|| {
         "Configure primeiro o Client ID OAuth do seu projeto no Google Cloud (D-055).".to_string()
     })?;
@@ -1080,7 +1164,7 @@ where
         .port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let auth_url =
-        build_authorize_url(endpoints, &cfg.client_id, &redirect_uri, &state, &challenge)?;
+        build_authorize_url(endpoints, &cfg.client_id, &redirect_uri, &state, &challenge, scopes)?;
 
     open_url(&auth_url)?;
 
@@ -1116,15 +1200,11 @@ where
     let scopes: Vec<String> = tokens
         .scope
         .as_deref()
-        .unwrap_or(OAUTH_SCOPES)
+        .unwrap_or(scopes)
         .split_ascii_whitespace()
         .map(ToOwned::to_owned)
         .collect();
 
-    store.set(KEY_ACCESS_TOKEN, &tokens.access_token)?;
-    if let Some(refresh) = tokens.refresh_token.as_deref().filter(|s| !s.is_empty()) {
-        store.set(KEY_REFRESH_TOKEN, refresh)?;
-    }
     let meta = GoogleAccountMeta {
         email,
         display_name,
@@ -1133,9 +1213,21 @@ where
         scopes,
         connected_at_ms: now_ms,
     };
-    let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
-    store.set(KEY_ACCOUNT_META, &meta_json)?;
+    Ok(LoginFeito {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token.filter(|s| !s.is_empty()),
+        meta,
+    })
+}
 
+/// Grava o login feito (tokens e dados da conta) e devolve o estado.
+fn gravar_login(store: &impl CredentialStore, login: &LoginFeito) -> Result<GoogleStatus, String> {
+    let meta_json = serde_json::to_string(&login.meta).map_err(|e| e.to_string())?;
+    store.set(KEY_ACCESS_TOKEN, &login.access_token)?;
+    if let Some(refresh) = login.refresh_token.as_deref() {
+        store.set(KEY_REFRESH_TOKEN, refresh)?;
+    }
+    store.set(KEY_ACCOUNT_META, &meta_json)?;
     build_status(store)
 }
 
@@ -3118,6 +3210,101 @@ mod tests {
             )
             .unwrap();
         store
+    }
+
+    /// Retorno do navegador ao callback local, com o código e o `state` do pedido.
+    fn simular_retorno_google(auth_url: &str) -> Result<(), String> {
+        let parsed = Url::parse(auth_url).unwrap();
+        let params: HashMap<String, String> = parsed
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let redirect = params.get("redirect_uri").unwrap().clone();
+        let state = params.get("state").unwrap().clone();
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let mut cb = Url::parse(&redirect).unwrap();
+            cb.query_pairs_mut()
+                .append_pair("code", "auth-code-999")
+                .append_pair("state", &state);
+            let _ = client.get(cb).send().await;
+        });
+        Ok(())
+    }
+
+    /// Mock do Google para o login: /token e /userinfo devolvem a conta `email`, com o escopo do Gmail.
+    async fn servidor_google_mock(email: &str) -> GoogleEndpoints {
+        let mock_server = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = mock_server.local_addr().unwrap().port();
+        let id_jwt = make_jwt_with_claims(email, "Conta Nova", "sub-nova");
+        let userinfo = serde_json::json!({ "sub": "sub-nova", "email": email, "name": "Conta Nova" }).to_string();
+        let token = serde_json::json!({
+            "access_token": "acc-novo",
+            "refresh_token": "ref-novo",
+            "expires_in": 3600,
+            "id_token": id_jwt,
+            "scope": format!("{OAUTH_SCOPES} {GMAIL_SCOPE}"),
+        })
+        .to_string();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = mock_server.accept().await.unwrap();
+                let (token, userinfo) = (token.clone(), userinfo.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let path = req.split_ascii_whitespace().nth(1).unwrap_or("");
+                    let (status, body) = match path {
+                        "/token" => ("200 OK", token),
+                        "/userinfo" => ("200 OK", userinfo),
+                        _ => ("404 Not Found", r#"{"error":"not_found"}"#.to_string()),
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        GoogleEndpoints {
+            token_url: format!("http://127.0.0.1:{port}/token"),
+            revoke_url: format!("http://127.0.0.1:{port}/revoke"),
+            userinfo_url: format!("http://127.0.0.1:{port}/userinfo"),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn gmail_recusa_outra_conta_sem_mexer_nas_credenciais() {
+        let store = agenda_store("dono@exemplo.test", "acc-antigo", "ref-antigo", 9_999_999_999_999);
+        let antes = store.map.lock().unwrap().clone();
+        let endpoints = servidor_google_mock("outra@exemplo.test").await;
+
+        let err = sign_in_gmail_with(&store, &endpoints, simular_retorno_google)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "Escolha a mesma conta Google que já está conectada (dono@exemplo.test). Para trocar de conta, desconecte o Google em Ajustes primeiro."
+        );
+        assert_eq!(*store.map.lock().unwrap(), antes);
+        assert_eq!(store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(), Some("acc-antigo"));
+        assert_eq!(store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(), Some("ref-antigo"));
+    }
+
+    #[tokio::test]
+    async fn gmail_aceita_a_mesma_conta_sem_diferenca_de_maiusculas() {
+        let store = agenda_store("dono@exemplo.test", "acc-antigo", "ref-antigo", 9_999_999_999_999);
+        let endpoints = servidor_google_mock("Dono@Exemplo.test").await;
+
+        let email = sign_in_gmail_with(&store, &endpoints, simular_retorno_google)
+            .await
+            .unwrap();
+        assert_eq!(email, "Dono@Exemplo.test");
+        assert_eq!(store.get(KEY_ACCESS_TOKEN).unwrap().as_deref(), Some("acc-novo"));
+        assert_eq!(store.get(KEY_REFRESH_TOKEN).unwrap().as_deref(), Some("ref-novo"));
     }
 
     #[tokio::test]
