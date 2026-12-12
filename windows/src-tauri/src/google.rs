@@ -59,6 +59,9 @@ const DRIVE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files
 const CALENDAR_EVENTS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
 const OAUTH_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events";
+/// Gmail (e-mail nativo, spec 2026-12-12): pedido só quando o dono liga o Gmail, somado aos
+/// escopos de cima pelo login incremental (`include_granted_scopes`).
+pub const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
 const CALLBACK_PATH: &str = "/oauth2callback";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -460,6 +463,27 @@ pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
     Ok(status)
 }
 
+/// Liga o Gmail: o mesmo login Google, pedindo também `gmail.modify`. Devolve o e-mail da conta.
+pub async fn sign_in_gmail() -> Result<String, String> {
+    clear_agenda_cache(&AGENDA_CACHE);
+    let scopes = format!("{OAUTH_SCOPES} {GMAIL_SCOPE}");
+    let status = sign_in_with_scopes(&SystemCredentialStore, &GoogleEndpoints::default(), &scopes, open_browser_url).await?;
+    if !status.scopes.iter().any(|s| s == GMAIL_SCOPE) {
+        return Err("O Google não liberou o Gmail. Na tela do Google, marque a permissão do Gmail; no Google Cloud, confira se a Gmail API está ativada e o escopo gmail.modify adicionado.".into());
+    }
+    status.email.ok_or_else(|| "O Google não informou o e-mail da conta.".to_string())
+}
+
+/// Token de acesso do login Google com o Gmail liberado (renovado quando preciso).
+pub async fn gmail_access_token() -> Result<String, String> {
+    let meta = read_account_meta(&SystemCredentialStore)
+        .ok_or_else(|| "A conta Google foi desconectada. Ligue o Gmail de novo em E-mail → Contas conectadas.".to_string())?;
+    if !meta.scopes.iter().any(|s| s == GMAIL_SCOPE) {
+        return Err("O login Google não tem mais a permissão do Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.".into());
+    }
+    ensure_valid_access_token(&SystemCredentialStore, &GoogleEndpoints::default()).await
+}
+
 #[tauri::command]
 pub async fn google_sign_out() -> Result<GoogleStatus, String> {
     disconnect_google(
@@ -832,6 +856,7 @@ fn build_authorize_url(
     redirect_uri: &str,
     state: &str,
     challenge: &str,
+    scopes: &str,
 ) -> Result<String, String> {
     let mut url = Url::parse(&endpoints.authorize_url)
         .map_err(|_| "URL de autorização Google inválida.".to_string())?;
@@ -840,7 +865,7 @@ fn build_authorize_url(
         q.append_pair("client_id", client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
-            .append_pair("scope", OAUTH_SCOPES)
+            .append_pair("scope", scopes)
             .append_pair("state", state)
             .append_pair("code_challenge", challenge)
             .append_pair("code_challenge_method", "S256")
@@ -1064,6 +1089,18 @@ async fn sign_in_with<F>(
 where
     F: FnOnce(&str) -> Result<(), String>,
 {
+    sign_in_with_scopes(store, endpoints, OAUTH_SCOPES, open_url).await
+}
+
+async fn sign_in_with_scopes<F>(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    scopes: &str,
+    open_url: F,
+) -> Result<GoogleStatus, String>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+{
     let cfg = resolve_client_config(store).ok_or_else(|| {
         "Configure primeiro o Client ID OAuth do seu projeto no Google Cloud (D-055).".to_string()
     })?;
@@ -1080,7 +1117,7 @@ where
         .port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let auth_url =
-        build_authorize_url(endpoints, &cfg.client_id, &redirect_uri, &state, &challenge)?;
+        build_authorize_url(endpoints, &cfg.client_id, &redirect_uri, &state, &challenge, scopes)?;
 
     open_url(&auth_url)?;
 
@@ -1116,7 +1153,7 @@ where
     let scopes: Vec<String> = tokens
         .scope
         .as_deref()
-        .unwrap_or(OAUTH_SCOPES)
+        .unwrap_or(scopes)
         .split_ascii_whitespace()
         .map(ToOwned::to_owned)
         .collect();
