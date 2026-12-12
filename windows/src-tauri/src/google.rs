@@ -74,14 +74,34 @@ const SCHEDULER_POLL_SECS: u64 = 60 * 60;
 
 static REFRESH_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 static BACKUP_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
+static BACKUP_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static AGENDA_CACHE: LazyLock<Mutex<Option<AgendaCacheEntry>>> = LazyLock::new(|| Mutex::new(None));
 
-trait CredentialStore {
+struct BackupInFlightGuard {
+    flag: &'static AtomicBool,
+}
+
+impl BackupInFlightGuard {
+    fn try_acquire(flag: &'static AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self { flag })
+    }
+}
+
+impl Drop for BackupInFlightGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+trait CredentialStore: Clone + Send + Sync + 'static {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
     fn clear(&self, key: &str) -> Result<(), String>;
 }
 
+#[derive(Clone)]
 struct SystemCredentialStore;
 
 impl CredentialStore for SystemCredentialStore {
@@ -96,6 +116,18 @@ impl CredentialStore for SystemCredentialStore {
     fn clear(&self, key: &str) -> Result<(), String> {
         clear_internal(key)
     }
+}
+
+async fn with_store_blocking<S, T, F>(store: &S, op: F) -> Result<T, String>
+where
+    S: CredentialStore,
+    T: Send + 'static,
+    F: FnOnce(&S) -> Result<T, String> + Send + 'static,
+{
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || op(&store))
+        .await
+        .map_err(|e| format!("Falha ao acessar o cofre de credenciais: {e}"))?
 }
 
 #[derive(Debug, Clone)]
@@ -339,20 +371,22 @@ fn weekly_backup_loop(
     };
     while !stop_flag.load(Ordering::Relaxed) {
         if should_run_weekly_backup(&SystemCredentialStore, now_utc_ms()) {
-            let outcome = rt.block_on(async {
-                run_backup_now(
-                    &SystemCredentialStore,
-                    &GoogleEndpoints::default(),
-                    &crate::tasks::folder(),
-                    &crate::notes::folder(),
-                    &crate::notes::personas::store_dir(),
-                    &crate::settings::config_dir(),
-                    now_utc_ms(),
-                )
-                .await
-            });
-            if let Ok(summary) = outcome {
-                emit_backup_completed(&app, &summary);
+            if let Some(_in_flight) = BackupInFlightGuard::try_acquire(&BACKUP_IN_FLIGHT) {
+                let outcome = rt.block_on(async {
+                    run_backup_now(
+                        &SystemCredentialStore,
+                        &GoogleEndpoints::default(),
+                        &crate::tasks::folder(),
+                        &crate::notes::folder(),
+                        &crate::notes::personas::store_dir(),
+                        &crate::settings::config_dir(),
+                        now_utc_ms(),
+                    )
+                    .await
+                });
+                if let Ok(summary) = outcome {
+                    emit_backup_completed(&app, &summary);
+                }
             }
         }
         match wake_rx.recv_timeout(Duration::from_secs(SCHEDULER_POLL_SECS)) {
@@ -558,8 +592,15 @@ pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummar
         now_utc_ms(),
     )
     .await?;
-    crate::tasks::reload_from_disk(&app);
-    crate::notes::reload_from_disk(&app)?;
+    let reload_app = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        crate::notes::ensure_idle_for_restore(&reload_app)?;
+        crate::tasks::reload_from_disk(&reload_app);
+        crate::notes::reload_from_disk(&reload_app)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Falha ao recarregar dados restaurados do disco: {e}"))??;
     Ok(summary)
 }
 
@@ -1254,24 +1295,53 @@ async fn ensure_valid_access_token(
     store: &impl CredentialStore,
     endpoints: &GoogleEndpoints,
 ) -> Result<String, String> {
-    let _guard = REFRESH_LOCK.lock().await;
-    let cfg = resolve_client_config(store)
-        .ok_or_else(|| "Conta Google não configurada. Informe seu Client ID primeiro.".to_string())?;
-    let mut meta = read_account_meta(store)
-        .ok_or_else(|| "Conta Google desconectada. Faça login novamente.".to_string())?;
-    let current_access = store.get(KEY_ACCESS_TOKEN)?.filter(|s| !s.is_empty());
-    let now_ms = now_utc_ms();
-
-    if let Some(access) = current_access {
-        if meta.expires_at_ms.saturating_sub(now_ms) > TOKEN_REFRESH_SKEW_MS {
-            return Ok(access);
-        }
+    enum TokenCheck {
+        Valid(String),
+        NeedsRefresh {
+            cfg: ClientConfig,
+            meta: GoogleAccountMeta,
+            refresh_token: String,
+        },
     }
 
-    let refresh_token = store
-        .get(KEY_REFRESH_TOKEN)?
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Sessão Google expirada sem refresh token. Entre novamente.".to_string())?;
+    let _guard = REFRESH_LOCK.lock().await;
+    let check = with_store_blocking(store, |s| {
+        let cfg = resolve_client_config(s).ok_or_else(|| {
+            "Conta Google não configurada. Informe seu Client ID primeiro.".to_string()
+        })?;
+        let meta = read_account_meta(s)
+            .ok_or_else(|| "Conta Google desconectada. Faça login novamente.".to_string())?;
+        let current_access = s.get(KEY_ACCESS_TOKEN)?.filter(|v| !v.is_empty());
+        let now_ms = now_utc_ms();
+
+        if let Some(access) = current_access {
+            if meta.expires_at_ms.saturating_sub(now_ms) > TOKEN_REFRESH_SKEW_MS {
+                return Ok(TokenCheck::Valid(access));
+            }
+        }
+
+        let refresh_token = s
+            .get(KEY_REFRESH_TOKEN)?
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                "Sessão Google expirada sem refresh token. Entre novamente.".to_string()
+            })?;
+        Ok(TokenCheck::NeedsRefresh {
+            cfg,
+            meta,
+            refresh_token,
+        })
+    })
+    .await?;
+
+    let (cfg, mut meta, refresh_token) = match check {
+        TokenCheck::Valid(access) => return Ok(access),
+        TokenCheck::NeedsRefresh {
+            cfg,
+            meta,
+            refresh_token,
+        } => (cfg, meta, refresh_token),
+    };
 
     let token_url = Url::parse(&endpoints.token_url)
         .map_err(|_| "URL de token Google inválida.".to_string())?;
@@ -1296,7 +1366,7 @@ async fn ensure_valid_access_token(
     if !status.is_success() {
         let detail = net::error_detail(&body);
         if status.as_u16() == 400 || status.as_u16() == 401 {
-            let _ = store.clear(KEY_ACCESS_TOKEN);
+            let _ = with_store_blocking(store, |s| s.clear(KEY_ACCESS_TOKEN)).await;
             return Err(format!(
                 "Sua sessão Google expirou ou foi revogada ({detail}). Faça login novamente."
             ));
@@ -1309,20 +1379,23 @@ async fn ensure_valid_access_token(
     if refreshed.access_token.trim().is_empty() {
         return Err("O Google retornou access_token vazio ao renovar.".into());
     }
-    store.set(KEY_ACCESS_TOKEN, &refreshed.access_token)?;
-    if let Some(new_refresh) = refreshed
-        .refresh_token
-        .as_deref()
-        .filter(|s| !s.is_empty())
-    {
-        store.set(KEY_REFRESH_TOKEN, new_refresh)?;
-    }
+    let access_token = refreshed.access_token;
+    let new_refresh = refreshed.refresh_token.filter(|s| !s.is_empty());
     meta.expires_at_ms =
         now_utc_ms().saturating_add(refreshed.expires_in.unwrap_or(3600).max(60) * 1000);
-    if let Ok(meta_json) = serde_json::to_string(&meta) {
-        let _ = store.set(KEY_ACCOUNT_META, &meta_json);
-    }
-    Ok(refreshed.access_token)
+    let access_to_store = access_token.clone();
+    with_store_blocking(store, move |s| {
+        s.set(KEY_ACCESS_TOKEN, &access_to_store)?;
+        if let Some(ref refresh) = new_refresh {
+            s.set(KEY_REFRESH_TOKEN, refresh)?;
+        }
+        if let Ok(meta_json) = serde_json::to_string(&meta) {
+            let _ = s.set(KEY_ACCOUNT_META, &meta_json);
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(access_token)
 }
 
 // ---------- L7.2: Empacotamento, Google Drive e Restauração ----------
@@ -1564,6 +1637,14 @@ fn build_multipart_related(boundary: &str, metadata_json: &[u8], content_json: &
     out
 }
 
+struct BuiltBackupPackage {
+    bytes: Vec<u8>,
+    created_at: String,
+    sha256: String,
+    notes_count: usize,
+    tasks_included: bool,
+}
+
 async fn run_backup_now(
     store: &impl CredentialStore,
     endpoints: &GoogleEndpoints,
@@ -1573,7 +1654,7 @@ async fn run_backup_now(
     config_dir: &Path,
     now_ms: i64,
 ) -> Result<GoogleBackupStatus, String> {
-    let _guard = BACKUP_LOCK.lock().await;
+    let _in_flight = BackupInFlightGuard::try_acquire(&BACKUP_IN_FLIGHT);
     let res = run_backup_inner(
         store,
         endpoints,
@@ -1585,9 +1666,14 @@ async fn run_backup_now(
     )
     .await;
     if let Err(err) = &res {
-        let mut meta = read_backup_meta(store);
-        meta.last_error = Some(err.clone());
-        let _ = write_backup_meta(store, &meta);
+        let err_msg = err.clone();
+        let _guard = BACKUP_LOCK.lock().await;
+        let _ = with_store_blocking(store, move |s| {
+            let mut meta = read_backup_meta(s);
+            meta.last_error = Some(err_msg);
+            write_backup_meta(s, &meta)
+        })
+        .await;
     }
     res
 }
@@ -1606,9 +1692,40 @@ async fn run_backup_inner(
         .map_err(|_| "URL do Google Drive inválida.".to_string())?;
     let http = net::client(&drive_base, Duration::from_secs(60))?;
 
-    let package =
-        build_backup_package_at(tasks_dir, notes_dir, personas_dir, config_dir, now_ms)?;
-    let package_bytes = serde_json::to_vec(&package).map_err(|e| e.to_string())?;
+    let built = {
+        let _guard = BACKUP_LOCK.lock().await;
+        let tasks_dir = tasks_dir.to_path_buf();
+        let notes_dir = notes_dir.to_path_buf();
+        let personas_dir = personas_dir.to_path_buf();
+        let config_dir = config_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || -> Result<BuiltBackupPackage, String> {
+            let package = build_backup_package_at(
+                &tasks_dir,
+                &notes_dir,
+                &personas_dir,
+                &config_dir,
+                now_ms,
+            )?;
+            let bytes = serde_json::to_vec(&package).map_err(|e| e.to_string())?;
+            Ok(BuiltBackupPackage {
+                bytes,
+                created_at: package.created_at,
+                sha256: package.sha256,
+                notes_count: package.payload.notes.len(),
+                tasks_included: package.payload.tasks_todo.is_some(),
+            })
+        })
+        .await
+        .map_err(|e| format!("Falha ao empacotar backup local: {e}"))??
+    };
+    let BuiltBackupPackage {
+        bytes: package_bytes,
+        created_at,
+        sha256,
+        notes_count,
+        tasks_included,
+    } = built;
+
     let device_folder_id = ensure_device_folder(&http, endpoints, &token, true).await?;
     let existing_file_id = drive_find_item(
         &http,
@@ -1644,7 +1761,12 @@ async fn run_backup_inner(
     };
     let meta_bytes = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     let boundary = format!("lumen_backup_{}", random_base64url(12)?);
-    let multipart_body = build_multipart_related(&boundary, &meta_bytes, &package_bytes);
+    let boundary_for_body = boundary.clone();
+    let multipart_body = tokio::task::spawn_blocking(move || {
+        build_multipart_related(&boundary_for_body, &meta_bytes, &package_bytes)
+    })
+    .await
+    .map_err(|e| format!("Falha ao montar corpo multipart do backup: {e}"))?;
 
     let resp = http
         .request(method, upload_url)
@@ -1668,21 +1790,29 @@ async fn run_backup_inner(
     let uploaded: DriveFileEntry = serde_json::from_slice(&body)
         .map_err(|_| "Resposta inválida após enviar backup ao Google Drive.".to_string())?;
 
-    let mut backup_meta = read_backup_meta(store);
-    backup_meta.last_backup_at_ms = Some(now_ms);
-    backup_meta.last_backup_file_id = Some(uploaded.id.clone());
-    backup_meta.last_backup_sha256 = Some(package.sha256.clone());
-    backup_meta.last_error = None;
-    write_backup_meta(store, &backup_meta)?;
+    let uploaded_id = uploaded.id.clone();
+    let sha256_for_meta = sha256.clone();
+    {
+        let _guard = BACKUP_LOCK.lock().await;
+        with_store_blocking(store, move |s| {
+            let mut backup_meta = read_backup_meta(s);
+            backup_meta.last_backup_at_ms = Some(now_ms);
+            backup_meta.last_backup_file_id = Some(uploaded_id);
+            backup_meta.last_backup_sha256 = Some(sha256_for_meta);
+            backup_meta.last_error = None;
+            write_backup_meta(s, &backup_meta)
+        })
+        .await?;
+    }
 
     Ok(GoogleBackupStatus {
         drive_folder: DRIVE_FOLDER_DISPLAY.into(),
         file_id: uploaded.id,
-        created_at: package.created_at,
+        created_at,
         created_at_ms: now_ms,
-        sha256: package.sha256,
-        notes_count: package.payload.notes.len(),
-        tasks_included: package.payload.tasks_todo.is_some(),
+        sha256,
+        notes_count,
+        tasks_included,
     })
 }
 
@@ -1700,7 +1830,6 @@ async fn restore_backup_at(
     config_dir: &Path,
     now_ms: i64,
 ) -> Result<GoogleRestoreSummary, String> {
-    let _guard = BACKUP_LOCK.lock().await;
     let token = ensure_valid_access_token(store, endpoints).await?;
     let drive_base = Url::parse(&endpoints.drive_files_url)
         .map_err(|_| "URL do Google Drive inválida.".to_string())?;
@@ -1741,78 +1870,96 @@ async fn restore_backup_at(
         ));
     }
 
-    let pkg: LumenBackupPackage = serde_json::from_slice(&bytes)
-        .map_err(|_| "Arquivo de backup no Google Drive tem formato inválido.".to_string())?;
-    if pkg.schema_version != BACKUP_SCHEMA_VERSION {
-        return Err(format!(
-            "Versão de backup não suportada: v{} (esperada v{}).",
-            pkg.schema_version, BACKUP_SCHEMA_VERSION
-        ));
-    }
-    let expected_sha = sha256_hex(&serde_json::to_vec(&pkg.payload).map_err(|e| e.to_string())?);
-    if !expected_sha.eq_ignore_ascii_case(&pkg.sha256) {
-        return Err("O backup no Google Drive falhou na verificação de integridade (SHA-256).".into());
-    }
-    for entry in &pkg.payload.notes {
-        if !is_safe_entry_id(&entry.id) {
-            return Err("Backup contém identificador de nota inválido.".into());
+    let _guard = BACKUP_LOCK.lock().await;
+    let tasks_dir = tasks_dir.to_path_buf();
+    let notes_dir = notes_dir.to_path_buf();
+    let personas_dir = personas_dir.to_path_buf();
+    let config_dir = config_dir.to_path_buf();
+    let summary = tokio::task::spawn_blocking(move || -> Result<GoogleRestoreSummary, String> {
+        let pkg: LumenBackupPackage = serde_json::from_slice(&bytes)
+            .map_err(|_| "Arquivo de backup no Google Drive tem formato inválido.".to_string())?;
+        if pkg.schema_version != BACKUP_SCHEMA_VERSION {
+            return Err(format!(
+                "Versão de backup não suportada: v{} (esperada v{}).",
+                pkg.schema_version, BACKUP_SCHEMA_VERSION
+            ));
         }
-    }
-
-    let safety = build_backup_package_at(tasks_dir, notes_dir, personas_dir, config_dir, now_ms)?;
-    let safety_bytes = serde_json::to_vec_pretty(&safety).map_err(|e| e.to_string())?;
-    let safety_dir = crate::settings::local_dir().join("BackupRestoreSafety");
-    let _ = write_atomic(&safety_dir.join("pre-restore.json"), &safety_bytes);
-
-    let mut tasks_restored = false;
-    if let Some(ref todo) = pkg.payload.tasks_todo {
-        write_json_atomic(&tasks_dir.join("todo.json"), todo)?;
-        tasks_restored = true;
-    }
-    if let Some(ref shortcuts) = pkg.payload.tasks_shortcuts {
-        write_json_atomic(&tasks_dir.join("shortcut_settings.json"), shortcuts)?;
-    }
-    if let Some(ref sync) = pkg.payload.tasks_sync {
-        write_json_atomic(&tasks_dir.join("sync.json"), sync)?;
-    }
-
-    let mut notes_restored = 0usize;
-    for entry in &pkg.payload.notes {
-        write_json_atomic(&notes_dir.join(&entry.id).join("note.json"), &entry.note)?;
-        notes_restored += 1;
-    }
-
-    let mut personas_restored = false;
-    if let Some(ref personas) = pkg.payload.personas {
-        write_json_atomic(&personas_dir.join("personas.json"), personas)?;
-        personas_restored = true;
-    }
-    if let Some(ref comment_cfg) = pkg.payload.persona_comment_settings {
-        write_json_atomic(&personas_dir.join("comment_settings.json"), comment_cfg)?;
-    }
-
-    let mut settings_restored = false;
-    if let Some(ref app_cfg) = pkg.payload.app_settings {
-        if app_cfg.is_object() {
-            write_json_atomic(&config_dir.join("settings.json"), app_cfg)?;
-            settings_restored = true;
+        let expected_sha =
+            sha256_hex(&serde_json::to_vec(&pkg.payload).map_err(|e| e.to_string())?);
+        if !expected_sha.eq_ignore_ascii_case(&pkg.sha256) {
+            return Err(
+                "O backup no Google Drive falhou na verificação de integridade (SHA-256).".into(),
+            );
         }
-    }
+        for entry in &pkg.payload.notes {
+            if !is_safe_entry_id(&entry.id) {
+                return Err("Backup contém identificador de nota inválido.".into());
+            }
+        }
 
-    let mut meta = read_backup_meta(store);
-    meta.last_restore_at_ms = Some(now_ms);
-    meta.last_error = None;
-    write_backup_meta(store, &meta)?;
+        let safety =
+            build_backup_package_at(&tasks_dir, &notes_dir, &personas_dir, &config_dir, now_ms)?;
+        let safety_bytes = serde_json::to_vec_pretty(&safety).map_err(|e| e.to_string())?;
+        let safety_dir = crate::settings::local_dir().join("BackupRestoreSafety");
+        let _ = write_atomic(&safety_dir.join("pre-restore.json"), &safety_bytes);
 
-    Ok(GoogleRestoreSummary {
-        backup_created_at: pkg.created_at,
-        sha256: pkg.sha256,
-        tasks_restored,
-        notes_restored,
-        personas_restored,
-        settings_restored,
-        safety_snapshot: "BackupRestoreSafety/pre-restore.json".into(),
+        let mut tasks_restored = false;
+        if let Some(ref todo) = pkg.payload.tasks_todo {
+            write_json_atomic(&tasks_dir.join("todo.json"), todo)?;
+            tasks_restored = true;
+        }
+        if let Some(ref shortcuts) = pkg.payload.tasks_shortcuts {
+            write_json_atomic(&tasks_dir.join("shortcut_settings.json"), shortcuts)?;
+        }
+        if let Some(ref sync) = pkg.payload.tasks_sync {
+            write_json_atomic(&tasks_dir.join("sync.json"), sync)?;
+        }
+
+        let mut notes_restored = 0usize;
+        for entry in &pkg.payload.notes {
+            write_json_atomic(&notes_dir.join(&entry.id).join("note.json"), &entry.note)?;
+            notes_restored += 1;
+        }
+
+        let mut personas_restored = false;
+        if let Some(ref personas) = pkg.payload.personas {
+            write_json_atomic(&personas_dir.join("personas.json"), personas)?;
+            personas_restored = true;
+        }
+        if let Some(ref comment_cfg) = pkg.payload.persona_comment_settings {
+            write_json_atomic(&personas_dir.join("comment_settings.json"), comment_cfg)?;
+        }
+
+        let mut settings_restored = false;
+        if let Some(ref app_cfg) = pkg.payload.app_settings {
+            if app_cfg.is_object() {
+                write_json_atomic(&config_dir.join("settings.json"), app_cfg)?;
+                settings_restored = true;
+            }
+        }
+
+        Ok(GoogleRestoreSummary {
+            backup_created_at: pkg.created_at,
+            sha256: pkg.sha256,
+            tasks_restored,
+            notes_restored,
+            personas_restored,
+            settings_restored,
+            safety_snapshot: "BackupRestoreSafety/pre-restore.json".into(),
+        })
     })
+    .await
+    .map_err(|e| format!("Falha ao verificar e gravar backup restaurado: {e}"))??;
+
+    with_store_blocking(store, move |s| {
+        let mut meta = read_backup_meta(s);
+        meta.last_restore_at_ms = Some(now_ms);
+        meta.last_error = None;
+        write_backup_meta(s, &meta)
+    })
+    .await?;
+
+    Ok(summary)
 }
 
 // ---------- L7.3: Google Calendar ----------
@@ -2417,9 +2564,9 @@ mod tests {
     use crate::tasks::model::TodoPriority;
     use std::sync::atomic::AtomicUsize;
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct MemoryStore {
-        map: Mutex<HashMap<String, String>>,
+        map: Arc<Mutex<HashMap<String, String>>>,
     }
 
     impl CredentialStore for MemoryStore {
@@ -3588,5 +3735,507 @@ mod tests {
         assert!(empty.events.is_empty());
         assert!(!empty.stale);
         assert_eq!(empty.calendar_name, "principal");
+    }
+
+    static BACKUP_TEST_MUTEX: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
+
+    async fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+        let mut raw = Vec::new();
+        let mut tmp = [0u8; 8192];
+        let mut header_end = None;
+        let mut content_len = 0usize;
+        loop {
+            let n = stream.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&tmp[..n]);
+            if header_end.is_none() {
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let he = pos + 4;
+                    header_end = Some(he);
+                    let hdr = String::from_utf8_lossy(&raw[..pos]);
+                    for line in hdr.lines() {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("content-length") {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(he) = header_end {
+                if raw.len() >= he + content_len {
+                    break;
+                }
+            }
+        }
+        let he = header_end.unwrap_or(raw.len());
+        let hdr_str = String::from_utf8_lossy(&raw[..he]).into_owned();
+        let body_bytes = raw[he..].to_vec();
+        let first = hdr_str.lines().next().unwrap_or("");
+        let mut parts = first.split_ascii_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let target = parts.next().unwrap_or("").to_string();
+        Some((method, target, body_bytes))
+    }
+
+    async fn measure_worker_ticks<F, T>(fut: F) -> (T, usize, Duration)
+    where
+        F: std::future::Future<Output = T>,
+    {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_ticker = stop.clone();
+        let ticker = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            let mut last = Instant::now();
+            let mut ticks = 0usize;
+            let mut max_gap = Duration::ZERO;
+            while !stop_ticker.load(Ordering::Acquire) {
+                interval.tick().await;
+                let now = Instant::now();
+                let gap = now.saturating_duration_since(last);
+                if gap > max_gap {
+                    max_gap = gap;
+                }
+                last = now;
+                ticks += 1;
+            }
+            (ticks, max_gap)
+        });
+        let result = fut.await;
+        stop.store(true, Ordering::Release);
+        let (ticks, max_gap) = ticker.await.unwrap();
+        (result, ticks, max_gap)
+    }
+
+    #[tokio::test]
+    async fn backup_and_restore_100_notes_keep_tokio_worker_responsive_and_verify_integrity() {
+        let _serial = BACKUP_TEST_MUTEX.lock().await;
+        let store = agenda_store(
+            "u@exemplo.test",
+            "valid-tok",
+            "valid-refresh",
+            now_utc_ms() + 3_600_000,
+        );
+
+        let root_src = temp_workspace("resp-src");
+        let tasks_src = root_src.join("Todo");
+        let notes_src = root_src.join("Notes");
+        let personas_src = root_src.join("Personas");
+        let cfg_src = root_src.join("Config");
+        fs::create_dir_all(&tasks_src).unwrap();
+        fs::create_dir_all(&notes_src).unwrap();
+        fs::create_dir_all(&personas_src).unwrap();
+        fs::create_dir_all(&cfg_src).unwrap();
+        fs::write(
+            tasks_src.join("todo.json"),
+            r#"{"schemaVersion":1,"items":[{"id":"t1","text":"Revisar backup"}]}"#,
+        )
+        .unwrap();
+        fs::write(personas_src.join("personas.json"), br#"[{"id":"p1"}]"#).unwrap();
+        fs::write(cfg_src.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
+
+        let body_padding = "linha de transcrição sintética para teste de responsividade ".repeat(250);
+        for i in 0..100 {
+            let id = format!("nota-{i:03}");
+            let dir = notes_src.join(&id);
+            fs::create_dir_all(&dir).unwrap();
+            let note_json = serde_json::json!({
+                "id": id,
+                "title": format!("Reunião {i}"),
+                "transcript": body_padding,
+            });
+            fs::write(dir.join("note.json"), serde_json::to_vec(&note_json).unwrap()).unwrap();
+        }
+
+        #[derive(Default)]
+        struct DriveState {
+            uploaded_json: Option<Vec<u8>>,
+            corrupt_on_download: bool,
+        }
+        let drive_state = Arc::new(Mutex::new(DriveState::default()));
+        let ds = drive_state.clone();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let ds = ds.clone();
+                tokio::spawn(async move {
+                    let Some((method, target, body_bytes)) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    let (status, resp_body): (&str, Vec<u8>) = {
+                        let mut st = ds.lock().unwrap();
+                        if method == "GET" && target.starts_with("/drive/v3/files?") {
+                            let parsed = Url::parse(&format!("http://127.0.0.1{target}")).unwrap();
+                            let q = parsed
+                                .query_pairs()
+                                .find(|(k, _)| k == "q")
+                                .map(|(_, v)| v.into_owned())
+                                .unwrap_or_default();
+                            if q.contains(DRIVE_ROOT_FOLDER) {
+                                ("200 OK", format!(r#"{{"files":[{{"id":"folder-root","name":"{DRIVE_ROOT_FOLDER}"}}]}}"#).into_bytes())
+                            } else if q.contains(DRIVE_DEVICE_FOLDER) {
+                                ("200 OK", format!(r#"{{"files":[{{"id":"folder-dev","name":"{DRIVE_DEVICE_FOLDER}"}}]}}"#).into_bytes())
+                            } else if q.contains(DRIVE_BACKUP_FILENAME) && st.uploaded_json.is_some() {
+                                ("200 OK", format!(r#"{{"files":[{{"id":"bak-100","name":"{DRIVE_BACKUP_FILENAME}"}}]}}"#).into_bytes())
+                            } else {
+                                ("200 OK", br#"{"files":[]}"#.to_vec())
+                            }
+                        } else if (method == "POST" || method == "PATCH")
+                            && target.starts_with("/upload/drive/v3/files")
+                        {
+                            let body_text = String::from_utf8_lossy(&body_bytes);
+                            let json_part = body_text.split("\r\n\r\n").nth(2).unwrap_or("");
+                            let trimmed = json_part.split("\r\n--").next().unwrap_or(json_part);
+                            st.uploaded_json = Some(trimmed.as_bytes().to_vec());
+                            ("200 OK", br#"{"id":"bak-100"}"#.to_vec())
+                        } else if method == "GET" && target.starts_with("/drive/v3/files/bak-100?alt=media") {
+                            let mut payload = st.uploaded_json.clone().unwrap();
+                            if st.corrupt_on_download {
+                                let txt = String::from_utf8(payload)
+                                    .unwrap()
+                                    .replace("Revisar backup", "Payload adulterado");
+                                payload = txt.into_bytes();
+                            }
+                            ("200 OK", payload)
+                        } else {
+                            ("404 Not Found", br#"{"error":"unknown"}"#.to_vec())
+                        }
+                    };
+                    let hdr = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes()).await;
+                    let _ = stream.write_all(&resp_body).await;
+                });
+            }
+        });
+
+        let endpoints = GoogleEndpoints {
+            drive_files_url: format!("http://127.0.0.1:{port}/drive/v3/files"),
+            drive_upload_url: format!("http://127.0.0.1:{port}/upload/drive/v3/files"),
+            ..Default::default()
+        };
+
+        let (backup_res, backup_ticks, backup_max_gap) = measure_worker_ticks(run_backup_now(
+            &store,
+            &endpoints,
+            &tasks_src,
+            &notes_src,
+            &personas_src,
+            &cfg_src,
+            1_763_200_000_000,
+        ))
+        .await;
+        let uploaded = backup_res.unwrap();
+        assert_eq!(uploaded.notes_count, 100);
+        assert!(uploaded.tasks_included);
+        assert!(
+            backup_ticks >= 1,
+            "expected concurrent Tokio timer ticks during 100-note backup, got {backup_ticks}"
+        );
+        assert!(
+            backup_max_gap < Duration::from_millis(250),
+            "Tokio worker stalled during 100-note backup: max tick gap {:?}",
+            backup_max_gap
+        );
+
+        let root_dst = temp_workspace("resp-dst");
+        let tasks_dst = root_dst.join("Todo");
+        let notes_dst = root_dst.join("Notes");
+        let personas_dst = root_dst.join("Personas");
+        let cfg_dst = root_dst.join("Config");
+        fs::create_dir_all(&tasks_dst).unwrap();
+        fs::write(
+            tasks_dst.join("todo.json"),
+            r#"{"schemaVersion":1,"items":[{"id":"pre-restore-marker"}]}"#,
+        )
+        .unwrap();
+
+        let (restore_res, restore_ticks, restore_max_gap) =
+            measure_worker_ticks(restore_backup_at(
+                &store,
+                &endpoints,
+                &tasks_dst,
+                &notes_dst,
+                &personas_dst,
+                &cfg_dst,
+                1_763_200_100_000,
+            ))
+            .await;
+        let restored = restore_res.unwrap();
+        assert!(restored.tasks_restored);
+        assert_eq!(restored.notes_restored, 100);
+        assert!(restored.personas_restored);
+        assert!(restored.settings_restored);
+        assert!(
+            restore_ticks >= 1,
+            "expected concurrent Tokio timer ticks during 100-note restore, got {restore_ticks}"
+        );
+        assert!(
+            restore_max_gap < Duration::from_millis(250),
+            "Tokio worker stalled during 100-note restore: max tick gap {:?}",
+            restore_max_gap
+        );
+
+        let safety_path = crate::settings::local_dir()
+            .join("BackupRestoreSafety")
+            .join("pre-restore.json");
+        let safety_text = fs::read_to_string(&safety_path).unwrap();
+        assert!(safety_text.contains("pre-restore-marker"));
+
+        drive_state.lock().unwrap().corrupt_on_download = true;
+        fs::write(tasks_dst.join("todo.json"), br#"{"keep":"local-intact"}"#).unwrap();
+        let err = restore_backup_at(
+            &store,
+            &endpoints,
+            &tasks_dst,
+            &notes_dst,
+            &personas_dst,
+            &cfg_dst,
+            1_763_200_200_000,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("SHA-256"), "{err}");
+        let kept = fs::read_to_string(tasks_dst.join("todo.json")).unwrap();
+        assert!(kept.contains("local-intact"));
+
+        let _ = fs::remove_dir_all(&root_src);
+        let _ = fs::remove_dir_all(&root_dst);
+    }
+
+    #[tokio::test]
+    async fn backup_lock_released_across_drive_network_io_and_in_flight_guard_skips_weekly() {
+        let _serial = BACKUP_TEST_MUTEX.lock().await;
+
+        // 1) RAII guard resets on drop and prevents concurrent acquisition.
+        static TEST_FLAG: AtomicBool = AtomicBool::new(false);
+        {
+            let _g1 = BackupInFlightGuard::try_acquire(&TEST_FLAG).expect("first acquire");
+            assert!(BackupInFlightGuard::try_acquire(&TEST_FLAG).is_none());
+        }
+        assert!(!TEST_FLAG.load(Ordering::Acquire));
+
+        // 2) Slow upload holds network open; BACKUP_LOCK must be free and manual backup must not block.
+        let store = agenda_store(
+            "u@exemplo.test",
+            "valid-tok",
+            "valid-refresh",
+            now_utc_ms() + 3_600_000,
+        );
+        let root = temp_workspace("lock-narrow");
+        let tasks = root.join("Todo");
+        let notes = root.join("Notes");
+        let personas = root.join("Personas");
+        let cfg = root.join("Config");
+        fs::create_dir_all(&tasks).unwrap();
+        fs::create_dir_all(&notes).unwrap();
+        fs::create_dir_all(&personas).unwrap();
+        fs::create_dir_all(&cfg).unwrap();
+        fs::write(tasks.join("todo.json"), br#"{"schemaVersion":1,"items":[]}"#).unwrap();
+
+        let upload_started = Arc::new(tokio::sync::Notify::new());
+        let release_upload = Arc::new(tokio::sync::Notify::new());
+        let pause_first = Arc::new(AtomicBool::new(true));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let us = upload_started.clone();
+        let ru = release_upload.clone();
+        let pf = pause_first.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let us = us.clone();
+                let ru = ru.clone();
+                let pf = pf.clone();
+                tokio::spawn(async move {
+                    let Some((method, target, _)) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    let resp_body = if method == "GET" && target.starts_with("/drive/v3/files?") {
+                        let parsed = Url::parse(&format!("http://127.0.0.1{target}")).unwrap();
+                        let q = parsed
+                            .query_pairs()
+                            .find(|(k, _)| k == "q")
+                            .map(|(_, v)| v.into_owned())
+                            .unwrap_or_default();
+                        if q.contains(DRIVE_ROOT_FOLDER) {
+                            format!(r#"{{"files":[{{"id":"folder-root","name":"{DRIVE_ROOT_FOLDER}"}}]}}"#).into_bytes()
+                        } else if q.contains(DRIVE_DEVICE_FOLDER) {
+                            format!(r#"{{"files":[{{"id":"folder-dev","name":"{DRIVE_DEVICE_FOLDER}"}}]}}"#).into_bytes()
+                        } else {
+                            br#"{"files":[]}"#.to_vec()
+                        }
+                    } else if target.starts_with("/upload/drive/v3/files") {
+                        if pf.swap(false, Ordering::AcqRel) {
+                            us.notify_one();
+                            ru.notified().await;
+                        }
+                        br#"{"id":"bak-concurrent"}"#.to_vec()
+                    } else {
+                        br#"{"error":"unknown"}"#.to_vec()
+                    };
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes()).await;
+                    let _ = stream.write_all(&resp_body).await;
+                });
+            }
+        });
+
+        let endpoints = GoogleEndpoints {
+            drive_files_url: format!("http://127.0.0.1:{port}/drive/v3/files"),
+            drive_upload_url: format!("http://127.0.0.1:{port}/upload/drive/v3/files"),
+            ..Default::default()
+        };
+
+        let store1 = store.clone();
+        let ep1 = endpoints.clone();
+        let (t1, n1, p1, c1) = (tasks.clone(), notes.clone(), personas.clone(), cfg.clone());
+        let slow_backup = tokio::spawn(async move {
+            run_backup_now(&store1, &ep1, &t1, &n1, &p1, &c1, 1_763_200_000_000).await
+        });
+
+        upload_started.notified().await;
+
+        // BACKUP_LOCK must NOT be held across the network await.
+        assert!(
+            BACKUP_LOCK.try_lock().is_ok(),
+            "BACKUP_LOCK should be released before Drive HTTP upload"
+        );
+        // Weekly backup guard must report in-flight so scheduled runs skip immediately.
+        assert!(
+            BackupInFlightGuard::try_acquire(&BACKUP_IN_FLIGHT).is_none(),
+            "BACKUP_IN_FLIGHT should be set while upload is active"
+        );
+
+        // A concurrent manual backup completes immediately without waiting for slow_backup.
+        let manual = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_backup_now(
+                &store,
+                &endpoints,
+                &tasks,
+                &notes,
+                &personas,
+                &cfg,
+                1_763_200_050_000,
+            ),
+        )
+        .await
+        .expect("manual backup must not block behind active upload")
+        .unwrap();
+        assert_eq!(manual.file_id, "bak-concurrent");
+
+        release_upload.notify_one();
+        let first = slow_backup.await.unwrap().unwrap();
+        assert_eq!(first.file_id, "bak-concurrent");
+        assert!(
+            !BACKUP_IN_FLIGHT.load(Ordering::Acquire),
+            "BACKUP_IN_FLIGHT must reset after backup completes"
+        );
+
+        // Error path must also reset BACKUP_IN_FLIGHT via RAII Drop.
+        let dead_endpoints = GoogleEndpoints {
+            drive_files_url: "http://127.0.0.1:1/drive/v3/files".into(),
+            drive_upload_url: "http://127.0.0.1:1/upload/drive/v3/files".into(),
+            ..Default::default()
+        };
+        assert!(
+            run_backup_now(
+                &store,
+                &dead_endpoints,
+                &tasks,
+                &notes,
+                &personas,
+                &cfg,
+                1_763_200_060_000,
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            !BACKUP_IN_FLIGHT.load(Ordering::Acquire),
+            "BACKUP_IN_FLIGHT must reset on error"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn blocking_credential_store_does_not_stall_tokio_worker() {
+        #[derive(Clone)]
+        struct SlowStore {
+            inner: MemoryStore,
+            delay: Duration,
+        }
+
+        impl CredentialStore for SlowStore {
+            fn get(&self, key: &str) -> Result<Option<String>, String> {
+                std::thread::sleep(self.delay);
+                self.inner.get(key)
+            }
+
+            fn set(&self, key: &str, value: &str) -> Result<(), String> {
+                std::thread::sleep(self.delay);
+                self.inner.set(key, value)
+            }
+
+            fn clear(&self, key: &str) -> Result<(), String> {
+                std::thread::sleep(self.delay);
+                self.inner.clear(key)
+            }
+        }
+
+        let inner = agenda_store(
+            "u@exemplo.test",
+            "expired-acc",
+            "valid-ref",
+            now_utc_ms() - 60_000,
+        );
+        let slow = SlowStore {
+            inner,
+            delay: Duration::from_millis(35),
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let body = r#"{"access_token":"refreshed-tok","expires_in":3600}"#;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        let endpoints = GoogleEndpoints {
+            token_url: format!("http://127.0.0.1:{port}/token"),
+            ..Default::default()
+        };
+
+        let (tok_res, ticks, max_gap) =
+            measure_worker_ticks(ensure_valid_access_token(&slow, &endpoints)).await;
+        assert_eq!(tok_res.unwrap(), "refreshed-tok");
+        assert!(
+            ticks >= 5,
+            "expected Tokio timer ticks while slow CredentialStore ran in spawn_blocking, got {ticks}"
+        );
+        assert!(
+            max_gap < Duration::from_millis(100),
+            "slow CredentialStore stalled Tokio worker: max tick gap {:?}",
+            max_gap
+        );
     }
 }
