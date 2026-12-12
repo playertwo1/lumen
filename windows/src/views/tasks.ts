@@ -17,9 +17,11 @@ import {
   dateForShortcut,
   formatDueLabel,
   formatTimeMinutes,
+  getActiveTaskReminder,
   isAmbiguousProposal,
+  onActiveTaskReminder,
+  setActiveTaskReminder,
   timeChipLabel,
-  type TaskReminderPayload,
   type TodoDateShortcut,
   type TodoItem,
   type TodoPriority,
@@ -28,12 +30,12 @@ import {
 } from "../core/tasks";
 import type { ViewActions, ViewHost } from "./views";
 
+export { setActiveTaskReminder };
+
 let pendingProposal: TodoProposal | null = null;
 let pendingShortcuts: TodoShortcutSettings = { ...DEFAULT_SHORTCUT_SETTINGS };
-let activeReminder: TaskReminderPayload | null = null;
 
 const refreshConfirmCallbacks = new Set<() => void>();
-const refreshReminderCallbacks = new Set<() => void>();
 
 export function setPendingTaskProposal(
   proposal: TodoProposal,
@@ -42,11 +44,6 @@ export function setPendingTaskProposal(
   pendingProposal = proposal;
   if (shortcuts) pendingShortcuts = shortcuts;
   refreshConfirmCallbacks.forEach((fn) => fn());
-}
-
-export function setActiveTaskReminder(payload: TaskReminderPayload) {
-  activeReminder = payload;
-  refreshReminderCallbacks.forEach((fn) => fn());
 }
 
 const MIC_ICON = "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";
@@ -621,8 +618,9 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn secondary",
     text: "Adiar 10m",
     onclick: () => {
-      if (!activeReminder) return;
-      const id = activeReminder.id;
+      const reminder = getActiveTaskReminder();
+      if (!reminder) return;
+      const id = reminder.id;
       void TasksBridge.snooze(id, 10);
       actions.collapse();
     },
@@ -632,8 +630,9 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn primary",
     text: "Concluir",
     onclick: () => {
-      if (!activeReminder) return;
-      const id = activeReminder.id;
+      const reminder = getActiveTaskReminder();
+      if (!reminder) return;
+      const id = reminder.id;
       void TasksBridge.toggleDone(id, true);
       actions.collapse();
     },
@@ -643,7 +642,7 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
     class: "btn secondary",
     text: "Abrir",
     onclick: () => {
-      const id = activeReminder?.id ?? null;
+      const id = getActiveTaskReminder()?.id ?? null;
       void TasksBridge.openPage(id);
       actions.collapse();
     },
@@ -660,23 +659,24 @@ export function buildTaskReminderView(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" }, taskCard("amber", body));
 
   function sync() {
+    const reminder = getActiveTaskReminder();
     clear(heading);
     heading.append(
       h("span", { class: "task-reminder-badge", text: "Lembrete" }),
     );
-    if (activeReminder) {
-      heading.append(h("span", { class: "task-prio-tag", text: PRIORITY_LABELS[activeReminder.priority] }));
+    if (reminder) {
+      heading.append(h("span", { class: "task-prio-tag", text: PRIORITY_LABELS[reminder.priority] }));
     }
-    if (!activeReminder) {
+    if (!reminder) {
       titleEl.textContent = "Nenhum lembrete ativo";
       subEl.textContent = "";
       return;
     }
-    titleEl.textContent = activeReminder.text;
-    subEl.textContent = formatDueLabel(activeReminder);
+    titleEl.textContent = reminder.text;
+    subEl.textContent = formatDueLabel(reminder);
   }
 
-  refreshReminderCallbacks.add(sync);
+  onActiveTaskReminder(sync);
 
   return { el, sync };
 }

@@ -10,11 +10,8 @@ import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
-import { buildPainel } from "../painel/painel";
 import { buildFalaView } from "./fala";
 import type { PainelArea } from "../core/painel";
-import { buildPrompt } from "./chat";
-import { buildChoose, buildUpload, buildUploading } from "./upload";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
 import { highlightRow, listRows, openRow } from "./github";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
@@ -26,14 +23,6 @@ import { buildDiffCard } from "./diff";
 import { lastTextStep } from "../core/diff";
 import { Bridge, GoogleBridge } from "../core/bridge";
 import { googleAgendaCard } from "./calendar";
-import { buildRecap } from "./recap";
-import { buildWardrobe } from "./wardrobe";
-import { buildUpdate } from "./update";
-import { buildWhatsNew } from "./whatsnew";
-import { buildLaunch } from "./launch";
-import { buildClipboardView, buildOcrView } from "./area-transferencia";
-import { buildAgendaView } from "./agenda-ilha";
-import { buildTaskCaptureView, buildTaskConfirmView, buildTaskReminderView } from "./tasks";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
 import { PLAYER_ID } from "../core/music";
@@ -1171,41 +1160,103 @@ function buildPlaceholder(title: Msg, sub: string): ViewHost {
 
 // ── Registry ──────────────────────────────────────────────────────────────────
 
+export interface ViewRegistry {
+  /** Returns a cached view, or synchronously instantiates a core inline view on demand. */
+  get(name: IslandViewName): ViewHost | undefined;
+  /** Returns the view if cached or core inline, otherwise loads and caches its async chunk. */
+  ensure(name: IslandViewName): Promise<ViewHost | undefined>;
+  /** Iterates only views that have already been instantiated. */
+  mounted(): IterableIterator<[IslandViewName, ViewHost]>;
+  /** True when the view has already been instantiated. */
+  has(name: IslandViewName): boolean;
+}
+
 export function buildViews(
   actions: ViewActions,
   onHeightChange: () => void,
-): Map<IslandViewName, ViewHost> {
-  const map = new Map<IslandViewName, ViewHost>();
-  map.set("overview", buildOverview(actions, onHeightChange));
-  map.set("empty", buildEmpty(actions));
-  map.set("approval", buildApproval(actions));
-  map.set("question", buildQuestion(actions));
-  map.set("error", buildError(actions));
-  map.set("finished", buildFinished(actions));
-  map.set("confused", buildConfused());
-  map.set("note", buildNote());
-  map.set("capture", buildCapture(actions));
-  map.set("settings", buildSettings(actions));
-  map.set("prompt", buildPrompt(onHeightChange));
-  map.set("upload", buildUpload());
-  map.set("uploading", buildUploading());
-  map.set("choose", buildChoose(actions));
-  map.set("recap", buildRecap(actions));
-  map.set("wardrobe", buildWardrobe(actions));
-  map.set("update", buildUpdate());
-  map.set("whatsNew", buildWhatsNew());
-  map.set("launch", buildLaunch(actions));
-  map.set("clipboard", buildClipboardView(actions));
-  map.set("ocr", buildOcrView(actions));
-  map.set("agenda", buildAgendaView(actions));
-  map.set("taskCapture", buildTaskCaptureView(actions));
-  map.set("taskConfirm", buildTaskConfirmView(actions));
-  map.set("taskReminder", buildTaskReminderView(actions));
-  map.set("fala", buildFalaView(actions));
-  map.set("painel", buildPainel(actions));
-  // Not in the Windows v1: sending a file by email, window attach + web result.
-  map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
-  map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));
-  map.set("result", buildPlaceholder(tl("Result"), ""));
-  return map;
+): ViewRegistry {
+  const cache = new Map<IslandViewName, ViewHost>();
+  const inflight = new Map<IslandViewName, Promise<ViewHost | undefined>>();
+
+  const syncFactories: Partial<Record<IslandViewName, () => ViewHost>> = {
+    overview: () => buildOverview(actions, onHeightChange),
+    empty: () => buildEmpty(actions),
+    approval: () => buildApproval(actions),
+    question: () => buildQuestion(actions),
+    error: () => buildError(actions),
+    finished: () => buildFinished(actions),
+    confused: () => buildConfused(),
+    note: () => buildNote(),
+    capture: () => buildCapture(actions),
+    settings: () => buildSettings(actions),
+    fala: () => buildFalaView(actions),
+    // Not in the Windows v1: sending a file by email, window attach + web result.
+    mail: () => buildPlaceholder(tl("Sending by email isn't in this version."), ""),
+    searching: () => buildPlaceholder(tl("Claude is searching…"), ""),
+    result: () => buildPlaceholder(tl("Result"), ""),
+  };
+
+  let uploadMod: Promise<typeof import("./upload")> | null = null;
+  const loadUpload = () => (uploadMod ??= import("./upload").catch((err) => { uploadMod = null; throw err; }));
+  let clipboardMod: Promise<typeof import("./area-transferencia")> | null = null;
+  const loadClipboard = () => (clipboardMod ??= import("./area-transferencia").catch((err) => { clipboardMod = null; throw err; }));
+  let tasksMod: Promise<typeof import("./tasks")> | null = null;
+  const loadTasks = () => (tasksMod ??= import("./tasks").catch((err) => { tasksMod = null; throw err; }));
+
+  const asyncFactories: Partial<Record<IslandViewName, () => Promise<ViewHost>>> = {
+    painel: async () => (await import("../painel/painel")).buildPainel(actions),
+    prompt: async () => (await import("./chat")).buildPrompt(onHeightChange),
+    upload: async () => (await loadUpload()).buildUpload(),
+    uploading: async () => (await loadUpload()).buildUploading(),
+    choose: async () => (await loadUpload()).buildChoose(actions),
+    recap: async () => (await import("./recap")).buildRecap(actions),
+    wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
+    update: async () => (await import("./update")).buildUpdate(),
+    whatsNew: async () => (await import("./whatsnew")).buildWhatsNew(),
+    launch: async () => (await import("./launch")).buildLaunch(actions),
+    clipboard: async () => (await loadClipboard()).buildClipboardView(actions),
+    ocr: async () => (await loadClipboard()).buildOcrView(actions),
+    agenda: async () => (await import("./agenda-ilha")).buildAgendaView(actions),
+    taskCapture: async () => (await loadTasks()).buildTaskCaptureView(actions),
+    taskConfirm: async () => (await loadTasks()).buildTaskConfirmView(actions),
+    taskReminder: async () => (await loadTasks()).buildTaskReminderView(actions),
+  };
+
+  function get(name: IslandViewName): ViewHost | undefined {
+    const existing = cache.get(name);
+    if (existing) return existing;
+    const factory = syncFactories[name];
+    if (!factory) return undefined;
+    const view = factory();
+    cache.set(name, view);
+    return view;
+  }
+
+  function ensure(name: IslandViewName): Promise<ViewHost | undefined> {
+    const existing = get(name);
+    if (existing) return Promise.resolve(existing);
+    const pending = inflight.get(name);
+    if (pending) return pending;
+    const loader = asyncFactories[name];
+    if (!loader) return Promise.resolve(undefined);
+    const promise = loader()
+      .then((view) => {
+        cache.set(name, view);
+        inflight.delete(name);
+        return view;
+      })
+      .catch((err) => {
+        inflight.delete(name);
+        throw err;
+      });
+    inflight.set(name, promise);
+    return promise;
+  }
+
+  return {
+    get,
+    ensure,
+    mounted: () => cache.entries(),
+    has: (name) => cache.has(name),
+  };
 }

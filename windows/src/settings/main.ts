@@ -37,20 +37,9 @@ import {
 import { h, clear } from "../views/dom";
 import { startHub, type PageId } from "../hub/shell";
 import { FLOW_PAGE_RENDERERS } from "../hub/pages";
-import { claudeModelControl } from "./claude-models";
-import { agentsSection } from "./agents";
-import { orcaAgentSection, orcaTabsSections } from "./orca";
-import { mcpSection } from "./mcp";
-import { chatGptAccountSection } from "./chatgpt";
-import { phoneSection } from "./phone";
-import { whatsappSection } from "./whatsapp";
-import { githubContaSection } from "./github-conta";
-import { whatsappPessoalSection } from "./whatsapp-pessoal";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
-import { avisosWindowsSection } from "./avisos-windows";
-import { updateRows, updatesListener } from "./updates";
-import { backupRows } from "./backup";
+import { notifyUpdatesListener } from "./update-slot";
 import { colorDot } from "./colors";
 import { errorText, reviewDiffChange, statusDot } from "./parts";
 import {
@@ -529,7 +518,11 @@ function apiState(hasKey: boolean, relay: boolean): string {
     : t("No key yet — the chat needs one.");
 }
 
-function apiSection(hasKey: boolean, relay: boolean): HTMLElement {
+function apiSection(
+  hasKey: boolean,
+  relay: boolean,
+  claudeModelControl: typeof import("./claude-models").claudeModelControl,
+): HTMLElement {
   const dot = statusDot(hasKey || relay);
   const state = h("span", { class: "hint", text: apiState(hasKey, relay) });
 
@@ -1449,8 +1442,11 @@ function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
 }
 
 /** WhatsApp (experimental), under the other integrations: its pill is turned on from its own switch. */
-function whatsappSections(): HTMLElement[] {
-  if (!availablePills().some((p) => p.id === WHATSAPP_ID)) return [whatsappPessoalSection({ toggle })];
+function whatsappSections(
+  whatsappSection: typeof import("./whatsapp").whatsappSection | null,
+  whatsappPessoalSection: typeof import("./whatsapp-pessoal").whatsappPessoalSection,
+): HTMLElement[] {
+  if (!whatsappSection || !availablePills().some((p) => p.id === WHATSAPP_ID)) return [whatsappPessoalSection({ toggle })];
   return [whatsappSection({
     toggle,
     maxPills: MAX_ACTIVE,
@@ -1470,8 +1466,10 @@ function whatsappSections(): HTMLElement[] {
 }
 
 /** Avisos do Windows: a pílula liga com a leitura, como a do WhatsApp. */
-function avisosWindowsSections(): HTMLElement[] {
-  if (!availablePills().some((p) => p.id === AVISOS_WINDOWS_ID)) return [];
+function avisosWindowsSections(
+  avisosWindowsSection: typeof import("./avisos-windows").avisosWindowsSection | null,
+): HTMLElement[] {
+  if (!avisosWindowsSection || !availablePills().some((p) => p.id === AVISOS_WINDOWS_ID)) return [];
   return [avisosWindowsSection({
     toggle,
     pillActive: () => settings.activeIntegrations.includes(AVISOS_WINDOWS_ID),
@@ -1497,7 +1495,10 @@ function avisosWindowsSections(): HTMLElement[] {
  */
 let generalSync: (() => void) | null = null;
 
-export function generalSection(): HTMLElement {
+export function generalSection(
+  extraUpdateRows: HTMLElement[] = [],
+  extraBackupRows: HTMLElement[] = [],
+): HTMLElement {
   const volume = h("input", {
     type: "range", min: "0", max: "0.2", step: "0.005",
     value: String(settings.soundVolume),
@@ -1677,8 +1678,8 @@ export function generalSection(): HTMLElement {
     ...recapRows(),
     ...mochiAuditRows(),
     ...mochiPermissionsRows(),
-    ...updateRows(toggle, version),
-    ...(LUMEN_WINDOWS ? backupRows() : []),
+    ...extraUpdateRows,
+    ...extraBackupRows,
     languageRow(),
   );
 }
@@ -2429,7 +2430,7 @@ async function main() {
   });
 
   void onEvent<ShortcutsReport>("shortcuts-status", (fresh) => shortcutsListener?.report(fresh));
-  void onEvent<UpdateStatus>("update-status", (fresh) => updatesListener?.(fresh));
+  void onEvent<UpdateStatus>("update-status", (fresh) => notifyUpdatesListener(fresh));
   void onEvent<Settings>("settings-changed", (s) => {
     const before = `${settings.chatProvider}|${settings.ollamaUrl}|${settings.lmstudioUrl}|${settings.customUrl}`;
     settings = { ...settings, ...s };
@@ -2527,15 +2528,31 @@ async function render() {
   // Only the two pages that show Orca ask for it.
   const orca = notchPage === "pills" || notchPage === "agents" ? Bridge.orcaState() : Promise.resolve(null);
 
-  declaredViews.length = 0;
-  localRedraw = null;
-  shortcutsListener = null;
-  generalSync = null;
-  clear(root);
-  const sections: Partial<Record<PageId, () => HTMLElement[]>> = {
-    general: () => [generalSection()],
-    pills: () => [activePillsSection(connected), whenOrcaAnswers(orca, h("div"), orcaTabsSections)],
-    agents: () => [
+  let buildSections: () => HTMLElement[] = () => [];
+  if (notchPage === "general") {
+    const [updatesMod, backupMod] = await Promise.all([
+      import("./updates"),
+      LUMEN_WINDOWS ? import("./backup") : Promise.resolve(null),
+    ]);
+    if (root !== container) return;
+    buildSections = () => [
+      generalSection(
+        updatesMod.updateRows(toggle, version),
+        backupMod ? backupMod.backupRows() : [],
+      ),
+    ];
+  } else if (notchPage === "pills") {
+    const { orcaTabsSections } = await import("./orca");
+    if (root !== container) return;
+    buildSections = () => [activePillsSection(connected), whenOrcaAnswers(orca, h("div"), orcaTabsSections)];
+  } else if (notchPage === "agents") {
+    const [{ agentsSection }, { orcaAgentSection }, { mcpSection }] = await Promise.all([
+      import("./agents"),
+      import("./orca"),
+      import("./mcp"),
+    ]);
+    if (root !== container) return;
+    buildSections = () => [
       claudeSection(status),
       agentsSection(agents),
       whenOrcaAnswers(
@@ -2545,13 +2562,19 @@ async function render() {
       ),
       mcpSection(mcpAgents, status.hookReady),
       planSection(status),
-    ],
-    chat: () => [
+    ];
+  } else if (notchPage === "chat") {
+    const [{ claudeModelControl }, chatGptMod] = await Promise.all([
+      import("./claude-models"),
+      LUMEN_WINDOWS ? import("./chatgpt") : Promise.resolve(null),
+    ]);
+    if (root !== container) return;
+    buildSections = () => [
       subscriptionsSection(),
-      apiSection(hasKey, claudeRelay),
-      ...(LUMEN_WINDOWS
+      apiSection(hasKey, claudeRelay, claudeModelControl),
+      ...(chatGptMod
         ? [
-            chatGptAccountSection(chatGptStatus, chatGptError, {
+            chatGptMod.chatGptAccountSection(chatGptStatus, chatGptError, {
               settings,
               save,
               onUpdated: () => localRedraw?.(),
@@ -2562,19 +2585,39 @@ async function render() {
         : []),
       chatProvidersSection(chatKeys, keyChanged),
       localSection(customKey),
-    ],
-    integrations: () => [
+    ];
+  } else if (notchPage === "integrations") {
+    const hasWhatsAppPill = availablePills().some((p) => p.id === WHATSAPP_ID);
+    const hasAvisosPill = availablePills().some((p) => p.id === AVISOS_WINDOWS_ID);
+    const [githubMod, whatsappMod, whatsappPessoalMod, avisosMod] = await Promise.all([
+      LUMEN_WINDOWS ? import("./github-conta") : Promise.resolve(null),
+      hasWhatsAppPill ? import("./whatsapp") : Promise.resolve(null),
+      import("./whatsapp-pessoal"),
+      hasAvisosPill ? import("./avisos-windows") : Promise.resolve(null),
+    ]);
+    if (root !== container) return;
+    buildSections = () => [
       ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError)] : []),
-      ...(LUMEN_WINDOWS ? [githubContaSection()] : []),
+      ...(githubMod ? [githubMod.githubContaSection()] : []),
       integrationsSection(present),
       ponteOrbitSection(present),
-      ...whatsappSections(),
-      ...avisosWindowsSections(),
-    ],
-    phone: () => [phoneSection(settings.phoneLink ?? false, toggle, settings)],
-    shortcuts: () => [shortcutsSection(shortcutReport)],
-  };
-  root.append(...(sections[notchPage]?.() ?? []));
+      ...whatsappSections(whatsappMod?.whatsappSection ?? null, whatsappPessoalMod.whatsappPessoalSection),
+      ...avisosWindowsSections(avisosMod?.avisosWindowsSection ?? null),
+    ];
+  } else if (notchPage === "phone") {
+    const { phoneSection } = await import("./phone");
+    if (root !== container) return;
+    buildSections = () => [phoneSection(settings.phoneLink ?? false, toggle, settings)];
+  } else if (notchPage === "shortcuts") {
+    buildSections = () => [shortcutsSection(shortcutReport)];
+  }
+
+  declaredViews.length = 0;
+  localRedraw = null;
+  shortcutsListener = null;
+  generalSync = null;
+  clear(root);
+  root.append(...buildSections());
   if (notchPage === "general") {
     root.append(h("div", {
       class: "hint",

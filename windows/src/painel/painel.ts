@@ -15,6 +15,7 @@
 // dono mandou do celular); ao fechar, desliga os dois e esquece o conteúdo. As sessões dos agentes vêm do estado da ilha, sem timer. Todo texto
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
+import "./painel.css";
 import { clear, h, svg } from "../views/dom";
 import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";

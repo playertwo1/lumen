@@ -6,6 +6,7 @@ import { Bridge } from "../core/bridge";
 import { NO_UPDATE, checkFeedback, isBusy, type UpdateStatus } from "../core/update";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { registerUpdatesListener } from "./update-slot";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -54,6 +55,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     status = fresh;
     draw();
   };
+  registerUpdatesListener(updatesListener);
   void Bridge.updateStatus().then((fresh) => {
     if (fresh) updatesListener?.(fresh);
   });

@@ -19,7 +19,6 @@ import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
-import "./painel/painel.css";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
