@@ -4,6 +4,7 @@
 
 import { h, svg, clear, dot } from "./dom";
 import { announce } from "../core/live-region";
+import { trapFocus, wireTablist } from "./a11y";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
@@ -135,20 +136,21 @@ function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElem
 
 // ── Header ────────────────────────────────────────────────────────────────────
 
-export function buildHeader(actions: ViewActions): ViewHost {
-  const tabHome = h("button", { class: "tab", title: tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 17));
-  const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 19));
-  const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 16));
+export function buildHeader(actions: ViewActions, panel?: HTMLElement): ViewHost {
+  const tabHome = h("button", { type: "button", class: "tab", title: tl("Overview"), "aria-label": tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 17));
+  const tabChat = h("button", { type: "button", class: "tab", title: tl("Ask"), "aria-label": tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 19));
+  const tabDrop = h("button", { type: "button", class: "tab", title: tl("Drop"), "aria-label": tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 16));
   // A new Claude Code session, in a project, from here (Mac: the terminal tab).
   const tabLaunch = h(
     "button",
-    { class: "tab", title: tl("New Claude Code session"), onclick: () => go("launch") },
+    { type: "button", class: "tab", title: tl("New Claude Code session"), "aria-label": tl("New Claude Code session"), onclick: () => go("launch") },
     svg(ICONS.terminal, 17, { stroke: 1.7 }),
   );
   // Captura rápida de tarefas direto pela barra superior (apenas ícone no padrão .tab).
   const tabTasks = h(
     "button",
     {
+      type: "button",
       class: "tab",
       title: "Nova tarefa",
       "aria-label": "Nova tarefa",
@@ -160,6 +162,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const tabClipboard = h(
     "button",
     {
+      type: "button",
       class: "tab",
       title: "Área de transferência",
       "aria-label": "Área de transferência",
@@ -170,6 +173,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const tabOcr = h(
     "button",
     {
+      type: "button",
       class: "tab",
       title: "Copiar texto da tela",
       "aria-label": "Copiar texto da tela",
@@ -184,13 +188,14 @@ export function buildHeader(actions: ViewActions): ViewHost {
   // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
   const tabAgenda = h(
     "button",
-    { class: "tab", title: tl("Agenda"), "aria-label": tl("Agenda"), onclick: () => go("agenda") },
+    { type: "button", class: "tab", title: tl("Agenda"), "aria-label": tl("Agenda"), onclick: () => go("agenda") },
     svg(ICONS.calendarLine, 16, { stroke: 1.7 }),
   );
   // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.
   const tabNotes = h(
     "button",
     {
+      type: "button",
       class: "tab",
       title: "Abrir Anotador",
       "aria-label": "Abrir Anotador",
@@ -201,6 +206,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const tabMail = h(
     "button",
     {
+      type: "button",
       class: "tab",
       title: "Abrir E-mail (Visão geral)",
       "aria-label": "Abrir E-mail (Visão geral)",
@@ -210,11 +216,11 @@ export function buildHeader(actions: ViewActions): ViewHost {
   );
 
   // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
-  const gearBtn = h("button", { title: tl("Settings"), onclick: () => openHub("general") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
-  const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
+  const gearBtn = h("button", { type: "button", title: tl("Settings"), "aria-label": tl("Settings"), onclick: () => openHub("general") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
+  const soundBtn = h("button", { type: "button", title: tl("Mute"), "aria-label": tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
   // Folds back to the compact island now, without waiting for the timer (the
   // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
-  const closeBtn = h("button", { class: "close", title: tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
+  const closeBtn = h("button", { type: "button", class: "close", title: tl("Close"), "aria-label": tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
   // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
   const claudePill = buildPlanPill("claude");
   const codexPill = buildPlanPill("codex");
@@ -233,13 +239,43 @@ export function buildHeader(actions: ViewActions): ViewHost {
     actions.openSettingsWindow(page);
   }
 
+  type HeaderTabKey = "overview" | "prompt" | "upload" | "launch" | "taskCapture" | "agenda" | "clipboard";
+  function activeTabKey(v: IslandViewName): HeaderTabKey | null {
+    if (v === "overview" || v === "empty") return "overview";
+    if (v === "prompt") return "prompt";
+    if (v === "upload") return "upload";
+    if (v === "launch") return "launch";
+    if (v === "taskCapture" || v === "taskConfirm") return "taskCapture";
+    if (v === "agenda") return "agenda";
+    if (v === "clipboard") return "clipboard";
+    return null;
+  }
+
+  const tabListEl = h("div", { class: "tabs-list" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda);
   const headerActions = h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn);
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabTasks, tabAgenda, tabNotes, tabMail, tabClipboard, tabOcr),
+    h("div", { class: "tabs" }, tabListEl, tabNotes, tabMail, tabClipboard, tabOcr),
     headerActions,
   );
+
+  const tablist = wireTablist<HeaderTabKey>({
+    tablist: tabListEl,
+    panel,
+    panelId: panel?.id || "views",
+    tabs: [
+      { key: "overview", tab: tabHome, id: "island-tab-overview" },
+      { key: "prompt", tab: tabChat, id: "island-tab-prompt" },
+      { key: "upload", tab: tabDrop, id: "island-tab-upload" },
+      { key: "launch", tab: tabLaunch, id: "island-tab-launch" },
+      { key: "taskCapture", tab: tabTasks, id: "island-tab-tasks" },
+      { key: "agenda", tab: tabAgenda, id: "island-tab-agenda" },
+      { key: "clipboard", tab: tabClipboard, id: "island-tab-clipboard" },
+    ],
+    active: activeTabKey(State.view),
+    onSelect: (key) => go(key),
+  });
 
   return {
     el,
@@ -253,6 +289,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabClipboard.classList.toggle("on", v === "clipboard");
       tabOcr.classList.toggle("on", v === "ocr");
       tabAgenda.classList.toggle("on", v === "agenda");
+      tablist.sync(activeTabKey(v));
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
@@ -686,7 +723,7 @@ const CLICK_GUARD_MS = 600;
 function foldButton(actions: ViewActions): HTMLElement {
   return h(
     "button",
-    { class: "icon-btn fold", title: tl("Later — keep it waiting"), onclick: () => actions.foldApproval() },
+    { type: "button", class: "icon-btn fold", title: tl("Later — keep it waiting"), "aria-label": tl("Later — keep it waiting"), onclick: () => actions.foldApproval() },
     svg(ICONS.chevronUp, 8, { stroke: 2.4 }),
   );
 }
@@ -698,11 +735,17 @@ const MOCHI_RISK_LABELS: Record<"low" | "medium" | "high", string> = {
 };
 
 function buildApproval(actions: ViewActions): ViewHost {
-  const who = h("div");
-  const code = h("div", { class: "code" });
+  const who = h("div", { id: "approval-title" });
+  const code = h("div", { id: "approval-desc", class: "code" });
   const row = h("div", { class: "actions" });
-  const el = h("div", { class: "view" },
-    card("amber", stack(116, 16, who, code, row), foldButton(actions)));
+  const approvalCard = card("amber", stack(116, 16, who, code, row), foldButton(actions));
+  approvalCard.setAttribute("role", "alertdialog");
+  approvalCard.setAttribute("aria-modal", "true");
+  approvalCard.setAttribute("aria-labelledby", "approval-title");
+  approvalCard.setAttribute("aria-describedby", "approval-desc");
+  approvalCard.setAttribute("tabindex", "-1");
+  trapFocus(approvalCard, { autoFocus: false });
+  const el = h("div", { class: "view" }, approvalCard);
   let rowKey = "";
   // The card pops up under a cursor that was busy with something else: a click
   // meant for the window underneath must not land on Allow. Clicks in the first
@@ -737,12 +780,19 @@ function buildApproval(actions: ViewActions): ViewHost {
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     actions.answerInTerminal();
   };
+  function focusCard() {
+    // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
+    // so an active Enter keypress cannot accidentally approve a tool call.
+    approvalCard.focus();
+  }
   return {
     el,
+    focus: focusCard,
     sync() {
       const pending = State.pendingApproval;
       const req = pending?.requestId ?? null;
-      if (req !== shownFor) {
+      const changed = req !== shownFor;
+      if (changed) {
         shownFor = req;
         shownAt = performance.now();
       }
@@ -790,15 +840,17 @@ function buildApproval(actions: ViewActions): ViewHost {
       const key = isMochi
         ? (allowAlways ? "mochi-medium" : "mochi-high")
         : (agy ? "agy" : "built");
-      if (rowKey === key) return;
-      rowKey = key;
-      clear(row);
-      row.append(
-        btn(tl("Deny"), "secondary", guarded("deny"), "N"),
-        btn(tl("Allow"), "primary", guarded("allow"), "Y"),
-      );
-      if (allowAlways) row.append(btn(tl("Always allow"), "secondary", guarded("always")));
-      if (agy) row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+      if (rowKey !== key) {
+        rowKey = key;
+        clear(row);
+        row.append(
+          btn(tl("Deny"), "secondary", guarded("deny"), "N"),
+          btn(tl("Allow"), "primary", guarded("allow"), "Y"),
+        );
+        if (allowAlways) row.append(btn(tl("Always allow"), "secondary", guarded("always")));
+        if (agy) row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+      }
+      if (changed && req !== null) focusCard();
     },
   };
 }

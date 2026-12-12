@@ -52,6 +52,7 @@ export function createCalendarPopover(opts: CalendarPopoverOptions): HTMLElement
   const popover = h("div", {
     class: "tasks-picker-popover tasks-calendar-popover",
     role: "dialog",
+    "aria-modal": "true",
     "aria-label": "Calendário para escolher o dia",
   });
 
@@ -208,6 +209,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
   const popover = h("div", {
     class: "tasks-picker-popover tasks-clock-popover",
     role: "dialog",
+    "aria-modal": "true",
     "aria-label": opts.mode === "preset" ? "Criar horário predefinido" : "Relógio para escolher horário",
   });
 

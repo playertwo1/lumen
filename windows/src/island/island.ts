@@ -523,9 +523,9 @@ export class Island {
 
   /** O cabeçalho, as views e a área do arrastar-e-soltar. */
   private buildContent(actions: ViewActions) {
-    this.header = buildHeader(actions);
-    this.views = buildViews(actions, () => this.animateGeometry(false));
     this.viewsEl = h("div", { id: "views" });
+    this.header = buildHeader(actions, this.viewsEl);
+    this.views = buildViews(actions, () => this.animateGeometry(false));
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
     // The drop sequence draws the card, the bar and its own Mochi. It sits under
