@@ -13,6 +13,10 @@ export interface Env {
   APNS_KEY_ID: string;   // the key's ID (secret)
   APNS_TEAM_ID: string;
   APNS_TOPIC: string;
+  /** Set with `wrangler secret put ACCESS_KEY`. Never in git. Unset: every push request is refused (fail closed). */
+  ACCESS_KEY?: string;
+  /** Optional Workers Rate Limiting binding: requests per source address. */
+  PUSH_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
 type Event = "start" | "update" | "end";
@@ -28,6 +32,7 @@ interface RelayRequest {
 
 const MAX_BODY_BYTES = 4096;
 const APNS_TIMEOUT_MS = 8000;
+const MIN_ACCESS_KEY_LENGTH = 16;
 
 const STATE_STRINGS = ["pillId", "agent", "color", "state", "statusText", "tone"] as const;
 const STATE_NUMBERS = ["stepIndex", "stepCount", "others"] as const;
@@ -40,6 +45,15 @@ export default {
     }
     if (request.method !== "POST" || url.pathname !== "/v1/live-activity") {
       return text(404, "not found");
+    }
+    if (env.PUSH_LIMIT) {
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      if (!(await env.PUSH_LIMIT.limit({ key: ip })).success) {
+        return text(429, "rate limited");
+      }
+    }
+    if (!(await accessKeyOk(env.ACCESS_KEY, request.headers.get("Authorization")))) {
+      return text(401, "unauthorized");
     }
     // Cheap early reject, but the header can be missing (chunked) or wrong,
     // so the body is measured again after reading.
@@ -197,4 +211,29 @@ function base64url(input: string | Uint8Array): string {
 
 function text(status: number, message: string): Response {
   return new Response(message, { status, headers: { "content-type": "text/plain" } });
+}
+
+/** The access key from `Authorization: Bearer …`, or null. */
+function bearer(header: string | null): string | null {
+  const m = /^Bearer ([A-Za-z0-9_-]{16,128})$/.exec(header ?? "");
+  return m ? m[1] : null;
+}
+
+async function sha256(data: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)));
+}
+
+/** Constant-time equality of the SHA-256 digests of two strings (their lengths are not revealed). */
+async function sameSecret(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([sha256(a), sha256(b)]);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+/** Is this request's access key the configured one? Fails closed when none is configured (or it is too short). */
+async function accessKeyOk(configured: string | undefined, header: string | null): Promise<boolean> {
+  const sent = bearer(header);
+  if (!configured || configured.length < MIN_ACCESS_KEY_LENGTH || !sent) return false;
+  return sameSecret(sent, configured);
 }
