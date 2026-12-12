@@ -23,6 +23,10 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     const fala = Falas.current;
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "responder") return actions.openPainelAt("whatsapp");
+    if (acao === "reconectar") {
+      actions.openSettingsWindow(fala?.pagina);
+      return actions.collapse();
+    }
     if (acao === "verAgenda") return actions.setView("agenda");
     if (acao === "entrar" && fala?.link) void IlhaBridge.join(fala.link);
     if (acao === "menosDisso") Falas.menosDisso();

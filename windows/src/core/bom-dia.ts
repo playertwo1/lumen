@@ -127,6 +127,7 @@ class FalasController {
         waiting: dia.waiting,
         unreadMail: dia.mails ? dia.mails.length : null,
         showNames: s.falaNomes ?? false,
+        semLeitura: dia.semLeitura,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
@@ -189,7 +190,13 @@ class FalasController {
     const [snap, board] = await Promise.all([TasksBridge.state(), PainelBridge.board()]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined;
+    // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
+    const semLeitura = [
+      ...(IlhaInfo.loaded ? IlhaInfo.sources : []).filter((src) => src.state === "reconnect").map((src) => ({ nome: src.label, pagina: "agenda" })),
+      ...(mail?.error ? [{ nome: "e-mail", pagina: "mailOverview" }] : []),
+    ];
     return {
+      semLeitura,
       events: IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok") ? IlhaInfo.events : null,
       tasks: snap ? snap.items ?? [] : null,
       waiting: cards ? whatsappCards(cards).filter((c) => c.column === "precisa") : null,
