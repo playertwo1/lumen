@@ -260,17 +260,17 @@ mod tests {
 
     #[test]
     fn exact_limit_is_not_marked_truncated() {
-        let cmd = if cfg!(windows) {
-            shell_cmd("<nul set /p=12345678")
+        let (cmd, expected): (Command, &[u8]) = if cfg!(windows) {
+            (shell_cmd("echo 123456"), b"123456\r\n")
         } else {
-            shell_cmd("printf '12345678'")
+            (shell_cmd("printf '12345678'"), b"12345678")
         };
         let mut opts = default_opts();
-        opts.max_output_bytes = Some(8);
+        opts.max_output_bytes = Some(expected.len());
 
         let out = run(cmd, opts).expect("exact-limit command should succeed");
         assert!(out.status.success());
-        assert_eq!(out.stdout, b"12345678");
+        assert_eq!(out.stdout, expected);
         assert!(!out.stdout_truncated);
     }
 
