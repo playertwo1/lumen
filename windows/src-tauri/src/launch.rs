@@ -416,13 +416,11 @@ pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> Lau
     }
 }
 
-/// Resume a saved local Codex conversation after an explicit history-row click.
-#[tauri::command]
-pub fn open_codex_session(session_id: String) -> bool {
-    let Some(folder) = crate::agent_usage::session_directory(&session_id) else { return false };
+fn open_codex_session_sync(session_id: &str) -> bool {
+    let Some(folder) = crate::agent_usage::session_directory(session_id) else { return false };
     let Some(program) = launch_program(LaunchAgent::Codex) else { return false };
     let mut args = program.prefix_args;
-    args.extend(resume_codex_args(&session_id));
+    args.extend(resume_codex_args(session_id));
     let spawn = Spawn {
         program: program.executable.to_string_lossy().into_owned(),
         args,
@@ -440,6 +438,14 @@ pub fn open_codex_session(session_id: String) -> bool {
         let _ = spawn;
         false
     }
+}
+
+/// Resume a saved local Codex conversation after an explicit history-row click.
+#[tauri::command]
+pub async fn open_codex_session(session_id: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || open_codex_session_sync(&session_id))
+        .await
+        .unwrap_or(false)
 }
 
 /// "Choose a folder…": the system's folder picker, `start` open in it.
@@ -577,7 +583,7 @@ segunda linha 你好";
     #[test]
     fn codex_resume_uses_only_a_validated_session_id_as_a_literal_argument() {
         assert_eq!(resume_codex_args("synthetic-session-1"), s(&["resume", "synthetic-session-1"]));
-        assert!(!open_codex_session("--help".into()));
+        assert!(!open_codex_session_sync("--help"));
     }
 
     #[test]
