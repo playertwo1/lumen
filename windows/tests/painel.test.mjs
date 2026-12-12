@@ -1114,7 +1114,10 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as del
     on: { usage_today: uso, agent_usage_read: () => historico() },
   });
   const now = Date.now();
-  State.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 }, sevenDay: { usedPct: 71, resetsAt: now + 3 * 86_400_000 } };
+  // A semana renova na próxima segunda (o rótulo semanal é o dia da semana), qualquer que seja o dia do teste.
+  let weekReset = now + 86_400_000;
+  while (new Date(weekReset).getDay() !== 1) weekReset += 86_400_000;
+  State.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 }, sevenDay: { usedPct: 71, resetsAt: weekReset } };
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
@@ -1336,8 +1339,10 @@ test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada s
   t.after(() => { State.integrations["integration_mail"] = beforeMail; });
   const now = Date.now();
   const at = (days) => now - days * 864e5;
+  // "De hoje" uma hora atrás, mas nunca antes da meia-noite (logo depois dela, "uma hora atrás" é ontem).
+  const startOfToday = new Date(now).setHours(0, 0, 0, 0);
   State.integrations["integration_mail"] = { data: { unread: 4, messages: [
-    unreadMail({ senderName: "Hoje Sintetico", subject: "De hoje", date: now - 3600e3 }),
+    unreadMail({ senderName: "Hoje Sintetico", subject: "De hoje", date: Math.max(startOfToday, now - 3600e3) }),
     unreadMail({ senderName: "Ontem Sintetico", subject: "De ontem", date: at(1) }),
     unreadMail({ senderName: "Semana Sintetica", subject: "Desta semana", date: at(3) }),
     unreadMail({ senderName: "Antigo Sintetico", subject: "Mais antigo", date: at(30) }),
