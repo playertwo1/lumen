@@ -197,17 +197,13 @@ function inline(text: string, into: HTMLElement) {
 
 // ── Blocks ────────────────────────────────────────────────────────────────────
 
-async function writeClipboard(text: string) {
+async function writeClipboard(text: string): Promise<boolean> {
   try {
+    if (!navigator.clipboard?.writeText) return false;
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
-    // No clipboard API (or no permission): the old way, through a hidden field.
-    const area = h("textarea", { style: "position:fixed;opacity:0" }) as HTMLTextAreaElement;
-    area.value = text;
-    document.body.append(area);
-    area.select();
-    document.execCommand("copy");
-    area.remove();
+    return false;
   }
 }
 
@@ -216,7 +212,7 @@ function copyButton(text: string): HTMLElement {
   const btn = h("button", { class: "md-copy", title: t(STRINGS.copy), "aria-label": t(STRINGS.copy) }, svg(ICONS.copy, 11));
   btn.addEventListener("click", async (e) => {
     e.stopPropagation();
-    await writeClipboard(text);
+    if (!(await writeClipboard(text))) return;
     btn.replaceChildren(svg(ICONS.check, 11, { stroke: 2.2 }));
     btn.classList.add("done");
     btn.title = t(STRINGS.copied);

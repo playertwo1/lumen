@@ -45,7 +45,7 @@ class SoundEngine {
   preload(): Promise<void> {
     if (this.loading) return this.loading;
     this.loading = (async () => {
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctor = window.AudioContext;
       if (!Ctor) return;
       const ctx = new Ctor();
       this.ctx = ctx;

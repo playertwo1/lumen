@@ -2,7 +2,7 @@
 // follows ChatMarkdown.swift, inline syntax is parsed to a tree, and rendering
 // builds DOM nodes from text only — never HTML — with http(s)-only links.
 
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, sent } from "./tauri.mjs";
@@ -134,4 +134,103 @@ test("a web link opens through Rust; anything else is plain text", () => {
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(sent("open_url"), [{ url: "https://example.com/docs" }]);
   assert.match(root.textContent, /or this\.$/);
+});
+
+function withNavigator(value, fn) {
+  const desc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value });
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (desc) {
+        Object.defineProperty(globalThis, "navigator", desc);
+      } else {
+        delete globalThis.navigator;
+      }
+    });
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+test("code block copy button writes to navigator.clipboard and toggles copied state", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const copied = [];
+  try {
+    await withNavigator(
+      {
+        clipboard: {
+          writeText: async (text) => {
+            copied.push(text);
+          },
+        },
+      },
+      async () => {
+        const root = dom.root();
+        renderMarkdown(root, "```js\nconst x = 1;\n```");
+        const btn = root.find(".md-copy")[0];
+        const copyLabel = btn.getAttribute("title");
+        assert.equal(btn.classList.contains("done"), false);
+
+        btn.fire("click");
+        await flushMicrotasks();
+
+        assert.deepEqual(copied, ["const x = 1;"]);
+        assert.equal(btn.classList.contains("done"), true);
+        assert.ok(btn.title.length > 0);
+        assert.notEqual(btn.title, copyLabel);
+
+        mock.timers.tick(1500);
+        assert.equal(btn.classList.contains("done"), false);
+        assert.equal(btn.title, copyLabel);
+      },
+    );
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("code block copy button stays unchanged when navigator.clipboard.writeText rejects", async () => {
+  await withNavigator(
+    {
+      clipboard: {
+        writeText: async () => {
+          throw new Error("permission denied");
+        },
+      },
+    },
+    async () => {
+      const root = dom.root();
+      renderMarkdown(root, "```js\nconst y = 2;\n```");
+      const btn = root.find(".md-copy")[0];
+      const initialTitle = btn.title;
+      const bodyChildrenBefore = document.body.children.length;
+
+      btn.fire("click");
+      await flushMicrotasks();
+
+      assert.equal(btn.classList.contains("done"), false);
+      assert.equal(btn.title, initialTitle);
+      assert.equal(document.body.children.length, bodyChildrenBefore);
+    },
+  );
+});
+
+test("code block copy button stays unchanged when navigator.clipboard is unavailable", async () => {
+  await withNavigator({}, async () => {
+    const root = dom.root();
+    renderMarkdown(root, "```js\nconst z = 3;\n```");
+    const btn = root.find(".md-copy")[0];
+    const initialTitle = btn.title;
+    const bodyChildrenBefore = document.body.children.length;
+
+    btn.fire("click");
+    await flushMicrotasks();
+
+    assert.equal(btn.classList.contains("done"), false);
+    assert.equal(btn.title, initialTitle);
+    assert.equal(document.body.children.length, bodyChildrenBefore);
+  });
 });
