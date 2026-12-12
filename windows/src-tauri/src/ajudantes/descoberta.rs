@@ -67,16 +67,6 @@ impl Item {
 
 // ── Leitura da resposta do GitHub ────────────────────────────────────────────
 
-fn dias_desde_1970(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// `2026-12-06T10:20:30Z` em milissegundos desde 1970. Qualquer outro formato é `None`.
 pub fn iso_para_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
@@ -88,7 +78,7 @@ pub fn iso_para_ms(s: &str) -> Option<i64> {
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
-    Some(((dias_desde_1970(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + se * 1000)
+    Some(((crate::tasks::model::days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + se * 1000)
 }
 
 fn hex40(s: &str) -> String {
