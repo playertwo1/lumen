@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use super::gateway::{Kind, Link};
 use super::model::{self, Media, Message};
 use super::provider::{self, Provider, WaError};
-use super::store::{self, More, Store, StoreError, StoredMessage};
+use super::store::{self, More, Store, StoreError, StoreSnapshot, StoredMessage};
 use super::voz;
 use crate::speech;
 
@@ -499,6 +500,7 @@ struct State {
     link: PessoalLink,
     me: Option<String>,
     store: Option<Store>,
+    store_rev: u64,
     store_state: StoreState,
     rows: Vec<ChatRow>,
     last_sync_ms: i64,
@@ -516,6 +518,7 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         link: PessoalLink::Off,
         me: None,
         store: None,
+        store_rev: 0,
         store_state: StoreState::Ok,
         rows: vec![],
         last_sync_ms: 0,
@@ -624,11 +627,154 @@ fn ensure_store(s: &mut State) {
     s.store_state = if s.store.is_some() { state } else { StoreState::NoKey };
 }
 
-fn save_store(s: &State) {
-    if let Some(store) = &s.store {
-        if store.save().is_err() {
-            audit("copia-nao-gravada", None, 0);
+struct WriterSlot {
+    pending: Option<(u64, StoreSnapshot)>,
+    latest_rev: u64,
+    flushed_rev: u64,
+    writing: bool,
+    failed: bool,
+    retry_gen: u64,
+    handled_retry: u64,
+    closed: bool,
+}
+
+struct WriterShared {
+    slot: Mutex<WriterSlot>,
+    cvar: Condvar,
+}
+
+/// Escritor serializado em segundo plano: mantém só o snapshot mais novo (coalescendo rajadas),
+/// nunca adquire `STATE` e evita que revisões antigas sobrescrevam revisões mais novas em disco.
+struct StoreWriter {
+    shared: Arc<WriterShared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl StoreWriter {
+    fn new(on_error: impl Fn() + Send + 'static) -> Self {
+        let shared = Arc::new(WriterShared {
+            slot: Mutex::new(WriterSlot {
+                pending: None,
+                latest_rev: 0,
+                flushed_rev: 0,
+                writing: false,
+                failed: false,
+                retry_gen: 0,
+                handled_retry: 0,
+                closed: false,
+            }),
+            cvar: Condvar::new(),
+        });
+        let bg = shared.clone();
+        let run = move || {
+            loop {
+                let (rev, snapshot, attempt_retry) = {
+                    let mut slot = bg.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                    while (slot.pending.is_none() || slot.failed) && !slot.closed {
+                        slot = bg.cvar.wait(slot).unwrap_or_else(PoisonError::into_inner);
+                    }
+                    if slot.closed && (slot.pending.is_none() || slot.failed) {
+                        return;
+                    }
+                    let Some((rev, snapshot)) = slot.pending.take() else {
+                        continue;
+                    };
+                    slot.writing = true;
+                    (rev, snapshot, slot.retry_gen)
+                };
+                match snapshot.write() {
+                    Ok(()) => {
+                        let mut slot = bg.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                        slot.writing = false;
+                        slot.flushed_rev = slot.flushed_rev.max(rev);
+                        slot.handled_retry = slot.handled_retry.max(attempt_retry);
+                        bg.cvar.notify_all();
+                    }
+                    Err(_) => {
+                        on_error();
+                        let mut slot = bg.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                        slot.writing = false;
+                        slot.handled_retry = slot.handled_retry.max(attempt_retry);
+                        // Sem revisão mais nova na fila, mantém o snapshot falho para uma tentativa
+                        // futura ou no `flush`, sem travar em loop apertado nem readquirir `STATE`.
+                        if slot.pending.is_none() {
+                            slot.pending = Some((rev, snapshot));
+                            slot.failed = true;
+                        }
+                        bg.cvar.notify_all();
+                    }
+                }
+            }
+        };
+        let handle = std::thread::Builder::new()
+            .name("pessoal-store-writer".into())
+            .spawn(run)
+            .expect("falha ao iniciar escritor do armazenamento pessoal");
+        StoreWriter { shared, thread: Some(handle) }
+    }
+
+    fn enqueue(&self, rev: u64, snapshot: StoreSnapshot) {
+        let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if rev <= slot.latest_rev {
+            return;
         }
+        slot.latest_rev = rev;
+        slot.pending = Some((rev, snapshot));
+        slot.failed = false;
+        self.shared.cvar.notify_all();
+    }
+
+    fn flush(&self) {
+        let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.failed && slot.pending.is_some() {
+            slot.failed = false;
+            slot.retry_gen += 1;
+            self.shared.cvar.notify_all();
+        }
+        let target_retry = slot.retry_gen;
+        while slot.writing
+            || (slot.pending.is_some() && (!slot.failed || slot.handled_retry < target_retry))
+        {
+            slot = self.shared.cvar.wait(slot).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for StoreWriter {
+    fn drop(&mut self) {
+        {
+            let mut slot = self.shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            slot.closed = true;
+            self.shared.cvar.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+static STORE_WRITER: OnceLock<StoreWriter> = OnceLock::new();
+
+fn store_writer() -> &'static StoreWriter {
+    STORE_WRITER.get_or_init(|| StoreWriter::new(|| audit("copia-nao-gravada", None, 0)))
+}
+
+fn take_pending_save(s: &mut State) -> Option<(u64, StoreSnapshot)> {
+    let snapshot = s.store.as_mut()?.take_dirty_snapshot()?;
+    s.store_rev += 1;
+    Some((s.store_rev, snapshot))
+}
+
+fn queue_save(pending: Option<(u64, StoreSnapshot)>) {
+    if let Some((rev, snapshot)) = pending {
+        store_writer().enqueue(rev, snapshot);
+    }
+}
+
+/// Espera toda gravação pendente (ou falha retida) terminar em disco; chamar fora do lock `STATE`.
+pub(super) fn flush_saves() {
+    if let Some(writer) = STORE_WRITER.get() {
+        writer.flush();
     }
 }
 
@@ -639,13 +785,15 @@ pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     s.store.as_mut().map(f)
 }
 
-/// O mesmo, gravando o arquivo cifrado depois.
+/// O mesmo, gravando o arquivo cifrado depois (fora do lock `STATE`, só quando houve mudança).
 pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
-    let mut s = st();
-    let out = s.store.as_mut().map(f);
-    if out.is_some() {
-        save_store(&s);
-    }
+    let (out, pending) = {
+        let mut s = st();
+        let out = s.store.as_mut().map(f);
+        let pending = if out.is_some() { take_pending_save(&mut s) } else { None };
+        (out, pending)
+    };
+    queue_save(pending);
     out
 }
 
@@ -686,13 +834,17 @@ pub fn start(app: &AppHandle) {
 
 /// O Lumen fecha: a ponte que ele iniciou vai junto e a memória é esquecida.
 pub fn shutdown() {
-    {
+    let pending = {
         let mut s = st();
+        let pending = take_pending_save(&mut s);
         s.generation += 1;
         s.provider = None;
         s.store = None;
         s.audio.clear();
-    }
+        pending
+    };
+    queue_save(pending);
+    flush_saves();
     stop_bridge();
 }
 
@@ -822,41 +974,46 @@ async fn cycle(gen: u64) {
             )
         };
         let result = fetch(&provider, &prefs, &cursors, &copied, me.as_deref(), super::gateway::now_ms()).await;
-        let mut s = st();
-        if s.generation != gen {
-            return;
-        }
-        match result {
-            Ok(fetch) => {
-                // A regra pode ter mudado durante a leitura: só entra o que ela ainda deixa.
-                let current = s.prefs.clone();
-                let allowed: Vec<Fetched> = fetch.fetched.into_iter().filter(|f| decide(&f.chat, &current).reads()).collect();
-                let read = allowed.len();
-                s.rows = fetch.rows;
-                // Os áudios novos (ainda sem cópia) esperam a transcrição, os curtos na frente (J1.6).
-                let jobs: Vec<voz::Job> = {
-                    let store = s.store.as_ref();
-                    allowed.iter().flat_map(|f| voz::jobs_from(&f.messages)).filter(|j| !store.is_some_and(|st| st.has_message(&j.chat, &j.id))).collect()
-                };
-                let left_out: usize = allowed.iter().map(|f| f.more.count as usize).sum();
-                let added = s.store.as_mut().map_or(0, |store| apply(store, allowed));
-                save_store(&s);
-                s.last_sync_ms = super::gateway::now_ms();
-                audit("leitura", None, added);
-                audit("conversas-lidas", None, read);
-                if left_out > 0 {
-                    audit("fora-da-janela", None, left_out);
+        let pending = {
+            let mut s = st();
+            if s.generation != gen {
+                return;
+            }
+            match result {
+                Ok(fetch) => {
+                    // A regra pode ter mudado durante a leitura: só entra o que ela ainda deixa.
+                    let current = s.prefs.clone();
+                    let allowed: Vec<Fetched> = fetch.fetched.into_iter().filter(|f| decide(&f.chat, &current).reads()).collect();
+                    let read = allowed.len();
+                    s.rows = fetch.rows;
+                    // Os áudios novos (ainda sem cópia) esperam a transcrição, os curtos na frente (J1.6).
+                    let jobs: Vec<voz::Job> = {
+                        let store = s.store.as_ref();
+                        allowed.iter().flat_map(|f| voz::jobs_from(&f.messages)).filter(|j| !store.is_some_and(|st| st.has_message(&j.chat, &j.id))).collect()
+                    };
+                    let left_out: usize = allowed.iter().map(|f| f.more.count as usize).sum();
+                    let added = s.store.as_mut().map_or(0, |store| apply(store, allowed));
+                    let pending = take_pending_save(&mut s);
+                    s.last_sync_ms = super::gateway::now_ms();
+                    audit("leitura", None, added);
+                    audit("conversas-lidas", None, read);
+                    if left_out > 0 {
+                        audit("fora-da-janela", None, left_out);
+                    }
+                    let queued = jobs.into_iter().filter(|j| s.audio.push(j.clone())).count();
+                    if queued > 0 {
+                        audit("audio-na-fila", None, queued);
+                    }
+                    pending
                 }
-                let queued = jobs.into_iter().filter(|j| s.audio.push(j.clone())).count();
-                if queued > 0 {
-                    audit("audio-na-fila", None, queued);
+                Err(error) => {
+                    s.link = link_of_error(&error);
+                    audit("leitura-falhou", None, 0);
+                    None
                 }
             }
-            Err(error) => {
-                s.link = link_of_error(&error);
-                audit("leitura-falhou", None, 0);
-            }
-        }
+        };
+        queue_save(pending);
     }
     {
         let mut s = st();
@@ -947,7 +1104,7 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
     };
     match result {
         Ok(text) => {
-            {
+            let pending = {
                 let mut s = st();
                 // O dono pode ter mandado não ler, ou desligado, enquanto o áudio era transcrito.
                 if s.generation != gen || !decide(&job.chat, &s.prefs).reads() {
@@ -956,9 +1113,11 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
                 if !s.store.as_mut().is_some_and(|store| store.set_text(&job.chat, &job.id, voz::label(&text))) {
                     return;
                 }
-                save_store(&s);
+                let pending = take_pending_save(&mut s);
                 audit("audio-transcrito", Some(&job.chat), 1);
-            }
+                pending
+            };
+            queue_save(pending);
             changed();
         }
         Err(code) => audit(code.audit_word(), Some(&job.chat), 0),
@@ -1016,7 +1175,7 @@ async fn read_qr(provider: &Provider) -> Option<PessoalQr> {
 /// Liga ou desliga a leitura de um grupo. Desligado, a cópia dele é apagada.
 fn set_group(chat: &str, on: bool) {
     let id = model::normalized(chat);
-    {
+    let pending = {
         let mut s = st();
         s.prefs.groups_on.retain(|g| g != &id);
         if on {
@@ -1025,16 +1184,19 @@ fn set_group(chat: &str, on: bool) {
         s.prefs = s.prefs.clone().cleaned();
         save_prefs(&s.prefs);
         if !on {
-            erase_unreadable(&mut s);
+            erase_unreadable(&mut s)
+        } else {
+            None
         }
-    }
+    };
+    queue_save(pending);
     changed();
 }
 
 /// "Não ler esta conversa": a regra passa a pular a conversa e a cópia dela é apagada.
 fn set_no_read(chat: &str, on: bool) {
     let id = model::normalized(chat);
-    {
+    let pending = {
         let mut s = st();
         s.prefs.no_read.retain(|c| c != &id);
         if on {
@@ -1043,14 +1205,17 @@ fn set_no_read(chat: &str, on: bool) {
         s.prefs = s.prefs.clone().cleaned();
         save_prefs(&s.prefs);
         if on {
-            erase_unreadable(&mut s);
+            erase_unreadable(&mut s)
+        } else {
+            None
         }
-    }
+    };
+    queue_save(pending);
     changed();
 }
 
-/// Apaga a cópia de toda conversa que a regra de agora não lê, e grava.
-fn erase_unreadable(s: &mut State) {
+/// Apaga a cópia de toda conversa que a regra de agora não lê, e devolve o snapshot pendente.
+fn erase_unreadable(s: &mut State) -> Option<(u64, StoreSnapshot)> {
     let prefs = s.prefs.clone();
     if let Some(store) = s.store.as_mut() {
         let n = store.retain_chats(|chat| decide(chat, &prefs).reads());
@@ -1058,19 +1223,20 @@ fn erase_unreadable(s: &mut State) {
             audit("copias-apagadas", None, n);
         }
     }
-    save_store(s);
+    take_pending_save(s)
 }
 
 /// Apaga todas as cópias; as conversas voltam a ser lidas do zero no próximo ciclo se a regra deixar.
 fn erase_all() {
-    {
+    let pending = {
         let mut s = st();
         if let Some(store) = s.store.as_mut() {
             let n = store.retain_chats(|_| false);
             audit("copias-apagadas", None, n);
         }
-        save_store(&s);
-    }
+        take_pending_save(&mut s)
+    };
+    queue_save(pending);
     changed();
 }
 
@@ -1720,5 +1886,149 @@ mod tests {
         for forbidden in ["println!", "eprintln!", "dbg!", "tracing::", "log::info", "log::warn", "log::error", "log::debug"] {
             assert!(!pessoal.contains(forbidden), "{forbidden}");
         }
+    }
+
+    #[test]
+    fn writer_keeps_newest_revision_on_out_of_order_arrivals_and_flush_waits() {
+        let path = temp("writer-order");
+        let mut store = Store::open(&path, KEY).unwrap();
+
+        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M1".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "revisao 1".into(), ts: 1_000, from_me: false, media: String::new() }]);
+        let snap1 = store.take_dirty_snapshot().unwrap();
+
+        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M2".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "revisao 2".into(), ts: 2_000, from_me: false, media: String::new() }]);
+        let snap2 = store.take_dirty_snapshot().unwrap();
+
+        let errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let err_count = errors.clone();
+        let writer = StoreWriter::new(move || {
+            err_count.fetch_add(1, Ordering::Relaxed);
+        });
+
+        // Chegada fora de ordem: rev 2 antes da rev 1. A rev 1 deve ser descartada.
+        writer.enqueue(2, snap2);
+        writer.enqueue(1, snap1);
+        writer.flush();
+
+        assert_eq!(errors.load(Ordering::Relaxed), 0);
+        let reopened = Store::open(&path, KEY).unwrap();
+        let msgs = &reopened.chat(A).unwrap().messages;
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1].text, "revisao 2");
+    }
+
+    #[test]
+    fn writer_retains_failed_snapshot_and_retries_on_flush() {
+        let path = temp("writer-retry");
+        let mut store = Store::open(&path, KEY).unwrap();
+        store.upsert(A, "Contato Um", vec![StoredMessage { id: "M1".into(), sender: A.into(), sender_name: "Contato Um".into(), text: "persistir depois da falha".into(), ts: 1_000, from_me: false, media: String::new() }]);
+        let snap = store.take_dirty_snapshot().unwrap();
+
+        // Cria um diretório no caminho destino para forçar falha de rename em `StoreSnapshot::write`.
+        std::fs::create_dir_all(&path).unwrap();
+
+        let errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let err_count = errors.clone();
+        let writer = StoreWriter::new(move || {
+            err_count.fetch_add(1, Ordering::Relaxed);
+        });
+
+        writer.enqueue(1, snap);
+        writer.flush();
+        assert!(errors.load(Ordering::Relaxed) >= 1, "falha de escrita deve chamar audit");
+
+        // Remove o bloqueio transitório e força flush: o snapshot retido deve ser gravado com sucesso.
+        std::fs::remove_dir(&path).unwrap();
+        writer.flush();
+
+        let reopened = Store::open(&path, KEY).unwrap();
+        assert_eq!(reopened.chat(A).unwrap().messages[0].text, "persistir depois da falha");
+    }
+
+    #[test]
+    fn populated_store_benchmark_keeps_state_lock_contention_low() {
+        let path = temp("bench");
+        let mut store = Store::open(&path, KEY).unwrap();
+        for c in 0..20 {
+            let chat = format!("5500000000{:03}@s.whatsapp.net", c);
+            let msgs: Vec<StoredMessage> = (0..store::MAX_PER_CHAT)
+                .map(|i| StoredMessage {
+                    id: format!("M-{c}-{i}"),
+                    sender: chat.clone(),
+                    sender_name: format!("Contato {c}"),
+                    text: format!("Mensagem sintetica numero {i} da conversa {c} com texto realista"),
+                    ts: 1_700_000_000_000 + i as i64 * 1000,
+                    from_me: i % 2 == 0,
+                    media: String::new(),
+                })
+                .collect();
+            store.upsert(&chat, &format!("Contato {c}"), msgs);
+        }
+        assert_eq!(store.total_messages(), 20 * store::MAX_PER_CHAT);
+        // Gravação inicial para medir baseline síncrono de referência.
+        let sync_start = Instant::now();
+        store.save().unwrap();
+        let sync_save_elapsed = sync_start.elapsed();
+        let _ = store.take_dirty_snapshot();
+
+        {
+            let mut s = st();
+            s.store = Some(store);
+        }
+
+        // Ciclo ocioso: nenhum snapshot produzido e nenhum arquivo reescrito.
+        let mtime_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let idle_pending = {
+            let mut s = st();
+            take_pending_save(&mut s)
+        };
+        assert!(idle_pending.is_none(), "ciclo ocioso não deve gravar");
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime_before);
+
+        // Simula ciclos com mutação enquanto uma thread concorrente mede a latência de `with_store`.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_reader = stop.clone();
+        let reader = std::thread::spawn(move || {
+            let mut max_wait = Duration::ZERO;
+            let mut samples = 0usize;
+            while !stop_reader.load(Ordering::Relaxed) {
+                let t0 = Instant::now();
+                let total = with_store(|s| s.total_messages()).unwrap_or(0);
+                let elapsed = t0.elapsed();
+                assert_eq!(total, 20 * store::MAX_PER_CHAT);
+                if elapsed > max_wait {
+                    max_wait = elapsed;
+                }
+                samples += 1;
+                std::thread::yield_now();
+            }
+            (samples, max_wait)
+        });
+
+        for cycle_idx in 0..5 {
+            let _ = with_store_saved(|s| {
+                s.advance_cursor("5500000000000@s.whatsapp.net", 1_700_001_000_000 + cycle_idx);
+            });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let (samples, max_wait) = reader.join().unwrap();
+        flush_saves();
+
+        // Limpa `STATE` global para não interferir com outros testes.
+        {
+            let mut s = st();
+            s.store = None;
+        }
+
+        assert!(samples > 0);
+        // Com a escrita fora do lock, o leitor não fica preso na serialização+cifra+disco.
+        let reopened = Store::open(&path, KEY).unwrap();
+        assert_eq!(reopened.cursor("5500000000000@s.whatsapp.net"), 1_700_001_000_004);
+        assert!(
+            max_wait < sync_save_elapsed.saturating_mul(2).max(Duration::from_millis(50)),
+            "latência de with_store ({max_wait:?}) alta demais frente ao save síncrono ({sync_save_elapsed:?})"
+        );
     }
 }

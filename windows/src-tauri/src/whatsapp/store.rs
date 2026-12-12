@@ -116,6 +116,31 @@ pub struct Store {
     path: PathBuf,
     key: [u8; 32],
     data: Data,
+    dirty: bool,
+}
+
+/// Cópia imutável pronta para serializar, cifrar e gravar fora do lock do `STATE`.
+pub struct StoreSnapshot {
+    path: PathBuf,
+    key: [u8; 32],
+    data: Data,
+}
+
+impl StoreSnapshot {
+    /// Grava o arquivo inteiro de novo, por um temporário e uma troca (nunca um arquivo pela metade).
+    pub fn write(&self) -> Result<(), StoreError> {
+        let plain = serde_json::to_vec(&self.data).map_err(|_| StoreError::Io)?;
+        let sealed = seal(&self.key, &plain).ok_or(StoreError::Io)?;
+        let dir = self.path.parent().ok_or(StoreError::Io)?;
+        crate::platform::ensure_private_dir(dir).map_err(|_| StoreError::Io)?;
+        let temp = self.path.with_extension(format!("tmp-{}", std::process::id()));
+        let written = std::fs::write(&temp, sealed).and_then(|()| std::fs::rename(&temp, &self.path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(StoreError::Io);
+        }
+        Ok(())
+    }
 }
 
 fn seal(key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
@@ -154,45 +179,59 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data { version: 1, ..Data::default() },
             Err(_) => return Err(StoreError::Io),
         };
-        Ok(Store { path: path.to_path_buf(), key, data })
+        Ok(Store { path: path.to_path_buf(), key, data, dirty: false })
+    }
+
+    /// Devolve um snapshot imutável para gravação fora do lock, só quando houve mudança desde o
+    /// último snapshot.
+    pub fn take_dirty_snapshot(&mut self) -> Option<StoreSnapshot> {
+        if !self.dirty {
+            return None;
+        }
+        self.dirty = false;
+        Some(StoreSnapshot { path: self.path.clone(), key: self.key, data: self.data.clone() })
     }
 
     /// Grava o arquivo inteiro de novo, por um temporário e uma troca (nunca um arquivo pela metade).
     pub fn save(&self) -> Result<(), StoreError> {
-        let plain = serde_json::to_vec(&self.data).map_err(|_| StoreError::Io)?;
-        let sealed = seal(&self.key, &plain).ok_or(StoreError::Io)?;
-        let dir = self.path.parent().ok_or(StoreError::Io)?;
-        crate::platform::ensure_private_dir(dir).map_err(|_| StoreError::Io)?;
-        let temp = self.path.with_extension(format!("tmp-{}", std::process::id()));
-        let written = std::fs::write(&temp, sealed).and_then(|()| std::fs::rename(&temp, &self.path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temp);
-            return Err(StoreError::Io);
-        }
-        Ok(())
+        StoreSnapshot { path: self.path.clone(), key: self.key, data: self.data.clone() }.write()
     }
 
     /// Junta mensagens a uma conversa (as repetidas por id são trocadas), mantém as mais novas e
     /// avança o cursor. `name` só troca quando vier preenchido. Devolve quantas mensagens são novas.
     pub fn upsert(&mut self, chat: &str, name: &str, messages: Vec<StoredMessage>) -> usize {
+        let mut changed = !self.data.chats.contains_key(chat);
         let copy = self.data.chats.entry(chat.to_string()).or_default();
-        if !name.is_empty() {
+        if !name.is_empty() && copy.name != name {
             copy.name = name.to_string();
+            changed = true;
         }
         let mut added = 0;
         for message in messages {
-            copy.cursor_ms = copy.cursor_ms.max(message.ts);
+            if message.ts > copy.cursor_ms {
+                copy.cursor_ms = message.ts;
+                changed = true;
+            }
             match copy.messages.iter_mut().find(|m| m.id == message.id) {
-                Some(old) => *old = message,
+                Some(old) => {
+                    if *old != message {
+                        *old = message;
+                        changed = true;
+                    }
+                }
                 None => {
                     copy.messages.push(message);
                     added += 1;
+                    changed = true;
                 }
             }
         }
-        copy.messages.sort_by_key(|m| m.ts);
-        let extra = copy.messages.len().saturating_sub(MAX_PER_CHAT);
-        copy.messages.drain(..extra);
+        if changed {
+            copy.messages.sort_by_key(|m| m.ts);
+            let extra = copy.messages.len().saturating_sub(MAX_PER_CHAT);
+            copy.messages.drain(..extra);
+            self.dirty = true;
+        }
         added
     }
 
@@ -203,14 +242,21 @@ impl Store {
             return;
         }
         if let Some(copy) = self.data.chats.get_mut(chat) {
+            let before = copy.more;
             copy.more.add(more);
+            if copy.more != before {
+                self.dirty = true;
+            }
         }
     }
 
     /// Anda o cursor de uma conversa já copiada até `ms` (nunca para trás).
     pub fn advance_cursor(&mut self, chat: &str, ms: i64) {
         if let Some(copy) = self.data.chats.get_mut(chat) {
-            copy.cursor_ms = copy.cursor_ms.max(ms);
+            if ms > copy.cursor_ms {
+                copy.cursor_ms = ms;
+                self.dirty = true;
+            }
         }
     }
 
@@ -220,7 +266,10 @@ impl Store {
         let Some(message) = self.data.chats.get_mut(chat).and_then(|c| c.messages.iter_mut().find(|m| m.id == message_id)) else {
             return false;
         };
-        message.text = text;
+        if message.text != text {
+            message.text = text;
+            self.dirty = true;
+        }
         true
     }
 
@@ -233,7 +282,11 @@ impl Store {
         let had = self.data.chats.remove(chat).is_some();
         let before = self.data.items.len();
         self.data.items.retain(|i| i.chat != chat);
-        had || self.data.items.len() != before
+        let changed = had || self.data.items.len() != before;
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
 
     /// Mantém só as conversas que a regra ainda deixa ler; apaga a cópia do resto.
@@ -247,17 +300,25 @@ impl Store {
     }
 
     pub fn put_item(&mut self, item: Item) {
+        if self.data.items.last() == Some(&item) {
+            return;
+        }
         self.data.items.retain(|i| i.id != item.id);
         self.data.items.push(item);
         let extra = self.data.items.len().saturating_sub(MAX_ITEMS);
         self.data.items.drain(..extra);
+        self.dirty = true;
     }
 
     /// Apaga um item (o rascunho que expirou ou já foi usado). `true` se existia.
     pub fn remove_item(&mut self, id: &str) -> bool {
         let before = self.data.items.len();
         self.data.items.retain(|i| i.id != id);
-        self.data.items.len() != before
+        let removed = self.data.items.len() != before;
+        if removed {
+            self.dirty = true;
+        }
+        removed
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -490,5 +551,91 @@ mod tests {
         assert_eq!(decode_key(&"ab".repeat(32)), Some([0xab; 32]));
         assert_eq!(decode_key("abc"), None);
         assert_eq!(decode_key(&"zz".repeat(32)), None);
+    }
+
+    #[test]
+    fn dirty_snapshot_tracks_real_mutations_and_skips_no_ops() {
+        let path = temp("dirty");
+        let chat = "5500000000001@s.whatsapp.net";
+        let mut store = Store::open(&path, KEY).unwrap();
+
+        // Recém aberto: limpo.
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // No-ops em conversa inexistente.
+        store.note_more(chat, More::default());
+        store.note_more(chat, More { count: 2, unknown: false });
+        store.advance_cursor(chat, 500);
+        assert!(!store.set_text(chat, "A", "x".into()));
+        assert!(!store.delete_chat(chat));
+        assert!(!store.remove_item("i1"));
+        assert_eq!(store.retain_chats(|_| true), 0);
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // Inserção de mensagem marca sujo; segundo take devolve None.
+        assert_eq!(store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]), 1);
+        let snap1 = store.take_dirty_snapshot().expect("insert deve marcar dirty");
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // Upsert idêntico não marca sujo.
+        assert_eq!(store.upsert(chat, "Contato Teste", vec![msg("A", SYNTHETIC, 1_000)]), 0);
+        assert_eq!(store.upsert(chat, "", vec![]), 0);
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // Edição de mensagem marca sujo.
+        assert_eq!(store.upsert(chat, "", vec![msg("A", "editada", 1_000)]), 0);
+        let snap2 = store.take_dirty_snapshot().expect("edit deve marcar dirty");
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // AES-256-GCM round-trip e nonce novo a cada snapshot gravado.
+        snap1.write().unwrap();
+        let bytes1 = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes1).contains(SYNTHETIC));
+        assert_eq!(Store::open(&path, KEY).unwrap().chat(chat).unwrap().messages[0].text, SYNTHETIC);
+
+        snap2.write().unwrap();
+        let bytes2 = std::fs::read(&path).unwrap();
+        assert_ne!(bytes1[8..8 + NONCE_LEN], bytes2[8..8 + NONCE_LEN]);
+        assert_eq!(Store::open(&path, KEY).unwrap().chat(chat).unwrap().messages[0].text, "editada");
+
+        // note_more: no-op vs mutação real.
+        store.note_more(chat, More::default());
+        assert!(store.take_dirty_snapshot().is_none());
+        store.note_more(chat, More { count: 3, unknown: false });
+        assert!(store.take_dirty_snapshot().is_some());
+        store.note_more(chat, More { count: 0, unknown: true });
+        assert!(store.take_dirty_snapshot().is_some());
+        store.note_more(chat, More { count: 0, unknown: true });
+        assert!(store.take_dirty_snapshot().is_none());
+
+        // advance_cursor: no-op vs avanço real.
+        store.advance_cursor(chat, 1_000);
+        store.advance_cursor(chat, 500);
+        assert!(store.take_dirty_snapshot().is_none());
+        store.advance_cursor(chat, 2_000);
+        assert!(store.take_dirty_snapshot().is_some());
+
+        // set_text: mesmo texto não marca sujo; texto novo marca.
+        assert!(store.set_text(chat, "A", "editada".into()));
+        assert!(store.take_dirty_snapshot().is_none());
+        assert!(store.set_text(chat, "A", "transcrita".into()));
+        assert!(store.take_dirty_snapshot().is_some());
+
+        // put_item e remove_item: no-op vs mutação real.
+        let item = Item { id: "i1".into(), chat: chat.into(), kind: "promessa".into(), text: "x".into(), ts: 1 };
+        store.put_item(item.clone());
+        assert!(store.take_dirty_snapshot().is_some());
+        store.put_item(item);
+        assert!(store.take_dirty_snapshot().is_none());
+        assert!(!store.remove_item("inexistente"));
+        assert!(store.take_dirty_snapshot().is_none());
+        assert!(store.remove_item("i1"));
+        assert!(store.take_dirty_snapshot().is_some());
+
+        // delete_chat: mutação real e depois no-op.
+        assert!(store.delete_chat(chat));
+        assert!(store.take_dirty_snapshot().is_some());
+        assert!(!store.delete_chat(chat));
+        assert!(store.take_dirty_snapshot().is_none());
     }
 }
