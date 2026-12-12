@@ -80,6 +80,8 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Hook | em `windows/hook/`: `cargo test` |
 | Relay | em `relay/` ou `android/relay/`: testes do `package.json` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
+| Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath` sem sobrescrever hooks existentes) |
+| Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases

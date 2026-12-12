@@ -8,12 +8,18 @@ on:
   pull_request:
     paths:
       - 'windows/**'
+      - '.githooks/**'
+      - 'scripts/install-hooks.py'
+      - 'scripts/pre-commit-check.py'
       - 'scripts/test-whats-new.py'
       - '.github/workflows/windows-ci.yml'
   push:
     branches: [main]
     paths:
       - 'windows/**'
+      - '.githooks/**'
+      - 'scripts/install-hooks.py'
+      - 'scripts/pre-commit-check.py'
       - '.github/workflows/windows-ci.yml'
 
 permissions:
@@ -51,6 +57,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Pre-commit validation checks
+        run: python ../scripts/pre-commit-check.py --all-files
 
       - name: Type check
         run: npx tsc --noEmit
