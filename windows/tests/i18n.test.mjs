@@ -76,6 +76,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Review pending",
   "CI: {state}",
   "Open Actions",
+  'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
+  'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
+  'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
+  'With "All apps" Lumen can read and act in any program on this PC, not only the ones on the list.',
+  'With "Never" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.',
+  'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
   "See Actions",
   "Your activity",
   "Profile on GitHub",
@@ -1285,6 +1291,8 @@ function code(path) {
 
 const STR = String.raw`"((?:[^"\\]|\\.)*)"`;
 const unquote = (s) => JSON.parse(`"${s}"`);
+const SINGLE_STR = String.raw`'((?:[^'\\]|\\.)*)'`;
+const unquoteSingle = (s) => s.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
 
 function usedKeys() {
   const keys = new Map();
@@ -1298,11 +1306,22 @@ function usedKeys() {
       new RegExp(String.raw`\b(?:t|tl|N_)\(\s*` + STR, "g"),
     ))
       add(unquote(m[1]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\b(?:t|tl|N_)\(\s*` + SINGLE_STR, "g"),
+    ))
+      add(unquoteSingle(m[1]), path);
     // tn(one, other, n): the English plural is the key.
     for (const m of text.matchAll(
       new RegExp(String.raw`\btn\(\s*` + STR + String.raw`\s*,\s*` + STR, "g"),
     ))
       add(unquote(m[2]), path);
+    for (const m of text.matchAll(
+      new RegExp(
+        String.raw`\btn\(\s*` + SINGLE_STR + String.raw`\s*,\s*` + SINGLE_STR,
+        "g",
+      ),
+    ))
+      add(unquoteSingle(m[2]), path);
   }
   const rustSources = [
     ...files(join(WINDOWS, "src-tauri/src"), ".rs"),

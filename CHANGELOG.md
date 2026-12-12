@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.8.6 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as 50 PRs abertas #167–#217 (exceto a #189, já integrada). A lista completa de mudanças por PR está em [windows-v0.8.6-notes.md](docs/arquivadas/releases/windows-v0.8.6-notes.md): acessibilidade, desempenho e carregamento sob demanda, busca e persistência, Outlook/MailCraft, relay, segurança e CI.
+
 ## Windows 0.8.5 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **Lumen proativo:** a ilha fala sozinha em três momentos, sempre com a pausa e o perfil "só avisos importantes" respeitados. O **bom dia** (#147) abre uma vez por dia com o próximo compromisso, as tarefas e quem espera resposta; as **cutucadas** (#149) avisam um compromisso em 10 minutos ou uma conversa esperando, no máximo 3 por dia, com "Menos disso"; e **fechar o dia** (#150) oferece adiar as tarefas de hoje para amanhã, com Desfazer.

@@ -236,15 +236,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           $v = $env:VERSION
-          $notes = @"
-          Lumen para Windows $v — o cristal violeta ilumina suas sessões e ideias.
-
-          Baixe ``Lumen-Windows-$v.msi`` (Windows Installer) ou ``Lumen-Windows-$v-setup.exe`` e execute.
-          O instalador não tem assinatura digital; o Windows SmartScreen pode exibir um aviso. Nesse caso, clique em
-          **Mais informações → Executar mesmo assim**.
-
-          Para verificar a integridade do download, compare o hash com ``SHA256SUMS`` usando ``Get-FileHash Lumen-Windows-$v.msi -Algorithm SHA256`` (ou ``sha256sum -c SHA256SUMS --ignore-missing``) e confira a proveniência do build com ``gh attestation verify Lumen-Windows-$v.msi --repo ${{ github.repository }}``.
-          "@
+          $notesFile = "docs/arquivadas/releases/windows-v$v-notes.md"
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac
           # button points at /releases/latest. A Windows tag would silently send
@@ -254,7 +246,7 @@ jobs:
             "release/Lumen-Windows-$v.msi" `
             "release/SHA256SUMS" `
             --title "Lumen para Windows $v" `
-            --notes $notes `
+            --notes-file $notesFile `
             --latest=false
 
       - name: Update the rolling windows-latest release
@@ -274,7 +266,7 @@ jobs:
             # from it gets an old tree.
             git tag -f windows-latest "$env:GITHUB_SHA"
             git push -f origin windows-latest
-            gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes "Build atual do Lumen para Windows: $v."
+            gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes-file $notesFile
             gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" "release/SHA256SUMS" --clobber
           } else {
             gh release create windows-latest `
@@ -282,6 +274,6 @@ jobs:
               "release/Lumen-Windows.msi" `
               "release/SHA256SUMS" `
               --title "Lumen para Windows (mais recente)" `
-              --notes "Build atual do Lumen para Windows: $v." `
+              --notes-file $notesFile `
               --latest=false
           }
