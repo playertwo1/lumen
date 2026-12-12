@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_TELA: &str = "nenhuma tela com brilho controlável";
 const MONITOR_SEM_RESPOSTA: &str = "este monitor não responde por DDC/CI; brilho indisponível neste monitor";
@@ -63,21 +61,13 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(8),
-        check_availability,
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["internal_display", "ddc_display"], SEM_TELA)
+        },
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("internal_display") || ctx.has_capability("ddc_display") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_TELA.to_string(),
-        }
     }
 }
 
@@ -143,19 +133,6 @@ pub(crate) fn run_with(backend: &dyn BrilhoBackend, nivel: u8) -> Result<Value, 
         "fonte": fonte.texto(),
         "pedido": { "nivel": nivel },
     }))
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let nivel = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM e WMI nascem e morrem na thread do bloqueio e não atravessam `await`.
-        tokio::task::spawn_blocking(move || run_os(nivel))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -496,7 +473,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Tela falsa. `aplica: false` ignora o pedido; `le: false` deixa a leitura ausente.
     #[derive(Clone)]
