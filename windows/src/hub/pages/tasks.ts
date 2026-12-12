@@ -4,6 +4,7 @@
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
 import { clear, h } from "../../views/dom";
+import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
   TasksBridge,
@@ -591,7 +592,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
   const undoSlot = h("div", { role: "status", "aria-live": "polite" });
   const filterSlot = h("div");
   const listSlot = h("div", { class: "tasks-sections" });
-  const inspectorSlot = h("aside", { class: "tasks-inspector", hidden: true, tabindex: "-1" });
+  const inspectorSlot = h("aside", { class: "tasks-inspector", "aria-label": t("Task details"), hidden: true, tabindex: "-1" });
   const googleSlot = h("section", { class: "tasks-google-panel", hidden: true });
   const workspaceEl = h("div", { class: "tasks-workspace" });
   let syncNowBtn: HTMLButtonElement | null = null;
@@ -628,7 +629,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
     const head = h(
       "div",
       { class: "tasks-google-head" },
-      h("div", { class: "tasks-google-title-wrap" }, h("h3", { text: "Google Calendar e Backup" }), headBadge),
+      h("div", { class: "tasks-google-title-wrap" }, h("h2", { text: "Google Calendar e Backup" }), headBadge),
     );
 
     if (!googleStatus.connected) {
@@ -1577,7 +1578,7 @@ export async function tasksPage(container: HTMLElement, _ctx: HubContext): Promi
           h(
             "div",
             { class: "tasks-section-head" },
-            h("span", { class: `hub-label tasks-sec-title ${sec.key}`, text: `${sec.title} (${sec.items.length})` }),
+            h("h2", { class: `hub-label tasks-sec-title ${sec.key}`, text: `${sec.title} (${sec.items.length})` }),
           ),
           h("div", { class: "hub-card tasks-group-card" }, ...sec.items.map(renderTaskCard)),
         ),

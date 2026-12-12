@@ -338,6 +338,7 @@
 /* ── Títulos e textos do detalhe ── */
 
 .pn-title {
+  margin: 0;
   font: 700 22px var(--font);
   color: var(--ink);
   overflow-wrap: anywhere;

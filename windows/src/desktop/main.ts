@@ -8,6 +8,8 @@
 // all while he sleeps.
 
 import { Bridge, emitToWindow, onEvent, type DesktopMode } from "../core/bridge";
+import { tl } from "../i18n/i18n";
+import { labelCanvas } from "../views/dom";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
@@ -63,7 +65,7 @@ class DesktopMochi {
   private pokeTimer: number | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
+    this.canvas = labelCanvas(canvas, tl("Lumen compass"));
     const dpr = this.dpr();
     canvas.width = Math.round(PANEL_SIZE * dpr);
     canvas.height = Math.round(PANEL_SIZE * dpr);

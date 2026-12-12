@@ -9,6 +9,7 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../mochi/engine";
+import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
@@ -549,10 +550,8 @@ export function hero(page: string, title: string, subtitle: string | null, actio
   el.style.setProperty("--hero-line", rgba(theme.color, 0.16));
   el.style.setProperty("--hero-glow", rgba(theme.color, 0.3));
   el.style.setProperty("--hero-tint", rgba(theme.color, 0.1));
-  const back = document.createElement("canvas");
-  back.className = "backdrop";
-  const mochis = document.createElement("canvas");
-  mochis.className = "troupe";
+  const back = decorativeCanvas({ class: "backdrop" });
+  const mochis = decorativeCanvas({ class: "troupe" });
   const copy = document.createElement("div");
   copy.className = "copy";
   const h1 = document.createElement("h1");
@@ -589,7 +588,7 @@ export function glowCard(color: string, ...content: (HTMLElement | string)[]): H
   el.style.setProperty("--glow-line", rgba(color, 0.18));
   el.style.setProperty("--hero-glow", rgba(color, 0.3));
   el.style.setProperty("--hero-tint", rgba(color, 0.1));
-  const canvas = document.createElement("canvas");
+  const canvas = decorativeCanvas();
   const inner = document.createElement("div");
   inner.className = "inner";
   inner.append(...content);
@@ -602,7 +601,7 @@ export function glowCard(color: string, ...content: (HTMLElement | string)[]): H
 export function emptyState(text: string, state: BotStateName = "sleeping", color = "#F5F6F8", agent = randomCastAgents(1)[0]): HTMLElement {
   const el = document.createElement("div");
   el.className = "hub-empty";
-  const canvas = document.createElement("canvas");
+  const canvas = decorativeCanvas();
   const p = document.createElement("div");
   p.textContent = text;
   el.append(canvas, p);
