@@ -222,9 +222,9 @@ export function lastLabel(ts: number, now: number = Date.now()): string {
   return t("last message {time}", { time });
 }
 
-/** O que "Aprovar" faz de verdade: cria o rascunho na ponte e abre o Approval Gate; não envia. */
+/** O que "Aprovar" faz de verdade: cria o rascunho e abre a janela de confirmação; não envia. */
 export function approveHint(): string {
-  return t("Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there");
+  return t("Approve creates a draft and opens the confirmation window; nothing is sent until you confirm there.");
 }
 
 /** O tamanho máximo de uma resposta enviada daqui (o Rust confere de novo). */
@@ -250,7 +250,7 @@ export function sourceFor(card: KanbanCard, number: number): CardSource | null {
 
 export function receiptLine(receipt: KanbanReceipt): string {
   const time = new Date(receipt.ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  return t("Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.", { time, id: receipt.draftId });
+  return t("Draft created at {time} (id {id}). Waiting for your confirmation in the confirmation window.", { time, id: receipt.draftId });
 }
 
 export function expiresLabel(ts: number): string {

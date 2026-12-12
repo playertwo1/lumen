@@ -8779,8 +8779,8 @@
     "Approve": {
       "pt-BR": "Aprovar"
     },
-    "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there": {
-      "pt-BR": "Aprovar cria um rascunho na ponte e abre o Approval Gate; nada é enviado até você aprovar lá"
+    "Approve creates a draft and opens the confirmation window; nothing is sent until you confirm there.": {
+      "pt-BR": "Aprovar cria um rascunho e abre a janela de confirmação; nada é enviado até você confirmar lá."
     },
     "Move to…": {
       "pt-BR": "Mover para…"
@@ -8800,8 +8800,8 @@
     "Approving…": {
       "pt-BR": "Aprovando…"
     },
-    "Approval Gate opened. Approve the sending there.": {
-      "pt-BR": "Approval Gate aberto. Aprove o envio por lá."
+    "Confirmation window opened. Confirm the sending there.": {
+      "pt-BR": "Janela de confirmação aberta. Confirme o envio por lá."
     },
     "Could not approve: {error}": {
       "pt-BR": "Não foi possível aprovar: {error}"
@@ -8818,8 +8818,11 @@
     "Open the cited message {number}": {
       "pt-BR": "Abrir a mensagem citada {number}"
     },
-    "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.": {
-      "pt-BR": "Rascunho criado na ponte em {time} (id {id}). Esperando sua aprovação no Approval Gate."
+    "Draft created at {time} (id {id}). Waiting for your confirmation in the confirmation window.": {
+      "pt-BR": "Rascunho criado em {time} (id {id}). Esperando sua confirmação na janela de confirmação."
+    },
+    "In progress": {
+      "pt-BR": "Em andamento"
     },
     "draft valid until {time}": {
       "pt-BR": "rascunho vale até {time}"
