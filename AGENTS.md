@@ -81,6 +81,9 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Relay | em `relay/`: `npm ci`, `npm run typecheck`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |
+
+| Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath` sem sobrescrever hooks existentes) |
+| Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases
