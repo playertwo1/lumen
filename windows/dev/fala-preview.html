@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head><meta charset="utf-8" /><title>Lumen — fala (dados falsos)</title>
+  <style>html,body{background:#1b1c20 !important;margin:0}</style></head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      // Prévia da vista "fala" (bom dia) com dados inventados. ?nomes mostra o nome de quem espera; ?vazio, um dia sem nada;
+      // ?cutucada=compromisso|conversa mostra uma cutucada.
+      const params = new URLSearchParams(location.search);
+      const big = () => { const h = innerHeight - 48; return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }; };
+      // ?fala=fechar: o fechar o dia, com "Adiar tudo" e "Desfazer" gravando só em memória (window.__updates).
+      window.__updates = [];
+      const isoDe = (off) => { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+      const fakeTasks = [
+        { id: "f1", text: "Mandar o orçamento", done: false, due_date: isoDe(0), due_time: "15:00", priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", recurrence: null },
+        { id: "f2", text: "Ligar para a gráfica", done: false, due_date: isoDe(0), due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", recurrence: null },
+        { id: "f3", text: "Revisar o contrato", done: false, due_date: isoDe(-1), due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z", recurrence: null },
+      ];
+      window.__answers = {
+        boot: { settings: { language: "pt-BR" } }, painel_expandir: big, painel_tamanho: big, painel_board: { available: true, brain: "ok", cards: [] },
+        tasks_state: () => ({ items: fakeTasks }),
+        tasks_update: ({ input }) => { window.__updates.push(input); return { ...fakeTasks.find((t) => t.id === input.id), ...input }; },
+      };
+      await import("./tauri-mock.ts");
+      await import("/src/main.ts");
+      const { Falas } = await import("/src/core/bom-dia.ts");
+      const { bomDia, cutucadaCompromisso, cutucadaConversa, fecharDia } = await import("/src/core/falas.ts");
+      await new Promise((r) => setTimeout(r, 600));
+      const now = new Date(); now.setHours(8, 30, 0, 0);
+      const at = (h, m) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
+      const ev = (id, title, h, m) => ({ id, source: "google", title, startMs: at(h, m), endMs: at(h, m) + 30 * 60e3, allDay: false, tz: null });
+      const iso = (offset) => { const d = new Date(now); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+      const task = (id, off) => ({ id, text: id, done: false, due_date: iso(off), due_time: null, priority: "normal", alert_minutes: 20, created_at: "2026-12-01T00:00:00Z" });
+      const conversa = (title) => ({ id: title, kind: "conversa", column: "precisa", title });
+      const vazio = params.get("vazio") !== null;
+      const fala = bomDia({
+        now,
+        events: vazio ? [] : [ev("a", "Revisão da oficina", 10, 0), ev("b", "Café com Nina", 14, 30)],
+        tasks: vazio ? [] : [task("t1", -1), task("t2", -2), task("t3", 0), task("t4", 0), task("t5", 0)],
+        waiting: vazio ? [] : [conversa("Lia Valverde"), conversa("Caio Nogueira")],
+        unreadMail: vazio ? 0 : 4,
+        showNames: params.get("nomes") !== null,
+      });
+      window.__state.pendingApproval = null;
+      // ?cutucada=compromisso|conversa: as cutucadas (fala 2) no lugar do bom dia.
+      const cut = params.get("cutucada");
+      const soon = { id: "c", source: "google", title: "Revisão da oficina", startMs: Date.now() + 10 * 60e3, endMs: Date.now() + 40 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" };
+      if (params.get("fala") === "fechar") { Falas.show(window.__island, fecharDia(fakeTasks, new Date())); } else
+      Falas.show(window.__island, cut === "compromisso" ? cutucadaCompromisso(soon, Date.now()) : cut === "conversa" ? cutucadaConversa(2) : fala);
+    </script>
+  </body>
+</html>

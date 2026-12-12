@@ -241,11 +241,32 @@ test("without a project, sending asks for a folder first", async () => {
   assert.equal($(".launch-project-name").textContent, "new-app");
 });
 
-test("the project menu lists the projects, then Choose a folder…", async () => {
+test("the folder pill opens the system's folder picker in the last folder chosen, and keeps the pick", async () => {
+  Launch.projects = ["/srv/site"];
+  Launch.choose("/srv/site");
+  answers.pick_folder = "/srv/picked";
+  const { view, $ } = await card();
+  view.el.find(".launch-project")[1].fire("click");
+  await flush();
+  assert.deepEqual(sent("pick_folder"), [{ start: "/srv/site" }], "the picker starts in the last folder");
+  assert.ok(!$(".launch-body").classList.contains("choosing"), "no in-card menu: the picker is the selection page");
+  assert.equal($(".launch-project-name").textContent, "picked");
+  assert.equal(storage.get("coucou.launch.folder"), "/srv/picked", "kept for the next start");
+  assert.equal(new Launcher(false).folder, "/srv/picked", "a new launcher (a restart) starts there");
+
+  calls.length = 0;
+  answers.pick_folder = null; // cancelled
+  view.el.find(".launch-project")[1].fire("click");
+  await flush();
+  assert.deepEqual(sent("pick_folder"), [{ start: "/srv/picked" }]);
+  assert.equal(Launch.folder, "/srv/picked", "a cancelled picker changes nothing");
+});
+
+test("the arrow beside the folder lists the recent projects, then Choose a folder…", async () => {
   Launch.projects = ["/srv/site", "/srv/api"];
   Launch.folder = "/srv/site";
   const { view, $ } = await card();
-  view.el.find(".launch-project")[1].fire("click");
+  $(".launch-recent").fire("click");
   assert.ok($(".launch-body").classList.contains("choosing"));
   const rows = view.el.find(".picker-model");
   assert.deepEqual(rows.map((r) => r.textContent), ["site", "api", "Choose a folder…"]);
@@ -256,7 +277,7 @@ test("the project menu lists the projects, then Choose a folder…", async () =>
   assert.equal($(".launch-project-name").textContent, "api");
 
   answers.pick_folder = null; // cancelled
-  view.el.find(".launch-project")[1].fire("click");
+  $(".launch-recent").fire("click");
   view.el.find(".picker-model").at(-1).fire("click");
   await flush();
   assert.deepEqual(sent("pick_folder"), [{ start: "/srv/api" }]);

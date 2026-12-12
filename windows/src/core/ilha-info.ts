@@ -164,7 +164,35 @@ export function dayHeading(day: Date, now: Date): string {
   const key = dayKey(day);
   if (key === dayKey(now)) return "Hoje";
   if (key === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))) return "Amanhã";
-  return day.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" });
+  return capitalizeFirst(day.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" }));
+}
+
+/** Só a primeira letra maiúscula ("dezembro de 2026" → "Dezembro de 2026"); o CSS capitalize punha "De". */
+export function capitalizeFirst(text: string): string {
+  return text ? text.charAt(0).toLocaleUpperCase("pt-BR") + text.slice(1) : text;
+}
+
+/** O título do mês no calendário da ilha: "Dezembro de 2026". */
+export function monthTitle(month: Date): string {
+  return capitalizeFirst(month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }));
+}
+
+/** O dia escolhido na lista: "Sábado, 12 de dezembro". */
+export function longDayTitle(day: Date): string {
+  return capitalizeFirst(day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+}
+
+/** Os nomes dos dias da grade, de segunda a domingo: "Seg", "Ter", … (sem o ponto da abreviação). */
+export function weekdayLabels(): string[] {
+  return Array.from({ length: 7 }, (_, i) =>
+    capitalizeFirst(new Date(2024, 0, 1 + i).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3)));
+}
+
+/** Só as semanas que têm dia do mês (4 a 6), para a grade caber na altura da ilha. */
+export function monthWeeks(days: readonly Date[], month: Date): Date[] {
+  let weeks = Math.ceil(days.length / 7);
+  while (weeks > 0 && days.slice((weeks - 1) * 7, weeks * 7).every((d) => d.getMonth() !== month.getMonth())) weeks--;
+  return days.slice(0, weeks * 7);
 }
 
 // ── Pura: clima ──
